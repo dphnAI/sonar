@@ -26,6 +26,7 @@ from sonar.v1.attention.backends.mla.indexer import (
 )
 from sonar.v1.kv_cache_interface import (
     DS_MLA_STATE_CONTENT_BYTES,
+    KVCacheLayerConfig,
     KVCacheSpec,
     MLAAttentionSpec,
     get_kv_quant_mode,
@@ -156,8 +157,9 @@ class SelfAddressedMLASpec(MLAAttentionSpec):
 
 
 class KimiK3IndexerCache(DeepseekV32IndexerCache):
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> SelfAddressedMLASpec:
-        return SelfAddressedMLASpec.from_spec(super().get_kv_cache_spec(sonar_config))
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
+        layer_config = super().get_kv_cache_config(sonar_config)
+        return replace(layer_config, spec=SelfAddressedMLASpec.from_spec(layer_config.spec))
 
     def get_attn_backend(self) -> type[AttentionBackend]:
         return KimiK3IndexerBackend

@@ -144,7 +144,7 @@ class Mamba2AttentionMetadataBuilder(BaseMambaAttentionMetadataBuilder[Mamba2Att
         chunk_size = sonar_config.model_config.get_mamba_chunk_size()
         assert chunk_size is not None, "chunk_size needs to be set in the model config for Mamba2 models"
         self.chunk_size: int = chunk_size
-        self.checkpoint_builder = MambaPrefillCheckpointBuilder(sonar_config, kv_cache_spec)
+        self.checkpoint_builder = MambaPrefillCheckpointBuilder(sonar_config, kv_cache_spec, self.checkpoint_alignment)
 
     def build(
         self,

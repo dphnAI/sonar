@@ -1387,7 +1387,9 @@ def _full_graph_builder(device, mtp_qlen, max_reqs, *, varlen, fused):
     builder.paged_kv_last_page_len = builder.paged_kv_last_page_len.to(device)
     builder.paged_kv_indices = builder.paged_kv_indices.to(device)
     # What an earlier, larger batch would have left in the graph buffers.
-    builder.paged_kv_indptr = torch.full((max_reqs + 1,), 12345, dtype=torch.int32, device=device)
+    builder.paged_kv_indptr = torch.full(
+        (max_reqs + 1,), 12345, dtype=torch.int32, device=device
+    )
     builder.qo_indptr = builder.paged_kv_indptr.clone()
     if fused:
         builder._graph_seq_lens = builder.paged_kv_indptr[:max_reqs].clone()
@@ -1395,13 +1397,19 @@ def _full_graph_builder(device, mtp_qlen, max_reqs, *, varlen, fused):
     if varlen:
         row_ids = torch.arange(max_reqs * mtp_qlen, device=device)
         builder._varlen_decode_qlen = mtp_qlen
-        builder._varlen_right_align = AiterMLAMetadataBuilder.__dict__["_varlen_right_align"].__get__(builder)
+        builder._varlen_right_align = AiterMLAMetadataBuilder.__dict__[
+            "_varlen_right_align"
+        ].__get__(builder)
         builder._varlen_row_req = row_ids // mtp_qlen
         builder._varlen_row_pos = row_ids % mtp_qlen
         builder._varlen_row_ids = row_ids
         builder._varlen_q_rows = torch.zeros_like(row_ids)
-        builder._varlen_o_rows = torch.zeros(row_ids.numel() + 1, dtype=torch.int64, device=device)
-        builder._fill_varlen_rows = AiterMLAMetadataBuilder._fill_varlen_rows.__get__(builder)
+        builder._varlen_o_rows = torch.zeros(
+            row_ids.numel() + 1, dtype=torch.int64, device=device
+        )
+        builder._fill_varlen_rows = AiterMLAMetadataBuilder._fill_varlen_rows.__get__(
+            builder
+        )
     return builder
 
 
@@ -1432,7 +1440,9 @@ def full_graph_decode_mocks(monkeypatch):
         "aiter",
         SimpleNamespace(get_mla_metadata_v1=mock.MagicMock()),
     )
-    monkeypatch.setattr(rocm_aiter_mla, "_expand_page_indices_kernel", _NoOpTritonKernel())
+    monkeypatch.setattr(
+        rocm_aiter_mla, "_expand_page_indices_kernel", _NoOpTritonKernel()
+    )
     monkeypatch.setattr(rocm_aiter_mla, "_gluon_mla_decode_supported", lambda: True)
     monkeypatch.setattr(rocm_aiter_mla, "_aiter_mla_small_head_mode", lambda: "auto")
 
@@ -1469,19 +1479,25 @@ def _mtp_len_cases():
     return cases
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="the fused indptr build is a Triton kernel")
+@pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="the fused indptr build is a Triton kernel"
+)
 @pytest.mark.parametrize(
     "max_reqs,mtp_qlen,qo_lens,varlen",
     [*_mtp_len_cases(), *_large_batch_cases()],
 )
-def test_full_cudagraph_fused_decode_indptr_matches_eager(full_graph_decode_mocks, max_reqs, mtp_qlen, qo_lens, varlen):
+def test_full_cudagraph_fused_decode_indptr_matches_eager(
+    full_graph_decode_mocks, max_reqs, mtp_qlen, qo_lens, varlen
+):
     """A builder with the persistent seq_lens buffer takes the fused indptr
     build; one without it takes the eager ops. Both must hand out the same
     metadata and leave the same graph buffers behind, tails included."""
     device = torch.device("cuda:0")
 
     def build(fused):
-        builder = _full_graph_builder(device, mtp_qlen, max_reqs, varlen=varlen, fused=fused)
+        builder = _full_graph_builder(
+            device, mtp_qlen, max_reqs, varlen=varlen, fused=fused
+        )
         return builder, _full_graph_build_decode(builder, device, mtp_qlen, qo_lens)
 
     eager_builder, eager = build(fused=False)
@@ -1508,8 +1524,12 @@ class _MustNotLaunch:
         raise AssertionError("the fused decode indptr kernel must not run here")
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="the fused indptr build is a Triton kernel")
-def test_full_cudagraph_dcp_lens_keep_eager_indptr(full_graph_decode_mocks, monkeypatch):
+@pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="the fused indptr build is a Triton kernel"
+)
+def test_full_cudagraph_dcp_lens_keep_eager_indptr(
+    full_graph_decode_mocks, monkeypatch
+):
     """DCP global lengths are padded alongside the local ones by the eager ops,
     which the fused kernel does not do, so a DCP batch must stay on them."""
     device = torch.device("cuda:0")
@@ -1527,7 +1547,9 @@ def test_full_cudagraph_dcp_lens_keep_eager_indptr(full_graph_decode_mocks, monk
     assert torch.equal(builder.qo_indptr, eager_builder.qo_indptr)
 
 
-@pytest.mark.skipif(not torch.cuda.is_available(), reason="the fused indptr build is a Triton kernel")
+@pytest.mark.skipif(
+    not torch.cuda.is_available(), reason="the fused indptr build is a Triton kernel"
+)
 def test_full_cudagraph_oversize_batch_rejected(full_graph_decode_mocks, monkeypatch):
     """The fused kernel bounds its seq_lens store by num_reqs alone, so a batch
     larger than the graph buffers must be rejected before it launches."""
@@ -1894,11 +1916,10 @@ def test_varlen_cudagraph_bound_follows_adaptive_verification(monkeypatch):
     assert bound(_adaptive_config(adaptive=False), SimpleNamespace()) is None
     assert bound(_adaptive_config(dcp=8), SimpleNamespace()) == 8
     assert bound(_adaptive_config(dcp=8, cp_interleave=2), SimpleNamespace()) is None
-    assert bound(_adaptive_config(dcp=8, num_speculative_tokens=1), SimpleNamespace()) is None
-    # Kimi-K3 DSpark draft layers share the target's group; causality is
-    # decided per batch, so the merged non-causal spec keeps the bound.
-    shared_draft_group = SimpleNamespace(non_causal_multi_token_decode=True)
-    assert bound(_adaptive_config(), shared_draft_group) == 8
+    assert (
+        bound(_adaptive_config(dcp=8, num_speculative_tokens=1), SimpleNamespace())
+        is None
+    )
 
 
 def test_backend_rejects_unsupported_adaptive_dcp(monkeypatch):

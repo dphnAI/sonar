@@ -132,7 +132,7 @@ class PleShortConvAttentionMetadataBuilder(ShortConvAttentionMetadataBuilder):
     ) -> None:
         super().__init__(kv_cache_spec, layer_names, sonar_config, device)
         self.num_spec = self.num_spec_tokens
-        self.checkpoint_builder = MambaPrefillCheckpointBuilder(sonar_config, kv_cache_spec)
+        self.checkpoint_builder = MambaPrefillCheckpointBuilder(sonar_config, kv_cache_spec, self.checkpoint_alignment)
         self.use_full_cuda_graph = self.compilation_config.cudagraph_mode.has_full_cudagraphs()
 
         max_num_seqs = sonar_config.scheduler_config.max_num_seqs
@@ -264,6 +264,7 @@ class PleShortConvAttentionMetadataBuilder(ShortConvAttentionMetadataBuilder):
             m.seq_lens,
             self.kv_cache_spec,
             self.sonar_config.cache_config.mamba_cache_mode,
+            self.num_speculative_blocks,
         )
 
         if query_start_loc.device.type == "cpu":

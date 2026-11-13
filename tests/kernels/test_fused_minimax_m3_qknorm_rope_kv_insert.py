@@ -733,7 +733,7 @@ def test_nvfp4_kv_head_major_slots_match_insert(num_tokens, block_size, heads_pe
     from sonar.models.minimax_m3.nvidia.sparse_attention_msa import (
         MiniMaxM3SparseMSANvfp4Backend,
     )
-    from sonar.v1.kv_cache_interface import FullAttentionSpec, KVQuantMode
+    from sonar.v1.kv_cache_interface import AttentionSpec, KVQuantMode
 
     torch.manual_seed(7)
     device, dtype, eps = "cuda", torch.bfloat16, 1e-6
@@ -742,7 +742,7 @@ def test_nvfp4_kv_head_major_slots_match_insert(num_tokens, block_size, heads_pe
     row_bytes = HEAD_DIM // 2 + HEAD_DIM // 16
 
     spec = MiniMaxM3SparseMSANvfp4Backend.customize_spec(
-        FullAttentionSpec(
+        AttentionSpec(
             block_size=block_size,
             num_kv_heads=num_kv_heads,
             head_size=HEAD_DIM,

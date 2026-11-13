@@ -11,8 +11,7 @@ import torch
 from sonar.platforms import current_platform
 from sonar.v1.attention.backends.rocm_octave_attn import RocmOctaveAttentionBackend
 from sonar.v1.attention.ops import rocm_octave as sq
-from sonar.v1.kv_cache_interface import FullAttentionSpec, get_kv_quant_mode
-from tests.v1.attention.utils import dense_kv_cache_views
+from sonar.v1.kv_cache_interface import AttentionSpec, get_kv_quant_mode
 
 
 def _arch() -> str | None:
@@ -302,7 +301,7 @@ def test_kernels_follow_declared_cache_layouts(layout):
     signs = sq.sign_bits(HEAD).to(dev)
     sq.register_rope_dim(HEAD, ROPE)
     spec = RocmOctaveAttentionBackend.customize_spec(
-        FullAttentionSpec(
+        AttentionSpec(
             block_size=BLOCK,
             num_kv_heads=hkv,
             head_size=HEAD,

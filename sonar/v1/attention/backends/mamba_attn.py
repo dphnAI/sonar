@@ -8,6 +8,10 @@ from typing import Any, ClassVar, TypeVar
 import torch
 
 from sonar.config import SonarConfig
+from sonar.model_executor.layers.mamba.abstract import (
+    get_kv_cache_checkpoint_alignment,
+    get_mamba_num_speculative_blocks,
+)
 from sonar.utils.math_utils import cdiv
 from sonar.utils.torch_utils import async_tensor_h2d
 from sonar.v1.attention.backend import (
@@ -101,6 +105,8 @@ class BaseMambaAttentionMetadataBuilder(AttentionMetadataBuilder[M], abc.ABC):
         device: torch.device,
     ):
         super().__init__(kv_cache_spec, layer_names, sonar_config, device)
+        self.num_speculative_blocks = get_mamba_num_speculative_blocks(sonar_config)
+        self.checkpoint_alignment = get_kv_cache_checkpoint_alignment(sonar_config, layer_names)
 
         # Enable speculative decoding support
         self.speculative_config = sonar_config.speculative_config
@@ -434,6 +440,7 @@ class BaseMambaAttentionMetadataBuilder(AttentionMetadataBuilder[M], abc.ABC):
             common_attn_metadata.seq_lens,
             self.kv_cache_spec,
             self.sonar_config.cache_config.mamba_cache_mode,
+            self.num_speculative_blocks,
         )
 
         if state_indices_tensor.dim() == 1:
@@ -600,6 +607,7 @@ class BaseMambaAttentionMetadataBuilder(AttentionMetadataBuilder[M], abc.ABC):
             metadata.seq_lens,
             self.kv_cache_spec,
             self.sonar_config.cache_config.mamba_cache_mode,
+            self.num_speculative_blocks,
         )
         if state_indices_tensor.dim() == 1:
             state_indices_tensor = state_indices_tensor.unsqueeze(-1)

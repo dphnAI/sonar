@@ -374,7 +374,7 @@ def tiny_model(checkpoints):
     from sonar.model_executor.model_loader.utils import process_weights_after_loading
     from sonar.models.muse_spark.amd.multimodal import MuseSparkForConditionalGeneration
     from sonar.utils.torch_utils import set_default_torch_dtype
-    from sonar.v1.kv_cache_interface import FullAttentionSpec, SlidingWindowSpec
+    from sonar.v1.kv_cache_interface import AttentionSpec
     from sonar.v1.worker.workspace import init_workspace_manager
 
     with pytest.MonkeyPatch.context() as env:
@@ -415,8 +415,8 @@ def tiny_model(checkpoints):
                 dtype=torch.bfloat16,
             )
             specs = {
-                "full": FullAttentionSpec(**kv),
-                "swa": SlidingWindowSpec(**kv, sliding_window=2048),
+                "full": AttentionSpec(**kv),
+                "swa": AttentionSpec(**kv),
             }
             yield TinyModel(lm, sonar_config, dims, before, specs)
         cleanup_dist_env_and_memory()

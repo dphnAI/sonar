@@ -42,10 +42,8 @@ from sonar.logger import init_logger
 from sonar.utils.math_utils import cdiv, round_down
 from sonar.v1.core.kv_cache_manager import KVCacheBlocks
 from sonar.v1.core.sched.output import SchedulerOutput
-from sonar.v1.kv_cache_interface import (
-    KVCacheConfig,
-    MambaSpec,
-)
+from sonar.v1.core.single_type_kv_cache_manager import MambaManager
+from sonar.v1.kv_cache_interface import KVCacheConfig
 from sonar.v1.kv_offload.base import (
     GPULoadStoreSpec,
     LoadStoreSpec,
@@ -1055,7 +1053,7 @@ class OffloadingConnectorScheduler:
                         )
                     )
                 keys_to_load.extend(group_keys_to_load)
-                if isinstance(group_config.kv_cache_spec, MambaSpec):
+                if issubclass(group_config.manager_cls, MambaManager):
                     req_status.load_key_ranges.extend(
                         (num_locally_computed_tokens, num_cached_tokens, key) for key in group_keys_to_load
                     )

@@ -395,12 +395,12 @@ def test_rdna_valid_for_any_batch():
     """Valid whatever max_num_seqs, on Triton's packed HND cache."""
     from sonar.v1.attention.backends import rocm_rdna_attn as rdna
     from sonar.v1.attention.backends.triton_attn import TritonAttentionBackend
-    from sonar.v1.kv_cache_interface import FullAttentionSpec, KVCacheLayout
+    from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheLayout
 
     backend = rdna.RocmRdnaAttentionBackend
     reason = backend.supports_combination(HEAD_DIM, torch.float16, "auto", 16, False, False, False, False, None)
     assert reason is None
-    spec = FullAttentionSpec(block_size=16, num_kv_heads=HKV, head_size=HEAD_DIM, dtype=torch.float16)
+    spec = AttentionSpec(block_size=16, num_kv_heads=HKV, head_size=HEAD_DIM, dtype=torch.float16)
     assert backend.customize_spec(spec) == TritonAttentionBackend.customize_spec(spec)
     assert backend.supported_kv_cache_layouts() == (KVCacheLayout.LBHNC,)
     assert 512 in backend.get_supported_head_sizes()

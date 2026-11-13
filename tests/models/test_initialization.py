@@ -122,18 +122,18 @@ def can_initialize(model_arch: str, monkeypatch: pytest.MonkeyPatch, EXAMPLE_MOD
 
     # Avoid calling model.forward()
     def _initialize_kv_caches_v1(self, sonar_config):
-        kv_cache_specs = self.model_executor.get_kv_cache_specs()
+        layer_configs = self.model_executor.get_kv_cache_layer_configs()
         layout = resolve_kv_cache_layout(
             sonar_config,
             self.model_executor.get_supported_kv_cache_layouts(),
-            [spec for worker_specs in kv_cache_specs for spec in worker_specs.values()],
+            [lc for layers in layer_configs for lc in layers.values()],
         )
-        global_kv_cache_groups = get_global_kv_cache_groups(sonar_config, kv_cache_specs)
+        global_kv_cache_groups = get_global_kv_cache_groups(sonar_config, layer_configs)
         sonar_config.adjust_dcp_kv_cache_interleave_size(global_kv_cache_groups)
         self.model_executor.set_kv_cache_layout(layout.name, sonar_config.parallel_config.cp_kv_cache_interleave_size)
         kv_cache_configs = get_kv_cache_configs(
             sonar_config,
-            kv_cache_specs,
+            layer_configs,
             [10 * GiB_bytes],
             global_kv_cache_groups,
         )
@@ -141,7 +141,7 @@ def can_initialize(model_arch: str, monkeypatch: pytest.MonkeyPatch, EXAMPLE_MOD
         sonar_config.cache_config.num_gpu_blocks = scheduler_kv_cache_config.num_blocks
         kv_cache_groups = scheduler_kv_cache_config.kv_cache_groups
         if kv_cache_groups:
-            sonar_config.cache_config.block_size = min(g.kv_cache_spec.block_size for g in kv_cache_groups)
+            sonar_config.cache_config.block_size = min(g.block_size for g in kv_cache_groups)
 
         sonar_config.validate_block_size()
         return scheduler_kv_cache_config

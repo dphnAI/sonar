@@ -11,7 +11,7 @@ import torch
 from sonar.distributed import parallel_state
 from sonar.model_executor.warmup import attention_warmup, kernel_warmup
 from sonar.model_executor.warmup.attention_warmup import mixed_batch_attention_warmup
-from sonar.v1.kv_cache_interface import FullAttentionSpec
+from sonar.v1.kv_cache_interface import AttentionSpec
 from sonar.v1.worker.utils import AttentionGroup
 
 
@@ -92,7 +92,7 @@ def _workers(backend_names_by_rank: tuple[tuple[str, ...], ...]) -> tuple[_Worke
                 AttentionGroup(
                     backend=_Backend(backend_name),
                     layer_names=["layer"],
-                    kv_cache_spec=FullAttentionSpec(
+                    kv_cache_spec=AttentionSpec(
                         block_size=16,
                         num_kv_heads=1,
                         head_size=128,

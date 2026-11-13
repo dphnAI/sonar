@@ -12,8 +12,7 @@ from sonar.v1.attention.backends.triton_attn import TritonAttentionMetadataBuild
 from sonar.v1.attention.backends.triton_attn_diffkv import (
     TritonAttentionDiffKVMetadataBuilder,
 )
-from sonar.v1.kv_cache_interface import FullAttentionSpec, KVQuantMode
-from tests.v1.attention.utils import BatchSpec, create_common_attn_metadata
+from sonar.v1.kv_cache_interface import AttentionSpec, KVQuantMode
 
 
 def _build(
@@ -49,7 +48,7 @@ def _build(
         ),
         compilation_config=SimpleNamespace(cudagraph_mode=CUDAGraphMode.NONE, static_forward_context={}),
     )
-    spec = FullAttentionSpec(
+    spec = AttentionSpec(
         block_size=16,
         num_kv_heads=num_kv_heads,
         head_size=128,

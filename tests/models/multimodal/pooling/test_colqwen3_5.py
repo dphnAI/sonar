@@ -227,4 +227,4 @@ def test_colqwen3_5_encoder_only_attention_has_no_kv_cache_spec() -> None:
     attention = SimpleNamespace(attn_type=AttentionType.ENCODER_ONLY)
     sonar_config = SimpleNamespace(cache_config=SimpleNamespace(block_size=16))
 
-    assert Attention.get_kv_cache_spec(attention, sonar_config) is None
+    assert Attention.get_kv_cache_config(attention, sonar_config) is None

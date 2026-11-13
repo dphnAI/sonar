@@ -1045,13 +1045,13 @@ def test_v41_compressor_metadata_maps_tokens_to_their_ring():
 
     from sonar.models.deepseek_v41.compressor import CompressorMetadataBuilder
     from sonar.v1.attention.backend import CommonAttentionMetadata
-    from sonar.v1.kv_cache_interface import CircularBufferSpec
+    from sonar.v1.kv_cache_interface import AttentionSpec
 
     capacity = 8
     sonar_config = MagicMock()
     sonar_config.scheduler_config.max_num_batched_tokens = 16
     sonar_config.parallel_config.prefill_context_parallel_size = 1
-    spec = CircularBufferSpec(
+    spec = AttentionSpec(
         block_size=capacity,
         num_kv_heads=1,
         head_size=1024,
@@ -1408,7 +1408,7 @@ def test_v41_pcp_compressor_preserves_pairs_and_decode_state(pcp_size, num_specu
     )
     from sonar.models.deepseek_v41.compressor import DeepseekCompressor
     from sonar.v1.attention.backend import CommonAttentionMetadata
-    from sonar.v1.kv_cache_interface import CircularBufferSpec
+    from sonar.v1.kv_cache_interface import AttentionSpec
     from sonar.v1.worker.gpu.pcp_manager import PCPManager
 
     torch.manual_seed(42)
@@ -1425,7 +1425,7 @@ def test_v41_pcp_compressor_preserves_pairs_and_decode_state(pcp_size, num_specu
         if num_speculative_tokens
         else None,
     )
-    spec = CircularBufferSpec(
+    spec = AttentionSpec(
         block_size=capacity,
         num_kv_heads=1,
         head_size=1024,

@@ -6,10 +6,15 @@ from typing import ClassVar
 import torch
 
 import sonar.envs as envs
-from sonar.config import SonarConfig, get_current_sonar_config
+from sonar.config import (
+    SonarConfig,
+    get_current_sonar_config,
+    get_layers_from_sonar_config,
+)
 from sonar.config.cache import CacheDType
 from sonar.logger import init_logger
 from sonar.model_executor.layers.attention.mla_attention import (
+    MLAAttention,
     MLACommonBackend,
     MLACommonImpl,
     MLACommonMetadata,
@@ -31,10 +36,7 @@ from sonar.v1.attention.ops.triton_decode_attention import (
     _decode_softmax_reducev_fwd,
     decode_attention_fwd,
 )
-from sonar.v1.kv_cache_interface import (
-    get_kv_cache_spec_sliding_window,
-    is_quantized_kv_cache,
-)
+from sonar.v1.kv_cache_interface import is_quantized_kv_cache
 from sonar.v1.worker.workspace import (
     current_workspace_manager,
     is_workspace_manager_initialized,
@@ -97,6 +99,10 @@ class TritonMLAMetadataBuilder(MLACommonMetadataBuilder[MLACommonMetadata]):
         super().__init__(kv_cache_spec, layer_names, sonar_config, device)
         # DCP local sequence lengths are not advanced between draft steps.
         self.supports_draft_decode_metadata_update = self.dcp_world_size == 1
+        windows = {
+            layer.sliding_window
+            for layer in get_layers_from_sonar_config(sonar_config, MLAAttention, layer_names).values()
+        }
         # forward_mqa flattens each request's block to query_len decode rows,
         # and query_len is bounded by the reorder threshold. DCP all-gathers
         # the query heads before forward_mqa.
@@ -105,7 +111,7 @@ class TritonMLAMetadataBuilder(MLACommonMetadataBuilder[MLACommonMetadata]):
             sonar_config.scheduler_config.max_num_seqs * self.reorder_batch_threshold,
             self.num_heads * self.dcp_world_size,
             self.mla_dims.kv_lora_rank,
-            get_kv_cache_spec_sliding_window(kv_cache_spec),
+            windows.pop() if len(windows) == 1 else None,
         )
 
     def update_draft_decode_metadata(self, _metadata: MLACommonMetadata) -> None:

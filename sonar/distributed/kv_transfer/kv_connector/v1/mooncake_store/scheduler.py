@@ -37,12 +37,13 @@ from sonar.v1.core.hybrid_checkpoint.frontier import FrontierIndex
 from sonar.v1.core.hybrid_checkpoint.keys import frontier_key
 from sonar.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager
 from sonar.v1.core.kv_cache_utils import (
+    is_mamba_align_group,
+    is_mamba_group,
     resolve_kv_cache_block_sizes,
 )
 from sonar.v1.core.sched.output import SchedulerOutput
 from sonar.v1.kv_cache_interface import (
     KVCacheConfig,
-    MambaSpec,
     get_mamba_prefill_checkpoint_position,
 )
 from sonar.v1.outputs import KVConnectorOutput
@@ -160,11 +161,7 @@ class MooncakeStoreScheduler:
 
         # Align with the engine's own scheduler_block_size and hash_block_size.
         self._block_size, self._hash_block_size = resolve_kv_cache_block_sizes(kv_cache_config, sonar_config)
-        mamba_groups = {
-            group_id: group.kv_cache_spec
-            for group_id, group in enumerate(store_groups)
-            if isinstance(group.kv_cache_spec, MambaSpec)
-        }
+        mamba_groups = {group_id: group for group_id, group in enumerate(store_groups) if is_mamba_group(group)}
         self._boundary_state_group_ids = frozenset(mamba_groups)
         if self.save_decode_cache and mamba_groups and kv_cache_config.prefix_cache_retention_interval == 0:
             # Decode checkpoints become reusable Store boundaries.
@@ -175,7 +172,7 @@ class MooncakeStoreScheduler:
         self._store_coord: MooncakeStoreCoordinator | None = None
         self.enable_partial_hash_hits = False
         if not self._capacity_only:
-            assert all(spec.mamba_cache_mode == "align" for spec in mamba_groups.values()), (
+            assert all(map(is_mamba_align_group, mamba_groups.values())), (
                 "MooncakeStoreScheduler requires mamba_cache_mode='align'"
             )
             self._store_coord = MooncakeStoreCoordinator.from_kv_cache_config(
@@ -522,7 +519,7 @@ class MooncakeStoreScheduler:
         pool = self._gpu_block_pool
         coord = self._store_coord
         assert coord is not None
-        block_sizes = [g.kv_cache_spec.block_size for g in coord.kv_cache_groups]
+        block_sizes = [g.block_size for g in coord.kv_cache_groups]
         for req_meta in requests:
             if not req_meta.can_save:
                 continue
@@ -731,7 +728,7 @@ class MooncakeStoreScheduler:
             *_partial_tail_non_mamba_puts(
                 coord,
                 req_meta,
-                [g.kv_cache_spec.block_size for g in coord.kv_cache_groups],
+                [g.block_size for g in coord.kv_cache_groups],
             ),
             *mamba_puts,
         ]

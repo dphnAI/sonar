@@ -803,7 +803,7 @@ def test_encoder_only_attention_ignores_default_causal(
             attn_type=AttentionType.ENCODER_ONLY,
             prefix=layer_name,
         )
-        spec = EncoderOnlyAttentionSpec(
+        spec = AttentionSpec(
             block_size=block_size,
             num_kv_heads=num_kv_heads,
             head_size=head_size,

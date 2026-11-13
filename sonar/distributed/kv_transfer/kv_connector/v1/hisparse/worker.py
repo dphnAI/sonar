@@ -22,6 +22,7 @@ from sonar.distributed.parallel_state import (
     get_tp_group,
 )
 from sonar.v1.core.kv_cache_utils import KVCacheBlockCopy
+from sonar.v1.core.single_type_kv_cache_manager import HiSparseHotManager
 from sonar.v1.hisparse.backend import get_hisparse_backend
 from sonar.v1.hisparse.layout import HISPARSE_HOT_SUFFIX
 from sonar.v1.hisparse.runtime import (
@@ -34,7 +35,6 @@ from sonar.v1.hisparse.runtime import (
 )
 from sonar.v1.hisparse.types import SparseKVPageTransfer, SparseKVRowMirror
 from sonar.v1.kv_cache_interface import (
-    HiSparseHotSpec,
     KVCacheConfig,
 )
 from sonar.v1.worker.utils import copy_kv_cache_blocks_inplace
@@ -188,7 +188,7 @@ class HiSparseConnectorWorker:
         cache_handles: list[HiSparseCacheHandle] = []
         cache_layer_names: list[str] = []
         for group in self.kv_cache_config.kv_cache_groups:
-            if not isinstance(group.kv_cache_spec, HiSparseHotSpec):
+            if not issubclass(group.manager_cls, HiSparseHotManager):
                 continue
             for cache_name in group.layer_names:
                 assert cache_name.endswith(HISPARSE_HOT_SUFFIX)

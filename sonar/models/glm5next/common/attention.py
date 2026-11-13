@@ -35,7 +35,12 @@ from sonar.models.glm5next.sparse_indexer import SparseAttnIndexerKpool
 from sonar.platforms import current_platform
 from sonar.utils.math_utils import cdiv, next_power_of_2
 from sonar.v1.attention.backends.mla.indexer import Glm5NextIndexerBackend
-from sonar.v1.kv_cache_interface import CircularBufferSpec, MLAAttentionSpec
+from sonar.v1.core.single_type_kv_cache_manager import CircularBufferManager
+from sonar.v1.kv_cache_interface import (
+    AttentionSpec,
+    KVCacheLayerConfig,
+    MLAAttentionSpec,
+)
 
 logger = init_logger(__name__)
 
@@ -105,14 +110,17 @@ class Glm5NextIndexerCache(DeepseekV32IndexerCache):
         assert index_kpool > 1, "Glm5NextIndexerCache expects index_kpool > 1"
         self._index_kpool = index_kpool
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig):
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
         from dataclasses import replace
 
-        spec = super().get_kv_cache_spec(sonar_config)
+        layer_config = super().get_kv_cache_config(sonar_config)
         # ``tokens_per_state`` is the KV-spec representation of kpool
         # compression in the current cache-layout API.
-        assert isinstance(spec, MLAAttentionSpec)
-        return replace(spec, tokens_per_state=self._index_kpool)
+        assert isinstance(layer_config.spec, MLAAttentionSpec)
+        return replace(
+            layer_config,
+            spec=replace(layer_config.spec, tokens_per_state=self._index_kpool),
+        )
 
     def get_attn_backend(self):
         return Glm5NextIndexerBackend
@@ -125,7 +133,7 @@ class Glm5NextTailCache(DeepseekV32IndexerCache):
     `ring` slots per request, overwritten in place by `pos % ring`
     as decode/spec-decode advances. Prefill seeds it (instead of discarding the
     tail raw K+gate); the connector transfers it across PD; decode reads it to
-    compress the boundary pool correctly. `CircularBufferSpec` provides the
+    compress the boundary pool correctly. `CircularBufferManager` provides the
     no-prune, 1-block/req allocation that lets the in-progress pool survive
     across steps and across transfer.
 
@@ -147,7 +155,7 @@ class Glm5NextTailCache(DeepseekV32IndexerCache):
         assert index_kpool > 1, "Glm5NextTailCache expects index_kpool > 1"
         self._index_kpool = index_kpool
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig):
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
         # The two head slots form [K, gate score] in the generic
         # [block, head, state, content] cache view.
         # Drafts are stashed before acceptance. With a one-pool ring, the
@@ -161,7 +169,7 @@ class Glm5NextTailCache(DeepseekV32IndexerCache):
             f"({self.cache_config.block_size}) must be a multiple of the "
             f"tail ring ({ring})"
         )
-        return CircularBufferSpec(
+        spec = AttentionSpec(
             block_size=ring,
             num_kv_heads=2,
             head_size=self.head_dim,
@@ -173,6 +181,7 @@ class Glm5NextTailCache(DeepseekV32IndexerCache):
             resume_catchup="decode",
             compression_ratio=self._index_kpool,
         )
+        return CircularBufferManager.layer_config(spec)
 
     def get_attn_backend(self):
         from sonar.v1.attention.backends.mla.indexer import KpoolTailBackend

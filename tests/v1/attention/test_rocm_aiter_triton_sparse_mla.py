@@ -187,8 +187,7 @@ def test_paged_prefill_indices_match_gathered_prefill(monkeypatch, model: str, c
     from sonar.v1.attention.ops.rocm_aiter_mla_sparse import (
         build_prefill_topk_ragged_indices,
     )
-    from sonar.v1.kv_cache_interface import SlidingWindowMLASpec
-    from tests.v1.attention.utils import create_sonar_config
+    from sonar.v1.kv_cache_interface import MLAAttentionSpec
 
     rocm = importlib.import_module(f"sonar.models.{model}.amd.rocm")
     builder_cls = (
@@ -225,12 +224,11 @@ def test_paged_prefill_indices_match_gathered_prefill(monkeypatch, model: str, c
             "sliding_window": window,
         },
     )
-    swa_spec = SlidingWindowMLASpec(
+    swa_spec = MLAAttentionSpec(
         block_size=block_size,
         num_kv_heads=1,
         head_size=512,
         dtype=torch.bfloat16,
-        sliding_window=window,
         cache_dtype_str="fp8_ds_mla",
         model_version="deepseek_v4",
     )
@@ -352,8 +350,7 @@ def _swa_forward_mqa_case(monkeypatch, rocm, builder_cls, layer_cls, num_heads: 
         quantize_and_insert_k_cache,
     )
     from sonar.v1.attention.backend import CommonAttentionMetadata
-    from sonar.v1.kv_cache_interface import SlidingWindowMLASpec
-    from tests.v1.attention.utils import create_sonar_config
+    from sonar.v1.kv_cache_interface import MLAAttentionSpec
 
     device = torch.device("cuda")
     head_dim, nope_dim, rope_dim = 512, 448, 64
@@ -392,12 +389,11 @@ def _swa_forward_mqa_case(monkeypatch, rocm, builder_cls, layer_cls, num_heads: 
         },
     )
     sonar_config.model_config.model_arch_config.total_num_attention_heads = num_heads
-    swa_spec = SlidingWindowMLASpec(
+    swa_spec = MLAAttentionSpec(
         block_size=block_size,
         num_kv_heads=1,
         head_size=head_dim,
         dtype=torch.bfloat16,
-        sliding_window=window,
         cache_dtype_str="fp8_ds_mla",
         model_version="deepseek_v4",
     )

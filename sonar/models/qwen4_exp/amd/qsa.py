@@ -41,10 +41,10 @@ from sonar.v1.attention.backend import (
     MultipleOf,
 )
 from sonar.v1.attention.ops import rocm_octave
+from sonar.v1.core.single_type_kv_cache_manager import FullAttentionManager
 from sonar.v1.kv_cache_interface import (
     AttentionSpec,
-    FullAttentionSpec,
-    KVCacheSpec,
+    KVCacheLayerConfig,
     get_kv_quant_mode,
 )
 from sonar.v1.worker.workspace import (
@@ -109,7 +109,7 @@ _QSA_CACHE_DTYPES: tuple[CacheDType, ...] = (
 
 
 class Qwen4ExpQSABackend(AttentionBackend):
-    """FullAttentionSpec backend used by the merged QSA owner.
+    """Full-attention backend used by the merged QSA owner.
 
     With an Octave `kv_cache_dtype` the main K/V cache holds one packed
     Octave slot per (token, KV head) and sparse attention runs the Octave
@@ -501,8 +501,8 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
     def get_attn_backend(self) -> type[AttentionBackend]:
         return self.attn_backend
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec:
-        return FullAttentionSpec(
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
+        spec = AttentionSpec(
             block_size=sonar_config.cache_config.block_size,
             num_kv_heads=self.num_kv_heads,
             head_size=self.head_dim,
@@ -510,6 +510,7 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
             dtype=self.kv_cache_torch_dtype,
             kv_quant_mode=get_kv_quant_mode(self.kv_cache_dtype),
         )
+        return FullAttentionManager.layer_config(spec)
 
     def _run_qsa(
         self,

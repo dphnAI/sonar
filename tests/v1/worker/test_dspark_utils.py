@@ -7,8 +7,9 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from tests.v1.core.utils import full_layer
 from sonar.config import ParallelConfig
-from sonar.v1.kv_cache_interface import FullAttentionSpec
+from sonar.v1.kv_cache_interface import AttentionSpec
 from sonar.v1.worker.gpu import model_runner
 from sonar.v1.worker.gpu.spec_decode.dflash.config import DFlashSpeculatorConfig
 from sonar.v1.worker.gpu.spec_decode.dflash.speculator import DFlashSpeculator
@@ -194,8 +195,12 @@ def test_attention_uses_draft_dcp_setting_inside_target_process_group(monkeypatc
 
 @pytest.mark.parametrize("draft_dcp_size", [1, 4])
 def test_runner_marks_only_replicated_draft_caches(monkeypatch, draft_dcp_size):
-    spec = FullAttentionSpec(block_size=16, num_kv_heads=1, head_size=64, dtype=torch.bfloat16)
-    monkeypatch.setattr(model_runner, "get_kv_cache_spec", lambda _: {"target": spec, "draft": spec})
+    layer = full_layer(AttentionSpec(block_size=16, num_kv_heads=1, head_size=64, dtype=torch.bfloat16))
+    monkeypatch.setattr(
+        model_runner,
+        "get_kv_cache_layer_configs",
+        lambda _: {"target": layer, "draft": layer},
+    )
     runner = object.__new__(model_runner.GPUModelRunner)
     runner.sonar_config = None
     runner.dcp_size = 4
@@ -203,7 +208,7 @@ def test_runner_marks_only_replicated_draft_caches(monkeypatch, draft_dcp_size):
     runner.speculator.dcp_size = draft_dcp_size
     runner.speculator.draft_attn_layer_names = {"draft"}
 
-    specs = runner.get_kv_cache_spec()
+    layer_configs = runner.get_kv_cache_layer_configs()
 
-    assert specs["target"].dcp_sharded
-    assert specs["draft"].dcp_sharded == (draft_dcp_size == 4)
+    assert layer_configs["target"].spec.dcp_sharded
+    assert layer_configs["draft"].spec.dcp_sharded == (draft_dcp_size == 4)

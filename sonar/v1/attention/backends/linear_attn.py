@@ -5,6 +5,9 @@ from dataclasses import dataclass
 import torch
 
 from sonar.config import CompilationConfig, SonarConfig
+from sonar.model_executor.layers.mamba.abstract import (
+    get_mamba_num_speculative_blocks,
+)
 from sonar.v1.attention.backend import (
     AttentionBackend,
     AttentionCGSupport,
@@ -59,6 +62,7 @@ class LinearAttentionMetadataBuilder(AttentionMetadataBuilder[LinearAttentionMet
         device: torch.device,
     ):
         super().__init__(kv_cache_spec, layer_names, sonar_config, device)
+        self.num_speculative_blocks = get_mamba_num_speculative_blocks(sonar_config)
 
     def build(
         self,
@@ -74,6 +78,7 @@ class LinearAttentionMetadataBuilder(AttentionMetadataBuilder[LinearAttentionMet
             common_attn_metadata.seq_lens,
             self.kv_cache_spec,
             self.sonar_config.cache_config.mamba_cache_mode,
+            self.num_speculative_blocks,
         )[:, 0]
 
         num_decodes, num_prefills, num_decode_tokens, num_prefill_tokens = split_decodes_and_prefills(
@@ -197,6 +202,7 @@ class BailingLinearAttentionMetadataBuilder(LinearAttentionMetadataBuilder):
             common_attn_metadata.seq_lens,
             self.kv_cache_spec,
             self.sonar_config.cache_config.mamba_cache_mode,
+            self.num_speculative_blocks,
         )
         if state_indices_tensor.dim() == 1:
             state_indices_tensor = state_indices_tensor.unsqueeze(-1)

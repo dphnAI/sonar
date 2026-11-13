@@ -45,7 +45,7 @@ def test_trtllm_prefill_query_offsets_use_a_persistent_buffer(monkeypatch):
     )
 
     block_size = 16
-    kv_cache_spec = FullAttentionSpec(
+    kv_cache_spec = AttentionSpec(
         block_size=block_size,
         num_kv_heads=sonar_config.model_config.get_num_kv_heads(sonar_config.parallel_config),
         head_size=sonar_config.model_config.get_head_size(),

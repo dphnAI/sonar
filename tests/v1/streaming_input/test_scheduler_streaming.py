@@ -10,6 +10,9 @@ import pytest
 import torch
 
 import sonar.v1.core.kv_cache_utils as kv_cache_utils
+from tests.v1.core.utils import create_scheduler as create_async_scheduler
+from tests.v1.core.utils import create_scheduler as create_spec_scheduler
+from tests.v1.core.utils import new_kv_cache_group
 from sonar.config import DeviceConfig, SonarConfig
 from sonar.multimodal.inputs import (
     MultiModalFeatureSpec,
@@ -26,9 +29,8 @@ from sonar.v1.core.kv_cache_utils import (
 from sonar.v1.core.sched.scheduler import Scheduler
 from sonar.v1.engine import FinishReason
 from sonar.v1.kv_cache_interface import (
-    FullAttentionSpec,
+    AttentionSpec,
     KVCacheConfig,
-    KVCacheGroupSpec,
 )
 from sonar.v1.outputs import DraftTokenIds, LogprobsLists, ModelRunnerOutput
 from sonar.v1.request import Request, RequestStatus, StreamingUpdate
@@ -84,9 +86,9 @@ def create_scheduler() -> Scheduler:
         num_blocks=1000,
         kv_cache_tensors=[],
         kv_cache_groups=[
-            KVCacheGroupSpec(
+            new_kv_cache_group(
                 ["layer"],
-                FullAttentionSpec(block_size=16, num_kv_heads=1, head_size=1, dtype=torch.float32),
+                AttentionSpec(block_size=16, num_kv_heads=1, head_size=1, dtype=torch.float32),
             )
         ],
     )

@@ -145,7 +145,7 @@ def test_b12x_attention_head_size_support(head_size: int, supported: bool) -> No
 
 def test_b12x_attention_uses_two_plane_nhd_cache() -> None:
     spec = B12xPagedAttentionBackend.customize_spec(
-        FullAttentionSpec(
+        AttentionSpec(
             block_size=128,
             num_kv_heads=4,
             head_size=128,

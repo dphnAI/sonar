@@ -54,7 +54,7 @@ from sonar.models.deepseek_v32.nvidia.model import (
     DeepseekV32Model,
 )
 from sonar.platforms import current_platform
-from sonar.v1.kv_cache_interface import MLAAttentionSpec
+from sonar.v1.kv_cache_interface import KVCacheLayerConfig, MLAAttentionSpec
 
 from .attention import (
     Dots3NoteFlashAttnPrefillBackend,
@@ -229,10 +229,13 @@ class Dots3NotePaddedMLAAttention(MLAAttention):
         assert physical_head_size >= self.head_size
         self.physical_head_size = physical_head_size
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> MLAAttentionSpec:
-        spec = super().get_kv_cache_spec(sonar_config)
-        assert isinstance(spec, MLAAttentionSpec)
-        return replace(spec, head_size=self.physical_head_size)
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
+        layer_config = super().get_kv_cache_config(sonar_config)
+        assert isinstance(layer_config.spec, MLAAttentionSpec)
+        return replace(
+            layer_config,
+            spec=replace(layer_config.spec, head_size=self.physical_head_size),
+        )
 
 
 class Dots3NoteFullAttention(DeepseekV2MLAAttention):

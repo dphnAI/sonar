@@ -250,13 +250,12 @@ def test_mla_kv_cache_spec_uses_layer_cache_dtype(
         head_size=kv_lora_rank + rope_dim,
         topk_buffer_width=None,
         indexer=None,
-        non_causal_multi_token_decode=False,
         sliding_window=None,
     )
     layer._uses_flat_kv_cache = MethodType(MLAAttention._uses_flat_kv_cache, layer)
     sonar_config = SimpleNamespace(cache_config=SimpleNamespace(block_size=64), model_config=None)
 
-    spec = MLAAttention.get_kv_cache_spec(layer, sonar_config)
+    spec = MLAAttention.get_kv_cache_config(layer, sonar_config).spec
 
     assert isinstance(spec, MLAAttentionSpec)
     assert spec.cache_dtype_str == cache_dtype
@@ -858,6 +857,7 @@ class MockMLAAttentionLayer(MLAAttention):
         self.v_head_dim = v_head_dim
         self.q_lora_rank = None
         self.kv_lora_rank = kv_lora_rank
+        self.sliding_window = None
 
         # Compute weight matrices from kv_b_proj (like MLAAttention does)
         # This replicates MLAAttention.process_weights_after_loading logic
@@ -891,7 +891,7 @@ class MockMLAAttentionLayer(MLAAttention):
     def get_attn_backend(self):
         raise NotImplementedError
 
-    def get_kv_cache_spec(self, sonar_config):
+    def get_kv_cache_config(self, sonar_config):
         raise NotImplementedError
 
     # test replica takes only the arguments the test passes
@@ -2016,7 +2016,6 @@ def _run_backend_correctness(
             num_kv_heads=sonar_config.model_config.get_num_kv_heads(sonar_config.parallel_config),
             head_size=sonar_config.model_config.get_head_size(),
             dtype=sonar_config.model_config.dtype,
-            sliding_window=sonar_config.model_config.get_sliding_window(),
             cache_dtype_str=kv_cache_dtype,
         )
 

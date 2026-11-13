@@ -33,10 +33,10 @@ from sonar.platforms import current_platform
 from sonar.utils.math_utils import cdiv
 from sonar.utils.network_utils import make_zmq_path
 from sonar.v1.core.sched.output import SchedulerOutput
-from sonar.v1.kv_cache_interface import (
-    FullAttentionSpec,
-    MambaSpec,
-    SlidingWindowSpec,
+from sonar.v1.core.single_type_kv_cache_manager import (
+    FullAttentionManager,
+    MambaManager,
+    SlidingWindowManager,
 )
 
 if TYPE_CHECKING:
@@ -86,10 +86,10 @@ class NixlBaseConnectorScheduler:
         self._is_hma_required = (
             not sonar_config.scheduler_config.disable_hybrid_kv_cache_manager
             # Also handle unlikely SW-only model case instead of checking num_groups>1.
-            and any(not isinstance(g.kv_cache_spec, FullAttentionSpec) for g in kv_cache_config.transfer_groups)
+            and any(not issubclass(g.manager_cls, FullAttentionManager) for g in kv_cache_config.transfer_groups)
         )
         self._has_mamba = kv_cache_config.has_mamba_layers
-        self._bounded_replay = any(g.kv_cache_spec.prefix_replay_tokens > 0 for g in kv_cache_config.kv_cache_groups)
+        self._bounded_replay = any(g.prefix_replay_tokens > 0 for g in kv_cache_config.kv_cache_groups)
 
         logger.info("Initializing NIXL Scheduler %s", engine_id)
         if sonar_config.scheduler_config.disable_hybrid_kv_cache_manager:
@@ -124,8 +124,8 @@ class NixlBaseConnectorScheduler:
         # Gather Sliding Window sizes for each kv cache group (if any) in number of
         # blocks per KV cache group. This is used to clip the local attention window.
         sw_sizes_tokens: list[tuple[int, int]] = [
-            (g.kv_cache_spec.sliding_window, g.kv_cache_spec.block_size)
-            if isinstance(g.kv_cache_spec, SlidingWindowSpec)
+            (p.sliding_window, g.block_size)
+            if isinstance(p := g.manager_config.params, SlidingWindowManager.Params)
             else (0, self.block_size)
             for g in kv_cache_config.transfer_groups
         ]
@@ -138,7 +138,9 @@ class NixlBaseConnectorScheduler:
         # Trailing scratch slots that mamba managers co-allocate per request
         # for speculative decoding; None for non-SSM groups.
         self._ssm_spec_blocks = [
-            g.kv_cache_spec.num_speculative_blocks if isinstance(g.kv_cache_spec, MambaSpec) else None
+            g.manager_config.params.num_speculative_blocks
+            if isinstance(g.manager_config.params, MambaManager.Params)
+            else None
             for g in kv_cache_config.transfer_groups
         ]
 

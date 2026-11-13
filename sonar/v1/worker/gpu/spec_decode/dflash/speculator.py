@@ -16,9 +16,9 @@ from sonar.model_executor.layers.attention_layer_base import AttentionLayerBase
 from sonar.triton_utils import tl, triton
 from sonar.v1.attention.backend import AttentionCGSupport
 from sonar.v1.attention.backends.utils import PAD_SLOT_ID
+from sonar.v1.core.single_type_kv_cache_manager import SlidingWindowManager
 from sonar.v1.kv_cache_interface import (
     KVCacheConfig,
-    get_kv_cache_spec_sliding_window,
 )
 from sonar.v1.worker.gpu.attn_utils import build_slot_mappings_by_layer
 from sonar.v1.worker.gpu.block_table import BlockTables
@@ -303,16 +303,8 @@ class DFlashSpeculator(DraftModelSpeculator):
         for groups in self.attn_groups:
             for group in groups:
                 builder = group.get_metadata_builder()
-                if hasattr(builder, "num_heads_q"):
-                    draft_builder = cast(Any, builder)
-                    draft_builder.num_heads_q = self.draft_model_config.get_num_attention_heads(
-                        self.sonar_config.parallel_config
-                    )
-                    draft_builder.num_heads_kv = self.draft_model_config.get_num_kv_heads(
-                        self.sonar_config.parallel_config
-                    )
-                    draft_builder.headdim = self.draft_model_config.get_head_size()
-                if getattr(builder, "aot_schedule", False) and get_kv_cache_spec_sliding_window(builder.kv_cache_spec):
+                kv_group = kv_cache_config.kv_cache_groups[group.kv_cache_group_id]
+                if getattr(builder, "aot_schedule", False) and issubclass(kv_group.manager_cls, SlidingWindowManager):
                     # `aot_schedule` belongs to FlashAttention's builder, not
                     # to the base class this loop is typed against.
                     builder.aot_schedule = False  # type: ignore[attr-defined]

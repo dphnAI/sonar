@@ -344,7 +344,7 @@ class _ReloadableAttentionLayer(
     def get_attn_backend(self):
         raise NotImplementedError
 
-    def get_kv_cache_spec(self, sonar_config):
+    def get_kv_cache_config(self, sonar_config):
         return None
 
     def process_weights_after_loading(self) -> None:

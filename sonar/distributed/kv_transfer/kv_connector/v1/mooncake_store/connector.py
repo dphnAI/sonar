@@ -153,18 +153,22 @@ class MooncakeStoreConnector(KVConnectorBase_V1, SupportsHMA):
 
     @staticmethod
     def _validate_kv_cache_config(sonar_config: SonarConfig, kv_cache_config: KVCacheConfig) -> None:
-        from sonar.v1.kv_cache_interface import CrossAttentionSpec, MambaSpec
+        from sonar.v1.core.single_type_kv_cache_manager import (
+            CrossAttentionManager,
+            MambaManager,
+        )
 
         unsupported: list[str] = []
         store_group_ids = kv_cache_config.prefix_cacheable_group_ids
         if not store_group_ids:
             raise ValueError("MooncakeStore requires at least one prefix-cacheable KV cache group")
         for group_id in store_group_ids:
-            spec = kv_cache_config.kv_cache_groups[group_id].kv_cache_spec
-            if isinstance(spec, CrossAttentionSpec):
-                unsupported.append(f"group {group_id}: CrossAttentionSpec")
-            if isinstance(spec, MambaSpec) and spec.mamba_cache_mode != "align":
-                unsupported.append(f"group {group_id}: mamba_cache_mode={spec.mamba_cache_mode!r} != 'align'")
+            config = kv_cache_config.kv_cache_groups[group_id].manager_config
+            if issubclass(config.manager_cls, CrossAttentionManager):
+                unsupported.append(f"group {group_id}: cross-attention")
+            params = config.params
+            if isinstance(params, MambaManager.Params) and params.mamba_cache_mode != "align":
+                unsupported.append(f"group {group_id}: mamba_cache_mode={params.mamba_cache_mode!r} != 'align'")
         pcp = sonar_config.parallel_config.prefill_context_parallel_size
         transfer = sonar_config.kv_transfer_config
         frontier = transfer is not None and transfer.kv_connector_extra_config.get("frontier_write_through", False)

@@ -23,7 +23,7 @@ from sonar.v1.attention.backends.mamba1_attn import Mamba1AttentionBackend
 from sonar.v1.attention.backends.mamba2_attn import Mamba2AttentionBackend
 from sonar.v1.attention.backends.registry import MambaAttentionBackendEnum
 from sonar.v1.attention.backends.short_conv_attn import ShortConvAttentionBackend
-from sonar.v1.kv_cache_interface import MambaSpec
+from sonar.v1.core.single_type_kv_cache_manager import MambaManager
 
 
 @pytest.mark.parametrize(("use_replayssm", "expected_blocks"), [(False, 3), (True, 0)])
@@ -35,6 +35,7 @@ def test_replayssm_does_not_reserve_speculative_state_blocks(use_replayssm, expe
         is_kv_cache_tp_replicated=False,
         use_flashinfer_replayssm=False,
         state_alignment=1,
+        get_kv_cache_checkpoint_alignment=lambda sonar_config: None,
     )
     sonar_config = SimpleNamespace(
         cache_config=SimpleNamespace(
@@ -46,11 +47,12 @@ def test_replayssm_does_not_reserve_speculative_state_blocks(use_replayssm, expe
         num_speculative_tokens=3,
     )
 
-    spec = MambaBase.get_kv_cache_spec(layer, sonar_config)
+    layer_config = MambaBase.get_kv_cache_config(layer, sonar_config)
 
-    assert spec is not None
-    assert isinstance(spec, MambaSpec)
-    assert spec.num_speculative_blocks == expected_blocks
+    assert layer_config is not None
+    manager_config = layer_config.manager_config
+    assert isinstance(manager_config.params, MambaManager.Params)
+    assert manager_config.params.num_speculative_blocks == expected_blocks
 
 
 @pytest.mark.parametrize("model_cls", [FalconH1ForCausalLM, GraniteMoeHybridForCausalLM, Zamba2ForCausalLM])

@@ -20,7 +20,7 @@ from sonar.v1.attention.backends.utils import (
     get_supported_kv_cache_layouts,
     record_kv_cache_layout,
 )
-from sonar.v1.kv_cache_interface import KVCacheSpec
+from sonar.v1.kv_cache_interface import KVCacheLayerConfig
 
 if TYPE_CHECKING:
     from sonar.v1.core.sched.output import GrammarOutput, SchedulerOutput
@@ -101,7 +101,7 @@ class WorkerBase:
         sonar_config.kernel_config.ir_op_priority.set_default()
         sonar.ir.set_default_torch_wrap(sonar_config.compilation_config.ir_enable_torch_wrap)
 
-    def get_kv_cache_spec(self) -> dict[str, KVCacheSpec]:
+    def get_kv_cache_layer_configs(self) -> dict[str, KVCacheLayerConfig]:
         """Get specifications for KV cache implementation."""
         raise NotImplementedError
 

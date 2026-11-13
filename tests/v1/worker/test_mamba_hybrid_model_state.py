@@ -8,6 +8,15 @@ import numpy as np
 import pytest
 import torch
 
+from tests.v1.attention.test_gdn_metadata_builder import (
+    DEVICE,
+    _common_attn_metadata,
+    _create_gdn_builder,
+)
+from tests.v1.attention.utils import (
+    BatchSpec,
+    create_sonar_config,
+)
 from sonar.config.compilation import CUDAGraphMode
 from sonar.config.mamba import MambaBackendEnum
 from sonar.platforms import current_platform
@@ -20,7 +29,8 @@ from sonar.v1.attention.backends.recoverssm_metadata import (
     RecoverSSMMetadata,
     RecoverSSMPostprocessMetadata,
 )
-from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheGroupSpec, MambaSpec
+from sonar.v1.core.single_type_kv_cache_manager import MambaManager
+from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheGroup, MambaSpec
 from sonar.v1.worker.gpu.input_batch import InputBatch, InputBuffers
 from sonar.v1.worker.gpu.model_states import mamba_hybrid
 from sonar.v1.worker.gpu.model_states.mamba_hybrid import (
@@ -128,9 +138,9 @@ def test_padded_prompt_tail_builds_as_spec_decode(
     mamba_metadata = build_attn_metadata.call_args.kwargs["model_specific_attn_metadata"]
     assert mamba_metadata.is_prefilling.tolist() == [False, False, True]
     builder = _create_gdn_builder(num_speculative_tokens=k)
-    common = create_common_attn_metadata(
-        BatchSpec(seq_lens=seq_lens, query_lens=query_lens), BLOCK_SIZE, DEVICE
-    ).replace(**mamba_metadata.get_extra_common_attn_kwargs(0, 3))
+    common = _common_attn_metadata(builder, BatchSpec(seq_lens=seq_lens, query_lens=query_lens)).replace(
+        **mamba_metadata.get_extra_common_attn_kwargs(0, 3)
+    )
     meta = builder.build(
         common_prefix_len=0,
         common_attn_metadata=common,
@@ -253,7 +263,12 @@ def test_replayssm_uses_built_mamba_decode_split(query_lens, seq_lens, prefillin
     kv_cache_config = KVCacheConfig(
         num_blocks=32,
         kv_cache_tensors=[],
-        kv_cache_groups=[KVCacheGroupSpec(group.layer_names, group.kv_cache_spec) for group in groups],
+        kv_cache_groups=[
+            KVCacheGroup.from_layers(
+                {name: MambaManager.layer_config(group.kv_cache_spec) for name in group.layer_names}
+            )
+            for group in groups
+        ],
     )
     num_reqs, num_tokens = len(query_lens), sum(query_lens)
     padded_reqs = len(expected) if expected is not None else num_reqs

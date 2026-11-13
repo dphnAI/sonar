@@ -71,10 +71,8 @@ from sonar.v1.attention.backend import (
 )
 from sonar.v1.kv_cache_interface import (
     AttentionSpec,
-    FullAttentionSpec,
     KVCacheSpec,
     KVQuantMode,
-    SlidingWindowSpec,
     is_quantized_kv_cache,
 )
 from sonar.v1.worker.cp_utils import (
@@ -146,6 +144,7 @@ class FA4DenseAttentionKernel(SonarJitKernel["FA4DenseAttentionKernel.CompileKey
         sonar_config: SonarConfig,
         kv_cache_spec: AttentionSpec,
         num_qo_heads: int,
+        window_size: tuple[int, int],
     ) -> list[CompileKey]:
         capability = current_platform.get_device_capability()
         major = capability.major if capability is not None else None
@@ -154,13 +153,10 @@ class FA4DenseAttentionKernel(SonarJitKernel["FA4DenseAttentionKernel.CompileKey
             or sonar_config.model_config.rswa_window is not None
             or kv_cache_spec.kv_quant_mode != KVQuantMode.NONE
             or kv_cache_spec.dtype not in FA4_DENSE_FLOAT_DTYPES
-            or not isinstance(kv_cache_spec, (FullAttentionSpec, SlidingWindowSpec))
         ):
             return []
         head_dim = kv_cache_spec.head_size
         page_size = kv_cache_spec.block_size
-        sliding_window = kv_cache_spec.sliding_window
-        window_size = (sliding_window - 1, 0) if sliding_window is not None else (-1, -1)
         softcap = float(getattr(sonar_config.model_config.hf_text_config, "attn_logit_softcapping", 0) or 0)
         if major in (10, 11) and head_dim == 256:
             q_stages = WarmupChoices(1, 2)
@@ -681,11 +677,17 @@ class FlashAttentionMetadataBuilder(AttentionMetadataBuilder[FlashAttentionMetad
             and self.model_config.hf_config.model_type in ("gemma4", "gemma4_unified")
             and fa_version == 4
         ):
-            _FA4_DENSE_ATTENTION_KERNEL.register_warmup(
-                sonar_config=sonar_config,
-                kv_cache_spec=kv_cache_spec,
-                num_qo_heads=self.num_heads_q,
-            )
+            window_sizes = {
+                getattr(layer.impl, "sliding_window", None)
+                for layer in get_layers_from_sonar_config(sonar_config, Attention, layer_names).values()
+            }
+            if len(window_sizes) == 1:
+                _FA4_DENSE_ATTENTION_KERNEL.register_warmup(
+                    sonar_config=sonar_config,
+                    kv_cache_spec=kv_cache_spec,
+                    num_qo_heads=self.num_heads_q,
+                    window_size=window_sizes.pop() or (-1, -1),
+                )
 
         self.dcp_world_size, self.dcp_rank = get_dcp_world_size_and_rank(kv_cache_spec.dcp_sharded)
 

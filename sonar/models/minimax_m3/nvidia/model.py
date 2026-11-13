@@ -132,9 +132,10 @@ from sonar.platforms import current_platform
 from sonar.sequence import IntermediateTensors
 from sonar.utils.flashinfer import is_flashinfer_autotuning
 from sonar.utils.torch_utils import kv_cache_dtype_str_to_dtype
+from sonar.v1.core.single_type_kv_cache_manager import FullAttentionManager
 from sonar.v1.kv_cache_interface import (
-    FullAttentionSpec,
-    KVCacheSpec,
+    AttentionSpec,
+    KVCacheLayerConfig,
     get_kv_quant_mode,
 )
 
@@ -988,9 +989,9 @@ class MiniMaxM3SparseAttention(nn.Module, AttentionLayerBase):
     def get_attn_backend(self) -> type[MiniMaxM3SparseBackend]:
         return self.attn_backend
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec | None:
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig | None:
         # Main GQA K/V cache. Block size may change after load, refresh it.
-        return FullAttentionSpec(
+        spec = AttentionSpec(
             block_size=sonar_config.cache_config.block_size,
             num_kv_heads=self.num_kv_heads,
             head_size=self.head_dim,
@@ -998,6 +999,7 @@ class MiniMaxM3SparseAttention(nn.Module, AttentionLayerBase):
             dtype=self.kv_cache_torch_dtype,
             kv_quant_mode=get_kv_quant_mode(self.kv_cache_dtype),
         )
+        return FullAttentionManager.layer_config(spec)
 
     def _qkv_proj_fused_epilogue(
         self,

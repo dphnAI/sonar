@@ -225,7 +225,7 @@ def test_aiter_kv_workspace_only_for_cache_readers(monkeypatch, default_sonar_co
         AiterFlashAttentionImpl,
         AiterFlashAttentionMetadataBuilder,
     )
-    from sonar.v1.kv_cache_interface import FullAttentionSpec
+    from sonar.v1.kv_cache_interface import AttentionSpec
 
     layer = Attention.__new__(Attention)
     torch.nn.Module.__init__(layer)
@@ -250,6 +250,6 @@ def test_aiter_kv_workspace_only_for_cache_readers(monkeypatch, default_sonar_co
             get_head_size=lambda: 64,
         ),
     )
-    spec = FullAttentionSpec(block_size=16, num_kv_heads=1, head_size=64, dtype=torch.bfloat16)
+    spec = AttentionSpec(block_size=16, num_kv_heads=1, head_size=64, dtype=torch.bfloat16)
     builder = AiterFlashAttentionMetadataBuilder(spec, ["attn"], default_sonar_config, torch.device("cpu"))
     assert (builder.kv_sharing_workspace is not None) == (sharing or bypass)

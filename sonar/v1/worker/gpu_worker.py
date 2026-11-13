@@ -104,7 +104,7 @@ from sonar.utils.torch_utils import set_random_seed, set_torch_threads_for_runti
 from sonar.utils.vmm_driver import vmm_unavailable_reason
 from sonar.v1.attention.backends.utils import record_kv_cache_layout
 from sonar.v1.core.sched.output import GrammarOutput, SchedulerOutput
-from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheSpec
+from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheLayerConfig
 from sonar.v1.outputs import (
     AsyncModelRunnerOutput,
     DraftTokenIds,
@@ -851,8 +851,8 @@ class Worker(WorkerBase):
             tp_rank += get_pcp_group().rank_in_group * parallel_config.tensor_parallel_size
         return {(pp_rank, tp_rank): metadata}
 
-    def get_kv_cache_spec(self) -> dict[str, KVCacheSpec]:
-        return self.model_runner.get_kv_cache_spec()
+    def get_kv_cache_layer_configs(self) -> dict[str, KVCacheLayerConfig]:
+        return self.model_runner.get_kv_cache_layer_configs()
 
     def update_max_model_len(self, max_model_len: int) -> None:
         """Update max_model_len after auto-fit to GPU memory.

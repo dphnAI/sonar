@@ -19,8 +19,7 @@ from sonar.v1.attention.backends.flashinfer import (
     FlashInferMetadataBuilder,
 )
 from sonar.v1.attention.backends.utils import PerLayerParameters
-from sonar.v1.kv_cache_interface import FullAttentionSpec
-from tests.v1.attention.utils import create_sonar_config
+from sonar.v1.kv_cache_interface import AttentionSpec
 
 
 def test_flashinfer_gqa_dcp_spec_decode_clamps_reorder_threshold(monkeypatch):
@@ -59,7 +58,7 @@ def test_flashinfer_gqa_dcp_spec_decode_clamps_reorder_threshold(monkeypatch):
         },
     )
 
-    kv_cache_spec = FullAttentionSpec(
+    kv_cache_spec = AttentionSpec(
         block_size=16,
         num_kv_heads=sonar_config.model_config.get_num_kv_heads(sonar_config.parallel_config),
         head_size=sonar_config.model_config.get_head_size(),

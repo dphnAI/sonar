@@ -6,21 +6,20 @@ from typing import TYPE_CHECKING
 
 from sonar.utils.math_utils import cdiv, round_up
 from sonar.v1.core.kv_cache_utils import (
+    is_mamba_group,
     resolve_dcp_kv_block_size,
     resolve_kv_cache_block_sizes,
 )
+from sonar.v1.core.single_type_kv_cache_manager import (
+    ChunkedLocalAttentionManager,
+    FullAttentionManager,
+    SlidingWindowManager,
+)
 from sonar.v1.kv_cache_interface import (
     AttentionSpec,
-    ChunkedLocalAttentionSpec,
-    FullAttentionSpec,
     KVCacheGroupRole,
     KVCacheSpec,
-    MambaSpec,
     MLAAttentionSpec,
-    SlidingWindowMLASpec,
-    SlidingWindowSpec,
-    UniformTypeKVCacheSpecs,
-    iter_layer_specs,
 )
 from sonar.v1.kv_offload.config import (
     OffloadingCacheConfig,
@@ -32,7 +31,7 @@ from sonar.v1.kv_offload.config import (
 
 if TYPE_CHECKING:
     from sonar.config import SonarConfig
-    from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheGroupSpec
+    from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheGroup
 
 
 def get_offloading_group_ids(kv_cache_config: "KVCacheConfig") -> tuple[int, ...]:
@@ -45,40 +44,28 @@ def get_offloading_group_ids(kv_cache_config: "KVCacheConfig") -> tuple[int, ...
     )
 
 
-def _group_kv_bytes_per_block(group: "KVCacheGroupSpec") -> int:
-    """Return the physical bytes occupied by one block of a cache group.
-
-    Worker configs may retain `UniformTypeKVCacheSpecs` while scheduler
-    configs flatten that wrapper to one representative per-layer spec.  Keep
-    the result invariant across those two representations.
-    """
-    spec = group.kv_cache_spec
-    if isinstance(spec, UniformTypeKVCacheSpecs):
-        return spec.page_size_bytes
-    return spec.page_size_bytes * len(group.layer_names)
-
-
-def get_sliding_window_size_in_chunks(kv_cache_spec: KVCacheSpec, tokens_per_chunk: int) -> int | None:
-    if isinstance(kv_cache_spec, SlidingWindowSpec):
-        assert kv_cache_spec.sliding_window > 0
+def get_sliding_window_size_in_chunks(kv_cache_group: "KVCacheGroup", tokens_per_chunk: int) -> int | None:
+    config = kv_cache_group.manager_config
+    if isinstance(config.params, SlidingWindowManager.Params):
+        assert config.params.sliding_window > 0
         return max(
-            cdiv(kv_cache_spec.sliding_window, tokens_per_chunk),
+            cdiv(config.params.sliding_window, tokens_per_chunk),
             cdiv(
-                kv_cache_spec.sliding_window - 1 + kv_cache_spec.extra_retained_tokens,
+                config.params.sliding_window - 1 + config.params.extra_retained_tokens,
                 tokens_per_chunk,
             ),
         )
 
-    if isinstance(kv_cache_spec, ChunkedLocalAttentionSpec):
+    if isinstance(config.params, ChunkedLocalAttentionManager.Params):
         # Attention never reaches back past one chunk
-        assert kv_cache_spec.attention_chunk_size > 0
-        return cdiv(kv_cache_spec.attention_chunk_size, tokens_per_chunk)
+        assert config.params.attention_chunk_size > 0
+        return cdiv(config.params.attention_chunk_size, tokens_per_chunk)
 
-    if isinstance(kv_cache_spec, MambaSpec):
+    if is_mamba_group(kv_cache_group):
         # Mamba depends on a single state
         return 1
 
-    assert isinstance(kv_cache_spec, FullAttentionSpec)
+    assert issubclass(kv_cache_group.manager_cls, FullAttentionManager)
     return None
 
 
@@ -101,8 +88,7 @@ def build_offloading_config(
         raise ValueError("KV offloading found no eligible cache groups.")
 
     group_tokens_per_block = tuple(
-        resolve_dcp_kv_block_size(group.kv_cache_spec, parallel_config.decode_context_parallel_size)
-        for _, group in selected_groups
+        resolve_dcp_kv_block_size(group, parallel_config.decode_context_parallel_size) for _, group in selected_groups
     )
     _, tokens_per_hash = resolve_kv_cache_block_sizes(kv_cache_config, sonar_config)
     for tokens_per_block in group_tokens_per_block:
@@ -154,10 +140,7 @@ def build_offloading_config(
             group_id=group_id,
             tokens_per_block=tokens_per_block,
             layer_names=tuple(group.layer_names),
-            sliding_window_size_in_chunks=get_sliding_window_size_in_chunks(
-                next(iter(iter_layer_specs(group.kv_cache_spec))),
-                tokens_per_block * blocks_per_chunk,
-            ),
+            sliding_window_size_in_chunks=get_sliding_window_size_in_chunks(group, tokens_per_block * blocks_per_chunk),
         )
         for (group_id, group), tokens_per_block in zip(selected_groups, group_tokens_per_block)
     )
@@ -174,7 +157,7 @@ def build_offloading_config(
         total_gpu_kv_bytes = kv_cache_config.kv_cache_tensors[0].size
         worker_kv_bytes_per_block = total_gpu_kv_bytes // kv_cache_config.num_blocks
     elif kv_cache_config.num_blocks > 0:
-        worker_kv_bytes_per_block = sum(_group_kv_bytes_per_block(group) for _, group in selected_groups)
+        worker_kv_bytes_per_block = sum(group.page_size_bytes for _, group in selected_groups)
 
     replicated_layout = (
         sonar_config.model_config.use_mla
@@ -202,30 +185,32 @@ def build_offloading_config(
         tp_size = parallel_config.tensor_parallel_size
         total_kv_heads = sonar_config.model_config.get_total_num_kv_heads()
 
-        def spec_certifiable(spec: KVCacheSpec) -> bool:
+        def spec_certifiable(group: "KVCacheGroup", spec: KVCacheSpec) -> bool:
             """Conservative static mirror of _layer_mapping's per-layer checks."""
             if not isinstance(spec, AttentionSpec):
                 return False
             if spec.kv_quant_mode.is_per_token_head:
                 return False
-            if type(spec) is MLAAttentionSpec:
+            if type(spec) is MLAAttentionSpec and issubclass(group.manager_cls, FullAttentionManager):
                 return spec.tokens_per_state == 1 and spec.real_page_size_bytes % spec.block_size == 0
-            if isinstance(spec, (SlidingWindowMLASpec, MLAAttentionSpec)):
+            if isinstance(spec, MLAAttentionSpec):
                 return False
-            if not isinstance(spec, (FullAttentionSpec, SlidingWindowSpec)):
+            if not (
+                issubclass(group.manager_cls, FullAttentionManager)
+                or issubclass(group.manager_cls, SlidingWindowManager)
+            ):
                 return False
             return (total_kv_heads % tp_size == 0 or tp_size % total_kv_heads == 0) and spec.num_kv_heads == max(
                 1, total_kv_heads // tp_size
             )
 
-        # UniformTypeKVCacheSpecs groups (e.g. MLA plus its DSA indexer) hold
-        # one spec per layer; certify per layer, as the mapping derivation does.
+        # Certify per layer, as the mapping derivation does.
         layer_specs = [
-            spec for group in kv_cache_config.kv_cache_groups for spec in iter_layer_specs(group.kv_cache_spec)
+            (group, spec) for group in kv_cache_config.kv_cache_groups for spec in group.kv_cache_specs.values()
         ]
         is_parallelism_agnostic = (
             len(layer_specs) > 0
-            and all(spec_certifiable(spec) for spec in layer_specs)
+            and all(spec_certifiable(group, spec) for group, spec in layer_specs)
             and parallel_config.decode_context_parallel_size == 1
             and parallel_config.prefill_context_parallel_size == 1
             and parallel_config.world_size == tp_size
@@ -235,9 +220,7 @@ def build_offloading_config(
         replicated_layout = (
             is_parallelism_agnostic
             and all(
-                type(spec) is MLAAttentionSpec
-                for _, group in selected_groups
-                for spec in iter_layer_specs(group.kv_cache_spec)
+                type(spec) is MLAAttentionSpec for _, group in selected_groups for spec in group.kv_cache_specs.values()
             )
             and parallel_config.nnodes_within_dp == 1
             and (parallel_config.world_size == 1 or parallel_config.distributed_executor_backend == "mp")

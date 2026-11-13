@@ -8,6 +8,7 @@ from typing import Protocol
 import pytest
 import torch
 
+from tests.v1.core.utils import new_kv_cache_group
 from sonar.config import SonarConfig, set_current_sonar_config
 from sonar.models.glm5next.common.attention import Glm5NextIndexerCache
 from sonar.v1.attention.backend import MultipleOf
@@ -45,7 +46,7 @@ def _kpool_storage_spec(manager_block: int) -> MLAAttentionSpec:
             cache_config=SimpleNamespace(block_size=manager_block),
             index_kpool=INDEX_KPOOL,
         )
-        spec = cache.get_kv_cache_spec(SonarConfig())
+        spec = cache.get_kv_cache_config(SonarConfig()).spec
     assert isinstance(spec, MLAAttentionSpec)
     return spec
 
@@ -64,7 +65,7 @@ class _KernelBlockSizeBackend(Protocol):
 
 def _prepare(spec: MLAAttentionSpec, backends: list[type[_KernelBlockSizeBackend]]) -> list[int]:
     kv_cache_config = SimpleNamespace(
-        kv_cache_groups=[SimpleNamespace(kv_cache_spec=spec, layer_names=[])],
+        kv_cache_groups=[new_kv_cache_group(["layer"], spec)],
         kv_cache_tensors=[],
     )
     attn_groups = [[SimpleNamespace(backend=backend, kv_cache_spec=spec) for backend in backends]]

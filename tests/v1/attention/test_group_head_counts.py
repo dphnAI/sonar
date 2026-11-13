@@ -16,7 +16,7 @@ from sonar.v1.attention.backends.cpu_attn import (
     CPUAttentionMetadataBuilder,
 )
 from sonar.v1.attention.backends.flash_attn import FlashAttentionMetadataBuilder
-from sonar.v1.kv_cache_interface import FullAttentionSpec
+from sonar.v1.kv_cache_interface import AttentionSpec
 
 requires_cpu = pytest.mark.skipif(not current_platform.is_cpu(), reason="CPU attention backend")
 
@@ -252,7 +252,7 @@ def _triton_builder(
     else:
         sonar_config.compilation_config.cudagraph_mode = CUDAGraphMode.FULL_AND_PIECEWISE
         sonar_config.compilation_config.cudagraph_capture_sizes = capture_sizes
-    kv_cache_spec = FullAttentionSpec(
+    kv_cache_spec = AttentionSpec(
         block_size=16,
         num_kv_heads=spec_num_kv_heads,
         head_size=spec_head_size,
@@ -335,6 +335,6 @@ def test_flashinfer_cudagraph_support_ignores_model_heads(monkeypatch, spec_kv_h
         attention_config=SimpleNamespace(use_non_causal=False),
         model_config=SimpleNamespace(get_num_attention_heads=lambda _: 24, get_num_kv_heads=lambda _: 4),
     )
-    spec = FullAttentionSpec(block_size=16, num_kv_heads=spec_kv_heads, head_size=128, dtype=torch.bfloat16)
+    spec = AttentionSpec(block_size=16, num_kv_heads=spec_kv_heads, head_size=128, dtype=torch.bfloat16)
     support = backend.FlashInferMetadataBuilder.get_cudagraph_support(config, spec)
     assert support == backend.AttentionCGSupport.UNIFORM_BATCH

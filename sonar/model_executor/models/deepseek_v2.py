@@ -112,7 +112,12 @@ from sonar.v1.attention.backends.mla.index_group import (
 from sonar.v1.attention.backends.mla.indexer import (
     DeepseekV32IndexerBackend,
 )
-from sonar.v1.kv_cache_interface import KVCacheSpec, MLAAttentionSpec, SparseCacheRole
+from sonar.v1.core.single_type_kv_cache_manager import FullAttentionManager
+from sonar.v1.kv_cache_interface import (
+    KVCacheLayerConfig,
+    MLAAttentionSpec,
+    SparseCacheRole,
+)
 
 from .interfaces import (
     MixtureOfExperts,
@@ -622,8 +627,8 @@ class DeepseekV32IndexerCache(torch.nn.Module, AttentionLayerBase):
         # kv_cache_as_quant_view index a 3-D block-major cache.
         self.kv_cache = kv_cache.squeeze(1)
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec:
-        return MLAAttentionSpec(
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
+        spec = MLAAttentionSpec(
             block_size=self.cache_config.block_size,
             num_kv_heads=1,
             max_tp_shards=1,
@@ -631,6 +636,7 @@ class DeepseekV32IndexerCache(torch.nn.Module, AttentionLayerBase):
             dtype=self.dtype,
             cache_role=SparseCacheRole.INDEXER,
         )  # Only has one vector instead of K + V
+        return FullAttentionManager.layer_config(spec)
 
     def forward(self): ...
 

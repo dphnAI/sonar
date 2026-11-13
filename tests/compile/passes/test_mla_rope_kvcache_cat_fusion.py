@@ -147,7 +147,7 @@ class MLARoPEKVCacheCatTestModel(torch.nn.Module):
 
         # Initialize attn MetadataBuilder
         self.builder = self.attn_backend.get_builder_cls()(
-            kv_cache_spec=self.mla_attn.get_kv_cache_spec(sonar_config),
+            kv_cache_spec=self.mla_attn.get_kv_cache_config(sonar_config).spec,
             layer_names=[self.mla_attn.layer_name],
             sonar_config=sonar_config,
             device=device,

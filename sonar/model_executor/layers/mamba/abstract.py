@@ -13,7 +13,8 @@ from sonar.utils.torch_utils import get_dtype_size
 from sonar.v1.attention.backend import AttentionBackend
 from sonar.v1.attention.backends.registry import MambaAttentionBackendEnum
 from sonar.v1.attention.selector import get_mamba_attn_backend
-from sonar.v1.kv_cache_interface import KVCacheSpec, MambaSpec
+from sonar.v1.core.single_type_kv_cache_manager import MambaManager
+from sonar.v1.kv_cache_interface import KVCacheLayerConfig, MambaSpec
 
 
 class MambaBase(AttentionLayerBase):
@@ -78,15 +79,18 @@ class MambaBase(AttentionLayerBase):
         """
         return None
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec | None:
-        cache_config = sonar_config.cache_config
-        compact = cache_config.use_kda_recoverssm and not cache_config.use_replayssm
-        if compact and not self.supports_compact_spec_state:
-            raise ValueError(f"{type(self).__name__} does not support compact speculative state")
-        mamba_block_size = cache_config.mamba_block_size
+    def get_kv_cache_checkpoint_alignment(self, sonar_config: SonarConfig) -> int | None:
+        """Token alignment of the prefill checkpoints this layer's KV cache
+        reserves a block for, or None to reserve none. Read by both the KV
+        cache manager config and the layer's metadata builder.
+        """
+        return None
+
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig | None:
+        mamba_block_size = sonar_config.cache_config.mamba_block_size
         assert mamba_block_size is not None
         page_size_padded = sonar_config.cache_config.mamba_page_size_padded
-        return MambaSpec(
+        spec = MambaSpec(
             shapes=tuple(self.get_state_shape()),
             dtypes=self.get_state_dtype(),
             state_alignment=self.state_alignment,
@@ -95,17 +99,42 @@ class MambaBase(AttentionLayerBase):
             page_size_padded=page_size_padded,
             mamba_type=self.mamba_type,
             tp_replicated=self.is_kv_cache_tp_replicated,
-            mamba_cache_mode=cache_config.mamba_cache_mode,
-            # ReplaySSM and RecoverSSM verify from one checkpoint rather than
-            # writing a recurrent state for every draft position.
-            num_speculative_blocks=(
-                0 if cache_config.use_replayssm or compact else sonar_config.num_speculative_tokens
-            ),
+        )
+        checkpoint_alignment = self.get_kv_cache_checkpoint_alignment(sonar_config)
+        return MambaManager.layer_config(
+            spec,
+            mamba_cache_mode=sonar_config.cache_config.mamba_cache_mode,
+            num_speculative_blocks=get_mamba_num_speculative_blocks(sonar_config),
+            num_prefill_checkpoint_blocks=int(checkpoint_alignment is not None),
+            prefill_checkpoint_alignment=checkpoint_alignment,
         )
 
     def get_attn_backend(self) -> type[AttentionBackend]:
         """Get the attention backend class for this Mamba layer."""
         return get_mamba_attn_backend(self.mamba_type)
+
+
+def get_mamba_num_speculative_blocks(sonar_config: SonarConfig) -> int:
+    """State blocks each request reserves for draft tokens."""
+    # ReplaySSM verifies the whole window off one checkpoint, so it never
+    # writes the baseline's per-draft-token state slots.
+    if sonar_config.cache_config.use_replayssm:
+        return 0
+    return sonar_config.num_speculative_tokens
+
+
+def get_kv_cache_checkpoint_alignment(sonar_config: SonarConfig, layer_names: list[str]) -> int | None:
+    """The checkpoint alignment the Mamba layers in `layer_names` share."""
+    alignments = {
+        layer.get_kv_cache_checkpoint_alignment(sonar_config)
+        for layer in get_layers_from_sonar_config(
+            sonar_config,
+            MambaBase,  # type: ignore[type-abstract]
+            layer_names,
+        ).values()
+    }
+    assert len(alignments) <= 1, f"Mixed checkpoint alignments: {alignments}"
+    return alignments.pop() if alignments else None
 
 
 def get_mamba_prefill_checkpoint_alignment(sonar_config: SonarConfig) -> int | None:

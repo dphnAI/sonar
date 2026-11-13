@@ -12,8 +12,7 @@ from sonar.v1.attention.backends.triton_attn import TritonAttentionMetadataBuild
 from sonar.v1.attention.backends.triton_attn_diffkv import (
     TritonAttentionDiffKVMetadataBuilder,
 )
-from sonar.v1.kv_cache_interface import FullAttentionSpec
-from tests.v1.attention.utils import BatchSpec, create_common_attn_metadata
+from sonar.v1.kv_cache_interface import AttentionSpec
 
 
 # 64 segments only while num_seqs * num_kv_heads * 16 < 188 SMs on SM12.0 and
@@ -52,7 +51,7 @@ def test_split_k_segments_follow_sm_occupancy(
         speculative_config=None,
         compilation_config=SimpleNamespace(cudagraph_mode=CUDAGraphMode.NONE, static_forward_context={}),
     )
-    spec = FullAttentionSpec(block_size=16, num_kv_heads=num_kv_heads, head_size=128, dtype=torch.bfloat16)
+    spec = AttentionSpec(block_size=16, num_kv_heads=num_kv_heads, head_size=128, dtype=torch.bfloat16)
     builder = builder_cls(spec, ["layer.0"], config, "cpu")
     batch = BatchSpec(seq_lens=[128] * num_seqs, query_lens=[query_len] * num_seqs)
     metadata = builder.build(0, create_common_attn_metadata(batch, 16, "cpu"))
@@ -88,7 +87,7 @@ def _draft_builder(builder_cls, rswa_window: int | None):
         speculative_config=None,
         compilation_config=SimpleNamespace(cudagraph_mode=CUDAGraphMode.NONE, static_forward_context={}),
     )
-    spec = FullAttentionSpec(block_size=16, num_kv_heads=1, head_size=128, dtype=torch.bfloat16)
+    spec = AttentionSpec(block_size=16, num_kv_heads=1, head_size=128, dtype=torch.bfloat16)
     return builder_cls(spec, ["layer.0"], config, "cpu")
 
 

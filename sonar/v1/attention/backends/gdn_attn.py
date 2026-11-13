@@ -10,6 +10,10 @@ import torch
 
 from sonar._aiter_ops import rocm_aiter_ops
 from sonar.config import SonarConfig
+from sonar.model_executor.layers.mamba.abstract import (
+    get_kv_cache_checkpoint_alignment,
+    get_mamba_num_speculative_blocks,
+)
 from sonar.model_executor.layers.mamba.checkpoint import (
     MambaPrefillCheckpointBuilder,
     MambaPrefillCheckpointMetadata,
@@ -162,12 +166,14 @@ class GDNAttentionMetadataBuilder(AttentionMetadataBuilder[GDNAttentionMetadata]
         device: torch.device,
     ):
         super().__init__(kv_cache_spec, layer_names, sonar_config, device)
+        self.num_speculative_blocks = get_mamba_num_speculative_blocks(sonar_config)
+        self.checkpoint_alignment = get_kv_cache_checkpoint_alignment(sonar_config, layer_names)
         self.compilation_config = sonar_config.compilation_config
         self.speculative_config = sonar_config.speculative_config
         self._adaptive_verification = bool(
             self.speculative_config and self.speculative_config.enable_adaptive_verification
         )
-        self.checkpoint_builder = MambaPrefillCheckpointBuilder(sonar_config, kv_cache_spec)
+        self.checkpoint_builder = MambaPrefillCheckpointBuilder(sonar_config, kv_cache_spec, self.checkpoint_alignment)
         from sonar.model_executor.layers.mamba.gdn.qwen_gdn_linear_attn import (
             _resolve_gdn_prefill_backend,
         )
@@ -177,7 +183,7 @@ class GDNAttentionMetadataBuilder(AttentionMetadataBuilder[GDNAttentionMetadata]
         self._check_chunk_metadata_override(type(self), self.gdn_prefill_backend)
         # Only the Qwen GDN layer opts in on FlashInfer; KDA layers sharing this
         # backend export checkpoints their own way.
-        checkpoint_alignment = kv_cache_spec.prefill_checkpoint_alignment
+        checkpoint_alignment = self.checkpoint_alignment
         self.plan_flashinfer_checkpoints = (
             self.gdn_prefill_backend == "flashinfer"
             and checkpoint_alignment is not None
@@ -337,6 +343,7 @@ class GDNAttentionMetadataBuilder(AttentionMetadataBuilder[GDNAttentionMetadata]
                 m.seq_lens,
                 self.kv_cache_spec,
                 self.sonar_config.cache_config.mamba_cache_mode,
+                self.num_speculative_blocks,
             )
 
         uniform_spec_sequence_length = None

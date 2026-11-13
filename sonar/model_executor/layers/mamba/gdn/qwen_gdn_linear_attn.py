@@ -6,7 +6,6 @@ import functools
 import itertools
 import os
 from collections.abc import Callable
-from dataclasses import replace
 from typing import Literal
 
 import torch
@@ -100,7 +99,6 @@ from sonar.v1.attention.backends.gdn_attn import (
     FLASHINFER_GDN_CHECKPOINT_ALIGNMENT,
     GDNAttentionMetadata,
 )
-from sonar.v1.kv_cache_interface import KVCacheSpec, MambaSpec
 from sonar.v1.worker.workspace import current_workspace_manager
 
 # Optional ROCm AITER Triton kernels for the GDN decode path.
@@ -852,18 +850,13 @@ class QwenGatedDeltaNetAttention(GatedDeltaNetAttention):
     def get_prefill_checkpoint_alignment(self) -> int | None:
         return self._checkpoint_alignment
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec | None:
-        spec = super().get_kv_cache_spec(sonar_config)
-        if not self._exports_checkpoints or not isinstance(spec, MambaSpec):
-            return spec
+    def get_kv_cache_checkpoint_alignment(self, sonar_config: SonarConfig) -> int | None:
+        if not self._exports_checkpoints:
+            return None
         # FlashInfer emits states at one stride for the whole batch, the gcd of
         # the offsets; keeping every offset on the prefix-cache grid keeps that
         # stride a multiple of the grid, which bounds the states emitted.
-        return replace(
-            spec,
-            num_prefill_checkpoint_blocks=1,
-            prefill_checkpoint_alignment=get_mamba_prefill_checkpoint_grid(sonar_config),
-        )
+        return get_mamba_prefill_checkpoint_grid(sonar_config)
 
     @functools.cached_property
     def _exports_checkpoints(self) -> bool:

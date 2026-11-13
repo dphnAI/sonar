@@ -16,7 +16,7 @@ from sonar.v1.attention.backend import (
     subclass_attention_backend,
 )
 from sonar.v1.attention.selector import get_attn_backend
-from sonar.v1.kv_cache_interface import KVCacheSpec
+from sonar.v1.kv_cache_interface import KVCacheLayerConfig
 
 
 @functools.lru_cache
@@ -89,6 +89,6 @@ class EncoderOnlyAttention(Attention):
             **kwargs,
         )
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec | None:
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig | None:
         # Does not need KV cache
         return None

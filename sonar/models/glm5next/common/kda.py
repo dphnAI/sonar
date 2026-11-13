@@ -2,11 +2,6 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """GLM-5.3-Flash KDA layer with separate convolutions and a bounded safe gate."""
 
-import functools
-from collections.abc import Sequence
-from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING
-
 import torch
 from torch import nn
 from transformers import Glm5NextTextConfig
@@ -52,9 +47,7 @@ from sonar.model_executor.utils import (
 from sonar.platforms import current_platform
 from sonar.third_party.flash_linear_attention.ops.kda import FusedRMSNormGated
 from sonar.third_party.flash_linear_attention.ops.l2norm import l2norm_fwd_block
-from sonar.v1.attention.backend import AttentionBackend
-from sonar.v1.attention.backends.gdn_attn import GDNAttentionMetadata, PCPGDNAttentionBackend
-from sonar.v1.kv_cache_interface import MambaSpec
+from sonar.v1.attention.backends.gdn_attn import GDNAttentionMetadata
 from sonar.v1.worker.workspace import current_workspace_manager
 
 if TYPE_CHECKING:
@@ -251,15 +244,8 @@ class Glm5NextLinearAttention(GatedDeltaNetAttention):
     conv_size: int
     supports_compact_spec_state = True
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> MambaSpec:
-        spec = super().get_kv_cache_spec(sonar_config)
-        assert isinstance(spec, MambaSpec)
-        alignment = kda_prefill_checkpoint_alignment(self.kda_prefill_backend)
-        return replace(
-            spec,
-            num_prefill_checkpoint_blocks=int(alignment is not None),
-            prefill_checkpoint_alignment=alignment,
-        )
+    def get_kv_cache_checkpoint_alignment(self, sonar_config: SonarConfig) -> int | None:
+        return kda_prefill_checkpoint_alignment(self.kda_prefill_backend)
 
     def get_state_dtype(
         self,

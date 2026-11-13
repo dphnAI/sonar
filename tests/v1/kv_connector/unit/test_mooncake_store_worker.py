@@ -18,6 +18,14 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 
+from tests.v1.attention.utils import dense_kv_cache_views
+from tests.v1.kv_connector.unit.offloading_connector.utils import (
+    circular_buffer_layer,
+    make_kv_cache_group,
+    make_kv_cache_group_from_specs,
+    mamba_layer,
+    sliding_window_layer,
+)
 from sonar.distributed import mooncake_store
 from sonar.distributed.kv_events import KVEventAggregator
 from sonar.distributed.kv_transfer.kv_connector.v1.mooncake import (
@@ -58,10 +66,8 @@ from sonar.model_executor.layers.mamba.mamba_utils import get_conv_state_layout
 from sonar.v1.attention.backends.utils import NULL_BLOCK_ID
 from sonar.v1.core.kv_cache_utils import BlockHash, maybe_convert_block_hash
 from sonar.v1.kv_cache_interface import (
-    CircularBufferSpec,
-    FullAttentionSpec,
+    AttentionSpec,
     KVCacheConfig,
-    KVCacheGroupSpec,
     MambaSpec,
 )
 from sonar.v1.kv_cache_layout import KVCacheLayout
@@ -116,11 +122,11 @@ class _RecordingBlockHashes:
 
 
 def _default_send_coord() -> mooncake_store_worker.MooncakeStoreCoordinator:
-    from sonar.v1.kv_cache_interface import FullAttentionSpec, KVCacheGroupSpec
+    from sonar.v1.kv_cache_interface import AttentionSpec
 
-    spec = FullAttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
+    spec = AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
     return mooncake_store_worker.MooncakeStoreCoordinator(
-        [KVCacheGroupSpec(["layer0"], spec)],
+        [make_kv_cache_group(["layer0"], spec)],
         scheduler_block_size=16,
         hash_block_size=16,
     )
@@ -163,7 +169,7 @@ def _make_tp_shared_db(
         tp_rank=tp_rank,
         store_chunk_size=chunk_size,
         layer_specs=(
-            FullAttentionSpec(
+            AttentionSpec(
                 block_size=block_size,
                 num_kv_heads=local_heads,
                 head_size=content_size // 2,
@@ -224,14 +230,14 @@ def _make_store_recving_thread(
     disk_offload_buffer_budget_bytes: int | None = None,
     is_hma_required: bool = False,
 ) -> mooncake_store_worker.KVCacheStoreRecvingThread:
-    from sonar.v1.kv_cache_interface import FullAttentionSpec, KVCacheGroupSpec
+    from sonar.v1.kv_cache_interface import AttentionSpec
 
     token_database = ChunkedTokenDatabase(KeyMetadata("test-model", 0, 0, 0, 0), chunk_size=16)
     token_database.set_kv_caches_base_addr([0x1000])
     token_database.set_block_len([256])
-    spec = FullAttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
+    spec = AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
     coord = mooncake_store_worker.MooncakeStoreCoordinator(
-        [KVCacheGroupSpec(["layer0"], spec)],
+        [make_kv_cache_group(["layer0"], spec)],
         scheduler_block_size=16,
         hash_block_size=16,
     )
@@ -415,9 +421,12 @@ def _make_kv_cache_config(
     prefix_cache_retention_interval: int | None = 0,
 ) -> object:
     """Minimal single-group KVCacheConfig for topology tests."""
-    from sonar.v1.kv_cache_interface import KVCacheConfig
+    from sonar.v1.kv_cache_interface import (
+        AttentionSpec,
+        KVCacheConfig,
+    )
 
-    spec = FullAttentionSpec(
+    spec = AttentionSpec(
         block_size=block_size,
         num_kv_heads=num_kv_heads,
         head_size=64,
@@ -426,16 +435,15 @@ def _make_kv_cache_config(
     return KVCacheConfig(
         num_blocks=10,
         kv_cache_tensors=[],
-        kv_cache_groups=[KVCacheGroupSpec(["layer0"], spec)],
+        kv_cache_groups=[make_kv_cache_group(["layer0"], spec)],
         prefix_cache_retention_interval=prefix_cache_retention_interval,
     )
 
 
 def _make_hybrid_gdn_kv_cache_config(tp_size: int, conv_layout: str = "DS") -> KVCacheConfig:
     from sonar.v1.attention.backends.registry import MambaAttentionBackendEnum
-    from sonar.v1.kv_cache_interface import MambaSpec
 
-    full = FullAttentionSpec(
+    full = AttentionSpec(
         block_size=1600 // tp_size,
         num_kv_heads=1,
         head_size=64,
@@ -445,7 +453,7 @@ def _make_hybrid_gdn_kv_cache_config(tp_size: int, conv_layout: str = "DS") -> K
     conv_shape = (6 * local_factor, 3)
     if conv_layout == "SD":
         conv_shape = conv_shape[::-1]
-    gdn = MambaSpec(
+    gdn = mamba_layer(
         block_size=16,
         shapes=(conv_shape, (local_factor, 2, 2)),
         dtypes=(torch.uint8, torch.uint8),
@@ -456,8 +464,8 @@ def _make_hybrid_gdn_kv_cache_config(tp_size: int, conv_layout: str = "DS") -> K
         num_blocks=10,
         kv_cache_tensors=[],
         kv_cache_groups=[
-            KVCacheGroupSpec(["full"], full),
-            KVCacheGroupSpec(["gdn"], gdn),
+            make_kv_cache_group(["full"], full),
+            make_kv_cache_group(["gdn"], gdn),
         ],
     )
 
@@ -467,18 +475,18 @@ def _make_qsa_hybrid_kv_cache_config():
         num_blocks=10,
         kv_cache_tensors=[],
         kv_cache_groups=[
-            KVCacheGroupSpec(
+            make_kv_cache_group(
                 ["full"],
-                FullAttentionSpec(
+                AttentionSpec(
                     block_size=800,
                     num_kv_heads=8,
                     head_size=64,
                     dtype=None,
                 ),
             ),
-            KVCacheGroupSpec(
+            make_kv_cache_group(
                 ["qsa"],
-                CircularBufferSpec(
+                circular_buffer_layer(
                     block_size=8,
                     num_kv_heads=1,
                     head_size=64,
@@ -486,9 +494,9 @@ def _make_qsa_hybrid_kv_cache_config():
                     dtype=torch.float16,
                 ),
             ),
-            KVCacheGroupSpec(
+            make_kv_cache_group(
                 ["mamba"],
-                MambaSpec(
+                mamba_layer(
                     block_size=800,
                     shapes=((1, 1),),
                     dtypes=(torch.float32,),
@@ -696,14 +704,14 @@ def test_tp_shared_kv_event_counts_existing_shards_as_satisfied():
 
 
 def test_tp_shared_receiving_reads_each_local_store_shard():
-    from sonar.v1.kv_cache_interface import FullAttentionSpec, KVCacheGroupSpec
+    from sonar.v1.kv_cache_interface import AttentionSpec
 
     store = MagicMock()
     store.batch_get_into_multi_buffers.return_value = [1, 1, 1, 1]
     db, _ = _make_tp_shared_db()
-    spec = FullAttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
+    spec = AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
     coord = mooncake_store_worker.MooncakeStoreCoordinator(
-        [KVCacheGroupSpec(["layer0"], spec)],
+        [make_kv_cache_group(["layer0"], spec)],
         scheduler_block_size=16,
         hash_block_size=16,
     )
@@ -1298,19 +1306,18 @@ def test_partial_tail_offload_writes_each_local_store_shard(chunk_size):
 
 def test_store_sending_thread_skips_null_sparse_group_blocks():
     from sonar.v1.kv_cache_interface import (
-        FullAttentionSpec,
-        KVCacheGroupSpec,
+        AttentionSpec,
     )
 
     store = MagicMock()
     store.batch_is_exist.side_effect = lambda keys: [0] * len(keys)
     store.batch_put_from_multi_buffers.side_effect = lambda keys, addrs, sizes, replicate_config: [256] * len(keys)
-    full = FullAttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
-    sparse = FullAttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
+    full = AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
+    sparse = AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
     coord = mooncake_store_worker.MooncakeStoreCoordinator(
         [
-            KVCacheGroupSpec(["full"], full),
-            KVCacheGroupSpec(["sparse"], sparse),
+            make_kv_cache_group(["full"], full),
+            make_kv_cache_group(["sparse"], sparse),
         ],
         scheduler_block_size=16,
         hash_block_size=16,
@@ -1355,17 +1362,15 @@ def test_partial_tail_offload_skips_cap_omitted_mamba_group():
     """A Mamba group omitted by the handoff cap must not fall back to the
     connector's positional block table."""
     from sonar.v1.kv_cache_interface import (
-        FullAttentionSpec,
-        KVCacheGroupSpec,
-        MambaSpec,
+        AttentionSpec,
     )
 
     store = MagicMock()
     store.batch_is_exist.side_effect = lambda keys: [0] * len(keys)
     store.batch_put_from_multi_buffers.side_effect = lambda keys, *a: [256] * len(keys)
 
-    full_spec = FullAttentionSpec(block_size=4, num_kv_heads=8, head_size=64, dtype=torch.float32)
-    mamba_spec = MambaSpec(
+    full_spec = AttentionSpec(block_size=4, num_kv_heads=8, head_size=64, dtype=torch.float32)
+    mamba_spec = mamba_layer(
         block_size=16,
         shapes=((1, 1),),
         dtypes=(torch.float32,),
@@ -1373,9 +1378,9 @@ def test_partial_tail_offload_skips_cap_omitted_mamba_group():
     )
     coord = mooncake_store_worker.MooncakeStoreCoordinator(
         [
-            KVCacheGroupSpec(["full"], full_spec),
-            KVCacheGroupSpec(["mamba-1"], mamba_spec),
-            KVCacheGroupSpec(["mamba-2"], mamba_spec),
+            make_kv_cache_group(["full"], full_spec),
+            make_kv_cache_group(["mamba-1"], mamba_spec),
+            make_kv_cache_group(["mamba-2"], mamba_spec),
         ],
         scheduler_block_size=16,
         hash_block_size=4,
@@ -1487,24 +1492,25 @@ def test_normal_save_excludes_mamba_group_and_null_blocks():
     block tables are not append-only) and must skip chunks whose block is the
     reserved null block, for any group."""
     from sonar.v1.kv_cache_interface import (
-        FullAttentionSpec,
-        KVCacheGroupSpec,
-        MambaSpec,
+        AttentionSpec,
     )
 
     store = MagicMock()
     store.batch_is_exist.side_effect = lambda keys: [0] * len(keys)
     store.batch_put_from_multi_buffers.side_effect = lambda keys, *a: [256] * len(keys)
 
-    full_spec = FullAttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
-    mamba_spec = MambaSpec(
+    full_spec = AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
+    mamba_spec = mamba_layer(
         block_size=16,
         shapes=((1, 1),),
         dtypes=(torch.float32,),
         mamba_cache_mode="align",
     )
     coord = mooncake_store_worker.MooncakeStoreCoordinator(
-        [KVCacheGroupSpec(["L0"], full_spec), KVCacheGroupSpec(["L1"], mamba_spec)],
+        [
+            make_kv_cache_group(["L0"], full_spec),
+            make_kv_cache_group(["L1"], mamba_spec),
+        ],
         scheduler_block_size=16,
         hash_block_size=16,
     )
@@ -1779,7 +1785,7 @@ def test_store_sending_thread_delta_saves_only_new_masked_chunks(chunk_size):
         None,
         [True, False, True, False][start_token // 16 : token_len // 16],
     )
-    spec = FullAttentionSpec(block_size=16, num_kv_heads=1, head_size=2, dtype=torch.float16)
+    spec = AttentionSpec(block_size=16, num_kv_heads=1, head_size=2, dtype=torch.float16)
     caches = torch.empty((2, 4, 1, 16, 4), dtype=torch.float16)
     databases = []
     for group_id in range(2):
@@ -2363,17 +2369,17 @@ def test_store_sending_thread_multiple_segments_share_logical_group_id():
 
 
 def test_store_sending_thread_group_ids_share_across_kv_cache_groups():
-    from sonar.v1.kv_cache_interface import FullAttentionSpec, KVCacheGroupSpec
+    from sonar.v1.kv_cache_interface import AttentionSpec
 
     store = MagicMock()
     store.batch_is_exist.return_value = [0, 0, 0, 0]
     store.batch_put_from_multi_buffers.return_value = [256, 256, 256, 256]
     replicate_config = SimpleNamespace(group_ids=None)
-    spec = FullAttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
+    spec = AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
     coord = mooncake_store_worker.MooncakeStoreCoordinator(
         [
-            KVCacheGroupSpec(["layer0"], spec),
-            KVCacheGroupSpec(["layer1"], spec),
+            make_kv_cache_group(["layer0"], spec),
+            make_kv_cache_group(["layer1"], spec),
         ],
         scheduler_block_size=16,
         hash_block_size=16,
@@ -2761,7 +2767,7 @@ def test_worker_init_excludes_nonprefix_cache_groups(monkeypatch):
 
     store_worker = worker.MooncakeStoreWorker(sonar_config, _make_qsa_hybrid_kv_cache_config())
 
-    assert [group.kv_cache_spec.block_size for group in store_worker._kv_cache_groups] == [800, 800]
+    assert [group.block_size for group in store_worker._kv_cache_groups] == [800, 800]
     assert [db.chunk_size for db in store_worker.token_dbs] == [800, 800]
 
 
@@ -2772,13 +2778,13 @@ def _make_two_full_attention_groups_kv_cache_config():
         num_blocks=10,
         kv_cache_tensors=[],
         kv_cache_groups=[
-            KVCacheGroupSpec(
+            make_kv_cache_group(
                 ["full0"],
-                FullAttentionSpec(block_size=800, num_kv_heads=8, head_size=64, dtype=None),
+                AttentionSpec(block_size=800, num_kv_heads=8, head_size=64, dtype=None),
             ),
-            KVCacheGroupSpec(
+            make_kv_cache_group(
                 ["full1"],
-                FullAttentionSpec(block_size=1600, num_kv_heads=8, head_size=64, dtype=None),
+                AttentionSpec(block_size=1600, num_kv_heads=8, head_size=64, dtype=None),
             ),
         ],
     )
@@ -3073,12 +3079,10 @@ def test_hybrid_gdn_workers_share_group_aware_store_tp_namespace(tmp_path, monke
         )
         kv_cache_config = _make_hybrid_gdn_kv_cache_config(tp_size, conv_layout)
         if with_scratch:
-            from sonar.v1.kv_cache_interface import CircularBufferSpec
-
             kv_cache_config.kv_cache_groups.append(
-                KVCacheGroupSpec(
+                make_kv_cache_group(
                     ["scratch"],
-                    CircularBufferSpec(
+                    circular_buffer_layer(
                         block_size=4,
                         num_kv_heads=1,
                         head_size=64,
@@ -3425,8 +3429,11 @@ def test_hybrid_lookup_uses_each_pp_stage_schema(tmp_path, monkeypatch, tp_size,
             kv_config.kv_cache_groups = [
                 replace(
                     group,
-                    layer_names=[f"pp{pp_rank}_g{g}_l{i}" for i in range(count)],
-                    kv_cache_spec=replace(group.kv_cache_spec, block_size=16),
+                    kv_cache_specs=dict.fromkeys(
+                        (f"pp{pp_rank}_g{g}_l{i}" for i in range(count)),
+                        replace(next(iter(group.kv_cache_specs.values())), block_size=16),
+                    ),
+                    block_size=16,
                 )
                 for g, (group, count) in enumerate(zip(kv_config.kv_cache_groups, layer_counts, strict=True))
             ]
@@ -3549,7 +3556,6 @@ def test_requester_worker_init_builds_replicate_config_for_preferred_segment(
 def test_worker_scales_uniform_attention_group_under_dcp(tmp_path, monkeypatch):
     from sonar.v1.kv_cache_interface import (
         KVCacheConfig,
-        UniformTypeKVCacheSpecs,
     )
 
     store = MagicMock()
@@ -3569,17 +3575,13 @@ def test_worker_scales_uniform_attention_group_under_dcp(tmp_path, monkeypatch):
         ),
     )
     inner_specs = {
-        "layer0": FullAttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None),
-        "layer1": FullAttentionSpec(block_size=16, num_kv_heads=4, head_size=64, dtype=None),
+        "layer0": AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None),
+        "layer1": AttentionSpec(block_size=16, num_kv_heads=4, head_size=64, dtype=None),
     }
-    uniform_spec = UniformTypeKVCacheSpecs(
-        block_size=16,
-        kv_cache_specs=inner_specs,
-    )
     kv_cache_config = KVCacheConfig(
         num_blocks=10,
         kv_cache_tensors=[],
-        kv_cache_groups=[KVCacheGroupSpec(list(inner_specs), uniform_spec)],
+        kv_cache_groups=[make_kv_cache_group_from_specs(inner_specs)],
     )
 
     w = worker.MooncakeStoreWorker(
@@ -3587,11 +3589,8 @@ def test_worker_scales_uniform_attention_group_under_dcp(tmp_path, monkeypatch):
         kv_cache_config,
     )
 
-    scaled_spec = w._kv_cache_groups[0].kv_cache_spec
-    assert isinstance(scaled_spec, UniformTypeKVCacheSpecs)
-    assert scaled_spec.block_size == 64
-    assert all(spec.block_size == 64 for spec in scaled_spec.kv_cache_specs.values())
-    assert w.coord.attention_groups[0].spec.block_size == 64
+    assert w._kv_cache_groups[0].block_size == 64
+    assert w.coord.attention_groups[0].block_size == 64
     assert w.token_dbs[0].chunk_size == 64
 
 
@@ -3852,16 +3851,14 @@ def test_store_sending_thread_clamps_token_len_to_lcm():
 
 @pytest.mark.parametrize("failure", ["partial", "exception"])
 def test_store_sending_thread_waits_for_hybrid_checkpoint_and_retries(failure):
-    from sonar.v1.kv_cache_interface import MambaSpec
-
     store = MagicMock()
-    full = FullAttentionSpec(
+    full = AttentionSpec(
         block_size=8,
         num_kv_heads=1,
         head_size=2,
         dtype=torch.float16,
     )
-    mamba = MambaSpec(
+    mamba = mamba_layer(
         block_size=8,
         shapes=((1, 1),),
         dtypes=(torch.float32,),
@@ -3869,8 +3866,8 @@ def test_store_sending_thread_waits_for_hybrid_checkpoint_and_retries(failure):
     )
     coord = mooncake_store_worker.MooncakeStoreCoordinator(
         [
-            KVCacheGroupSpec(["full"], full),
-            KVCacheGroupSpec(["mamba"], mamba),
+            make_kv_cache_group(["full"], full),
+            make_kv_cache_group(["mamba"], mamba),
         ],
         scheduler_block_size=8,
         hash_block_size=4,
@@ -4023,13 +4020,13 @@ def test_store_sending_thread_missing_source_keeps_checkpoint(block_ids, first_e
 def test_store_sending_thread_skips_when_token_len_below_lcm():
     """Requests shorter than lcm_block_size cannot produce any aligned chunk,
     so neither the existence check nor the put should be issued."""
-    from sonar.v1.kv_cache_interface import FullAttentionSpec, KVCacheGroupSpec
+    from sonar.v1.kv_cache_interface import AttentionSpec
 
     store = MagicMock()
     # lcm=64 via single full-attn block_size=64.
-    spec = FullAttentionSpec(block_size=64, num_kv_heads=8, head_size=64, dtype=None)
+    spec = AttentionSpec(block_size=64, num_kv_heads=8, head_size=64, dtype=None)
     coord = mooncake_store_worker.MooncakeStoreCoordinator(
-        [KVCacheGroupSpec(["L"], spec)],
+        [make_kv_cache_group(["L"], spec)],
         scheduler_block_size=64,
         hash_block_size=64,
     )
@@ -4068,9 +4065,7 @@ def test_store_sending_thread_only_stores_swa_blocks_in_window():
     ending at 32 and the block ending at 64.
     """
     from sonar.v1.kv_cache_interface import (
-        FullAttentionSpec,
-        KVCacheGroupSpec,
-        SlidingWindowSpec,
+        AttentionSpec,
     )
 
     store = MagicMock()
@@ -4081,8 +4076,8 @@ def test_store_sending_thread_only_stores_swa_blocks_in_window():
 
     store.batch_put_from_multi_buffers.side_effect = successful_put
 
-    full_spec = FullAttentionSpec(block_size=32, num_kv_heads=8, head_size=64, dtype=None)
-    swa_spec = SlidingWindowSpec(
+    full_spec = AttentionSpec(block_size=32, num_kv_heads=8, head_size=64, dtype=None)
+    swa_spec = sliding_window_layer(
         block_size=8,
         num_kv_heads=8,
         head_size=64,
@@ -4090,7 +4085,7 @@ def test_store_sending_thread_only_stores_swa_blocks_in_window():
         sliding_window=8,
     )
     coord = mooncake_store_worker.MooncakeStoreCoordinator(
-        [KVCacheGroupSpec(["L0"], full_spec), KVCacheGroupSpec(["L1"], swa_spec)],
+        [make_kv_cache_group(["L0"], full_spec), make_kv_cache_group(["L1"], swa_spec)],
         scheduler_block_size=32,
         hash_block_size=8,
     )
@@ -4143,17 +4138,15 @@ def test_store_sending_thread_only_stores_swa_blocks_in_window():
 
 def test_store_sending_thread_delta_saves_only_new_swa_boundary_chunks():
     from sonar.v1.kv_cache_interface import (
-        FullAttentionSpec,
-        KVCacheGroupSpec,
-        SlidingWindowSpec,
+        AttentionSpec,
     )
 
     store = MagicMock()
     store.batch_is_exist.side_effect = lambda keys: [0] * len(keys)
     store.batch_put_from_multi_buffers.side_effect = lambda keys, addrs, sizes, replicate_config: [256] * len(keys)
 
-    full_spec = FullAttentionSpec(block_size=32, num_kv_heads=8, head_size=64, dtype=None)
-    swa_spec = SlidingWindowSpec(
+    full_spec = AttentionSpec(block_size=32, num_kv_heads=8, head_size=64, dtype=None)
+    swa_spec = sliding_window_layer(
         block_size=8,
         num_kv_heads=8,
         head_size=64,
@@ -4161,7 +4154,7 @@ def test_store_sending_thread_delta_saves_only_new_swa_boundary_chunks():
         sliding_window=8,
     )
     coord = mooncake_store_worker.MooncakeStoreCoordinator(
-        [KVCacheGroupSpec(["L0"], full_spec), KVCacheGroupSpec(["L1"], swa_spec)],
+        [make_kv_cache_group(["L0"], full_spec), make_kv_cache_group(["L1"], swa_spec)],
         scheduler_block_size=32,
         hash_block_size=8,
     )
@@ -4211,17 +4204,15 @@ def test_store_sending_thread_delta_saves_only_new_swa_boundary_chunks():
 def test_store_sending_thread_kv_events_use_group_chunk_metadata():
     from sonar.v1.core.kv_cache_utils import BlockHash, maybe_convert_block_hash
     from sonar.v1.kv_cache_interface import (
-        FullAttentionSpec,
-        KVCacheGroupSpec,
-        SlidingWindowSpec,
+        AttentionSpec,
     )
 
     store = MagicMock()
     store.batch_is_exist.side_effect = lambda keys: [0] * len(keys)
     store.batch_put_from_multi_buffers.return_value = [256, 256]
 
-    full_spec = FullAttentionSpec(block_size=32, num_kv_heads=8, head_size=64, dtype=None)
-    swa_spec = SlidingWindowSpec(
+    full_spec = AttentionSpec(block_size=32, num_kv_heads=8, head_size=64, dtype=None)
+    swa_spec = sliding_window_layer(
         block_size=8,
         num_kv_heads=8,
         head_size=64,
@@ -4229,7 +4220,7 @@ def test_store_sending_thread_kv_events_use_group_chunk_metadata():
         sliding_window=8,
     )
     coord = mooncake_store_worker.MooncakeStoreCoordinator(
-        [KVCacheGroupSpec(["L0"], full_spec), KVCacheGroupSpec(["L1"], swa_spec)],
+        [make_kv_cache_group(["L0"], full_spec), make_kv_cache_group(["L1"], swa_spec)],
         scheduler_block_size=32,
         hash_block_size=8,
     )
@@ -4448,9 +4439,8 @@ def _make_bare_worker(
     # lookup path works (the connector no longer carries a legacy single-group
     # path; everything flows through the coordinator).
     from sonar.v1.kv_cache_interface import (
-        FullAttentionSpec,
+        AttentionSpec,
         KVCacheConfig,
-        KVCacheGroupSpec,
         KVCacheTensor,
     )
 
@@ -4461,8 +4451,8 @@ def _make_bare_worker(
     worker._kv_connector_stats_lock = threading.Lock()
     worker.kv_connector_stats = MooncakeStoreConnectorStats()
 
-    spec = FullAttentionSpec(block_size=block_size, num_kv_heads=8, head_size=64, dtype=None)
-    group = KVCacheGroupSpec(["layer0", "__cross_layer__"], spec)
+    spec = AttentionSpec(block_size=block_size, num_kv_heads=8, head_size=64, dtype=None)
+    group = make_kv_cache_group(["layer0", "__cross_layer__"], spec)
     worker._kv_cache_config = KVCacheConfig(
         num_blocks=num_gpu_blocks,
         kv_cache_tensors=[
@@ -4511,14 +4501,14 @@ def test_mooncake_lookup_reuses_resolved_hash_checkpoint(
     )
 
     groups = [
-        KVCacheGroupSpec(
+        make_kv_cache_group(
             ["full"],
-            FullAttentionSpec(block_size=16, num_kv_heads=1, head_size=1, dtype=torch.float32),
+            AttentionSpec(block_size=16, num_kv_heads=1, head_size=1, dtype=torch.float32),
             is_eagle_group=use_eagle,
         ),
-        KVCacheGroupSpec(
+        make_kv_cache_group(
             ["mamba"],
-            MambaSpec(
+            mamba_layer(
                 block_size=mamba_block_size,
                 shapes=(1, 1),
                 dtypes=(torch.float32,),
@@ -4577,13 +4567,13 @@ def test_scheduler_follows_core_hit_alignment(alignment, expected):
     )
 
     groups = [
-        KVCacheGroupSpec(
+        make_kv_cache_group(
             ["full"],
-            FullAttentionSpec(block_size=32, num_kv_heads=1, head_size=1, dtype=torch.float32),
+            AttentionSpec(block_size=32, num_kv_heads=1, head_size=1, dtype=torch.float32),
         ),
-        KVCacheGroupSpec(
+        make_kv_cache_group(
             ["mamba"],
-            MambaSpec(
+            mamba_layer(
                 block_size=32,
                 shapes=(1, 1),
                 dtypes=(torch.float32,),
@@ -4653,7 +4643,7 @@ def test_lookup_key_prefixes_cover_store_tp_shards():
                 store_tp_size=4,
                 tp_rank=0,
                 layer_specs=(
-                    FullAttentionSpec(
+                    AttentionSpec(
                         block_size=16,
                         num_kv_heads=4,
                         head_size=2,
@@ -4685,24 +4675,22 @@ def test_lookup_key_prefixes_cover_pcp_rank_namespaces():
 def test_lookup_key_prefixes_expand_tp_sharded_groups_per_rank():
     """Replicated attention needs one namespace; sharded Mamba needs every rank."""
     from sonar.v1.kv_cache_interface import (
-        FullAttentionSpec,
-        KVCacheGroupSpec,
-        MambaSpec,
+        AttentionSpec,
     )
 
     worker = _make_bare_worker(block_size=16)
     worker.tp_size = 2
     worker.num_kv_head = 1
-    fa = FullAttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
-    mamba = MambaSpec(
+    fa = AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
+    mamba = mamba_layer(
         block_size=16,
         shapes=((1, 1),),
         dtypes=(torch.float32,),
         mamba_cache_mode="align",
     )
     worker._kv_cache_groups = [
-        KVCacheGroupSpec(["l0"], fa),
-        KVCacheGroupSpec(["l1"], mamba),
+        make_kv_cache_group(["l0"], fa),
+        make_kv_cache_group(["l1"], mamba),
     ]
     worker.token_dbs = [
         ChunkedTokenDatabase(KeyMetadata("test-model", 0, 0, 0, 0, group_id=0), chunk_size=16),
@@ -4719,33 +4707,25 @@ def test_lookup_key_prefixes_expand_tp_sharded_groups_per_rank():
 
 def test_group_tp_replication_factors_mixed_mla_gqa_mamba():
     from sonar.v1.kv_cache_interface import (
-        FullAttentionSpec,
-        KVCacheGroupSpec,
-        MambaSpec,
+        AttentionSpec,
         MLAAttentionSpec,
     )
 
     worker = _make_bare_worker(block_size=16)
     worker.tp_size = 4
     worker.num_kv_head = 2
+    mla = MLAAttentionSpec(block_size=16, num_kv_heads=1, head_size=64, dtype=None)
+    gqa = AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
+    mamba = mamba_layer(
+        block_size=16,
+        shapes=((1, 1),),
+        dtypes=(torch.float32,),
+        mamba_cache_mode="align",
+    )
     worker._kv_cache_groups = [
-        KVCacheGroupSpec(
-            ["l0"],
-            MLAAttentionSpec(block_size=16, num_kv_heads=1, head_size=64, dtype=None),
-        ),
-        KVCacheGroupSpec(
-            ["l1"],
-            FullAttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None),
-        ),
-        KVCacheGroupSpec(
-            ["l2"],
-            MambaSpec(
-                block_size=16,
-                shapes=((1, 1),),
-                dtypes=(torch.float32,),
-                mamba_cache_mode="align",
-            ),
-        ),
+        make_kv_cache_group(["l0"], mla),
+        make_kv_cache_group(["l1"], gqa),
+        make_kv_cache_group(["l2"], mamba),
     ]
     worker.token_dbs = [
         ChunkedTokenDatabase(KeyMetadata("test-model", 0, 0, 0, 0, group_id=g_idx), chunk_size=16) for g_idx in range(3)
@@ -4769,10 +4749,8 @@ def test_group_tp_replication_factors_mixed_mla_gqa_mamba():
 @pytest.mark.parametrize("spec_order", [("mla", "gqa"), ("gqa", "mla")])
 def test_uniform_group_uses_common_inner_replication_factor(spec_order):
     from sonar.v1.kv_cache_interface import (
-        FullAttentionSpec,
-        KVCacheGroupSpec,
+        AttentionSpec,
         MLAAttentionSpec,
-        UniformTypeKVCacheSpecs,
     )
 
     worker = _make_bare_worker(block_size=16)
@@ -4780,16 +4758,10 @@ def test_uniform_group_uses_common_inner_replication_factor(spec_order):
     worker.num_kv_head = 2
     specs_by_name = {
         "mla": MLAAttentionSpec(block_size=16, num_kv_heads=1, head_size=64, dtype=None),
-        "gqa": FullAttentionSpec(block_size=16, num_kv_heads=1, head_size=64, dtype=None),
+        "gqa": AttentionSpec(block_size=16, num_kv_heads=1, head_size=64, dtype=None),
     }
     inner_specs = {name: specs_by_name[name] for name in spec_order}
-    uniform_spec = UniformTypeKVCacheSpecs(
-        block_size=16,
-        kv_cache_specs=inner_specs,
-    )
-    worker._kv_cache_groups = [
-        KVCacheGroupSpec(list(inner_specs), uniform_spec),
-    ]
+    worker._kv_cache_groups = [make_kv_cache_group_from_specs(inner_specs)]
 
     _refresh_group_tp_replication_factors(worker)
 
@@ -4802,13 +4774,8 @@ def test_uniform_group_uses_common_inner_replication_factor(spec_order):
 
 def test_store_group_plans_cover_kimi_k3_and_deepseek_v4_specs(monkeypatch):
     from sonar.v1.attention.backends.registry import MambaAttentionBackendEnum
-    from sonar.v1.kv_cache_interface import (
-        KVCacheGroupSpec,
-        MambaSpec,
-        MLAAttentionSpec,
-        SlidingWindowMLASpec,
-        UniformTypeKVCacheSpecs,
-    )
+    from sonar.v1.core.single_type_kv_cache_manager import SlidingWindowManager
+    from sonar.v1.kv_cache_interface import MLAAttentionSpec
 
     worker = _make_bare_worker(block_size=64)
     worker.tp_size = 4
@@ -4828,14 +4795,13 @@ def test_store_group_plans_cover_kimi_k3_and_deepseek_v4_specs(monkeypatch):
         for name in ("mla0", "mla1")
     }
     swa_specs = {
-        name: SlidingWindowMLASpec(
+        name: MLAAttentionSpec(
             block_size=64,
             num_kv_heads=1,
             head_size=64,
             dtype=torch.bfloat16,
             tokens_per_state=4,
             model_version="deepseek_v4",
-            sliding_window=128,
         )
         for name in ("swa0", "swa1")
     }
@@ -4846,15 +4812,13 @@ def test_store_group_plans_cover_kimi_k3_and_deepseek_v4_specs(monkeypatch):
         mamba_type=MambaAttentionBackendEnum.GDN_ATTN,
     )
     groups = [
-        KVCacheGroupSpec(
-            list(mla_specs),
-            UniformTypeKVCacheSpecs(block_size=64, kv_cache_specs=mla_specs),
+        make_kv_cache_group_from_specs(mla_specs),
+        make_kv_cache_group_from_specs(
+            swa_specs,
+            SlidingWindowManager,
+            SlidingWindowManager.config(sliding_window=128),
         ),
-        KVCacheGroupSpec(
-            list(swa_specs),
-            UniformTypeKVCacheSpecs(block_size=64, kv_cache_specs=swa_specs),
-        ),
-        KVCacheGroupSpec(["gdn"], gdn),
+        make_kv_cache_group(["gdn"], gdn),
     ]
 
     plans = [
@@ -4862,7 +4826,7 @@ def test_store_group_plans_cover_kimi_k3_and_deepseek_v4_specs(monkeypatch):
             group,
             requested_store_tp_size=4,
             attention_layout_cls=HeadMajorStoreLayout,
-            replication_factor=worker._spec_tp_replication_factor(group.kv_cache_spec),
+            replication_factor=worker._group_tp_replication_factor(group),
         )
         for group in groups
     ]
@@ -4877,22 +4841,20 @@ def test_store_group_plans_cover_kimi_k3_and_deepseek_v4_specs(monkeypatch):
 
 
 def test_attention_store_plan_uses_value_schema():
-    from sonar.v1.kv_cache_interface import FullAttentionSpec, KVCacheGroupSpec
-
     worker = _make_bare_worker(block_size=16)
     worker.tp_size = 2
     worker.tp_rank = 0
     worker.num_kv_head = 8
 
     def plan(dtype: torch.dtype, layout_cls):
-        spec = FullAttentionSpec(
+        spec = AttentionSpec(
             block_size=16,
             num_kv_heads=4,
             head_size=64,
             dtype=dtype,
         )
         return worker._make_store_group_plan(
-            KVCacheGroupSpec(["layer"], spec),
+            make_kv_cache_group(["layer"], spec),
             requested_store_tp_size=4,
             attention_layout_cls=layout_cls,
             replication_factor=1,
@@ -4911,24 +4873,22 @@ def test_attention_store_plan_uses_value_schema():
 
 def test_lookup_rejects_boundary_missing_one_mamba_shard():
     from sonar.v1.kv_cache_interface import (
-        FullAttentionSpec,
-        KVCacheGroupSpec,
-        MambaSpec,
+        AttentionSpec,
     )
 
     worker = _make_bare_worker(block_size=16)
     worker.tp_size = 2
     worker.num_kv_head = 1
-    fa = FullAttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
-    mamba = MambaSpec(
+    fa = AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
+    mamba = mamba_layer(
         block_size=16,
         shapes=((1, 1),),
         dtypes=(torch.float32,),
         mamba_cache_mode="align",
     )
     worker._kv_cache_groups = [
-        KVCacheGroupSpec(["l0"], fa),
-        KVCacheGroupSpec(["l1"], mamba),
+        make_kv_cache_group(["l0"], fa),
+        make_kv_cache_group(["l1"], mamba),
     ]
     worker.token_dbs = [
         ChunkedTokenDatabase(KeyMetadata("test-model", 0, 0, 0, 0, group_id=0), chunk_size=16),
@@ -4959,13 +4919,13 @@ def test_lookup_requires_all_attention_chunks_in_page(mamba_block_size, missing_
     worker = _make_bare_worker(block_size=16)
     worker.hash_block_size = 4
     worker._kv_cache_groups = [
-        KVCacheGroupSpec(
+        make_kv_cache_group(
             ["attention"],
-            FullAttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None),
+            AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None),
         ),
-        KVCacheGroupSpec(
+        make_kv_cache_group(
             ["mamba"],
-            MambaSpec(
+            mamba_layer(
                 block_size=mamba_block_size,
                 shapes=((1, 1),),
                 dtypes=(torch.float32,),
@@ -5025,22 +4985,20 @@ def test_lookup_partial_prefix_returns_first_hit_length():
 def test_lookup_partial_tail_uses_hash_alignment():
     """A stored sub-block tail can serve a request extending past it."""
     from sonar.v1.kv_cache_interface import (
-        FullAttentionSpec,
-        KVCacheGroupSpec,
-        MambaSpec,
+        AttentionSpec,
     )
 
     worker = _make_bare_worker(block_size=16)
-    full = FullAttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
-    mamba = MambaSpec(
+    full = AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
+    mamba = mamba_layer(
         block_size=16,
         shapes=((1, 1),),
         dtypes=(torch.float32,),
         mamba_cache_mode="align",
     )
     worker._kv_cache_groups = [
-        KVCacheGroupSpec(["full"], full),
-        KVCacheGroupSpec(["mamba"], mamba),
+        make_kv_cache_group(["full"], full),
+        make_kv_cache_group(["mamba"], mamba),
     ]
     worker.hash_block_size = 4
     worker.token_dbs = [
@@ -5094,17 +5052,16 @@ def test_lookup_full_hit_with_eagle_pops_once_not_twice():
 
 
 def test_lookup_skips_tail_key_for_empty_chunked_local_window():
-    from sonar.v1.kv_cache_interface import ChunkedLocalAttentionSpec
+    from sonar.v1.core.single_type_kv_cache_manager import (
+        ChunkedLocalAttentionManager,
+    )
 
     worker = _make_bare_worker(block_size=16)
     worker._kv_cache_groups.append(
-        KVCacheGroupSpec(
+        make_kv_cache_group(
             ["local"],
-            ChunkedLocalAttentionSpec(
-                block_size=16,
-                num_kv_heads=8,
-                head_size=64,
-                dtype=None,
+            ChunkedLocalAttentionManager.layer_config(
+                AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None),
                 attention_chunk_size=32,
             ),
         )
@@ -5131,22 +5088,20 @@ def test_lookup_skips_tail_key_for_empty_chunked_local_window():
 
 def test_lookup_plan_resolves_group_tail_keys_from_existing_hashes():
     from sonar.v1.kv_cache_interface import (
-        FullAttentionSpec,
-        KVCacheGroupSpec,
-        MambaSpec,
+        AttentionSpec,
     )
 
     worker = _make_bare_worker(block_size=16)
-    full = FullAttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
-    mamba = MambaSpec(
+    full = AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
+    mamba = mamba_layer(
         block_size=16,
         shapes=((1, 1),),
         dtypes=(torch.float32,),
         mamba_cache_mode="align",
     )
     worker._kv_cache_groups = [
-        KVCacheGroupSpec(["full"], full),
-        KVCacheGroupSpec(["mamba"], mamba),
+        make_kv_cache_group(["full"], full),
+        make_kv_cache_group(["mamba"], mamba),
     ]
     worker.hash_block_size = 4
     worker.token_dbs = [
@@ -5196,22 +5151,20 @@ def test_lookup_plan_resolves_group_tail_keys_from_existing_hashes():
 
 def test_lookup_plan_recovers_tail_key_after_multi_chunk_convergence():
     from sonar.v1.kv_cache_interface import (
-        FullAttentionSpec,
-        KVCacheGroupSpec,
-        MambaSpec,
+        AttentionSpec,
     )
 
     worker = _make_bare_worker(block_size=16)
-    full = FullAttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
-    mamba = MambaSpec(
+    full = AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
+    mamba = mamba_layer(
         block_size=16,
         shapes=((1, 1),),
         dtypes=(torch.float32,),
         mamba_cache_mode="align",
     )
     worker._kv_cache_groups = [
-        KVCacheGroupSpec(["full"], full),
-        KVCacheGroupSpec(["mamba"], mamba),
+        make_kv_cache_group(["full"], full),
+        make_kv_cache_group(["mamba"], mamba),
     ]
     worker.hash_block_size = 4
     worker.token_dbs = [
@@ -5254,12 +5207,15 @@ def test_lookup_plan_recovers_tail_key_after_multi_chunk_convergence():
 
 
 def test_lookup_full_hit_swa_degrades_when_no_stored_boundary_is_usable():
-    """A full SWA hit must be re-derived on an actually stored boundary."""
-    from sonar.v1.kv_cache_interface import KVCacheGroupSpec, SlidingWindowSpec
-
+    """The motivating livelock: the producer of a 64-token prompt stored
+    only its SWA tail window (blocks 2-3). The old arithmetic clamp turned
+    the full hit into 48, whose SWA window needs the never-written block 1,
+    so every load failed and the recompute re-entered the same lookup. The
+    re-derivation must report that no stored boundary below the request end
+    is usable."""
     worker = _make_bare_worker(block_size=16)
-    swa = SlidingWindowSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None, sliding_window=32)
-    worker._kv_cache_groups = [KVCacheGroupSpec(["layer0"], swa)]
+    swa = sliding_window_layer(block_size=16, num_kv_heads=8, head_size=64, dtype=None, sliding_window=32)
+    worker._kv_cache_groups = [make_kv_cache_group(["layer0"], swa)]
     worker.coord = mooncake_store_worker.MooncakeStoreCoordinator(
         worker._kv_cache_groups,
         scheduler_block_size=worker.hash_block_size,
@@ -5275,11 +5231,9 @@ def test_lookup_swa_single_group_returns_full_when_tail_window_present():
     """Single-SWA, sliding_window=32 (= 2 blocks): producer stored only the
     tail. Coordinator-driven lookup returns full prefix even though the
     pre-window blocks are absent."""
-    from sonar.v1.kv_cache_interface import KVCacheGroupSpec, SlidingWindowSpec
-
     worker = _make_bare_worker(block_size=16)
-    swa = SlidingWindowSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None, sliding_window=32)
-    worker._kv_cache_groups = [KVCacheGroupSpec(["layer0"], swa)]
+    swa = sliding_window_layer(block_size=16, num_kv_heads=8, head_size=64, dtype=None, sliding_window=32)
+    worker._kv_cache_groups = [make_kv_cache_group(["layer0"], swa)]
     worker.coord = mooncake_store_worker.MooncakeStoreCoordinator(
         worker._kv_cache_groups,
         scheduler_block_size=worker.hash_block_size,
@@ -5295,17 +5249,15 @@ def test_lookup_checks_all_potential_swa_hit_boundaries():
     current request's replay boundary.
     """
     from sonar.v1.kv_cache_interface import (
-        FullAttentionSpec,
-        KVCacheGroupSpec,
-        SlidingWindowSpec,
+        AttentionSpec,
     )
 
     worker = _make_bare_worker(block_size=8)
-    full = FullAttentionSpec(block_size=32, num_kv_heads=8, head_size=64, dtype=None)
-    swa = SlidingWindowSpec(block_size=8, num_kv_heads=8, head_size=64, dtype=None, sliding_window=8)
+    full = AttentionSpec(block_size=32, num_kv_heads=8, head_size=64, dtype=None)
+    swa = sliding_window_layer(block_size=8, num_kv_heads=8, head_size=64, dtype=None, sliding_window=8)
     worker._kv_cache_groups = [
-        KVCacheGroupSpec(["full"], full),
-        KVCacheGroupSpec(["swa"], swa),
+        make_kv_cache_group(["full"], full),
+        make_kv_cache_group(["swa"], swa),
     ]
     worker.token_dbs = [
         ChunkedTokenDatabase(
@@ -5354,23 +5306,15 @@ def test_lookup_applies_swa_mask_before_accessing_hashes():
     false-mask chunks pay neither the hash access nor the key-construction cost.
     """
     from sonar.v1.kv_cache_interface import (
-        FullAttentionSpec,
-        KVCacheGroupSpec,
-        SlidingWindowSpec,
+        AttentionSpec,
     )
 
     worker = _make_bare_worker(block_size=8)
-    full = FullAttentionSpec(block_size=32, num_kv_heads=8, head_size=64, dtype=None)
-    swa = SlidingWindowSpec(
-        block_size=8,
-        num_kv_heads=8,
-        head_size=64,
-        dtype=None,
-        sliding_window=8,
-    )
+    full = AttentionSpec(block_size=32, num_kv_heads=8, head_size=64, dtype=None)
+    swa = sliding_window_layer(block_size=8, num_kv_heads=8, head_size=64, dtype=None, sliding_window=8)
     worker._kv_cache_groups = [
-        KVCacheGroupSpec(["full"], full),
-        KVCacheGroupSpec(["swa"], swa),
+        make_kv_cache_group(["full"], full),
+        make_kv_cache_group(["swa"], swa),
     ]
     worker.token_dbs = [
         ChunkedTokenDatabase(
@@ -5428,8 +5372,8 @@ def test_consumer_starts_send_thread_only_when_put_is_enabled(save_decode_cache)
 def test_tp_shared_registration_follows_cache_group_layer_order():
     worker = _make_bare_worker(num_gpu_blocks=2)
     worker.store_tp_size = 2
-    spec = FullAttentionSpec(block_size=16, num_kv_heads=2, head_size=8, dtype=torch.float16)
-    worker._kv_cache_groups = [KVCacheGroupSpec(["second", "first"], spec)]
+    spec = AttentionSpec(block_size=16, num_kv_heads=2, head_size=8, dtype=torch.float16)
+    worker._kv_cache_groups = [make_kv_cache_group(["second", "first"], spec)]
     db = MagicMock()
     worker.token_dbs = [db]
     first = torch.zeros((2, 1, 1, 8), dtype=torch.uint8)
@@ -5485,7 +5429,7 @@ def test_register_kv_caches_shared_storage(layout: KVCacheLayout):
     num_blocks = 10
     num_layers = 2
     worker = _make_bare_worker(num_gpu_blocks=num_blocks)
-    spec = FullAttentionSpec(
+    spec = AttentionSpec(
         block_size=16,
         num_kv_heads=2,
         head_size=8,
@@ -5534,21 +5478,20 @@ def test_register_kv_caches_uses_transfer_group_memory_domain(extra_config):
     from sonar.v1.kv_cache_interface import (
         KVCacheConfig,
         KVCacheGroupRole,
-        KVCacheGroupSpec,
         KVCacheTensor,
     )
 
     host_num_blocks = 4
     gpu_num_blocks = 2
     page_size = 32
-    source_spec = FullAttentionSpec(block_size=16, num_kv_heads=1, head_size=1, dtype=torch.float16)
-    indexer_spec = FullAttentionSpec(block_size=16, num_kv_heads=1, head_size=1, dtype=torch.float16)
-    source_group = KVCacheGroupSpec(
+    source_spec = AttentionSpec(block_size=16, num_kv_heads=1, head_size=1, dtype=torch.float16)
+    indexer_spec = AttentionSpec(block_size=16, num_kv_heads=1, head_size=1, dtype=torch.float16)
+    source_group = make_kv_cache_group(
         ["source"],
         source_spec,
         host_resident=True,
     )
-    indexer_group = KVCacheGroupSpec(
+    indexer_group = make_kv_cache_group(
         ["indexer"],
         indexer_spec,
         enable_kv_transfer=False,
@@ -5647,7 +5590,7 @@ def test_register_kv_caches_separate_head_groups():
     num_blocks = 3
     num_layers = 2
     worker = _make_bare_worker(num_gpu_blocks=num_blocks)
-    spec = FullAttentionSpec(
+    spec = AttentionSpec(
         block_size=4,
         num_kv_heads=2,
         head_size=8,
@@ -5656,7 +5599,7 @@ def test_register_kv_caches_separate_head_groups():
         state_content_bytes=2 * 8 * 2,
     )
     layer_names = ["layer0", "__cross_layer__"]
-    worker._kv_cache_groups = [KVCacheGroupSpec(layer_names, spec)]
+    worker._kv_cache_groups = [make_kv_cache_group(layer_names, spec)]
     raw = torch.zeros(
         num_blocks * num_layers * spec.page_size_bytes,
         dtype=torch.int8,
@@ -5708,7 +5651,7 @@ def _registered_worker(kind: str = "dense"):
     else:  # one host region and one device region
         from sonar.v1.kv_cache_interface import KVCacheTensor
 
-        spec = FullAttentionSpec(block_size=16, num_kv_heads=1, head_size=1, dtype=torch.float16)
+        spec = AttentionSpec(block_size=16, num_kv_heads=1, head_size=1, dtype=torch.float16)
         config = KVCacheConfig(
             num_blocks=2,
             kv_cache_tensors=[
@@ -5722,8 +5665,8 @@ def _registered_worker(kind: str = "dense"):
                 KVCacheTensor(size=2 * 32, layers=["layer0"], layer_stride=2 * 32, block_stride=32),
             ],
             kv_cache_groups=[
-                KVCacheGroupSpec(["source"], spec, host_resident=True),
-                KVCacheGroupSpec(["layer0"], spec),
+                make_kv_cache_group(["source"], spec, host_resident=True),
+                make_kv_cache_group(["layer0"], spec),
             ],
             hisparse_host_num_blocks=4,
         )
@@ -5763,7 +5706,7 @@ def test_reused_engine_registers_host_kv_only():
     from sonar.v1.kv_cache_interface import KVCacheTensor
 
     store_worker = _make_bare_worker(num_gpu_blocks=2)
-    spec = FullAttentionSpec(block_size=16, num_kv_heads=1, head_size=1, dtype=torch.float16)
+    spec = AttentionSpec(block_size=16, num_kv_heads=1, head_size=1, dtype=torch.float16)
     config = KVCacheConfig(
         num_blocks=2,
         kv_cache_tensors=[
@@ -5777,8 +5720,8 @@ def test_reused_engine_registers_host_kv_only():
             KVCacheTensor(size=2 * 32, layers=["layer0"], layer_stride=2 * 32, block_stride=32),
         ],
         kv_cache_groups=[
-            KVCacheGroupSpec(["source"], spec, host_resident=True),
-            KVCacheGroupSpec(["layer0"], spec),
+            make_kv_cache_group(["source"], spec, host_resident=True),
+            make_kv_cache_group(["layer0"], spec),
         ],
         hisparse_host_num_blocks=4,
     )

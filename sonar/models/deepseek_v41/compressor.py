@@ -28,7 +28,8 @@ from sonar.v1.attention.backend import (
     MultipleOf,
     max_decode_query_len,
 )
-from sonar.v1.kv_cache_interface import CircularBufferSpec, KVCacheSpec
+from sonar.v1.core.single_type_kv_cache_manager import CircularBufferManager
+from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheLayerConfig, KVCacheSpec
 
 
 class CompressorBackend(AttentionBackend):
@@ -112,7 +113,7 @@ class CompressorMetadataBuilder(AttentionMetadataBuilder):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        assert isinstance(self.kv_cache_spec, CircularBufferSpec)
+        assert isinstance(self.kv_cache_spec, AttentionSpec)
         self.capacity = self.kv_cache_spec.block_size
         self.pcp_size = self.sonar_config.parallel_config.prefill_context_parallel_size
         max_num_batched_tokens = self.sonar_config.scheduler_config.max_num_batched_tokens
@@ -230,9 +231,9 @@ class CompressorStateCache(torch.nn.Module, AttentionLayerBase):
         # [B, H=1, N, C] -> [B, N, C]
         self.kv_cache = kv_cache.squeeze(1)
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec:
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
         del sonar_config
-        return CircularBufferSpec(
+        spec = AttentionSpec(
             block_size=self.block_size,
             num_kv_heads=1,
             max_tp_shards=1,
@@ -240,6 +241,7 @@ class CompressorStateCache(torch.nn.Module, AttentionLayerBase):
             head_size_v=0,
             dtype=self.dtype,
         )
+        return CircularBufferManager.layer_config(spec)
 
     def forward(self): ...
 

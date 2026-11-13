@@ -31,8 +31,9 @@ from typing import TYPE_CHECKING, Any, ClassVar
 
 import torch
 
-from sonar.config import SonarConfig
+from sonar.config import SonarConfig, get_layers_from_sonar_config
 from sonar.logger import init_logger
+from sonar.model_executor.layers.attention import Attention
 from sonar.platforms import current_platform
 from sonar.utils.math_utils import cdiv
 from sonar.v1.attention.backend import (
@@ -144,9 +145,9 @@ class FlashInferTSMetadataBuilder(AttentionMetadataBuilder[FlashInferTSMetadata]
         self.q_dtype = self.kv_dtype
         self.out_dtype = sonar_config.model_config.dtype
         self.num_qo_heads = sonar_config.model_config.get_num_attention_heads(sonar_config.parallel_config)
-        # FullAttentionSpec records the window when the hybrid KV cache manager
-        # is disabled; SlidingWindowSpec carries it directly.
-        self.sliding_window: int | None = getattr(kv_cache_spec, "sliding_window", None)
+        layers = get_layers_from_sonar_config(sonar_config, Attention, layer_names)
+        sliding_windows = {getattr(layer.impl, "sliding_window", None) for layer in layers.values()}
+        self.sliding_window: int | None = sliding_windows.pop() if len(sliding_windows) == 1 else None
         self.query_len = max_decode_query_len(sonar_config)
         self._plans: dict[tuple[int, int, bool], Any] = {}
         self._init_reorder_batch_threshold(1, supports_spec_as_decode=True)

@@ -22,7 +22,7 @@ from sonar.distributed.kv_transfer.kv_connector.v1.nixl.tp_mapping import (
 from sonar.distributed.kv_transfer.kv_connector.v1.nixl.worker import (
     NixlConnectorWorker,
 )
-from sonar.v1.kv_cache_interface import FullAttentionSpec, MambaSpec
+from sonar.v1.kv_cache_interface import AttentionSpec, MambaSpec
 
 # ======================================================================
 # Test fixtures / helpers
@@ -35,7 +35,7 @@ def _compute_mapping(
     remote_tp_size: int = 1,
     is_mla: bool = False,
     num_kv_heads: int = 8,
-    group_spec_types: tuple[type, ...] = (FullAttentionSpec,),
+    group_spec_types: tuple[type, ...] = (AttentionSpec,),
     dcp_size: int = 1,
     remote_dcp_size: int = 1,
     head_sharded_kv_heads: int | None = None,
@@ -206,7 +206,7 @@ class TestBuildSrcSplitHandles:
             remote_tp_size=remote_tp_size,
         )
 
-        worker = _make_mock_worker_for_splits((FullAttentionSpec,))
+        worker = _make_mock_worker_for_splits((AttentionSpec,))
         # One region of 8 dense 1024-byte blocks as a single strided run.
         src_blocks_data = np.array([(0x2000, 1024, 0, 1024, 8)], dtype=np.uint64)
         num_descs = 8
@@ -240,7 +240,7 @@ class TestMambaPlanSplitHandles:
             rank_offset_factor=0,
         )
 
-        worker = _make_mock_worker_for_splits((FullAttentionSpec, MambaSpec))
+        worker = _make_mock_worker_for_splits((AttentionSpec, MambaSpec))
         # 2 FA runs + 1 SSM run of one block each: (addr, len, dev, stride, count)
         src_blocks_data = np.array(
             [
@@ -283,7 +283,7 @@ class TestMambaPlanSplitHandles:
             rank_offset_factor=0,
         )
 
-        worker = _make_mock_worker_for_splits((FullAttentionSpec, MambaSpec))
+        worker = _make_mock_worker_for_splits((AttentionSpec, MambaSpec))
         # 2 FA blocks x ratio 2 sub-blocks (one run of 2 per block) + 1 SSM desc
         # (never expanded).
         src_blocks_data = np.array(
@@ -312,7 +312,7 @@ class TestMambaPlanSplitHandles:
             rank_offset_factor=0,
         )
 
-        worker = _make_mock_worker_for_splits((FullAttentionSpec, MambaSpec))
+        worker = _make_mock_worker_for_splits((AttentionSpec, MambaSpec))
         src_blocks_data = np.array(
             [(1000, 100, 0, 100, 2), (3000, 400, 0, 400, 1)],
             dtype=np.uint64,

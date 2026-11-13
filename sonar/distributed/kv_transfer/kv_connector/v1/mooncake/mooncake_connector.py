@@ -72,15 +72,17 @@ from sonar.utils.torch_utils import is_non_overlapping_and_dense
 from sonar.v1.attention.backend import AttentionMetadata
 from sonar.v1.attention.backends.utils import NULL_BLOCK_ID
 from sonar.v1.core.sched.output import SchedulerOutput
+from sonar.v1.core.single_type_kv_cache_manager import (
+    CircularBufferManager,
+    FullAttentionManager,
+    MambaManager,
+    SlidingWindowManager,
+)
 from sonar.v1.kv_cache_interface import (
     AttentionSpec,
-    CircularBufferSpec,
-    FullAttentionSpec,
     KVCacheSpec,
     MambaSpec,
     MLAAttentionSpec,
-    SlidingWindowMLASpec,
-    SlidingWindowSpec,
 )
 from sonar.v1.metrics.cache_hit_source import CacheHitSource
 from sonar.v1.outputs import KVConnectorOutput
@@ -767,7 +769,7 @@ class MooncakeConnector(KVConnectorBase_V1, SupportsHMA):
         assert sonar_config.kv_transfer_config.engine_id is not None
         self.engine_id: EngineId = sonar_config.kv_transfer_config.engine_id
         self._pulls_mamba_state = sonar_config.kv_transfer_config.kv_role == "kv_consumer" and any(
-            isinstance(group.kv_cache_spec, MambaSpec) for group in kv_cache_config.transfer_groups
+            issubclass(group.manager_cls, MambaManager) for group in kv_cache_config.transfer_groups
         )
 
         if role == KVConnectorRole.SCHEDULER:
@@ -953,12 +955,12 @@ class MooncakeConnectorScheduler:
         logger.info("Initializing Mooncake Transfer Engine Scheduler %s", engine_id)
 
         self._is_hma_required = not sonar_config.scheduler_config.disable_hybrid_kv_cache_manager and any(
-            not isinstance(g.kv_cache_spec, FullAttentionSpec) for g in kv_cache_config.transfer_groups
+            not issubclass(g.manager_cls, FullAttentionManager) for g in kv_cache_config.transfer_groups
         )
         # GDN is represented as a MambaSpec in Sonar. This Mooncake MambaSpec
         # path is currently tested with GDN; Mamba2 is not validated yet.
         self._has_mamba = kv_cache_config.has_mamba_layers
-        self._bounded_replay = any(g.kv_cache_spec.prefix_replay_tokens > 0 for g in kv_cache_config.kv_cache_groups)
+        self._bounded_replay = any(g.prefix_replay_tokens > 0 for g in kv_cache_config.kv_cache_groups)
 
         # Requests that need to start recv/send.
         # New requests are added by update_state_after_alloc in
@@ -978,8 +980,8 @@ class MooncakeConnectorScheduler:
 
         # Compute sliding window block counts per KV cache group.
         sw_sizes_tokens: list[tuple[int, int]] = [
-            (g.kv_cache_spec.sliding_window, g.kv_cache_spec.block_size)
-            if isinstance(g.kv_cache_spec, SlidingWindowSpec)
+            (p.sliding_window, g.block_size)
+            if isinstance(p := g.manager_config.params, SlidingWindowManager.Params)
             else (0, self.block_size)
             for g in kv_cache_config.transfer_groups
         ]
@@ -1430,12 +1432,9 @@ class MooncakeConnectorWorker:
         )
 
         self._tp_size: dict[EngineId, int] = {self.engine_id: self.tp_size}
-        self._layer_specs: dict[str, KVCacheSpec] = {}
-        for group in kv_cache_config.transfer_groups:
-            group_spec = group.kv_cache_spec
-            specs_by_layer = getattr(group_spec, "kv_cache_specs", {})
-            for layer_name in group.layer_names:
-                self._layer_specs[layer_name] = specs_by_layer.get(layer_name, group_spec)
+        self._layer_specs: dict[str, KVCacheSpec] = {
+            name: spec for group in kv_cache_config.transfer_groups for name, spec in group.kv_cache_specs.items()
+        }
         self.transfer_topo = TransferTopology(
             tp_rank=self.tp_rank,
             tp_size=self.tp_size,
@@ -1858,7 +1857,7 @@ class MooncakeConnectorWorker:
         group_specs = self.kv_cache_config.transfer_groups
         return [
             (np.array(group)[:, None] * self._physical_blocks_per_logical_kv_block + block_arange).reshape(-1).tolist()
-            if not isinstance(group_specs[i].kv_cache_spec, MambaSpec)
+            if not issubclass(group_specs[i].manager_cls, MambaManager)
             else group
             for i, group in enumerate(block_ids)
         ]
@@ -1906,10 +1905,7 @@ class MooncakeConnectorWorker:
             for group_index, (local_group, remote_group) in enumerate(
                 zip(send_meta.local_block_ids, remote_block_ids_per_group)
             ):
-                is_mamba_group = isinstance(
-                    group_specs[group_index].kv_cache_spec,
-                    MambaSpec,
-                )
+                is_mamba_group = issubclass(group_specs[group_index].manager_cls, MambaManager)
                 if is_mamba_group:
                     # Mamba/GDN prefix caching can use null blocks only as
                     # align-mode placeholders. They do not carry transferable
@@ -2130,7 +2126,7 @@ class MooncakeConnectorWorker:
                 kv_data_ptrs.append(storage_addr)
                 kv_data_lens.append(storage.nbytes())
 
-            is_mla_region = isinstance(layer_spec, (MLAAttentionSpec, SlidingWindowMLASpec))
+            is_mla_region = isinstance(layer_spec, MLAAttentionSpec)
             tensor_blocks = cache.shape[0] if cache.ndim > 1 else num_blocks
             if cache.ndim == 1:
                 # A flat buffer is block-major only when it is an integral run
@@ -2156,7 +2152,11 @@ class MooncakeConnectorWorker:
             # hetero PP can align by name (#56033). A non-contiguous row cannot
             # name a sub-span, so it is one region anchored at the allocation.
             use_packed_row = (
-                not isinstance(layer_spec, (MambaSpec, CircularBufferSpec))
+                not isinstance(layer_spec, MambaSpec)
+                and not issubclass(
+                    self.kv_cache_config.transfer_groups[group_index].manager_cls,
+                    CircularBufferManager,
+                )
                 and storage_is_block_major
                 and block_stride > 0
                 and (is_mla_region or not hnc_contiguous)
