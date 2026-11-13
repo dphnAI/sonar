@@ -95,6 +95,7 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
     kNf12,
     kNvfp4Static,
 )
+from sonar.model_executor.layers.vocab_parallel_embedding import ParallelLMHead
 
 logger = init_logger(__name__)
 
@@ -426,6 +427,14 @@ class OnlineQuantizationConfig(QuantizationConfig):
                 logger.warning_once("Skipping NF12 for unsupported experts: %s", reason)
                 return None
         assert issubclass(quant_method_cls, (OnlineMoEMethodBase, OnlineLinearBase))
+        if issubclass(layer_cls, ParallelLMHead) and not getattr(quant_method_cls, "supports_lm_head", False):
+            # Per-tensor reduces its amax across TP ranks and per-block assumes
+            # 128-aligned shards, neither validated on a padded, sharded vocab.
+            raise NotImplementedError(
+                f"{prefix}: {quant_method_cls.__name__} does not support the "
+                "lm_head, use `fp8_per_channel` (or `fp8_per_channel_static` "
+                "with `activation: null`)."
+            )
         explicit = "activation" in quant_spec.fields_set
         quant_spec = QuantSpec(
             weight=quant_spec.weight,
@@ -462,6 +471,11 @@ class OnlineQuantizationConfig(QuantizationConfig):
             use_fnmatch=True,
         )
         matches = _find_matching_targets(prefix, self.args.targets, fused_mapping=self.packed_modules_mapping)
+        if issubclass(layer_cls, ParallelLMHead):
+            # Broad patterns keep meaning linear and MoE layers: a target
+            # selects the lm_head only by naming it.
+            head_name = prefix.rsplit(".", 1)[-1]
+            matches = [pattern for pattern in matches if head_name in pattern]
         if ignored and matches:
             raise ValueError(
                 f"Layer {prefix} matches both quantization_config.ignore "
@@ -481,11 +495,11 @@ class OnlineQuantizationConfig(QuantizationConfig):
         if isinstance(target, str):
             shorthand = _ONLINE_SHORTHANDS[target]
             quant_key_str = target
-            quant_spec = shorthand.linear if issubclass(layer_cls, LinearBase) else shorthand.moe
+            quant_spec = shorthand.linear if issubclass(layer_cls, (LinearBase, ParallelLMHead)) else shorthand.moe
         else:
             quant_spec = target
             quant_key_str = str(quant_spec)
-        if issubclass(layer_cls, LinearBase):
+        if issubclass(layer_cls, (LinearBase, ParallelLMHead)):
             table = _ONLINE_LINEAR_METHODS
         elif issubclass(layer_cls, RoutedExperts):
             table = _ONLINE_MOE_METHODS
