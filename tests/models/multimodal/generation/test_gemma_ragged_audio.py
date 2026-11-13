@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+import numpy as np
 import pytest
 
 from sonar.assets.audio import AudioAsset
@@ -94,3 +95,45 @@ def test_variable_length_audio_batching(
     assert len(outputs) == len(ragged_clips)
     for output in outputs:
         assert len(output[1]) > 0, "Expected non-empty output"
+
+
+@pytest.mark.core_model
+def test_single_frame_audio_keeps_engine_usable(sonar_runner) -> None:
+    """Single-frame clips and subsequent ordinary audio produce completions."""
+    from transformers import AutoProcessor
+
+    model_name = MODELS["Gemma4ForConditionalGeneration"]
+    processor = AutoProcessor.from_pretrained(model_name)
+    prompt = processor.apply_chat_template(
+        [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "audio", "audio": None},
+                    {"type": "text", "text": "Transcribe this audio."},
+                ],
+            }
+        ],
+        tokenize=False,
+        add_generation_prompt=True,
+    )
+    clips = [
+        (np.zeros(samples, dtype=np.float32), 16000) for samples in (161, 320, 321)
+    ]
+    clips.append(AudioAsset("mary_had_lamb").audio_and_sample_rate)
+
+    with sonar_runner(
+        model_name,
+        dtype="bfloat16",
+        enforce_eager=True,
+        limit_mm_per_prompt={"audio": 1},
+    ) as sonar_model:
+        # Mixed-length batching could pad a singleton frame and hide the bug.
+        for clip in clips:
+            outputs = sonar_model.llm.generate(
+                sonar_model.get_inputs([prompt], audios=[[clip]]),
+                sampling_params=SamplingParams(temperature=0, max_tokens=8),
+            )
+            assert len(outputs) == 1
+            assert outputs[0].finished
+            assert outputs[0].outputs[0].token_ids, "Expected generated tokens"
