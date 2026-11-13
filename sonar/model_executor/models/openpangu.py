@@ -779,7 +779,7 @@ class OpenPanguDecoderLayer(nn.Module):
                 attn_type = AttentionType.DECODER
             else:
                 raise ValueError(f"is_causal={config.is_causal} is not support for attention with sink")
-            rope_parameters = getattr(config, "rope_scaling", None)
+            rope_parameters = getattr(config, "rope_parameters", None)
             if rope_parameters is None:
                 rope_parameters = {
                     "rope_type": "default",

@@ -894,8 +894,8 @@ class MiMoOmniProcessor(ProcessorMixin):
                 audio_sr = getattr(ac, "sampling_rate", None) or getattr(ac, "sample_rate", None)
 
         rope_type = "rope"
-        rs = getattr(hf_config, "rope_scaling", None)
-        if rs and rs.get("type") == "default" and rs.get("mrope_section") is not None:
+        rp = getattr(hf_config, "rope_parameters", None)
+        if rp and rp.get("type") == "default" and rp.get("mrope_section") is not None:
             rope_type = "mrope"
 
         unit = patch_size * merge_size
