@@ -2551,7 +2551,7 @@ class SonarConfig:
                 assert x > 0, f"Invalid compile range endpoint: {x}"
                 if compile_range_end is not None and x < compile_range_end and x > 1:
                     computed_compile_ranges_endpoints.append(x)
-        compilation_config.compile_ranges_endpoints = sorted(computed_compile_ranges_endpoints)
+        compilation_config.compile_ranges_endpoints = sorted(set(computed_compile_ranges_endpoints))
 
     def try_verify_and_update_config(self):
         if self.model_config is None:
