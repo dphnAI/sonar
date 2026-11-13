@@ -291,25 +291,6 @@ impl TextLlm {
         self.processor.backend.model_vocab_size()
     }
 
-    /// The model's `config.json`; see [`TextBackend::hf_config`].
-    pub fn hf_config(&self) -> &serde_json::Value {
-        self.processor.backend.hf_config()
-    }
-
-    /// The tokenizer's padding token ID; see [`TextBackend::pad_token_id`].
-    pub fn pad_token_id(&self) -> Option<u32> {
-        self.processor.backend.pad_token_id()
-    }
-
-    /// Tokenize if needed, lower to a generate request, and return the raw
-    /// token stream. Like Python's token-in-token-out route, this records no
-    /// render duration.
-    pub async fn generate_raw(&self, request: TextRequest) -> Result<BoxGenerateOutputStream> {
-        let prepared = self.processor.prepare(request)?;
-        let mut streams = self.submit(prepared.generate_request, NonZeroU32::MIN).await?;
-        Ok(streams.pop().expect("one output stream per sample"))
-    }
-
     /// Tokenize if needed, lower to a generate request, and stream
     /// incrementally decoded text.
     pub async fn generate(&self, request: TextRequest) -> Result<impl TextOutputStream> {
