@@ -10,6 +10,7 @@ from sonar.model_executor.layers.quantization.utils.humming import (
     get_humming_linear_compute_config,
     prepare_humming_linear_layer_config,
 )
+from sonar.model_executor.layers.quantization.utils.quant_utils import QuantKey
 from sonar.platforms import current_platform
 from sonar.utils.humming import create_humming_locks
 from sonar.utils.import_utils import has_humming
@@ -39,6 +40,10 @@ class HummingFP8ScaledMMLinearKernel(FP8ScaledMMLinearKernel):
             return False, "Humming only supported on SM75+"
 
         return True, None
+
+    @classmethod
+    def executed_activation_key(cls, activation_quant_key: QuantKey | None) -> QuantKey | None:
+        return None
 
     @classmethod
     def can_implement(cls, config: FP8ScaledMMLinearLayerConfig) -> tuple[bool, str | None]:
@@ -124,6 +129,10 @@ class HummingInt8ScaledMMLinearKernel(Int8ScaledMMLinearKernel):
             return False, "Humming only supported on SM75+"
 
         return True, None
+
+    @classmethod
+    def executed_activation_key(cls, activation_quant_key: QuantKey | None) -> QuantKey | None:
+        return None
 
     @classmethod
     def can_implement(cls, config: Int8ScaledMMLinearLayerConfig) -> tuple[bool, str | None]:

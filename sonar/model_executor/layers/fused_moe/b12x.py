@@ -11,7 +11,7 @@ import torch
 
 import sonar.model_executor.layers.fused_moe.modular_kernel as mk
 from sonar import envs
-from sonar.model_executor.layers.fused_moe import b12x_fused_decode
+from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe.activation import MoEActivation
 from sonar.model_executor.layers.fused_moe.config import (
     FusedMoEParallelConfig,
@@ -545,7 +545,10 @@ class B12xExperts(mk.FusedMoEExpertsModular):
             moe_config.activation_situ_beta != 4.0 or moe_config.activation_situ_linear_beta != 25.0
         ):
             return False, "kernel supports only SiTU beta=4 and linear_beta=25"
-        if activation_key is not None and moe_config.activation == MoEActivation.SWIGLUOAI_UNINTERLEAVE:
+        if (
+            cls.executed_activation_key(weight_key, activation_key) is not None
+            and moe_config.activation == MoEActivation.SWIGLUOAI_UNINTERLEAVE
+        ):
             return (
                 False,
                 "kernel does not support swigluoai_uninterleave with W4A8",
@@ -583,6 +586,15 @@ class B12xExperts(mk.FusedMoEExpertsModular):
     @staticmethod
     def _supports_no_act_and_mul() -> bool:
         return True
+
+    @staticmethod
+    def executed_activation_key(
+        weight_key: QuantKey | None,
+        activation_key: QuantKey | None,
+    ) -> QuantKey | None:
+        if weight_key == kNvfp4Static and envs.SONAR_B12X_MOE_FP4_FORCE_A16:
+            return None
+        return activation_key
 
     @staticmethod
     def _supports_quant_scheme(

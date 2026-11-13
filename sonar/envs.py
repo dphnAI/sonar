@@ -206,7 +206,7 @@ if TYPE_CHECKING:
     SONAR_HUMMING_USE_F16_ACCUM: bool = False
     SONAR_HUMMING_MOE_GEMM_TYPE: Literal["indexed", "grouped", "auto"] | None = None
     SONAR_B12X_MOE_FP4_FORCE_A16: bool = False
-    SONAR_DSV41_SM120_NATIVE: bool = False
+    SONAR_STRICT_QUANT_SCHEME: bool = False
     SONAR_DEEPEPLL_NVFP4_DISPATCH: bool = False
     SONAR_V1_USE_OUTLINES_CACHE: bool = False
     SONAR_TPU_USING_PATHWAYS: bool = False
@@ -1562,7 +1562,10 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_BLOCKSCALE_FP8_GEMM_FLASHINFER": lambda: bool(int(os.getenv("SONAR_BLOCKSCALE_FP8_GEMM_FLASHINFER", "1"))),
     # Force b12x FP4 MoE to use BF16 activations.
     "SONAR_B12X_MOE_FP4_FORCE_A16": lambda: bool(int(os.getenv("SONAR_B12X_MOE_FP4_FORCE_A16", "0"))),
-    "SONAR_DSV41_SM120_NATIVE": lambda: bool(int(os.getenv("SONAR_DSV41_SM120_NATIVE", "0"))),
+    # Forbid kernels that run a different activation quantization than the
+    # checkpoint or quantization config requests (e.g. Marlin running FP8 W8A8
+    # layers as W8A16). Otherwise such fallbacks are allowed with a warning.
+    "SONAR_STRICT_QUANT_SCHEME": lambda: bool(int(os.getenv("SONAR_STRICT_QUANT_SCHEME", "0"))),
     # Allow use of FlashInfer MxInt4 MoE kernels for fused moe ops.
     "SONAR_USE_FLASHINFER_MOE_INT4": lambda: bool(int(os.getenv("SONAR_USE_FLASHINFER_MOE_INT4", "0"))),
     # Split Rubin NVFP4 MoE across locality domains. Requires cuda-bindings >= 13.4,
