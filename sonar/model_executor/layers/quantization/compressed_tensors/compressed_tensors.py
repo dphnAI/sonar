@@ -19,7 +19,7 @@ from sonar.distributed import (
     get_tensor_model_parallel_world_size,
 )
 from sonar.logger import init_logger
-from sonar.model_executor.layers.attention import Attention
+from sonar.model_executor.layers.attention import Attention, MLAAttention
 from sonar.model_executor.layers.fused_moe import RoutedExperts
 from sonar.model_executor.layers.linear import (
     LinearBase,
@@ -211,7 +211,7 @@ class CompressedTensorsConfig(QuantizationConfig):
                 )
             return CompressedTensorsEmbeddingWNA16Int(weight_quant)
 
-        if isinstance(layer, Attention):
+        if isinstance(layer, (Attention, MLAAttention)):
             return CompressedTensorsKVCacheMethod(self)
         if isinstance(layer, RoutedExperts):
             return CompressedTensorsMoEMethod.get_moe_method(self, layer, layer_name=prefix)
