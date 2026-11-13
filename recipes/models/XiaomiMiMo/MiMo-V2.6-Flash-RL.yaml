@@ -4,7 +4,7 @@ meta:
   provider: "MiMo (Xiaomi)"
   description: "Xiaomi's efficiency-balanced omnimodal MoE (309B total / 15B active) with hybrid attention, FP8-compute/mxfp4-stored weights, 1M context, and a DFlash speculative decoder — the default MOPD checkpoint fixes the RL release's tool-call repetition"
   date_added: 2026-09-22
-  date_updated: 2026-10-07
+  date_updated: 2026-11-11
   tasks:
     - text
     - multimodal
@@ -56,8 +56,15 @@ features:
       - "--speculative-config"
       - '{"method":"dflash","model":"$DFLASH_DIR","num_speculative_tokens":7}'
 
+  encoder_parallel:
+    description: "Run the vision encoder data-parallel instead of sharding it across TP ranks"
+    args:
+      - "--mm-encoder-tp-mode"
+      - "data"
+
 opt_in_features:
   - spec_decoding
+  - encoder_parallel
 
 variants:
   # MOPD supersedes the RL release as the default served checkpoint (same
@@ -79,10 +86,20 @@ variants:
         extra_args:
           - "--moe-backend"
           - "aiter_triton_mxfp4_bf16"
+          # Faster than the DiffKV default; see vllm#64064.
+          - "--attention-backend"
+          - "ROCM_AITER_UNIFIED_ATTN"
+          - "--block-size"
+          - "16"
       mi325x:
         extra_args:
           - "--moe-backend"
           - "aiter_triton_mxfp4_bf16"
+          # Faster than the DiffKV default; see vllm#64064.
+          - "--attention-backend"
+          - "ROCM_AITER_UNIFIED_ATTN"
+          - "--block-size"
+          - "16"
   rl:
     # The original 2026-09-22 RL checkpoint. No `model_id` override: it serves
     # the recipe's own repo, like DeepSeek-V4-Pro's "FP8 (Preview)" variant.
@@ -100,10 +117,20 @@ variants:
         extra_args:
           - "--moe-backend"
           - "aiter_triton_mxfp4_bf16"
+          # Faster than the DiffKV default; see vllm#64064.
+          - "--attention-backend"
+          - "ROCM_AITER_UNIFIED_ATTN"
+          - "--block-size"
+          - "16"
       mi325x:
         extra_args:
           - "--moe-backend"
           - "aiter_triton_mxfp4_bf16"
+          # Faster than the DiffKV default; see vllm#64064.
+          - "--attention-backend"
+          - "ROCM_AITER_UNIFIED_ATTN"
+          - "--block-size"
+          - "16"
 
 compatible_strategies:
   - single_node_tp
@@ -118,6 +145,11 @@ hardware_overrides:
     extra_args:
       - "--kv-cache-dtype"
       - "fp8"
+      # Faster than the DiffKV default; see vllm#64064.
+      - "--attention-backend"
+      - "ROCM_AITER_UNIFIED_ATTN"
+      - "--block-size"
+      - "16"
     extra_env:
       SONAR_ROCM_USE_AITER: "1"
       SONAR_ROCM_QUICK_REDUCE_QUANTIZATION: "INT4"
@@ -214,6 +246,8 @@ guide: |
     --tensor-parallel-size 4 \
     --trust-remote-code \
     --kv-cache-dtype fp8 \
+    --attention-backend ROCM_AITER_UNIFIED_ATTN \
+    --block-size 16 \
     --max-model-len auto \
     --reasoning-parser mimo \
     --tool-call-parser mimo \
@@ -222,6 +256,11 @@ guide: |
   ```
 
   MI355X also runs TP2 just fine.
+
+  `--attention-backend ROCM_AITER_UNIFIED_ATTN --block-size 16` is faster than
+  the DiffKV default for this model, with matching accuracy and
+  speculative-decoding acceptance
+  ([vllm-project/vllm#64064](https://github.com/vllm-project/vllm/pull/64064)).
 
   ### AMD (MI300X / MI325X, gfx942)
 
