@@ -74,6 +74,7 @@ from sonar.sampling_params import SamplingParams
 from sonar.sequence import IntermediateTensors
 from sonar.tasks import SupportedTask
 from sonar.utils.gc_utils import freeze_gc_for_cudagraph_capture
+from sonar.utils.math_utils import cdiv
 from sonar.utils.mem_utils import DeviceMemoryProfiler, format_gib
 from sonar.utils.torch_utils import STR_DTYPE_TO_TORCH_DTYPE, async_tensor_h2d
 from sonar.v1.conf_compute_utils import install as install_conf_compute_copy_patches
@@ -1913,7 +1914,13 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                 self._set_active_loras(*lora_inputs)
         else:
             # No actual tokens to run. A dummy run for DP or memory profiling.
-            dummy_num_reqs = batch_desc.num_reqs or num_reqs
+            # DP padding can exceed max_model_len; split so each dummy request
+            # fits a block-table row (bounded by max_num_reqs).
+            needed_num_reqs = max(
+                batch_desc.num_reqs or num_reqs,
+                cdiv(batch_desc.num_tokens, self.max_model_len),
+            )
+            dummy_num_reqs = min(needed_num_reqs, self.max_num_reqs)
             input_batch = InputBatch.make_dummy(
                 dummy_num_reqs,
                 batch_desc.num_tokens,
