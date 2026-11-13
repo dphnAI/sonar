@@ -43,8 +43,8 @@ For example:
 SONAR_USE_RUST_FRONTEND=1 sonar serve Qwen/Qwen3-0.6B
 ```
 
-To also expose the Rust frontend's gRPC inference and control services, add
-`--grpc-port`. The HTTP listener remains on `--port`:
+To also expose the Rust frontend's gRPC inference, control, and render services,
+add `--grpc-port`. The HTTP listener remains on `--port`:
 
 ```bash
 SONAR_USE_RUST_FRONTEND=1 sonar serve Qwen/Qwen3-0.6B \
@@ -61,7 +61,7 @@ frontend process and cannot be combined with `--headless` or
 
 The separate `sonar serve MODEL --grpc --port 50051` command launches the Python
 SMG `SonarEngine` gRPC server in place of HTTP. The Rust listener exposes the
-`sonar.Inference` and `sonar.Control` services alongside HTTP. These are different
+`sonar.Inference`, `sonar.Control`, and `sonar.Render` services alongside HTTP. These are different
 gRPC APIs; `--grpc` and `--grpc-port` are mutually exclusive.
 
 ### Sonar sampling and capacity
@@ -228,6 +228,12 @@ curl http://127.0.0.1:8000/v1/chat/completions/render \
     "max_completion_tokens": 16
   }'
 ```
+
+Pass `--grpc-port` to also serve the `sonar.Render` gRPC service on `--host`.
+`Render.RenderChat` renders a chat request into prompt token IDs plus the
+settings rendering decides (structured-output constraint, reasoning gate,
+preprocessed media), which the client copies into its `sonar.GenerateRequest`
+for `Inference.Generate`. See [`render.proto`](proto/render.proto).
 
 ### Example Request
 

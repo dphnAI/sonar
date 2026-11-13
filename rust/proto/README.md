@@ -1,34 +1,60 @@
 # gRPC protocol
 
-This directory contains Sonar's gRPC schema. Rust builds use these local files.
-The Buf configuration supports local schema linting. Sonar does not configure
-automatic publication to a Buf registry or crates.io.
+This directory is the canonical source for Sonar's gRPC schema.
 
-The `sonar-proto` workspace crate exposes the Prost message types and Tonic
-client and server modules for the inference and control APIs. It includes the
-canonical `.proto` files and generates bindings using `protox` and
-`tonic-prost-build`; a separately installed `protoc` is not required.
+See [context parallel deployment](../../docs/serving/context_parallel_deployment.md)
+for effective attention block-size metadata in Python and `Control.GetServerInfo`.
 
-`Control.GetServerInfo` exposes effective attention block-size metadata for
-context-parallel deployments. Review both protobuf wire compatibility and the
-generated Rust API when updating the schema: an additive wire-compatible field
-can still require changes to Rust struct initializers.
+Schema updates are no longer published to the Buf Schema Registry. Rust consumers
+should use `sonar-proto` from crates.io; consumers in other languages can generate
+bindings from the `.proto` files in this directory. Buf still builds and lints
+the schemas on pull requests, including on forks.
 
-## Sonar sampler extensions
+## Rust crate
 
-The OpenAI chat and completion APIs accept Sonar's sampler fields at the top
-level, including DRY, XTC, dynamic temperature, no-repeat n-grams, top-a,
-tail-free, eta/epsilon, typical, smoothing, top-nsigma, Mirostat, and skew.
-They are forwarded through the same text lowering path as engine-native
-requests, including tokenizer-based DRY sequence-breaker resolution.
+`sonar-proto` exposes the Prost message types and Tonic client and server modules for all APIs:
 
-gRPC clients set the corresponding fields in
-`GenerateRequest.sonar_sampling`. Omitted scalar fields use the shared
-Python sampling defaults, not protobuf zero values. The
-`dry_sequence_breakers` wrapper distinguishes an omitted list from an
-explicitly empty one; `dry_sequence_breaker_ids` accepts already-tokenized
-breakers.
+```toml
+[dependencies]
+sonar-proto = "0.7"
+```
 
-The Sonar schema retains `sonar_sampling` at wire field 19 for existing clients.
-`media_io_kwargs` uses field 20, unlike upstream vLLM's field 19. Generate
-bindings from this schema when using either extension.
+For example, import `sonar_proto::inference_client::InferenceClient`,
+`sonar_proto::control_client::ControlClient`, or
+`sonar_proto::render_client::RenderClient`. The Sonar frontend uses this same crate.
+The package includes the canonical `.proto` files and generates bindings during
+compilation using `protox` and `tonic-prost-build`. Consumers do not need Buf
+credentials, the Sonar checkout, or a separately installed `protoc`.
+
+### Versioning and releases
+
+The crate has its own version in `Cargo.toml`, independent of the Sonar release
+number and the other Rust workspace crates. Release it when changes to the
+schema, generated Rust API, or dependencies require a new version. Review both
+Rust API and protobuf wire compatibility when choosing the version bump;
+a wire-compatible schema addition can still break Rust callers.
+
+On pull requests and releases, `cargo-semver-checks` compares the crate with its
+latest published version. Include any required version bump in the protocol
+change PR. This check becomes available after the first manual publication.
+
+1. Update the crate version in `rust/proto/Cargo.toml` and update `rust/Cargo.lock`.
+2. Run `cargo publish --manifest-path rust/proto/Cargo.toml --locked --dry-run`
+   and the frontend gRPC tests. Record the tested Sonar releases or revisions in
+   the release notes; matching crate versions alone do not establish runtime compatibility.
+3. After the change merges, create a `proto-v<version>` tag on that commit.
+   The `proto-crate.yml` workflow checks that the tag matches the crate version,
+   verifies the package, and publishes it to crates.io.
+
+There is no scheduled crate publication. Pull requests and manual workflow runs only
+verify packaging, including on forks. Retry a failed release by rerunning its
+tag workflow; crates.io versions cannot be overwritten.
+
+### Publisher setup
+
+A Sonar maintainer must publish the first version and establish the crate's owners.
+For subsequent releases, configure [crates.io Trusted Publishing](https://crates.io/docs/trusted-publishing)
+for repository `sonar-project/sonar`, workflow `proto-crate.yml`, and environment
+`crates-io`. Configure that GitHub environment to allow `proto-v*` release tags.
+Only tag pushes in the upstream repository can publish; forks do not obtain
+publishing credentials.
