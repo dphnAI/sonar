@@ -23,6 +23,7 @@ import pytest
 import torch
 
 from sonar.config import SonarConfig
+from sonar.model_executor.layers.linear import MergedColumnParallelLinear
 from sonar.model_executor.layers.quantization.base_config import QuantizeMethodBase
 from sonar.model_executor.layers.quantization.online.base import OnlineQuantizationConfig
 from sonar.model_executor.layers.quantization.online.fp8 import (
@@ -32,6 +33,7 @@ from sonar.model_executor.model_loader.reload import finish_reload, start_reload
 from sonar.model_executor.model_loader.reload.direct import (
     begin_direct_reload,
     finish_direct_reload,
+    record_checkpoint_layout,
 )
 from sonar.model_executor.model_loader.utils import process_weights_after_loading
 from sonar.model_executor.model_loader.weight_utils import default_weight_loader
@@ -39,6 +41,35 @@ from sonar.model_executor.utils import replace_parameter, retire_parameter
 
 _MODEL_CONFIG = SimpleNamespace(word_embeddings_untied_by_checkpoint=False, quantization=None, dtype=torch.bfloat16)
 _DEVICE = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+
+def test_output_padding_reload_keeps_unpadded_parameters_and_addresses(dist_init):
+    model = torch.nn.ModuleDict(
+        {
+            "padded": MergedColumnParallelLinear(4, [4, 4], padding_size=3),
+            "plain": MergedColumnParallelLinear(4, [4, 4]),
+        }
+    )
+    record_checkpoint_layout(model)
+    addresses = {name: param.data_ptr() for name, param in model.named_parameters()}
+    with torch.no_grad():
+        for param in model.parameters():
+            param.fill_(1.0)
+
+    begin_direct_reload(model)
+
+    for param in model["plain"].parameters():
+        assert (param == 1).all()
+    for param in model["padded"].parameters():
+        assert not param.any()
+    weight = torch.full((8, 4), 2.0)
+    bias = torch.full((8,), 3.0)
+    set(model["padded"].load_weights([("weight", weight), ("bias", bias)]))
+    torch.testing.assert_close(model["padded"].weight[:8], weight, rtol=0, atol=0)
+    torch.testing.assert_close(model["padded"].bias[:8], bias, rtol=0, atol=0)
+    assert not model["padded"].weight[8:].any()
+    assert not model["padded"].bias[8:].any()
+    assert addresses == {name: param.data_ptr() for name, param in model.named_parameters()}
 
 
 class _Method(QuantizeMethodBase):
