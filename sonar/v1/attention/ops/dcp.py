@@ -1604,6 +1604,8 @@ class MLADCPManager:
                 is_base_e=is_lse_base_on_e,
                 return_lse=False,
             )
+        # Largest batch the query gather serves without NCCL; 0 if never.
+        self.direct_query_gather_max_tokens = 0
         self.query_gather = (
             None
             if use_pcp
@@ -1703,6 +1705,7 @@ class MLADCPManager:
         )
         if direct_workspace is not None:
             logger.info_once("Using direct symmetric-memory DCP query gather for MLA.")
+            self.direct_query_gather_max_tokens = direct_workspace.max_num_tokens
             return functools.partial(
                 self._direct_workspace_query_gather,
                 direct_workspace,

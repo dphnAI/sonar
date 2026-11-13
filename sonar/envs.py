@@ -150,6 +150,8 @@ if TYPE_CHECKING:
     SONAR_ROCM_USE_AITER_LINEAR: bool = True
     SONAR_ROCM_USE_AITER_LINEAR_HIPBMM: bool = False
     SONAR_ROCM_USE_AITER_MOE: bool = True
+    SONAR_FP8_MOE_REQUANT: Literal["none", "mxfp4"] = "none"
+    SONAR_FP8_MOE_REQUANT_ACT: Literal["a8w4", "a4w4", "a16w4"] = "a8w4"
     SONAR_ROCM_AITER_MOE_DISPATCH_POLICY: int = 0
     SONAR_ROCM_USE_AITER_MOE_A4W4_DSV4: bool | None = None
     SONAR_ROCM_USE_AITER_MOE_SITUV2: Literal["auto", "a4w4", "a8w4", "a16w4"] = "auto"
@@ -1219,6 +1221,17 @@ environment_variables: dict[str, Callable[[], Any]] = {
     ),
     # Whether to use aiter moe ops.
     # By default is enabled.
+    # ROCm: re-quantize block-FP8 routed experts to MXFP4 at load (half the
+    # expert bytes, aiter MXFP4 MoE kernels). _ACT picks the activation dtype:
+    # a8w4 (fp8 per-token, FlyDSL interleaved kernels; default), a4w4 (MXFP4
+    # activations, FlyDSL separated kernels) or a16w4 (bf16, aiter Triton).
+    "SONAR_FP8_MOE_REQUANT": env_with_choices("SONAR_FP8_MOE_REQUANT", "none", ["none", "mxfp4"], case_sensitive=False),
+    "SONAR_FP8_MOE_REQUANT_ACT": env_with_choices(
+        "SONAR_FP8_MOE_REQUANT_ACT",
+        "a8w4",
+        ["a8w4", "a4w4", "a16w4"],
+        case_sensitive=False,
+    ),
     "SONAR_ROCM_USE_AITER_MOE": lambda: os.getenv("SONAR_ROCM_USE_AITER_MOE", "True").lower() in ("true", "1"),
     # Activation dtype for the Kimi-K3 SiTU MXFP4 MoE (AITER FlyDSL SiTUv2):
     # auto (= a4w4), a4w4, a8w4 or a16w4. Legacy 1/0 mean a4w4/a16w4.
