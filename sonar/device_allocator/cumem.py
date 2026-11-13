@@ -11,7 +11,7 @@
 import atexit
 import gc
 import mmap
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Generator
 from contextlib import contextmanager
 from typing import Any
 
@@ -160,7 +160,7 @@ class CuMemAllocator:
     @contextmanager
     def _use_memory_pool_with_allocator(
         self,
-    ) -> Iterator[tuple[torch.cuda.memory.MemPool, torch.cuda.memory.CUDAPluggableAllocator]]:
+    ) -> Generator[tuple[torch.cuda.memory.MemPool, torch.cuda.memory.CUDAPluggableAllocator]]:
         new_alloc = self._get_pluggable_allocator()
         mem_pool = torch.cuda.memory.MemPool(new_alloc._allocator)
         with torch.cuda.memory.use_mem_pool(mem_pool):
@@ -451,7 +451,7 @@ class CuMemAllocator:
                 self._unmap_and_release(self._python_free_callback(allocation["address"]))
 
     @contextmanager
-    def cudagraph_pool(self) -> Iterator[tuple[int, int]]:
+    def cudagraph_pool(self) -> Generator[tuple[int, int]]:
         """Tag CUDA graph capture allocations and yield the graph pool id."""
         if "cudagraph" not in self.allocator_and_pools:
             allocator = self._get_pluggable_allocator()

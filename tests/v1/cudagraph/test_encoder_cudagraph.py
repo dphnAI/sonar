@@ -147,7 +147,7 @@ class _MockModel(SupportsEncoderCudaGraph):
     ) -> EncoderCudaGraphReplayBuffers:
         return EncoderCudaGraphReplayBuffers(values={})
 
-    def encoder_cudagraph_forward(self, inputs: dict[str, torch.Tensor], path: str = "default") -> torch.Tensor:
+    def encoder_cudagraph_forward(self, values: dict[str, torch.Tensor], path: str = "default") -> torch.Tensor:
         return torch.zeros(0)
 
     def encoder_eager_forward(self, mm_kwargs: dict[str, Any], path: str = "default") -> torch.Tensor:

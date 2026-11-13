@@ -95,7 +95,7 @@ class CompressedSlotMappingKernel(SonarTritonJitKernel["CompressedSlotMappingKer
             slot_ids = tl.where(is_valid, slot_ids, PAD_ID)
             tl.store(compressed_slot_mapping_ptr + query_start + offset, slot_ids, mask=mask)
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         compress_ratio: int,

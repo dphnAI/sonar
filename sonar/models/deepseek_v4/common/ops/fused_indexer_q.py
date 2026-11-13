@@ -198,7 +198,7 @@ class FusedIndexerQRopeQuantTritonKernel(SonarTritonJitKernel["FusedIndexerQRope
             index_weights,
         )
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         dtype: torch.dtype,
@@ -416,7 +416,7 @@ class FusedIndexerQRopeMxFp4TritonKernel(SonarTritonJitKernel["FusedIndexerQRope
             index_weights,
         )
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         dtype: torch.dtype,

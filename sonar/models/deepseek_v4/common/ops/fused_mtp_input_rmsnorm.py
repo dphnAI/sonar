@@ -114,7 +114,7 @@ class FusedMTPInputRMSNormKernel(SonarTritonJitKernel["FusedMTPInputRMSNormKerne
                 HIDDEN,
             )
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         dtype: torch.dtype,
@@ -250,7 +250,7 @@ class MTPSharedHeadRMSNormKernel(SonarTritonJitKernel["MTPSharedHeadRMSNormKerne
             HIDDEN,
         )
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         dtype: torch.dtype,

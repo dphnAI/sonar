@@ -316,7 +316,7 @@ class IndexerQMxFp4Kernel(SonarCuTeDSLJitKernel["IndexerQMxFp4Kernel.CompileKey"
 
         return host_entrypoint
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         cos_sin_dtype: type[cutlass.Numeric],
@@ -595,7 +595,7 @@ class IndexerQFp8Kernel(SonarCuTeDSLJitKernel["IndexerQFp8Kernel.CompileKey"]):
 
         return host_entrypoint
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         cos_sin_dtype: type[cutlass.Numeric],

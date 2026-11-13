@@ -515,7 +515,7 @@ class Sm90BF16x3RouterGemmKernel(SonarCuTeDSLJitKernel["Sm90BF16x3RouterGemmKern
             split_k=compile_key.split_k,
         )
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         num_tokens: int,

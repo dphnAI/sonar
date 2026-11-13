@@ -3,7 +3,7 @@
 # mypy: disable-error-code=call-arg
 
 import json
-from collections.abc import Iterator
+from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import field
@@ -472,7 +472,7 @@ _layer_target_spec: ContextVar[QuantSpec | None] = ContextVar("layer_target_spec
 
 
 @contextmanager
-def layer_target_spec_scope(spec: QuantSpec | None) -> Iterator[None]:
+def layer_target_spec_scope(spec: QuantSpec | None) -> Generator[None]:
     """Apply a layer's `targets` spec to `user_activation_override`."""
     token = _layer_target_spec.set(spec)
     try:

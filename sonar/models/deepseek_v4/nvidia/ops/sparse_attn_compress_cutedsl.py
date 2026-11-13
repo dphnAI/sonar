@@ -367,7 +367,7 @@ class SparseAttnCompressNormRopeStoreC4Kernel(
 
         return host_entrypoint
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         compress_ratio: int,
@@ -829,7 +829,7 @@ class SparseAttnCompressNormRopeStoreFullC4Kernel(
 
         return host_entrypoint
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         compress_ratio: int,
@@ -1269,9 +1269,7 @@ class SparseAttnCompressC128Block8Kernel(SonarCuTeDSLJitKernel["SparseAttnCompre
 
         return host_entrypoint
 
-    def dispatch(  # type: ignore[override]
-        self, *, head_size: int, state_width: int
-    ) -> CompileKey:
+    def dispatch(self, *, head_size: int, state_width: int) -> CompileKey:
         return self.CompileKey(head_size=head_size, state_width=state_width)
 
     def get_warmup_keys(self, sonar_config: Any) -> list[CompileKey]:
@@ -1542,7 +1540,7 @@ class SparseAttnNormRopeStoreKernel(SonarCuTeDSLJitKernel["SparseAttnNormRopeSto
 
         return host_entrypoint
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         compress_ratio: int,
@@ -1873,7 +1871,7 @@ class SparseAttnNormRopeStoreFullKernel(SonarCuTeDSLJitKernel["SparseAttnNormRop
 
         return host_entrypoint
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         store_full_fp8: bool,

@@ -178,9 +178,7 @@ class DCPTopkPackKernel(SonarCuTeDSLJitKernel["DCPTopkPackKernel.CompileKey"]):
 
         return host_entrypoint
 
-    def dispatch(  # type: ignore[override]
-        self, *, local_topk: int, has_row_ends: bool = False
-    ) -> CompileKey:
+    def dispatch(self, *, local_topk: int, has_row_ends: bool = False) -> CompileKey:
         return self.CompileKey(local_topk=local_topk, has_row_ends=has_row_ends)
 
     def get_warmup_keys(self, *, local_topk: int, has_row_ends: bool = False) -> list[CompileKey]:
@@ -916,7 +914,7 @@ class DCPTopkSelectKernel(SonarCuTeDSLJitKernel["DCPTopkSelectKernel.CompileKey"
 
         return host_entrypoint
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         topk: int,
@@ -1321,7 +1319,7 @@ class DCPTopkRescueKernel(SonarCuTeDSLJitKernel["DCPTopkRescueKernel.CompileKey"
 
         return host_entrypoint
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         topk: int,

@@ -82,7 +82,7 @@ class SavePartialStatesKernel(SonarTritonJitKernel["SavePartialStatesKernel.Comp
             mask=mask,
         )
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         head_size: int,

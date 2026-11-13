@@ -95,7 +95,7 @@ class FA4MLAPrefillKernel(SonarJitKernel["FA4MLAPrefillKernel.CompileKey"]):
         assert kernel is not None
         return kernel(*args, **kwargs)
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         batch_size: int,
@@ -356,7 +356,7 @@ class FA4SplitKVCombineKernel(SonarJitKernel["FA4SplitKVCombineKernel.CompileKey
                 num_splits_dynamic_ptr=torch.empty((1,), dtype=torch.int32, device=device),
             )
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         dtype: torch.dtype,
