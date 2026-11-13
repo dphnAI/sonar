@@ -10,7 +10,7 @@ import torch
 from PIL import Image
 
 import sonar.envs as envs
-from sonar.utils.serial_utils import tensor2base64
+from sonar.utils.serial_utils import numpy2tensor, tensor2base64
 from sonar.utils.sparse_utils import (
     check_sparse_tensor_invariants_threadsafe,
     safe_to_dense,
@@ -152,7 +152,7 @@ class ImageEmbeddingMediaIO(MediaIO[torch.Tensor]):
 
     def _load_numpy(self, data: bytes) -> torch.Tensor:
         with BytesIO(data) as buffer:
-            return torch.from_numpy(np.load(buffer))
+            return numpy2tensor(np.load(buffer))
 
     def load_bytes(self, data: bytes) -> torch.Tensor:
         if data[:6] == MAGIC_NUMPY_PREFIX:
@@ -165,7 +165,7 @@ class ImageEmbeddingMediaIO(MediaIO[torch.Tensor]):
 
     def load_file(self, filepath: Path) -> torch.Tensor:
         if filepath.suffix == ".npy":
-            return torch.from_numpy(np.load(filepath))
+            return numpy2tensor(np.load(filepath))
 
         with check_sparse_tensor_invariants_threadsafe():
             tensor = torch.load(filepath, weights_only=True)
