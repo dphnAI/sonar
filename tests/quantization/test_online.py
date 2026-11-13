@@ -2,6 +2,8 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Tests online quantization."""
 
+import importlib
+import inspect
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -27,6 +29,8 @@ from sonar.config.quantization import (
 )
 from sonar.config.sonar import SonarConfig
 from sonar.forward_context import set_forward_context
+from sonar.model_executor.kernels import linear as linear_kernels
+from sonar.model_executor.kernels.linear import LinearKernelOracle
 from sonar.model_executor.kernels.linear.mxfp8.emulation import (
     EmulationMxfp8LinearKernel,
 )
@@ -34,12 +38,17 @@ from sonar.model_executor.kernels.linear.mxfp8.humming import HummingMxfp8Linear
 from sonar.model_executor.kernels.linear.mxfp8.marlin import (
     MarlinMxfp8LinearKernel,
 )
+from sonar.model_executor.kernels.linear.requantization_source import (
+    FakeFp8LinearKernel,
+    FakeMxFp8LinearKernel,
+)
 from sonar.model_executor.kernels.linear.scaled_mm import (
     MarlinFP8ScaledMMLinearKernel,
 )
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.fused_moe import FusedMoEFactory, RoutedExperts
 from sonar.model_executor.layers.fused_moe.oracle import nvfp4 as nvfp4_oracle
+from sonar.model_executor.layers.fused_moe.oracle.base import RequantizationSourceExperts
 from sonar.model_executor.layers.fused_moe.oracle.mxfp4 import (
     Mxfp4MoeBackend,
     _backend_activation_key,
@@ -57,6 +66,10 @@ from sonar.model_executor.layers.quantization import (
     register_quantization_config,
 )
 from sonar.model_executor.layers.quantization.auto_awq import AutoAWQConfig
+from sonar.model_executor.layers.quantization.base_config import (
+    QuantizationConfig,
+    resolve_quant_method,
+)
 from sonar.model_executor.layers.quantization.compressed_tensors.compressed_tensors import (  # noqa: E501
     CompressedTensorsConfig,
     CompressedTensorsLinearMethod,
@@ -101,6 +114,10 @@ from sonar.model_executor.layers.quantization.online.mxfp8 import (
 from sonar.model_executor.layers.quantization.online.nvfp4 import (
     Nvfp4OnlineMoEMethod,
     _quantize_moe_weight_to_nvfp4,
+)
+from sonar.model_executor.layers.quantization.online.requantization import (
+    is_requantization_source,
+    skip_checkpoint_backend_selection,
 )
 from sonar.model_executor.layers.quantization.quark.quark import (
     QuarkConfig,
@@ -588,24 +605,15 @@ def test_online_nvfp4_reuses_kernel_when_weights_are_reprocessed(
     assert process_weights.call_count == 3
 
 
-def _fully_quantized_quark_config() -> QuarkConfig:
+def _fully_quantized_quark_config(**overrides: Any) -> QuarkConfig:
+    global_config = {
+        name: dict(dtype="int8", qscheme="per_tensor", is_dynamic=False, symmetric=True)
+        for name in ("weight", "input_tensors")
+    }
     return QuarkConfig(
         {
             "exclude": [],
-            "global_quant_config": {
-                "weight": {
-                    "dtype": "int8",
-                    "qscheme": "per_tensor",
-                    "is_dynamic": False,
-                    "symmetric": True,
-                },
-                "input_tensors": {
-                    "dtype": "int8",
-                    "qscheme": "per_tensor",
-                    "is_dynamic": False,
-                    "symmetric": True,
-                },
-            },
+            "global_quant_config": global_config | overrides,
             "layer_quant_config": {},
             "layer_type_quant_config": {},
         }
@@ -2868,107 +2876,248 @@ def test_online_quant_load_format_dummy(
         print(outputs[0][1])
 
 
-@pytest.mark.skipif(
-    not (current_platform.is_cuda() and current_platform.has_device_capability(80)),
-    reason="NF12 requires CUDA SM80 or newer.",
-)
-def test_online_nf12_rejects_checkpoint_reload(sonar_runner, monkeypatch) -> None:
-    """Reject re-encoding weights that captured graphs may still reference."""
-    monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
-    monkeypatch.setenv("SONAR_RELOAD_MODE", "layerwise")
-    with (
-        sonar_runner(
-            "Qwen/Qwen3-0.6B",
-            quantization="nf12",
-            dtype="bfloat16",
-            enforce_eager=True,
-            max_model_len=64,
-            max_num_seqs=1,
-            gpu_memory_utilization=0.4,
-            kv_cache_memory_bytes=256 * 1024**2,
-        ) as llm,
-        pytest.raises(NotImplementedError, match="checkpoint weight reloads"),
-    ):
-        llm.get_llm().collective_rpc("reload_weights")
+def _required_selector_args(selector):
+    """Use sentinels to detect config access, without duplicating signatures."""
+    return {
+        name: object()
+        for name, param in inspect.signature(selector).parameters.items()
+        if param.default is inspect.Parameter.empty
+    }
 
 
-@pytest.mark.skipif(
-    not (current_platform.is_cuda() and current_platform.has_device_capability(80)),
-    reason="NF12 requires CUDA SM80 or newer.",
-)
-@pytest.mark.parametrize("targets", [False, True])
-def test_online_nf12_preserves_unsupported_quantized_moe(sonar_runner, tmp_path, targets) -> None:
-    """Unsupported NF12 experts retain checkpoint kernels and generation results."""
-    from safetensors.torch import save_file
-    from transformers import GptOssConfig, GptOssForCausalLM
+@pytest.fixture
+def source_construction(monkeypatch, default_sonar_config):
+    """Set up single-rank source allocation and observe target-only dispatch."""
 
-    from sonar import SamplingParams
-    from sonar.model_executor.layers.quantization.utils.mxfp4_utils import downcast_to_mxfp
-
-    config = GptOssConfig(
-        vocab_size=128,
-        hidden_size=256,
-        intermediate_size=256,
-        num_hidden_layers=1,
-        num_attention_heads=4,
-        num_key_value_heads=2,
-        head_dim=64,
-        num_local_experts=4,
-        num_experts_per_tok=2,
-        max_position_embeddings=128,
-        layer_types=["full_attention"],
-        rope_parameters={
-            "rope_type": "yarn",
-            "rope_theta": 10000.0,
-            "factor": 1.0,
-            "original_max_position_embeddings": 128,
-            "beta_fast": 32.0,
-            "beta_slow": 1.0,
-        },
-        bos_token_id=1,
-        eos_token_id=2,
-        pad_token_id=0,
-    )
-    with torch.random.fork_rng(devices=[]):
-        torch.manual_seed(0)
-        weights = GptOssForCausalLM(config).to(torch.bfloat16).state_dict()
-    for name in list(weights):
-        if name.endswith((".experts.gate_up_proj", ".experts.down_proj")):
-            weight = weights.pop(name).transpose(-1, -2).contiguous().cuda()
-            experts, rows, cols = weight.shape
-            packed, scales, _ = downcast_to_mxfp(weight.reshape(-1, cols), axis=-1)
-            weights[name + "_blocks"] = packed.reshape(experts, rows, cols // 2).cpu()
-            weights[name + "_scales"] = scales.reshape(experts, rows, cols // 32).cpu()
-    config.architectures = ["GptOssForCausalLM"]
-    config.quantization_config = {"quant_method": "mxfp4"}
-    config.save_pretrained(tmp_path)
-    save_file(weights, str(tmp_path / "model.safetensors"))
-    override = {"targets": {"*.mlp.experts": "nf12"}} if targets else {"moe": "nf12"}
-    results = []
-    for quantization_config in (None, override):
-        with sonar_runner(
-            str(tmp_path),
-            quantization_config=quantization_config,
-            dtype="bfloat16",
-            skip_tokenizer_init=True,
-            enforce_eager=True,
-            max_model_len=64,
-            max_num_seqs=1,
-            gpu_memory_utilization=0.4,
-            kv_cache_memory_bytes=256 * 1024**2,
-            kernel_config={"moe_backend": "triton"},
-            seed=0,
-        ) as llm:
-            output = (
-                llm.get_llm()
-                .generate(
-                    {"prompt_token_ids": [1, 3, 5, 7]},
-                    SamplingParams(temperature=0, max_tokens=4, logprobs=5, ignore_eos=True),
-                )[0]
-                .outputs[0]
+    def setup(target_path, target_result):
+        default_sonar_config.model_config = ModelConfig()
+        for name, value in (("rank", 0), ("world_size", 1)):
+            monkeypatch.setattr(
+                f"sonar.model_executor.parameter.get_tensor_model_parallel_{name}",
+                Mock(return_value=value),
             )
-            results.append((output.token_ids, output.logprobs))
-    assert results[0] == results[1]
+
+        def select_target(**kwargs):
+            assert not is_requantization_source()
+            return target_result
+
+        dispatch = Mock(side_effect=select_target)
+        monkeypatch.setattr(target_path, dispatch)
+        return dispatch
+
+    return setup
+
+
+@pytest.mark.parametrize(
+    "kind,source_format",
+    [
+        *[
+            pytest.param(kind, None, id=kind)
+            for kind in (
+                "fp8",
+                "mxfp8",
+                "mxfp4",
+                "deepseek_v4_mxfp4",
+                "nvfp4",
+                "int8",
+                "wna16",
+                "w4a8_int8",
+                "unquantized",
+            )
+        ],
+        *[
+            pytest.param("nvfp4", fmt, id=f"nvfp4-construct-{fmt}")
+            for fmt in ("modelopt", "compressed_tensors", "quark")
+        ],
+    ],
+)
+@pytest.mark.skip_global_cleanup
+def test_moe_oracles_skip_dispatch_for_requantization_source(
+    kind: str,
+    source_format: str | None,
+    monkeypatch,
+    source_construction,
+) -> None:
+    """Selectors and source construction skip the checkpoint compute backend."""
+    module = {"wna16": "int_wna16", "deepseek_v4_mxfp4": "mxfp4"}.get(kind, kind)
+    oracle_cls, backend_enum = {
+        "fp8": ("Fp8MoEKernelOracle", "Fp8MoeBackend"),
+        "mxfp8": ("Mxfp8MoEKernelOracle", "Fp8MoeBackend"),
+        "mxfp4": ("Mxfp4MoEKernelOracle", "Mxfp4MoeBackend"),
+        "nvfp4": ("NvFp4MoEKernelOracle", "NvFp4MoeBackend"),
+        "int8": ("Int8MoEKernelOracle", "Int8MoeBackend"),
+        "int_wna16": ("WNA16MoEKernelOracle", "WNA16MoEBackend"),
+        "w4a8_int8": ("W4A8Int8MoEKernelOracle", "W4A8Int8MoeBackend"),
+        "unquantized": ("UnquantizedMoEKernelOracle", "UnquantizedMoeBackend"),
+    }[module]
+    oracle_module = importlib.import_module(f"sonar.model_executor.layers.fused_moe.oracle.{module}")
+    select = getattr(oracle_module, f"select_{kind}_moe_backend")
+    oracle = getattr(oracle_module, oracle_cls)
+    none_backend = getattr(oracle_module, backend_enum).NONE
+
+    assert oracle.placeholder_backend is none_backend
+    # Outside of a requantization source, selection is not skipped.
+    assert oracle.maybe_skip_for_requantization_source() is None
+
+    def fail(*args, **kwargs):
+        raise AssertionError("Checkpoint backend dispatch must be skipped.")
+
+    monkeypatch.setattr(oracle, "try_backend", fail)
+    monkeypatch.setattr(oracle, "return_or_raise", fail)
+
+    if source_format is None:
+        # Dispatch must not read the config or any other argument.
+        with skip_checkpoint_backend_selection():
+            assert select(**_required_selector_args(select)) == (
+                none_backend,
+                RequantizationSourceExperts,
+            )
+        return
+
+    target_dispatch = source_construction(
+        "sonar.model_executor.layers.quantization.online.mxfp4.select_mxfp4_moe_backend",
+        (Mxfp4MoeBackend.EMULATION, RequantizationSourceExperts),
+    )
+    config: QuantizationConfig
+    expected_source_cls: type[ModelOptNvFp4FusedMoE | CompressedTensorsW4A4Nvfp4MoEMethod | QuarkNvfp4MoEMethod]
+    if source_format == "modelopt":
+        config = ModelOptNvFp4Config(is_checkpoint_nvfp4_serialized=True)
+        expected_source_cls = ModelOptNvFp4FusedMoE
+    elif source_format == "compressed_tensors":
+        config = ModelOptMxFp8Config(
+            is_checkpoint_mxfp8_serialized=True,
+            kv_cache_quant_algo=None,
+            exclude_modules=[],
+            moe_quant_algo="NVFP4",
+        )
+        expected_source_cls = CompressedTensorsW4A4Nvfp4MoEMethod
+    else:
+        weight = [
+            {
+                "dtype": "fp4",
+                "qscheme": "per_group",
+                "group_size": 16,
+                "is_dynamic": False,
+            },
+            {"dtype": "fp8_e4m3", "qscheme": "per_tensor", "is_dynamic": False},
+        ]
+        config = _fully_quantized_quark_config(
+            weight=weight, input_tensors=[{**weight[0], "is_dynamic": True}, weight[1]]
+        )
+        expected_source_cls = QuarkNvfp4MoEMethod
+    config.online_quantization_config = OnlineQuantizationConfig(quant_config_args(moe="mxfp4"))
+
+    layer = _TestRoutedExperts()
+    layer.expert_map_manager = SimpleNamespace(num_fused_shared_experts=0)
+    target = resolve_quant_method(config, layer, "model.layers.0.mlp.experts")
+    assert isinstance(target, Mxfp4OnlineMoEMethod)
+    source = target.requantization_source
+    assert isinstance(source, expected_source_cls)
+    assert source.nvfp4_backend is none_backend
+    assert source.experts_cls is RequantizationSourceExperts
+    assert not is_requantization_source()
+    with torch.device("cpu"):
+        target.create_weights(
+            layer,
+            num_experts=8,
+            hidden_size=256,
+            intermediate_size_per_partition=256,
+            params_dtype=torch.bfloat16,
+            global_num_experts=8,
+            weight_loader=Mock(),
+        )
+    assert target.requantization_source_parameters
+    assert all(not parameter.is_meta for parameter in layer.parameters())
+    target_dispatch.assert_called_once()
+    assert not is_requantization_source()
+
+
+@pytest.mark.parametrize(
+    "kind,source_format",
+    [
+        *[
+            pytest.param(kind, None, id=kind)
+            for kind in ("mxfp8", "mxfp4", "mxfp6", "nvfp4", "fp8", "wfp8_a16", "int8")
+        ],
+        *[pytest.param("mxfp8", fmt, id=f"mxfp8-construct-{fmt}") for fmt in ("modelopt", "quark")],
+    ],
+)
+@pytest.mark.skip_global_cleanup
+def test_linear_dispatch_skipped_for_requantization_source(
+    kind: str,
+    source_format: str | None,
+    monkeypatch,
+    source_construction,
+) -> None:
+    """Requantization sources get a placeholder linear kernel, without dispatch."""
+
+    def fail(*args, **kwargs):
+        raise AssertionError("Kernel dispatch must be skipped.")
+
+    for dispatch in (
+        "_resolve_backend_kernels",
+        "_get_linear_backend",
+        "choose_scaled_mm_linear_kernel",
+    ):
+        monkeypatch.setattr(linear_kernels, dispatch, fail)
+    assert not LinearKernelOracle.maybe_skip_for_requantization_source()
+
+    if source_format is None:
+        with skip_checkpoint_backend_selection():
+            assert LinearKernelOracle.maybe_skip_for_requantization_source()
+            select = getattr(linear_kernels, f"init_{kind}_linear_kernel")
+            kernel = select(**_required_selector_args(select))
+    else:
+        target_dispatch = source_construction(
+            "sonar.model_executor.layers.quantization.online.fp8.init_fp8_linear_kernel",
+            FakeFp8LinearKernel(),
+        )
+        config: QuantizationConfig
+        if source_format == "modelopt":
+            config = _fully_quantized_modelopt_mxfp8_config()
+        else:
+            weight = dict(
+                dtype="fp8_e4m3",
+                qscheme="per_group",
+                group_size=32,
+                is_dynamic=False,
+                scale_format="e8m0",
+            )
+            config = _fully_quantized_quark_config(weight=weight, input_tensors={**weight, "is_dynamic": True})
+        config.online_quantization_config = OnlineQuantizationConfig(quant_config_args(linear="fp8_per_channel"))
+
+        layer = _TestLinear()
+        target = resolve_quant_method(config, layer, "model.layers.0.self_attn.o_proj")
+        assert isinstance(target, Fp8PtpcOnlineLinearMethod)
+        source = target.requantization_source
+        assert not is_requantization_source()
+        with torch.device("cpu"):
+            target.create_weights(
+                layer,
+                input_size_per_partition=128,
+                output_partition_sizes=[64],
+                input_size=128,
+                output_size=64,
+                params_dtype=torch.bfloat16,
+                weight_loader=Mock(),
+            )
+        assert target.requantization_source_parameters
+        assert layer.weight.shape == (64, 128)
+        assert not layer.weight.is_meta
+        if source_format == "modelopt":
+            assert isinstance(source, ModelOptLinearMethod)
+            kernel = source.kernel
+        else:
+            assert isinstance(source, QuarkLinearMethod)
+            kernel = layer.scheme.ocp_mx_linear
+        assert isinstance(kernel, FakeMxFp8LinearKernel)
+        target_dispatch.assert_called_once()
+        assert not is_requantization_source()
+
+    assert type(kernel).__module__.endswith("requantization_source")
+    # The placeholder must fail loudly if it is ever used for compute.
+    with pytest.raises(RuntimeError, match="no linear kernel"):
+        kernel.process_weights_after_loading(torch.nn.Module())
 
 
 class _OotOnlineConfig(OnlineQuantizationConfig):
@@ -3013,6 +3162,7 @@ def _register_online_config(name: str):
         pytest.param("fp8_per_block", None, id="shorthand"),
     ],
 )
+@pytest.mark.skip_global_cleanup
 def test_registered_online_config_is_instantiated(tmp_path, quantization, quant_args) -> None:
     """`get_quant_config` builds the class registered for the method name."""
     restore = _register_online_config(quantization)
