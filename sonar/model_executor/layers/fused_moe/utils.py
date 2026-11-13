@@ -819,7 +819,17 @@ def moe_use_td_hw_supported() -> bool:
 
 
 def resolve_moe_use_td() -> bool:
-    """Resolve the tri-state `SONAR_TRITON_USE_TD` setting for MoE."""
+    """Tri-state resolver for `SONAR_TRITON_USE_TD`.
+
+    Unset auto-selects the TD path on XPU only, mirroring the attention
+    dispatcher in `triton_attn.py`. `1`/`0` force it on/off regardless
+    of hardware; forcing `1` where it cannot compile (see
+    `moe_use_td_hw_supported`) fails at ptxas. Blackwell CUDA (sm100+) can
+    compile it but is opt-in only, pending validation. The WNA16 launcher
+    (`invoke_fused_moe_wna16_triton_kernel`) additionally requires
+    `moe_use_td_hw_supported()` and falls back to the pointer path for
+    shapes and configs its TD path does not cover.
+    """
     override = envs.SONAR_TRITON_USE_TD
     if override is None:
         return current_platform.is_xpu()
@@ -830,7 +840,14 @@ _warned_moe_use_td_ineffective = False
 
 
 def warn_if_moe_use_td_ineffective(active_backend: str, is_quantized: bool = False) -> None:
-    """Warn once when the tensor-descriptor override cannot take effect."""
+    """One-shot warning when `SONAR_TRITON_USE_TD` is set but ignored.
+
+    Fires when the user set the env explicitly and either (a) the active
+    MoE backend is not the fused Triton kernel, or (b) `fused_moe_kernel`
+    is launched with quantized weights, for which it ignores the flag.
+    Grouped `int4_w4a16` weights use `fused_moe_kernel_gptq_awq` instead,
+    which has its own TD path and does not call this.
+    """
     global _warned_moe_use_td_ineffective
     if _warned_moe_use_td_ineffective:
         return
@@ -845,11 +862,7 @@ def warn_if_moe_use_td_ineffective(active_backend: str, is_quantized: bool = Fal
             "`--moe-backend triton` to enable the tensor-descriptor path"
         )
     else:
-        reason = (
-            "the model uses quantized MoE weights; the TD path is "
-            "currently restricted to non-quantized weights and falls "
-            "back to the pointer path"
-        )
+        reason = "fused_moe_kernel ignores it for quantized weights"
     logger.warning(
         "SONAR_TRITON_USE_TD is set to %s but %s.",
         envs.SONAR_TRITON_USE_TD,
