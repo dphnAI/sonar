@@ -79,7 +79,7 @@ class Gemma4Speculator(TargetDependentARSpeculator):
         """
         draft_model_config = self.speculative_config.draft_model_config
         draft_sonar_config = replace(
-            self.sonar_config,
+            self.speculative_config.apply_draft_eplb_overrides(self.sonar_config),
             model_config=draft_model_config,
         )
         target_backend = self.sonar_config.attention_config.backend

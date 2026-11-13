@@ -116,6 +116,7 @@ def load_dflash_model(target_model: nn.Module, sonar_config: SonarConfig) -> nn.
         ),
         load_config=get_draft_load_config(sonar_config),
     )
+    draft_sonar_config = speculative_config.apply_draft_eplb_overrides(draft_sonar_config)
     with set_model_tag("dflash_head"):
         dflash_model = get_model(sonar_config=draft_sonar_config, model_config=draft_model_config)
 
