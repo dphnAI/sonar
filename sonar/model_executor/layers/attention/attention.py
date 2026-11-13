@@ -103,6 +103,7 @@ def _largest_kernel_block_within(
     fallback: int,
     kv_cache_spec: KVCacheSpec | None = None,
     divisor_of: int | None = None,
+    layer_name: str | None = None,
 ) -> int:
     """Largest supported kernel block size whose page fits in `page_budget`.
 
@@ -117,7 +118,11 @@ def _largest_kernel_block_within(
     """
     from sonar.v1.attention.backend import MultipleOf
 
-    sizes = attn_backend.get_supported_kernel_block_sizes(kv_cache_spec)
+    sizes = (
+        attn_backend.get_supported_kernel_block_sizes(kv_cache_spec)
+        if layer_name is None
+        else attn_backend.get_supported_kernel_block_sizes_for_layers(kv_cache_spec, [layer_name])
+    )
     max_block_size = page_budget // per_token_bytes
     candidates = [s for s in sizes if isinstance(s, int)]
     candidates.extend(max(s.base, max_block_size // s.base * s.base) for s in sizes if isinstance(s, MultipleOf))
@@ -612,8 +617,20 @@ class Attention(nn.Module, AttentionLayerBase):
         quant_mode = get_kv_quant_mode(self.kv_cache_dtype)
         if self.sliding_window is not None:
             assert not self.attn_backend.is_mla(), "MLA is not supported for sliding window"
-            # Choose the largest supported SW block within the shared page (or
-            # primary block budget), avoiding coprime scheduler block-size LCMs.
+            # SW chooses its own block_size, decoupled from the user's
+            # ``--block-size`` (which only constrains primary attention).
+            # When this SW layer is a padded spec (skip-quant: its page is
+            # padded up to ``skip_page_size_padded``), pick the largest kernel
+            # block that still fits the shared page so we waste fewer padding
+            # bytes per block. Otherwise (page_size_padded is None) take the
+            # primary block size when the backend can run it unsplit: if this
+            # page does not divide the primary page, ``unify`` then pads it
+            # instead of scaling a small block
+            # to a size coprime with the primary one, which inflates the
+            # scheduler LCM (e.g. a 1024 B/token SWA draft next to a 1152
+            # B/token MLA target: 1728 vs 1536 gives LCM 13824). Backends that
+            # cannot run the primary block start from their smallest block and
+            # ``unify`` scales it up by an integer ratio.
             shared_page = sonar_config.cache_config.skip_page_size_padded
             # The backend owns its packing
             kv_cache_spec = self.attn_backend.customize_spec(
@@ -638,6 +655,7 @@ class Attention(nn.Module, AttentionLayerBase):
                 block_size,
                 kv_cache_spec,
                 divisor_of=None if shared_page else block_size,
+                layer_name=self.layer_name,
             )
             spec = AttentionSpec(
                 block_size=sw_block_size,

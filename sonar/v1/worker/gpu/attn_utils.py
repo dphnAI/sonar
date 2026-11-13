@@ -141,7 +141,7 @@ def get_kv_cache_layer_configs(
             continue
         # Skip modules that don't need KV cache (eg encoder-only attention)
         if layer_config := attn_module.get_kv_cache_config(sonar_config):
-            layer_config = customize_layer_config(attn_module.get_attn_backend(), layer_config)
+            layer_config = customize_layer_config(attn_module.get_attn_backend(), layer_config, layer_name)
             if attn_module.is_draft_layer:
                 layer_config = replace(layer_config, is_draft=True)
             layer_configs[layer_name] = layer_config

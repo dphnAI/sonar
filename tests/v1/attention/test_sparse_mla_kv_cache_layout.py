@@ -171,7 +171,7 @@ def test_allocation_and_warmup_follow_addressing_mode(monkeypatch, layout, backe
         indexer=None,
     )
     layer._uses_flat_kv_cache = MethodType(MLAAttention._uses_flat_kv_cache, layer)
-    layer_config = customize_layer_config(backend, MLAAttention.get_kv_cache_config(layer, config))
+    layer_config = customize_layer_config(backend, MLAAttention.get_kv_cache_config(layer, config), "layer.0")
     spec = layer_config.spec
     indexer = SimpleNamespace(cache_config=config.cache_config, head_dim=132, dtype=torch.uint8)
     index_config = DeepseekV32IndexerCache.get_kv_cache_config(indexer, config)

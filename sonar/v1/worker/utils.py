@@ -282,7 +282,7 @@ class AttentionGroup:
         if kernel_block_size is not None and isinstance(spec, AttentionSpec):
             # A backend in a packed KV cache group may need smaller blocks than
             # the group is split into.
-            kernel_block_size = select_common_block_size(kernel_block_size, [self.backend], [spec])
+            kernel_block_size = select_common_block_size(kernel_block_size, [self.backend], [spec], [self.layer_names])
             if kernel_block_size != spec.block_size:
                 self.kernel_block_size = kernel_block_size
         if kernel_block_size is None:
@@ -445,37 +445,38 @@ def map_kv_caches_to_kernel_blocks(
     return mapped
 
 
-def customize_attention_spec(backend: type[AttentionBackend], spec: AttentionSpec) -> AttentionSpec:
+def customize_attention_spec(backend: type[AttentionBackend], spec: AttentionSpec, layer_name: str) -> AttentionSpec:
     """The backend's spec. Blocks larger than every kernel block size a backend
     takes are split into kernel blocks, which packed blocks must keep whole."""
     spec = backend.customize_spec(spec)
-    sizes = backend.get_supported_kernel_block_sizes(spec)
+    sizes = backend.get_supported_kernel_block_sizes_for_layers(spec, [layer_name])
     fixed_sizes = [s for s in sizes if isinstance(s, int)]
     if spec.block_stride_alignment is None and sizes and fixed_sizes == sizes:
         spec = replace(spec, block_stride_alignment=MultipleOf(max(fixed_sizes)))
     return spec
 
 
-def customize_layer_config(backend: type[AttentionBackend], layer_config: KVCacheLayerConfig) -> KVCacheLayerConfig:
+def customize_layer_config(
+    backend: type[AttentionBackend], layer_config: KVCacheLayerConfig, layer_name: str
+) -> KVCacheLayerConfig:
     """Apply `customize_attention_spec` to an attention layer's spec."""
     if not isinstance(layer_config.spec, AttentionSpec):
         return layer_config
-    return replace(layer_config, spec=customize_attention_spec(backend, layer_config.spec))
+    return replace(
+        layer_config,
+        spec=customize_attention_spec(backend, layer_config.spec, layer_name),
+    )
 
 
-def _block_size_is_supported(
-    backends: list[type[AttentionBackend]],
-    block_size: int,
-    specs: Sequence[KVCacheSpec | None],
-) -> bool:
+def _block_size_is_supported(supported_sizes: Sequence[list[int | MultipleOf]], block_size: int) -> bool:
     """Check if the block size is supported by all backends.
 
     An exact `int` declaration must match exactly; a `MultipleOf`
     declaration accepts any multiple of its base.
     """
-    for backend, spec in zip(backends, specs, strict=True):
+    for sizes in supported_sizes:
         is_supported = False
-        for supported_size in backend.get_supported_kernel_block_sizes(spec):
+        for supported_size in sizes:
             if isinstance(supported_size, int):
                 if block_size == supported_size:
                     is_supported = True
@@ -493,6 +494,7 @@ def select_common_block_size(
     kv_manager_block_size: int,
     backends: list[type[AttentionBackend]],
     kv_cache_specs: Sequence[KVCacheSpec | None] | None = None,
+    layer_names: Sequence[list[str]] | None = None,
 ) -> int:
     """Select a block size that is supported by all backends and is a factor of
     kv_manager_block_size.
@@ -504,6 +506,7 @@ def select_common_block_size(
         kv_manager_block_size: Block size of KV cache.
         backends: List of attention backend classes.
         kv_cache_specs: Per-backend cache specs for spec-specific constraints.
+        layer_names: Per-backend layer names for layer-specific constraints.
 
     Returns:
         The selected block size.
@@ -513,26 +516,31 @@ def select_common_block_size(
 
     """
     specs = kv_cache_specs or [None] * len(backends)
-    if _block_size_is_supported(backends, kv_manager_block_size, specs):
+    if layer_names is None:
+        supported_sizes = [b.get_supported_kernel_block_sizes(s) for b, s in zip(backends, specs, strict=True)]
+    else:
+        supported_sizes = [
+            b.get_supported_kernel_block_sizes_for_layers(s, names)
+            for b, s, names in zip(backends, specs, layer_names, strict=True)
+        ]
+    if _block_size_is_supported(supported_sizes, kv_manager_block_size):
         return kv_manager_block_size
 
     # MultipleOf constraints also accept the manager size if they accept a divisor.
     # Any remaining candidate must therefore be an explicit size from a backend.
     candidates = {
         size
-        for backend, spec in zip(backends, specs, strict=True)
-        for size in backend.get_supported_kernel_block_sizes(spec)
+        for sizes in supported_sizes
+        for size in sizes
         if isinstance(size, int) and kv_manager_block_size % size == 0
     }
 
     for size in sorted(candidates, reverse=True):
-        if _block_size_is_supported(backends, size, specs):
+        if _block_size_is_supported(supported_sizes, size):
             return size
     raise ValueError(
         f"No common block size for {kv_manager_block_size} ("
-        + "; ".join(
-            f"{b.get_name()}: {b.get_supported_kernel_block_sizes(s)}" for b, s in zip(backends, specs, strict=True)
-        )
+        + "; ".join(f"{b.get_name()}: {sizes}" for b, sizes in zip(backends, supported_sizes, strict=True))
         + ")."
     )
 
@@ -651,6 +659,7 @@ def prepare_kernel_block_sizes(kv_cache_config: KVCacheConfig, attn_groups: list
             kv_manager_block_size = kv_cache_group.block_size
             group_backends = [g.backend for g in attn_groups[kv_cache_gid]]
             group_specs = [g.kv_cache_spec for g in attn_groups[kv_cache_gid]]
+            group_layer_names = [g.layer_names for g in attn_groups[kv_cache_gid]]
             # Block-outermost packing puts other layers' pages between the
             # blocks, so they are never split group-wide.
             selected_kernel_size = (
@@ -660,7 +669,12 @@ def prepare_kernel_block_sizes(kv_cache_config: KVCacheConfig, attn_groups: list
                     for t in kv_cache_config.kv_cache_tensors
                     if not set(t.layers).isdisjoint(kv_cache_group.layer_names)
                 )
-                else select_common_block_size(kv_manager_block_size, group_backends, group_specs)
+                else select_common_block_size(
+                    kv_manager_block_size,
+                    group_backends,
+                    group_specs,
+                    group_layer_names,
+                )
             )
             kernel_block_sizes.append(selected_kernel_size)
         elif isinstance(kv_cache_spec, MambaSpec):

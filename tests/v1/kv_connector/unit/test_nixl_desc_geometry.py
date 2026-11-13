@@ -2003,7 +2003,7 @@ def test_packed_blocks_transfer_whole_for_small_kernel_block_drafts(monkeypatch,
     sonar_config = SimpleNamespace(cache_config=SimpleNamespace(get_resolved_kv_cache_layout=lambda: layout))
     kv_cache_config = SimpleNamespace(transfer_groups=[make_kv_cache_group(["draft"], spec)])
 
-    backends, specs = kv_utils.get_current_attn_backends_and_specs(sonar_config, kv_cache_config, [_DraftBackend])
+    backends, specs, _ = kv_utils.get_current_attn_backends_and_specs(sonar_config, kv_cache_config, [_DraftBackend])
 
     assert select_common_block_size(1024, backends, specs) == transfer_block_size
 
