@@ -235,11 +235,11 @@ class LMCacheConnectorV1(KVConnectorBase_V1):
         return lmcache_kv_events
 
     def shutdown(self):
-        """Stop the LMCache engine's services and background threads, which
-        otherwise keep the process alive after Sonar shuts down.
-        """
-        if hasattr(self._lmcache_engine, "shutdown"):
-            self._lmcache_engine.shutdown()
+        # Not forwarded to the LMCache engine's shutdown() for now: it closes
+        # ZMQ sockets from a thread other than the one blocked receiving on
+        # them, which can abort the whole process in libzmq (#67121). Forward
+        # it again once a fixed LMCache release is required.
+        pass
 
     # ==============================
     # Scheduler-side methods
