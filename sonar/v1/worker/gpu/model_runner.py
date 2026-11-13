@@ -792,6 +792,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                 self.block_tables,
                 self.input_buffers,
                 self.attn_groups,
+                self.kernel_block_sizes,
             )
             if hasattr(self.speculator, "set_num_cached_tokens"):
                 self.speculator.set_num_cached_tokens(self.req_states.num_cached_tokens.gpu)
