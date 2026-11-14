@@ -5,6 +5,7 @@ from collections.abc import Iterable
 import torch
 
 from sonar.triton_utils import tl, triton
+from sonar.utils.math_utils import round_up
 from sonar.v1.attention.backends.utils import PAD_SLOT_ID
 from sonar.v1.worker.gpu.buffer_utils import (
     FusedStagedWriter,
@@ -12,6 +13,18 @@ from sonar.v1.worker.gpu.buffer_utils import (
     UvaBackedTensor,
     _load_ptr,
 )
+
+
+def make_slot_mappings(num_groups: int, num_tokens: int, device: torch.device) -> torch.Tensor:
+    """Allocate a [num_groups, num_tokens] int64 slot-mapping buffer.
+
+    Each group's row is handed to attention as its own tensor, and some
+    kernels assume an aligned base address (DeepSeek-V4's CuTe DSL compressor
+    requires 64 bytes). Pad the row stride so every row starts 128-byte
+    aligned whatever num_tokens is.
+    """
+    buffer = torch.zeros(num_groups, round_up(num_tokens, 16), dtype=torch.int64, device=device)
+    return buffer[:, :num_tokens]
 
 
 class BlockTables:
@@ -78,12 +91,7 @@ class BlockTables:
         self.input_block_tables: list[torch.Tensor] = [torch.zeros_like(b.gpu) for b in self.block_tables]
         self._num_dirty_rows = 0
 
-        self.slot_mappings = torch.zeros(
-            self.num_kv_cache_groups,
-            self.max_num_batched_tokens,
-            dtype=torch.int64,
-            device=self.device,
-        )
+        self.slot_mappings = make_slot_mappings(self.num_kv_cache_groups, self.max_num_batched_tokens, self.device)
 
         self.init_block_table_layout_tensors()
 

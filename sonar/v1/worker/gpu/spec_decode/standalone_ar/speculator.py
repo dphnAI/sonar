@@ -15,7 +15,7 @@ from sonar.triton_utils import tl, triton
 from sonar.utils.math_utils import next_power_of_2
 from sonar.v1.kv_cache_interface import KVCacheConfig
 from sonar.v1.worker.gpu.attn_utils import build_slot_mappings_by_layer
-from sonar.v1.worker.gpu.block_table import BlockTables
+from sonar.v1.worker.gpu.block_table import BlockTables, make_slot_mappings
 from sonar.v1.worker.gpu.cudagraph_utils import BatchExecutionDescriptor
 from sonar.v1.worker.gpu.dp_utils import DPSyncState, dispatch_cg_and_sync_dp
 from sonar.v1.worker.gpu.input_batch import InputBatch, InputBuffers
@@ -80,11 +80,10 @@ class StandaloneARSpeculator(AutoRegressiveSpeculator):
             target_attn_groups,
             kernel_block_sizes,
         )
-        self.expanded_slot_mappings = torch.empty(
+        self.expanded_slot_mappings = make_slot_mappings(
             block_tables.num_kv_cache_groups,
             self.max_num_tokens + self.max_num_reqs,
-            dtype=torch.int64,
-            device=self.device,
+            self.device,
         )
 
     def _prefill_capture_slot_mappings(self) -> torch.Tensor:
