@@ -35,6 +35,7 @@ from typing import (
 
 import torch
 from torch import nn
+from transformers import AutoModel
 
 from sonar.logger import init_logger
 from sonar.model_executor.layers.conv import Conv2dLayer, Conv3dLayer
@@ -50,7 +51,8 @@ from sonar.transformers_utils.config import iter_rope_parameters
 
 if TYPE_CHECKING:
     from sonar.compilation.decorators import DynamicArgDims
-    from sonar.config import SonarConfig
+    from sonar.config import ModelConfig, SonarConfig
+    from sonar.config.pooler import SequencePoolingType
     from sonar.model_executor.layers.quantization import QuantizationConfig
 
 
@@ -454,3 +456,15 @@ def maybe_disable_dynamic_rope_update(model: nn.Module, sonar_config: "SonarConf
                     getattr(module, f"{prefix}inv_freq").copy_(inv_freq)
                 rope_types[layer_type] = "default"
         module.rope_type = rope_types if per_layer else rope_types[None]
+
+
+def has_bidirectional_attention(model: nn.Module) -> bool:
+    """Whether any of the attention layers in `model` has `is_causal=False`."""
+    return any(not getattr(module, "is_causal", True) for module in model.modules())
+
+
+def get_default_seq_pooling_type(model_config: "ModelConfig") -> "SequencePoolingType":
+    """`CLS` for encoders and `LAST` for decoders, like Sonar's own pooling models."""
+    with torch.device("meta"):
+        model = AutoModel.from_config(model_config.hf_config, trust_remote_code=model_config.trust_remote_code)
+    return "CLS" if has_bidirectional_attention(model) else "LAST"
