@@ -78,7 +78,7 @@ class TierMatcher(NamedTuple):
         return medium_matches and locality_matches
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class TierFilter:
     """Per-request filter controlling which tiers participate."""
 
@@ -95,7 +95,7 @@ class TierFilter:
 TierFilter.ALL = TierFilter(matchers=(TierMatcher(),))
 
 
-@dataclass
+@dataclass(slots=True)
 class ReqContext:
     """Per-request offloading state with optional token counts.
 
@@ -176,7 +176,7 @@ class OffloadPolicy(Enum):
     REQUEST_LEVEL = "request_level"
 
 
-@dataclass
+@dataclass(slots=True)
 class RequestOffloadingContext:
     policy: OffloadPolicy = OffloadPolicy.CHUNK_LEVEL
 
@@ -196,14 +196,14 @@ class LoadStoreSpec:
     """
 
 
-@dataclass
+@dataclass(slots=True)
 class PrepareStoreOutput:
     keys_to_store: list[OffloadKey]
     store_spec: LoadStoreSpec
     evicted_keys: list[OffloadKey]
 
 
-@dataclass
+@dataclass(slots=True)
 class OffloadingEvent:
     keys: list[OffloadKey]
     medium: Medium
@@ -251,18 +251,18 @@ Exclusion:
 """
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class OffloadingMetricMetadata:
     documentation: str
     labelnames: tuple[str, ...] = ()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class OffloadingCounterMetadata(OffloadingMetricMetadata):
     pass
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class OffloadingGaugeMetadata(OffloadingMetricMetadata):
     # Gauge-only in prometheus_client: how MultiProcessCollector merges samples
     # written by different API-server processes. Offloading stats reach one
@@ -272,12 +272,12 @@ class OffloadingGaugeMetadata(OffloadingMetricMetadata):
     multiprocess_mode: str = "mostrecent"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class OffloadingHistogramMetadata(OffloadingMetricMetadata):
     buckets: tuple[float, ...] | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class OffloadingKVEventsConfig:
     # Global Sonar KV event publishing flag. When false, connector-specific
     # event capture must stay inert because take_events() is not drained.
@@ -291,7 +291,7 @@ class OffloadingKVEventsConfig:
 ConfigInfoMapping = Mapping[str, str | int | float | bool]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ConfigInfo:
     """Static facts that one component publishes on sonar:kv_offload_config_info.
 
@@ -584,7 +584,7 @@ class GPULoadStoreSpec(BlockIDsLoadStoreSpec):
         self.block_indices: Sequence[int] = block_indices
 
 
-@dataclass
+@dataclass(slots=True)
 class CanonicalKVCacheTensor:
     """A canonicalized KV cache tensor whose first dimension is num_blocks.
 
@@ -600,7 +600,7 @@ class CanonicalKVCacheTensor:
     page_size_bytes: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CopyRun:
     """A strided byte correspondence between this worker's physical page and
     a canonical page: for i in range(num_fragments), fragment i spans
@@ -615,7 +615,7 @@ class CopyRun:
     canonical_stride: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class CanonicalPageMapping:
     """How this worker's page maps into a canonical (parallelism-free) page.
     In-process only, never serialized. Runs cover the full local page in both
@@ -634,7 +634,7 @@ class CanonicalPageMapping:
         return block_id % self.num_writers == self.writer_index
 
 
-@dataclass
+@dataclass(slots=True)
 class CanonicalKVCacheRef:
     """Per-layer (or group of layers) reference to a specific (by index)
     CanonicalKVCacheTensor and records the un-padded page size used by that layer.
@@ -648,7 +648,7 @@ class CanonicalKVCacheRef:
     mapping: CanonicalPageMapping | None = None
 
 
-@dataclass
+@dataclass(slots=True)
 class CanonicalKVCaches:
     """Canonicalized block-level representation of the KV caches.
 
@@ -667,7 +667,7 @@ class CanonicalKVCaches:
     group_data_refs: list[list[CanonicalKVCacheRef]]
 
 
-@dataclass
+@dataclass(slots=True)
 class DevicePointers:
     """Pre-resolved device pointers for a transfer.
 
@@ -706,7 +706,7 @@ class IOCompletion(Protocol):
     def result(self, timeout: float | None = None) -> object: ...
 
 
-@dataclass
+@dataclass(slots=True)
 class TransferResult:
     job_id: int
     success: bool

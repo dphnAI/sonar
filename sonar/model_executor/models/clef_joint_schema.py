@@ -47,7 +47,7 @@ def segment_mean(values: torch.Tensor, segment_ids: torch.Tensor, lengths: torch
     return (sums / lengths[:, None]).to(values.dtype)
 
 
-@dataclass
+@dataclass(slots=True)
 class SchemaIndices:
     """Where one prompt's questions and options are, on the model's device."""
 

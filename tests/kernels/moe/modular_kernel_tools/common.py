@@ -78,7 +78,7 @@ def _describe_tensor(t: torch.Tensor | None, name: str) -> str:
         return f"{name} : {t.shape} {t.dtype} {t.device}"
 
 
-@dataclass
+@dataclass(slots=True)
 class Config:
     Ms: list[int] | int
     K: int
@@ -459,7 +459,7 @@ class Config:
         return True, None
 
 
-@dataclass
+@dataclass(slots=True)
 class WeightTensors:
     w1: torch.Tensor
     w2: torch.Tensor
@@ -524,7 +524,7 @@ class WeightTensors:
         return WeightTensors(w1=w1, w2=w2, w1_scale=w1_scale, w2_scale=w2_scale, w1_gs=w1_gs, w2_gs=w2_gs)
 
 
-@dataclass
+@dataclass(slots=True)
 class RankTensors:
     hidden_states: torch.Tensor
     hidden_states_scale: torch.Tensor | None

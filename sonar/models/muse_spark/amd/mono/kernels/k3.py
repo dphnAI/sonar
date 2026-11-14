@@ -395,7 +395,7 @@ REGION_IDS.update({"orr": 24, "mrr": 25, "ssa4p": 26})
 REGION_IDS.update({"op": 13, "xf": 16, "xnf": 17, "qx": 18, "qkv": 19, "ssa4": 20, "ssg4": 21})
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Build:
     S: int = 8  # rows (8 or 16)
     next_rope: bool = True  # the next layer has RoPE (SWA) or not (full, NoPE)

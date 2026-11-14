@@ -497,8 +497,10 @@ def _pick_config(num_tokens: int, K: int, E: int, num_sms: int) -> tuple:
     return best[1]
 
 
-class Sm90BF16x3RouterGemmKernel(SonarCuTeDSLJitKernel["Sm90BF16x3RouterGemmKernel.CompileKey"]):
-    @dataclass(frozen=True)
+class Sm90BF16x3RouterGemmKernel(
+    SonarCuTeDSLJitKernel["Sm90BF16x3RouterGemmKernel.CompileKey"]
+):
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         k: int
         block_t: int

@@ -31,7 +31,7 @@ def get_dspark_swa_index_width(
 class CompressedSlotMappingKernel(SonarTritonJitKernel["CompressedSlotMappingKernel.CompileKey"]):
     TRITON_BLOCK_SIZE = 1024
 
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         compress_ratio: int
         triton_block_size: int

@@ -62,7 +62,7 @@ from tests.distributed.eplb_utils import distributed_run, set_env_vars_and_devic
 from tests.kernels.moe.utils import make_dummy_moe_config
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Geometry:
     name: str
     hidden_size: int

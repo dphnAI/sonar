@@ -20,7 +20,7 @@ from sonar.v1.engine.logprobs import LogprobsProcessor
 from tests.conftest import HfRunner
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class AccuracyTolerance:
     logprob_atol: float
     greedy_atol: float

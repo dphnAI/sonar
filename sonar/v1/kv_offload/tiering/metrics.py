@@ -34,7 +34,7 @@ class _RequestMetricsState:
     observed_lookups: dict[TierLabel, dict[OffloadKey, float | None]] | None = field(default_factory=dict)
 
 
-@dataclass
+@dataclass(slots=True)
 class _TierState:
     active_promotion_count: int = 0
     active_cascade_count: int = 0

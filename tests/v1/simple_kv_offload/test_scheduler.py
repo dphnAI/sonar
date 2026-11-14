@@ -209,7 +209,7 @@ def _make_sonar_config(block_size: int = BLOCK_SIZE) -> SonarConfig:
     )
 
 
-@dataclass
+@dataclass(slots=True)
 class SchedulerFixture:
     """Bundle returned by make_scheduler for convenient access."""
 

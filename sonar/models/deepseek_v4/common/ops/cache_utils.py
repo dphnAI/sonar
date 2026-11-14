@@ -229,7 +229,7 @@ def quantize_and_insert_k_cache(
 class DequantizeAndGatherKCacheKernel(SonarTritonJitKernel["DequantizeAndGatherKCacheKernel.CompileKey"]):
     NUM_WORKERS = 128
 
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         max_blocks_per_seq: int
         cache_block_size: int
@@ -565,7 +565,7 @@ def compute_global_topk_indices_and_lens(
 class ComputeGlobalTopkIndicesAndLensKernel(SonarTritonJitKernel["ComputeGlobalTopkIndicesAndLensKernel.CompileKey"]):
     TRITON_BLOCK_SIZE = 1024
 
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         global_topk_indices_stride: int
         topk_indices_stride: int
@@ -782,7 +782,7 @@ def combine_topk_swa_indices(
 class CombineTopkSwaIndicesKernel(SonarTritonJitKernel["CombineTopkSwaIndicesKernel.CompileKey"]):
     NUM_WORKERS = 256
 
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         TOP_K: int
         COMPRESS_RATIO: int
@@ -1180,7 +1180,7 @@ def remap_flashinfer_index(values, block_size, block_span):
 class BuildFlashinferMixedSparseIndicesKernel(
     SonarTritonJitKernel["BuildFlashinferMixedSparseIndicesKernel.CompileKey"]
 ):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         window_size: int
         swa_index_width: int

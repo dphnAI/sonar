@@ -1096,7 +1096,7 @@ def hc_head_fuse_tilelang(
 
 
 class HcPrenormGemmTileLangKernel(SonarTileLangJitKernel["HcPrenormGemmTileLangKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         hidden_size: int
         hc_mult: int
@@ -1228,7 +1228,7 @@ class HcPrenormGemmTileLangKernel(SonarTileLangJitKernel["HcPrenormGemmTileLangK
 
 
 class MhcPreBigFuseTileLangKernel(SonarTileLangJitKernel["MhcPreBigFuseTileLangKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         hidden_size: int
         hc_mult: int
@@ -1522,7 +1522,7 @@ class MhcPreBigFuseTileLangKernel(SonarTileLangJitKernel["MhcPreBigFuseTileLangK
 
 
 class MhcPostTileLangKernel(SonarTileLangJitKernel["MhcPostTileLangKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         hidden_size: int
         hc_mult: int
@@ -1590,7 +1590,7 @@ class MhcPostTileLangKernel(SonarTileLangJitKernel["MhcPostTileLangKernel.Compil
 
 
 class MhcFusedTileLangKernel(SonarTileLangJitKernel["MhcFusedTileLangKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         hidden_size: int
         hc_mult: int
@@ -1701,7 +1701,7 @@ class MhcFusedTileLangKernel(SonarTileLangJitKernel["MhcFusedTileLangKernel.Comp
 
 
 class HcHeadFusedTileLangKernel(SonarTileLangJitKernel["HcHeadFusedTileLangKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         hidden_size: int
         hc_mult: int

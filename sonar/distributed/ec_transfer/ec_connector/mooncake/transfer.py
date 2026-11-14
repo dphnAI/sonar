@@ -30,7 +30,7 @@ def ensure_mooncake_available() -> None:
         raise ImportError("Install mooncake-transfer-engine to use ECMooncakeConnector.") from _MOONCAKE_IMPORT_ERROR
 
 
-@dataclass
+@dataclass(slots=True)
 class _SourceRegistration:
     """Retain one transient source range while batches reference it."""
 

@@ -12,7 +12,7 @@ from sonar.sampling_params import BeamSearchParams
 from tests.conftest import SonarRunner
 
 
-@dataclass
+@dataclass(slots=True)
 class TestConfig:
     model_path: str
     lora_path: str

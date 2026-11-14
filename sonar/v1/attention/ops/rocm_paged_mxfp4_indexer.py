@@ -364,7 +364,7 @@ def _remap_compact_topk(indices: torch.Tensor, positions: torch.Tensor, block: i
     )
 
 
-@dataclass
+@dataclass(slots=True)
 class _Layer:
     """One indexer layer's inputs and outputs for this step."""
 

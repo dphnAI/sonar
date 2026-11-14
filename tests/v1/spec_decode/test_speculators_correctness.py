@@ -12,7 +12,7 @@ from tests.evals.gsm8k.gsm8k_eval import evaluate_gsm8k_offline
 from tests.utils import large_gpu_mark
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(slots=True)
 class SpeculatorTestConfig:
     model_path: str
     method: str

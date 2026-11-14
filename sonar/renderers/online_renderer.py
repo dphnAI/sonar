@@ -83,7 +83,7 @@ if TYPE_CHECKING:
 ResponsesPreviousMessages: TypeAlias = list[ChatCompletionMessageParam] | list[OpenAIMessage]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ResponsesRenderResult:
     messages: ResponsesPreviousMessages
     engine_input: EngineInput

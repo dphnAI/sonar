@@ -25,7 +25,7 @@ from tests.conftest import SonarRunner
 from tests.utils import large_gpu_mark
 
 
-@dataclass
+@dataclass(slots=True)
 class Eagle3ModelConfig:
     verifier: str
     drafter: str

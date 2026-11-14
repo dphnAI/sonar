@@ -77,13 +77,13 @@ def has_huggingface_access(repo):
 HF_HUB_AMD_ORG_ACCESS = all([has_huggingface_access(model_name) for model_name in MODEL_ACCURACIES])
 
 
-@dataclass
+@dataclass(slots=True)
 class ModelCase:
     model_id: str
     tp: int
 
 
-@dataclass
+@dataclass(slots=True)
 class EvaluationConfig:
     model_name: str
 

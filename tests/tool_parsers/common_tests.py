@@ -13,7 +13,7 @@ from sonar.tool_parsers import ToolParserManager
 from tests.tool_parsers.utils import run_tool_extraction
 
 
-@dataclass
+@dataclass(slots=True)
 class ToolParserTestConfig:
     """Configuration for a tool parser's common tests.
 

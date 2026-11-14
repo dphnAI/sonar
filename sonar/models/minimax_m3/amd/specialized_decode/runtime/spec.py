@@ -9,7 +9,7 @@ from dataclasses import dataclass, replace
 from sonar.config import CompilationMode, SonarConfig
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DecodeConfig:
     tp_size: int = 4
     blocks: int = 256

@@ -31,7 +31,7 @@ from ..sonar_inductor_pass import SonarInductorPass
 logger = init_logger(__name__)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _SliceInfo:
     node: fx.Node
     dim: int

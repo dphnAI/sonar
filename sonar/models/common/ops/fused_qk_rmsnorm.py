@@ -17,7 +17,7 @@ from sonar.utils.math_utils import next_power_of_2
 
 
 class FusedQKVRMSNormKernel(SonarTritonJitKernel["FusedQKVRMSNormKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         dtype: torch.dtype
         q_size: int

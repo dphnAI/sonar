@@ -113,7 +113,7 @@ def vocab_range_from_global_vocab_size(
     return vocab_range_from_per_partition_vocab_size(per_partition_vocab_size, rank, offset=offset)
 
 
-@dataclass
+@dataclass(slots=True)
 class VocabParallelEmbeddingShardIndices:
     """Indices for a shard of a vocab parallel embedding."""
 

@@ -63,7 +63,7 @@ _MEGA_ATTN_SUPPORTED, _MEGA_ATTN_REASON = is_flashmla_mega_attn_supported()
 requires_mega_attn = pytest.mark.skipif(not _MEGA_ATTN_SUPPORTED, reason=f"{_MEGA_ATTN_REASON}")
 
 
-@dataclass
+@dataclass(slots=True)
 class Case:
     heads: int
     q: torch.Tensor  # [s_q, heads, 512] bf16, head-major

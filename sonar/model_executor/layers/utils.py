@@ -91,7 +91,7 @@ def default_unquantized_gemm(
 _FlashInferBf16RuntimeCheck = Callable[[torch.Tensor, torch.Tensor, torch.Tensor | None], bool]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _FlashInferBf16Backend:
     flashinfer_backend: str
     is_supported: Callable[[], bool]

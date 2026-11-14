@@ -45,7 +45,7 @@ def _config(
 
 
 class ToyKernel(SonarJitKernel["ToyKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         block_size: int
         work: int
@@ -285,7 +285,7 @@ def test_trace_dispatch_rejects_bad_positional_groups_and_duplicates() -> None:
 
 def test_helper_calls_support_keywords_and_reject_star_kwargs() -> None:
     class HelperKernel(SonarJitKernel["HelperKernel.CompileKey"]):
-        @dataclass(frozen=True)
+        @dataclass(frozen=True, slots=True)
         class CompileKey:
             value: int
 
@@ -304,7 +304,7 @@ def test_helper_calls_support_keywords_and_reject_star_kwargs() -> None:
             pass
 
     class StarKwargsKernel(SonarJitKernel["StarKwargsKernel.CompileKey"]):
-        @dataclass(frozen=True)
+        @dataclass(frozen=True, slots=True)
         class CompileKey:
             value: int
 
@@ -334,7 +334,7 @@ def test_helper_calls_support_keywords_and_reject_star_kwargs() -> None:
 
 def test_dispatch_helper_calls_resolve_python_builtins() -> None:
     class BuiltinKernel(SonarJitKernel["BuiltinKernel.CompileKey"]):
-        @dataclass(frozen=True)
+        @dataclass(frozen=True, slots=True)
         class CompileKey:
             value: int
 
@@ -357,7 +357,7 @@ def test_dispatch_helper_calls_resolve_python_builtins() -> None:
 
 def test_dispatch_body_must_be_local_assignments_then_compile_key_return() -> None:
     class BranchKernel(SonarJitKernel["BranchKernel.CompileKey"]):
-        @dataclass(frozen=True)
+        @dataclass(frozen=True, slots=True)
         class CompileKey:
             value: int
 
@@ -373,7 +373,7 @@ def test_dispatch_body_must_be_local_assignments_then_compile_key_return() -> No
             pass
 
     class KwargsReturnKernel(SonarJitKernel["KwargsReturnKernel.CompileKey"]):
-        @dataclass(frozen=True)
+        @dataclass(frozen=True, slots=True)
         class CompileKey:
             value: int
 
@@ -397,7 +397,7 @@ def test_dispatch_body_must_be_local_assignments_then_compile_key_return() -> No
 
 def test_dispatch_can_forward_compile_key_fields() -> None:
     class ForwardingKernel(SonarJitKernel["ForwardingKernel.CompileKey"]):
-        @dataclass(frozen=True)
+        @dataclass(frozen=True, slots=True)
         class CompileKey:
             mode: int
             block_size: int
@@ -443,7 +443,7 @@ def test_dispatch_can_forward_compile_key_fields() -> None:
 
 def test_forwarded_compile_key_fields_exclude_predicate_only_inputs() -> None:
     class ForwardingKernel(SonarJitKernel["ForwardingKernel.CompileKey"]):
-        @dataclass(frozen=True)
+        @dataclass(frozen=True, slots=True)
         class CompileKey:
             mode: int
             block_size: int
@@ -475,7 +475,7 @@ def test_forwarded_compile_key_fields_exclude_predicate_only_inputs() -> None:
 
 def test_dispatch_supports_tuple_and_mapping_subscriptions() -> None:
     class SubscriptKernel(SonarJitKernel["SubscriptKernel.CompileKey"]):
-        @dataclass(frozen=True)
+        @dataclass(frozen=True, slots=True)
         class CompileKey:
             first: int
             named: int
@@ -501,7 +501,7 @@ def test_dispatch_supports_tuple_and_mapping_subscriptions() -> None:
 
 def test_dispatch_reports_unsupported_expression_with_context() -> None:
     class UnsupportedKernel(SonarJitKernel["UnsupportedKernel.CompileKey"]):
-        @dataclass(frozen=True)
+        @dataclass(frozen=True, slots=True)
         class CompileKey:
             value: object
 
@@ -538,7 +538,7 @@ def test_warmup_compiles_all_returned_keys_in_order() -> None:
 
 def test_runtime_cache_miss_compiles_and_caches_executor() -> None:
     class CachedKernel(SonarJitKernel["CachedKernel.CompileKey"]):
-        @dataclass(frozen=True)
+        @dataclass(frozen=True, slots=True)
         class CompileKey:
             value: int
 
@@ -624,7 +624,7 @@ def test_registry_expands_requests_and_deduplicates_owner_keys() -> None:
 
 def test_registry_passes_sonar_config_to_default_requests() -> None:
     class ConfigKernel(SonarJitKernel["ConfigKernel.CompileKey"]):
-        @dataclass(frozen=True)
+        @dataclass(frozen=True, slots=True)
         class CompileKey:
             value: int
 
@@ -655,7 +655,7 @@ def test_registry_passes_sonar_config_to_default_requests() -> None:
 
 def test_registry_default_request_supports_config_free_kernel() -> None:
     class ConfigFreeKernel(SonarJitKernel["ConfigFreeKernel.CompileKey"]):
-        @dataclass(frozen=True)
+        @dataclass(frozen=True, slots=True)
         class CompileKey:
             value: int
 

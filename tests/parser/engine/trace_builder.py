@@ -55,13 +55,13 @@ from tests.parser.engine.replay_harness import (
 # ── Data structures ──────────────────────────────────────────────────
 
 
-@dataclass
+@dataclass(slots=True)
 class ToolCallSpec:
     name: str
     arguments: dict[str, Any]
 
 
-@dataclass
+@dataclass(slots=True)
 class Scenario:
     id: str
     description: str

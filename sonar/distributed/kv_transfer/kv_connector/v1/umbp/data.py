@@ -114,7 +114,7 @@ def _model_fingerprint(model_config: Any) -> dict[str, Any]:
     }
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RankTopology:
     """Model-parallel ranks that participate in one KV object."""
 
@@ -211,7 +211,7 @@ def _engine_may_load_foreign_kv(sonar_config: Any) -> bool:
     return kv_connector_may_load_foreign_kv(engine_config)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class UMBPNamespace:
     """Compatibility namespace for objects stored outside the engine."""
 
@@ -298,7 +298,7 @@ class UMBPHandshakeMetadata(KVConnectorHandshakeMetadata):
     replicated_groups: tuple[int, ...] = ()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BlockIdentityCodec:
     """Build stable rank-local keys from Sonar block hashes.
 
@@ -362,7 +362,7 @@ class BlockIdentityCodec:
         return topology.rank_count
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class KVRegion:
     """One deterministic region in a rank-local KV object."""
 
@@ -388,7 +388,7 @@ class KVRegion:
             )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class KVLayoutDescriptor:
     """Backend-neutral description of one rank-local KV object layout."""
 
@@ -638,7 +638,7 @@ class KVRange(NamedTuple):
     object_offset: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BlockTransferPlan:
     """One complete logical block transfer."""
 
@@ -740,7 +740,7 @@ class BlockStoreBatch(Sequence[BlockTransferPlan]):
         return replace(self, keys=keys)
 
 
-@dataclass
+@dataclass(slots=True)
 class LoadSpec:
     """Scheduler decision for one externally loaded prefix."""
 
@@ -754,7 +754,7 @@ class LoadSpec:
         return max(self.external_tokens - self.local_tokens, 0)
 
 
-@dataclass
+@dataclass(slots=True)
 class RequestTracker:
     """Core request state shared by every runtime mode."""
 
@@ -807,7 +807,7 @@ class TransferJobStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
-@dataclass
+@dataclass(slots=True)
 class TransferJobState:
     """Per-key completion state; one failed key does not fail its siblings."""
 
@@ -886,7 +886,7 @@ class UMBPConnectorMetadata(KVConnectorMetadata):
         yield from self.store_requests.values()
 
 
-@dataclass
+@dataclass(slots=True)
 class StoreEventResult:
     """Number of workers that finished one store event."""
 

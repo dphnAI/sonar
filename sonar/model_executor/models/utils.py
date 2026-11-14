@@ -49,7 +49,7 @@ WeightsTransformFn: TypeAlias = Callable[[Iterable[tuple[str, torch.Tensor]]], I
 unrecognized tensors through unchanged."""
 
 
-@dataclass
+@dataclass(slots=True)
 class WeightsMapper:
     """Maps the name of each weight if they match the following patterns.
 

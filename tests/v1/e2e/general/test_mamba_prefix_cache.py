@@ -25,7 +25,7 @@ from sonar.v1.worker.mamba_utils import get_mamba_groups
 from tests.utils import create_new_process_for_each_test
 
 
-@dataclass
+@dataclass(slots=True)
 class StepAction:
     num_computed_tokens_start: int
     num_scheduled_tokens: int
@@ -111,7 +111,7 @@ def get_fake_allocate_slots_fn(original_allocate_slots_fn: Callable):
     return fake_allocate_slots_fn
 
 
-@dataclass
+@dataclass(slots=True)
 class TestConfig:
     num_prompt_tokens: int
     num_generated_tokens: int

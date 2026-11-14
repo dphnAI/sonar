@@ -11,7 +11,7 @@ from sonar.v1.attention.backends.utils import make_local_attention_virtual_batch
 from tests.v1.attention.utils import BatchSpec, create_common_attn_metadata
 
 
-@dataclass
+@dataclass(slots=True)
 class LocalAttentionTestData:
     # Input parameters
     batch_spec: BatchSpec

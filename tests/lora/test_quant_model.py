@@ -13,7 +13,7 @@ from sonar.lora.request import LoRARequest
 from sonar.platforms import current_platform
 
 
-@dataclass
+@dataclass(slots=True)
 class ModelWithQuantization:
     model_path: str
     quantization: str

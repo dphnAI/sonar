@@ -442,7 +442,7 @@ def get_current_attn_backend(sonar_config: SonarConfig, layer_names: list[str] |
 # ---- Per-engine transfer info ----
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class EngineTransferInfo:
     """Common per-remote-engine transfer state, computed at handshake.
 

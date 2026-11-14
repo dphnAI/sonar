@@ -75,7 +75,7 @@ def _bf16_vector(value: torch.Tensor, size: int, name: str, require_cuda: bool) 
     )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class MonoLayerWeights:
     input_norm: torch.Tensor
     qkv: torch.Tensor

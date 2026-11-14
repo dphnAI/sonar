@@ -48,7 +48,7 @@ from sonar.v1.kv_cache_interface import (
 )
 
 
-@dataclass
+@dataclass(slots=True)
 class BatchSpec:
     """Specification for a batch configuration (workload shape only)."""
 
@@ -286,7 +286,7 @@ def create_sonar_config(
             os.environ["SONAR_USE_BREAKABLE_CUDAGRAPH"] = breakable_env
 
 
-@dataclass
+@dataclass(slots=True)
 class BackendConfig:
     name: str
     attention_config: dict

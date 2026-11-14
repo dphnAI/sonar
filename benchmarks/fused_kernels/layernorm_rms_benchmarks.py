@@ -15,7 +15,7 @@ import sonar._custom_ops as ops
 from sonar.model_executor.layers.layernorm import RMSNorm
 
 
-@dataclass
+@dataclass(slots=True)
 class bench_params_t:
     num_tokens: int
     hidden_size: int

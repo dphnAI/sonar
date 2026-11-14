@@ -285,7 +285,7 @@ def hash_checkpoint(model: str) -> str | None:
     return hasher.hexdigest()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class WeightCacheKey:
     """Fingerprint of the cached weights.
 
@@ -384,7 +384,7 @@ class WeightCacheKey:
         return [f.name for f in fields(self) if getattr(self, f.name) != getattr(other, f.name)]
 
 
-@dataclass
+@dataclass(slots=True)
 class TensorEntry:
     """A single cached tensor.
 

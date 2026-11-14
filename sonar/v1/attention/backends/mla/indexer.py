@@ -111,7 +111,7 @@ def dsa_indexer_uses_fp4(sonar_config: SonarConfig) -> bool:
 class PrepareUniformDecodeKernel(SonarTritonJitKernel["PrepareUniformDecodeKernel.CompileKey"]):
     BLOCK_SIZE = 1024
 
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         block_size: int
         block_table_stride: int
@@ -326,7 +326,7 @@ class DeepseekV41IndexerBackend(DeepseekV4IndexerBackend):
         return [64 if current_platform.is_device_capability_family(90) else 128]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PCPGlobalChunkPlan:
     """PCP packing for one indexer prefill chunk under PCP + DCP."""
 
@@ -407,7 +407,7 @@ def build_pcp_global_chunk_plan(
     )
 
 
-@dataclass
+@dataclass(slots=True)
 class DeepseekV32IndexerPrefillChunkMetadata:
     block_table: torch.Tensor
     # Under DCP (dcp_world_size > 1) these hold this rank's local row bounds;
@@ -434,7 +434,7 @@ class DeepseekV32IndexerPrefillChunkMetadata:
 class BuildPrefillChunkMetadataKernel(SonarTritonJitKernel["BuildPrefillChunkMetadataKernel.CompileKey"]):
     BLOCK_SIZE = 1024
 
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         query_slice_start: int
         query_slice_stop: int
@@ -658,7 +658,7 @@ class BuildPrefillChunkMetadataKernel(SonarTritonJitKernel["BuildPrefillChunkMet
         )
 
 
-@dataclass
+@dataclass(slots=True)
 class DeepseekV32IndexerPrefillMetadata:
     chunks: list[DeepseekV32IndexerPrefillChunkMetadata]
     # sm89 DCP local-prefill mode (fresh prompts only). Chunk metadata was
@@ -678,7 +678,7 @@ class DeepseekV32IndexerPrefillMetadata:
     shardq_gather_indices: torch.Tensor | None = None
 
 
-@dataclass
+@dataclass(slots=True)
 class DeepSeekV32IndexerDecodeMetadata:
     block_table: torch.Tensor
     # seq_lens: per-token effective context lengths.

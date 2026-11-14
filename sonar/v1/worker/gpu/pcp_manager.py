@@ -26,7 +26,7 @@ if TYPE_CHECKING:
 logger = init_logger(__name__)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class PCPBatchMetadata:
     """Per-step metadata of a PCP rank-local batch."""
 
@@ -44,7 +44,7 @@ class PCPBatchMetadata:
     token_mapping: PCPTokenMapping | None = None
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RankSegment:
     global_batch_req_idx: int
     global_batch_slice: slice

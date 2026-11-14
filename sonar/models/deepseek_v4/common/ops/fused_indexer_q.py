@@ -77,7 +77,7 @@ def _quantize_mxfp4_pair(x_lo, x_hi):
 
 
 class FusedIndexerQRopeQuantTritonKernel(SonarTritonJitKernel["FusedIndexerQRopeQuantTritonKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         dtype: torch.dtype
         num_heads: int
@@ -312,7 +312,7 @@ def _indexer_weights_out_dtypes(sonar_config: Any) -> tuple[torch.dtype, ...]:
 
 
 class FusedIndexerQRopeMxFp4TritonKernel(SonarTritonJitKernel["FusedIndexerQRopeMxFp4TritonKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         dtype: torch.dtype
         weights_out_dtype: torch.dtype

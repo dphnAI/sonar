@@ -28,7 +28,7 @@ def compute_mhc_pre_num_splits(input_size: int, num_tokens: int) -> int:
 
 
 class MHCPreNormKernel(SonarJitKernel["MHCPreNormKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         hidden_size: int
         rms_eps: float
@@ -102,7 +102,7 @@ MHC_PRE_NORM_KERNEL = MHCPreNormKernel()
 class HCPrenormGemmKernel(SonarJitKernel["HCPrenormGemmKernel.CompileKey"]):
     """DeepGEMM's `tf32_hc_prenorm_gemm`, which JITs once per (n, k, splits)."""
 
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         n: int
         k: int
@@ -117,7 +117,9 @@ class HCPrenormGemmKernel(SonarJitKernel["HCPrenormGemmKernel.CompileKey"]):
         num_splits: Callable[[int, int], int],
     ) -> list[CompileKey]:
         # num_splits is the caller's runtime heuristic; it moves every 64 tokens.
-        splits = {num_splits(k, num_tokens) for num_tokens in range(1, max_tokens + 1, 64)}
+        splits = {
+            num_splits(k, num_tokens) for num_tokens in range(1, max_tokens + 1, 64)
+        }
         return [self.CompileKey(n=n, k=k, n_splits=s) for s in sorted(splits)]
 
     def compile(self, compile_key: CompileKey) -> None:

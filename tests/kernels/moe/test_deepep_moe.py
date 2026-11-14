@@ -77,7 +77,7 @@ def make_weights(e, n, k, dtype) -> tuple[torch.Tensor, torch.Tensor, torch.Tens
     return w1_q, w2_q, w1_scale, w2_scale
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(slots=True)
 class TestConfig:
     dtype: torch.dtype
     topk: int
@@ -87,7 +87,7 @@ class TestConfig:
     num_experts: int
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(slots=True)
 class TestTensors:
     rank_tokens: torch.Tensor  # all ranks make this many tokens
     rank_token_scales: torch.Tensor | None
