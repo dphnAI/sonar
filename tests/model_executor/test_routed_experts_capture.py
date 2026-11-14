@@ -753,6 +753,7 @@ def test_aux_output_worker_connector_binds_capture_on_non_output_rank(monkeypatc
 
 
 def test_aux_output_worker_connector_default_capacity(monkeypatch):
+    import sonar.distributed.aux_output_connector.connector as aux_output_connector
     import sonar.distributed.aux_output_connector.worker as aux_output_worker
 
     tp_group = SimpleNamespace(is_first_rank=True, world_size=1)
@@ -762,11 +763,7 @@ def test_aux_output_worker_connector_default_capacity(monkeypatch):
     monkeypatch.setattr(aux_output_worker, "get_tp_group", lambda: tp_group)
     monkeypatch.setattr(aux_output_worker, "RoutedExpertsCapturer", Mock(return_value=capturer))
     monkeypatch.setattr(aux_output_worker, "bind_routed_experts_capturer", Mock())
-    monkeypatch.setattr(
-        aux_output_worker,
-        "resolve_kv_cache_block_sizes",
-        lambda *_: (32, 16),
-    )
+    monkeypatch.setattr(aux_output_connector, "resolve_kv_cache_block_sizes", lambda *_: (32, 16))
     monkeypatch.setattr(aux_output_worker, "BlockObjectStore", store_constructor)
     monkeypatch.setattr(aux_output_worker, "BackgroundBlockObjectStore", background_store_constructor)
     buffer_constructor = Mock()

@@ -25,6 +25,7 @@ from sonar.config.watermarking import WatermarkConfig
 from sonar.distributed.aux_output_connector.connector import (
     AuxOutputSchedulerConnector,
     AuxRequestOutput,
+    retained_objects,
 )
 from sonar.distributed.ec_transfer.ec_connector.metrics import ECConnectorStats
 from sonar.distributed.kv_transfer.kv_connector.v1.hisparse.connector import (
@@ -303,13 +304,18 @@ def test_add_requests():
         assert len(scheduler.waiting) == i + 1
 
 
+def _aux_output_connector(scheduler: Scheduler) -> AuxOutputSchedulerConnector:
+    manager = scheduler.kv_cache_manager
+    return AuxOutputSchedulerConnector(manager, retained_objects(scheduler.sonar_config, manager.kv_cache_config)[0])
+
+
 @pytest.mark.parametrize("max_tokens", [1, 2])
 def test_routed_experts_prompt_start_at_prompt_end(max_tokens):
     """A prompt-end offset should return empty routing data, not crash."""
     scheduler = create_scheduler()
     (request,) = create_requests(num_requests=1, max_tokens=max_tokens)
     request.sampling_params.routed_experts_prompt_start = request.num_prompt_tokens
-    scheduler.aux_output_connector = AuxOutputSchedulerConnector(scheduler.kv_cache_manager)
+    scheduler.aux_output_connector = _aux_output_connector(scheduler)
     scheduler.add_request(request)
     scheduler_output = scheduler.schedule()
     assert scheduler_output.aux_output_connector_metadata.requests == {request.request_id: request.num_prompt_tokens}
@@ -338,7 +344,7 @@ def test_routed_experts_prompt_start_at_prompt_end(max_tokens):
 
 def test_routed_experts_hashes_follow_scheduled_tokens():
     scheduler = create_scheduler(enable_prefix_caching=True, max_num_batched_tokens=64)
-    scheduler.aux_output_connector = AuxOutputSchedulerConnector(scheduler.kv_cache_manager)
+    scheduler.aux_output_connector = _aux_output_connector(scheduler)
     (request,) = create_requests(num_requests=1, num_tokens=160, max_tokens=20, ignore_eos=True)
     scheduler.add_request(request)
 
@@ -419,7 +425,7 @@ def test_prefix_hit_is_capped_at_retained_auxiliary_outputs(
         scheduler.add_request(first)
         scheduler.schedule()
         scheduler.finish_requests(first.request_id, RequestStatus.FINISHED_ABORTED)
-    connector = AuxOutputSchedulerConnector(scheduler.kv_cache_manager, Mock())
+    connector = _aux_output_connector(scheduler)
     connector.max_cache_hit = Mock(return_value=max_cache_hit)
     scheduler.aux_output_connector = connector
     scheduler.add_request(second)
@@ -431,7 +437,7 @@ def test_prefix_hit_is_capped_at_retained_auxiliary_outputs(
 
 def test_evicted_blocks_release_their_auxiliary_outputs_past_capacity():
     scheduler = create_scheduler(enable_prefix_caching=True, num_blocks=5)
-    scheduler.aux_output_connector = AuxOutputSchedulerConnector(scheduler.kv_cache_manager)
+    scheduler.aux_output_connector = _aux_output_connector(scheduler)
     first, second, third = create_requests(num_requests=3, num_tokens=64)
     for request in (first, second):
         scheduler.add_request(request)
@@ -2559,7 +2565,7 @@ def test_prefix_cache_stats_counted_once_for_retried_then_scheduled_request():
 
 def test_scheduler_reset_prefix_cache():
     scheduler = create_scheduler(enable_prefix_caching=True)
-    scheduler.aux_output_connector = Mock(wraps=AuxOutputSchedulerConnector(scheduler.kv_cache_manager))
+    scheduler.aux_output_connector = Mock(wraps=_aux_output_connector(scheduler))
     requests = create_requests(num_requests=10)
     for request in requests:
         scheduler.add_request(request)
@@ -8022,7 +8028,7 @@ def test_hybrid_divergent_hit_fallback_is_capped_at_retained_auxiliary_outputs(m
     manager = scheduler.kv_cache_manager
     _, mamba_ids = _seed_hybrid_prefix(manager, 4, block_size)
     manager.block_pool.evict_blocks({mamba_ids[1], mamba_ids[2], mamba_ids[3]})
-    connector = AuxOutputSchedulerConnector(manager, scheduler.connector)
+    connector = _aux_output_connector(scheduler)
     connector.max_cache_hit = Mock(return_value=max_cache_hit)
     scheduler.aux_output_connector = connector
     [replay] = create_requests(

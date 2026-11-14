@@ -10,7 +10,10 @@ from typing import Any
 
 from sonar.compilation.cuda_graph import CUDAGraphStat
 from sonar.config import KVEventsConfig, SonarConfig
-from sonar.distributed.aux_output_connector.connector import AuxOutputSchedulerConnector
+from sonar.distributed.aux_output_connector.connector import (
+    AuxOutputSchedulerConnector,
+    retained_objects,
+)
 from sonar.distributed.ec_transfer.ec_connector.base import (
     ECConnectorBase,
     ECConnectorMetadata,
@@ -436,7 +439,10 @@ class Scheduler(SchedulerInterface):
             self.perf_metrics = ModelMetrics(sonar_config)
 
         self.aux_output_connector = (
-            AuxOutputSchedulerConnector(self.kv_cache_manager, self.connector)
+            AuxOutputSchedulerConnector(
+                self.kv_cache_manager,
+                retained_objects(sonar_config, self.kv_cache_manager.kv_cache_config)[0],
+            )
             if sonar_config.aux_output_config.enabled
             else None
         )

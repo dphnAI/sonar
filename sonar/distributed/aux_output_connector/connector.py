@@ -12,15 +12,36 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from sonar.v1.core.kv_cache_utils import maybe_convert_block_hash
+from sonar.model_executor.layers.fused_moe.routed_experts_capturer import (
+    get_routed_experts_bytes_per_token,
+)
+from sonar.v1.core.kv_cache_utils import (
+    maybe_convert_block_hash,
+    resolve_kv_cache_block_sizes,
+)
 
 if TYPE_CHECKING:
+    from sonar.config import SonarConfig
     from sonar.distributed.kv_events import ExternalBlockHash
-    from sonar.distributed.kv_transfer.kv_connector.v1.base import KVConnectorBase_V1
     from sonar.v1.core.kv_cache_manager import KVCacheManager
     from sonar.v1.core.kv_cache_utils import BlockHash, KVCacheBlock
     from sonar.v1.core.sched.output import SchedulerOutput
+    from sonar.v1.kv_cache_interface import KVCacheConfig
     from sonar.v1.request import Request
+
+
+def retained_objects(sonar_config: SonarConfig, kv_cache_config: KVCacheConfig) -> tuple[int, int]:
+    """Number of hash-block objects whose routed experts the scheduler retains
+    and the worker stores, and the tokens per object."""
+    block_size, hash_block_size = resolve_kv_cache_block_sizes(kv_cache_config, sonar_config)
+    max_bytes = sonar_config.aux_output_config.max_bytes
+    if max_bytes is not None:
+        object_nbytes = hash_block_size * get_routed_experts_bytes_per_token(sonar_config)
+        return max(max_bytes // object_nbytes, 1), hash_block_size
+    num_blocks = kv_cache_config.num_blocks
+    if sonar_config.kv_transfer_config is not None:
+        num_blocks *= 2
+    return num_blocks * (block_size // hash_block_size), hash_block_size
 
 
 @dataclass(slots=True)
@@ -57,7 +78,7 @@ class AuxOutputSchedulerConnector:
     def __init__(
         self,
         kv_cache_manager: KVCacheManager,
-        kv_connector: KVConnectorBase_V1 | None = None,
+        num_objects: int,
     ) -> None:
         # Number of hashes already sent to the worker for each active request.
         self._sent_hash_counts: dict[str, int] = {}
@@ -72,7 +93,7 @@ class AuxOutputSchedulerConnector:
         self._hash_block_size = self._block_pool.hash_block_size
         self._kv_cached: OrderedDict[ExternalBlockHash, Sequence[BlockHash]] = OrderedDict()
         self._loading: dict[str, set[ExternalBlockHash]] = {}
-        self._capacity = kv_cache_manager.kv_cache_config.num_blocks * (2 if kv_connector else 1)
+        self._capacity = num_objects // (self._block_size // self._hash_block_size)
         self._retained_hashes: list[bytes] = []
         self._released_hashes: list[bytes] = []
 
