@@ -407,7 +407,9 @@ class KimiAudioForConditionalGeneration(
 
         with self._mark_language_model(sonar_config):
             self.language_model = init_sonar_registered_model(
-                sonar_config=sonar_config.with_hf_config(self.config, architectures=["Qwen2ForCausalLM"]),
+                sonar_config=sonar_config,
+                hf_config=self.config,
+                architectures=["Qwen2ForCausalLM"],
                 prefix=maybe_prefix(prefix, "language_model"),
             )
 

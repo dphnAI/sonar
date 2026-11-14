@@ -34,9 +34,9 @@ from sonar.model_executor.layers.vocab_parallel_embedding import (
     ParallelLMHead,
     VocabParallelEmbedding,
 )
-from sonar.model_executor.models.qwen2 import Qwen2DecoderLayer
 from sonar.sequence import IntermediateTensors
 
+from .qwen3 import Qwen3DecoderLayer, use_qwen2_attention
 from .utils import AutoWeightsLoader, WeightsMapper, maybe_prefix
 
 
@@ -54,7 +54,8 @@ class MiMoMultiTokenPredictorLayer(nn.Module):
         self.token_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.hidden_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.input_proj = nn.Linear(config.hidden_size * 2, config.hidden_size, bias=False)
-        self.mtp_block = Qwen2DecoderLayer(
+        use_qwen2_attention(config)
+        self.mtp_block = Qwen3DecoderLayer(
             config=config,
             cache_config=cache_config,
             quant_config=quant_config,

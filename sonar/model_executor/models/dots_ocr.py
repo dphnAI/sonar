@@ -40,12 +40,12 @@ from sonar.model_executor.models.interfaces import (
     SupportsPP,
 )
 from sonar.model_executor.models.module_mapping import MultiModelKeys
-from sonar.model_executor.models.qwen2 import Qwen2ForCausalLM
 from sonar.model_executor.models.qwen2_vl import (
     Qwen2VLDummyInputsBuilder,
     Qwen2VLMultiModalProcessor,
     Qwen2VLProcessingInfo,
 )
+from sonar.model_executor.models.qwen3 import Qwen3ForCausalLM
 from sonar.model_executor.models.utils import (
     AutoWeightsLoader,
     WeightsMapper,
@@ -638,7 +638,7 @@ class DotsOCRForCausalLM(nn.Module, SupportsMultiModal, SupportsPP, SupportsLoRA
             )
 
         with self._mark_language_model(sonar_config):
-            self.language_model: Qwen2ForCausalLM = init_sonar_registered_model(
+            self.language_model: Qwen3ForCausalLM = init_sonar_registered_model(
                 sonar_config=sonar_config,
                 hf_config=self.config,
                 prefix=maybe_prefix(prefix, "language_model"),

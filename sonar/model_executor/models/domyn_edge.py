@@ -23,7 +23,7 @@ from sonar.model_executor.layers.vocab_parallel_embedding import ParallelLMHead
 from sonar.sequence import IntermediateTensors
 from sonar.v1.attention.backend import AttentionType
 
-from .qwen2 import Qwen2MLP, Qwen2Model
+from .qwen3 import Qwen3MLP, Qwen3Model
 from .utils import AutoWeightsLoader, PPMissingLayer, extract_layer_index, maybe_prefix
 
 
@@ -166,7 +166,7 @@ class DomynEdgeDecoderLayer(nn.Module):
             window_size=config.window_sizes[layer_idx][0],
             prefix=f"{prefix}.attention",
         )
-        self.feedforward = Qwen2MLP(
+        self.feedforward = Qwen3MLP(
             hidden_size=self.hidden_size,
             intermediate_size=config.intermediate_size,
             hidden_act=config.hidden_act,
@@ -209,13 +209,8 @@ class DomynEdgeDecoderLayer(nn.Module):
         "inputs_embeds": 0,
     }
 )
-class DomynEdgeModel(Qwen2Model):
-    def __init__(self, *, sonar_config: SonarConfig, prefix: str = ""):
-        super().__init__(
-            sonar_config=sonar_config,
-            prefix=prefix,
-            decoder_layer_type=DomynEdgeDecoderLayer,
-        )
+class DomynEdgeModel(Qwen3Model):
+    decoder_layer_type = DomynEdgeDecoderLayer
 
 
 class DomynEdgeForCausalLM(nn.Module):

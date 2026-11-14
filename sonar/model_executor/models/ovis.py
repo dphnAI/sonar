@@ -408,7 +408,8 @@ class Ovis(nn.Module, SupportsMultiModal, SupportsPP):
 
         with self._mark_language_model(sonar_config):
             self.llm = init_sonar_registered_model(
-                sonar_config=sonar_config.with_hf_config(config.get_text_config()),
+                sonar_config=sonar_config,
+                hf_config=config.get_text_config(),
                 prefix=maybe_prefix(prefix, "llm"),
             )
 
