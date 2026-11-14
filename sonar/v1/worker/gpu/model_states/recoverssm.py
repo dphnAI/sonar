@@ -7,7 +7,7 @@ import torch
 
 from sonar.triton_utils import tl, triton
 from sonar.v1.attention.backends.recoverssm_metadata import RecoverSSMMetadata
-from sonar.v1.worker.utils import AttentionGroup
+from sonar.v1.worker.utils import AttentionGroup, groups_with_metadata_builders
 
 
 class RecoverSSMState:
@@ -29,7 +29,7 @@ class RecoverSSMState:
 
         step: list[RecoverSSMMetadata] = []
         for group_list in attn_groups:
-            for group in group_list:
+            for group in groups_with_metadata_builders(group_list):
                 metadata = attn_metadata[group.layer_names[0]]
                 if isinstance(metadata, RecoverSSMMetadata):
                     step.append(metadata)

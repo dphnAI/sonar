@@ -24,7 +24,7 @@ from sonar.models.kimi_k3.nvidia.kda_metadata import KimiK3KDAMetadataBuilder
 from sonar.utils.torch_utils import async_tensor_h2d
 from sonar.v1.kv_cache_interface import MambaSpec
 from sonar.v1.worker.gpu.model_states.recoverssm import RecoverSSMState
-from sonar.v1.worker.utils import AttentionGroup
+from sonar.v1.worker.utils import AttentionGroup, groups_with_metadata_builders
 
 from .context import (
     FP32_DEFERRED,
@@ -58,7 +58,7 @@ class DeferredRecoverSSMState(RecoverSSMState):
         dummy batches, whose rows own no request) and, once, the pending counts.
         Only ubatch 0's builders: the hybrid state does not support DBO."""
         for group_list in attn_groups:
-            for group in group_list:
+            for group in groups_with_metadata_builders(group_list):
                 builder = group.get_metadata_builder(0)
                 if not isinstance(builder, KimiK3KDAMetadataBuilder):
                     continue
