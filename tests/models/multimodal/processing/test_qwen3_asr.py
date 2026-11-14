@@ -39,8 +39,15 @@ def test_audio_processing_matches_hf(asr_processor, samples, num_audios):
     """Each clip must match HF independently of other clips in the request."""
     processor, native = asr_processor
     rng = np.random.RandomState(42)
-    audios = [rng.randn(samples + index * 160).astype(np.float32) for index in range(num_audios)]
-    expected = [native(text=_AUDIO_PROMPT, audio=audio, return_tensors="pt") for audio in audios]
+    audios = [
+        rng.randn(samples + index * 160).astype(np.float32)
+        for index in range(num_audios)
+    ]
+    # TODO: Remove `truncation=False` once Transformers restores it as the default
+    expected = [
+        native(text=_AUDIO_PROMPT, audio=audio, truncation=False, return_tensors="pt")
+        for audio in audios
+    ]
     actual = processor(
         _AUDIO_PROMPT * num_audios,
         mm_items=processor.info.parse_mm_data({"audio": audios}),
