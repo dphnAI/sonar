@@ -141,7 +141,13 @@ def test_checkpoint_mxfp8_runs_as_block_fp8_on_hopper(monkeypatch, capability, u
     from sonar.model_executor.layers.fused_moe.oracle import mxfp4
     from sonar.platforms import current_platform
 
-    monkeypatch.setattr(current_platform, "is_device_capability_family", lambda cap: cap == capability)
+    # Patch the class, not the instance: before pytest 9.2, undoing an instance
+    # patch leaves the class attribute shadowed in the instance's __dict__.
+    monkeypatch.setattr(
+        type(current_platform),
+        "is_device_capability_family",
+        classmethod(lambda cls, cap: cap == capability),
+    )
     monkeypatch.setattr(mxfp4, "_user_moe_activation_override", lambda: user_override)
     monkeypatch.delenv("SONAR_HUMMING_INPUT_QUANT_CONFIG", raising=False)
 
@@ -175,10 +181,13 @@ def test_humming_nvfp4_linear_declares_executed_activation(monkeypatch, capabili
     from sonar.platforms.interface import DeviceCapability
 
     monkeypatch.setenv("SONAR_STRICT_QUANT_SCHEME", str(int(strict)))
+    # Patch the class, not the instance: before pytest 9.2, undoing an instance
+    # patch leaves a bound `@cache` classmethod in current_platform.__dict__,
+    # which cloudpickle cannot pickle when a later test calls LLM.apply_model.
     monkeypatch.setattr(
-        current_platform,
+        type(current_platform),
         "get_device_capability",
-        lambda device_id=0: DeviceCapability(*capability),
+        classmethod(lambda cls, device_id=0: DeviceCapability(*capability)),
     )
     monkeypatch.setattr(
         type(humming_schema.current_device),
