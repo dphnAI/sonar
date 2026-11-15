@@ -272,6 +272,16 @@ def select_unquantized_moe_backend(
             logger.info_once("Using TrtLlmBf16LoRAExperts Unquantized MoE LoRA backend (TrtLlmBf16LoRAExperts).")
             return UnquantizedMoeBackend.FLASHINFER_TRTLLM, TrtLlmBf16LoRAExperts
 
+        # On XPU, TRITON stays the fallback (e.g. for batch invariance) and is
+        # forced by --moe-backend triton.
+        if current_platform.is_xpu() and moe_config.moe_backend != "triton":
+            backend = UnquantizedMoeBackend.XPU
+            oracle = UnquantizedMoEKernelOracle(moe_config, None, None)
+            kernel_cls, _ = oracle.try_backend(backend)
+            if kernel_cls is not None:
+                logger.info_once(oracle.make_log_backend(backend, is_lora=True))
+                return backend, kernel_cls
+
         return UnquantizedMoEKernelOracle(moe_config, None, None).return_or_raise(
             UnquantizedMoeBackend.TRITON,
             [UnquantizedMoeBackend.TRITON],
