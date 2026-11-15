@@ -13,6 +13,7 @@ import sonar.envs as envs
 from sonar._aiter_ops import rocm_aiter_ops
 from sonar.config import SonarConfig
 from sonar.distributed import (
+    get_pcp_group,
     get_pp_group,
     get_tensor_model_parallel_world_size,
     tensor_model_parallel_all_reduce,
@@ -167,8 +168,6 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
 
 def _select_dsv4_attn_cls(sonar_config: SonarConfig) -> type[DeepseekV4Attention]:
     """Pick the ROCm sparse-MLA implementation for DeepSeek V4.1."""
-    if sonar_config.parallel_config.prefill_context_parallel_size > 1:
-        raise NotImplementedError("DeepSeek-V4.1 PCP currently supports NVIDIA CUDA only.")
     backend = sonar_config.attention_config.backend
     if backend is not None and backend not in (
         AttentionBackendEnum.ROCM_FLASHMLA_SPARSE_DSV4,
@@ -183,6 +182,28 @@ def _select_dsv4_attn_cls(sonar_config: SonarConfig) -> type[DeepseekV4Attention
             "Use ROCM_FLASHMLA_SPARSE_DSV41 instead."
         )
     return DeepseekV41ROCMAiterMLAAttention
+
+
+def _validate_pcp_config(sonar_config: SonarConfig) -> None:
+    parallel_config = sonar_config.parallel_config
+    if parallel_config.prefill_context_parallel_size <= 1:
+        return
+    if (
+        parallel_config.pipeline_parallel_size != 1
+        or parallel_config.data_parallel_size != 1
+        or parallel_config.decode_context_parallel_size != 1
+        or parallel_config.use_ubatching
+        or sonar_config.speculative_config is not None
+        or sonar_config.kv_transfer_config is not None
+        or sonar_config.cache_config.enable_prefix_caching
+        or sonar_config.kernel_config.moe_backend == "aiter_mega_moe"
+        or sonar_config.kernel_config.monokernel
+    ):
+        raise NotImplementedError(
+            "DeepSeek-V4.1 PCP on ROCm currently requires PP=DP=DCP=1, with no "
+            "microbatching, speculative decoding, KV transfer, prefix caching, "
+            "MegaMoE, or monokernel."
+        )
 
 
 def _use_sequence_parallel(sonar_config: SonarConfig) -> bool:
@@ -569,6 +590,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
         self.config = config
         self.quant_config = quant_config
         self.parallel_config = sonar_config.parallel_config
+        _validate_pcp_config(sonar_config)
         self.use_mega_moe = sonar_config.kernel_config.moe_backend == "aiter_mega_moe"
         self.use_sequence_parallel = _use_sequence_parallel(sonar_config)
         if self.use_mega_moe and not sonar_config.parallel_config.enable_expert_parallel:
@@ -832,6 +854,13 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
                 forward_context.is_padding = sp_padding_mask(forward_context.is_padding, hidden_states)
             hidden_states = sp_shard(hidden_states)
             input_ids = sp_shard(input_ids)
+
+        if (
+            input_ids is not None
+            and self.parallel_config.prefill_context_parallel_size > 1
+            and not self.parallel_config.enable_expert_parallel
+        ):
+            input_ids = get_pcp_group().all_gather(input_ids, dim=0)
 
         residual, post_mix, res_mix = None, None, None
         pre_mix: torch.Tensor | None = None
