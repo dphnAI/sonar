@@ -97,7 +97,7 @@ def test_embed_models(
 )
 @pytest.mark.parametrize("dtype", ["half"])
 def test_non_causal_models(hf_runner, sonar_runner, example_prompts, model: str, dtype: str) -> None:
-    with sonar_runner(model, max_model_len=512, dtype=dtype) as sonar_model:
+    with sonar_runner(model, max_model_len=512, dtype=dtype, trust_remote_code=False) as sonar_model:
         sonar_config = sonar_model.llm.llm_engine.sonar_config
         cache_config = sonar_config.cache_config
         assert not cache_config.enable_prefix_caching
