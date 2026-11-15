@@ -85,6 +85,10 @@ def _engram_lookup_thresholds(device: torch.device) -> tuple[int | None, int | N
     if current_platform.is_cuda() and current_platform.is_device_capability_family(100, device.index or 0):
         # Measured on GB200.
         return 36864, 4096
+    if current_platform.is_rocm():
+        # Measured on MI355X with a 94 GiB table: unsorted lookups from 49K rows
+        # take 4x longer than sorted ones; never inline.
+        return 32768, None
     # TODO: Add hand-tuned thresholds for other GPU families.
     return None, None
 
