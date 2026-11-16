@@ -33,6 +33,7 @@ from sonar.model_executor.layers.fused_moe.routed_experts_capturer import (
     RoutedExpertsCapturer,
     bind_routed_experts_capturer,
 )
+from sonar.utils.math_utils import round_up
 
 if TYPE_CHECKING:
     from sonar.v1.kv_cache_interface import KVCacheConfig
@@ -44,6 +45,7 @@ class _WorkerRequestState:
     aux_output_keys: list[str] = field(default_factory=list)
     pending_blocks: list[tuple[int, np.ndarray]] = field(default_factory=list)
     capture_cursor: int | None = None
+    buffer_start: int = 0
     scheduled_cursor: int = 0
     emit_cursor: int = 0
     pending_outputs: int = 0
@@ -218,6 +220,8 @@ class AuxOutputWorkerConnector:
             capture_cursor = state.capture_cursor
             if capture_cursor is None:
                 capture_cursor = capture_start
+                # KV loaded up to mid-block has no rows here for that block.
+                state.buffer_start = round_up(capture_start, block_size)
 
             assert capture_start >= capture_cursor, "auxiliary output capture moved backwards"
             if capture_start > capture_cursor:
@@ -225,9 +229,11 @@ class AuxOutputWorkerConnector:
                 assert capture_cursor < state.scheduled_cursor, "auxiliary output capture has an unbacked token gap"
                 capture_start = capture_cursor
 
+            skip = max(state.buffer_start - capture_start, 0)
+
             emit_start = state.emit_cursor
             # Complete blocks without keys remain pending until a hash update.
-            completed = buffer.capture(request_id, capture_start, rows)
+            completed = buffer.capture(request_id, capture_start + skip, rows[skip:])
             token_end = capture_start + len(rows)
             state.capture_cursor = token_end
             state.scheduled_cursor = token_start + request_num_tokens
