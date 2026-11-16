@@ -7,6 +7,9 @@ import torch
 
 import sonar._custom_ops as ops
 from sonar.distributed import cleanup_dist_env_and_memory
+from sonar.model_executor.kernels.linear.scaled_mm.rocm import (
+    ROCmFP8ScaledMMLinearKernel,
+)
 from sonar.platforms import current_platform
 from sonar.platforms.rocm import on_gfx950, on_rdna4
 from sonar.utils.platform_utils import num_compute_units
@@ -456,6 +459,10 @@ def test_rocm_swmmac_gemm_kernel(n, k, m, bias_mode, dtype, seed):
 @pytest.mark.skipif(
     not (current_platform.is_rocm() and current_platform.supports_fp8()),
     reason="only test for rocm fp8",
+)
+@pytest.mark.skipif(
+    not ROCmFP8ScaledMMLinearKernel.is_supported()[0],
+    reason=f"wvSplitKQ: {ROCmFP8ScaledMMLinearKernel.is_supported()[1]}",
 )
 def test_rocm_wvsplitk_fp8_kernel(n, k, m, dtype, padded_a, padded_b, biased, xnorm, seed):
     torch.manual_seed(seed)
