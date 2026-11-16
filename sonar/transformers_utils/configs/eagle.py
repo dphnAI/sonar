@@ -55,7 +55,9 @@ class EAGLEConfig(PreTrainedConfig):
             assert self.model is not None, "model should not be None when method is dflash"
             kwargs["architectures"] = [
                 arch
-                if arch.startswith("DFlash") or arch.endswith("DFlash") or arch == "LiLiCorrDraftModel"
+                if arch.startswith("DFlash")
+                or arch.endswith("DFlash")
+                or arch in ("LiLiCorrDraftModel", "DSpineDraftModel")
                 else f"DFlash{arch}"
                 for arch in self.model.architectures
             ]
