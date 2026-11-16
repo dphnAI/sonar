@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from sonar.model_executor.model_loader.weight_cache.daemon import (
         WeightCacheDaemon,
     )
-    from sonar.model_executor.model_loader.weight_cache.seed import (
+    from sonar.model_executor.model_loader.weight_cache.transport import (
         SeedTransport,
     )
     from sonar.v1.worker.gpu.model_runner import GPUModelRunner
@@ -81,7 +81,7 @@ class FlashInferWarmupCache(WarmupCache):
             current_platform.update_block_size_for_backend(sonar_config)
             runner = build_warmup_runner(
                 sonar_config,
-                daemon.local_rank,
+                daemon.device_index,
                 is_draft=daemon.is_draft,
                 model_config=daemon.model_config,
             )
