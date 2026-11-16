@@ -466,7 +466,9 @@ class RocmDotScaledMxfp8LinearKernel(Mxfp8LinearKernel):
 
         # AITER's FlyDSL MXFP8 GEMMs are gfx950-only and write bf16 only.
         self.flydsl_enabled = bool(
-            on_gfx950() and rocm_aiter_ops.is_linear_enabled() and torch.get_default_dtype() == torch.bfloat16
+            on_gfx950()
+            and rocm_aiter_ops.is_linear_enabled()
+            and torch.get_default_dtype() == torch.bfloat16
         )
 
     @staticmethod
@@ -477,7 +479,9 @@ class RocmDotScaledMxfp8LinearKernel(Mxfp8LinearKernel):
         batch = getattr(layer, "bmm_batch_size", None)
         if k % 64 or n % (batch or 1):
             return "K % 64 != 0"
-        if not rocm_aiter_ops.is_mxfp8_block32_bpreshuffle_gemm_tuned(n // (batch or 1), k, batch):
+        if not rocm_aiter_ops.is_mxfp8_block32_bpreshuffle_gemm_tuned(
+            n // (batch or 1), k, batch
+        ):
             return "no AITER tuned rows for this shape and CU count"
         return None
 
@@ -495,6 +499,10 @@ class RocmDotScaledMxfp8LinearKernel(Mxfp8LinearKernel):
     @classmethod
     def can_implement(cls, c: Mxfp8LinearLayerConfig) -> tuple[bool, str | None]:
         return True, None
+
+    @classmethod
+    def supports_batch_invariance(cls) -> bool:
+        return True
 
     def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
         weight = layer.weight.data  # [N, K] fp8

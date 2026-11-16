@@ -9,8 +9,10 @@ import pytest
 import torch
 
 from sonar.model_executor.kernels.linear import (
+    EmulationMxfp8LinearKernel,
     FlashInferCutedslMxfp8LinearKernel,
     FlashInferCutlassMxfp8LinearKernel,
+    HummingMxfp8LinearKernel,
     MarlinMxfp8LinearKernel,
     Mxfp8LinearLayerConfig,
     init_mxfp8_linear_kernel,
@@ -95,6 +97,39 @@ def test_cutedsl_mxfp8_shape_admission(capability, weight_shape, expected):
     ):
         supported, _ = FlashInferCutedslMxfp8LinearKernel.can_implement(config)
     assert supported == expected
+
+
+@pytest.mark.parametrize(
+    ("capability", "linear_backend", "expected_kernel_cls"),
+    [
+        (80, "auto", EmulationMxfp8LinearKernel),
+        (90, "auto", HummingMxfp8LinearKernel),
+        (100, "auto", EmulationMxfp8LinearKernel),
+        (100, "flashinfer_cutedsl", EmulationMxfp8LinearKernel),
+    ],
+)
+def test_batch_invariance_selects_batch_invariant_kernel(monkeypatch, capability, linear_backend, expected_kernel_cls):
+    """Marlin (SM80 default) and FlashInfer (SM100 default) tile by row count,
+    so SONAR_BATCH_INVARIANT must not select them, even when requested. SM90
+    must keep Humming, its default, instead of falling to Emulation."""
+    monkeypatch.setenv("SONAR_BATCH_INVARIANT", "1")
+    with (
+        _patch_cuda_platform(capability),
+        patch(
+            "sonar.model_executor.kernels.linear._get_linear_backend",
+            return_value=linear_backend,
+        ),
+        patch(
+            "sonar.model_executor.layers.quantization.utils.humming.priority.prefers_humming",
+            return_value=capability == 90,
+        ),
+        patch.object(HummingMxfp8LinearKernel, "is_supported", return_value=(True, None)),
+        # The real one probes the device through the Humming library.
+        patch.object(HummingMxfp8LinearKernel, "executed_activation_key", return_value=None),
+    ):
+        kernel = init_mxfp8_linear_kernel(weight_shape=_SUPPORTED_SHAPE)
+
+    assert type(kernel) is expected_kernel_cls
 
 
 _AITER_FLYDSL_TUNED_SHAPE = (2560, 6144)
