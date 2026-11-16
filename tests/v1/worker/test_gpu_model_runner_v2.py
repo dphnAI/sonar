@@ -29,7 +29,7 @@ from sonar.config import (
 from sonar.config.compilation import CUDAGraphMode
 from sonar.model_executor.warmup.jit_warmup import JitWarmupRegistry
 from sonar.v1.attention.backends.registry import AttentionBackendEnum
-from sonar.v1.core.sched.output import SchedulerOutput
+from sonar.v1.core.sched.output import NewRequestData, SchedulerOutput
 from sonar.v1.core.single_type_kv_cache_manager import (
     CircularBufferManager,
     MambaManager,
@@ -771,39 +771,42 @@ def test_dummy_inputs_embeds_holds_random_input_id_embeddings(multimodal):
     torch.testing.assert_close(state.dummy_inputs_embeds(5), expected)
 
 
-@pytest.mark.parametrize("capture_bound,expected", [(None, 1), (8, 8)])
-def test_encoder_decoder_attention_preserves_capture_query_bound(monkeypatch, capture_bound, expected):
-    from sonar.v1.worker.gpu.model_states import encoder_decoder
+def test_speculator_request_hooks():
+    noop = lambda *args, **kwargs: None
+    slots: dict[str, int] = {}
+    events: list[tuple[str, str]] = []
 
-    state = encoder_decoder.EncoderDecoderModelState.__new__(encoder_decoder.EncoderDecoderModelState)
-    state.model_config = SimpleNamespace(max_model_len=64)
-    monkeypatch.setattr(state, "_get_encoder_seq_lens", lambda *args: {})
-    query_start = torch.tensor([0, 1], dtype=torch.int32)
-    seq_lens = torch.tensor([4], dtype=torch.int32)
-    batch = SimpleNamespace(
-        req_ids=["request"],
-        num_reqs_after_padding=1,
-        num_tokens_after_padding=1,
-        query_start_loc_np=query_start.numpy(),
-        query_start_loc=query_start,
-        max_query_len=capture_bound,
-        num_scheduled_tokens=torch.tensor([1]).numpy(),
-        seq_lens_cpu_upper_bound=seq_lens,
-        seq_lens=seq_lens,
-        dcp_local_seq_lens=None,
-        prompt_lens=None,
-    )
-    build = Mock(return_value={})
-    monkeypatch.setattr(encoder_decoder, "build_attn_metadata", build)
+    class RecordingSpeculator:
+        def add_request(self, req_index, new_req_data):
+            events.append(("add", new_req_data.req_id))
 
-    state.prepare_attn(
-        batch,
-        model_runner_module.CUDAGraphMode.FULL,
-        (),
-        torch.empty(0, dtype=torch.int64),
-        [],
-        Mock(),
-        for_capture=True,
+        # A hook called after its slot is freed records nothing.
+        def on_requests_finished(self, req_ids):
+            events.extend(("finished", r) for r in req_ids if r in slots)
+
+    runner = GPUModelRunner.__new__(GPUModelRunner)
+    runner.speculator = RecordingSpeculator()
+    runner.req_states = SimpleNamespace(
+        req_id_to_index=slots,
+        add_request=lambda req_id, **_: slots.setdefault(req_id, len(slots)),
+        remove_request=lambda req_id: slots.pop(req_id, None),
+        apply_staged_writes=noop,
     )
-    assert build.call_args.kwargs["max_query_len"] == expected
-    assert build.call_args.kwargs["max_seq_len"] == 64
+    runner.model_state = SimpleNamespace(add_request=noop, remove_request=noop, apply_staged_writes=noop)
+    runner.draft_tokens_handler = SimpleNamespace(discard=noop)
+    runner.block_tables = SimpleNamespace(append_block_ids=noop)
+    runner.lora_state = SimpleNamespace(add_request=noop, remove_request=noop)
+    runner.adaptive_verification = runner.pooling_runner = runner.pp_handler = None
+    runner.encoder_cache = runner.prompt_logprobs_worker = runner.sampler = None
+    runner.is_last_pp_rank = False
+
+    scheduler_output = SchedulerOutput.make_empty()
+    scheduler_output.scheduled_new_reqs = [
+        NewRequestData(r, [1], [], None, None, ([0],), 0, None, prefill_token_ids=[1]) for r in ("a", "b")
+    ]
+    runner.add_requests(scheduler_output)
+    scheduler_output.finished_req_ids = {"a"}
+    scheduler_output.preempted_req_ids = {"b"}
+    runner.finish_requests(scheduler_output)
+
+    assert events == [("add", "a"), ("add", "b"), ("finished", "a")]

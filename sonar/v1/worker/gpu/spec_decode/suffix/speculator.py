@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterable
 
     from sonar.config.compilation import CUDAGraphMode
+    from sonar.v1.core.sched.output import NewRequestData
     from sonar.v1.worker.gpu.dp_utils import DPSyncState
     from sonar.v1.worker.gpu.states import RequestState
 
@@ -563,7 +564,7 @@ class SuffixSpeculator(BaseSpeculator):
         # still belongs to the previous request.
         self.new_slots: list[int] = []
 
-    def add_request(self, req_index: int) -> None:
+    def add_request(self, req_index: int, new_req_data: NewRequestData) -> None:
         if self.enable_adaptive_verification:
             self.new_slots.append(req_index)
 
