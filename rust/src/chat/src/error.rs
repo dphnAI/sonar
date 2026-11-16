@@ -44,6 +44,8 @@ pub enum Error {
     UnsupportedMultimodalContent(&'static str),
     #[error("`{0}` content parts are not supported by this chat renderer")]
     UnsupportedContentPart(&'static str),
+    #[error("unsupported input_audio format `{format}`; expected `wav` or `mp3`")]
+    UnsupportedInputAudioFormat { format: String },
     #[error("`{modality}` input is not supported by this model")]
     UnsupportedModality { modality: String },
     #[error("At most {limit} {modality}(s) may be provided in one prompt.")]
@@ -60,6 +62,8 @@ pub enum Error {
     UnprocessableMedia(String),
     #[error("multimodal preprocessing error: {0}")]
     Multimodal(#[message] String),
+    #[error(transparent)]
+    Media(#[from] llm_multimodal::MediaConnectorError),
     #[error("{kind} parsing is not available for model `{model_id}`")]
     ParserUnavailableForModel {
         kind: &'static str,
@@ -154,11 +158,15 @@ impl Error {
             Self::UnsupportedMultimodalRenderer
             | Self::UnsupportedMultimodalContent(_)
             | Self::UnsupportedContentPart(_)
+            | Self::UnsupportedInputAudioFormat { .. }
             | Self::UnsupportedModality { .. }
             | Self::InvalidPreprocessedMultimodal { .. }
             | Self::InvalidMedia(_)
             | Self::UnprocessableMedia(_)
             | Self::MmLimitExceeded { .. } => true,
+            // A media host that timed out or failed, and a decoder that failed
+            // on this side, stay server errors, as in Python.
+            Self::Media(error) => error.fault() == llm_multimodal::MediaFault::Client,
 
             _ => false,
         }
@@ -188,53 +196,10 @@ impl Error {
     }
 }
 
-/// Answer media failures the way Python's media connector does. Refusals of
-/// the request's own URL or payload are 400s, origin 4xx answers (but 408 and
-/// 429) and downloads over the cap are 422s, and everything else (connection
-/// failures, timeouts, 5xx answers, audio and video decoding) stays a server
-/// error.
-impl From<llm_multimodal::MediaConnectorError> for Error {
-    fn from(error: llm_multimodal::MediaConnectorError) -> Self {
-        use llm_multimodal::MediaConnectorError as E;
-
-        match &error {
-            E::InvalidUrl(_)
-            | E::UnsupportedScheme(_)
-            | E::DisallowedDomain(_)
-            | E::DisallowedAddress { .. }
-            | E::DisallowedRedirect { .. }
-            | E::TooManyRedirects { .. }
-            | E::DisallowedLocalPath(_)
-            | E::DataUrl(_)
-            | E::Base64Decode(_) => Self::InvalidMedia(error.to_report_string()),
-            // Python's image loader turns an undecodable image into a
-            // `ValueError`; decoder limits are not part of that.
-            E::Image(image) if !matches!(image, image::ImageError::Limits(_)) => {
-                Self::InvalidMedia(error.to_report_string())
-            }
-            E::Http(http)
-                if http.status().is_some_and(|status| {
-                    status.is_client_error() && !matches!(status.as_u16(), 408 | 429)
-                }) =>
-            {
-                let status = http.status().map_or(0, |status| status.as_u16());
-                Self::UnprocessableMedia(format!(
-                    "Failed to fetch media from URL: HTTP {status} error"
-                ))
-            }
-            E::PayloadTooLarge { .. } => Self::UnprocessableMedia(format!(
-                "Failed to fetch media from URL: {}",
-                error.to_report_string()
-            )),
-            _ => Self::Multimodal(error.to_report_string()),
-        }
-    }
-}
-
 impl From<llm_multimodal::MultiModalError> for Error {
     fn from(error: llm_multimodal::MultiModalError) -> Self {
         match error {
-            llm_multimodal::MultiModalError::Media(error) => error.into(),
+            llm_multimodal::MultiModalError::Media(error) => Self::Media(error),
             error => Self::Multimodal(error.to_report_string()),
         }
     }
@@ -263,78 +228,37 @@ fn available_parser_hint(available_names: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::net::IpAddr;
     use std::time::Duration;
 
+    use expect_test::expect;
+    use itertools::Itertools as _;
     use llm_multimodal::{MediaConnectorError, MultiModalError};
 
     use super::*;
 
-    /// The status class each media failure is answered with: 400, 422, or a
-    /// server error.
-    fn class(error: MediaConnectorError) -> &'static str {
-        match Error::from(MultiModalError::Media(error)) {
-            error @ Error::InvalidMedia(_) => {
-                assert!(error.is_request_validation_error());
-                "400"
-            }
-            error @ Error::UnprocessableMedia(_) => {
-                assert!(error.is_unprocessable_entity());
-                assert_eq!(error.param(), Some("image_url"));
-                "422"
-            }
-            error @ Error::Multimodal(_) => {
-                assert!(!error.is_request_validation_error());
-                "500"
-            }
-            error => panic!("unexpected error {error:?}"),
-        }
-    }
-
+    /// Only media the request got wrong is a validation error; a media host
+    /// that timed out and a decoder that failed on this side are not.
     #[test]
-    fn media_refusals_are_client_errors_and_fetch_failures_are_not() {
-        let refused = [
-            MediaConnectorError::DisallowedDomain("evil.example".to_string()),
-            MediaConnectorError::DisallowedAddress {
-                host: "media.example".to_string(),
-                address: IpAddr::from([10, 0, 0, 5]),
-                class: "private",
+    fn media_error_is_request_validation_error_only_when_the_request_is_at_fault() {
+        let errors = [
+            MediaConnectorError::DataUrl("missing comma".to_string()),
+            MediaConnectorError::Timeout {
+                url: "https://example.com/a.png".to_string(),
+                budget: Duration::from_secs(5),
             },
-            MediaConnectorError::DisallowedRedirect {
-                url: "http://media.example/a.png".to_string(),
-                target: "http://10.0.0.5/a.png".to_string(),
-                reason: "private".to_string(),
-            },
-            MediaConnectorError::TooManyRedirects {
-                url: "http://media.example/a.png".to_string(),
-                limit: 10,
-            },
-            MediaConnectorError::UnsupportedScheme("ftp".to_string()),
-            MediaConnectorError::InvalidUrl("not a url".to_string()),
+            MediaConnectorError::DecodeIo(std::io::Error::other("broken pipe")),
         ];
-        for error in refused {
-            assert_eq!(class(error), "400");
-        }
-        assert_eq!(
-            class(MediaConnectorError::PayloadTooLarge {
-                media: "image",
-                limit: 1,
-            }),
-            "422"
-        );
-        assert_eq!(
-            class(MediaConnectorError::Timeout {
-                url: "http://media.example/a.png".to_string(),
-                budget: Duration::from_secs(1),
-            }),
-            "500"
-        );
-        assert_eq!(
-            class(MediaConnectorError::UnresolvableHost {
-                host: "media.example".to_string(),
-                source: std::io::Error::other("no such host"),
-            }),
-            "500"
-        );
+        let rendered = errors
+            .into_iter()
+            .map(|error| {
+                let error = Error::from(MultiModalError::Media(error));
+                format!("{}: {error}", error.is_request_validation_error())
+            })
+            .join("\n");
+        expect![[r#"
+            true: data URL parse error: missing comma
+            false: media fetch of https://example.com/a.png timed out after 5s
+            false: I/O error while decoding media: broken pipe"#]]
+        .assert_eq(&rendered);
     }
 }
