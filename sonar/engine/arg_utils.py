@@ -119,6 +119,7 @@ from sonar.config.parallel import (
     ExpertPlacementStrategy,
 )
 from sonar.config.scheduler import SchedulerPolicy
+from sonar.config.utils import get_field, replace
 from sonar.config.sonar import OptimizationLevel, PerformanceMode
 from sonar.config.utils import get_field
 from sonar.config.watermarking import WatermarkConfig
@@ -2448,8 +2449,10 @@ class EngineArgs:
         if self.attention_backend is not None:
             if attention_config.backend is not None:
                 raise ValueError("attention_backend and attention_config.backend are mutually exclusive")
-            # Reuse the validator to handle "auto" and string-to-enum conversion
-            attention_config.backend = AttentionConfig.validate_backend_before(self.attention_backend)
+            attention_config = replace(
+                attention_config,
+                backend=self.attention_backend,
+            )
 
         # Batch-invariant mode requires deterministic attention behavior.
         # If no backend is explicitly requested, prefer Triton Attention.
