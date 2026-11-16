@@ -40,6 +40,10 @@ from cutlass.utils import get_smem_capacity_in_bytes
 
 from sonar.cute_utils import _tcgen05, mbarrier, simple_tma_copy, to_cta0_smem
 from sonar.distributed import get_tp_group
+from sonar.distributed.device_communicators.nvlink_fabric import (
+    SymmetricMemoryTopology,
+    get_symmetric_memory_topology,
+)
 from sonar.logger import init_logger
 from sonar.model_executor.layers.fusion.quant_activation import (
     QuantizedActivation,
@@ -836,6 +840,8 @@ class GemmRsAr:
         assert 1 < world_size <= 16
         assert 128 % world_size == 0
         assert max_M >= 128 and N % 128 == 0
+        if get_symmetric_memory_topology(tp_group.cpu_group) is SymmetricMemoryTopology.UNSUPPORTED:
+            raise RuntimeError("TP ranks do not share a symmetric-memory fabric")
 
         max_M = (max_M + world_size - 1) // world_size * world_size
         self.rank = rank

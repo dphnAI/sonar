@@ -9,6 +9,10 @@ import sonar.envs as envs
 from sonar.distributed.device_communicators.all_reduce_utils import (
     SYMM_MEM_ALL_REDUCE_MAX_SIZES,
 )
+from sonar.distributed.device_communicators.nvlink_fabric import (
+    SymmetricMemoryTopology,
+    get_symmetric_memory_topology,
+)
 from sonar.logger import init_logger
 from sonar.platforms import current_platform
 
@@ -70,6 +74,12 @@ class SymmMemCommunicator:
             logger.warning_once(
                 "SymmMemCommunicator: World size %d not supported, communicator is not available.",
                 self.world_size,
+            )
+            return
+        if get_symmetric_memory_topology(self.group) is SymmetricMemoryTopology.UNSUPPORTED:
+            logger.warning(
+                "SymmMemCommunicator: the multi-node group does not share an "
+                "NVLink fabric. Communicator is not available."
             )
             return
         # Use override max_size if provided, otherwise use default
