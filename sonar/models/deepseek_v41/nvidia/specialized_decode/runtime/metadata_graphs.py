@@ -17,6 +17,7 @@ FlashMLA and indexer builders they keep (`DeepseekV41MetadataGraphModelState`).
 """
 
 from collections.abc import Callable, Sequence
+from functools import cache
 from typing import Any
 
 import torch
@@ -43,30 +44,38 @@ from sonar.v1.attention.backends.mla.sparse_indexer import (
 from sonar.v1.worker.gpu.input_batch import InputBatch
 from sonar.v1.worker.utils import AttentionGroup
 
-from ..ampere.attention import AmpereSWAMetadataBuilder
-from ..ampere.indexer_metadata import AmpereIndexerMetadataBuilder
-from ..hopper.attention import HopperSWAMetadataBuilder
-from ..hopper.indexer_metadata import HopperIndexerMetadataBuilder
-
 logger = init_logger(__name__)
 
-# Builders whose build() of a uniform decode batch launches only capture-safe
-# work (no device-to-host reads, no pageable host-to-device copies) into
-# persistent buffers, with host arguments set by the batch shape.
-_RECORDABLE_BUILDERS = frozenset(
-    {
-        AmpereIndexerMetadataBuilder,
-        AmpereSWAMetadataBuilder,
-        CompressorMetadataBuilder,
-        DeepseekSparseSWAFlashInferMetadataBuilder,
-        DeepseekV32IndexerMetadataBuilder,
-        DeepseekV41SparseIndexerMetadataBuilder,
-        DeepseekV4FlashInferSparseMLAMetadataBuilder,
-        DeepseekV4FlashMLAMetadataBuilder,
-        HopperIndexerMetadataBuilder,
-        HopperSWAMetadataBuilder,
-    }
-)
+
+@cache
+def _recordable_builders() -> frozenset[type]:
+    """Builders whose build() of a uniform decode batch launches only
+    capture-safe work (no device-to-host reads, no pageable host-to-device
+    copies) into persistent buffers, with host arguments set by the batch shape.
+
+    The SM80 and SM90 builders are imported here, not at module load: their
+    modules load CuTe DSL kernels, which need `cuda.bindings` and `cutlass`.
+    """
+    from ..ampere.attention import AmpereSWAMetadataBuilder
+    from ..ampere.indexer_metadata import AmpereIndexerMetadataBuilder
+    from ..hopper.attention import HopperSWAMetadataBuilder
+    from ..hopper.indexer_metadata import HopperIndexerMetadataBuilder
+
+    return frozenset(
+        {
+            AmpereIndexerMetadataBuilder,
+            AmpereSWAMetadataBuilder,
+            CompressorMetadataBuilder,
+            DeepseekSparseSWAFlashInferMetadataBuilder,
+            DeepseekV32IndexerMetadataBuilder,
+            DeepseekV41SparseIndexerMetadataBuilder,
+            DeepseekV4FlashInferSparseMLAMetadataBuilder,
+            DeepseekV4FlashMLAMetadataBuilder,
+            HopperIndexerMetadataBuilder,
+            HopperSWAMetadataBuilder,
+        }
+    )
+
 
 # Recordable builders that only read their block table: on a table that other
 # builders clamp in place, they build on branches of their own once those have.
@@ -105,7 +114,11 @@ class AttnMetadataCudaGraphs:
         set) the device splits the drafts, so the host query lengths are only
         bounds.
         """
-        if cudagraph_mode != CUDAGraphMode.FULL or input_batch.has_prefill or input_batch.max_query_len is not None:
+        if (
+            cudagraph_mode != CUDAGraphMode.FULL
+            or input_batch.has_prefill
+            or input_batch.max_query_len is not None
+        ):
             return None
         query_lens = input_batch.num_scheduled_tokens[: input_batch.num_reqs]
         if not (query_lens == query_lens[0]).all():
@@ -128,7 +141,9 @@ class AttnMetadataCudaGraphs:
         """
         config = self._sonar_config.compilation_config
         query_len = self._decode_query_len
-        max_reqs = self._sonar_config.get_decode_cudagraph_query_lens(query_len).get(query_len, 0)
+        max_reqs = self._sonar_config.get_decode_cudagraph_query_lens(query_len).get(
+            query_len, 0
+        )
         graph_reqs = [
             n
             for n, _ in decode_cudagraph_capture_shapes(
@@ -140,7 +155,10 @@ class AttnMetadataCudaGraphs:
         keys: list[GraphKey] = []
         num_reqs = 1
         for padded in graph_reqs:
-            keys += [(n, padded, n * query_len, padded * query_len) for n in range(num_reqs, padded + 1)]
+            keys += [
+                (n, padded, n * query_len, padded * query_len)
+                for n in range(num_reqs, padded + 1)
+            ]
             num_reqs = padded + 1
         return keys[::-1]
 
@@ -148,7 +166,9 @@ class AttnMetadataCudaGraphs:
         """Whether every metadata builder of `attn_groups` is recordable."""
         if self._recordable is None:
             self._recordable = all(
-                type(group.get_metadata_builder()) in _RECORDABLE_BUILDERS for groups in attn_groups for group in groups
+                type(group.get_metadata_builder()) in _recordable_builders()
+                for groups in attn_groups
+                for group in groups
             )
         return self._recordable
 
@@ -164,7 +184,9 @@ class AttnMetadataCudaGraphs:
         self._forked_build(attn_groups, block_tables, build_fn)
         graph = torch.cuda.CUDAGraph()
         with (
-            capture_pool(current_platform.get_global_graph_pool(), self._sonar_config) as pool,
+            capture_pool(
+                current_platform.get_global_graph_pool(), self._sonar_config
+            ) as pool,
             torch.cuda.graph(graph, pool),
         ):
             attn_metadata = self._forked_build(attn_groups, block_tables, build_fn)
@@ -177,7 +199,8 @@ class AttnMetadataCudaGraphs:
         entry = self._graphs.get(key)
         if entry is None:
             logger.warning_once(
-                "DeepSeek-V4.1: a FULL decode step has no recorded attention-metadata build; building it eagerly."
+                "DeepSeek-V4.1: a FULL decode step has no recorded "
+                "attention-metadata build; building it eagerly."
             )
             return None
         graph, attn_metadata = entry
@@ -227,13 +250,27 @@ class AttnMetadataCudaGraphs:
         main_stream = current_stream()
         built: dict[str, Any] = {}
         for stream, (branch, after) in zip(self._side_streams, branches):
-            stream.wait_stream(main_stream if after is None else self._side_streams[after])
+            stream.wait_stream(
+                main_stream if after is None else self._side_streams[after]
+            )
             with torch.cuda.stream(stream):
-                built.update(build_fn([[group for j, group in branch if j == i] for i in range(len(attn_groups))]))
+                built.update(
+                    build_fn(
+                        [
+                            [group for j, group in branch if j == i]
+                            for i in range(len(attn_groups))
+                        ]
+                    )
+                )
         for stream in self._side_streams[: len(branches)]:
             main_stream.wait_stream(stream)
         # The serial build's layer order.
-        return {name: built[name] for groups in attn_groups for group in groups for name in group.layer_names}
+        return {
+            name: built[name]
+            for groups in attn_groups
+            for group in groups
+            for name in group.layer_names
+        }
 
     def release(self) -> None:
         """Drop the recorded builds."""
