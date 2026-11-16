@@ -1,19 +1,21 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""The model state of the specialized decode.
+"""The model states of the specialized decode and of SM80 and SM90.
 
-`DeepseekV41SpecializedDecodeModelState` is `DeepseekV41ModelState` plus:
+`DeepseekV41MetadataGraphModelState` is `DeepseekV41ModelState` plus:
 
-- the decode executors of the target and of the DSpark draft model, built and
-  warmed up once the weights are loaded (the model runner creates the model
-  state after loading the target and draft models, and before memory
-  profiling);
 - CUDA graphs of the attention metadata builds of FULL decode steps
   (`metadata_graphs`), recorded with the inner CUDA graphs and replayed in
   place of the eager build. A step that replays one gathers its engram
   lookback windows on a side stream beside it, so the metadata graph hands
   off to the forward's graph with no eager kernel between them;
 - no replay-start upload for decode steps whose starts are known to be zero.
+
+SM80 and SM90 use it as is. `DeepseekV41SpecializedDecodeModelState` adds
+the decode executors of the target and of the DSpark draft model, built and
+warmed up once the weights are loaded (the model runner creates the model
+state after loading the target and draft models, and before memory
+profiling).
 """
 
 from dataclasses import replace
@@ -39,7 +41,9 @@ from .metadata_graphs import AttnMetadataCudaGraphs, GraphKey
 from .warmup import warm_up
 
 
-def padded_decode_batch(key: GraphKey, input_buffers: InputBuffers, max_model_len: int) -> InputBatch:
+def padded_decode_batch(
+    key: GraphKey, input_buffers: InputBuffers, max_model_len: int
+) -> InputBatch:
     """A dummy uniform decode batch padded like a runtime step of `key`. Like
     a capture, it takes worst-case sequence lengths, which bound host values
     only, so its recorded build serves every step of the key."""
@@ -55,14 +59,19 @@ def padded_decode_batch(key: GraphKey, input_buffers: InputBuffers, max_model_le
         query_start_loc=input_buffers.query_start_loc[: num_reqs_padded + 1],
         query_start_loc_np=query_start_loc_np,
         seq_lens=input_buffers.seq_lens[:num_reqs_padded],
-        seq_lens_cpu_upper_bound=torch.full((num_reqs_padded,), max_model_len, dtype=torch.int32),
+        seq_lens_cpu_upper_bound=torch.full(
+            (num_reqs_padded,), max_model_len, dtype=torch.int32
+        ),
         input_ids=input_buffers.input_ids[:num_tokens_padded],
         positions=input_buffers.positions[:num_tokens_padded],
         is_padding=input_buffers.is_padding[:num_tokens_padded],
     )
 
 
-class DeepseekV41SpecializedDecodeModelState(DeepseekV41ModelState):
+class DeepseekV41MetadataGraphModelState(DeepseekV41ModelState):
+    """`DeepseekV41ModelState` with recorded metadata builds of FULL decode
+    steps. Its users run without micro-batching."""
+
     def __init__(
         self,
         sonar_config: SonarConfig,
@@ -71,14 +80,6 @@ class DeepseekV41SpecializedDecodeModelState(DeepseekV41ModelState):
         device: torch.device,
     ):
         super().__init__(sonar_config, model, encoder_cache, device)
-        language_model = model.get_language_model() if hasattr(model, "get_language_model") else model
-        self.decode = language_model.build_specialized_decode()
-        # The DSpark draft model, loaded before the model state, runs on the
-        # target's executor.
-        drafts = [draft.build_specialized_decode(self.decode) for draft in take_drafts()]
-        if drafts:
-            check_low_batch_graph(sonar_config)
-        warm_up(self.decode, sonar_config, drafts)
         self.graphs = AttnMetadataCudaGraphs(
             sonar_config,
             sonar_config.num_speculative_tokens + self.num_new_sampled_tokens_per_step,
@@ -96,7 +97,9 @@ class DeepseekV41SpecializedDecodeModelState(DeepseekV41ModelState):
         # and the event that ends it.
         self._staged_lookback: tuple[InputBatch, torch.cuda.Event] | None = None
 
-    def initialize_kv_cache(self, kv_cache_config: KVCacheConfig, block_tables: BlockTables) -> None:
+    def initialize_kv_cache(
+        self, kv_cache_config: KVCacheConfig, block_tables: BlockTables
+    ) -> None:
         super().initialize_kv_cache(kv_cache_config, block_tables)
         # Memory profiling's recordings wrote the builders of its KV cache.
         self.graphs.release()
@@ -110,7 +113,9 @@ class DeepseekV41SpecializedDecodeModelState(DeepseekV41ModelState):
             self._zero_replay_starts = 0 if has_replay else num_reqs
         return self._replay_start[:num_reqs]
 
-    def prepare_inputs(self, input_batch: InputBatch, req_states: RequestState) -> dict[str, torch.Tensor | None]:
+    def prepare_inputs(
+        self, input_batch: InputBatch, req_states: RequestState
+    ) -> dict[str, torch.Tensor | None]:
         self._req_states = req_states
         return super().prepare_inputs(input_batch, req_states)
 
@@ -176,7 +181,6 @@ class DeepseekV41SpecializedDecodeModelState(DeepseekV41ModelState):
         if not for_capture and self.graphs.can_record(attn_groups):
             key = self.graphs.key(input_batch, cudagraph_mode)
             if key is not None:
-                # decode_backend=latency_specialized refuses micro-batching.
                 assert ubatch_idx == 0
                 self._stage_lookback(input_batch)
                 attn_metadata = self.graphs.replay(key)
@@ -219,4 +223,31 @@ class DeepseekV41SpecializedDecodeModelState(DeepseekV41ModelState):
                     )
                 finally:
                     self._recording = None
-        super().capture_inner_cudagraphs(input_buffers, block_tables, attn_groups, kv_cache_config, stream)
+        super().capture_inner_cudagraphs(
+            input_buffers, block_tables, attn_groups, kv_cache_config, stream
+        )
+
+
+class DeepseekV41SpecializedDecodeModelState(DeepseekV41MetadataGraphModelState):
+    def __init__(
+        self,
+        sonar_config: SonarConfig,
+        model: nn.Module,
+        encoder_cache: EncoderCache | None,
+        device: torch.device,
+    ):
+        super().__init__(sonar_config, model, encoder_cache, device)
+        language_model = (
+            model.get_language_model()
+            if hasattr(model, "get_language_model")
+            else model
+        )
+        self.decode = language_model.build_specialized_decode()
+        # The DSpark draft model, loaded before the model state, runs on the
+        # target's executor.
+        drafts = [
+            draft.build_specialized_decode(self.decode) for draft in take_drafts()
+        ]
+        if drafts:
+            check_low_batch_graph(sonar_config)
+        warm_up(self.decode, sonar_config, drafts)
