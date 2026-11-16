@@ -336,6 +336,23 @@ def test_align_transfer_regions_uses_layer_name_occurrences():
     assert mismatch_err is not None
 
 
+def test_del_keeps_quiet_when_the_constructor_did_not_finish():
+    """A constructor that raised leaves no state for the hook to tear down."""
+    worker = MooncakeConnectorWorker.__new__(MooncakeConnectorWorker)
+
+    worker.__del__()
+
+
+def test_del_shuts_down_a_worker_that_started():
+    worker = MooncakeConnectorWorker.__new__(MooncakeConnectorWorker)
+    worker.async_zmq_ctx = MagicMock()
+    worker.shutdown = MagicMock()
+
+    worker.__del__()
+
+    worker.shutdown.assert_called_once_with()
+
+
 @pytest.mark.asyncio
 async def test_build_transfer_params_separates_prefill_pp_layers():
     """Each producer PP stage should send only its registered layer shard."""
@@ -515,7 +532,7 @@ async def test_send_kv_to_decode_aligns_consumer_regions_by_layer_metadata(
         mock_socket.send_multipart = AsyncMock()
         identity = b"consumer-layer-align"
 
-        with patch.object(prefill_worker, "_send_blocks", return_value=0) as mock_send_blocks:
+        with patch.object(prefill_worker, "_send_blocks", return_value=None) as mock_send_blocks:
             await prefill_worker.send_kv_to_decode(identity, mock_socket, xfer_meta)
 
         src_ptrs, dst_ptrs, lengths = mock_send_blocks.call_args[0][1:]
@@ -1221,7 +1238,7 @@ def mooncake_register_worker(kv_cache_config, *, kv_role: str = "kv_consumer"):
         connector = MooncakeConnector(sonar_config, KVConnectorRole.WORKER, kv_cache_config)
         worker = connector.connector_worker
         mock_thread.return_value.is_alive.return_value = False
-        with patch.object(worker.engine, "batch_register_memory", return_value=0) as reg:
+        with patch.object(FakeMooncakeWrapper, "batch_register_memory", return_value=0) as reg:
             yield worker, reg
 
 
@@ -1357,7 +1374,7 @@ async def test_heterogeneous_pp_waits_for_consumer_without_shared_layers():
             sock = AsyncMock(spec=zmq.asyncio.Socket, send_multipart=AsyncMock())
             with (
                 patch.object(worker, "sender_loop", asyncio.get_running_loop()),
-                patch.object(worker, "_send_blocks", return_value=0) as send,
+                patch.object(worker, "_send_blocks", return_value=None) as send,
             ):
                 for pp_rank in range(2):
                     metadata = _xfer_meta(
@@ -1447,7 +1464,7 @@ async def test_kv_producer(monkeypatch):
         mock_socket.send_multipart = AsyncMock()
         identity = b"consumer-id"
 
-        with patch.object(prefill_worker, "_send_blocks", return_value=0) as mock_send_blocks:
+        with patch.object(prefill_worker, "_send_blocks", return_value=None) as mock_send_blocks:
 
             def expected_transfers(src_base, dst_base, src_blocks, dst_blocks):
                 n = len(src_blocks)
@@ -1535,7 +1552,11 @@ async def test_kv_producer(monkeypatch):
             assert response.err_reqs == ["d-req-1"]
 
         # Transfer error
-        with patch.object(prefill_worker, "_send_blocks", return_value=123) as mock_send_blocks:
+        with patch.object(
+            prefill_worker,
+            "_send_blocks",
+            return_value="Mooncake transfer engine returned 123",
+        ) as mock_send_blocks:
             mock_socket.send_multipart.reset_mock()
             prefill_worker.reqs_need_send[transfer_id] = send_meta
             send_meta.sent = 0
@@ -2104,7 +2125,7 @@ async def test_pull_after_expiry_fails_without_waiting(with_live_req):
             req_blocks,
         )
         sock = AsyncMock(spec=zmq.asyncio.Socket, send_multipart=AsyncMock())
-        with patch.object(producer, "_send_blocks", return_value=0):
+        with patch.object(producer, "_send_blocks", return_value=None):
             await producer.send_kv_to_decode(b"consumer", sock, metadata)
 
         # No placeholder that would wait for a prefill that already ran.
@@ -2144,7 +2165,7 @@ def test_worker_publishes_and_clears_shared_engine():
         worker, _reg = worker_reg
         shared = get_shared_transfer_engine()
         assert shared is not None
-        assert shared.engine is worker.engine
+        assert shared.engine is worker.transfer_backend.engine
         assert shared.hostname == "127.0.0.1"
         assert shared.rpc_port == 12345
         assert shared.protocol == "rdma"
@@ -2732,7 +2753,7 @@ def test_prepare_transfer_regions_reuses_success_and_error():
     worker.is_kv_consumer = True
     # The first register built a producer. Its thread patch is already gone,
     # so stay on the consumer path and return before the sender thread starts.
-    with patch.object(worker.engine, "batch_register_memory", return_value=0):
+    with patch.object(FakeMooncakeWrapper, "batch_register_memory", return_value=0):
         worker.register_kv_caches(kv_caches)
     assert worker._prepared_transfer_regions == {}
     worker._prepare_transfer_regions(meta)
@@ -3220,7 +3241,7 @@ async def test_kv_producer_heterogeneous_tp(monkeypatch, d_tp_size):
         # Assign different remote block IDs per D rank (nested per-group)
         d_rank_remote_blocks = {rank: [[20 + i * 10, 21 + i * 10]] for i, rank in enumerate(target_d_ranks)}
 
-        with patch.object(prefill_worker, "_send_blocks", return_value=0) as mock_send_blocks:
+        with patch.object(prefill_worker, "_send_blocks", return_value=None) as mock_send_blocks:
             for d_rank in target_d_ranks:
                 remote_block_ids = d_rank_remote_blocks[d_rank]
                 xfer_meta = _xfer_meta(
@@ -3312,7 +3333,7 @@ def test_sleep_unregisters_and_restores_kv_caches():
         views = dense_kv_cache_views(raw, spec, 2, 2, KVCacheLayout.LBHNC)
         worker.register_kv_caches(dict(zip(layer_names, views)))
         reg.reset_mock()
-        with patch.object(worker.engine, "batch_unregister_memory", return_value=0) as unreg:
+        with patch.object(FakeMooncakeWrapper, "batch_unregister_memory", return_value=0) as unreg:
             worker.unregister_kv_caches()
             worker.unregister_kv_caches()
         unreg.assert_called_once_with([raw.data_ptr()])
