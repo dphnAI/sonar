@@ -8,6 +8,13 @@ from typing import Protocol
 import pytest
 import torch
 
+from sonar.platforms import current_platform
+
+if current_platform.is_xpu():
+    pytest.skip(
+        "GLM-5.3-Flash does not currently support XPU.", allow_module_level=True
+    )
+
 from tests.v1.core.utils import new_kv_cache_group
 from sonar.config import SonarConfig, set_current_sonar_config
 from sonar.models.glm5next.common.attention import Glm5NextIndexerCache
@@ -68,7 +75,12 @@ def _prepare(spec: MLAAttentionSpec, backends: list[type[_KernelBlockSizeBackend
         kv_cache_groups=[new_kv_cache_group(["layer"], spec)],
         kv_cache_tensors=[],
     )
-    attn_groups = [[SimpleNamespace(backend=backend, kv_cache_spec=spec, layer_names=[]) for backend in backends]]
+    attn_groups = [
+        [
+            SimpleNamespace(backend=backend, kv_cache_spec=spec, layer_names=[])
+            for backend in backends
+        ]
+    ]
     return prepare_kernel_block_sizes(kv_cache_config, attn_groups)
 
 

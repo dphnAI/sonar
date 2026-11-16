@@ -15,6 +15,11 @@ from sonar.model_executor.layers.mamba.gdn.qwen_gdn_linear_attn import (
 )
 from sonar.platforms import current_platform
 
+pytestmark = pytest.mark.skipif(
+    not current_platform.is_rocm(),
+    reason="AITER FlyDSL GDN prefill is ROCm-only",
+)
+
 
 def _make_config(
     *,

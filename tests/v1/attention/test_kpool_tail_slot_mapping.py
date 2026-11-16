@@ -24,6 +24,13 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from sonar.platforms import current_platform
+
+if current_platform.is_xpu():
+    pytest.skip(
+        "GLM-5.3-Flash does not currently support XPU.", allow_module_level=True
+    )
+
 from sonar.config import SonarConfig, set_current_sonar_config
 from sonar.models.glm5next.common.attention import Glm5NextTailCache
 from sonar.v1.attention.backend import CommonAttentionMetadata
@@ -70,7 +77,9 @@ def test_tail_ring_divides_the_attention_block(num_speculative_tokens, ring):
             cache_config=SimpleNamespace(block_size=640),
             index_kpool=KPOOL,
         )
-    layer_config = cache.get_kv_cache_config(SimpleNamespace(num_speculative_tokens=num_speculative_tokens))
+    layer_config = cache.get_kv_cache_config(
+        SimpleNamespace(num_speculative_tokens=num_speculative_tokens)
+    )
 
     assert layer_config.manager_cls is CircularBufferManager
     assert layer_config.spec.block_size == ring
