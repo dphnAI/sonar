@@ -852,10 +852,6 @@ async def test_text_mode_rejected_when_tokens_only(client):
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(
-    envs.SONAR_USE_RUST_FRONTEND,
-    reason="the Rust frontend does not serve /inference/v1/abort_requests",
-)
 @pytest.mark.parametrize("output_mode", ["tokens", "text"])
 async def test_stream_delivers_abort_finish_chunk(client, tokenizer, messages, output_mode):
     """The final output after an abort has no new token IDs, but the
@@ -897,10 +893,6 @@ async def test_stream_delivers_abort_finish_chunk(client, tokenizer, messages, o
 
 
 @pytest.mark.asyncio
-@pytest.mark.skipif(
-    envs.SONAR_USE_RUST_FRONTEND,
-    reason="the Rust frontend does not serve /inference/v1/abort_requests",
-)
 async def test_abort_requests_is_served_without_tokens_only(client):
     resp = await client.post(ABORT_ENDPOINT, json={"request_ids": ["generate-tokens-unknown"]})
     assert resp.status_code == 200
