@@ -202,6 +202,7 @@ pub(super) async fn load_model_backends(
         tokenizer: options.tokenizer.clone(),
         hf_config: options.hf_config.clone(),
         skip_tokenizer_init: options.skip_tokenizer_init,
+        hf_token: options.hf_token.clone(),
     })
     .await?;
     files.apply_overrides(&options.hf_overrides)?;
@@ -327,6 +328,7 @@ mod tests {
                 limit_mm_per_prompt: HashMap::new(),
                 media_access: Default::default(),
                 skip_tokenizer_init: false,
+                hf_token: None,
             },
             test_tokenizer(),
         )
