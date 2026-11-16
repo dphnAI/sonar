@@ -1224,11 +1224,7 @@ class DeepseekV2DecoderLayer(nn.Module):
             and layer_idx >= config.first_k_dense_replace
             and layer_idx % moe_layer_freq == 0
         )
-        # TODO(wentao): enable SP MoE with PP after the PP boundary logic can safely
-        # send/receive sequence-parallel hidden_states across stages.
-        self.use_sequence_parallel_moe = (
-            parallel_config.use_sequence_parallel_moe and parallel_config.pipeline_parallel_size == 1 and is_moe_layer
-        )
+        self.use_sequence_parallel_moe = parallel_config.use_sequence_parallel_moe and is_moe_layer
         attn_kwargs = {"index_group_builder": index_group_builder} if attn_cls is DeepseekV2MLAAttention else {}
         self.self_attn = attn_cls(
             sonar_config=sonar_config,
@@ -1489,6 +1485,12 @@ class DeepseekV2Model(nn.Module):
             hidden_states, residual = layer(positions, hidden_states, residual, llama_4_scaling)
 
         if not get_pp_group().is_last_rank:
+            if self.layers[self.end_layer - 1].use_sequence_parallel_moe:
+                # PP transport expects full-token tensors replicated across TP ranks.
+                combined_states = torch.cat([hidden_states, residual], dim=-1)
+                combined_states = tensor_model_parallel_all_gather(combined_states, 0)
+                combined_states = combined_states[: positions.shape[0]]
+                hidden_states, residual = combined_states.split([self.hidden_size, self.hidden_size], dim=-1)
             return IntermediateTensors({"hidden_states": hidden_states, "residual": residual})
 
         if hidden_states.shape[0] != positions.shape[0]:
