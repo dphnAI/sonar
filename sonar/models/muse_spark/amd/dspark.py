@@ -31,6 +31,7 @@ from sonar.model_executor.models.utils import (
 )
 from sonar.model_executor.utils import refill_derived
 from sonar.models.muse_spark.amd.model import MuseSparkDecoderLayer
+from sonar.models.muse_spark.amd.mono.drafter import maybe_attach_drafter
 from sonar.models.muse_spark.amd.ops import fused_markov
 from sonar.models.muse_spark.common.layers import (
     MuseSparkRMSNorm,
@@ -287,6 +288,9 @@ class MuseSparkDSparkForCausalLM(Qwen3DSparkForCausalLM):
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = "") -> None:
         nn.Module.__init__(self)
         assert sonar_config.speculative_config is not None
+        self.sonar_config = sonar_config
+        # The draft-layer kernels under --monokernel (ROCm), set after loading.
+        self.mono = None
         self.draft_model_config = sonar_config.speculative_config.draft_model_config
         self.config = self.draft_model_config.hf_config
         target_layer_num = sonar_config.model_config.get_total_num_hidden_layers()
@@ -324,6 +328,19 @@ class MuseSparkDSparkForCausalLM(Qwen3DSparkForCausalLM):
         if sonar_config.kernel_config.monokernel and not sonar_config.parallel_config.enable_batch_sharded_sampling:
             self.sample_sequential = fused_markov.sample_sequential  # type: ignore[assignment]
 
+    def forward(  # type: ignore[override]
+        self,
+        input_ids: torch.Tensor,
+        positions: torch.Tensor,
+        inputs_embeds: torch.Tensor | None = None,
+    ) -> torch.Tensor:
+        # Ahead of the draft model's compiled __call__: the kernels or stock.
+        if self.mono is not None:
+            out = self.mono.try_forward(self.model, input_ids, positions, inputs_embeds)
+            if out is not None:
+                return out
+        return super().forward(input_ids, positions, inputs_embeds)
+
     def apply_output_logit_transform(self, logits: torch.Tensor) -> torch.Tensor:
         logits = logits.float() * self.output_multiplier
         if self.output_soft_cap_temp is not None:
@@ -360,6 +377,7 @@ class MuseSparkDSparkForCausalLM(Qwen3DSparkForCausalLM):
     def process_weights_after_loading(self) -> None:
         super().process_weights_after_loading()
         materialize_residual_path_constants(self.model)
+        maybe_attach_drafter(self)
         if hasattr(self, "sample_sequential"):
             # The fused rounds sample in draft ids, so they need d2t = 0.
             self.d2t_is_identity = not self.draft_id_to_target_id.any().item()
