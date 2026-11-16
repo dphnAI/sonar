@@ -52,14 +52,14 @@ pub enum Error {
     MmLimitExceeded { modality: String, limit: usize },
     #[error("invalid inline multimodal features: {message}")]
     InvalidPreprocessedMultimodal { message: String },
-    /// A media URL or payload the request got wrong, or one the server's
-    /// media policy refuses (Python raises `ValueError`: 400).
-    #[error("{0}")]
-    InvalidMedia(String),
-    /// Media the origin answers with a client error, or a download over the
-    /// size cap (Python's `_wrap_media_fetch_error`: 422).
-    #[error("{0}")]
-    UnprocessableMedia(String),
+    #[error(
+        "failed to prepare media after the last preprocessed feature range, ending at offset {offset}"
+    )]
+    MediaAfterPreprocessed {
+        offset: usize,
+        #[source]
+        source: Box<Error>,
+    },
     #[error("multimodal preprocessing error: {0}")]
     Multimodal(#[message] String),
     #[error(transparent)]
@@ -155,6 +155,7 @@ impl Error {
             | Self::UnsupportedRequestChatTemplate
             | Self::Tokenizer(sonar_tokenizer::TokenizerError::Unavailable) => true,
             Self::Text(error) => error.is_request_validation_error(),
+            Self::MediaAfterPreprocessed { source, .. } => source.is_request_validation_error(),
             Self::UnsupportedMultimodalRenderer
             | Self::UnsupportedMultimodalContent(_)
             | Self::UnsupportedContentPart(_)
