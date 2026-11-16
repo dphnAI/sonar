@@ -81,6 +81,7 @@ from sonar.model_executor.layers.quantization.online.nf12_moe import (
 )
 from sonar.model_executor.layers.quantization.online.nvfp4 import (
     Nvfp4OnlineMoEMethod,
+    Nvfp4WeightOnlyOnlineLinearMethod,
 )
 from sonar.model_executor.layers.quantization.utils.config_utils import (
     find_matching_patterns,
@@ -128,6 +129,7 @@ _ONLINE_LINEAR_METHODS: dict[QuantKey, type] = {
     kMxfp6E2M3Static: Mxfp6OnlineLinearMethod,
     kMxfp6E3M2Static: Mxfp6OnlineLinearMethod,
     kMxfp4Static: Mxfp4OnlineLinearMethod,
+    kNvfp4Static: Nvfp4WeightOnlyOnlineLinearMethod,
     # lm_head only (`OnlineLMHeadMethodBase`).
     kInt4Static32Asym: Int4PerGroup32AsymLMHeadMethod,
 }
