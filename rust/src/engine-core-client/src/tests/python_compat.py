@@ -548,6 +548,7 @@ class EngineCoreReadyResponse:
     cache_config_info: dict[str, str] | None = None
     config_hash: str | None = None
     enable_expert_parallel: bool = False
+    supports_prompt_logprobs: bool = True
 
 
 ready_response = EngineCoreReadyResponse(
@@ -598,6 +599,7 @@ ready_response = EngineCoreReadyResponse(
     cache_config_info={"block_size": "16", "mamba_block_size": "None"},
     config_hash="0123456789",
     enable_expert_parallel=True,
+    supports_prompt_logprobs=False,
 )
 
 nixl_stats = {

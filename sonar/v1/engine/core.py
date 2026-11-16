@@ -1962,6 +1962,7 @@ class EngineCoreProc(EngineCore):
             cache_config_info=self.sonar_config.cache_config.metrics_info(),
             config_hash=self._config_hash(),
             enable_expert_parallel=parallel_config.enable_expert_parallel,
+            supports_prompt_logprobs=(not self.sonar_config.cache_config.kv_sharing_fast_prefill),
         )
 
     def process_input_sockets(
