@@ -40,6 +40,8 @@ def _prepare_main(
     KScale,
     VScale,
     FP8_CACHE: tl.constexpr,
+    FP8_QUERY: tl.constexpr,
+    QScale,
 ):
     DIM: tl.constexpr = 192
     LANES: tl.constexpr = 32 if ROTARY > 128 else 16
@@ -65,31 +67,55 @@ def _prepare_main(
     sums = tl.sum(tl.where(lane[None, :] == 0, partial, 0.0), 1)
     inverse = tl.rsqrt(tl.div_rn(sums, 192.0) + EPS)
     weight_ptr = tl.where((h < QH)[:, None], QWeight + d[None, :], KWeight + d[None, :])
-    weight = tl.load(weight_ptr, (h < QH + KH)[:, None] & (d < DIM)[None, :], other=0).to(tl.float32) + BIAS
+    weight = (
+        tl.load(weight_ptr, (h < QH + KH)[:, None] & (d < DIM)[None, :], other=0).to(
+            tl.float32
+        )
+        + BIAS
+    )
     normalized = (x * inverse[:, None]) * weight
     # Norm is rounded before RoPE; its second half uses an explicit FMA.
     normalized = normalized.to(QKV.dtype.element_ty).to(tl.float32)
     if ROTARY > 0:
         half: tl.constexpr = ROTARY // 2
         partner = tl.where(d < half, d + half, tl.where(d < ROTARY, d - half, d))
-        partner_x = tl.gather(normalized, tl.broadcast_to(partner[None, :], (GROUP, 256)), 1)
+        partner_x = tl.gather(
+            normalized, tl.broadcast_to(partner[None, :], (GROUP, 256)), 1
+        )
         position = tl.load(Positions + token)
         cos = tl.load(Rope + position * ROPE_STRIDE + d % half).to(tl.float32)
         sin = tl.load(Rope + position * ROPE_STRIDE + half + d % half).to(tl.float32)
         low = normalized * cos[None, :] - partner_x * sin[None, :]
         high = tl.fma(partner_x, sin[None, :], normalized * cos[None, :])
-        normalized = tl.where((d < ROTARY)[None, :], tl.where((d < half)[None, :], low, high), normalized)
+        normalized = tl.where(
+            (d < ROTARY)[None, :], tl.where((d < half)[None, :], low, high), normalized
+        )
     result = tl.where((h < QH + KH)[:, None], normalized.to(QKV.dtype.element_ty), raw)
-    target = tl.where(
-        (h < QH)[:, None],
-        QOut + token * QH * DIM + h[:, None] * DIM + d[None, :],
-        tl.where(
+    if FP8_QUERY:
+        q_value = tl.div_rn(result.to(tl.float32), QScale)
+        q_value = tl.minimum(tl.maximum(q_value, -448.0), 448.0)
+        tl.store(
+            QOut + token * QH * DIM + h[:, None] * DIM + d[None, :],
+            q_value,
+            valid & (h < QH)[:, None],
+        )
+        kv_target = tl.where(
             (h < QH + KH)[:, None],
             KOut + token * KH * DIM + (h[:, None] - QH) * DIM + d[None, :],
             VOut + token * KH * DIM + (h[:, None] - QH - KH) * DIM + d[None, :],
-        ),
-    )
-    tl.store(target, result, valid)
+        )
+        tl.store(kv_target, result, valid & (h >= QH)[:, None])
+    else:
+        target = tl.where(
+            (h < QH)[:, None],
+            QOut + token * QH * DIM + h[:, None] * DIM + d[None, :],
+            tl.where(
+                (h < QH + KH)[:, None],
+                KOut + token * KH * DIM + (h[:, None] - QH) * DIM + d[None, :],
+                VOut + token * KH * DIM + (h[:, None] - QH - KH) * DIM + d[None, :],
+            ),
+        )
+        tl.store(target, result, valid)
     slot = tl.load(Slots + token, token < SLOT_ROWS, other=-1)
     cache_head = tl.where(h < QH + KH, h - QH, h - QH - KH)
     offset = (
@@ -168,6 +194,8 @@ def _joint_prepare(
     MainKScale,
     MainVScale,
     FP8_CACHE: tl.constexpr,
+    FP8_QUERY: tl.constexpr,
+    QScale,
 ):
     if tl.program_id(1) <= GROUPS * PAD_HEADS:
         _indexer_norm_rope(
@@ -237,6 +265,8 @@ def _joint_prepare(
             MainKScale,
             MainVScale,
             FP8_CACHE,
+            FP8_QUERY,
+            QScale,
         )
 
 
@@ -258,7 +288,11 @@ def qkv_indexer_norm_rope(
     decode_ring=None,
     decode_z: torch.Tensor | None = None,
     decode_slots: torch.Tensor | None = None,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    q_dtype: torch.dtype | None = None,
+    q_scale: float = 1.0,
+) -> tuple[
+    torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor
+]:
     """Prepare indexer/attention tensors and write their separate cache states."""
     (
         main_qkv,
@@ -276,12 +310,19 @@ def qkv_indexer_norm_rope(
         main_k_scale,
         main_v_scale,
     ) = main_inputs
+    if q_dtype not in (None, main_qkv.dtype, torch.float8_e4m3fn):
+        raise ValueError("Q must use the input dtype or float8_e4m3fn")
+    fp8_query = q_dtype == torch.float8_e4m3fn
     fp8_cache = main_kc.dtype in (torch.uint8, torch.float8_e4m3fn)
     if fp8_cache:
         main_kc = main_kc.view(torch.float8_e4m3fn)
         main_vc = main_vc.view(torch.float8_e4m3fn)
     tokens, width = query.shape
-    main_q = main_qkv.new_empty((tokens, main_qh * 192))
+    main_q = torch.empty(
+        (tokens, main_qh * 192),
+        device=main_qkv.device,
+        dtype=main_qkv.dtype if q_dtype is None else q_dtype,
+    )
     main_k = main_qkv.new_empty((tokens, main_kh * 192))
     main_v = torch.empty_like(main_k)
     main_group = 4 if main_rotary > 128 else 8
@@ -306,7 +347,9 @@ def qkv_indexer_norm_rope(
         dtype=torch.float8_e4m3fn,
     )
     k = torch.empty((tokens, 1, 256), device=key.device, dtype=key.dtype)
-    w = torch.empty((groups, tokens, padded_heads), device=weights.device, dtype=torch.float32)
+    w = torch.empty(
+        (groups, tokens, padded_heads), device=weights.device, dtype=torch.float32
+    )
     if tokens:
         indexer_programs = groups * padded_heads + 1
         main_programs = triton.cdiv(main_qh + 2 * main_kh, main_group)
@@ -332,7 +375,11 @@ def qkv_indexer_norm_rope(
             decode_z.stride(0) if decode_z is not None else 0,
             decode_slots.stride(0) if decode_slots is not None else 0,
             decode_ring.capacity if decode_ring is not None else 8,
-            *(summary_layout(decode_cache.mean) if decode_cache is not None else (0, 8)),
+            *(
+                summary_layout(decode_cache.mean)
+                if decode_cache is not None
+                else (0, 8)
+            ),
             query.stride(0),
             key.stride(0),
             weights.stride(0),
@@ -370,6 +417,8 @@ def qkv_indexer_norm_rope(
             main_k_scale,
             main_v_scale,
             fp8_cache,
+            fp8_query,
+            q_scale,
             num_warps=4,
             enable_fp_fusion=False,
         )

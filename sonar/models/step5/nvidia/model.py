@@ -168,7 +168,7 @@ def step5_swa_attention_with_output(
     value: torch.Tensor,
     output: torch.Tensor,
     layer_name: str,
-    gate: torch.Tensor,
+    gate: torch.Tensor | None,
 ) -> None:
     metadata, layer, kv_cache, _ = get_attention_context(layer_name)
     typing.cast(Any, layer.impl).forward_with_headwise_gate(layer, query, key, value, kv_cache, metadata, output, gate)
@@ -955,7 +955,10 @@ class Step5Attention(nn.Module):
             _verify_step5_dsa_kv_transfer_compatibility(sonar_config)
             capability = current_platform.get_device_capability()
             if capability is None or not (Step5DSAAttentionBackend.supports_compute_capability(capability)):
-                raise NotImplementedError(f"Step5 DSA requires SM90, SM100 or SM103; got {capability}.")
+                raise NotImplementedError(
+                    f"Step5 {sonar_config.kernel_config.step5_attention_backend} "
+                    f"DSA does not support GPU capability {capability}."
+                )
             if self.head_dim not in (128, 192):
                 raise ValueError(f"Step5 DSA supports attention head dimensions 128 or 192, got {self.head_dim}.")
             if sonar_config.parallel_config.use_ubatching:
@@ -1080,9 +1083,16 @@ class Step5Attention(nn.Module):
         if self.use_dsa_backend:
             attn_backend = Step5DSAAttentionBackend
         else:
-            from .sparse_attention import Step5SplitKVFlashAttentionBackend
+            from .sparse_attention import (
+                Step5PrimsTSSWABackend,
+                Step5SplitKVFlashAttentionBackend,
+            )
 
-            attn_backend = Step5SplitKVFlashAttentionBackend
+            attn_backend = (
+                Step5PrimsTSSWABackend
+                if sonar_config is not None and sonar_config.kernel_config.step5_attention_backend == "prims_ts"
+                else Step5SplitKVFlashAttentionBackend
+            )
         sparse_impl_args: dict[str, Any] = {}
         if self.use_dsa_backend:
             dsa_sonar_config = typing.cast(SonarConfig, sonar_config)
@@ -1168,6 +1178,7 @@ class Step5Attention(nn.Module):
             and current_platform.is_device_capability(103)
             and typing.cast(Any, self.attn.impl).supports_fused_swa_decode()
         )
+        self.prims_ts_attention = getattr(self.attn.impl, "use_prims_ts", False)
 
     def forward(
         self,
@@ -1185,7 +1196,14 @@ class Step5Attention(nn.Module):
             qkzg = None
             extra_dims = None
 
-        if self.fuse_swa_gate and extra_dims is None:
+        # PrimTS also covers DSA and ungated layers. DSA gets its gate from
+        # qkzg; only gated SWA may need a separate projection here.
+        if (
+            (self.fuse_swa_gate or self.prims_ts_attention)
+            and not self.use_dsa_backend
+            and self.use_head_wise_attn_gate
+            and extra_dims is None
+        ):
             extra_dims, _ = self.g_proj(hidden_states)
 
         attn_metadata, _, kv_cache, slot_mapping = get_attention_context(self.attn.layer_name)
@@ -1203,6 +1221,11 @@ class Step5Attention(nn.Module):
         prepared_indexer = None
         if slot_mapping is not None and kv_cache.numel() > 0:
             key_cache, value_cache = typing.cast(Any, self.attn.impl)._split_kv_cache(kv_cache)
+            q_dtype = (
+                torch.float8_e4m3fn
+                if self.prims_ts_attention and key_cache.dtype in (torch.uint8, torch.float8_e4m3fn)
+                else None
+            )
             if (
                 self.sparse_attn is not None
                 and self.sparse_attn.fuse_qkv_preparation
@@ -1218,6 +1241,7 @@ class Step5Attention(nn.Module):
                     key_cache,
                     value_cache,
                     decode_slots,
+                    q_dtype=q_dtype,
                 )
             else:
                 q, k, v = ops.fused_qknorm_rope_cache(
@@ -1235,9 +1259,11 @@ class Step5Attention(nn.Module):
                     self.rotary_dim if self.use_rope else 0,
                     self.q_norm.variance_epsilon,
                     float(self.zero_centered),
-                    self.attn.kv_cache_dtype,
-                    self.attn._k_scale,
-                    self.attn._v_scale,
+                    q_dtype=q_dtype,
+                    kv_cache_dtype=self.attn.kv_cache_dtype,
+                    q_scale=self.attn._q_scale_float,
+                    k_scale=self.attn._k_scale,
+                    v_scale=self.attn._v_scale,
                 )
             kv_cache_dummy_dep = q.new_empty(0)
         else:
@@ -1263,8 +1289,7 @@ class Step5Attention(nn.Module):
                 decode_slots=decode_slots,
                 prepared_indexer=prepared_indexer,
             )
-        elif self.fuse_swa_gate:
-            assert extra_dims is not None
+        elif self.fuse_swa_gate or self.prims_ts_attention:
             key = k.view(-1, self.num_kv_heads, self.head_dim)
             value = v.view(-1, self.num_kv_heads, self.head_dim)
             if (
@@ -1273,9 +1298,10 @@ class Step5Attention(nn.Module):
                 and self.attn.kv_sharing_target_layer_name is None
             ):
                 unified_kv_cache_update(key, value, self.attn.layer_name)
+            # Q may be FP8; K/V retain the model activation dtype for output.
             attn_output = torch.empty(
                 (q.shape[0], self.num_heads, self.head_dim),
-                dtype=q.dtype,
+                dtype=k.dtype,
                 device=q.device,
             )
             step5_swa_attention_with_output(
@@ -1296,7 +1322,12 @@ class Step5Attention(nn.Module):
             extra_dims, _ = self.g_proj(hidden_states)
 
         # SWA (fuse_swa_gate) and DSA attention apply the gate themselves.
-        if self.use_head_wise_attn_gate and not self.fuse_swa_gate and self.sparse_attn is None:
+        if (
+            self.use_head_wise_attn_gate
+            and not self.fuse_swa_gate
+            and not self.prims_ts_attention
+            and self.sparse_attn is None
+        ):
             assert extra_dims is not None
             attn_output = headwise_sigmoid_gate(attn_output, extra_dims, slot_mapping=decode_slots)
         output, _ = self.o_proj(attn_output)
@@ -1338,6 +1369,8 @@ class Step5SparseAttention:
         key_cache,
         value_cache,
         decode_slots,
+        *,
+        q_dtype=None,
     ):
         from .ops.qkv_indexer_norm_rope import qkv_indexer_norm_rope
 
@@ -1378,6 +1411,8 @@ class Step5SparseAttention:
             decode_ring=impl.csa_ring if cache is not None else None,
             decode_z=index_z if cache is not None else None,
             decode_slots=decode_slots,
+            q_dtype=q_dtype,
+            q_scale=owner.attn._q_scale_float,
         )
         return (q, k, v), (
             index_q,
@@ -1443,9 +1478,10 @@ class Step5SparseAttention:
     ) -> torch.Tensor:
         attn = self.owner.attn
         hidden_size = attn.num_heads * attn.head_size_v
+        # Q may be FP8; K/V retain the model activation dtype for output.
         output = torch.empty(
             (query.shape[0], hidden_size),
-            dtype=query.dtype,
+            dtype=key.dtype,
             device=query.device,
         )
 
