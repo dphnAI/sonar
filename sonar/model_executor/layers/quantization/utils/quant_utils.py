@@ -519,6 +519,9 @@ def get_attribute_fallback(obj, attributes: list[str]):
 def get_and_maybe_dequant_weights(layer: "LinearBase", out_dtype: torch.dtype = torch.float32):
     """Return layer's unquantized weights in [out, in] layout."""
     from sonar.model_executor.layers.linear import UnquantizedLinearMethod
+    from sonar.model_executor.layers.quantization.dequant_linear import (
+        DequantLinearMethod,
+    )
     from sonar.model_executor.layers.quantization.fp8 import Fp8LinearMethod
     from sonar.model_executor.layers.quantization.online.fp8 import (
         Fp8PerTensorOnlineLinearMethod,
@@ -532,8 +535,8 @@ def get_and_maybe_dequant_weights(layer: "LinearBase", out_dtype: torch.dtype = 
 
     weight = get_attribute_fallback(layer, ["weight", "qweight", "weight_packed"])
 
-    # Unquantized layer: just return base weights
-    if layer.quant_method is None or isinstance(layer.quant_method, UnquantizedLinearMethod):
+    # Unquantized layer (or one dequantized after loading): its weights
+    if layer.quant_method is None or isinstance(layer.quant_method, (UnquantizedLinearMethod, DequantLinearMethod)):
         return weight.to(out_dtype)
 
     # Simple Fp8 case: rescale with tensor or block weight scales
