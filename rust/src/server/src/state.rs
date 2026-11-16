@@ -10,6 +10,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 use sonar_chat::ChatLlm;
 use sonar_engine_core_client::EngineCoreClient;
+use sonar_engine_core_client::protocol::multimodal::MmModality;
 use sonar_engine_core_client::runtime::BackgroundShutdownRuntime;
 use sonar_llm::{EngineCoreLlm, Llm};
 use tokio::runtime::Runtime;
@@ -119,6 +120,13 @@ impl AppState {
         self
     }
 
+    /// Set the modalities whose `--default-mm-loras` adapter serves chat
+    /// requests that name no adapter. Call before loading any adapter.
+    pub fn with_default_mm_lora_modalities(mut self, modalities: Vec<MmModality>) -> Self {
+        self.lora_manager = self.lora_manager.with_default_mm_modalities(modalities);
+        self
+    }
+
     /// Set the CORS settings applied to every HTTP response.
     pub fn with_cors(mut self, cors: CorsConfig) -> Self {
         self.cors = cors;
@@ -223,7 +231,20 @@ impl AppState {
 
     /// Resolve the requested model against one dynamic LoRA registry snapshot.
     pub async fn resolve_model_with_loras(&self, model_name: Option<&str>) -> LoraModelResolution {
-        self.lora_manager.resolve_model(self.base_model_names(), model_name).await
+        self.resolve_model_with_default_mm_loras(model_name, []).await
+    }
+
+    /// Like [`Self::resolve_model_with_loras`], but a request that names no
+    /// adapter takes the `--default-mm-loras` adapter of the media modality
+    /// it carries. Python applies these defaults on chat completions only.
+    pub async fn resolve_model_with_default_mm_loras(
+        &self,
+        model_name: Option<&str>,
+        media_modalities: impl IntoIterator<Item = MmModality>,
+    ) -> LoraModelResolution {
+        self.lora_manager
+            .resolve_model(self.base_model_names(), model_name, media_modalities)
+            .await
     }
 
     /// Load one dynamic LoRA adapter and register it as a public model name.

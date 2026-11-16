@@ -90,6 +90,7 @@ async fn main() -> Result<()> {
         limit_mm_per_prompt: HashMap::new(),
         media_access: Default::default(),
         lora_modules: Vec::new(),
+        default_mm_loras: Default::default(),
         chat_template_content_format: ChatTemplateContentFormatOption::Auto,
         max_logprobs: None,
         logprobs_mode: Default::default(),
