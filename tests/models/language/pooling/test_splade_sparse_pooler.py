@@ -16,6 +16,7 @@ from sonar.pooling_params import PoolingParams
 from sonar.v1.pool.late_interaction_runner import LateInteractionRunner
 from sonar.v1.pool.metadata import PoolingMetadata, PoolingStates
 from sonar.v1.token_buffer import TokenBuffer
+from sonar.v1.worker.gpu.ec_connector import NO_OP_EC_CONNECTOR
 from sonar.v1.worker.gpu.input_batch import InputBatch
 from sonar.v1.worker.gpu.model_runner import GPUModelRunner
 from sonar.v1.worker.gpu.pool.pooling_runner import PoolingRunner
@@ -175,6 +176,7 @@ def test_encoder_cache_reset_clears_late_interaction_state() -> None:
     runner = GPUModelRunner.__new__(GPUModelRunner)
     runner.encoder_cache = MagicMock()
     runner.pooling_runner = MagicMock()
+    runner.ec_connector = NO_OP_EC_CONNECTOR
 
     runner.reset_mm_cache()
 
