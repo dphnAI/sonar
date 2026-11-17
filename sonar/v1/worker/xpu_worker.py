@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-import gc
 import os
 
 import torch
@@ -8,7 +7,7 @@ import torch
 from sonar.config import SonarConfig
 from sonar.logger import init_logger
 from sonar.platforms import current_platform
-from sonar.profiler.wrapper import TorchProfilerWrapper
+from sonar.utils.gc_utils import freeze_gc_heap
 from sonar.utils.mem_utils import MemorySnapshot, format_gib
 from sonar.utils.torch_utils import set_random_seed
 from sonar.v1.worker.gpu_worker import Worker, init_worker_distributed_environment
@@ -178,8 +177,13 @@ class XPUWorker(Worker):
         # Set random seed.
         set_random_seed(self.model_config.seed)
 
+        # Collect garbage, then freeze the startup heap so that later gc.collect()
+        # calls (weight loading, memory profiling, KV cache sizing) skip it, as
+        # Worker.init_device does. compile_or_warm_up_model unfreezes it and
+        # refreezes the final heap.
+        freeze_gc_heap()
+
         # Now take memory snapshot after NCCL is initialized
-        gc.collect()
         torch.accelerator.empty_cache()
 
         # take current memory snapshot
