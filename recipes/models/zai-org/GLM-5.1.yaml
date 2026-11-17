@@ -281,4 +281,3 @@ guide: |
   - [Model card](https://huggingface.co/zai-org/GLM-5.1)
   - [FP8 checkpoint](https://huggingface.co/zai-org/GLM-5.1-FP8)
   - [MXFP4 checkpoint](https://huggingface.co/amd/GLM-5.1-MXFP4)
-  - [DeepGEMM install script](https://github.com/vllm-project/vllm/blob/v0.16.0rc0/tools/install_deepgemm.sh)

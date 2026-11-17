@@ -56,7 +56,7 @@ def _get_deep_gemm():
         raise RuntimeError(
             "Muse Spark MegaMoE requires the pinned DeepGEMM build "
             "with BF16 post-expert normalization and TRT-LLM weight layouts. "
-            "Install it with tools/install_deepgemm.sh or rebuild the Sonar wheel."
+            "Reinstall or rebuild the Sonar wheel."
         )
     return module
 
