@@ -245,6 +245,11 @@ class KVCacheCoordinator(ABC):
                     apply_admission_cap=apply_admission_cap,
                 )
             else:
+                if apply_admission_cap:
+                    reservation = manager.get_num_blocks_to_reserve(request_id, num_tokens)
+                    if reservation is not None:
+                        num_blocks_to_allocate += reservation
+                        continue
                 num_blocks_to_allocate += manager.get_num_blocks_to_allocate(
                     request_id,
                     num_tokens,
@@ -263,6 +268,7 @@ class KVCacheCoordinator(ABC):
         new_computed_blocks: tuple[Sequence[KVCacheBlock], ...],
         num_local_computed_tokens: int,
         num_external_computed_tokens: int,
+        num_tokens_main_model: int,
         skip_zeroing_group_ids: tuple[int, ...] = (),
     ) -> None:
         """Add the new computed blocks to the request. Optionally allocate new
@@ -274,6 +280,7 @@ class KVCacheCoordinator(ABC):
                 prefix cache.
             num_local_computed_tokens: The number of local computed tokens.
             num_external_computed_tokens: The number of external computed tokens.
+            num_tokens_main_model: The target-token end of this step.
             skip_zeroing_group_ids: Groups whose external-token blocks are
                 written by an async load and must not be zeroed.
 
@@ -302,6 +309,7 @@ class KVCacheCoordinator(ABC):
                     num_local_computed_tokens,
                     num_external_computed_tokens,
                     record_for_zeroing=i not in skip_zeroing_group_ids,
+                    num_tokens_main_model=num_tokens_main_model,
                 )
 
     def allocate_new_blocks(
@@ -477,11 +485,16 @@ class KVCacheCoordinator(ABC):
         self,
         block_hashes: list[BlockHash],
         max_cache_hit_length: int,
+        num_request_tokens: int | None = None,
     ) -> tuple[tuple[list[KVCacheBlock], ...], int, int]:
-        """Returns per-group hit blocks, hit length, and uncached common prefix.
+        """Returns the per-group hit blocks, the hit length, and the number of
+        `num_uncached_common_prefix_tokens` (a shared prefix that a
+        sparse-retention group has not cached yet; 0 unless hybrid).
 
-        The third value is a shared prefix that a sparse-retention group has not
-        cached yet. It is 0 unless hybrid cache reconciliation detects one.
+        `num_request_tokens` is the request length in the coordinates of
+        `block_hashes`. `None` means `max_cache_hit_length + 1`, which is
+        at most the request length: an underestimate only asks for more blocks,
+        while an overestimate could skip blocks a draft reads.
         """
         pass
 
@@ -534,6 +547,7 @@ class KVCacheCoordinatorNoPrefixCache(KVCacheCoordinator):
         self,
         block_hashes: list[BlockHash],
         max_cache_hit_length: int,
+        num_request_tokens: int | None = None,
     ) -> tuple[tuple[list[KVCacheBlock], ...], int, int]:
         blocks: tuple[list[KVCacheBlock], ...] = tuple([] for _ in range(self.num_single_type_manager))
         return blocks, 0, 0
@@ -596,6 +610,7 @@ class UnitaryKVCacheCoordinator(KVCacheCoordinator):
         self,
         block_hashes: list[BlockHash],
         max_cache_hit_length: int,
+        num_request_tokens: int | None = None,
     ) -> tuple[tuple[list[KVCacheBlock], ...], int, int]:
         hit_blocks, hit_length = self.single_type_managers[0].find_longest_cache_hit(
             block_hashes=block_hashes,
@@ -608,6 +623,7 @@ class UnitaryKVCacheCoordinator(KVCacheCoordinator):
             alignment_tokens=self.block_size,
             dcp_world_size=self.dcp_world_size,
             pcp_world_size=self.pcp_world_size,
+            num_request_tokens=num_request_tokens,
         )
         return hit_blocks, hit_length, 0
 
@@ -761,6 +777,7 @@ class HybridKVCacheCoordinator(KVCacheCoordinator):
         self,
         block_hashes: list[BlockHash],
         max_cache_hit_length: int,
+        num_request_tokens: int | None = None,
     ) -> tuple[tuple[list[KVCacheBlock], ...], int, int]:
         """Find the longest cache hit using an iterative fixed-point algorithm.
 
@@ -772,6 +789,7 @@ class HybridKVCacheCoordinator(KVCacheCoordinator):
         Args:
             block_hashes: The block hashes of the request.
             max_cache_hit_length: The maximum length of the cache hit.
+            num_request_tokens: The request length; see the base class.
 
         Returns:
             A tuple containing:
@@ -782,6 +800,8 @@ class HybridKVCacheCoordinator(KVCacheCoordinator):
 
         """
         num_groups = len(self.kv_cache_config.kv_cache_groups)
+        if num_request_tokens is None:
+            num_request_tokens = max_cache_hit_length + 1
         hit_length = max_cache_hit_length
         longest_hit_length = 0
         hit_blocks_by_group: list[list[KVCacheBlock] | None] = [None] * num_groups
@@ -842,6 +862,7 @@ class HybridKVCacheCoordinator(KVCacheCoordinator):
                     alignment_tokens=self._cache_hit_alignment_tokens,
                     dcp_world_size=self.single_type_managers[first_group_id].dcp_world_size,
                     pcp_world_size=self.single_type_managers[first_group_id].pcp_world_size,
+                    num_request_tokens=num_request_tokens,
                 )
                 if drop_eagle_block:
                     eagle_verified.add(idx)
@@ -887,6 +908,7 @@ class HybridKVCacheCoordinator(KVCacheCoordinator):
         self,
         block_hashes: list[BlockHash],
         max_cache_hit_length: int,
+        num_request_tokens: int | None = None,
     ) -> tuple[tuple[list[KVCacheBlock], ...], tuple[int, ...]]:
         """Like find_longest_cache_hit but evaluates each group independently.
 
@@ -894,6 +916,8 @@ class HybridKVCacheCoordinator(KVCacheCoordinator):
             (blocks_per_group, hit_lengths_per_group)
 
         """
+        if num_request_tokens is None:
+            num_request_tokens = max_cache_hit_length + 1
         num_groups = len(self.kv_cache_config.kv_cache_groups)
         hit_blocks: list[list[KVCacheBlock]] = [[] for _ in range(num_groups)]
         hit_lengths: list[int] = [0] * num_groups
@@ -923,6 +947,7 @@ class HybridKVCacheCoordinator(KVCacheCoordinator):
                 alignment_tokens=self._cache_hit_alignment_tokens,
                 dcp_world_size=manager.dcp_world_size,
                 pcp_world_size=manager.pcp_world_size,
+                num_request_tokens=num_request_tokens,
             )
             for gid, blks in zip(group_ids, blocks):
                 hit_blocks[gid] = blks
