@@ -33,8 +33,7 @@ before the barrier (`cta_sync(drain=True)`). The step-end fault handshake
 uses plain system release / acquire once a step.
 
 A poll gives up after `ticks` of the 100 MHz clock or once any rank has set
-the error word; a timeout sets `[1, rank, epoch, site]` on every rank.
-"""
+the error word; a timeout sets `[1, rank, epoch, site]` on every rank."""
 
 import flydsl.expr as fx
 from flydsl._mlir import ir
@@ -56,13 +55,17 @@ def _ptr(addr, i, bits=64):
     """The global pointer to element i (of `bits`) of address `addr`."""
     at = addr + fx.Int64(i) * (bits // 8)
     return fx.inttoptr(
-        fx.PointerType.get(T.i64 if bits == 64 else T.i32, fx.AddressSpace.Global, bits // 8),
+        fx.PointerType.get(
+            T.i64 if bits == 64 else T.i32, fx.AddressSpace.Global, bits // 8
+        ),
         at,
     )
 
 
 def store64(addr, i, word, scope):
-    fx.generic_store(_ptr(addr, i), word, memory_order=fx.AtomicOrdering.Monotonic, syncscope=scope)
+    fx.generic_store(
+        _ptr(addr, i), word, memory_order=fx.AtomicOrdering.Monotonic, syncscope=scope
+    )
 
 
 def load64(addr, i, scope):
@@ -104,13 +107,17 @@ def store16(addr, i, v, scope):
 
 def load128(addr, i, scope):
     """Dwords i .. i + 3 (i a multiple of 4): one load-visible at `scope`."""
-    ptr = _llvm.IntToPtrOp(ir.Type.parse("!llvm.ptr<1>"), as_ir_value(addr + fx.Int64(i) * 4)).result
+    ptr = _llvm.IntToPtrOp(
+        ir.Type.parse("!llvm.ptr<1>"), as_ir_value(addr + fx.Int64(i) * 4)
+    ).result
     md = _llvm.MetadataAsValueOp(
         ir.Attribute.parse(f'#llvm.md_node<#llvm.md_string<"{scope}">>'),
         results=[ir.Type.parse("!llvm.metadata")],
     ).result
     return fx.Vector(
-        _llvm.CallIntrinsicOp(T.vec(4, T.i32), "llvm.amdgcn.av.load.b128.p1", [ptr, md], [], []).results[0]
+        _llvm.CallIntrinsicOp(
+            T.vec(4, T.i32), "llvm.amdgcn.av.load.b128.p1", [ptr, md], [], []
+        ).results[0]
     )
 
 
@@ -138,7 +145,9 @@ def _sync_fence(ordering, scope):
     """A fence that synchronizes without making anything available or
     visible."""
     fence = _llvm.FenceOp(ordering, syncscope=scope)
-    fence.attributes["llvm.mmra"] = ir.Attribute.parse('#llvm.mmra_tag<"amdgcn-av":"none">')
+    fence.attributes["llvm.mmra"] = ir.Attribute.parse(
+        '#llvm.mmra_tag<"amdgcn-av":"none">'
+    )
 
 
 def sync_release(scope):
@@ -213,16 +222,49 @@ def _spin(load_all, pending, err_base, ticks):
 
 
 @traced
+def _spin_lazy(load_all, pending, err_base, ticks):
+    """`_spin` that reads the (uncached, system-scope) error word and the
+    clock only after a first miss: a hand-off that already landed costs one
+    round trip."""
+    v = load_all()
+    late = fx.Int64(0)
+    err = fx.Int32(0)
+    if pending(v):
+        t0 = memrealtime()
+        err = error_word(err_base)
+        while pending(v) & (err == 0) & (late < ticks):
+            rocdl.s_sleep(1)
+            v = load_all()
+            err = error_word(err_base)
+            late = memrealtime() - t0
+    return v, pending(v) & (err == 0)
+
+
+@traced
 def _fail_if(timed_out, fail, site):
     if timed_out:
         fail(site)
 
 
 class Mailbox:
-    """Tagged pairs of one launch (`tag`), every address an `Addr`."""
+    """Tagged pairs of one launch (`tag`), every address an `Addr`.
 
-    def __init__(self, tag, err_base, peer_bases, rank, epoch, ticks=WAIT_TICKS, tag16=None):
+    `lazy_errors`: polls read the error word and the clock only after a first
+    miss (`_spin_lazy`)."""
+
+    def __init__(
+        self,
+        tag,
+        err_base,
+        peer_bases,
+        rank,
+        epoch,
+        ticks=WAIT_TICKS,
+        tag16=None,
+        lazy_errors=False,
+    ):
         self.tag = tag
+        self.lazy_errors = lazy_errors
         # a triple pair's 16-bit tag (``put_triple``), if the launch has one
         self.tag16 = tag16
         self.err_base = err_base
@@ -262,15 +304,19 @@ class Mailbox:
 
     def fail(self, site):
         lo = (fx.Int64(fx.Int32(self.rank)) << 32) | fx.Int64(1)
-        hi = (fx.Int64(fx.Int32(site)) << 32) | fx.Int64(fx.Uint32(fx.Int32(self.epoch)))
+        hi = (fx.Int64(fx.Int32(site)) << 32) | fx.Int64(
+            fx.Uint32(fx.Int32(self.epoch))
+        )
         for base in self.peer_bases:
             store64(base, 1, hi, None)
             store64(base, 0, lo, None)
 
-    def put_triple(self, a, i, bits48):
-        """Pair i of `a` := (48 value bits | tag16 << 48), monotonic."""
+    def put_triple(self, a, i, bits48, plain=False):
+        """Pair i of `a` := (48 value bits | tag16 << 48), monotonic; `plain`:
+        without cache bits (wavefront scope), still one naturally aligned 64-bit
+        atomic."""
         word = (bits48 & ((1 << 48) - 1)) | (fx.Int64(self.tag16) << 48)
-        store64(a.value, i, word, _SCOPE[a.space])
+        store64(a.value, i, word, "wavefront" if plain else _SCOPE[a.space])
 
     def poll(self, specs, batch=POLL_MAX, site=0, triples=False):
         """Pairs `specs` = [(Addr, pair index, npairs in {1, 2})], all of one
@@ -280,7 +326,9 @@ class Mailbox:
         if const_expr(len(specs) == 0):
             return []
         if const_expr(len(specs) > batch):
-            return self.poll(specs[:batch], batch, site, triples) + self.poll(specs[batch:], batch, site, triples)
+            return self.poll(specs[:batch], batch, site, triples) + self.poll(
+                specs[batch:], batch, site, triples
+            )
         spaces = {a.space for a, _, _ in specs}
         assert len(spaces) == 1, f"one poll batch spans {spaces}"
         scope = _SCOPE[spaces.pop()]
@@ -305,7 +353,8 @@ class Mailbox:
                 bad = bad | (high_tag(v[e]) != tag)
             return bad
 
-        v, timed_out = _spin(load_all, pending, self.err_base, self.ticks)
+        spin = _spin_lazy if self.lazy_errors else _spin
+        v, timed_out = spin(load_all, pending, self.err_base, self.ticks)
         _fail_if(timed_out, self.fail, site)
         outs, e = [], 0
         for _, _, n in specs:
