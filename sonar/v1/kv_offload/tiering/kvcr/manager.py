@@ -55,6 +55,7 @@ from sonar.distributed.kv_transfer.kv_connector.v1.offloading.metrics import (
     OffloadingConnectorStats,
 )
 from sonar.logger import init_logger
+from sonar.utils.host_memory import exclude_from_core_dump
 from sonar.utils.import_utils import resolve_obj_by_qualname
 from sonar.v1.core.kv_cache_utils import (
     BlockHash,
@@ -348,6 +349,7 @@ class KVCRSecondaryTierManager(SecondaryTierManager):
                 logger.warning("secondary_g2_slots is ignored when kvcr_service_socket_path is configured")
             else:
                 local_mapping = mmap.mmap(-1, secondary_g2_slots * self.block_size_bytes)
+                exclude_from_core_dump(local_mapping)
                 local_dram = LocalDramOptions(
                     pools=[
                         (
