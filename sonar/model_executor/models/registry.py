@@ -629,6 +629,7 @@ _MULTIMODAL_MODELS = {
         "sonar.models.qwen3_5",
         "Qwen3_5ForConditionalGeneration",
     ),
+    "Qwen3_5ForSlotDecision": ("qwen3_5_slot", "Qwen3_5ForSlotDecision"),
     "Qwen3_5MoeForConditionalGeneration": (
         "sonar.models.qwen3_5",
         "Qwen3_5MoeForConditionalGeneration",

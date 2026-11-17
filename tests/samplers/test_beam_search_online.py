@@ -29,7 +29,11 @@ from sonar.entrypoints.generate.beam_search.utils import (
 from sonar.exceptions import SonarValidationError
 from sonar.inputs import EngineInput, TokensInput
 from sonar.logprobs import Logprob, SampleLogprobs
-from sonar.sampling_params import BeamSearchParams, StructuredOutputsParams
+from sonar.sampling_params import (
+    MAX_LOGPROB_TOKEN_IDS,
+    BeamSearchParams,
+    StructuredOutputsParams,
+)
 from sonar.v1.structured_output.backend_types import StructuredOutputBackend
 
 
@@ -621,7 +625,8 @@ def test_beam_allowlist_rejects_unsupported_requests(case):
             get_vocab_size=lambda: 256,
         ),
     )
-    ids = {"empty": [], "size": list(range(129)), "id": [256]}.get(case, [13])
+    oversized = [13] * (MAX_LOGPROB_TOKEN_IDS + 1)
+    ids = {"empty": [], "size": oversized, "id": [256]}.get(case, [13])
     params = BeamSearchParams(2, 1, allowed_token_ids=ids)
     if case == "grammar":
         params.structured_outputs = StructuredOutputsParams(regex="a")
