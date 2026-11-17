@@ -519,7 +519,6 @@ def test_pp_tied_word_embeddings(sonar_runner, example_prompts, model_id: str, m
     for pp_size in (1, 2):
         with sonar_runner(
             model_id,
-            trust_remote_code=False,
             max_model_len=512,
             enable_chunked_prefill=True,
             enforce_eager=True,

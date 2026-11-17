@@ -129,7 +129,7 @@ ARCH_CONFIGS = [
             "SONAR_SSM_CONV_STATE_LAYOUT": "DS",
             "GPU_MEMORY_UTILIZATION": "0.8",
             "MODEL_NAMES": "ibm-granite/granite-4.0-h-tiny",
-            "SONAR_SERVE_EXTRA_ARGS": "--max-model-len,8192,--trust-remote-code",
+            "SONAR_SERVE_EXTRA_ARGS": "--max-model-len,8192",
         },
         id="mamba2-granite-4.0-h-tiny",
     ),

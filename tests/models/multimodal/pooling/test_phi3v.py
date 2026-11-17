@@ -63,12 +63,16 @@ def _run_test(
     # Sonar needs a fresh new process without cuda initialization.
     # if we run HF first, the cuda initialization will be done and it
     # will hurt multiprocessing backend with fork method (the default method).
-    with sonar_runner(model, runner="pooling", dtype=dtype, enforce_eager=True) as sonar_model:
+    with sonar_runner(
+        model, runner="pooling", dtype=dtype, enforce_eager=True, trust_remote_code=True
+    ) as sonar_model:
         sonar_outputs = sonar_model.embed(input_texts, images=input_images)
 
     # use eager mode for hf runner, since phi3_v didn't work with flash_attn
     hf_model_kwargs = {"_attn_implementation": "eager"}
-    with hf_runner(model, dtype=dtype, model_kwargs=hf_model_kwargs) as hf_model:
+    with hf_runner(
+        model, dtype=dtype, model_kwargs=hf_model_kwargs, trust_remote_code=True
+    ) as hf_model:
         all_inputs = hf_model.get_inputs(input_texts, images=input_images)
 
         all_outputs = []

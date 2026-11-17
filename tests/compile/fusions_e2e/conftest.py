@@ -46,7 +46,6 @@ def run_model(
     with sonar_runner(
         model,
         compilation_config=compilation_config,
-        trust_remote_code=False,
         enable_chunked_prefill=None,
         block_size=None,
         **model_kwargs,

@@ -628,7 +628,7 @@ def all_reduce_fusion_pass_on_test_model(
     # this is a fake model name to construct the model config
     # in the sonar_config, it's not really used.
     model_name = "RedHatAI/Llama-3.2-1B-Instruct-FP8"
-    sonar_config.model_config = ModelConfig(model=model_name, trust_remote_code=True, dtype=dtype, seed=42)
+    sonar_config.model_config = ModelConfig(model=model_name, dtype=dtype, seed=42)
     with set_current_sonar_config(sonar_config):
         initialize_model_parallel(tensor_model_parallel_size=world_size)
         all_reduce_fusion_pass = (
@@ -803,7 +803,7 @@ def rocm_aiter_group_quant_fusion_pass_on_test_model(
     sonar_config.parallel_config.rank = local_rank
 
     model_name = "RedHatAI/Llama-3.2-1B-Instruct-FP8"
-    sonar_config.model_config = ModelConfig(model=model_name, trust_remote_code=True, dtype=dtype, seed=42)
+    sonar_config.model_config = ModelConfig(model=model_name, dtype=dtype, seed=42)
     with set_current_sonar_config(sonar_config):
         initialize_model_parallel(tensor_model_parallel_size=world_size)
         all_reduce_fusion_pass = RocmAiterAllReduceFusionPass(sonar_config)

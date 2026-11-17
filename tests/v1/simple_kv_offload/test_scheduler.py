@@ -178,12 +178,7 @@ def _make_scratch_kv_cache_config(num_blocks: int, scratch_block_size: int = 4) 
 
 def _make_sonar_config(block_size: int = BLOCK_SIZE) -> SonarConfig:
     """Minimal SonarConfig for scheduler tests (no GPU)."""
-    model_config = ModelConfig(
-        model="facebook/opt-125m",
-        trust_remote_code=True,
-        dtype="float16",
-        seed=42,
-    )
+    model_config = ModelConfig(model="facebook/opt-125m", dtype="float16", seed=42)
     scheduler_config = SchedulerConfig(
         max_num_seqs=16,
         max_num_batched_tokens=64,

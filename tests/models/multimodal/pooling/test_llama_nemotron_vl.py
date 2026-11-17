@@ -166,7 +166,9 @@ def _run_test(
             sonar_model.embed(input_texts, images=input_images) for input_texts, input_images in input_cases
         ]
 
-    with hf_runner(model, dtype=dtype, auto_cls=AutoModel) as hf_model:
+    with hf_runner(
+        model, dtype=dtype, auto_cls=AutoModel, trust_remote_code=True
+    ) as hf_model:
         hf_outputs_per_case = []
         for input_texts, input_images in input_cases:
             hf_outputs = []
@@ -239,7 +241,9 @@ RERANKER_TEXT_DOCS = [
 
 RERANKER_IMAGE_QUERY = "photo of a red stop sign on a street"
 
-RERANKER_SIGMOID_OVERRIDES = {"sbert_ce_default_activation_function": "torch.nn.modules.activation.Sigmoid"}
+RERANKER_SIGMOID_OVERRIDES = {
+    "sbert_ce_default_activation_function": "torch.nn.modules.activation.Sigmoid"
+}
 
 RerankerDocument = tuple[str | None, Image.Image | None]
 RerankerCase = tuple[str, Sequence[RerankerDocument]]
@@ -380,8 +384,12 @@ def _run_reranker_test(
 
     NOTE: Run Sonar first to avoid CUDA initialization issues with multiprocessing.
     """
-    sonar_scores_per_case = _run_sonar_reranker(sonar_runner, model, dtype, input_cases, hf_overrides)
-    hf_scores_per_case = _run_hf_reranker(hf_runner, model, dtype, input_cases, apply_sigmoid=bool(hf_overrides))
+    sonar_scores_per_case = _run_sonar_reranker(
+        sonar_runner, model, dtype, input_cases, hf_overrides
+    )
+    hf_scores_per_case = _run_hf_reranker(
+        hf_runner, model, dtype, input_cases, apply_sigmoid=bool(hf_overrides)
+    )
 
     # ROCm has slightly higher variance because Sonar and HF use different
     # attention backends.
@@ -398,7 +406,9 @@ def _run_reranker_test(
 
 @pytest.mark.parametrize("model", RERANKER_MODELS)
 @pytest.mark.parametrize("dtype", ["half"])
-@pytest.mark.parametrize("hf_overrides", [{}, RERANKER_SIGMOID_OVERRIDES], ids=["logits", "sigmoid"])
+@pytest.mark.parametrize(
+    "hf_overrides", [{}, RERANKER_SIGMOID_OVERRIDES], ids=["logits", "sigmoid"]
+)
 def test_reranker(
     hf_runner,
     sonar_runner,

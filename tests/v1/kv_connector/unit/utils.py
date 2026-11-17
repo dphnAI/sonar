@@ -134,13 +134,7 @@ def create_sonar_config(
     num_speculative_tokens: int | None = None,
 ) -> SonarConfig:
     """Initialize SonarConfig For Testing."""
-    model_config = ModelConfig(
-        model=model,
-        trust_remote_code=True,
-        dtype=dtype,
-        seed=42,
-        hf_overrides=hf_overrides or {},
-    )
+    model_config = ModelConfig(model=model, dtype=dtype, seed=42, hf_overrides=hf_overrides or {})
     scheduler_config = SchedulerConfig(
         max_num_seqs=max_num_seqs,
         max_num_batched_tokens=max_num_batched_tokens,

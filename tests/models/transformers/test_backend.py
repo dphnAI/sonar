@@ -141,13 +141,13 @@ def check_implementation(
 
 
 @pytest.mark.parametrize(
-    "model,model_impl,num_fused",
+    "model,model_impl,num_fused,trust_remote_code",
     [
-        ("meta-llama/Llama-3.2-1B-Instruct", "transformers", (1, 1)),
-        ("vllm-project/Ilama-3.2-1B", "auto", (1, 1)),  # CUSTOM CODE
-        ("allenai/OLMoE-1B-7B-0924", "transformers", (0, 1)),  # MoE
+        ("meta-llama/Llama-3.2-1B-Instruct", "transformers", (1, 1), False),
+        ("sonar-project/Ilama-3.2-1B", "auto", (1, 1), True),
+        ("allenai/OLMoE-1B-7B-0924", "transformers", (0, 1), False),  # MoE
     ],
-)  # trust_remote_code=True by default
+)
 def test_models(
     hf_runner: type[HfRunner],
     sonar_runner: type[SonarRunner],
@@ -155,14 +155,17 @@ def test_models(
     model: str,
     model_impl: str,
     num_fused: tuple[int, int],
+    trust_remote_code: bool,
 ) -> None:
     check_implementation(
         hf_runner,
         sonar_runner,
         example_prompts,
         model,
+        kwargs_ref={"trust_remote_code": trust_remote_code},
         num_fused=num_fused,
         model_impl=model_impl,
+        trust_remote_code=trust_remote_code,
     )
 
 
@@ -304,7 +307,7 @@ def test_mla(sonar_runner: type[SonarRunner], example_prompts: list[str]) -> Non
     args = (example_prompts, 32, 5)
     kwargs: dict[str, Any] = {"max_model_len": 2048, "enforce_eager": True}
 
-    with sonar_runner(model, model_impl="transformers", trust_remote_code=False, **kwargs) as model_test:
+    with sonar_runner(model, model_impl="transformers", **kwargs) as model_test:
         model_config = model_test.llm.llm_engine.model_config
         assert model_config.using_transformers_backend()
         num_layers = model_config.hf_config.get_text_config().num_hidden_layers

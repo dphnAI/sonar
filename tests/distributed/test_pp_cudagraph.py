@@ -73,7 +73,6 @@ def test_pp_cudagraph_mode_differs_across_stages(sonar_runner, example_prompts, 
     for enforce_eager in (True, False):
         with sonar_runner(
             "Qwen/Qwen3-8B",
-            trust_remote_code=False,
             max_model_len=2048,
             enforce_eager=enforce_eager,
             pipeline_parallel_size=2,

@@ -198,7 +198,7 @@ _TEXT_GENERATION_EXAMPLE_MODELS = {
     ),
     "ApertusForCausalLM": _HfExamplesInfo("swiss-ai/Apertus-8B-Instruct-2509"),
     "ArceeForCausalLM": _HfExamplesInfo("arcee-ai/AFM-4.5B-Base"),
-    "AXK1ForCausalLM": _HfExamplesInfo("skt/A.X-K1", trust_remote_code=True),
+    "AXK1ForCausalLM": _HfExamplesInfo("skt/A.X-K1"),
     "BailingMoeForCausalLM": _HfExamplesInfo("inclusionAI/Ling-lite-1.5", trust_remote_code=True),
     "BailingMoeV2ForCausalLM": _HfExamplesInfo("inclusionAI/Ling-mini-2.0", trust_remote_code=True),
     "BailingMoeV2_5ForCausalLM": _HfExamplesInfo("inclusionAI/Ring-2.5-1T", trust_remote_code=True),
@@ -215,11 +215,8 @@ _TEXT_GENERATION_EXAMPLE_MODELS = {
         "thu-coai/ShieldLM-6B-chatglm3",
         trust_remote_code=True,
     ),
-    "CohereForCausalLM": _HfExamplesInfo("CohereLabs/c4ai-command-r-v01", trust_remote_code=True),
-    "Cohere2ForCausalLM": _HfExamplesInfo(
-        "CohereLabs/c4ai-command-r7b-12-2024",
-        trust_remote_code=True,
-    ),
+    "CohereForCausalLM": _HfExamplesInfo("CohereLabs/c4ai-command-r-v01"),
+    "Cohere2ForCausalLM": _HfExamplesInfo("CohereLabs/c4ai-command-r7b-12-2024"),
     "Cohere2MoeForCausalLM": _HfExamplesInfo("CohereLabs/North-Mini-Code-1.0"),
     "CwmForCausalLM": _HfExamplesInfo("facebook/cwm"),
     # FIXME: databricks/dbrx-instruct has been deleted
@@ -232,14 +229,8 @@ _TEXT_GENERATION_EXAMPLE_MODELS = {
         "deepseek-ai/deepseek-moe-16b-base",
         trust_remote_code=True,
     ),
-    "DeepseekV2ForCausalLM": _HfExamplesInfo(
-        "deepseek-ai/DeepSeek-V2-Lite-Chat",
-        trust_remote_code=True,
-    ),
-    "DeepseekV3ForCausalLM": _HfExamplesInfo(
-        "deepseek-ai/DeepSeek-V3",
-        trust_remote_code=True,
-    ),
+    "DeepseekV2ForCausalLM": _HfExamplesInfo("deepseek-ai/DeepSeek-V2-Lite-Chat"),
+    "DeepseekV3ForCausalLM": _HfExamplesInfo("deepseek-ai/DeepSeek-V3"),
     "DeepseekV32ForCausalLM": _HfExamplesInfo("deepseek-ai/DeepSeek-V3.2-Exp"),
     "DeepseekV4ForCausalLM": _HfExamplesInfo("deepseek-ai/DeepSeek-V4-Flash", is_available_online=False),
     "DomynEdgeForCausalLM": _HfExamplesInfo(
@@ -310,17 +301,14 @@ _TEXT_GENERATION_EXAMPLE_MODELS = {
     ),
     "HunYuanDenseV1ForCausalLM": _HfExamplesInfo("tencent/Hunyuan-7B-Instruct"),
     "HunYuanMoEV1ForCausalLM": _HfExamplesInfo("tencent/Hunyuan-A13B-Instruct"),
-    "HYV3ForCausalLM": _HfExamplesInfo("tencent/Hy3-preview", trust_remote_code=True),
+    "HYV3ForCausalLM": _HfExamplesInfo("tencent/Hy3-preview"),
     # Internal checkpoint, not publicly available yet.
-    "HYV4ForCausalLM": _HfExamplesInfo("tencent/Hy4-preview", trust_remote_code=True),
+    "HYV4ForCausalLM": _HfExamplesInfo("tencent/Hy4-preview"),
     "HyperCLOVAXForCausalLM": _HfExamplesInfo(
         "naver-hyperclovax/HyperCLOVAX-SEED-Think-14B",
     ),
     "InklingForCausalLM": _HfExamplesInfo(
-        "thinkingmachines/Inkling-NVFP4",
-        tokenizer_mode="inkling",
-        trust_remote_code=True,
-        max_model_len=4096,
+        "thinkingmachines/Inkling-NVFP4", tokenizer_mode="inkling", max_model_len=4096
     ),
     "InternLM2ForCausalLM": _HfExamplesInfo("internlm/internlm2-chat-7b", trust_remote_code=True),
     "InternLM3ForCausalLM": _HfExamplesInfo("internlm/internlm3-8b-instruct", trust_remote_code=True),
@@ -341,7 +329,7 @@ _TEXT_GENERATION_EXAMPLE_MODELS = {
         trust_remote_code=True,
         is_available_online=False,
     ),
-    "KimiLinearForCausalLM": _HfExamplesInfo("moonshotai/Kimi-Linear-48B-A3B-Instruct", trust_remote_code=True),
+    "KimiLinearForCausalLM": _HfExamplesInfo("moonshotai/Kimi-Linear-48B-A3B-Instruct"),
     "Kolibri1ForCausalLM": _HfExamplesInfo("Aleph-Alpha/Kolibri-1", min_transformers_version="5.20.0"),
     "LagunaForCausalLM": _HfExamplesInfo("poolside/Laguna-XS.2"),
     "Lfm2ForCausalLM": _HfExamplesInfo("LiquidAI/LFM2-1.2B"),
@@ -393,10 +381,7 @@ _TEXT_GENERATION_EXAMPLE_MODELS = {
         },
         trust_remote_code=True,
     ),
-    "MiniMaxM2ForCausalLM": _HfExamplesInfo(
-        "MiniMaxAI/MiniMax-M2",
-        trust_remote_code=True,
-    ),
+    "MiniMaxM2ForCausalLM": _HfExamplesInfo("MiniMaxAI/MiniMax-M2"),
     "MiniMaxM3SparseForCausalLM": _HfExamplesInfo(
         "MiniMaxAI/MiniMax-M3",
         trust_remote_code=True,
@@ -414,7 +399,7 @@ _TEXT_GENERATION_EXAMPLE_MODELS = {
         },
     ),
     "NemotronForCausalLM": _HfExamplesInfo("nvidia/Minitron-8B-Base"),
-    "NemotronHForCausalLM": _HfExamplesInfo("nvidia/Nemotron-H-8B-Base-8K", trust_remote_code=True),
+    "NemotronHForCausalLM": _HfExamplesInfo("nvidia/Nemotron-H-8B-Base-8K"),
     "NemotronHPuzzleForCausalLM": _HfExamplesInfo(
         "",
         trust_remote_code=True,
@@ -453,7 +438,7 @@ _TEXT_GENERATION_EXAMPLE_MODELS = {
     ),
     "PhiForCausalLM": _HfExamplesInfo("microsoft/phi-2"),
     "Phi3ForCausalLM": _HfExamplesInfo("microsoft/Phi-3-mini-4k-instruct"),
-    "PhiMoEForCausalLM": _HfExamplesInfo("microsoft/Phi-3.5-MoE-instruct", trust_remote_code=True),
+    "PhiMoEForCausalLM": _HfExamplesInfo("microsoft/Phi-3.5-MoE-instruct"),
     "Plamo3ForCausalLM": _HfExamplesInfo(
         "pfnet/plamo-3-nict-2b-base",
         trust_remote_code=True,
@@ -507,10 +492,7 @@ _TEXT_GENERATION_EXAMPLE_MODELS = {
             )
         },
     ),
-    "SeedOssForCausalLM": _HfExamplesInfo(
-        "ByteDance-Seed/Seed-OSS-36B-Instruct",
-        trust_remote_code=True,
-    ),
+    "SeedOssForCausalLM": _HfExamplesInfo("ByteDance-Seed/Seed-OSS-36B-Instruct"),
     "SmolLM3ForCausalLM": _HfExamplesInfo("HuggingFaceTB/SmolLM3-3B"),
     "StableLmForCausalLM": _HfExamplesInfo("stabilityai/stablelm-3b-4e1t"),
     "Starcoder2ForCausalLM": _HfExamplesInfo("bigcode/starcoder2-3b"),
@@ -533,7 +515,7 @@ _TEXT_GENERATION_EXAMPLE_MODELS = {
     "Zamba2ForCausalLM": _HfExamplesInfo("Zyphra/Zamba2-7B-instruct"),
     "ZayaForCausalLM": _HfExamplesInfo("Zyphra/ZAYA1-8B"),
     "MiMoForCausalLM": _HfExamplesInfo("XiaomiMiMo/MiMo-7B-RL", trust_remote_code=True),
-    "MiMoV2FlashForCausalLM": _HfExamplesInfo("XiaomiMiMo/MiMo-V2-Flash", trust_remote_code=True),
+    "MiMoV2FlashForCausalLM": _HfExamplesInfo("XiaomiMiMo/MiMo-V2-Flash"),
     "MiMoV2ForCausalLM": _HfExamplesInfo("XiaomiMiMo/MiMo-V2.5-Pro", trust_remote_code=True),
 }
 
@@ -557,7 +539,7 @@ _EMBEDDING_EXAMPLE_MODELS = {
     ),
     "Gemma2Model": _HfExamplesInfo("BAAI/bge-multilingual-gemma2"),
     "Gemma3TextModel": _HfExamplesInfo("google/embeddinggemma-300m"),
-    "GteModel": _HfExamplesInfo("Snowflake/snowflake-arctic-embed-m-v2.0", trust_remote_code=True),
+    "GteModel": _HfExamplesInfo("Snowflake/snowflake-arctic-embed-m-v2.0"),
     "GteNewModel": _HfExamplesInfo(
         "Alibaba-NLP/gte-base-en-v1.5",
         trust_remote_code=True,
@@ -572,14 +554,14 @@ _EMBEDDING_EXAMPLE_MODELS = {
     ),
     "LlamaModel": _HfExamplesInfo("llama", is_available_online=False),
     "LlamaBidirectionalModel": _HfExamplesInfo("nvidia/llama-nemotron-embed-1b-v2", trust_remote_code=True),
-    "MistralModel": _HfExamplesInfo("vllm-project/e5-mistral-7b-instruct"),
-    "ModernBertModel": _HfExamplesInfo("Alibaba-NLP/gte-modernbert-base", trust_remote_code=True),
+    "MistralModel": _HfExamplesInfo("sonar-project/e5-mistral-7b-instruct"),
+    "ModernBertModel": _HfExamplesInfo("Alibaba-NLP/gte-modernbert-base"),
     "NomicBertModel": _HfExamplesInfo("nomic-ai/nomic-embed-text-v2-moe", trust_remote_code=True),
     "Qwen2Model": _HfExamplesInfo("vllm-project/Qwen2-7B-Instruct-embed-base"),
     "RobertaModel": _HfExamplesInfo("sentence-transformers/stsb-roberta-base-v2"),
     "RobertaForMaskedLM": _HfExamplesInfo("sentence-transformers/all-roberta-large-v1"),
-    "VoyageQwen3BidirectionalEmbedModel": _HfExamplesInfo("voyageai/voyage-4-nano", trust_remote_code=True),
-    "XLMRobertaModel": _HfExamplesInfo("vllm-project/multilingual-e5-small"),
+    "VoyageQwen3BidirectionalEmbedModel": _HfExamplesInfo("voyageai/voyage-4-nano"),
+    "XLMRobertaModel": _HfExamplesInfo("sonar-project/multilingual-e5-small"),
     # [Multimodal]
     "CLIPModel": _HfExamplesInfo("openai/clip-vit-base-patch32"),
     "LlamaNemotronVLModel": _HfExamplesInfo("nvidia/llama-nemotron-embed-vl-1b-v2", trust_remote_code=True),
@@ -611,7 +593,6 @@ _LATE_INTERACTION_EXAMPLE_MODELS = {
     ),
     "ColBERTLfm2Model": _HfExamplesInfo(
         "LiquidAI/LFM2-ColBERT-350M",
-        trust_remote_code=True,
         hf_overrides={"architectures": ["ColBERTLfm2Model"]},
     ),
     "JinaForRanking": _HfExamplesInfo("jinaai/jina-reranker-v3"),
@@ -622,14 +603,10 @@ _LATE_INTERACTION_EXAMPLE_MODELS = {
     "ColUltraVBertForRetrieval": _HfExamplesInfo("vllm-project/ColUltraVBERT"),
     "ColPaliForRetrieval": _HfExamplesInfo("vidore/colpali-v1.3-hf"),
     "ModernVBertModel": _HfExamplesInfo("ModernVBERT/colmodernvbert-merged"),
-    "UltraVBertModel": _HfExamplesInfo("vllm-project/ColUltraVBERT"),
-    "ColQwen3": _HfExamplesInfo("TomoroAI/tomoro-colqwen3-embed-4b", trust_remote_code=True),
-    "OpsColQwen3Model": _HfExamplesInfo("OpenSearch-AI/Ops-Colqwen3-4B", trust_remote_code=True),
-    "ColQwen3_5": _HfExamplesInfo(
-        "vllm-project/colqwen3.5-4.5B-v3",
-        trust_remote_code=True,
-        max_model_len=4096,
-    ),
+    "UltraVBertModel": _HfExamplesInfo("sonar-project/ColUltraVBERT"),
+    "ColQwen3": _HfExamplesInfo("TomoroAI/tomoro-colqwen3-embed-4b"),
+    "OpsColQwen3Model": _HfExamplesInfo("OpenSearch-AI/Ops-Colqwen3-4B"),
+    "ColQwen3_5": _HfExamplesInfo("sonar-project/colqwen3.5-4.5B-v3", max_model_len=4096),
     "Qwen3VLNemotronEmbedModel": _HfExamplesInfo(
         "nvidia/nemotron-colembed-vl-4b-v2",
     ),
@@ -810,20 +787,11 @@ _MULTIMODAL_EXAMPLE_MODELS = {
     "Exaone4_5_ForConditionalGeneration": _HfExamplesInfo(
         "LGAI-EXAONE/EXAONE-4.5-33B",
     ),
-    "FireRedASR2ForConditionalGeneration": _HfExamplesInfo(
-        "vllm-project/FireRedASR2-LLM-vllm",
-        trust_remote_code=True,
-    ),
-    "FunASRForConditionalGeneration": _HfExamplesInfo(
-        "FunAudioLLM/Fun-ASR-Nano-2512-vllm",
-        trust_remote_code=True,
-    ),
+    "FireRedASR2ForConditionalGeneration": _HfExamplesInfo("sonar-project/FireRedASR2-LLM-sonar"),
+    "FunASRForConditionalGeneration": _HfExamplesInfo("FunAudioLLM/Fun-ASR-Nano-2512-sonar"),
     "FunAudioChatForConditionalGeneration": _HfExamplesInfo("funaudiochat", is_available_online=False),
     "Gemma3ForConditionalGeneration": _HfExamplesInfo("google/gemma-3-4b-it"),
-    "DiffusionGemmaForBlockDiffusion": _HfExamplesInfo(
-        "google/diffusiongemma-26B-A4B-it",
-        trust_remote_code=True,
-    ),
+    "DiffusionGemmaForBlockDiffusion": _HfExamplesInfo("google/diffusiongemma-26B-A4B-it"),
     "Gemma4ForConditionalGeneration": _HfExamplesInfo(
         "google/gemma-4-E2B-it",
     ),
@@ -869,8 +837,8 @@ _MULTIMODAL_EXAMPLE_MODELS = {
     ),
     "HCXVisionV2ForCausalLM": _HfExamplesInfo(
         "naver-hyperclovax/HyperCLOVAX-SEED-Think-32B",
-        trust_remote_code=True,
         revision="a6cdfd3464d1b767259cad23e164eaf39d3e3960",
+        trust_remote_code=True,
     ),
     "HunYuanVLForConditionalGeneration": _HfExamplesInfo(
         "tencent/HunyuanOCR",
@@ -880,14 +848,10 @@ _MULTIMODAL_EXAMPLE_MODELS = {
         extras={"tiny": "HuggingFaceTB/SmolVLM-256M-Instruct"},
     ),
     "InklingForConditionalGeneration": _HfExamplesInfo(
-        "thinkingmachines/Inkling-NVFP4",
-        tokenizer_mode="inkling",
-        trust_remote_code=True,
-        max_model_len=4096,
+        "thinkingmachines/Inkling-NVFP4", tokenizer_mode="inkling", max_model_len=4096
     ),
     "IsaacForConditionalGeneration": _HfExamplesInfo(
         "PerceptronAI/Isaac-0.1",
-        trust_remote_code=True,
         extras={"0.2-2B-Preview": "PerceptronAI/Isaac-0.2-2B-Preview"},
         max_transformers_version="4.57",
         transformers_version_reason={
@@ -935,10 +899,7 @@ _MULTIMODAL_EXAMPLE_MODELS = {
         tokenizer_mode="kimi_audio",
         trust_remote_code=True,
     ),
-    "KimiK25ForConditionalGeneration": _HfExamplesInfo(
-        "moonshotai/Kimi-K2.5",
-        trust_remote_code=True,
-    ),
+    "KimiK25ForConditionalGeneration": _HfExamplesInfo("moonshotai/Kimi-K2.5"),
     "KimiK3ForConditionalGeneration": _HfExamplesInfo(
         "moonshotai/Kimi-K3",
         trust_remote_code=True,
@@ -1060,11 +1021,7 @@ _MULTIMODAL_EXAMPLE_MODELS = {
         extras={"olmo": "allenai/Molmo-7B-O-0924"},
         trust_remote_code=True,
     ),
-    "Moondream3ForCausalLM": _HfExamplesInfo(
-        "moondream/moondream3-preview",
-        tokenizer="moondream/starmie-v1",
-        trust_remote_code=True,
-    ),
+    "Moondream3ForCausalLM": _HfExamplesInfo("moondream/moondream3-preview", tokenizer="moondream/starmie-v1"),
     "MossAudioModel": _HfExamplesInfo(
         "OpenMOSS-Team/MOSS-Audio-4B-Instruct",
         extras={
@@ -1079,11 +1036,7 @@ _MULTIMODAL_EXAMPLE_MODELS = {
         trust_remote_code=True,
         is_available_online=False,
     ),
-    "HfMoondream": _HfExamplesInfo(
-        "moondream/moondream3-preview",
-        tokenizer="moondream/starmie-v1",
-        trust_remote_code=True,
-    ),
+    "HfMoondream": _HfExamplesInfo("moondream/moondream3-preview", tokenizer="moondream/starmie-v1"),
     "Molmo2ForConditionalGeneration": _HfExamplesInfo(
         "allenai/Molmo2-8B",
         extras={"olmo": "allenai/Molmo2-O-7B"},
@@ -1158,13 +1111,9 @@ _MULTIMODAL_EXAMPLE_MODELS = {
         max_transformers_version="4.57",
         transformers_version_reason={"hf": "Remote modeling code is not compatible with Transformers v5."},
     ),
-    "OpenVLAForActionPrediction": _HfExamplesInfo(
-        "openvla/openvla-7b",
-        trust_remote_code=True,
-    ),
+    "OpenVLAForActionPrediction": _HfExamplesInfo("openvla/openvla-7b"),
     "Ovis": _HfExamplesInfo(
         "AIDC-AI/Ovis2-1B",
-        trust_remote_code=True,
         max_transformers_version="4.53",
         transformers_version_reason={"hf": "HF model is not compatible"},
         extras={
@@ -1182,10 +1131,7 @@ _MULTIMODAL_EXAMPLE_MODELS = {
     ),
     "Ovis2_6ForCausalLM": _HfExamplesInfo("AIDC-AI/Ovis2.6-2B", is_available_online=False, trust_remote_code=True),
     "Ovis2_6_MoeForCausalLM": _HfExamplesInfo("AIDC-AI/Ovis2.6-30B-A3B", trust_remote_code=True),
-    "PaddleOCRVLForConditionalGeneration": _HfExamplesInfo(
-        "PaddlePaddle/PaddleOCR-VL",
-        trust_remote_code=True,
-    ),
+    "PaddleOCRVLForConditionalGeneration": _HfExamplesInfo("PaddlePaddle/PaddleOCR-VL"),
     "PaliGemmaForConditionalGeneration": _HfExamplesInfo(
         "google/paligemma-3b-mix-224",
         extras={"v2": "google/paligemma2-3b-ft-docci-448"},
@@ -1326,10 +1272,7 @@ _MULTIMODAL_EXAMPLE_MODELS = {
             },
         },
     ),
-    "UltravoxModel": _HfExamplesInfo(
-        "fixie-ai/ultravox-v0_5-llama-3_2-1b",
-        trust_remote_code=True,
-    ),
+    "UltravoxModel": _HfExamplesInfo("fixie-ai/ultravox-v0_5-llama-3_2-1b", trust_remote_code=True),
     "VibeVoiceAsrForConditionalGeneration": _HfExamplesInfo(
         "microsoft/VibeVoice-ASR-HF",
     ),
@@ -1344,9 +1287,7 @@ _MULTIMODAL_EXAMPLE_MODELS = {
     ),
     # [Encoder-decoder]
     "CanaryForConditionalGeneration": _HfExamplesInfo("nvidia/canary-1b-v2"),
-    "CohereAsrForConditionalGeneration": _HfExamplesInfo(
-        "CohereLabs/cohere-transcribe-03-2026", trust_remote_code=True
-    ),
+    "CohereAsrForConditionalGeneration": _HfExamplesInfo("CohereLabs/cohere-transcribe-03-2026"),
     "NemotronParseForConditionalGeneration": _HfExamplesInfo(
         "nvidia/NVIDIA-Nemotron-Parse-v1.2",
         extras={"2.0": "nvidia/NVIDIA-Nemotron-Parse-2.0"},
@@ -1459,6 +1400,7 @@ _SPECULATIVE_DECODING_EXAMPLE_MODELS = {
     ),
     "DSparkMiniMaxDraftModel": _HfExamplesInfo(
         "MiniMaxAI/MiniMax-M3",
+        trust_remote_code=True,
         is_available_online=False,
         use_original_num_layers=True,
     ),
@@ -1508,40 +1450,34 @@ _SPECULATIVE_DECODING_EXAMPLE_MODELS = {
         is_available_online=False,
     ),
     "EagleDeepSeekMTPModel": _HfExamplesInfo(
-        "vllm-project/deepseek-v3-random",
-        speculative_model="vllm-project/eagle-deepseek-v3-random",
-        trust_remote_code=True,
+        "sonar-project/deepseek-v3-random",
+        speculative_model="sonar-project/eagle-deepseek-v3-random",
     ),
     "EagleLlamaForCausalLM": _HfExamplesInfo(
         "meta-llama/Meta-Llama-3-8B-Instruct",
-        trust_remote_code=True,
-        speculative_model="vllm-project/EAGLE-LLaMA3-Instruct-8B",
+        speculative_model="sonar-project/EAGLE-LLaMA3-Instruct-8B",
         tokenizer="meta-llama/Meta-Llama-3-8B-Instruct",
     ),
     "Eagle3DeepseekV2ForCausalLM": _HfExamplesInfo(
         "moonshotai/Kimi-K2.5",
-        trust_remote_code=True,
         speculative_model="AQ-MedAI/Kimi-K25-eagle3",
         tokenizer="moonshotai/Kimi-K2.5",
     ),
     "Eagle3DeepseekV3ForCausalLM": _HfExamplesInfo(
         "moonshotai/Kimi-K2.5",
-        trust_remote_code=True,
         speculative_model="AQ-MedAI/Kimi-K25-eagle3",
         tokenizer="moonshotai/Kimi-K2.5",
     ),
     "Eagle3LlamaForCausalLM": _HfExamplesInfo(
         "meta-llama/Llama-3.1-8B-Instruct",
-        trust_remote_code=True,
-        speculative_model="vllm-project/EAGLE3-LLaMA3.1-Instruct-8B",
+        speculative_model="sonar-project/EAGLE3-LLaMA3.1-Instruct-8B",
         tokenizer="meta-llama/Llama-3.1-8B-Instruct",
         use_original_num_layers=True,
         max_model_len=10240,
     ),
     "Eagle3MiniMaxM2ForCausalLM": _HfExamplesInfo(
         "MiniMaxAI/MiniMax-M2",
-        trust_remote_code=True,
-        speculative_model="vllm-project/EAGLE3-LLaMA3.1-Instruct-8B",
+        speculative_model="sonar-project/EAGLE3-LLaMA3.1-Instruct-8B",
         tokenizer="MiniMaxAI/MiniMax-M2",
     ),
     "EagleMistralForCausalLM": _HfExamplesInfo(
@@ -1555,15 +1491,13 @@ _SPECULATIVE_DECODING_EXAMPLE_MODELS = {
     ),
     "LlamaForCausalLMEagle3": _HfExamplesInfo(
         "Qwen/Qwen3-8B",
-        trust_remote_code=True,
         speculative_model="AngelSlim/Qwen3-8B_eagle3",
         tokenizer="Qwen/Qwen3-8B",
         use_original_num_layers=True,
     ),
     "EagleLlama4ForCausalLM": _HfExamplesInfo(
-        "vllm-project/EAGLE-Llama-4-Scout-17B-16E-Instruct",
-        trust_remote_code=True,
-        speculative_model="vllm-project/EAGLE-Llama-4-Scout-17B-16E-Instruct",
+        "sonar-project/EAGLE-Llama-4-Scout-17B-16E-Instruct",
+        speculative_model="sonar-project/EAGLE-Llama-4-Scout-17B-16E-Instruct",
         tokenizer="meta-llama/Llama-4-Scout-17B-16E-Instruct",
     ),
     "EagleMiniCPMForCausalLM": _HfExamplesInfo(
@@ -1583,7 +1517,6 @@ _SPECULATIVE_DECODING_EXAMPLE_MODELS = {
     ),
     "Eagle3Qwen3ForCausalLM": _HfExamplesInfo(
         "Qwen/Qwen3-8B",
-        trust_remote_code=True,
         speculative_model=("inference-optimization/Qwen3-8B-from-Qwen3-8B_regen-speculators.eagle3-qwen3arch-ckpt1"),
         tokenizer="Qwen/Qwen3-8B",
         use_original_num_layers=True,
@@ -1601,9 +1534,8 @@ _SPECULATIVE_DECODING_EXAMPLE_MODELS = {
         trust_remote_code=True,
     ),
     "DeepSeekMTPModel": _HfExamplesInfo(
-        "vllm-project/deepseek_mtp_main_random",
-        speculative_model="vllm-project/deepseek_mtp_draft_random",
-        trust_remote_code=True,
+        "sonar-project/deepseek_mtp_main_random",
+        speculative_model="sonar-project/deepseek_mtp_draft_random",
     ),
     "DeepseekV32MTPModel": _HfExamplesInfo(
         "nvidia/DeepSeek-V3.2-NVFP4",
@@ -1613,7 +1545,6 @@ _SPECULATIVE_DECODING_EXAMPLE_MODELS = {
     "DeepSeekV4MTPModel": _HfExamplesInfo(
         "deepseek-ai/DeepSeek-V4-Flash",
         speculative_model="deepseek-ai/DeepSeek-V4-Flash",
-        trust_remote_code=True,
         is_available_online=False,
     ),
     "Dots3NoteMTPModel": _HfExamplesInfo(
@@ -1621,16 +1552,8 @@ _SPECULATIVE_DECODING_EXAMPLE_MODELS = {
         speculative_model="dots-studio/dots3-note-prev",
         is_available_online=False,
     ),
-    "Gemma4MTPModel": _HfExamplesInfo(
-        "google/gemma-4-E4B-it",
-        speculative_model="google/gemma-4-E4B-it-assistant",
-        trust_remote_code=True,
-    ),
-    "ErnieMTPModel": _HfExamplesInfo(
-        "baidu/ERNIE-4.5-21B-A3B-PT",
-        trust_remote_code=True,
-        speculative_model="baidu/ERNIE-4.5-21B-A3B-PT",
-    ),
+    "Gemma4MTPModel": _HfExamplesInfo("google/gemma-4-E4B-it", speculative_model="google/gemma-4-E4B-it-assistant"),
+    "ErnieMTPModel": _HfExamplesInfo("baidu/ERNIE-4.5-21B-A3B-PT", speculative_model="baidu/ERNIE-4.5-21B-A3B-PT"),
     "ExaoneMoeMTP": _HfExamplesInfo(
         "LGAI-EXAONE/K-EXAONE-236B-A23B",
         speculative_model="LGAI-EXAONE/K-EXAONE-236B-A23B",
@@ -1673,7 +1596,6 @@ _SPECULATIVE_DECODING_EXAMPLE_MODELS = {
         "thinkingmachines/Inkling-NVFP4",
         speculative_model="thinkingmachines/Inkling-NVFP4",
         tokenizer_mode="inkling",
-        trust_remote_code=True,
         max_model_len=4096,
     ),
     "InternS2MobiusMTP": _HfExamplesInfo(

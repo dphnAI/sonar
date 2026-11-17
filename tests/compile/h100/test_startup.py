@@ -26,7 +26,6 @@ MODEL = "microsoft/Phi-tiny-MoE-instruct"
 def _run_sonar(sonar_runner):
     with sonar_runner(
         MODEL,
-        trust_remote_code=False,
         max_model_len=256,
         max_num_batched_tokens=1024,
         load_format="dummy",
@@ -165,7 +164,6 @@ MODEL_SPECS = [
 def _run_model(sonar_runner, spec: ModelStartupSpec):
     with sonar_runner(
         spec.model,
-        trust_remote_code=True,
         max_model_len=256,
         max_num_batched_tokens=1024,
         block_size=64,

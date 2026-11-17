@@ -32,6 +32,7 @@ MODELS = [
     EmbedModelInfo("nomic-ai/CodeRankEmbed", architecture="NomicBertModel", enable_test=False),
     EmbedModelInfo(
         "nomic-ai/nomic-embed-text-v2-moe",
+        trust_remote_code=True,
         architecture="NomicBertModel",
         mteb_score=0.715488912,
         mteb_tol=2e-3,

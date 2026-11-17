@@ -1443,7 +1443,7 @@ def test_engine_core_proc_instantiation_cuda_empty(monkeypatch: pytest.MonkeyPat
         # Background processes are not important here
         m.setattr(EngineCoreProc, "startup_handshake", mock_startup_handshake)
 
-        sonar_config = EngineArgs(model="deepseek-ai/DeepSeek-V2-Lite", trust_remote_code=True).create_engine_config()
+        sonar_config = EngineArgs(model="deepseek-ai/DeepSeek-V2-Lite").create_engine_config()
         engine_core_proc = EngineCoreProc(
             sonar_config=sonar_config,
             local_client=True,

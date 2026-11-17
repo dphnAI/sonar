@@ -208,7 +208,6 @@ def test_glimmer_engine_has_no_gpu_sync(monkeypatch, sonar_runner) -> None:
 
     with sonar_runner(
         model_info.default,
-        trust_remote_code=False,
         load_format="dummy",
         enforce_eager=True,
         max_model_len=8192,

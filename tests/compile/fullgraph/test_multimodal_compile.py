@@ -166,7 +166,6 @@ def test_paddleocr_vl_compilation(sonar_runner, monkeypatch, compile_mm_encoder:
         compilation_counter.expect(num_models_seen=expected_models),
         sonar_runner(
             "PaddlePaddle/PaddleOCR-VL",
-            trust_remote_code=True,
             max_model_len=2048,
             limit_mm_per_prompt={"image": 1},
             gpu_memory_utilization=0.5,

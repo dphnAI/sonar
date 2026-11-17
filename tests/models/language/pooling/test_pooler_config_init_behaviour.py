@@ -101,6 +101,7 @@ def test_reward_models_using_activation(
         model,
         max_model_len=1024,
         dtype=dtype,
+        trust_remote_code=True,
         pooler_config=PoolerConfig(use_activation=False),
     ) as sonar_model:
         wo_activation = sonar_model.token_classify(example_prompts)
@@ -109,6 +110,7 @@ def test_reward_models_using_activation(
         model,
         max_model_len=1024,
         dtype=dtype,
+        trust_remote_code=True,
         pooler_config=PoolerConfig(use_activation=True),
     ) as sonar_model:
         w_activation = sonar_model.token_classify(example_prompts)

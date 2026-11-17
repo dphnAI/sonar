@@ -397,6 +397,7 @@ def softmax(data):
 class ModelInfo:
     name: str
     revision: str | None = None
+    trust_remote_code: bool = False
     architecture: str = ""
     dtype: str = "auto"
     max_model_len: int | None = None
@@ -447,6 +448,7 @@ def get_sonar_extra_kwargs(model_info: ModelInfo, sonar_extra_kwargs):
     # Allow sonar to test using the given dtype, such as float32
     sonar_extra_kwargs = sonar_extra_kwargs or {}
     sonar_extra_kwargs["dtype"] = ci_envs.SONAR_CI_DTYPE or model_info.dtype
+    sonar_extra_kwargs.setdefault("trust_remote_code", model_info.trust_remote_code)
 
     # Allow sonar to test using hf_overrides
     if model_info.hf_overrides is not None:
