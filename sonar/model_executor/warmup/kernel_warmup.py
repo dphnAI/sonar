@@ -53,6 +53,8 @@ from sonar.model_executor.warmup.watermark_sample_warmup import (
 from sonar.platforms import current_platform
 from sonar.utils.deep_gemm import is_deep_gemm_supported
 from sonar.utils.flashinfer import has_flashinfer
+from sonar.v1.core.kv_cache_utils import KVCacheBlockCopy
+from sonar.v1.worker.utils import copy_kv_cache_blocks_inplace
 
 if TYPE_CHECKING:
     from sonar.config import MultiModalConfig
@@ -305,6 +307,10 @@ def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
     qwen_triton_warmup(worker.model_runner, worker.sonar_config.model_config)
     qwen_vl_triton_warmup(worker.model_runner)
     replayssm_lifecycle_warmup(worker.model_runner)
+    if enable_jit_warmup and worker.sonar_config.cache_config.enable_prefix_caching:
+        # Copy-on-write first copies blocks mid-serving.
+        blocks = torch.zeros(2, 1, dtype=torch.int64, device=worker.device)
+        copy_kv_cache_blocks_inplace([blocks], 2, [KVCacheBlockCopy(0, 1)])
 
     compilation_config = worker.sonar_config.compilation_config
     cudagraph_capture_sizes = list(compilation_config.cudagraph_capture_sizes or [])
