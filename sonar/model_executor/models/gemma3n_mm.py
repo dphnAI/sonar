@@ -68,10 +68,6 @@ from .utils import (
 
 logger = init_logger(__name__)
 
-# This should be based on model config but we hardcode them for now.
-TOKENS_PER_IMAGE = 256
-TOKENS_PER_AUDIO = 188
-
 
 class Gemma3nImagePixelInputs(TensorSchema):
     """Dimensions:
@@ -163,9 +159,6 @@ class Gemma3nProcessingInfo(BaseProcessingInfo):
 
     def get_supported_mm_limits(self) -> Mapping[str, int | None]:
         return {"image": None, "audio": None}
-
-    def get_max_tokens_per_item(self, seq_len: int, mm_counts: Mapping[str, int]) -> Mapping[str, int] | None:
-        return {"image": TOKENS_PER_IMAGE, "audio": TOKENS_PER_AUDIO}
 
     def get_image_repl(
         self,
@@ -741,7 +734,9 @@ class Gemma3nForConditionalGeneration(nn.Module, SupportsMultiModal, SupportsTra
         # A plain attribute, not a buffer, so the IPC weight cache never shares
         # this per-step scratch; reallocate if the model was moved after init.
         if self.per_layer_embeddings.device != device:
-            self.per_layer_embeddings = torch.zeros_like(self.per_layer_embeddings, device=device)
+            self.per_layer_embeddings = torch.zeros_like(
+                self.per_layer_embeddings, device=device
+            )
         return self.per_layer_embeddings
 
     def embed_input_ids(
@@ -760,7 +755,9 @@ class Gemma3nForConditionalGeneration(nn.Module, SupportsMultiModal, SupportsTra
                 self.config.text_config.num_hidden_layers,
                 self.config.text_config.hidden_size_per_layer_input,
             )
-            self._per_layer_embeddings_on(per_layer_inputs.device)[: per_layer_inputs.shape[0]].copy_(per_layer_inputs)
+            self._per_layer_embeddings_on(per_layer_inputs.device)[
+                : per_layer_inputs.shape[0]
+            ].copy_(per_layer_inputs)
 
         # This is to satisfy the type checker for each overload
         if multimodal_embeddings is None or is_multimodal is None:
@@ -794,7 +791,9 @@ class Gemma3nForConditionalGeneration(nn.Module, SupportsMultiModal, SupportsTra
             hidden_states = intermediate_tensors["hidden_states"]
         else:
             raise ValueError("inputs_embeds is required on the first PP rank")
-        per_layer_inputs = self._per_layer_embeddings_on(hidden_states.device)[: hidden_states.shape[0]]
+        per_layer_inputs = self._per_layer_embeddings_on(hidden_states.device)[
+            : hidden_states.shape[0]
+        ]
 
         hidden_states = self.language_model.model(
             input_ids,
