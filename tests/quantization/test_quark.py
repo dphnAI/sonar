@@ -107,7 +107,7 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
     kNvfp4Dynamic,
     kNvfp4Static,
 )
-from sonar.model_executor.models.llama import LlamaForCausalLM
+from sonar.model_executor.models.transformers import TransformersForCausalLM
 from sonar.model_executor.models.utils import WeightsMapper
 from sonar.platforms import current_platform
 from tests.quantization.lm_eval_utils import evaluate_sonar
@@ -1576,7 +1576,7 @@ def test_quark_fp8_w_per_tensor_a_per_tensor(kv_cache_dtype: CacheDType, monkeyp
         "model.layers.0.self_attn.k_proj.output_scale",
         "model.layers.0.self_attn.v_proj.output_scale",
     }
-    original_load_weights = LlamaForCausalLM.load_weights
+    original_load_weights = TransformersForCausalLM.load_weights
 
     def load_weights(self, weights):
         def capture_scales():
@@ -1587,7 +1587,7 @@ def test_quark_fp8_w_per_tensor_a_per_tensor(kv_cache_dtype: CacheDType, monkeyp
 
         return original_load_weights(self, capture_scales())
 
-    monkeypatch.setattr(LlamaForCausalLM, "load_weights", load_weights)
+    monkeypatch.setattr(TransformersForCausalLM, "load_weights", load_weights)
     model, sonar_config = load_model_without_sonar_runner(
         model_path,
         model_config_kwargs={"hf_overrides": {"num_hidden_layers": 3}},

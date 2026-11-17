@@ -9,7 +9,7 @@ import pytest
 from sonar import LLM
 from sonar.distributed import get_tensor_model_parallel_rank
 from sonar.engine.arg_utils import AsyncEngineArgs
-from sonar.model_executor.models.llama import LlamaForCausalLM
+from sonar.model_executor.models.transformers import TransformersForCausalLM
 from sonar.platforms import current_platform
 from sonar.v1.engine.async_llm import AsyncLLM
 from tests.utils import wait_for_gpu_memory_to_clear
@@ -26,7 +26,7 @@ def evil_method(self, *args, **kwargs):
     if get_tensor_model_parallel_rank() == 0:
         raise Exception("Simulated Error in startup!")
 
-    return self.model(*args, **kwargs, intermediate_tensors=None)
+    return super(TransformersForCausalLM, self).forward(*args, **kwargs)
 
 
 @pytest.fixture
@@ -34,9 +34,9 @@ def evil_method_fixture(spawn_sitecustomize_factory, request):
     failing_method = request.getfixturevalue("failing_method")
     lines = [
         "from sonar.distributed import get_tensor_model_parallel_rank",
-        "from sonar.model_executor.models.llama import LlamaForCausalLM",
+        "from sonar.model_executor.models.transformers import TransformersForCausalLM",
         inspect.getsource(evil_method),
-        f"LlamaForCausalLM.{failing_method} = {evil_method.__name__}",
+        f"TransformersForCausalLM.{failing_method} = {evil_method.__name__}",
     ]
     spawn_sitecustomize_factory(lines)
 
@@ -60,7 +60,7 @@ def test_async_llm_startup_error(
         pytest.skip(reason="Not enough CUDA devices")
 
     # Monkeypatch an error in the model.
-    monkeypatch.setattr(LlamaForCausalLM, failing_method, evil_method)
+    monkeypatch.setattr(TransformersForCausalLM, failing_method, evil_method)
 
     engine_args = AsyncEngineArgs(model=model, enforce_eager=True, tensor_parallel_size=tensor_parallel_size)
 
@@ -92,7 +92,7 @@ def test_llm_startup_error(
     Test profiling (forward()) and load weights failures.
     TODO(andy) - LLM without multiprocessing.
     """
-    # Skip non-Llama models since we monkeypatch LlamaForCausalLM specifically.
+    # Skip non-Llama models since we monkeypatch TransformersForCausalLM specifically.
     # If MODELS list grows, each architecture needs its own test variant.
     if model != "vllm-project/llama-68m":
         pytest.skip(reason="Only test vllm-project/llama-68m")
@@ -104,7 +104,7 @@ def test_llm_startup_error(
         m.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", MP_VALUE)
 
         # Monkeypatch an error in the model.
-        monkeypatch.setattr(LlamaForCausalLM, failing_method, evil_method)
+        monkeypatch.setattr(TransformersForCausalLM, failing_method, evil_method)
 
         with pytest.raises(
             Exception,

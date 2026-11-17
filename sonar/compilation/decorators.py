@@ -22,6 +22,7 @@ from sonar.config import (
     CompilationMode,
     SonarConfig,
     get_current_sonar_config,
+    get_current_sonar_config_or_none,
     set_current_sonar_config,
 )
 from sonar.config.compilation import DynamicShapesType
@@ -369,12 +370,19 @@ def _support_torch_compile(
         prefix: str = "",
         **kwargs: Any,
     ) -> None:
+        sig = inspect.signature(old_init)
         if sonar_config is None:
-            sonar_config = get_current_sonar_config()
+            if "sonar_config" in sig.parameters:
+                sonar_config = get_current_sonar_config()
+            # Classes Sonar does not own (e.g. Transformers classes decorated by
+            # the Transformers backend) can still be built outside Sonar, uncompiled
+            elif (sonar_config := get_current_sonar_config_or_none()) is None:
+                old_init(self, *args, **kwargs)
+                self.do_not_compile = True
+                return
 
         # NOTE: to support multimodal models (such as encoder),
         # we may not have sonar_config so we may need to patch it
-        sig = inspect.signature(old_init)
         # Check that any positional arguments match the old_init method signature
         annotations = [p.annotation for p in sig.parameters.values()]
         for arg, annotation in zip(args, annotations):

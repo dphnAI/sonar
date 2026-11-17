@@ -9,7 +9,7 @@ import pytest
 
 from sonar import LLM, AsyncEngineArgs, SamplingParams
 from sonar.distributed import get_tensor_model_parallel_rank
-from sonar.model_executor.models.llama import LlamaForCausalLM
+from sonar.model_executor.models.transformers import TransformersForCausalLM
 from sonar.platforms import current_platform
 from sonar.v1.engine.async_llm import AsyncLLM
 from sonar.v1.engine.exceptions import EngineDeadError
@@ -33,17 +33,16 @@ def evil_forward(self, *args, **kwargs):
         raise Exception("Simulated illegal memory access on Rank 0!")
     self.num_calls += 1
 
-    kwargs.setdefault("intermediate_tensors", None)  # required for MRV2
-    return self.model(*args, **kwargs)
+    return super(TransformersForCausalLM, self).forward(*args, **kwargs)
 
 
 @pytest.fixture
 def evil_forward_fixture(spawn_sitecustomize_factory):
     lines = [
         "from sonar.distributed import get_tensor_model_parallel_rank",
-        "from sonar.model_executor.models.llama import LlamaForCausalLM",
+        "from sonar.model_executor.models.transformers import TransformersForCausalLM",
         inspect.getsource(evil_forward),
-        f"LlamaForCausalLM.forward = {evil_forward.__name__}",
+        f"TransformersForCausalLM.forward = {evil_forward.__name__}",
     ]
     spawn_sitecustomize_factory(lines)
 
@@ -60,7 +59,7 @@ async def test_async_llm_model_error(monkeypatch, evil_forward_fixture, tensor_p
         pytest.skip(reason="Not enough CUDA devices")
 
     # Monkeypatch an error in the model.
-    monkeypatch.setattr(LlamaForCausalLM, "forward", evil_forward)
+    monkeypatch.setattr(TransformersForCausalLM, "forward", evil_forward)
 
     engine_args = AsyncEngineArgs(model=model, enforce_eager=True, tensor_parallel_size=tensor_parallel_size)
     async_llm = AsyncLLM.from_engine_args(engine_args)
@@ -124,7 +123,7 @@ def test_llm_model_error(
         m.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", MP_VALUE)
 
         # Monkeypatch an error in the model.
-        m.setattr(LlamaForCausalLM, "forward", evil_forward)
+        m.setattr(TransformersForCausalLM, "forward", evil_forward)
 
         llm = LLM(model=model, enforce_eager=True, tensor_parallel_size=tensor_parallel_size)
 
