@@ -17,11 +17,11 @@ from sonar.config import ParallelConfig
 from sonar.config.parallel import EPLBConfig
 from sonar.config.utils import hash_config_cached
 from sonar.distributed.eplb.eplb_state import (
+    EplbModelState,
     EplbState,
-    _commit_eplb_maps,
-    _commit_eplb_maps_for_layer,
 )
 from sonar.distributed.eplb.eplb_utils import CpuGpuEvent
+from sonar.distributed.eplb.policy import AbstractEplbPolicy, EplbStats
 from sonar.distributed.eplb.rebalance_execute import (
     AsyncEplbLayerResult,
     TransferMetadata,
@@ -72,14 +72,26 @@ def _make_model_state(
     log2phy: torch.Tensor,
     logcnt: torch.Tensor,
     phy2log_storage: torch.Tensor | None = None,
-) -> MagicMock:
-    """Build a minimal EplbModelState mock with its map tensors."""
-    state = MagicMock()
-    state.physical_to_logical_map = phy2log
-    state.physical_to_logical_map_buffer = phy2log if phy2log_storage is None else phy2log_storage
-    state.logical_to_physical_map = log2phy
-    state.logical_replica_count = logcnt
-    return state
+) -> EplbModelState:
+    """Build a real EplbModelState for map-only tests."""
+    loads = torch.zeros_like(phy2log)
+    return EplbModelState(
+        physical_to_logical_map=phy2log,
+        physical_to_logical_map_buffer=phy2log if phy2log_storage is None else phy2log_storage,
+        logical_to_physical_map=log2phy,
+        logical_replica_count=logcnt,
+        expert_load_pass=loads,
+        expert_load_pass_buffer=loads,
+        expert_load_window=loads.unsqueeze(0),
+        last_expert_load=logcnt,
+        model_name="map-test",
+        model=torch.nn.Module(),
+        expert_buffer=[],
+        rebalanced=False,
+        eplb_stats=None,
+        device_index=None,
+        communicator=MagicMock(),
+    )
 
 
 def test_commit_eplb_maps_shape_change():
@@ -103,7 +115,7 @@ def test_commit_eplb_maps_shape_change():
     new_phy2log_larger = (
         (torch.arange(num_physical + 2, dtype=torch.long) % num_logical).unsqueeze(0).expand(num_layers, -1)
     )
-    _commit_eplb_maps(model_state, new_phy2log_larger)
+    model_state._commit_eplb_maps(new_phy2log_larger)
 
     # Check that the number of physical experts has been updated and that the values
     # match
@@ -129,7 +141,7 @@ def test_commit_eplb_maps_for_layer_logical_padding():
         (torch.arange(num_physical, dtype=torch.long) % num_logical).unsqueeze(0).expand(num_layers, -1).contiguous()
     )
     layer = 0
-    _commit_eplb_maps_for_layer(model_state, new_phy2log[layer], layer)
+    model_state._commit_eplb_maps_for_layer(new_phy2log[layer], layer)
 
     assert torch.all(model_state.logical_to_physical_map[layer, :, 2] == -1)
 
@@ -145,7 +157,7 @@ def test_commit_eplb_maps_for_layer_shape_assert():
     )
     bad_phy2log = torch.zeros(num_layers, num_physical + 1, dtype=torch.long)
     with pytest.raises(AssertionError):
-        _commit_eplb_maps_for_layer(model_state, bad_phy2log, layer=0)
+        model_state._commit_eplb_maps_for_layer(bad_phy2log, layer=0)
 
 
 def test_commit_eplb_maps():
@@ -162,7 +174,7 @@ def test_commit_eplb_maps():
     new_log2phy = torch.tensor([[[0, 3], [1, -1], [2, -1]], [[2, -1], [0, 3], [1, -1]]], dtype=torch.long)
     new_logcnt = torch.tensor([[2, 1, 1], [1, 2, 1]], dtype=torch.long)
 
-    _commit_eplb_maps(model_state, new_phy2log)
+    model_state._commit_eplb_maps(new_phy2log)
 
     assert torch.equal(model_state.physical_to_logical_map, new_phy2log)
     assert torch.equal(model_state.logical_to_physical_map, new_log2phy)
@@ -184,7 +196,7 @@ def test_commit_eplb_maps_for_layer():
     new_log2phy = torch.tensor([[[0, 3], [1, -1], [2, -1]], [[2, -1], [0, 3], [1, -1]]], dtype=torch.long)
     new_logcnt = torch.tensor([[2, 1, 1], [1, 2, 1]], dtype=torch.long)
 
-    _commit_eplb_maps_for_layer(model_state, new_phy2log[0], layer=0)
+    model_state._commit_eplb_maps_for_layer(new_phy2log[0], layer=0)
 
     # Layer 0 updated
     assert torch.equal(model_state.physical_to_logical_map[0], new_phy2log[0])
@@ -241,20 +253,15 @@ class _EplbTestModelConfig:
         return {"model": self.model}
 
 
-class _TopologyEncodingPolicy:
+class _TopologyEncodingPolicy(AbstractEplbPolicy):
     calls: list[tuple[int, int]] = []
 
-    @classmethod
     def rebalance_experts(
-        cls,
-        weight: torch.Tensor,
-        num_replicas: int,
-        num_groups: int,
-        num_nodes: int,
-        num_ranks: int,
+        self,
+        stats: EplbStats,
         old_global_expert_indices: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        cls.calls.append((num_replicas, num_groups))
+        self.calls.append((stats.num_replicas, stats.num_groups))
         assert old_global_expert_indices is not None
         return old_global_expert_indices
 
@@ -278,7 +285,7 @@ class _EplbTestEvent:
 @pytest.mark.parametrize("use_async", [False, True])
 def test_rearrange_handles_heterogeneous_model_topologies(monkeypatch, use_async):
     """Rearrangement keeps each model's physical expert and group counts."""
-    monkeypatch.setattr(parallel_config_module.current_platform, "is_cuda_alike", lambda: True)
+    monkeypatch.setattr(parallel_config_module.current_platform, "supports_eplb", lambda: True)
     parallel_config = ParallelConfig(
         tensor_parallel_size=2,
         distributed_executor_backend="mp",
@@ -301,7 +308,7 @@ def test_rearrange_handles_heterogeneous_model_topologies(monkeypatch, use_async
     monkeypatch.setattr(
         eplb_state_module,
         "create_eplb_communicator",
-        lambda **kwargs: SimpleNamespace(owned_expert_buffer=None),
+        lambda *args, **kwargs: SimpleNamespace(owned_expert_buffer=None),
     )
     monkeypatch.setattr(
         eplb_state_module,
@@ -320,7 +327,7 @@ def test_rearrange_handles_heterogeneous_model_topologies(monkeypatch, use_async
     for model, model_config in zip(models, model_configs):
         state.add_model(model, model_config)
     _TopologyEncodingPolicy.calls.clear()
-    state.policy = _TopologyEncodingPolicy
+    state.policy = _TopologyEncodingPolicy()
 
     state.rearrange()
 
@@ -415,6 +422,9 @@ def test_async_rearrangement_interval_starts_after_last_layer_commit(dist_init):
     )
     model_state.model.num_moe_layers = num_layers
     model_state.model.num_logical_experts = num_experts
+    model_state.model.num_physical_experts = num_experts
+    model_state.model.num_expert_groups = 1
+    model_state.model.expert_weights = [[] for _ in range(num_layers)]
     model_state.rebalanced = False
     model_state.pending_result = None
     model_state.expert_load_pass = torch.zeros(num_layers, num_experts, dtype=torch.int32, device=device)
@@ -451,6 +461,8 @@ def test_async_rearrangement_interval_starts_after_last_layer_commit(dist_init):
             )
             next_layer = (next_layer + 1) % num_layers
         state.step()
+        if step == last_commit_step:
+            assert model_state.num_committed_layers == num_layers
         if model_state.rebalanced and state.expert_rearrangement_step == 0:
             rearrange_steps.append(step)
 
@@ -531,6 +543,6 @@ def test_commit_eplb_maps_for_layer_does_not_sync_host():
     prev_mode = torch.cuda.get_sync_debug_mode()
     torch.cuda.set_sync_debug_mode("error")
     try:
-        _commit_eplb_maps_for_layer(model_state, new_phy2log, layer=0)
+        model_state._commit_eplb_maps_for_layer(new_phy2log, layer=0)
     finally:
         torch.cuda.set_sync_debug_mode(prev_mode)
