@@ -13,7 +13,10 @@ from sonar.inputs import DataPrompt, EngineInput
 from sonar.lora.request import LoRARequest
 from sonar.outputs import LateChunkingMetadata
 from sonar.renderers import ChatParams, TokenizeParams
-from sonar.renderers.chat_utils import ChatCompletionMessageParam
+from sonar.renderers.chat_utils import (
+    ChatCompletionMessageParam,
+    ChatTemplateContentFormatOption,
+)
 from sonar.renderers.inputs import DictPrompt
 from sonar.tasks import PoolingTask
 
@@ -142,6 +145,7 @@ class OfflineScoringInputsContext(OfflineInputsContext):
     scoring_data: ScoringData
     chat_template: str | None
     pooling_params: PoolingParams
+    chat_template_content_format: ChatTemplateContentFormatOption = "auto"
 
 
 @dataclass(slots=True)
@@ -188,6 +192,7 @@ class ScoringRenderParams(RenderParams):
     data_1: ScoreData
     data_2: ScoreData
     chat_template: str | None
+    chat_template_content_format: ChatTemplateContentFormatOption
     max_tokens_per_query: int
     max_tokens_per_doc: int
 
