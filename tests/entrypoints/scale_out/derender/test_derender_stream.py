@@ -446,7 +446,9 @@ def test_derender_text_choices_builds_request_from_parse_context(derenderer, mon
     )
     output = MagicMock(text="raw", token_ids=[1, 2], finish_reason="stop")
 
-    ((message, finish_reason),) = derenderer._derender_text_choices([output], parse_context.to_chat_request(), 3, [11])
+    ((message, finish_reason),), _ = derenderer._derender_text_choices(
+        [output], parse_context.to_chat_request(), 3, [11]
+    )
 
     chat_request = parser.parse.call_args.args[1]
     assert chat_request.tool_choice == parse_context.tool_choice
@@ -472,7 +474,9 @@ def test_derender_text_choices_drops_tool_calls_without_tool_choice(derenderer, 
     parse_context = ParseContext.model_validate({"tools": _WEATHER_TOOLS, "tool_choice": tool_choice})
     output = MagicMock(text="raw", token_ids=[1, 2], finish_reason="stop")
 
-    ((message, finish_reason),) = derenderer._derender_text_choices([output], parse_context.to_chat_request(), 0, None)
+    ((message, finish_reason),), _ = derenderer._derender_text_choices(
+        [output], parse_context.to_chat_request(), 0, None
+    )
 
     assert not message.tool_calls
     assert finish_reason == "stop"
