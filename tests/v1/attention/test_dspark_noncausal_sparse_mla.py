@@ -327,7 +327,7 @@ def _run_sparse_backend_vs_sdpa(
         sonar_config=sonar_config,
     )
     sonar_config.compilation_config.static_forward_context["placeholder"] = SimpleNamespace(
-        prefill_backend=prefill_backend
+        prefill_backend=prefill_backend, get_attn_backend=lambda: backend_cls
     )
 
     builder = backend_cls.get_builder_cls()(kv_cache_spec, ["placeholder"], sonar_config, device)
