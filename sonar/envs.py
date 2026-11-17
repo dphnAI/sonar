@@ -147,6 +147,7 @@ if TYPE_CHECKING:
     SONAR_ROCM_USE_AITER_CUSTOM_AR: bool = True
     SONAR_ROCM_MUSE_MOE_REDUCE_DTYPE: str = "fp32"
     SONAR_ROCM_MUSE_MOE_ONLINE_QUANT: str = ""
+    SONAR_ROCM_MUSE_SP_MIN_TOKENS: int = 1024
     SONAR_ROCM_USE_AITER_LINEAR: bool = True
     SONAR_ROCM_USE_AITER_LINEAR_HIPBMM: bool = False
     SONAR_ROCM_USE_AITER_MOE: bool = True
@@ -1215,6 +1216,10 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Muse Spark on ROCm: online-quantize routed experts ("" or "mxfp4"; first
     # and last layer stay BF16).
     "SONAR_ROCM_MUSE_MOE_ONLINE_QUANT": lambda: os.getenv("SONAR_ROCM_MUSE_MOE_ONLINE_QUANT", "").lower(),
+    # Muse Spark on ROCm with TP + expert parallelism: forwards of at least this
+    # many tokens keep the residual stream sharded by token across the TP ranks.
+    # Disabled by =0.
+    "SONAR_ROCM_MUSE_SP_MIN_TOKENS": lambda: int(os.getenv("SONAR_ROCM_MUSE_SP_MIN_TOKENS", "1024")),
     # use aiter linear op if aiter ops are enabled
     # The following list of related ops
     # - scaled_mm (per-tensor / rowwise)
