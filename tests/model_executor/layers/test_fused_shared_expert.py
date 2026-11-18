@@ -22,6 +22,9 @@ from sonar.config.quantization import QuantizationConfigArgs, QuantSpec
 from sonar.logger import _print_warning_once
 from sonar.model_executor.layers.fused_moe import utils as fused_moe_utils
 from sonar.model_executor.layers.fused_moe.layer import determine_expert_counts
+from sonar.model_executor.layers.fused_moe.router.aiter_shared_routed_fused_moe_router import (  # noqa: E501
+    AiterSharedRoutedFusedMoERouter,
+)
 from sonar.model_executor.layers.quantization.experts_int8 import ExpertsInt8Config
 from sonar.model_executor.layers.quantization.fp8 import Fp8Config
 from sonar.model_executor.layers.quantization.modelopt import ModelOptMxFp8Config
@@ -1497,6 +1500,9 @@ def test_models_fse_init(
                 assert (getattr(moe, shared_name) is None) is fused
                 assert moe.experts.expert_map_manager.num_fused_shared_experts == int(fused)
                 assert moe.experts.moe_config.is_fused_shared_expert_requested is aiter_fse_enabled
+                router = moe.experts.router
+                if isinstance(router, AiterSharedRoutedFusedMoERouter):
+                    assert router.has_shared_expert_gate is (shared_name == "shared_expert")
                 if not fused and not exclude and model_type != "deepseek_v4":
                     scheme = getattr(moe, shared_name).gate_up_proj.scheme
                     expected_dtype = "mxfp8_e4m3" if idx == 1 and shared_expert_precision == "mixed" else "mxfp4"
