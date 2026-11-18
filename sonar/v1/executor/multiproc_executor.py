@@ -70,6 +70,7 @@ from sonar.utils.watch_dog import get_watch_dog, start_watch_dog
 from sonar.v1.core.sched.output import GrammarOutput, SchedulerOutput
 from sonar.v1.executor.abstract import Executor, FailureCallback
 from sonar.v1.executor.sonar_net_devices import set_worker_net_device
+from sonar.v1.metrics.stats import SchedulerIterationDetails
 from sonar.v1.outputs import (
     AsyncModelRunnerOutput,
     DraftTokenIds,
@@ -433,8 +434,8 @@ class MultiprocExecutor(Executor):
             ec_output_aggregator=self.ec_output_aggregator,
         )
 
-    def execute_dummy_batch(self) -> None:
-        self.collective_rpc(
+    def execute_dummy_batch(self) -> list[SchedulerIterationDetails] | None:
+        return self.collective_rpc(
             "execute_dummy_batch",
             unique_reply_rank=self.output_rank,
             timeout=envs.SONAR_EXECUTE_MODEL_TIMEOUT_SECONDS,

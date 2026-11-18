@@ -23,6 +23,7 @@ from sonar.utils.import_utils import resolve_obj_by_qualname
 from sonar.v1.core.sched.output import GrammarOutput, SchedulerOutput
 from sonar.v1.engine import ReconfigureDistributedRequest
 from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheLayerConfig
+from sonar.v1.metrics.stats import SchedulerIterationDetails
 from sonar.v1.outputs import DraftTokenIds, ModelRunnerOutput
 from sonar.v1.worker.worker_base import CompilationTimes, WorkerBase
 
@@ -300,8 +301,9 @@ class Executor(ABC):
         )
         return output[0]
 
-    def execute_dummy_batch(self) -> None:
-        self.collective_rpc("execute_dummy_batch")
+    def execute_dummy_batch(self) -> list[SchedulerIterationDetails] | None:
+        """Returns the iteration records the output worker has completed."""
+        return self.collective_rpc("execute_dummy_batch")[0]
 
     def take_draft_token_ids(self) -> DraftTokenIds | None:
         output: list[DraftTokenIds] = self.collective_rpc("take_draft_token_ids")
