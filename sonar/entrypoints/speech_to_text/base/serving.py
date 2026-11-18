@@ -437,8 +437,8 @@ class SpeechToTextBaseServing(GenerateBaseServing):
         if request.response_format == "diarized_json" and not self.model_cls.supports_diarized_transcription:
             return self.create_error_response(f"Currently do not support diarized_json for {request.model}")
 
-        if request.response_format in {"verbose_json", "diarized_json"} and request.stream:
-            return self.create_error_response(f"{request.response_format} format doesn't support streaming case")
+        if request.response_format == "verbose_json" and request.stream:
+            return self.create_error_response("verbose_json format doesn't support streaming case")
         request_id = f"{self.task_type}-{self._base_request_id(raw_request)}"
 
         request_metadata = RequestResponseMetadata(request_id=request_id)
