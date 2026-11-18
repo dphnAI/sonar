@@ -287,13 +287,7 @@ class Glm5NextLinearAttention(GatedDeltaNetAttention):
         sonar_config: SonarConfig,
         prefix: str = "",
     ) -> None:
-        # KDA projections remain BF16 because fp8 checkpoints omit their scales.
-        saved_quant_config = sonar_config.quant_config
-        try:
-            sonar_config.quant_config = None
-            super().__init__(config, sonar_config, prefix)
-        finally:
-            sonar_config.quant_config = saved_quant_config
+        super().__init__(config, sonar_config, prefix)
 
         self.head_dim = config.linear_head_dim
         self.num_heads = config.linear_num_heads

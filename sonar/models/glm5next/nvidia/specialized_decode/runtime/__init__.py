@@ -155,5 +155,10 @@ def unsupported(sonar_config) -> list[str]:
             sonar_config.cache_config.use_replayssm or sonar_config.cache_config.use_kda_recoverssm,
             "ReplaySSM / RecoverSSM (--use-replayssm)",
         ),
+        # The KDA decode reads its projection weights directly as BF16.
+        (
+            getattr(quant, "online_quantization_config", None) is not None,
+            "online quantization (--quantization-config)",
+        ),
     )
     return [reason for failed, reason in checks if failed]
