@@ -461,7 +461,7 @@ pub struct Config {
     /// `tool_choice` is `none`.
     pub exclude_tools_when_tool_choice_none: bool,
     /// Maximum number of input items allowed per prompt for each modality.
-    /// Unspecified modalities are unlimited.
+    /// Unspecified modalities default to 999 items.
     pub limit_mm_per_prompt: MmLimitPerPrompt,
     /// Hosts and local directory request media may be loaded from
     /// (`--allowed-media-domains`, `--allowed-local-media-path`).
