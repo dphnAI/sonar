@@ -22,6 +22,9 @@ from sonar.model_executor.layers.mamba.kda_checkpoint import (
 from sonar.model_executor.layers.mamba.mamba_utils import MambaStateShapeCalculator
 from sonar.model_executor.layers.mamba.ops.causal_conv1d import causal_conv1d_update
 from sonar.models.kimi_k3.amd.ops.third_party.kda import (
+    chunk_kda_with_fused_gate as chunk_kda_with_fused_gate_amd,
+)
+from sonar.models.kimi_k3.amd.ops.third_party.kda import (
     fused_recurrent_kda as fused_recurrent_kda_amd,
 )
 from sonar.models.kimi_k3.amd.ops.third_party.kda import (
@@ -60,6 +63,7 @@ from sonar.models.kimi_k3.nvidia.ops.third_party.kda import (
 from sonar.platforms import current_platform
 from sonar.third_party.flash_linear_attention.ops.kda import chunk_kda as fla_chunk_kda
 from sonar.third_party.flash_linear_attention.ops.l2norm import l2norm_fwd
+from sonar.triton_utils.allocation import set_triton_allocator
 from sonar.utils.flashinfer import flashinfer_fused_kda_decode
 from sonar.v1.attention.backends.utils import NULL_BLOCK_ID
 
@@ -1706,9 +1710,16 @@ def _fla_chunk_kda(*, raw_g, raw_beta, A_log, g_bias, lower_bound, **kwargs):
     )
 
 
-# Kimi-K3 and Kimi-Linear (NVIDIA), Bailing V3.
+def _amd_chunk_kda_with_fused_gate(**kwargs):
+    # Its tensor descriptors need a scratch allocator off ROCm.
+    set_triton_allocator(torch.device(DEVICE))
+    return chunk_kda_with_fused_gate_amd(**kwargs)
+
+
+# Kimi-K3 and Kimi-Linear (NVIDIA), Kimi-Linear (ROCm), Bailing V3.
 TRITON_CHECKPOINT_IMPLS: dict[str, Callable[..., tuple[torch.Tensor, torch.Tensor]]] = {
     "kimi_nvidia": chunk_kda_with_fused_gate,
+    "kimi_amd": _amd_chunk_kda_with_fused_gate,
     "fla": _fla_chunk_kda,
 }
 
