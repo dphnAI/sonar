@@ -58,6 +58,7 @@ from sonar.model_executor.layers.quantization.online.lm_head import (
 )
 from sonar.model_executor.model_loader import get_model_loader
 from sonar.model_executor.model_loader.reload.inplace import reload_weights
+from sonar.model_executor.model_loader.utils import log_layer_backends
 from sonar.model_executor.models.interfaces import requires_raw_input_tokens
 from sonar.model_executor.offloader import (
     create_offloader,
@@ -416,6 +417,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                     sonar_config=self.sonar_config,
                     model_config=self.sonar_config.model_config,
                 )
+            log_layer_backends(self.model, self.sonar_config.model_config)
             if self.lora_config:
                 self.model = self.load_lora_model(self.model, self.sonar_config, self.device)
 
@@ -428,6 +430,10 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                 with self.draft_context(), self.jit_warmup_registry.activate():
                     self.speculator.load_model(self.model)
                     assert self.speculative_config is not None
+                    log_layer_backends(
+                        self.speculator.model,
+                        self.speculative_config.draft_model_config,
+                    )
                     # The drafter never runs its MoE layers in this mode.
                     if not self.speculative_config.prefill_context_kv_only:
                         eplb_models_added = self.eplb.maybe_register_speculator(

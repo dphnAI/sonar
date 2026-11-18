@@ -18,5 +18,156 @@ __all__ = ["CompressedTensorsWNA4Int"]
 class CompressedTensorsWNA4Int(CompressedTensorsWNA8Int):
     """INT4 activation variant of the Humming WNA8 scheme."""
 
-    _kernel_backends_being_used: set[str] = set()
-    _scheme_name = "WNA4Int"
+    @classmethod
+    def get_min_capability(cls) -> int:
+        return 75
+
+    def _build_input_quant_config(self) -> dict | None:
+        """Build the config dict that BaseInputSchema.from_config expects."""
+        if self.input_quant is None:
+            return None
+        iq = self.input_quant
+        type_val = iq.type.value if hasattr(iq.type, "value") else iq.type
+        strategy_val = iq.strategy.value if hasattr(iq.strategy, "value") else iq.strategy
+        return {
+            "num_bits": iq.num_bits,
+            "type": type_val,
+            "strategy": strategy_val,
+            "symmetric": iq.symmetric,
+            "dynamic": iq.dynamic,
+            "group_size": iq.group_size or 0,
+            "quant_method": "compressed-tensors",
+            "format": "int-quantized",
+        }
+
+    def create_weights(
+        self,
+        layer: torch.nn.Module,
+        output_size: int,
+        input_size: int,
+        output_partition_sizes: list[int],
+        input_size_per_partition: int,
+        params_dtype: torch.dtype,
+        weight_loader: Callable,
+        **kwargs,
+    ):
+        output_size_per_partition = sum(output_partition_sizes)
+        layer.input_size_per_partition = input_size_per_partition
+        layer.output_size_per_partition = output_size_per_partition
+        layer.output_partition_sizes = output_partition_sizes
+        layer.params_dtype = params_dtype
+
+        mp_config = MPLinearLayerConfig(
+            full_weight_shape=(input_size, output_size),
+            partition_weight_shape=(
+                input_size_per_partition,
+                output_size_per_partition,
+            ),
+            weight_type=self.quant_type,
+            act_type=params_dtype,
+            group_size=self.group_size,
+            zero_points=not self.symmetric,
+        )
+
+        kernel_type = choose_mp_linear_kernel(mp_config)
+        if kernel_type.__name__ not in self._kernel_backends_being_used:
+            logger.debug("Using %s for CompressedTensorsWNA4Int", kernel_type.__name__)
+            self._kernel_backends_being_used.add(kernel_type.__name__)
+
+        input_quant_config = self._build_input_quant_config()
+        if input_quant_config is not None:
+            layer._humming_input_quant_config = input_quant_config
+
+        # --- weight parameters ---
+        group_size = self.group_size if self.group_size != -1 else input_size
+        row_parallel = input_size != input_size_per_partition
+        partition_scales = not marlin_repeat_scales_on_all_ranks(self.group_size, row_parallel)
+        scales_and_zp_size = input_size // group_size
+        if partition_scales:
+            assert input_size_per_partition % group_size == 0
+            scales_and_zp_size = input_size_per_partition // group_size
+
+        packed_input_dim = math.ceil(input_size_per_partition * self.num_bits / 32)
+        layer.register_parameter(
+            "weight_packed",
+            PackedSonarParameter(
+                input_dim=1,
+                output_dim=0,
+                packed_factor=self.pack_factor,
+                packed_dim=1,
+                weight_loader=weight_loader,
+                data=torch.empty(
+                    output_size_per_partition,
+                    packed_input_dim,
+                    dtype=torch.int32,
+                ),
+            ),
+        )
+
+        scale_data = torch.empty(output_size_per_partition, scales_and_zp_size, dtype=params_dtype)
+        if partition_scales:
+            weight_scale = GroupQuantScaleParameter(
+                data=scale_data,
+                output_dim=0,
+                input_dim=1,
+                weight_loader=weight_loader,
+            )
+        else:
+            weight_scale = ChannelQuantScaleParameter(
+                data=scale_data,
+                output_dim=0,
+                weight_loader=weight_loader,
+            )
+        layer.register_parameter("weight_scale", weight_scale)
+
+        if not self.symmetric:
+            packed_output_dim = math.ceil(output_size_per_partition * self.num_bits / 32)
+            zeros_data = torch.zeros(
+                packed_output_dim,
+                scales_and_zp_size,
+                dtype=torch.int32,
+            )
+            if not partition_scales:
+                qzeros = PackedColumnParameter(
+                    output_dim=0,
+                    packed_dim=0,
+                    packed_factor=self.pack_factor,
+                    weight_loader=weight_loader,
+                    data=zeros_data,
+                )
+            else:
+                qzeros = PackedSonarParameter(
+                    input_dim=1,
+                    output_dim=0,
+                    packed_dim=0,
+                    packed_factor=self.pack_factor,
+                    weight_loader=weight_loader,
+                    data=zeros_data,
+                )
+            layer.register_parameter("weight_zero_point", qzeros)
+
+        layer.register_parameter(
+            "weight_shape",
+            BaseSonarParameter(
+                data=torch.empty(2, dtype=torch.int64),
+                weight_loader=weight_loader,
+            ),
+        )
+
+        self.kernel = kernel_type(
+            mp_config,
+            w_q_param_name="weight_packed",
+            w_s_param_name="weight_scale",
+            w_zp_param_name="weight_zero_point",
+        )
+
+    def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
+        self.kernel.process_weights_after_loading(layer)
+
+    def apply_weights(
+        self,
+        layer: torch.nn.Module,
+        x: torch.Tensor,
+        bias: torch.Tensor | None,
+    ) -> torch.Tensor:
+        return self.kernel.apply_weights(layer, x, bias)
