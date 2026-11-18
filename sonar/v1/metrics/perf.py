@@ -1544,7 +1544,12 @@ class PerfMetricsLogging:
             self.debug_logging.observe(perf_stats.debug_stats)
 
     def log(self, log_fn=logger.info, log_prefix: str = "") -> None:
-        if not (self.total_num_flops_per_gpu or self.total_read_bytes_per_gpu or self.total_write_bytes_per_gpu):
+        if not (
+            self.total_num_flops_per_gpu
+            or self.total_read_bytes_per_gpu
+            or self.total_write_bytes_per_gpu
+        ):
+            self.reset()
             return
 
         now = time.monotonic()
