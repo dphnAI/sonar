@@ -539,7 +539,7 @@ def _run_mamba_prefix_cache_mrv2(
     additional_config: dict[str, Any] = GDN_PREFILL_CONFIG,
 ):
     backend = additional_config["gdn_prefill_backend"]
-    internal_checkpoints = backend == "flashinfer" or (backend == "triton" and current_platform.is_cuda())
+    internal_checkpoints = backend == "flashinfer" or (backend == "triton" and current_platform.is_cuda_alike())
     global async_scheduling_mode
     async_scheduling_mode = async_scheduling
     monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
