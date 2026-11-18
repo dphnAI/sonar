@@ -110,9 +110,8 @@ def test_preemptions_and_corrupted_render(manager, caplog_sonar, monkeypatch):
     caplog_sonar.set_level(logging.DEBUG, logger=LOGGER_NAME)
     monkeypatch.setattr("sonar.v1.metrics.loggers.envs.SONAR_COMPUTE_NANS_IN_LOGITS", True)
     it = _iteration(gen_tokens=10)
-    it.num_preempted_reqs = 5
     it.num_corrupted_reqs = 2
-    manager.record(None, it)
+    manager.record(SchedulerStats(num_preempted_reqs=5), it)
 
     line = _log_and_capture(manager, caplog_sonar).getMessage()
     assert "Preemptions: 5" in line
