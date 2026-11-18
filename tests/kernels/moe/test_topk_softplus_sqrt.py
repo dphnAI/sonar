@@ -7,6 +7,7 @@ import torch
 import torch.nn.functional as F
 
 import sonar._custom_ops as ops
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar.model_executor.layers.fused_moe.config import (
     RoutingMethodType,
     get_routing_method_type,
@@ -111,8 +112,8 @@ def _dsv4_moe_config(monkeypatch, default_sonar_config, has_hash_routing, backen
         ("triton_unfused", "UnfusedOAITritonExperts"),
     ],
 )
+@override_parallel_groups(SingleRankGroup())
 def test_hash_routing_backend_selection(
-    dist_init,
     default_sonar_config,
     monkeypatch,
     has_hash_routing,
@@ -133,7 +134,8 @@ def test_hash_routing_backend_selection(
 
 
 @pytest.mark.skipif(not current_platform.is_rocm(), reason="ROCm backend selection")
-def test_hash_routing_rejects_monolithic_without_support(dist_init, default_sonar_config, monkeypatch):
+@override_parallel_groups(SingleRankGroup())
+def test_hash_routing_rejects_monolithic_without_support(default_sonar_config, monkeypatch):
     """A monolithic kernel that does not implement hash routing is rejected."""
     from sonar.model_executor.layers.fused_moe.experts.aiter_mxfp4_w4a16_moe import (
         AiterW4A16ExpertsMonolithic,
@@ -162,7 +164,8 @@ def test_hash_routing_rejects_monolithic_without_support(dist_init, default_sona
     ],
     ids=["naive_ep", "eplb", "all2all"],
 )
-def test_aiter_w4a16_expert_parallel_selection(dist_init, default_sonar_config, monkeypatch, ep_config, supported):
+@override_parallel_groups(SingleRankGroup())
+def test_aiter_w4a16_expert_parallel_selection(default_sonar_config, monkeypatch, ep_config, supported):
     """Naive EP (no all2all, no EPLB) selects the AITER W4A16 monolithic kernel,
     including on hash-routed layers."""
     from dataclasses import replace

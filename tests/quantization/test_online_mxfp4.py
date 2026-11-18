@@ -10,6 +10,7 @@ against the pure-torch reference in `reference_mxfp4.py`.
 import pytest
 import torch
 
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar._aiter_ops import is_aiter_found_and_supported
 from sonar.config.kernel import MoEBackend
 from sonar.config.model import ModelConfig
@@ -264,12 +265,13 @@ def test_online_mxfp4_tp_weight_quant_matches_unsharded(tp_size: int):
         pytest.param(240, 208, id="padding"),
     ],
 )
+@pytest.mark.skip_global_cleanup
+@override_parallel_groups(SingleRankGroup())
 def test_online_mxfp4_moe_matches_quark(
     moe_backend: MoEBackend,
     unpadded_hidden_size: int,
     unpadded_intermediate_size: int,
     default_sonar_config,
-    dist_init,
     monkeypatch,
 ):
     """Ensures `Mxfp4OnlineMoEMethod` (online quantization)
@@ -461,7 +463,9 @@ def test_online_mxfp4_moe_matches_quark(
 
 @pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="Only tested on ROCm/CUDA.")
 @pytest.mark.parametrize("linear_backend", ["emulation", "aiter", "marlin"])
-def test_online_mxfp4_dense_matches_quark(linear_backend: str, default_sonar_config, dist_init, monkeypatch):
+@pytest.mark.skip_global_cleanup
+@override_parallel_groups(SingleRankGroup())
+def test_online_mxfp4_dense_matches_quark(linear_backend: str, default_sonar_config, monkeypatch):
     """Ensures `Mxfp4OnlineLinearMethod` (online quantization)
     and `QuarkOCP_MX` (AMD Quark checkpoints) produce the same weights,
     with same linear backend used.

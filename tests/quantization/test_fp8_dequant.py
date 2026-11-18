@@ -16,6 +16,7 @@ cold-start addresses."""
 import pytest
 import torch
 
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar.model_executor.layers.linear import (
     MergedColumnParallelLinear,
     ReplicatedLinear,
@@ -37,7 +38,10 @@ from sonar.model_executor.utils import get_live_param
 from sonar.utils.math_utils import cdiv
 from sonar.utils.torch_utils import set_default_torch_dtype
 
-pytestmark = pytest.mark.skipif(not torch.cuda.is_available(), reason="FP8 linear kernels need a GPU")
+pytestmark = [
+    pytest.mark.skipif(not torch.cuda.is_available(), reason="FP8 linear kernels need a GPU"),
+    pytest.mark.skip_global_cleanup,
+]
 
 _DEVICE = torch.device("cuda")
 # q_a / kv_a-like shards of unequal sizes; the last ends in a partial block
@@ -48,7 +52,8 @@ _SCALE = {"block": "weight_scale_inv", "tensor": "weight_scale"}
 
 
 @pytest.fixture
-def model_config(dist_init):
+@override_parallel_groups(SingleRankGroup())
+def model_config():
     from sonar.config import ModelConfig, SonarConfig, set_current_sonar_config
 
     config = ModelConfig("facebook/opt-125m", dtype="bfloat16", skip_tokenizer_init=True)

@@ -64,6 +64,11 @@ def pytest_runtest_setup(item):
     # starts clean: no file inherits the GPU memory another file left cached.
     new_file = item.path != _last_path
     _last_path = item.path
-    if new_file or item.path.name in NEEDS_CLEAN_ENTRY or "dist_init" in item.fixturenames:
+    if (
+        new_file
+        or item.path.name in NEEDS_CLEAN_ENTRY
+        or "dist_init" in item.fixturenames
+        or getattr(item.obj, "_uses_single_rank_groups", False)
+    ):
         reset_workspace_manager()
         cleanup_dist_env_and_memory()

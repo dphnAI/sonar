@@ -11,6 +11,11 @@ from typing import Any
 import pytest
 import torch
 
+from tests.quantization.utils import (
+    is_quant_method_supported,
+    load_model_without_sonar_runner,
+)
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar import _custom_ops as ops
 from sonar.config import set_current_sonar_config
 from sonar.config.cache import CacheConfig
@@ -140,7 +145,9 @@ def test_humming_fp8_matches_checkpoint_forward(tmp_path, dist_init, workspace_i
 @pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="DSV4.1 requires CUDA or ROCm")
 @pytest.mark.parametrize("tp_rank", [0, 1])
 @pytest.mark.parametrize("scale_dtype", [torch.uint8, torch.float8_e8m0fnu])
-def test_deepseek_v41_mxfp8_scale_loading(dist_init, default_sonar_config, monkeypatch, tmp_path, tp_rank, scale_dtype):
+@pytest.mark.skip_global_cleanup
+@override_parallel_groups(SingleRankGroup())
+def test_deepseek_v41_mxfp8_scale_loading(default_sonar_config, monkeypatch, tmp_path, tp_rank, scale_dtype):
     """Expand linear scales before TP slicing, including padded shared experts."""
     from transformers import LlamaConfig
 
@@ -802,12 +809,13 @@ def test_scaled_fp8_quant(dtype) -> None:
 #
 # this is the case for marlin as well as per-tensor Fp8MoEMethod
 @pytest.mark.parametrize("use_marlin", [False])  # skip True
+@pytest.mark.skip_global_cleanup
+@override_parallel_groups(SingleRankGroup())
 def test_fp8_reloading(
     default_sonar_config,
     method_cls,
     weight_block_size,
     use_marlin,
-    dist_init,
     monkeypatch,
 ):
     # NOTE(rob): this test fails when using DeepGEMM because the
