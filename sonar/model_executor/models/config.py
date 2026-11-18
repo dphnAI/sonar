@@ -441,6 +441,7 @@ class UnlimitedOCRForCausalLMConfig(VerifyAndUpdateConfig):
     def _configure_v2(sonar_config: "SonarConfig") -> None:
         from sonar.compilation.breakable_cudagraph import is_breakable_cudagraph_enabled
         from sonar.config.compilation import CompilationMode, CUDAGraphMode
+        from sonar.platforms import current_platform
         from sonar.v1.attention.backends.registry import AttentionBackendEnum
 
         # Generic JIT warmup submits text-only requests, which DASH cannot use.
@@ -482,20 +483,26 @@ class UnlimitedOCRForCausalLMConfig(VerifyAndUpdateConfig):
             if enabled:
                 raise ValueError(f"Unlimited-OCR-2 does not support {feature}")
         sonar_config.cache_config.enable_prefix_caching = False
-        backend = sonar_config.attention_config.backend or AttentionBackendEnum.FLASH_ATTN
+        backend = sonar_config.attention_config.backend or (
+            AttentionBackendEnum.ROCM_AITER_FA if current_platform.is_rocm() else AttentionBackendEnum.FLASH_ATTN
+        )
         if backend not in (
             AttentionBackendEnum.FLASH_ATTN,
             AttentionBackendEnum.FLASHINFER,
+            AttentionBackendEnum.ROCM_AITER_FA,
         ):
-            raise ValueError("Unlimited-OCR-2 supports FLASH_ATTN or FLASHINFER")
+            raise ValueError("Unlimited-OCR-2 supports FLASH_ATTN, FLASHINFER or ROCM_AITER_FA")
         text_config = sonar_config.model_config.hf_config.text_config
         text_config.unlimited_ocr2_attention_backend = backend.name
         if backend == AttentionBackendEnum.FLASHINFER:
             compilation.cudagraph_num_of_warmups = max(1, compilation.cudagraph_num_of_warmups)
         # DASH owns sparse selection and compute. Reuse Triton's paged-cache
-        # metadata, including R-SWA reclamation, for both compute backends.
+        # metadata, including R-SWA reclamation, for all compute backends.
         sonar_config.attention_config.backend = AttentionBackendEnum.TRITON_ATTN
         logger.info("Unlimited-OCR-2 DASH compute backend: %s", backend.name)
+        mm_config = sonar_config.model_config.multimodal_config
+        if current_platform.is_rocm() and mm_config is not None and mm_config.mm_encoder_attn_backend is None:
+            mm_config.mm_encoder_attn_backend = AttentionBackendEnum.ROCM_AITER_FA
         UnlimitedOCRForCausalLMConfig._configure_vision(sonar_config)
         logger.info(
             "Unlimited-OCR-2: output KV window=%s; input KV is retained for DASH.",

@@ -11,6 +11,7 @@ from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.cache import MultiModalProcessorOnlyCache
 from sonar.multimodal.processing.context import TimingContext
 from sonar.multimodal.processing.inputs import ProcessorInputs
+from sonar.platforms import current_platform
 from sonar.transformers_utils.processors.deepseek_ocr import calculate_aspect_ratios
 
 from .test_common import _assert_inputs_equal
@@ -306,3 +307,16 @@ def test_v2_preprocessed_features_validate_page_layout_at_admission():
                 processor.process_inputs("invalid", invalid, SamplingParams(), ("generate",))
     finally:
         renderer.shutdown()
+
+
+@pytest.mark.skipif(not current_platform.is_rocm(), reason="requires ROCm AITER CK")
+def test_v2_rocm_defaults_select_aiter_for_dash_and_vision():
+    from sonar.engine.arg_utils import EngineArgs
+    from sonar.v1.attention.backends.registry import AttentionBackendEnum
+
+    config = EngineArgs(model="baidu/Unlimited-OCR-2", enforce_eager=True).create_engine_config()
+    assert config.model_config.hf_text_config.unlimited_ocr2_attention_backend == "ROCM_AITER_FA"
+    assert config.attention_config.backend == AttentionBackendEnum.TRITON_ATTN
+    mm_config = config.model_config.multimodal_config
+    assert mm_config is not None
+    assert mm_config.mm_encoder_attn_backend == AttentionBackendEnum.ROCM_AITER_FA
