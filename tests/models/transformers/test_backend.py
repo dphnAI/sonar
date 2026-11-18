@@ -285,8 +285,8 @@ def test_sinks(hf_runner: type[HfRunner], sonar_runner: type[SonarRunner]) -> No
     """
     from sonar.platforms import current_platform
 
-    if not current_platform.has_device_capability(90):
-        pytest.skip("Attention sinks need FlashAttention 3 or TRTLLM attention")
+    if not (current_platform.is_xpu() or current_platform.has_device_capability(90)):
+        pytest.skip("Attention sinks need FlashAttention 3, TRTLLM or XPU attention")
 
     model = "tiny-random/gpt-oss-bf16"
     with sonar_runner(model, model_impl="transformers", max_model_len=1024, enforce_eager=True) as model_test:
