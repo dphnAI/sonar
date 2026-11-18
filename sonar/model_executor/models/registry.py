@@ -480,6 +480,10 @@ _MULTIMODAL_MODELS = {
         "sonar.models.kimi_k3",
         "KimiK3ForConditionalGeneration",
     ),
+    "Inkling2ForConditionalGeneration": (
+        "sonar.models.inkling2",
+        "Inkling2ForConditionalGeneration",
+    ),
     "KimiK31ForConditionalGeneration": (
         "sonar.models.kimi_k3",
         "KimiK3ForConditionalGeneration",
@@ -712,6 +716,7 @@ _SPECULATIVE_DECODING_MODELS = {
         "sonar.models.kimi_k3.nvidia.dspark_mla",
         "K3DSparkForCausalLM",
     ),
+    "Inkling2DSparkModel": ("sonar.models.inkling2", "Inkling2DSparkModel"),
     "MuseSparkDSparkModel": (
         "sonar.models.muse_spark",
         "MuseSparkDSparkForCausalLM",

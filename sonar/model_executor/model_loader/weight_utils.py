@@ -272,7 +272,10 @@ def get_quant_config(model_config: ModelConfig, load_config: LoadConfig) -> Quan
         # not contain the per-layer quantized_layers map.  Newer checkpoints
         # embed it directly; older ones keep it only in hf_quant_config.json.
         # If it is missing, fall through to the file-based loading path.
-        if model_config.quantization == "modelopt_mixed" and "quantized_layers" not in hf_quant_config:
+        if (model_config.quantization == "modelopt_mixed" and "quantized_layers" not in hf_quant_config) or (
+            # Inkling2's per-tensor precisions are only in hf_quant_config.json.
+            model_config.quantization == "inkling2" and "model" not in hf_quant_config
+        ):
             pass  # fall through to file-based loading below
         else:
             return make_checkpoint_config(hf_quant_config)
