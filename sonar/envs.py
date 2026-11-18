@@ -173,6 +173,7 @@ if TYPE_CHECKING:
     SONAR_ROCM_FP8_PADDING: bool = True
     SONAR_ROCM_MOE_PADDING: bool = True
     SONAR_ROCM_SHUFFLE_KV_CACHE_LAYOUT: bool = False
+    SONAR_ROCM_ENGRAM_HIP_VMM: bool = False
     SONAR_ROCM_PARALLEL_INDEX_TOPK: bool = False
     SONAR_ENABLE_V1_MULTIPROCESSING: bool = True
     SONAR_LOG_BATCHSIZE_INTERVAL: float = -1
@@ -1341,6 +1342,11 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_ROCM_SHUFFLE_KV_CACHE_LAYOUT": lambda: (
         os.getenv("SONAR_ROCM_SHUFFLE_KV_CACHE_LAYOUT", "False").lower() in ("true", "1")
     ),
+    # Share DP-shared Engram host tables (EngramConfig.dp_shared_memory) as
+    # HIP VMM host memory instead of /dev/shm. Disabled by default: on some
+    # amdgpu drivers (e.g. 6.16.6) a peer's access to the imported memory
+    # keeps it allocated after every process exits (ROCm/rocm-systems#13573).
+    "SONAR_ROCM_ENGRAM_HIP_VMM": lambda: os.getenv("SONAR_ROCM_ENGRAM_HIP_VMM", "False").lower() in ("true", "1"),
     # Custom quick allreduce kernel for MI3* cards
     # Choice of quantization level: FP, INT8, INT6, INT4, INT3 or NONE
     # Recommended for large models to get allreduce
@@ -2279,6 +2285,8 @@ def compile_factors() -> dict[str, object]:
         "SONAR_SKIP_VERSION_SUFFIX",
         "FORCE_COLOR",
         "SONAR_REQUEST_BODY_LOG_LEVEL",
+        # Where Engram host tables live; the GPU views and graphs are the same.
+        "SONAR_ROCM_ENGRAM_HIP_VMM",
     }
 
     from sonar.config.utils import normalize_value
