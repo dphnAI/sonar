@@ -12,7 +12,6 @@ import torch
 from sonar.model_executor.models.diffusion_gemma import (
     _MASKED_LOGIT,
     DiffusionGemmaRequestStates,
-    _concat_logprob_stashes,
     _denoise_temperature,
     _mask_rows_to_allowed,
     _store_self_conditioning,
@@ -27,6 +26,7 @@ from sonar.model_executor.models.diffusion_gemma_sampler import (
 from sonar.model_executor.warmup.jit_warmup import JitWarmupRegistry
 from sonar.platforms import current_platform
 from sonar.v1.outputs import LogprobsTensors
+from sonar.v1.worker.gpu.sample.logprob import concat_logprob_stashes
 
 pytestmark = pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="the sampler state lives on the GPU")
 
@@ -36,7 +36,9 @@ MAX_REQS = 4
 MAX_STEPS = 48
 
 
-def _states(max_num_reqs: int = MAX_REQS, stability_threshold: int = 2) -> DiffusionGemmaRequestStates:
+def _states(
+    max_num_reqs: int = MAX_REQS, stability_threshold: int = 2
+) -> DiffusionGemmaRequestStates:
     return DiffusionGemmaRequestStates(
         max_num_reqs=max_num_reqs,
         canvas_length=CL,
@@ -201,7 +203,11 @@ def _denoise_once(
         keep,
         probs.view(n, width, -1) if probs is not None else None,
         states.pin_mask[:, :width],
-        (torch.zeros(VOCAB, 4, dtype=embed_dtype, device=device) if embed_weight is None else embed_weight),
+        (
+            torch.zeros(VOCAB, 4, dtype=embed_dtype, device=device)
+            if embed_weight is None
+            else embed_weight
+        ),
         torch.tensor(1.0, dtype=embed_dtype, device=device),
         sc_vocab_start=0,
         sc_vocab_end=VOCAB,
@@ -403,7 +409,10 @@ def test_jit_warmup_covers_every_serving_variant():
     registry.warmup()
 
     def num_variants() -> list[int]:
-        return [sum(len(cache[0]) for cache in d.kernel.device_caches.values()) for d in dispatchers]
+        return [
+            sum(len(cache[0]) for cache in d.kernel.device_caches.values())
+            for d in dispatchers
+        ]
 
     warmed = num_variants()
     assert all(warmed)
@@ -489,7 +498,7 @@ def test_stashes_of_different_widths_join():
     # logprobs converged in different steps, so their stashes differ in width.
     wide, narrow = _stash(2, 11, 100), _stash(3, 3, 0)
 
-    out = _concat_logprob_stashes([narrow, wide], [0, 3])
+    out = concat_logprob_stashes([narrow, wide], [0, 3])
 
     assert out.logprob_token_ids.shape == (5, 11)
     assert out.logprobs.shape == (5, 11)
