@@ -64,7 +64,9 @@ MESSAGES = [
     HYBRID_MTP_MODELS,
 )
 @pytest.mark.parametrize("enable_prefix_caching", [False, True])
-def test_mtp_speculative_mixed_batch_short_prefill(sonar_runner, model_name, enable_prefix_caching):
+def test_mtp_speculative_mixed_batch_short_prefill(
+    sonar_runner, model_name, enable_prefix_caching
+):
     """Test to ensure MTP speculative decoding correctly handles
     short prefill chunks that fall below the reorder_batch_threshold."""
     # Set so large that both prefills will be classified as decodes in a mixed batch
@@ -109,8 +111,12 @@ def test_mtp_speculative_mixed_batch_short_prefill(sonar_runner, model_name, ena
             print(f"Generated text: {generated_text!r}")
             responses.append(generated_text)
 
-        assert "64" in responses[0], "The first response should contain the correct value of 64."
-        assert "43" in responses[1], "The second response should contain the correct value of 42+1=43."
+        assert "64" in responses[0], (
+            "The first response should contain the correct value of 64."
+        )
+        assert "43" in responses[1], (
+            "The second response should contain the correct value of 42+1=43."
+        )
 
 
 def _get_mamba_block_size(llm) -> int:
@@ -155,12 +161,16 @@ def test_qwen_mtp_mamba_prefix_cache_hit_is_bounded(sonar_runner, monkeypatch):
     ) as runner:
         llm = runner.get_llm()
         block_size = _get_mamba_block_size(llm)
-        manual, codes = _build_access_code_manual(llm.get_tokenizer(), 2 * block_size - 192)
+        manual, codes = _build_access_code_manual(
+            llm.get_tokenizer(), 2 * block_size - 192
+        )
         manual_tokens = len(llm.get_tokenizer().encode(manual))
         assert block_size < manual_tokens < 2 * block_size
 
         wave1_prompts = [
-            manual + f"\nDescribe the audit procedure for vault-{i:02d} in detail.\nAnswer:" for i in range(len(codes))
+            manual
+            + f"\nDescribe the audit procedure for vault-{i:02d} in detail.\nAnswer:"
+            for i in range(len(codes))
         ]
         decode_tokens = 2 * block_size - manual_tokens + 96
         wave1_params = SamplingParams(
@@ -172,7 +182,9 @@ def test_qwen_mtp_mamba_prefix_cache_hit_is_bounded(sonar_runner, monkeypatch):
         wave1_outputs = llm.generate(wave1_prompts, wave1_params)
 
         wave2_prompts = [
-            prompt + output.outputs[0].text + f"\n\nWhat is the access code for vault-{i:02d}? Answer:"
+            prompt
+            + output.outputs[0].text
+            + f"\n\nWhat is the access code for vault-{i:02d}? Answer:"
             for i, (prompt, output) in enumerate(zip(wave1_prompts, wave1_outputs))
         ]
         warm_params = SamplingParams(temperature=0.0, max_tokens=24, stop=["\n"])
@@ -186,8 +198,14 @@ def test_qwen_mtp_mamba_prefix_cache_hit_is_bounded(sonar_runner, monkeypatch):
         cold_outputs = llm.generate(wave2_prompts, cold_params)
 
     cached_tokens = [output.num_cached_tokens for output in warm_outputs]
-    assert max(cached_tokens) == block_size
+    # Wave 1 decodes past 2 * block_size, and the Mamba state at the last
+    # boundary crossed in decode is cached, so wave 2 resumes there.
+    assert max(cached_tokens) == 2 * block_size
 
     for arm, outputs in (("warm", warm_outputs), ("cold", cold_outputs)):
-        missed = [i for i, (code, output) in enumerate(zip(codes, outputs)) if code not in output.outputs[0].text]
+        missed = [
+            i
+            for i, (code, output) in enumerate(zip(codes, outputs))
+            if code not in output.outputs[0].text
+        ]
         assert not missed, f"{arm} cache missed access codes for prompts {missed}"
