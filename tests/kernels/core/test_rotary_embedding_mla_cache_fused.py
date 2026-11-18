@@ -8,6 +8,7 @@ import pytest
 import torch
 
 from sonar import _custom_ops as ops
+from sonar import ir
 from sonar.model_executor.layers.rotary_embedding import RotaryEmbedding
 from sonar.platforms import current_platform
 from sonar.utils.torch_utils import set_random_seed
@@ -184,8 +185,10 @@ def test_concat_and_cache_mla_rope_fused(
         # when dtype is FP16. The torch-native implementation implicitly upcasts
         # FP16 x FP16 multiplications to FP32 before downcasting them, which leads
         # to notable output divergences.
-        # Clone the tensors because the implementation modifies them in-place
-        ref_q_pe, ref_k_pe = rope.forward_hip(positions, query.clone(), k_pe.clone())
+        # Clone the tensors because the implementation modifies them in-place.
+        # RoPE dispatches through Sonar IR, so pin the reference to AITER.
+        with ir.ops.rotary_embedding.set_priority(["aiter", "sonar_c", "native"]):
+            ref_q_pe, ref_k_pe = rope.forward_hip(positions, query.clone(), k_pe.clone())
     else:
         # NOTE(woosuk): The reference implementation should be executed first
         # because the custom kernel is in-place.

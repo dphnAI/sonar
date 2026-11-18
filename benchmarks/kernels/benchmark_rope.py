@@ -5,8 +5,10 @@ from itertools import accumulate
 import nvtx
 import torch
 
-from sonar.model_executor.layers.rotary_embedding import RotaryEmbedding, get_rope
-from sonar.platforms import current_platform
+from sonar import ir
+from sonar.benchmarks.lib.utils import default_sonar_config
+from sonar.model_executor.layers.rotary_embedding import get_rope
+from sonar.triton_utils import triton
 from sonar.utils.argparse_utils import FlexibleArgumentParser
 
 
@@ -38,20 +40,44 @@ def benchmark_rope_kernels_multi_lora(
         is_neox_style,
         {"rope_type": "linear", "factor": tuple(scaling_factors)},
     )
-    # non-batched RoPE takes only one scaling factor, we create multiple
-    # instances to simulate the same behavior
-    non_batched_ropes: list[RotaryEmbedding] = []
-    for scaling_factor in scaling_factors:
-        non_batched_ropes.append(
-            get_rope(
-                head_size,
-                rotary_dim,
-                max_position,
-                base,
-                is_neox_style,
-                {"rope_type": "linear", "factor": (scaling_factor,)},
+    @default_sonar_config()
+    def benchmark(batch_size, seq_len, num_heads, provider):
+        dtype = torch.bfloat16
+        max_position = 8192
+        rope_parameters = {"partial_rotary_factor": rotary_dim / head_size}
+        rope = get_rope(head_size, max_position, is_neox_style, rope_parameters)
+        rope = rope.to(dtype=dtype, device=device)
+        cos_sin_cache = rope.cos_sin_cache.to(dtype=torch.float, device=device)
+
+        positions = torch.randint(0, max_position, (batch_size, seq_len), device=device)
+        query = torch.randn((batch_size, seq_len, num_heads * head_size), dtype=dtype, device=device)
+        key = torch.randn_like(query)
+
+        quantiles = [0.5, 0.2, 0.8]
+
+        if provider == "torch":
+            ms, min_ms, max_ms = triton.testing.do_bench(
+                lambda: rope.forward_native(positions, query.clone(), key.clone()),
+                quantiles=quantiles,
             )
-        )
+        elif provider == "flashinfer":
+            ms, min_ms, max_ms = triton.testing.do_bench(
+                lambda: torch.ops.sonar.flashinfer_rotary_embedding(
+                    positions,
+                    query.clone(),
+                    key.clone(),
+                    head_size,
+                    cos_sin_cache,
+                    is_neox_style,
+                ),
+                quantiles=quantiles,
+            )
+        else:
+            with ir.ops.rotary_embedding.set_priority(["sonar_c", "native"]):
+                ms, min_ms, max_ms = triton.testing.do_bench(
+                    lambda: rope.forward_cuda(positions, query.clone(), key.clone()),
+                    quantiles=quantiles,
+                )
 
     positions = torch.randint(0, max_position, (batch_size, seq_len))
     query = torch.randn(batch_size, seq_len, num_heads * head_size, dtype=dtype)

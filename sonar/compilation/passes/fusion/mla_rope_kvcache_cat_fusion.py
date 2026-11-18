@@ -95,6 +95,7 @@ class MLARoPEKVCacheCatPattern(SonarPatternReplacement):
         self.use_flashinfer = use_flashinfer
         self._ln = _encode_layer_name(self.layer_name)
 
+        self.rope_matcher: MatcherDeepseekScalingRotaryEmbedding | MatcherRotaryEmbedding
         if use_deepseek_scaling:
             self.rope_matcher = MatcherDeepseekScalingRotaryEmbedding(
                 is_neox=self.is_neox,
@@ -104,7 +105,7 @@ class MLARoPEKVCacheCatPattern(SonarPatternReplacement):
                 use_flashinfer=self.use_flashinfer,
             )
         else:
-            self.rope_matcher = MatcherRotaryEmbedding(  # type: ignore
+            self.rope_matcher = MatcherRotaryEmbedding(
                 is_neox=self.is_neox,
                 head_size=self.qk_rope_head_dim,
                 num_heads=self.num_heads,

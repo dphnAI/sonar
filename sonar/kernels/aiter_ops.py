@@ -7,7 +7,9 @@ from torch import Tensor
 from torch.library import Library
 
 from sonar import ir
+from sonar._aiter_ops import is_aiter_found_and_supported
 from sonar.platforms import current_platform
+from sonar.utils.math_utils import next_power_of_2
 from sonar.utils.torch_utils import direct_register_custom_op
 
 current_platform.import_kernels()
@@ -31,6 +33,21 @@ direct_register_aiter_op = functools.partial(direct_register_custom_op, target_l
 
 AITER_SUPPORTED = is_aiter_found()
 """Most kernels in this file are supported if AITER is installed."""
+
+AITER_ROTARY_SUPPORTED = is_aiter_found_and_supported()
+"""AITER rotary kernels need a supported ROCm arch; enablement is by priority."""
+
+
+def aiter_rotary_supported_args(
+    positions: Tensor,
+    query: Tensor,
+    key: Tensor,
+    head_size: int,
+    cos_sin_cache: Tensor,
+    is_neox: bool,
+) -> bool:
+    # AITER's Triton RoPE needs full rotary and a power-of-2 head size.
+    return cos_sin_cache.shape[-1] == head_size and next_power_of_2(head_size) == head_size
 
 
 def flatten_to_2d_is_free(x: Tensor) -> bool:
@@ -170,3 +187,77 @@ direct_register_aiter_op(
     op_func=_rocm_aiter_rmsnorm2d_fwd_with_add_impl,
     fake_impl=_rocm_aiter_rmsnorm2d_fwd_with_add_fake,
 )
+
+
+def _rotary_embedding_impl(
+    positions: Tensor,
+    query: Tensor,
+    key: Tensor,
+    head_size: int,
+    cos_sin_cache: Tensor,
+    is_neox: bool,
+) -> tuple[Tensor, Tensor]:
+    # Out-of-place, so lowering needs no defensive copies of query/key.
+    from aiter.ops.triton.rope.rope import rope_cached_thd_positions_2c_fwd
+
+    num_tokens = positions.numel()
+    cos, sin = cos_sin_cache.chunk(2, dim=-1)
+    query_out, key_out = rope_cached_thd_positions_2c_fwd(
+        query.view(num_tokens, -1, head_size),
+        key.view(num_tokens, -1, head_size),
+        cos,
+        sin,
+        positions.view(num_tokens),
+        0 if is_neox else 1,
+        reuse_freqs_front_part=True,
+        nope_first=False,
+    )
+    return query_out.view(query.shape), key_out.view(key.shape)
+
+
+def _rotary_embedding_fake(
+    positions: Tensor,
+    query: Tensor,
+    key: Tensor,
+    head_size: int,
+    cos_sin_cache: Tensor,
+    is_neox: bool,
+) -> tuple[Tensor, Tensor]:
+    return torch.empty_like(query), torch.empty_like(key)
+
+
+direct_register_aiter_op(
+    op_name="rotary_embedding",
+    op_func=_rotary_embedding_impl,
+    fake_impl=_rotary_embedding_fake,
+)
+
+
+def rotary_embedding_functional(
+    positions: Tensor,
+    query: Tensor,
+    key: Tensor,
+    head_size: int,
+    cos_sin_cache: Tensor,
+    is_neox: bool,
+) -> tuple[Tensor, Tensor]:
+    return torch.ops.sonar_aiter.rotary_embedding(positions, query, key, head_size, cos_sin_cache, is_neox)
+
+
+@ir.ops.rotary_embedding.register_impl(
+    "aiter",
+    supported=AITER_ROTARY_SUPPORTED,
+    supports_args=aiter_rotary_supported_args,
+    inplace=True,
+    functional_impl=rotary_embedding_functional,
+)
+def rotary_embedding(
+    positions: Tensor,
+    query: Tensor,
+    key: Tensor,
+    head_size: int,
+    cos_sin_cache: Tensor,
+    is_neox: bool,
+) -> tuple[Tensor, Tensor]:
+    torch.ops.sonar.rocm_aiter_triton_rotary_embedding(positions, query, key, head_size, cos_sin_cache, is_neox)
+    return query, key
