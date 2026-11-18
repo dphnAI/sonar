@@ -1895,7 +1895,15 @@ class SupportsEncoderCudaGraph(Protocol):
         `encoder_cudagraph_max_vision_items_per_batch` are not explicitly
         specified by the user.
         """
-        ...
+        # Min: about one small image (224x224, patch_size=14, 2x2 merge ->
+        # 64 tokens).
+        return (
+            64,
+            min(
+                sonar_config.scheduler_config.max_num_batched_tokens,
+                sonar_config.model_config.max_model_len,
+            ),
+        )
 
     def get_encoder_cudagraph_item_specs(
         self,

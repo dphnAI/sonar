@@ -16,7 +16,6 @@ import torch
 from sonar.model_executor.models.interfaces import SupportsEncoderCudaGraph
 
 if TYPE_CHECKING:
-    from sonar.config import SonarConfig
     from sonar.config.multimodal import MultiModalConfig
     from sonar.models.minimax_m3.common.vision_tower import MiniMaxVLVisionModel
     from sonar.v1.worker.encoder_cudagraph_defs import (
@@ -83,22 +82,13 @@ class MiniMaxM3EncoderCudaGraphMixin(SupportsEncoderCudaGraph):
             ],
             out_hidden_size=self.vision_tower.out_hidden_size,
             padding_logics={
-                **MMEncoderAttention.get_cu_seqlens_padding_logics(backend, "cu_seqlens"),
+                **MMEncoderAttention.get_cu_seqlens_padding_logics(
+                    backend, "cu_seqlens"
+                ),
                 "rotary_cos": pad_rope_planes,
                 "rotary_sin": pad_rope_planes,
             },
         )
-
-    def get_encoder_cudagraph_budget_range(
-        self,
-        sonar_config: "SonarConfig",
-    ) -> tuple[int, int]:
-        min_budget = 64
-        max_budget = min(
-            sonar_config.scheduler_config.max_num_batched_tokens,
-            sonar_config.model_config.max_model_len,
-        )
-        return (min_budget, max_budget)
 
     @staticmethod
     def _get_grid_thw_list(mm_kwargs: dict[str, Any]) -> list[list[int]]:
