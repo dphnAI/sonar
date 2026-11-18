@@ -482,6 +482,7 @@ class CoreEngineActorManager:
         from ray.util.scheduling_strategies import PlacementGroupSchedulingStrategy
 
         from sonar.v1.engine.core import DPMoEEngineCoreActor, EngineCoreActor
+        from sonar.v1.executor.ray_utils import init_ray
 
         dp_size = sonar_config.parallel_config.data_parallel_size
         actor_class = DPMoEEngineCoreActor if dp_size > 1 and sonar_config.model_config.is_moe else EngineCoreActor
@@ -507,7 +508,7 @@ class CoreEngineActorManager:
         if ray.is_initialized():
             logger.info("Ray is already initialized. Skipping Ray initialization.")
         else:
-            ray.init()
+            init_ray()
 
         parallel_config = sonar_config.parallel_config
         if parallel_config.enable_elastic_ep:
