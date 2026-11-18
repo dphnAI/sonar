@@ -5,14 +5,13 @@ import gc
 import random
 import string
 import sys
-import weakref
 
 import pytest
 import torch
 from PIL import Image
 
-from sonar import LLM, SamplingParams
-from sonar.distributed import cleanup_dist_env_and_memory
+from tests.models.registry import HF_EXAMPLE_MODELS
+from sonar import SamplingParams
 from sonar.platforms import current_platform
 from sonar.renderers.chat_utils import ChatCompletionMessageParam
 from sonar.transformers_utils.utils import maybe_model_redirect
@@ -95,31 +94,24 @@ def _format_mib(num_bytes: int | None) -> str:
 
 
 @pytest.fixture(scope="function")
-def llm(monkeypatch):
+def llm(sonar_runner, monkeypatch):
+    # In process, so the tests can measure memory and read the worker's state.
     monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
+    extra_kwargs = {}
+    if current_platform.is_rocm():
+        extra_kwargs["attention_backend"] = "TRITON_ATTN"
 
-    # pytest caches the fixture so we use weakref.proxy to
-    # enable garbage collection
-    llm_kwargs = dict(
-        model=maybe_model_redirect(MODEL_NAME),
+    with sonar_runner(
+        maybe_model_redirect(MODEL_NAME),
         enforce_eager=True,
+        enable_chunked_prefill=None,
         max_model_len=MAX_MODEL_LEN,
         max_num_seqs=REQUESTS_PER_ROUND,
         limit_mm_per_prompt={"image": 1},
-        seed=0,
-        disable_log_stats=True,
         gpu_memory_utilization=0.8,
-    )
-    if current_platform.is_rocm():
-        llm_kwargs["attention_backend"] = "TRITON_ATTN"
-
-    llm = LLM(**llm_kwargs)
-
-    yield weakref.proxy(llm)
-
-    del llm
-
-    cleanup_dist_env_and_memory()
+        **extra_kwargs,
+    ) as runner:
+        yield runner.llm
 
 
 @pytest.mark.core_model
