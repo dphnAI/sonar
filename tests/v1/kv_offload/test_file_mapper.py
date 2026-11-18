@@ -24,8 +24,14 @@ def make_mapper_from_offloading_spec(**kwargs) -> FileMapper:
             name=kwargs.get("model_name", "test-model"),
             dtype=kwargs.get("dtype", "float16"),
         ),
-        cache=SimpleNamespace(tokens_per_hash=kwargs.get("tokens_per_hash", 16)),
-        parallel=SimpleNamespace(
+        cache=OffloadingCacheConfig(
+            tokens_per_hash=kwargs.get("tokens_per_hash", 16),
+            blocks_per_chunk=kwargs.get("blocks_per_chunk", 1),
+        ),
+        parallel=OffloadingParallelConfig(
+            rank=kwargs.get("rank", 0),
+            world_size=kwargs.get("world_size", 1),
+            local_world_size=kwargs.get("world_size", 1),
             tp_size=kwargs.get("tp_size", 1),
             pp_size=kwargs.get("pp_size", 1),
             pcp_size=kwargs.get("pcp_size", 1),
