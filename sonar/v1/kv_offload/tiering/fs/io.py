@@ -125,7 +125,13 @@ def _store_block(
         try:
             written = os.write(fd, view_slice)
             if written < len(view_slice):
-                raise OSError(f"Short write: expected {len(view_slice)} bytes, wrote {written}")
+                # write(2) sets no errno on a short write, so name the likely
+                # cause. Keep in sync with the message in csrc/fs_io.cpp.
+                raise OSError(
+                    f"Encountered short-write error when writing {dest_path}. "
+                    "This could be a hardware error or the filesystem may be "
+                    "full (ENOSPC)"
+                )
         finally:
             os.close(fd)
         try:
