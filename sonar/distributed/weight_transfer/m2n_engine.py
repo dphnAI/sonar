@@ -454,6 +454,8 @@ class M2NWeightTransferEngine(WeightTransferEngine[M2NWeightTransferInitInfo, M2
                 )
             requested.append((name, index))
 
+        from sonar.model_executor.model_loader.reload.direct import mark_loaded
+
         stream = torch.cuda.current_stream()
 
         # Reshard lazily so one `load_weights` invocation sees the complete
@@ -480,6 +482,8 @@ class M2NWeightTransferEngine(WeightTransferEngine[M2NWeightTransferInitInfo, M2
                     # has to have landed before it runs.
                     stream.synchronize()
                     yield name, buffer
+                else:
+                    mark_loaded(self.model, name)  # for the completeness check
 
         has_fallback = any(self._parameter_destinations[index].tensor is None for _, index in requested)
         received_weights = reshard_requested_weights()
