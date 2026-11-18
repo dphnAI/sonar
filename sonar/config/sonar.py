@@ -3173,6 +3173,23 @@ class SonarConfig:
             # gather_sampler_output() drops SamplingMaskTensors: masks come back None.
             blockers.append("return_sampling_mask is set and the batch-sharded gather does not forward sampling masks")
 
+        if self.lora_config is not None:
+            target_modules = self.lora_config.target_modules
+            # Default targets include lm_head. Explicit targets may name it
+            # directly or with a module prefix (e.g. language_model.lm_head).
+            targets_lm_head = target_modules is None or any(
+                target == "lm_head" or target.endswith(".lm_head") for target in target_modules
+            )
+            if targets_lm_head:
+                # compute_logits_local() skips the TP logits gather, and the
+                # lm_head LoRA delta can only be applied after that gather
+                # (LogitsProcessorWithLoRA raises on skip_gather).
+                blockers.append(
+                    "it does not yet work with LoRA when the lm_head is targeted, "
+                    "whose delta requires the TP logits gather that batch-sharded "
+                    "sampling skips"
+                )
+
         if blockers:
             raise ValueError(
                 "Batch-sharded sampling was explicitly enabled via "
