@@ -482,6 +482,7 @@ def test_prefill_checkpoint_resumes_suffix(monkeypatch, dim_first, num_spec, bac
     layer.kda_safe_gate = True
     layer.kda_lower_bound = -5.0
     layer.kda_prefill_backend = backend
+    layer.kda_decode_backend = "triton"
     layer._conv_state_dim_first = dim_first
     layer.conv1d = SimpleNamespace(weight=torch.randn(width, 1, 4, device=device) * 0.1, bias=None)
     layer.A_log = torch.randn(1, 1, heads, 1, device=device) * 0.1
@@ -557,7 +558,7 @@ def test_prefill_checkpoint_resumes_suffix(monkeypatch, dim_first, num_spec, bac
             metadata.non_spec_token_indx = torch.arange(spec_tokens, qkv.shape[0], device=device)
             metadata.num_accepted_tokens = torch.ones(1, dtype=torch.int32, device=device)
         out = torch.empty(1, qkv.shape[0], heads, D, device=device, dtype=torch.bfloat16)
-        layer._forward(qkv, g, b, out)
+        layer._forward(qkv, g, b, out, g[0])
         return out[:, spec_tokens:]
 
     checkpoint = MambaPrefillCheckpointMetadata(
