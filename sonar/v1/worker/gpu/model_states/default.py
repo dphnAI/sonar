@@ -7,6 +7,9 @@ import torch.nn as nn
 
 from sonar.config import SonarConfig
 from sonar.config.compilation import CUDAGraphMode
+from sonar.distributed.kv_transfer.kv_connector.utils import (
+    get_transferred_mrope_position_delta,
+)
 from sonar.v1.attention.backends.utils import compute_mm_prefix_ranges
 from sonar.v1.core.sched.output import NewRequestData
 from sonar.v1.kv_cache_interface import KVCacheConfig
@@ -85,14 +88,23 @@ class DefaultModelState(ModelState):
             # `prompt_embeds` is a passthrough modality with no grid info, but
             # M-RoPE assumes per-feature grids. Filter it out.
             mm_features = [f for f in new_req_data.mm_features if f.modality != "prompt_embeds"]
+            position_delta = None
+            if not mm_features:
+                position_delta = get_transferred_mrope_position_delta(self.sonar_config, new_req_data.sampling_params)
             self.rope_state.init_prefill_positions(
                 req_index,
                 self.model,
                 new_req_data.prefill_token_ids,
                 mm_features=mm_features,
+                position_delta=position_delta,
             )
         if self.prompt_embeds_state is not None:
             self.prompt_embeds_state.add_request(req_index, new_req_data)
+
+    def get_mrope_position_delta(self, req_index: int) -> int | None:
+        if self.rope_state is None:
+            return None
+        return self.rope_state.get_prefill_delta(req_index)
 
     def remove_request(self, req_id: str) -> None:
         if self.mm_prefix_ranges is not None:

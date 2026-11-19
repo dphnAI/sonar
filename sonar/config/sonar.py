@@ -115,6 +115,7 @@ DEFAULT_BREAKABLE_CUDAGRAPH_ARCHITECTURES = frozenset(
         "GlmMoeDsaForCausalLM",
         "HYV4ForCausalLM",
         "HYV4MTPModel",
+        "HYV4DFlyModel",
         "InklingForCausalLM",
         "InklingForConditionalGeneration",
         "Inkling2ForConditionalGeneration",
@@ -153,7 +154,17 @@ def default_breakable_cudagraph_architectures() -> frozenset[str]:
         # HYV4 also runs without torch.compile, preserving runtime-shape
         # kernel selection during graph capture.
         # Qwen3.5 runs the eager sonar/models/qwen3_5/amd model.
-        return frozenset({"DeepseekV41ForCausalLM", "HYV4ForCausalLM", "HYV4MTPModel"}) | _QWEN3_5_ARCHITECTURES
+        return (
+            frozenset(
+                {
+                    "DeepseekV41ForCausalLM",
+                    "HYV4ForCausalLM",
+                    "HYV4VLForConditionalGeneration",
+                    "HYV4MTPModel",
+                }
+            )
+            | _QWEN3_5_ARCHITECTURES
+        )
     if current_platform.is_cuda():
         # Qwen3.5 migrates to breakable CUDA graphs on NVIDIA and ROCm;
         # other platforms keep the torch.compile path.
@@ -1455,7 +1466,7 @@ class SonarConfig:
                 return
             self.engram_config = EngramConfig()
         self.engram_config.verify_model_config(model_config)
-        self.engram_config.resolve_dp_shared_memory(self.parallel_config)
+        self.engram_config.resolve_dp_shared_memory(self.parallel_config, model_config)
         self.engram_config.verify_parallel_config(self.parallel_config)
         logger.info_once("Resolved Engram configuration: %s", str(self.engram_config))
 

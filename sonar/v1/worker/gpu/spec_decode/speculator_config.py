@@ -11,12 +11,15 @@ they're used in every process. Custom speculators are registered with
 `register_speculative_method`.
 """
 
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, ClassVar, final, get_args
 
 from sonar.utils.import_utils import resolve_obj_by_qualname
 
 # sonar.config imports this module, so it imports sonar.config lazily.
 if TYPE_CHECKING:
+    from transformers import PreTrainedConfig
+
     from sonar.config import ParallelConfig, SpeculativeConfig
 
 _PKG = "sonar.v1.worker.gpu.spec_decode"
@@ -197,11 +200,7 @@ class DraftModelSpeculatorConfig(SpeculatorConfig):
             return
 
         target = spec.target_model_config
-        # Callable target hf_overrides also apply to the draft; rope-relevant
-        # dict keys (YaRN / RoPE) do too. Other dict patches stay target-only.
-        draft_hf_overrides = SpeculativeConfig.compose_draft_hf_overrides(
-            target.hf_overrides, cls.transformers_backend_hf_overrides(spec)
-        )
+        draft_hf_overrides = cls.draft_hf_overrides(spec)
         spec.draft_model_config = ModelConfig(
             model=spec.model,
             runner="draft",
@@ -258,6 +257,16 @@ class DraftModelSpeculatorConfig(SpeculatorConfig):
         )
 
     @classmethod
+    def draft_hf_overrides(cls, spec: "SpeculativeConfig") -> Callable[["PreTrainedConfig"], "PreTrainedConfig"]:
+        """Build the picklable transform applied before draft architecture parsing."""
+        from sonar.config import SpeculativeConfig
+
+        return SpeculativeConfig.compose_draft_hf_overrides(
+            spec.target_model_config.hf_overrides,
+            cls.transformers_backend_hf_overrides(spec),
+        )
+
+    @classmethod
     def transformers_backend_hf_overrides(cls, spec: "SpeculativeConfig") -> dict[str, Any] | None:
         """HF config updates for a draft built by the Transformers modeling
         backend, which replace the usual draft config rewrites, or None."""
@@ -301,6 +310,16 @@ _CONFIG_BY_METHOD: dict[str, str] = {
     "mtp": _builtin("mtp.config", "MTPSpeculatorConfig"),
     "dflash": _builtin("dflash.config", "DFlashSpeculatorConfig"),
     "dspark": _builtin("dspark.config", "DSparkSpeculatorConfig"),
+    "dfly": _builtin("dfly.config", "DFlySpeculatorConfig"),
+}
+
+# Combined checkpoints need a model-specific transform before the draft's
+# architecture can be inspected. Keys use the target's text model type.
+_CONFIG_BY_TARGET_MODEL_TYPE: dict[str, dict[str, str]] = {
+    "dfly": {
+        "hy_v4": "sonar.models.hy_v4.dfly_config.HYV4DFlySpeculatorConfig",
+        "hy_v4_flash": ("sonar.models.hy_v4_flash.dfly_config.HYV4FlashDFlySpeculatorConfig"),
+    },
 }
 
 # Custom speculative methods' configs (or their qualified names), by name.
@@ -349,8 +368,7 @@ def get_custom_speculator_config_class(
 
 
 def get_method_config_class(spec_config: "SpeculativeConfig") -> type[SpeculatorConfig]:
-    """The config class for `spec_config.method`, regardless of the draft
-    checkpoint (for setting up `spec_config`)."""
+    """Select method and target-family configuration before loading the draft."""
     if spec_config.custom_method is not None:
         custom_cls = get_custom_speculator_config_class(spec_config.custom_method)
         assert custom_cls is not None
@@ -361,7 +379,24 @@ def get_method_config_class(spec_config: "SpeculativeConfig") -> type[Speculator
         method = "draft_model"
     if method not in _CONFIG_BY_METHOD:
         raise ValueError(f"Unsupported speculative method: '{method}'")
-    return resolve_obj_by_qualname(_CONFIG_BY_METHOD[method])
+    config_cls = resolve_obj_by_qualname(_CONFIG_BY_METHOD[method])
+    target_configs = _CONFIG_BY_TARGET_MODEL_TYPE.get(method)
+    if target_configs is None:
+        return config_cls
+    target = spec_config.target_model_config
+    if target is not None:
+        model_type = target.hf_text_config.model_type
+        if qualname := target_configs.get(model_type):
+            target_config_cls = resolve_obj_by_qualname(qualname)
+            if not (
+                isinstance(target_config_cls, type)
+                and issubclass(target_config_cls, SpeculatorConfig)
+                and issubclass(target_config_cls, config_cls)
+                and target_config_cls.base_method == method
+            ):
+                raise TypeError(f"Target config {qualname!r} must specialize method {method!r}")
+            return target_config_cls
+    return config_cls
 
 
 def get_speculator_config_class(

@@ -35,6 +35,10 @@ _CLASS_TO_MODULE: dict[str, str] = {
     "FunAudioChatConfig": "sonar.transformers_utils.configs.funaudiochat",
     "FunAudioChatAudioEncoderConfig": "sonar.transformers_utils.configs.funaudiochat",
     "HYV4Config": "sonar.transformers_utils.configs.hy_v4",
+    "HYV4FlashConfig": "sonar.models.hy_v4_flash.configs",
+    "HYV4FlashVLConfig": "sonar.models.hy_v4_flash.configs",
+    "HYV4VLConfig": "sonar.transformers_utils.configs.hy_v4",
+    "HYV4VLVisionConfig": "sonar.transformers_utils.configs.hy_v4",
     "IsaacConfig": "sonar.transformers_utils.configs.isaac",
     # RWConfig is for the original tiiuae/falcon-40b(-instruct) and
     # tiiuae/falcon-7b(-instruct) models. Newer Falcon models will use the
