@@ -351,6 +351,7 @@ if TYPE_CHECKING:
     SONAR_ELASTIC_EP_SCALE_UP_LAUNCH: bool = False
     SONAR_ELASTIC_EP_DRAIN_REQUESTS: bool = False
     SONAR_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS: bool = True
+    SONAR_XPU_SUPPORT_FP8_QUERY: bool | None = None
     SONAR_XPU_USE_SAMPLER_KERNEL: bool = True
     SONAR_XPU_INC_WNA16_BACKEND: Literal["auto", "ark", "w4a16", "w4a8"] = "auto"
     SONAR_LORA_ENABLE_DUAL_STREAM: bool = False
@@ -2069,6 +2070,11 @@ environment_variables: dict[str, Callable[[], Any]] = {
         int(os.getenv("SONAR_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS", "1"))
     ),
     # whether use xpu specific sample kernel
+    # Whether XPU attention takes an FP8 query. If unset, enabled on Xe3p
+    # (native FP8) and disabled otherwise.
+    "SONAR_XPU_SUPPORT_FP8_QUERY": lambda: (
+        bool(int(os.environ["SONAR_XPU_SUPPORT_FP8_QUERY"])) if "SONAR_XPU_SUPPORT_FP8_QUERY" in os.environ else None
+    ),
     "SONAR_XPU_USE_SAMPLER_KERNEL": lambda: bool(int(os.getenv("SONAR_XPU_USE_SAMPLER_KERNEL", "1"))),
     # Kernel backend for INC weight-only intN (WNA16) linear layers on XPU.
     # "auto" keeps the default preference order (ARK when importable, else the
