@@ -16,7 +16,9 @@ DASH_BACKENDS = (
         "FLASH_ATTN",
         pytest.param(
             "FLASHINFER",
-            marks=pytest.mark.skipif(not has_flashinfer(), reason="requires FlashInfer"),
+            marks=pytest.mark.skipif(
+                not has_flashinfer(), reason="requires FlashInfer"
+            ),
         ),
     ]
 )
@@ -100,7 +102,9 @@ def test_unlimited_ocr2_batched_pages(sonar_runner, graph_mode, backend, crop_mo
         },
         enable_chunked_prefill=chunked_prefill,
         enable_prefix_caching=False,
-        mm_encoder_attn_backend=backend if backend in ("FLASHINFER", "ROCM_AITER_FA") else "TORCH_SDPA",
+        mm_encoder_attn_backend=backend
+        if backend in ("FLASHINFER", "ROCM_AITER_FA")
+        else "TORCH_SDPA",
         limit_mm_per_prompt={"image": 2},
         mm_processor_kwargs={"crop_mode": crop_mode},
     ) as runner:
@@ -199,7 +203,40 @@ def test_unlimited_ocr2_batched_pages(sonar_runner, graph_mode, backend, crop_mo
         if prefill_graph and not enforce_eager:
             segments = runner.llm.collective_rpc(_prefill_graph_segments)
             for entries in segments:
-                assert any(n >= 1024 and graphs > 1 and breaks >= 12 for n, graphs, breaks in entries)
+                assert any(
+                    n >= 1024 and graphs > 1 and breaks >= 12
+                    for n, graphs, breaks in entries
+                )
+
+
+@pytest.mark.core_model
+def test_unlimited_ocr2_starts_with_default_kv_cache(sonar_runner):
+    image = Image.new("RGB", (1024, 1024), "white")
+    ImageDraw.Draw(image).text(
+        (70, 200),
+        "The access code is ORANGE 2468.",
+        fill="black",
+        font=ImageFont.load_default(size=40),
+    )
+    with sonar_runner(
+        "baidu/Unlimited-OCR-2",
+        max_model_len=4096,
+        gpu_memory_utilization=0.5,
+        enable_prefix_caching=False,
+        mm_encoder_attn_backend="TORCH_SDPA",
+        limit_mm_per_prompt={"image": 1},
+        mm_processor_kwargs={"crop_mode": False},
+    ) as runner:
+        outputs = runner.llm.generate(
+            [
+                {
+                    "prompt": "<PAGE><image>Multi page parsing.",
+                    "multi_modal_data": {"image": [image]},
+                }
+            ],
+            SamplingParams(temperature=0, max_tokens=180, skip_special_tokens=False),
+        )
+    assert "The access code is ORANGE 2468." in outputs[0].outputs[0].text
 
 
 @pytest.mark.core_model

@@ -446,6 +446,9 @@ class UnlimitedOCRForCausalLMConfig(VerifyAndUpdateConfig):
 
         # Generic JIT warmup submits text-only requests, which DASH cannot use.
         sonar_config.kernel_config.enable_jit_warmup = False
+        if sonar_config.cache_config.enable_extensible_kv_cache:
+            logger.warning("Unlimited-OCR-2 does not support the extensible KV cache; turning it off.")
+        sonar_config.cache_config.enable_extensible_kv_cache = False
         compilation = sonar_config.compilation_config
         breakable = is_breakable_cudagraph_enabled()
         if not sonar_config.model_config.enforce_eager:
