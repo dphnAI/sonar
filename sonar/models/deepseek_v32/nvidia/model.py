@@ -426,6 +426,10 @@ class DeepseekV32ForCausalLM(DeepseekV2ForCausalLM):
     model_cls = DeepseekV32Model
 
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = ""):
+        self.packed_modules_mapping = {
+            **self.packed_modules_mapping,
+            "wk_weights_proj": ["wk", "weights_proj"],
+        }
         super().__init__(sonar_config=sonar_config, prefix=prefix)
         if self.config.model_type == "glm_moe_dsa":
             enable_glm52_low_latency_gemm(self, sonar_config.model_config.dtype)
