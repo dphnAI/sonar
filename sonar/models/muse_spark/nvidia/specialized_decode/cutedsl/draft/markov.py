@@ -6,8 +6,7 @@ Per draft step the Markov w2 GEMV runs unchanged, then `markov_step`
 (bias, output transform, cache store, Gumbel block argmax, and in the row's
 last block the final argmax, token and next w1 row). With a vocab-parallel w2
 each rank works on its vocab range, its last block writes a packet instead of
-the token, and `markov_pick` picks the winner from the gathered per-rank
-packets; `cache_fill` scatters the gathered draft-logits shards after the
+the token; `cache_fill` scatters the gathered draft-logits shards after the
 loop. `anchor_embed` starts a call.
 
 The arithmetic is bit for bit that of the speculator's eager loop: its
@@ -80,7 +79,8 @@ def _values(x, *, loc, ip) -> list:
 
 def _pair(struct, types, *, loc, ip):
     return tuple(
-        kind(llvm.extractvalue(kind.mlir_type, struct, [index], loc=loc, ip=ip)) for index, kind in enumerate(types)
+        kind(llvm.extractvalue(kind.mlir_type, struct, [index], loc=loc, ip=ip))
+        for index, kind in enumerate(types)
     )
 
 
@@ -104,7 +104,9 @@ def _ld_u16(address: Int64, predicate: Int32, *, loc=None, ip=None) -> Uint32:
 
 
 @dsl_user_op
-def _ld_volatile_b32_or(address: Int64, predicate: Int32, other: Uint32, *, loc=None, ip=None) -> Uint32:
+def _ld_volatile_b32_or(
+    address: Int64, predicate: Int32, other: Uint32, *, loc=None, ip=None
+) -> Uint32:
     """A volatile load if `predicate`, else `other`."""
     return Uint32(
         _asm(
@@ -121,7 +123,9 @@ def _ld_volatile_b32_or(address: Int64, predicate: Int32, other: Uint32, *, loc=
 
 
 @dsl_user_op
-def _st_u16(address: Int64, bits: Uint32, predicate: Int32, *, loc=None, ip=None) -> None:
+def _st_u16(
+    address: Int64, bits: Uint32, predicate: Int32, *, loc=None, ip=None
+) -> None:
     _asm(
         None,
         _values((Int64(address), Uint32(bits), Int32(predicate)), loc=loc, ip=ip),
@@ -173,7 +177,8 @@ def _load_words(
     struct = _asm(
         llvm.StructType.get_literal([T.i32()] * words),
         _values((Int64(source), Int32(predicate)), loc=loc, ip=ip),
-        f"{{\n\t.reg .pred p;\n\t.reg .b16 h;\n\tsetp.ne.s32 p, ${words + 1}, 0;\n\t{body}\n\t}}",
+        "{\n\t.reg .pred p;\n\t.reg .b16 h;\n\t"
+        f"setp.ne.s32 p, ${words + 1}, 0;\n\t{body}\n\t}}",
         ",".join(["=r"] * words + ["l", "r"]),
         side_effects=True,
         loc=loc,
@@ -286,7 +291,9 @@ def _float(bits: Uint32, *, loc=None, ip=None) -> Float32:
 
 
 @dsl_user_op
-def _combine_in_order(v1: Float32, i1: Int32, v2: Float32, i2: Int32, *, loc=None, ip=None):
+def _combine_in_order(
+    v1: Float32, i1: Int32, v2: Float32, i2: Int32, *, loc=None, ip=None
+):
     """`_combine` of two pairs with `i1 < i2`: the first if `v1` is NaN
     or `v1 >= v2` (ordered), else the second."""
     struct = _asm(
@@ -432,7 +439,9 @@ _MURMUR_MIX = (
 
 
 @dsl_user_op
-def _murmur_prefix(seed_lo: Uint32, seed_hi: Uint32, pos_lo: Uint32, *, loc=None, ip=None) -> Uint32:
+def _murmur_prefix(
+    seed_lo: Uint32, seed_hi: Uint32, pos_lo: Uint32, *, loc=None, ip=None
+) -> Uint32:
     """MurmurHash3 state after the request's three words (seed low, seed high,
     position), from 0."""
     return Uint32(
@@ -485,7 +494,10 @@ def _logf(x: str, out: str, tag: str, addend: str) -> str:
 
 
 def _logf_regs(tag: str) -> str:
-    return f".reg .pred p{tag};\n\t.reg .b32 i{tag}, e{tag}, m{tag};\n\t.reg .f32 fe{tag}, t{tag}, f{tag}, q{tag};\n\t"
+    return (
+        f".reg .pred p{tag};\n\t.reg .b32 i{tag}, e{tag}, m{tag};\n\t"
+        f".reg .f32 fe{tag}, t{tag}, f{tag}, q{tag};\n\t"
+    )
 
 
 @dsl_user_op
@@ -570,7 +582,8 @@ def _nonzero_f32(value: Float32, *, loc=None, ip=None) -> Int32:
         _asm(
             T.i32(),
             _values((Float32(value),), loc=loc, ip=ip),
-            "{\n\t.reg .pred p;\n\tsetp.eq.f32 p, $1, 0f00000000;\n\tselp.u32 $0, 0, 1, p;\n\t}",
+            "{\n\t.reg .pred p;\n\tsetp.eq.f32 p, $1, 0f00000000;\n\t"
+            "selp.u32 $0, 0, 1, p;\n\t}",
             "=r,f",
             side_effects=False,
             loc=loc,
@@ -627,7 +640,9 @@ def _load_bf16(row: Int64, offset: list, mask: list, vector: bool) -> list:
     return bits
 
 
-def _store_bf16(row: Int64, offset: list, store: list, bits: list, vector: bool) -> None:
+def _store_bf16(
+    row: Int64, offset: list, store: list, bits: list, vector: bool
+) -> None:
     """Store a thread's BF16 elements as `_load_bf16` loads them."""
     if not vector:
         for k in range(len(offset)):
@@ -637,7 +652,9 @@ def _store_bf16(row: Int64, offset: list, store: list, bits: list, vector: bool)
     _store_words(row + offset[0], words, len(offset) * 2, store[0])
 
 
-def _lane_results(block_max: Int64, block_argmax: Int64, lane: Int32, blocks: int, threads: int) -> list:
+def _lane_results(
+    block_max: Int64, block_argmax: Int64, lane: Int32, blocks: int, threads: int
+) -> list:
     """The (FP32 value, global id) results `lane, lane + threads, ...` of
     `blocks`, all loaded at once (traced inline); an id is the low word of
     its int64. Past the last block a lane loads (-inf, BIG_INDEX): its id is
@@ -646,8 +663,12 @@ def _lane_results(block_max: Int64, block_argmax: Int64, lane: Int32, blocks: in
     for q in range(-(-blocks // threads)):
         index = lane + q * threads
         valid = Int32(1) if (q + 1) * threads <= blocks else Int32(index < blocks)
-        bits = _ld_volatile_b32_or(block_max + Int64(index) * 4, valid, _bits(Float32(NEG_INF)))
-        gid = _ld_volatile_b32_or(block_argmax + Int64(index) * 8, valid, Uint32(BIG_INDEX))
+        bits = _ld_volatile_b32_or(
+            block_max + Int64(index) * 4, valid, _bits(Float32(NEG_INF))
+        )
+        gid = _ld_volatile_b32_or(
+            block_argmax + Int64(index) * 8, valid, Uint32(BIG_INDEX)
+        )
         got.append((_float(bits), Int32(gid)))
     return got
 
@@ -657,7 +678,10 @@ def _tree_argmax(pairs: list, combine) -> tuple:
     reduced level by level as a tree (traced inline); `combine` is
     `_combine_in_order` when the pairs are in index order."""
     while len(pairs) > 1:
-        pairs = [combine(*pairs[j], *pairs[j + 1]) if j + 1 < len(pairs) else pairs[j] for j in range(0, len(pairs), 2)]
+        pairs = [
+            combine(*pairs[j], *pairs[j + 1]) if j + 1 < len(pairs) else pairs[j]
+            for j in range(0, len(pairs), 2)
+        ]
     return pairs[0]
 
 
@@ -841,8 +865,12 @@ class _StepKernel:
         # Inputs written before the loop: read while the w2 GEMV still runs.
         base_row = base + row * base_s0 * 2
         a_bits = _load_bf16(base_row, offset, mask, self.vector)
-        req = load_global_s64_address(idx_map + row * idx_map_s0 * 8, Int32(1), ordered=True)
-        position = load_global_s64_address(pos + row * pos_s0 * 8, Int32(1), ordered=True)
+        req = load_global_s64_address(
+            idx_map + row * idx_map_s0 * 8, Int32(1), ordered=True
+        )
+        position = load_global_s64_address(
+            pos + row * pos_s0 * 8, Int32(1), ordered=True
+        )
         position = position - Int64(1)
         valid = Int32(req >= Int64(0))
         bias_row = bias + row * bias_s0 * 2
@@ -850,14 +878,18 @@ class _StepKernel:
         # arrived; the loads issue in program order, so without PDL they
         # follow the bias loads instead of holding them back.
         if const_expr(self.pdl):
-            temp = _float(load_global_u32_address(temperature + req * 4, valid, ordered=True))
+            temp = _float(
+                load_global_u32_address(temperature + req * 4, valid, ordered=True)
+            )
             seed = load_global_s64_address(seeds + req * 8, valid, ordered=True)
             # The bias is the GEMV's output; every store also waits for it.
             cute.arch.griddepcontrol_wait()
             b_bits = _load_bf16(bias_row, offset, mask, self.vector)
         else:
             b_bits = _load_bf16(bias_row, offset, mask, self.vector)
-            temp = _float(load_global_u32_address(temperature + req * 4, valid, ordered=True))
+            temp = _float(
+                load_global_u32_address(temperature + req * 4, valid, ordered=True)
+            )
             seed = load_global_s64_address(seeds + req * 8, valid, ordered=True)
         values = cute.make_rmem_tensor(cute.make_layout((per_thread,)), Float32)
         if const_expr(self.sharded):
@@ -866,7 +898,9 @@ class _StepKernel:
             cache_row = cache + (req * cache_s0 + Int64(col) * cache_s1) * 2
         cache_bits, store = [], []
         for k in cutlass.range_constexpr(per_thread):
-            bits, logit = _logit(a_bits[k], b_bits[k], mult, inv_cap, cap, mask[k], self.has_cap)
+            bits, logit = _logit(
+                a_bits[k], b_bits[k], mult, inv_cap, cap, mask[k], self.has_cap
+            )
             values[k] = logit
             cache_bits.append(bits)
             store.append(mask[k] if const_expr(self.sharded) else mask[k] & valid)
@@ -883,10 +917,14 @@ class _StepKernel:
                 Uint32(salted & Int64(0xFFFFFFFF)),
             )
             for k in cutlass.range_constexpr(per_thread):
-                values[k] = _gumbel(values[k], temp, prefix, vocab_offset + loc[k], mask[k])
+                values[k] = _gumbel(
+                    values[k], temp, prefix, vocab_offset + loc[k], mask[k]
+                )
 
         # This thread's elements in pairs, then the warp, then the 4 warps.
-        value, idx = _tree_argmax([(values[k], index[k]) for k in range(per_thread)], _combine_in_order)
+        value, idx = _tree_argmax(
+            [(values[k], index[k]) for k in range(per_thread)], _combine_in_order
+        )
         value, idx = _warp_argmax(value, idx, WARP // 2)
         # Every lane holds its warp's pair and stores it to the warp's slot.
         _st_shared_b32(Int32(warp_values.toint()) + warp * 4, _bits(value))
@@ -954,7 +992,9 @@ class _StepKernel:
         winner and no load waits for it."""
         blocks, threads = self.blocks, self.finish_warps * WARP
         first = row * Int64(blocks)
-        got = _lane_results(block_max + first * 4, block_argmax + first * 8, tidx, blocks, threads)
+        got = _lane_results(
+            block_max + first * 4, block_argmax + first * 8, tidx, blocks, threads
+        )
         best_v, best_id = _tree_argmax(got, _combine_in_order)
         best_v, best_id = _warp_argmax(best_v, best_id, WARP // 2)
         if const_expr(self.finish_warps > 1):
@@ -998,7 +1038,9 @@ class _PickKernel:
     packets (the first NaN, else the first maximum, by global id: with
     shard k holding the ids above shard k - 1's, the unsharded argmax)."""
 
-    def __init__(self, *, tp: int, pdl: bool, row_bytes: int, chunk: int, w1_rows: int) -> None:
+    def __init__(
+        self, *, tp: int, pdl: bool, row_bytes: int, chunk: int, w1_rows: int
+    ) -> None:
         assert tp & (tp - 1) == 0 and 1 <= tp <= WARP
         self.tp, self.pdl = tp, pdl
         self.row_bytes, self.chunk, self.w1_rows = row_bytes, chunk, w1_rows
@@ -1160,9 +1202,9 @@ class _CacheFillKernel:
         grid_y: Int32,
         stream: cuda.CUstream,
     ) -> None:
-        self.kernel(src, src_s0, cache, cache_s0, cache_s1, idx_map, steps, shard, vocab).launch(
-            grid=(grid_x, grid_y, 1), block=(THREADS, 1, 1), stream=stream
-        )
+        self.kernel(
+            src, src_s0, cache, cache_s0, cache_s1, idx_map, steps, shard, vocab
+        ).launch(grid=(grid_x, grid_y, 1), block=(THREADS, 1, 1), stream=stream)
 
     @cute.kernel
     def kernel(
@@ -1256,12 +1298,17 @@ def vectorized(
     return (
         nbytes > 0
         and width % per_thread == 0
-        and all(t.address % nbytes == 0 and t.strides[0] % per_thread == 0 for t in (base, bias, cache))
+        and all(
+            t.address % nbytes == 0 and t.strides[0] % per_thread == 0
+            for t in (base, bias, cache)
+        )
         and col * cache.strides[1] % per_thread == 0
     )
 
 
-def fill_vectorized(*, gathered: int, src_s0: int, cache: Operand, shard: int, vocab: int) -> bool:
+def fill_vectorized(
+    *, gathered: int, src_s0: int, cache: Operand, shard: int, vocab: int
+) -> bool:
     """Whether the cache fill copies 16-byte vectors: the shard, the vocab,
     the strides and the pointers (`gathered` the address of the gathered
     logits) 16-byte aligned."""
@@ -1499,16 +1546,13 @@ class MarkovKernels:
             )
             compile_cache_fill(vectorized=fill_vector)
 
-    @property
-    def step_variants(self) -> frozenset[tuple[int, bool, bool]]:
-        """The `(block, PDL, vector)` of the compiled steps."""
-        return frozenset(self._steps)
-
     def _step(self, block: int, pdl: bool, vector: bool):
         kernel = self._steps.get((block, pdl, vector))
         if kernel is None:
             blocks = -(-self.width // block)
-            row_bytes, chunk = _row_copy(self.w1, self.embeds, WARP * finish_warps(blocks))
+            row_bytes, chunk = _row_copy(
+                self.w1, self.embeds, WARP * finish_warps(blocks)
+            )
             kernel = self._steps[(block, pdl, vector)] = compile_step(
                 block=block,
                 blocks=blocks,
@@ -1588,8 +1632,6 @@ class MarkovKernels:
         step: int,
         emb: torch.Tensor,
     ) -> None:
-        """`markov_pick` over this loop's w1, `emb` a row view of
-        `embeds`."""
         _launch_pick(self._pick, packets, rows, tokens, step, self.w1, emb)
 
 
@@ -1707,25 +1749,6 @@ def markov_step(
         inv_cap,
         cap,
     )
-
-
-def markov_pick(
-    packets: torch.Tensor,
-    rows: int,
-    tokens: torch.Tensor,
-    step: int,
-    w1: torch.Tensor,
-    emb: torch.Tensor,
-    *,
-    tp: int,
-    pdl: bool,
-) -> None:
-    """`tokens[r, step]` and `emb[r]` (its w1 row) of the winner over the
-    gathered int32 `[tp, rows, 4]` packets."""
-    assert packets.dtype == torch.int32 and tokens.dtype == torch.int64
-    row_bytes, chunk = _row_copy(w1, emb, PICK_THREADS)
-    kernel = compile_pick(tp=tp, pdl=pdl, row_bytes=row_bytes, chunk=chunk, w1_rows=w1.shape[0])
-    _launch_pick(kernel, packets, rows, tokens, step, w1, emb)
 
 
 def cache_fill(

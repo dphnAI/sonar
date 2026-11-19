@@ -72,7 +72,10 @@ def _asm(result, operands, text, constraints, *, side_effects, loc, ip):
 def _words(loaded, count, *, loc, ip):
     packed = vector.from_elements(
         ir.VectorType.get([count], T.i32(), loc=loc),
-        [llvm.extractvalue(T.i32(), loaded, [index], loc=loc, ip=ip) for index in range(count)],
+        [
+            llvm.extractvalue(T.i32(), loaded, [index], loc=loc, ip=ip)
+            for index in range(count)
+        ],
         loc=loc,
         ip=ip,
     )
@@ -80,7 +83,10 @@ def _words(loaded, count, *, loc, ip):
 
 
 def _unpack(struct, kind, count, *, loc, ip) -> tuple:
-    return tuple(kind(llvm.extractvalue(kind.mlir_type, struct, [index], loc=loc, ip=ip)) for index in range(count))
+    return tuple(
+        kind(llvm.extractvalue(kind.mlir_type, struct, [index], loc=loc, ip=ip))
+        for index in range(count)
+    )
 
 
 def _ir(values, *, loc, ip) -> list:
@@ -162,7 +168,13 @@ def load_global_bf16_as_f32(address: Int64, *, loc=None, ip=None) -> Float32:
         _asm(
             T.f32(),
             [address.ir_value(loc=loc, ip=ip)],
-            ("{\n\t.reg .b16 bits;\n\tld.global.b16 bits, [$1];\n\tcvt.f32.bf16 $0, bits;\n\t}"),
+            (
+                "{\n\t"
+                ".reg .b16 bits;\n\t"
+                "ld.global.b16 bits, [$1];\n\t"
+                "cvt.f32.bf16 $0, bits;\n\t"
+                "}"
+            ),
             "=f,l",
             side_effects=False,
             loc=loc,
@@ -216,7 +228,9 @@ def store_global_u32x2(address: Int64, packed, *, loc=None, ip=None) -> None:
 
 
 @dsl_user_op
-def store_global_u32(pointer: cute.Pointer, value: Uint32, *, loc=None, ip=None) -> None:
+def store_global_u32(
+    pointer: cute.Pointer, value: Uint32, *, loc=None, ip=None
+) -> None:
     address = pointer.toint(loc=loc, ip=ip)
     _asm(
         None,
@@ -230,7 +244,9 @@ def store_global_u32(pointer: cute.Pointer, value: Uint32, *, loc=None, ip=None)
 
 
 @dsl_user_op
-def store_global_u32_address(address: Int64, value: Uint32, *, loc=None, ip=None) -> None:
+def store_global_u32_address(
+    address: Int64, value: Uint32, *, loc=None, ip=None
+) -> None:
     _asm(
         None,
         [address.ir_value(loc=loc, ip=ip), value.ir_value(loc=loc, ip=ip)],
@@ -247,7 +263,13 @@ def store_global_u16_bits(address: Int64, value: Uint32, *, loc=None, ip=None) -
     _asm(
         None,
         [address.ir_value(loc=loc, ip=ip), value.ir_value(loc=loc, ip=ip)],
-        ("{\n\t.reg .b16 bits;\n\tcvt.u16.u32 bits, $1;\n\tst.global.u16 [$0], bits;\n\t}"),
+        (
+            "{\n\t"
+            ".reg .b16 bits;\n\t"
+            "cvt.u16.u32 bits, $1;\n\t"
+            "st.global.u16 [$0], bits;\n\t"
+            "}"
+        ),
         "l,r",
         side_effects=True,
         loc=loc,
@@ -275,7 +297,8 @@ def f32_to_bf16_bits(value: Float32, *, loc=None, ip=None) -> Uint32:
         _asm(
             T.i32(),
             [value.ir_value(loc=loc, ip=ip)],
-            "{\n\t.reg .b16 bits;\n\tcvt.rn.bf16.f32 bits, $1;\n\tcvt.u32.u16 $0, bits;\n\t}",
+            "{\n\t.reg .b16 bits;\n\tcvt.rn.bf16.f32 bits, $1;\n\t"
+            "cvt.u32.u16 $0, bits;\n\t}",
             "=r,f",
             side_effects=False,
             loc=loc,
@@ -306,7 +329,10 @@ def bf16x2_to_f32x2(word: Uint32, *, loc=None, ip=None) -> tuple[Float32, Float3
     pair = _asm(
         ir.Type.parse("!llvm.struct<(f32, f32)>"),
         [Uint32(word).ir_value(loc=loc, ip=ip)],
-        "{ .reg .b16 hl, hh;\n  mov.b32 {hl, hh}, $2;\n  cvt.f32.bf16 $0, hl;\n  cvt.f32.bf16 $1, hh; }",
+        "{ .reg .b16 hl, hh;\n"
+        "  mov.b32 {hl, hh}, $2;\n"
+        "  cvt.f32.bf16 $0, hl;\n"
+        "  cvt.f32.bf16 $1, hh; }",
         "=f,=f,r",
         side_effects=False,
         loc=loc,
@@ -336,7 +362,9 @@ def e4m3x4_to_bf16x4(word: Uint32, *, loc=None, ip=None) -> tuple[Uint32, Uint32
 
 
 @dsl_user_op
-def quant_e4m3x2(lo: Float32, hi: Float32, inv_scale: Float32, *, loc=None, ip=None) -> Uint32:
+def quant_e4m3x2(
+    lo: Float32, hi: Float32, inv_scale: Float32, *, loc=None, ip=None
+) -> Uint32:
     """`lo * inv_scale` and `hi * inv_scale` (round to nearest) as saturated
     E4M3 bytes, lo in bits 0-7 and hi in bits 8-15: the FP8 KV cache store of
     `reshape_and_cache_flash`."""
@@ -415,7 +443,9 @@ def round_bf16(a: Float32, *, loc=None, ip=None) -> Float32:
 
 
 @dsl_user_op
-def shuffle_sync_idx_u32(value: Uint32, source_lane: Int32, *, loc=None, ip=None) -> Uint32:
+def shuffle_sync_idx_u32(
+    value: Uint32, source_lane: Int32, *, loc=None, ip=None
+) -> Uint32:
     return Uint32(
         _asm(
             T.i32(),
@@ -450,17 +480,6 @@ def packed_u32x4_to_f16x8(packed, *, loc=None, ip=None):
         ip=ip,
     )
     return cute.TensorSSA(values, VEC_BF16, Float16)
-
-
-@dsl_user_op
-def packed_u32_to_bf16x2(packed: Uint32, *, loc=None, ip=None):
-    values = llvm.bitcast(
-        ir.VectorType.get([2], BFloat16.mlir_type, loc=loc),
-        packed.ir_value(loc=loc, ip=ip),
-        loc=loc,
-        ip=ip,
-    )
-    return cute.TensorSSA(values, 2, BFloat16)
 
 
 @dsl_user_op
@@ -561,12 +580,18 @@ def fragment_has_negative_zero(packed):
 
 
 @dsl_user_op
-def map_shared_to_peer(smem_pointer: cute.Pointer, peer_rank: Int32, *, loc=None, ip=None) -> Int32:
-    return map_shared_address_to_peer(smem_pointer.toint(loc=loc, ip=ip), peer_rank, loc=loc, ip=ip)
+def map_shared_to_peer(
+    smem_pointer: cute.Pointer, peer_rank: Int32, *, loc=None, ip=None
+) -> Int32:
+    return map_shared_address_to_peer(
+        smem_pointer.toint(loc=loc, ip=ip), peer_rank, loc=loc, ip=ip
+    )
 
 
 @dsl_user_op
-def map_shared_address_to_peer(address: Int32, peer_rank: Int32, *, loc=None, ip=None) -> Int32:
+def map_shared_address_to_peer(
+    address: Int32, peer_rank: Int32, *, loc=None, ip=None
+) -> Int32:
     """The shared::cluster address of this CTA's shared `address` in the
     cluster's CTA `peer_rank`."""
     return Int32(
@@ -583,7 +608,9 @@ def map_shared_address_to_peer(address: Int32, peer_rank: Int32, *, loc=None, ip
 
 
 @dsl_user_op
-def store_shared_cluster_f32(remote_address: Int32, value: Float32, *, loc=None, ip=None) -> None:
+def store_shared_cluster_f32(
+    remote_address: Int32, value: Float32, *, loc=None, ip=None
+) -> None:
     _asm(
         None,
         [remote_address.ir_value(loc=loc, ip=ip), value.ir_value(loc=loc, ip=ip)],
@@ -625,75 +652,6 @@ def load_shared_u32x4_address(address: Int32, *, loc=None, ip=None):
 def load_shared_u32x4_unpacked(address: Int32, *, loc=None, ip=None) -> tuple:
     """`load_shared_u32x4_address` as a tuple of four Uint32."""
     return _unpack(_load_shared_u32x4(address, loc, ip), Uint32, 4, loc=loc, ip=ip)
-
-
-@dsl_user_op
-def store_shared_u32x4(pointer: cute.Pointer, packed, *, loc=None, ip=None) -> None:
-    address = pointer.toint(loc=loc, ip=ip)
-    words = [packed[index].ir_value(loc=loc, ip=ip) for index in range(4)]
-    _asm(
-        None,
-        [Int32(address).ir_value(loc=loc, ip=ip), *words],
-        "st.shared.v4.u32 [$0], {$1, $2, $3, $4};",
-        "r,r,r,r,r",
-        side_effects=True,
-        loc=loc,
-        ip=ip,
-    )
-
-
-@dsl_user_op
-def cpasync_bulk_g2s(
-    gmem_ptr: cute.Pointer,
-    smem_ptr: cute.Pointer,
-    barrier_ptr: cute.Pointer,
-    size_bytes: Int32,
-    *,
-    loc=None,
-    ip=None,
-) -> None:
-    operands = [
-        gmem_ptr.toint(loc=loc, ip=ip).ir_value(),
-        smem_ptr.toint(loc=loc, ip=ip).ir_value(),
-        barrier_ptr.toint(loc=loc, ip=ip).ir_value(),
-        size_bytes.ir_value(loc=loc, ip=ip),
-        Int64(L2_EVICT_FIRST).ir_value(),
-    ]
-    _asm(
-        None,
-        operands,
-        ("cp.async.bulk.shared::cta.global.mbarrier::complete_tx::bytes.L2::cache_hint [$1], [$0], $3, [$2], $4;"),
-        "l,r,r,r,l",
-        side_effects=True,
-        loc=loc,
-        ip=ip,
-    )
-
-
-@dsl_user_op
-def fence_proxy_async_shared_cta(*, loc=None, ip=None) -> None:
-    _asm(
-        None,
-        [],
-        "fence.proxy.async.shared::cta;",
-        "",
-        side_effects=True,
-        loc=loc,
-        ip=ip,
-    )
-
-
-@dsl_user_op
-def remote_release_add1_u32(address: Int64, *, loc=None, ip=None) -> None:
-    _asm(
-        None,
-        [address.ir_value(loc=loc, ip=ip)],
-        "red.release.sys.global.add.u32 [$0], 1;",
-        "l",
-        side_effects=True,
-        loc=loc,
-        ip=ip,
-    )
 
 
 @dsl_user_op
@@ -742,7 +700,9 @@ def stmc_bf16x4(address: Int64, values, *, loc=None, ip=None) -> None:
 
 
 @dsl_user_op
-def stmc_bf16x8(address: Int64, values, predicate: Int32 | None = None, *, loc=None, ip=None) -> None:
+def stmc_bf16x8(
+    address: Int64, values, predicate: Int32 | None = None, *, loc=None, ip=None
+) -> None:
     """Multicast-store eight BF16s; an omitted predicate stores, false skips."""
     predicate = Int32(1) if predicate is None else Int32(predicate)
     words = [values[index].ir_value(loc=loc, ip=ip) for index in range(4)]
@@ -795,7 +755,9 @@ def load_f32x8(base: cute.Tensor, offset: Int64):
         assumed_align=32,
     )
     fragment = cute.make_rmem_tensor(cute.make_layout((VEC_BF16,)), Float32)
-    cute.autovec_copy(cute.make_tensor(pointer, cute.make_layout((VEC_BF16,))), fragment)
+    cute.autovec_copy(
+        cute.make_tensor(pointer, cute.make_layout((VEC_BF16,))), fragment
+    )
     return fragment.load()
 
 
@@ -809,7 +771,9 @@ def store_f32x8(base: cute.Tensor, offset: Int64, values) -> None:
     )
     fragment = cute.make_rmem_tensor(cute.make_layout((VEC_BF16,)), Float32)
     fragment.store(values)
-    cute.autovec_copy(fragment, cute.make_tensor(pointer, cute.make_layout((VEC_BF16,))))
+    cute.autovec_copy(
+        fragment, cute.make_tensor(pointer, cute.make_layout((VEC_BF16,)))
+    )
 
 
 @cute.jit
@@ -856,7 +820,9 @@ def pack_bf16x8_rn(values: list):
 def store_bf16x8_rn(base: cute.Tensor, offset: Int64, values: list) -> None:
     """8 FP32 scalars rounded to nearest-even BF16 and stored as one 16-byte
     access at element `offset` of the BF16 `base` (traced inline)."""
-    store_global_u32x4(Int64((base.iterator + offset).toint()), pack_bf16x8_rn(values).load())
+    store_global_u32x4(
+        Int64((base.iterator + offset).toint()), pack_bf16x8_rn(values).load()
+    )
 
 
 class _GraphSafeDLPack:
@@ -887,12 +853,18 @@ def to_cute(tensor: torch.Tensor, alignment: int) -> cute.Tensor:
     return from_dlpack(_GraphSafeDLPack(tensor.detach()), assumed_align=alignment)
 
 
-def to_cute_dynamic(tensor: torch.Tensor, alignment: int, *, divisibility: int) -> cute.Tensor:
-    return to_cute(tensor, alignment).mark_compact_shape_dynamic(mode=0, divisibility=divisibility)
+def to_cute_dynamic(
+    tensor: torch.Tensor, alignment: int, *, divisibility: int
+) -> cute.Tensor:
+    return to_cute(tensor, alignment).mark_compact_shape_dynamic(
+        mode=0, divisibility=divisibility
+    )
 
 
 def make_fake_dynamic_compact_tensor(dtype, *, alignment: int, divisibility: int):
-    return make_fake_compact_tensor(dtype, (cute.sym_int32(divisibility=divisibility),), assumed_align=alignment)
+    return make_fake_compact_tensor(
+        dtype, (cute.sym_int32(divisibility=divisibility),), assumed_align=alignment
+    )
 
 
 def current_cu_stream() -> cuda.CUstream:
@@ -905,7 +877,9 @@ def current_cu_stream() -> cuda.CUstream:
 # moved by the compiler. With a ``predicate``, a false one loads zero.
 
 
-def _load_global_address(kind, zero, result, constraint, address, predicate, ordered, loc, ip):
+def _load_global_address(
+    kind, zero, result, constraint, address, predicate, ordered, loc, ip
+):
     operands = [address.ir_value(loc=loc, ip=ip)]
     if predicate is None:
         text = f"ld.global.{kind} $0, [$1];"
@@ -913,10 +887,13 @@ def _load_global_address(kind, zero, result, constraint, address, predicate, ord
     else:
         operands.append(Int32(predicate).ir_value(loc=loc, ip=ip))
         text = (
-            f"{{\n\t.reg .pred p;\n\tsetp.ne.s32 p, $2, 0;\n\tmov.{zero} $0, 0;\n\t@p ld.global.{kind} $0, [$1];\n\t}}"
+            "{\n\t.reg .pred p;\n\tsetp.ne.s32 p, $2, 0;\n\t"
+            f"mov.{zero} $0, 0;\n\t@p ld.global.{kind} $0, [$1];\n\t}}"
         )
         constraints = f"={constraint},l,r"
-    return _asm(result, operands, text, constraints, side_effects=ordered, loc=loc, ip=ip)
+    return _asm(
+        result, operands, text, constraints, side_effects=ordered, loc=loc, ip=ip
+    )
 
 
 @dsl_user_op
@@ -928,7 +905,11 @@ def load_global_u32_address(
     loc=None,
     ip=None,
 ) -> Uint32:
-    return Uint32(_load_global_address("u32", "u32", T.i32(), "r", address, predicate, ordered, loc, ip))
+    return Uint32(
+        _load_global_address(
+            "u32", "u32", T.i32(), "r", address, predicate, ordered, loc, ip
+        )
+    )
 
 
 @dsl_user_op
@@ -940,7 +921,11 @@ def load_global_s64_address(
     loc=None,
     ip=None,
 ) -> Int64:
-    return Int64(_load_global_address("s64", "u64", T.i64(), "l", address, predicate, ordered, loc, ip))
+    return Int64(
+        _load_global_address(
+            "s64", "u64", T.i64(), "l", address, predicate, ordered, loc, ip
+        )
+    )
 
 
 @dsl_user_op
@@ -987,7 +972,9 @@ def load_global_f32x4_address(
 @dsl_user_op
 def f32_bits(value: Float32, *, loc=None, ip=None) -> Int32:
     """The bit pattern of an FP32 value."""
-    return Int32(llvm.bitcast(T.i32(), Float32(value).ir_value(loc=loc, ip=ip), loc=loc, ip=ip))
+    return Int32(
+        llvm.bitcast(T.i32(), Float32(value).ir_value(loc=loc, ip=ip), loc=loc, ip=ip)
+    )
 
 
 @dsl_user_op
@@ -1107,7 +1094,9 @@ def mbarrier_wait_address(bar: Int32, parity: Int32, *, loc=None, ip=None) -> No
 
 
 @dsl_user_op
-def mbarrier_wait_cluster_address(bar: Int32, parity: Int32, *, loc=None, ip=None) -> None:
+def mbarrier_wait_cluster_address(
+    bar: Int32, parity: Int32, *, loc=None, ip=None
+) -> None:
     """`mbarrier_wait_address` with cluster-scope acquire: for a phase that
     peers complete (st.async complete_tx, release at cluster scope)."""
     _mbarrier_wait(bar, parity, ".acquire.cluster", loc, ip)
@@ -1152,7 +1141,8 @@ def tma_load_2d(
     """The box of `tensor_map` at (c0, c1) (inner coordinate first) into
     shared `dst`, its bytes completing on mbarrier `bar`."""
     _ordered(
-        "cp.async.bulk.tensor.2d.shared::cluster.global.mbarrier::complete_tx::bytes [$0], [$1, {$2, $3}], [$4];",
+        "cp.async.bulk.tensor.2d.shared::cluster.global.mbarrier::complete_tx"
+        "::bytes [$0], [$1, {$2, $3}], [$4];",
         "r,l,r,r,r",
         (Int32(dst), Int64(tensor_map), Int32(c0), Int32(c1), Int32(bar)),
         loc,
@@ -1161,7 +1151,9 @@ def tma_load_2d(
 
 
 @dsl_user_op
-def tma_prefetch_2d_l2(tensor_map: Int64, c0: Int32, c1: Int32, *, loc=None, ip=None) -> None:
+def tma_prefetch_2d_l2(
+    tensor_map: Int64, c0: Int32, c1: Int32, *, loc=None, ip=None
+) -> None:
     """Prefetch the box of `tensor_map` at (c0, c1) into L2."""
     _ordered(
         "cp.async.bulk.prefetch.tensor.2d.L2.global.tile [$0, {$1, $2}];",
@@ -1188,7 +1180,10 @@ def store_async_cluster_f32x2(
     (`map_shared_address_to_peer`), completing 8 transaction bytes on the
     peer's mbarrier at cluster address `remote_bar`; with a `predicate`,
     only if it is true."""
-    text = "st.async.shared::cluster.mbarrier::complete_tx::bytes.v2.f32 [$0], {$1, $2}, [$3];"
+    text = (
+        "st.async.shared::cluster.mbarrier::complete_tx::bytes.v2.f32 [$0], "
+        "{$1, $2}, [$3];"
+    )
     constraints = "r,f,f,r"
     operands = [Int32(remote), Float32(lo), Float32(hi), Int32(remote_bar)]
     if predicate is not None:
@@ -1199,12 +1194,15 @@ def store_async_cluster_f32x2(
 
 
 @dsl_user_op
-def store_async_cluster_f32x4(address: Int32, values, mbarrier: Int32, *, loc=None, ip=None) -> None:
+def store_async_cluster_f32x4(
+    address: Int32, values, mbarrier: Int32, *, loc=None, ip=None
+) -> None:
     """Four FP32 into a cluster CTA's shared memory
     (`map_shared_address_to_peer`), completing 16 transaction bytes on that
     CTA's mbarrier (`mbarrier`, mapped the same way)."""
     _ordered(
-        "st.async.shared::cluster.mbarrier::complete_tx::bytes.v4.f32 [$0], {$1, $2, $3, $4}, [$5];",
+        "st.async.shared::cluster.mbarrier::complete_tx::bytes.v4.f32 [$0], "
+        "{$1, $2, $3, $4}, [$5];",
         "r,f,f,f,f,r,~{memory}",
         (Int32(address), *(Float32(v) for v in values), Int32(mbarrier)),
         loc,
@@ -1224,7 +1222,11 @@ def prefetch_global_l2(address: Int64, *, loc=None, ip=None) -> None:
 @dsl_user_op
 def load_global_nc_f32_address(address: Int64, *, loc=None, ip=None) -> Float32:
     """A read-only FP32 load through the non-coherent path, in program order."""
-    return Float32(_ordered("ld.global.nc.f32 $0, [$1];", "=f,l", (Int64(address),), loc, ip, T.f32()))
+    return Float32(
+        _ordered(
+            "ld.global.nc.f32 $0, [$1];", "=f,l", (Int64(address),), loc, ip, T.f32()
+        )
+    )
 
 
 @dsl_user_op
@@ -1262,7 +1264,8 @@ def mma_m16n8k16_bf16(
     other side-effecting operations; otherwise the compiler schedules it."""
     struct = _asm(
         llvm.StructType.get_literal([T.f32()] * 4),
-        _ir([Uint32(w) for w in (*a, b0, b1)], loc=loc, ip=ip) + _ir([Float32(x) for x in c], loc=loc, ip=ip),
+        _ir([Uint32(w) for w in (*a, b0, b1)], loc=loc, ip=ip)
+        + _ir([Float32(x) for x in c], loc=loc, ip=ip),
         "mma.sync.aligned.m16n8k16.row.col.f32.bf16.bf16.f32 {$0, $1, $2, $3}, "
         "{$4, $5, $6, $7}, {$8, $9}, {$10, $11, $12, $13};",
         "=f,=f,=f,=f,r,r,r,r,r,r,f,f,f,f",
@@ -1379,11 +1382,14 @@ def load_global_nc_u32x4_address(address: Int64, *, loc=None, ip=None) -> tuple:
 
 
 @dsl_user_op
-def load_global_nc_s32_or(address: Int64, predicate: Int32, other: Int32, *, loc=None, ip=None) -> Int32:
+def load_global_nc_s32_or(
+    address: Int64, predicate: Int32, other: Int32, *, loc=None, ip=None
+) -> Int32:
     """The read-only word at `address` if `predicate`, else `other`."""
     return Int32(
         _ordered(
-            "{\n\t.reg .pred p;\n\tsetp.ne.s32 p, $2, 0;\n\tmov.b32 $0, $3;\n\t@p ld.global.nc.s32 $0, [$1];\n\t}",
+            "{\n\t.reg .pred p;\n\tsetp.ne.s32 p, $2, 0;\n\tmov.b32 $0, $3;\n\t"
+            "@p ld.global.nc.s32 $0, [$1];\n\t}",
             "=r,l,r,r",
             (Int64(address), Int32(predicate), Int32(other)),
             loc,
@@ -1396,7 +1402,11 @@ def load_global_nc_s32_or(address: Int64, predicate: Int32, other: Int32, *, loc
 @dsl_user_op
 def load_global_cg_f32_address(address: Int64, *, loc=None, ip=None) -> Float32:
     """An FP32 load cached in L2 only (another CTA's store, after a fence)."""
-    return Float32(_ordered("ld.global.cg.f32 $0, [$1];", "=f,l", (Int64(address),), loc, ip, T.f32()))
+    return Float32(
+        _ordered(
+            "ld.global.cg.f32 $0, [$1];", "=f,l", (Int64(address),), loc, ip, T.f32()
+        )
+    )
 
 
 @dsl_user_op
@@ -1414,10 +1424,13 @@ def load_global_cg_f32x2_address(address: Int64, *, loc=None, ip=None) -> tuple:
 
 
 @dsl_user_op
-def store_global_f32_address(address: Int64, value: Float32, predicate: Int32, *, loc=None, ip=None) -> None:
+def store_global_f32_address(
+    address: Int64, value: Float32, predicate: Int32, *, loc=None, ip=None
+) -> None:
     """Store `value` at global `address` if `predicate`."""
     _ordered(
-        "{\n\t.reg .pred p;\n\tsetp.ne.s32 p, $2, 0;\n\t@p st.global.f32 [$0], $1;\n\t}",
+        "{\n\t.reg .pred p;\n\tsetp.ne.s32 p, $2, 0;\n\t"
+        "@p st.global.f32 [$0], $1;\n\t}",
         "l,f,r",
         (Int64(address), Float32(value), Int32(predicate)),
         loc,
@@ -1426,7 +1439,9 @@ def store_global_f32_address(address: Int64, value: Float32, predicate: Int32, *
 
 
 @dsl_user_op
-def store_global_f32x2_address(address: Int64, x: Float32, y: Float32, *, loc=None, ip=None) -> None:
+def store_global_f32x2_address(
+    address: Int64, x: Float32, y: Float32, *, loc=None, ip=None
+) -> None:
     _ordered(
         "st.global.v2.f32 [$0], {$1, $2};",
         "l,f,f",
@@ -1497,15 +1512,20 @@ def load_shared_f32x2_address(address: Int32, *, loc=None, ip=None) -> tuple:
 
 @dsl_user_op
 def load_shared_f32_address(address: Int32, *, loc=None, ip=None) -> Float32:
-    return Float32(_ordered("ld.shared.f32 $0, [$1];", "=f,r", (Int32(address),), loc, ip, T.f32()))
+    return Float32(
+        _ordered("ld.shared.f32 $0, [$1];", "=f,r", (Int32(address),), loc, ip, T.f32())
+    )
 
 
 @dsl_user_op
-def load_shared_f32_or(address: Int32, predicate: Int32, other: Float32, *, loc=None, ip=None) -> Float32:
+def load_shared_f32_or(
+    address: Int32, predicate: Int32, other: Float32, *, loc=None, ip=None
+) -> Float32:
     """The FP32 at shared `address` if `predicate`, else `other`."""
     return Float32(
         _ordered(
-            "{\n\t.reg .pred p;\n\tsetp.ne.s32 p, $2, 0;\n\tmov.f32 $0, $3;\n\t@p ld.shared.f32 $0, [$1];\n\t}",
+            "{\n\t.reg .pred p;\n\tsetp.ne.s32 p, $2, 0;\n\tmov.f32 $0, $3;\n\t"
+            "@p ld.shared.f32 $0, [$1];\n\t}",
             "=f,r,r,f",
             (Int32(address), Int32(predicate), Float32(other)),
             loc,
@@ -1527,10 +1547,13 @@ def store_shared_f32x4_address(address: Int32, values, *, loc=None, ip=None) -> 
 
 
 @dsl_user_op
-def store_shared_f32_address(address: Int32, value: Float32, predicate: Int32, *, loc=None, ip=None) -> None:
+def store_shared_f32_address(
+    address: Int32, value: Float32, predicate: Int32, *, loc=None, ip=None
+) -> None:
     """Store `value` at shared `address` if `predicate`."""
     _ordered(
-        "{\n\t.reg .pred p;\n\tsetp.ne.s32 p, $2, 0;\n\t@p st.shared.f32 [$0], $1;\n\t}",
+        "{\n\t.reg .pred p;\n\tsetp.ne.s32 p, $2, 0;\n\t"
+        "@p st.shared.f32 [$0], $1;\n\t}",
         "r,f,r",
         (Int32(address), Float32(value), Int32(predicate)),
         loc,
@@ -1549,11 +1572,14 @@ def cluster_wait_aligned(*, loc=None, ip=None) -> None:
 
 
 @dsl_user_op
-def cp_async_cg_16(destination: Int32, source: Int64, predicate: Int32, *, loc=None, ip=None) -> None:
+def cp_async_cg_16(
+    destination: Int32, source: Int64, predicate: Int32, *, loc=None, ip=None
+) -> None:
     """Copy 16 bytes from global `source` to this CTA's shared
     `destination` asynchronously, bypassing L1, if `predicate`."""
     _ordered(
-        "{\n\t.reg .pred p;\n\tsetp.ne.s32 p, $2, 0;\n\t@p cp.async.cg.shared.global [$0], [$1], 16;\n\t}",
+        "{\n\t.reg .pred p;\n\tsetp.ne.s32 p, $2, 0;\n\t"
+        "@p cp.async.cg.shared.global [$0], [$1], 16;\n\t}",
         "r,l,r,~{memory}",
         (Int32(destination), Int64(source), Int32(predicate)),
         loc,
