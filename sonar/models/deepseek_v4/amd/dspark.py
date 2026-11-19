@@ -42,7 +42,10 @@ from sonar.model_executor.models.qwen3_dspark import (
 from sonar.model_executor.models.utils import maybe_prefix
 
 from .mega_moe import finalize_mega_moe_weights
-from .model import DeepseekV4DecoderLayer
+from .model import (
+    DeepseekV4DecoderLayer,
+    DeepseekV4ForCausalLM,
+)
 
 logger = init_logger(__name__)
 
@@ -276,6 +279,8 @@ class DSparkDeepseekV4ForCausalLM(nn.Module):
     has_own_lm_head = False
     # Full-vocab draft: draft ids are target ids, no remapping needed.
     draft_id_to_target_id = None
+
+    packed_modules_mapping = DeepseekV4ForCausalLM.packed_modules_mapping
 
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = "") -> None:
         super().__init__()
