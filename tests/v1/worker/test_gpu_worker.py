@@ -54,9 +54,9 @@ def test_disabling_extensible_cache_keeps_fallback_budget(fallback, free_memory,
     worker.cache_config.enable_extensible_kv_cache = True
     worker.init_snapshot = MemorySnapshot(total_memory=100, free_memory=free_memory, device="cpu", auto_measure=False)
     with worker._external_weight_charges.track():
-        record_external_weight_charge("weights.sock", False, 20)
+        record_external_weight_charge("weights.sock", 20)
         if fallback:
-            record_external_weight_fallback("weights.sock", False)
+            record_external_weight_fallback("weights.sock")
     worker.disable_extensible_kv_cache()
     assert worker.requested_memory == requested
 
