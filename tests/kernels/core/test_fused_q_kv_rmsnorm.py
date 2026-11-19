@@ -226,6 +226,7 @@ def test_shared_query_quant_preserves_projection(num_tokens, backend, projection
         linear.skip_bias_add = False
         linear.return_bias = projection == "indexer"
         linear.gather_output = False
+        linear.output_size_per_partition = output_size
         w, ws = mxfp8_e4m3_quantize(torch.randn(output_size, 1280, device=DEVICE, dtype=torch.bfloat16))
         linear.weight = torch.nn.Parameter(w, requires_grad=False)
         linear.weight_scale = torch.nn.Parameter(ws, requires_grad=False)
