@@ -13,7 +13,7 @@
 #   sonar-dev: used for development
 #
 # Build arguments:
-#   PYTHON_VERSION=3.13|3.12 (default)|3.11
+#   PYTHON_VERSION=3.14 (default)|3.13|3.12|3.11
 #   SONAR_CPU_X86=false (default)|true (for cross-compilation)
 #   SONAR_CPU_ARM_BF16=false (default)|true (for cross-compilation)
 #

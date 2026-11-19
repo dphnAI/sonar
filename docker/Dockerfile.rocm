@@ -350,15 +350,76 @@ RUN cd /opt/nixl && \
     ./contrib/wheel_add_ucx_plugins.py \
         --ucx-plugins-dir ${UCX_HOME}/lib/ucx \
         --nixl-plugins-dir ${NIXL_HOME}/lib/$(uname -m)-linux-gnu/plugins \
-        /tmp/nixl_wheels/repaired/*.whl \
-    && cp /tmp/nixl_wheels/repaired/*.whl /app/install
+        /tmp/nixl_wheels/repaired/*.whl && \
+    cp /tmp/nixl_wheels/repaired/*.whl /app/install
+
+# Fetch and verify pinned LMCache source.
+FROM dev AS lmcache_source
+ARG LMCACHE_REPO="https://github.com/LMCache/LMCache.git"
+ARG LMCACHE_REF="1181bea5c65a6f477e3680acd14ffac988b13dc3"
+ARG LMCACHE_VERSION="0.5.7.post1"
+
+# Remove NVIDIA-only dependencies and align NumPy and OpenTelemetry with the runtime.
+RUN printf '%s\n' "${LMCACHE_REF}" | grep -Eq '^[0-9a-f]{40}$' \
+    && git clone --depth=1 --branch "v${LMCACHE_VERSION}" \
+        "${LMCACHE_REPO}" /app/lmcache \
+    && test "$(git -C /app/lmcache rev-parse HEAD)" = "${LMCACHE_REF}" \
+    && test "$(grep -Ec '^(cufile-python|nvtx)([<=>[:space:]]|$)' \
+        /app/lmcache/requirements/common.txt)" -eq 2 \
+    && test "$(grep -Fxc 'numpy<=2.2.6; python_version < "3.14"' \
+        /app/lmcache/requirements/common.txt)" -eq 1 \
+    && test "$(grep -Fxc 'opentelemetry-api >= 1.20.0, <= 1.40.0' \
+        /app/lmcache/requirements/common.txt)" -eq 1 \
+    && test "$(grep -Fxc 'opentelemetry-exporter-prometheus >= 0.50b0, <= 0.61b0' \
+        /app/lmcache/requirements/common.txt)" -eq 1 \
+    && sed -i -E \
+        -e '/^(cufile-python|nvtx)([<=>[:space:]]|$)/d' \
+        -e 's/^numpy<=2\.2\.6;/numpy<=2.3.5;/' \
+        -e '/^opentelemetry-api /s/<= 1\.40\.0$/<= 1.45.2/' \
+        -e '/^opentelemetry-exporter-prometheus /s/<= 0\.61b0$/<= 0.66b2/' \
+        /app/lmcache/requirements/common.txt \
+    && rm -rf /app/lmcache/.git
+
+FROM dev AS build_lmcache
+COPY --from=lmcache_source \
+    /app/lmcache/requirements/build.txt /tmp/lmcache-build-requirements.txt
+RUN --mount=type=cache,id=sonar-rocm-uv,target=/root/.cache/uv \
+    uv pip install --system -r /tmp/lmcache-build-requirements.txt
+
+ARG LMCACHE_VERSION="0.5.7.post1"
+ARG LMCACHE_ROCM_ARCH="gfx942;gfx950"
 
 
-# -----------------------
-# DeepEP build stage
-FROM base AS build_deep
-ARG ROCSHMEM_BRANCH="ba0bf0f3"
-ARG ROCSHMEM_REPO="https://github.com/ROCm/rocm-systems.git"
+RUN --mount=type=cache,id=sonar-rocm-ccache,target=/root/.cache/ccache \
+    set -eu; \
+    printf '%s\n' "${LMCACHE_ROCM_ARCH}" \
+        | grep -Eq '^gfx[0-9a-z]+(;gfx[0-9a-z]+)*$'; \
+    offload_flags="$(printf '%s' "${LMCACHE_ROCM_ARCH}" \
+        | sed 's/;/ --offload-arch=/g; s/^/--offload-arch=/')"; \
+    mkdir -p /app/install; \
+    SETUPTOOLS_SCM_PRETEND_VERSION="${LMCACHE_VERSION}" \
+    PYTORCH_ROCM_ARCH="${LMCACHE_ROCM_ARCH}" \
+    HIPCC_COMPILE_FLAGS_APPEND="${offload_flags}" \
+    BUILD_WITH_HIP=1 CXX=hipcc \
+        python3 setup.py bdist_wheel --dist-dir=/app/install; \
+    test "$(find /app/install -maxdepth 1 -name '*.whl' | wc -l)" -eq 1
+
+RUN --mount=type=tmpfs,target=/tmp/lmcache-wheel \
+    set -eu; \
+    python3 -m zipfile -e /app/install/*.whl /tmp/lmcache-wheel; \
+    cuda_ops="$(find /tmp/lmcache-wheel -type f -name 'cuda_ops*.so')"; \
+    test "$(find /tmp/lmcache-wheel -type f -name 'cuda_ops*.so' | wc -l)" -eq 1; \
+    expected="$(printf '%s' "${LMCACHE_ROCM_ARCH}" | tr ';' '\n' | sort -u)"; \
+    actual="$(llvm-objdump --offloading "${cuda_ops}" \
+        | grep -oE 'gfx[0-9a-z]+' | sort -u)"; \
+    if [ "${actual}" != "${expected}" ]; then \
+        printf 'LMCache code objects mismatch\nexpected:\n%s\nactual:\n%s\n' \
+            "${expected}" "${actual}" >&2; \
+        exit 1; \
+    fi
+
+# DeepEP build stage. The stack sets ROCSHMEM_DIR via the TheRock SDK.
+FROM dev AS build_deepep
 ARG DEEPEP_BRANCH="0f63d3e9"
 ARG DEEPEP_REPO="https://github.com/ROCm/DeepEP.git"
 ARG DEEPEP_NIC="cx7"
@@ -379,169 +440,137 @@ RUN git clone ${ROCSHMEM_REPO} \
 
 # Pass --rocm-gfx942-fp8-fnuz-max 224 to align the DeepEP dispatch FP8
 # quantization bound with Sonar's own clamp
-# (sonar/model_executor/layers/quantization/utils/fp8_utils.py): 224 for E4M3FNUZ.
-RUN git clone ${DEEPEP_REPO} \
-    && cd DeepEP \
-    && git checkout ${DEEPEP_BRANCH} \
-    && python3 setup.py --variant rocm --nic ${DEEPEP_NIC} --rocm-gfx942-fp8-fnuz-max 224 bdist_wheel --dist-dir=/app/deep_install
+# (sonar/model_executor/layers/quantization/utils/fp8_utils.py): 224 for E4M3FNUZ
+RUN --mount=type=cache,id=sonar-rocm-ccache,target=/root/.cache/ccache \
+    export PYTORCH_ROCM_ARCH="gfx942;gfx950" \
+ && git clone ${DEEPEP_REPO} \
+ && cd DeepEP \
+ && git checkout ${DEEPEP_BRANCH} \
+ && LDFLAGS="-fuse-ld=mold" MAX_JOBS="${MAX_JOBS:-$(nproc)}" python3 setup.py --variant rocm --rocm-explicit-ctx --nic ${DEEPEP_NIC} --rocm-gfx942-fp8-fnuz-max 224 bdist_wheel --dist-dir=/app/deep_install
 
+# mamba-ssm and causal-conv1d, the fast path transformers uses for the hybrid-model references in the
+# language model tests. CI only. Their setup.py targets HIP_ARCHITECTURES (default: the local GPU).
+FROM dev AS build_mamba
+ARG MAMBA_COMMIT="269cbe654d10883374736eb936e61d3ee5625695"
+ARG CAUSAL_CONV1D_COMMIT="da6dbaa9fd5a919967f14d3fd031da1288ad5025"
+ARG HIP_ARCHITECTURES="gfx942,gfx950"
+RUN MAMBA_FORCE_BUILD=TRUE CAUSAL_CONV1D_FORCE_BUILD=TRUE \
+    python3 -m pip wheel --no-build-isolation --no-deps -w /app/mamba_install \
+        "git+https://github.com/AndreasKaratzas/mamba@${MAMBA_COMMIT}" \
+        "git+https://github.com/Dao-AILab/causal-conv1d@${CAUSAL_CONV1D_COMMIT}" \
+    && for w in /app/mamba_install/*.whl; do python3 -m zipfile -e "$w" /tmp/whl; done \
+    && for so in /tmp/whl/*.so; do for a in $(echo "$HIP_ARCHITECTURES" | tr , ' '); do \
+         llvm-objdump --offloading "$so" | grep -qw "$a" || { echo "$so lacks $a" >&2; exit 1; }; done; done \
+    && rm -rf /tmp/whl
 
-# -----------------------
-# Sonar wheel release build stage. This stage is intended for ROCm wheel
-# release jobs that provide custom ROCm dependency wheels in
-# docker/context/base-wheels.
-FROM fetch_sonar AS build_sonar_wheel_release
+# rdma-core recent enough for DeepEP's rocshmem. CI only: it replaces the distro libibverbs, which
+# the vendor NIC providers in the runtime (AINIC, Broadcom bnxt_re) are built against.
+FROM dev AS build_rdma_core
+RUN git clone --branch v62.0 --depth 1 https://github.com/linux-rdma/rdma-core.git /tmp/rdma-core \
+    && cd /tmp/rdma-core && mkdir build && cd build \
+    && cmake -GNinja -DCMAKE_INSTALL_PREFIX=/usr -DNO_MAN_PAGES=1 .. \
+    && ninja && DESTDIR=/out ninja install
 
-ARG COMMON_WORKDIR
-ARG USE_SCCACHE
-ARG SCCACHE_ENDPOINT
-ENV SONAR_USE_PRECOMPILED_RUST=1
-COPY --from=rust-build ${COMMON_WORKDIR}/sonar/sonar/sonar-rs sonar/sonar/sonar-rs
-COPY --from=rust-build ${COMMON_WORKDIR}/sonar/sonar/_rust_*.so sonar/sonar/
-RUN mkdir -p /install
+# The runtime: stack + every compiled component + all pip dependencies + all env. Published as base-nightly.
+FROM dev AS runtime
+# NIC backend for MoRI RDMA support.
+# By default (all), drivers and userspace libraries for all supported NIC types
+# (ainic and bnxt) are installed; MoRI selects the appropriate one at runtime.
+# To install drivers for a single NIC type only, set NIC_BACKEND explicitly:
+#   --build-arg NIC_BACKEND=ainic   # AMD AINIC (Pensando) only
+#   --build-arg NIC_BACKEND=bnxt    # Broadcom Thor-2 only
+#   --build-arg NIC_BACKEND=none    # Install nothing.
+ARG NIC_BACKEND=all
+# AMD AINIC apt repo settings
+# Users can specify a custom version compatible with their host drivers.
+# The default version has been tested with ionic-dkms=26.03.3.001
+# (libionic1=54.0-187-1), required for MoRI-EP/NIXL on Pollara/AINIC.
+ARG AINIC_VERSION=1.117.5-a-77
+ARG UBUNTU_CODENAME=jammy
+RUN --mount=type=cache,target=/root/.cache/pip /bin/bash -lc 'set -euo pipefail; \
+ \
+ install_ainic() { \
+   apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg apt-transport-https; \
+   rm -rf /var/lib/apt/lists/*; \
+   mkdir -p /etc/apt/keyrings; \
+   curl -fsSL https://repo.radeon.com/rocm/rocm.gpg.key | gpg --dearmor > /etc/apt/keyrings/amdainic.gpg; \
+   echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/amdainic.gpg] https://repo.radeon.com/amdainic/pensando/ubuntu/${AINIC_VERSION} ${UBUNTU_CODENAME} main" \
+     > /etc/apt/sources.list.d/amdainic.list; \
+   apt-get update && apt-get install -y --no-install-recommends \
+     libionic-dev \
+     ionic-common \
+   ; \
+   rm -rf /var/lib/apt/lists/*; \
+ }; \
+ \
+ # NOTE: requires FW 235.2.86.0 and kernel drivers on the host: \
+ #   bnxt-en-dkms=1.10.3.235.2.86.0 bnxt-re-dkms=235.2.86.0 (from packages.broadcom.com PPA) \
+ install_bnxt() { \
+   install -m 0755 -d /etc/apt/keyrings; \
+   curl -fsSL https://packages.broadcom.com/artifactory/api/security/keypair/PackagesKey/public \
+     -o /etc/apt/keyrings/broadcom-nic.asc; \
+   chmod a+r /etc/apt/keyrings/broadcom-nic.asc; \
+   echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/broadcom-nic.asc] https://packages.broadcom.com/artifactory/ethernet-nic-debian-public jammy main" \
+     > /etc/apt/sources.list.d/broadcom-nic.list; \
+   apt-get update && apt-get install -y --no-install-recommends \
+     bnxt-rocelib=235.2.86.0 \
+   ; \
+   cp -a /usr/local/lib/x86_64-linux-gnu/libbnxt_re* /usr/local/lib/; \
+   ldconfig; \
+   rm -rf /var/lib/apt/lists/*; \
+ }; \
+ \
+ pip install --quiet --ignore-installed blinker; \
+ echo "[MORI] NIC_BACKEND=${NIC_BACKEND}"; \
+ \
+ # NIC backend deps — mori auto-detects NIC at runtime (MORI_DEVICE_NIC env var override). \
+ # Only vendor packages are installed here for dlopen; no compile-time flags needed. \
+ case "${NIC_BACKEND}" in \
+   none)  ;; \
+   all)   install_ainic; install_bnxt ;; \
+   ainic) install_ainic ;; \
+   bnxt)  install_bnxt ;; \
+   *)     echo "ERROR: unknown NIC_BACKEND=${NIC_BACKEND}. Use one of: none, ainic, bnxt, all"; exit 2 ;; \
+ esac'
+RUN echo "MORI_NIC_BACKEND=${NIC_BACKEND}" >> /app/versions.txt \
+    && echo "AINIC_VERSION=${AINIC_VERSION}" >> /app/versions.txt
 
-COPY docker/context/base-wheels/ /tmp/base-wheels/
-RUN if [ -n "$(ls /tmp/base-wheels/*.whl 2>/dev/null)" ]; then \
-        echo "Found custom wheels - copying to /install"; \
-        cp /tmp/base-wheels/*.whl /install/; \
-        echo "Copied custom wheels:"; \
-        ls -lh /install/; \
-    else \
-        echo "ERROR: No custom wheels found in docker/context/base-wheels/"; \
-        echo "Wheel releases require pre-built ROCm wheels."; \
-        exit 1; \
-    fi
+# Install torchcodec from source for ROCm/torch ABI compatibility.
+RUN --mount=type=bind,source=tools/install_torchcodec_rocm.sh,target=/tmp/install_torchcodec.sh \
+    --mount=type=cache,id=sonar-rocm-uv,target=/root/.cache/uv \
+    --mount=type=cache,target=/root/.cache/pip \
+    --mount=type=tmpfs,target=/root/.cache/torchcodec-wheels \
+    ldconfig && bash /tmp/install_torchcodec.sh
+# All Python dependencies, at the versions CI tests (the test lock is a constraint).
+# quart, msgpack, aiohttp, pyzmq: MoRI proxy dependencies (quart: not in the test lock).
+RUN --mount=type=bind,source=requirements/common.txt,target=/r/common.txt \
+    --mount=type=bind,source=requirements/rocm.txt,target=/r/rocm.txt \
+    --mount=type=bind,source=requirements/test/rocm.txt,target=/r/test.txt \
+    --mount=type=bind,from=build_nixl,src=/app/install,target=/nixl \
+    --mount=type=bind,from=build_lmcache,src=/app/install,target=/lmcache \
+    --mount=type=cache,id=sonar-rocm-uv,target=/root/.cache/uv \
+    uv pip install --system -c /etc/rocm-constraints.txt -c /r/test.txt -r /r/rocm.txt \
+        /nixl/*.whl /lmcache/*.whl quart==0.22.0 msgpack aiohttp pyzmq \
+    && python3 -c "import lmcache, lmcache.cuda_ops; print('lmcache', lmcache.__version__)"
+# Rebuild fastsafetensors from source so its C++ extension is compiled with
+# USE_ROCM and can detect libamdhip64.so at runtime.
+RUN --mount=type=bind,source=requirements/test/rocm.txt,target=/r/test.txt \
+    --mount=type=cache,target=/root/.cache/pip \
+    awk '/^fastsafetensors(==| @ )/ {keep=1} \
+         keep {print; if ($0 !~ /\\$/) exit}' \
+        /r/test.txt > /tmp/fastsafetensors-req.txt \
+    && test -s /tmp/fastsafetensors-req.txt \
+    && python3 -m pip install --force-reinstall --no-deps --require-hashes \
+        --no-binary fastsafetensors -r /tmp/fastsafetensors-req.txt \
+    && rm /tmp/fastsafetensors-req.txt
 
-ARG GIT_REPO_CHECK=0
-RUN if [ "$GIT_REPO_CHECK" != "0" ]; then \
-        echo "Running repository checks..."; \
-        cd sonar && bash tools/check_repo.sh; \
-    fi
-
-# Extract version from git before installing dependencies or modifying the tree.
-RUN --mount=type=bind,source=.git,target=sonar/.git \
-    cd sonar \
-    && uv pip install --system setuptools_scm regex \
-    && SONAR_VERSION=$(python3 -c "import setuptools_scm; print(setuptools_scm.get_version())") \
-    && echo "Detected Sonar version: ${SONAR_VERSION}" \
-    && echo "${SONAR_VERSION}" > /tmp/sonar_version.txt
-
-RUN echo "Checking for git-based packages in requirements files..." \
-    && echo "Checking common.txt for git-based packages:" \
-    && if grep -q 'git+' ${COMMON_WORKDIR}/sonar/requirements/common.txt; then \
-         echo "ERROR: Git-based packages found in common.txt:"; \
-         grep 'git+' ${COMMON_WORKDIR}/sonar/requirements/common.txt; \
-         echo "Please publish these packages to PyPI instead of using git dependencies."; \
-         exit 1; \
-       else \
-         echo "  No git-based packages found in common.txt"; \
-       fi \
-    && echo "Checking rocm.txt for git-based packages:" \
-    && if grep -q 'git+' ${COMMON_WORKDIR}/sonar/requirements/rocm.txt; then \
-         echo "ERROR: Git-based packages found in rocm.txt:"; \
-         grep 'git+' ${COMMON_WORKDIR}/sonar/requirements/rocm.txt; \
-         echo "Please publish these packages to PyPI instead of using git dependencies."; \
-         exit 1; \
-       else \
-         echo "  No git-based packages found in rocm.txt"; \
-       fi
-
-RUN --mount=type=cache,target=/root/.cache/uv \
-    cd sonar \
-    && echo "Building Sonar with custom wheels from /install" \
-    && uv pip install --system --find-links /install -r requirements/rocm.txt \
-    && python3 setup.py clean --all
-
-RUN --mount=type=bind,source=.git,target=sonar/.git \
-    --mount=type=secret,id=aws-credentials,target=/root/.aws/credentials,required=false \
-    cd sonar \
-    && if [ "$USE_SCCACHE" = "1" ]; then \
-        if [ -n "${SCCACHE_ENDPOINT}" ]; then export SCCACHE_ENDPOINT="${SCCACHE_ENDPOINT}"; fi; \
-        export RUSTC_WRAPPER=sccache; \
-        sccache --show-stats; \
-    fi \
-    && export SETUPTOOLS_SCM_PRETEND_VERSION=$(cat /tmp/sonar_version.txt) \
-    && export SETUPTOOLS_SCM_PRETEND_VERSION_FOR_SONAR="${SETUPTOOLS_SCM_PRETEND_VERSION}" \
-    && echo "Building wheel with version: ${SETUPTOOLS_SCM_PRETEND_VERSION}" \
-    && python3 setup.py bdist_wheel --dist-dir=dist \
-    && if [ "$USE_SCCACHE" = "1" ]; then \
-        sccache --show-stats; \
-    fi
-
-FROM scratch AS export_sonar_wheel_release
-ARG COMMON_WORKDIR
-COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/dist/*.whl /
-COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/requirements /requirements
-COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/benchmarks /benchmarks
-COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/tests /tests
-COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/examples /examples
-COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/tools /tools
-COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/docker/Dockerfile /docker/Dockerfile
-COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/docker/Dockerfile.cpu /docker/Dockerfile.cpu
-COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/docker/Dockerfile.rocm /docker/
-COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/docker/docker-bake.hcl /docker/docker-bake.hcl
-COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/rust /rust
-
-
-# -----------------------
-# Test Sonar image
-FROM base AS test
-
-RUN python3 -m pip install --upgrade pip && rm -rf /var/lib/apt/lists/*
-
-# Install Sonar using uv. No upgrade flag: avoid replacing ROCm PyTorch
-# with CUDA wheels.
-RUN --mount=type=bind,from=export_sonar,src=/,target=/install \
-    --mount=type=cache,target=/root/.cache/uv \
-    cd /install \
-    && uv pip install --system -r requirements/rocm.txt \
-    && uv pip install --system -r requirements/test/rocm.txt \
-    && pip uninstall -y sonar \
-    && uv pip install --system *.whl
-
-# Persist the built wheel in the image so python-only compile tests can
-# reinstall it after removing compilers. The bind-mounted /install contents are
-# not available once the RUN step completes.
-COPY --from=export_sonar /*.whl /opt/sonar-wheels/
-
-RUN --mount=type=bind,from=build_nixl,src=/app/install,target=/nixl_install \
-    uv pip install --system /nixl_install/*.whl
-
-RUN --mount=type=bind,from=build_deep,src=/app/deep_install,target=/deep_install \
-    uv pip install --system /deep_install/*.whl
-COPY --from=build_deep /opt/rocshmem /opt/rocshmem
-
-# RDMA userspace libraries plus FFmpeg dev libs needed by torchcodec.
-RUN timeout --kill-after=30s 5m apt-get update -q -y --error-on=any \
-    -o Acquire::Retries=3 \
-    -o Acquire::http::Timeout=30 \
-    -o Acquire::https::Timeout=30 \
-    && apt-get install -q -y --no-install-recommends \
-    -o Acquire::Retries=3 \
-    -o Acquire::http::Timeout=30 \
-    -o Acquire::https::Timeout=30 \
-    librdmacm1 \
-    libibverbs1 \
-    ibverbs-providers \
-    ibverbs-utils \
-    util-linux \
-    unzip \
-    libsodium23 \
-    pkg-config ffmpeg libavcodec-dev libavformat-dev libavutil-dev \
-    libswscale-dev libavdevice-dev libavfilter-dev libswresample-dev \
-    && rm -rf /var/lib/apt/lists/*
-
-WORKDIR /sonar-workspace
-ARG COMMON_WORKDIR
-COPY --from=build_sonar ${COMMON_WORKDIR}/sonar /sonar-workspace
-
-RUN cd /sonar-workspace \
-    && python3 -m pip install -e tests/sonar_test_utils \
-    && python3 -m pip install pytest-shard
-
-ENV HF_XET_HIGH_PERFORMANCE=1
-ENV HF_HUB_DOWNLOAD_TIMEOUT=60
-
+# ROCm profiler limits workaround.
+RUN echo "ROCTRACER_MAX_EVENTS=10000000" > /app/libkineto.conf
+ENV KINETO_CONFIG="/app/libkineto.conf"
+# Set MIOPEN ENVS to resolve performance regressions in MIOpen 3D convolution kernel.
+# See: https://github.com/pytorch/pytorch/issues/169857
+ENV MIOPEN_DEBUG_CONV_DIRECT=0
+ENV MIOPEN_DEBUG_CONV_GEMM=0
 # Use legacy IPC mode for HSA to avoid GPU memory pinning issues with UCX rocm_ipc.
 ENV HSA_ENABLE_IPC_MODE_LEGACY=1
 ENV UCX_ROCM_COPY_SIGPOOL_MAX_ELEMS=inf
