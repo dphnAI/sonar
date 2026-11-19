@@ -295,6 +295,7 @@ class InternVLChatImageProcessor(ImageProcessingMixin):
         **kwargs,
     ) -> BatchFeature:
         images_lst = [images] if not isinstance(images, list) else images
+        images_lst = [to_pil_image(image) for image in images_lst]
 
         pixel_values_lst = self._images_to_pixel_values_lst(
             images_lst,

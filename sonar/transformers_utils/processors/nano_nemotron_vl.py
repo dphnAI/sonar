@@ -22,6 +22,7 @@ import regex as re
 import torch
 from PIL import Image
 from transformers import BatchFeature, PreTrainedConfig, TensorType
+from transformers.image_transforms import to_pil_image
 
 from sonar.logger import init_logger
 from sonar.model_executor.models.parakeet import ParakeetExtractor
@@ -808,6 +809,7 @@ class BaseNanoNemotronVLProcessor(ABC):
         if len(images) == 0:
             return text, {}
 
+        images = [to_pil_image(image) for image in images]
         image_inputs: dict[str, Any]
         if tiler := self.dynamic_tiler:
             sans_images = text[0].replace("<image>", "")
