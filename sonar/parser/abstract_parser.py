@@ -920,7 +920,7 @@ class DelegatingParser(Parser):
                 function_name_returned=state.function_name_returned,
             )
 
-            if reasoning_from_this_batch:
+            if reasoning_from_this_batch is not None:
                 if delta_message is None:
                     delta_message = DeltaMessage(reasoning=reasoning_from_this_batch)
                 elif not delta_message.reasoning:
