@@ -616,6 +616,8 @@ class BaseProcessingInfo:
                 if isinstance(items, (EmbeddingItems, DictEmbeddingItems)):
                     if not mm_config.enable_mm_embeds:
                         raise ValueError(f"You must set `--enable-mm-embeds` to input `{modality}_embeds`")
+                    if not mm_config.is_mm_embeds_enabled(modality):
+                        raise ValueError(f"`{modality}_embeds` inputs are disabled via `--limit-mm-per-prompt`")
                     if mm_config.get_limit_per_prompt(modality) == 0:
                         logger.debug(
                             "Skipping count validation for modality '%s' (embeddings with limit=0)",

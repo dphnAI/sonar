@@ -411,7 +411,7 @@ class PixtralEncoderCudaGraphMixin(SupportsEncoderCudaGraph):
         graph_safe = tower.attn_backend != AttentionBackendEnum.TORCH_SDPA and not attn._fp8_dynamic_scale
         # Graph replays only handle pixel inputs, not precomputed embeddings.
         mm_config = self.multimodal_config
-        pixels_only = mm_config is None or not mm_config.enable_mm_embeds
+        pixels_only = mm_config is None or not mm_config.is_mm_embeds_enabled("image")
         return EncoderCudaGraphConfig(
             modalities=["image"] if graph_safe and pixels_only else [],
             buffer_keys=[

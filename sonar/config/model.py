@@ -440,34 +440,30 @@ class ModelConfig:
     multimodal_config: MultiModalConfig | None = None
     """Configuration for multimodal model. If `None`, this will be inferred
     from the architecture of `self.model`."""
-    language_model_only: InitVar[bool] = cast(InitVar[bool], False)
-    limit_mm_per_prompt: InitVar[dict[str, int | dict[str, int]] | None] = cast(
-        InitVar[dict[str, int | dict[str, int]] | None], None
-    )
-    enable_mm_embeds: InitVar[bool | None] = cast(InitVar[bool | None], None)
-    media_io_kwargs: InitVar[dict[str, dict[str, Any]] | None] = cast(InitVar[dict[str, dict[str, Any]] | None], None)
-    mm_processor_kwargs: InitVar[dict[str, Any] | None] = cast(InitVar[dict[str, Any] | None], None)
-    mm_processor_cache_gb: InitVar[float | None] = cast(InitVar[float | None], None)
-    mm_processor_cache_type: InitVar[MMCacheType | None] = cast(InitVar[MMCacheType | None], None)
-    mm_hasher_algorithm: InitVar[MMHasherAlgorithm | None] = cast(InitVar[MMHasherAlgorithm | None], None)
-    mm_shm_cache_max_object_size_mb: InitVar[int | None] = cast(InitVar[int | None], None)
-    mm_encoder_only: InitVar[bool | None] = cast(InitVar[bool | None], None)
-    mm_encoder_tp_mode: InitVar[MMEncoderTPMode | None] = cast(InitVar[MMEncoderTPMode | None], None)
-    mm_encoder_attn_backend: InitVar[AttentionBackendEnum | str | None] = cast(
-        InitVar[AttentionBackendEnum | str | None], None
-    )
-    mm_encoder_attn_dtype: InitVar[str | None] = cast(InitVar[str | None], None)
-    mm_encoder_fp8_scale_path: InitVar[str | None] = cast(InitVar[str | None], None)
-    mm_encoder_fp8_scale_save_path: InitVar[str | None] = cast(InitVar[str | None], None)
-    mm_encoder_fp8_scale_save_margin: InitVar[float | None] = cast(InitVar[float | None], None)
-    interleave_mm_strings: InitVar[bool | None] = cast(InitVar[bool | None], None)
-    skip_mm_profiling: InitVar[bool | None] = cast(InitVar[bool | None], None)
-    video_pruning_rate: InitVar[float | None] = cast(InitVar[float | None], None)
-    video_pruning_method: InitVar[str | None] = cast(InitVar[str | None], None)
-    mm_tensor_ipc: InitVar[MMTensorIPC | None] = cast(InitVar[MMTensorIPC | None], None)
-    mm_ipc_gpu_memory_gb: InitVar[float | None] = cast(InitVar[float | None], None)
-    mm_device_do_normalize: InitVar[bool | None] = cast(InitVar[bool | None], None)
-    mm_processor_device: InitVar[MMProcessorDevice | None] = cast(InitVar[MMProcessorDevice | None], None)
+    language_model_only: InitVar[bool] = False
+    limit_mm_per_prompt: InitVar[dict[str, int | dict[str, int | bool]] | None] = None
+    enable_mm_embeds: InitVar[bool | None] = None
+    media_io_kwargs: InitVar[dict[str, dict[str, Any]] | None] = None
+    mm_processor_kwargs: InitVar[dict[str, Any] | None] = None
+    mm_processor_cache_gb: InitVar[float | None] = None
+    mm_processor_cache_type: InitVar[MMCacheType | None] = None
+    mm_hasher_algorithm: InitVar[MMHasherAlgorithm | None] = None
+    mm_shm_cache_max_object_size_mb: InitVar[int | None] = None
+    mm_encoder_only: InitVar[bool | None] = None
+    mm_encoder_tp_mode: InitVar[MMEncoderTPMode | None] = None
+    mm_encoder_attn_backend: InitVar[AttentionBackendEnum | str | None] = None
+    mm_encoder_attn_dtype: InitVar[str | None] = None
+    mm_encoder_fp8_scale_path: InitVar[str | None] = None
+    mm_encoder_fp8_scale_save_path: InitVar[str | None] = None
+    mm_encoder_fp8_scale_save_margin: InitVar[float | None] = None
+    interleave_mm_strings: InitVar[bool | None] = None
+    skip_mm_profiling: InitVar[bool | None] = None
+    video_pruning_rate: InitVar[float | None] = None
+    video_pruning_method: InitVar[str | None] = None
+    mm_tensor_ipc: InitVar[MMTensorIPC] = None
+    mm_ipc_gpu_memory_gb: InitVar[float | None] = None
+    mm_device_do_normalize: InitVar[bool | None] = None
+    mm_processor_device: InitVar[MMProcessorDevice | None] = None
 
     def compile_factors(self) -> CompileFactors:
         """WARNING: Whenever a new field is added to this config, add it to
@@ -584,7 +580,7 @@ class ModelConfig:
         self,
         # Multimodal config init vars
         language_model_only: bool,
-        limit_mm_per_prompt: dict[str, int | dict[str, int]] | None,
+        limit_mm_per_prompt: dict[str, int | dict[str, int | bool]] | None,
         enable_mm_embeds: bool | None,
         media_io_kwargs: dict[str, dict[str, Any]] | None,
         mm_processor_kwargs: dict[str, Any] | None,
