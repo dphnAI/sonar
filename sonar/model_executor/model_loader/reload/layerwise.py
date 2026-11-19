@@ -110,6 +110,9 @@ def initialize_layerwise_reload(model: torch.nn.Module, *, defer_processing: boo
     With defer_processing=True, only finalize_layerwise_reload triggers processing.
     """
     for layer in model.modules():
+        if getattr(layer, "_skip_layerwise_reload", False):
+            continue
+
         info = get_layerwise_info(layer)
 
         # Skip if the layer has already been initialized

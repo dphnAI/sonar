@@ -1060,6 +1060,7 @@ class ParallelEngramEmbedding(nn.Module):
             self.peer_rows = triton.cdiv(self.vocab_end_idx, peers.world_size)
             row_start = min(peers.rank_in_group * self.peer_rows, self.vocab_end_idx)
             self.part_num_embeddings = min(self.peer_rows, self.vocab_end_idx - row_start)
+        self._skip_layerwise_reload = self.cpu_offload and self.peer_rows == 0
         self._num_sms = torch.cuda.get_device_properties(torch.accelerator.current_device_index()).multi_processor_count
         weight, scales = self._allocate_weights()
         self.weight = nn.Parameter(weight, requires_grad=False)
