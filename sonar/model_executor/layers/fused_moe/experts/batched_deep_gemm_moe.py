@@ -83,6 +83,7 @@ def _silu_mul_fp8_quant_deep_gemm(
     fp8_min: tl.constexpr,
     fp8_max: tl.constexpr,
     ceil_ue8m0: tl.constexpr,
+    clamp_limit: tl.constexpr,
     # Meta ---------------------------------------------------------------
     BLOCK: tl.constexpr,
     NUM_STAGES: tl.constexpr,
@@ -113,6 +114,11 @@ def _silu_mul_fp8_quant_deep_gemm(
         gate = tl.load(input_ptr + base_gate_offset + t * stride_i_t, mask=mask, other=0.0).to(tl.float32)
         up = tl.load(input_ptr + base_up_offset + t * stride_i_t, mask=mask, other=0.0)
 
+        if clamp_limit is not None:
+            limit = tl.full((), clamp_limit, input_ptr.dtype.element_ty).to(tl.float32)
+            gate = tl.minimum(gate, limit)
+            up = tl.clamp(up, -limit, limit)
+
         gate = gate * (1.0 / (1.0 + tl.exp(-gate)))
         y = gate * up
 
@@ -135,6 +141,7 @@ def persistent_masked_m_silu_mul_quant(
     num_parallel_tokens=16,
     group_size: int = 128,
     quant_scale_fmt: DeepGemmQuantScaleFMT = DeepGemmQuantScaleFMT.FLOAT32,
+    clamp_limit: float | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Quantize silu(y[..., :H]) * y[..., H:] to FP8 with group per-token scales
     y has shape (E, T, 2*H). The first half of the last dimension is
@@ -211,7 +218,7 @@ def persistent_masked_m_silu_mul_quant(
 
     # The C++ kernel requires sm_80+; ROCm and XPU take the Triton path below.
     if current_platform.is_cuda() and current_platform.has_device_capability(80):
-        torch.ops._C.persistent_masked_m_silu_mul_quant(y, tokens_per_expert, y_q, y_s, ceil_ue8m0)
+        torch.ops._C.persistent_masked_m_silu_mul_quant(y, tokens_per_expert, y_q, y_s, ceil_ue8m0, clamp_limit)
     else:
         # Triton fallback for ROCm and XPU -- the C++ kernel is guarded by
         # #ifndef USE_ROCM in activation_kernels.cu.
@@ -268,6 +275,7 @@ def persistent_masked_m_silu_mul_quant(
             fp8_min,
             fp8_max,
             ceil_ue8m0,
+            clamp_limit,
             BLOCK=group_size,
             NUM_STAGES=4,
             num_warps=1,
@@ -450,6 +458,7 @@ class BatchedDeepGemmExperts(mk.FusedMoEExpertsModular):
             workspace1,
             expert_num_tokens,
             quant_scale_fmt=quant_scale_fmt,
+            clamp_limit=self.activation_config.clamp_limit,
         )
 
         fp8_m_grouped_gemm_nt_masked(
