@@ -50,6 +50,7 @@ from .interface import DeviceCapability, Platform, PlatformEnum, in_wsl
 if TYPE_CHECKING:
     from sonar.config import SonarConfig
     from sonar.config.cache import CacheDType
+    from sonar.config.compilation import CUDAGraphCaptureDefaults
     from sonar.config.kernel import IrOpPriorityConfig
     from sonar.v1.attention.backend import AttentionBackend
     from sonar.v1.attention.selector import AttentionSelectorConfig
@@ -647,6 +648,18 @@ class CudaPlatformBase(Platform):
     @classmethod
     def opaque_attention_op(cls) -> bool:
         return True
+
+    def get_cudagraph_capture_defaults(self, sonar_config: SonarConfig) -> CUDAGraphCaptureDefaults:
+        from sonar.config.compilation import CUDAGraphCaptureDefaults
+
+        if self.is_device_capability_family(100):
+            return CUDAGraphCaptureDefaults(
+                legacy_max_tokens=1024,
+                max_prefill_tokens=8192,
+                max_decode_requests=sonar_config.scheduler_config.max_num_seqs,
+                max_decode_tokens=8192,
+            )
+        return super().get_cudagraph_capture_defaults(sonar_config)
 
     @classmethod
     def get_static_graph_wrapper_cls(cls) -> str:

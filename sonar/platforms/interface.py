@@ -20,6 +20,7 @@ if TYPE_CHECKING:
     from torch.distributed import PrefixStore, ProcessGroup
 
     from sonar.config import ParallelConfig, SonarConfig
+    from sonar.config.compilation import CUDAGraphCaptureDefaults
     from sonar.config.kernel import IrOpPriorityConfig
     from sonar.inputs import EngineInput
     from sonar.pooling_params import PoolingParams
@@ -1404,6 +1405,37 @@ class Platform:
         keep the old pool allocated, and capturing into it would fail.
         """
         cls._global_graph_pool = None
+
+    def get_cudagraph_capture_defaults(self, sonar_config: "SonarConfig") -> "CUDAGraphCaptureDefaults":
+        """Return capture defaults without mutating user configuration.
+
+        The common resolver applies these only to unset settings; explicit
+        legacy settings retain their shared-grid semantics.
+        """
+        from sonar.config.compilation import CUDAGraphCaptureDefaults
+
+        return CUDAGraphCaptureDefaults()
+
+    @classmethod
+    def get_prefill_cudagraph_capture_grid(cls, max_tokens: int, dense_head: bool = False) -> list[int]:
+        """Return prefill token sizes within `max_tokens`; zero returns `[]`."""
+        from sonar.config.compilation import prefill_cudagraph_capture_grid
+
+        return prefill_cudagraph_capture_grid(max_tokens, dense_head)
+
+    @classmethod
+    def get_decode_cudagraph_capture_grid(cls, max_requests: int) -> list[int]:
+        """Return uniform decode request counts, independent of query length."""
+        from sonar.config.compilation import decode_cudagraph_capture_grid
+
+        return decode_cudagraph_capture_grid(max_requests)
+
+    @classmethod
+    def get_varlen_decode_cudagraph_capture_grid(cls, max_tokens: int, dense_head: bool = False) -> list[int]:
+        """Return adaptive verification token sizes within `max_tokens`."""
+        from sonar.config.compilation import varlen_decode_cudagraph_capture_grid
+
+        return varlen_decode_cudagraph_capture_grid(max_tokens, dense_head)
 
     @classmethod
     def get_static_graph_wrapper_cls(cls) -> str:
