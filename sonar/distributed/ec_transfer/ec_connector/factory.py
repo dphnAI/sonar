@@ -89,6 +89,12 @@ ECConnectorFactory.register_connector(
 )
 
 ECConnectorFactory.register_connector(
+    "ECTieringConnector",
+    "sonar.distributed.ec_transfer.ec_connector.tiering.connector",
+    "ECTieringConnector",
+)
+
+ECConnectorFactory.register_connector(
     "ECMooncakeConnector",
     "sonar.distributed.ec_transfer.ec_connector.mooncake_ec_connector",
     "ECMooncakeConnector",

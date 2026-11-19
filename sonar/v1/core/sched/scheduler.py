@@ -282,6 +282,8 @@ class Scheduler(SchedulerInterface):
         self.encoder_cache_manager = manager_cls_obj.create_manager(
             cache_size=encoder_cache_size, sonar_config=sonar_config
         )
+        if self.ec_connector is not None:
+            self.ec_connector.bind_encoder_cache_query(self.encoder_cache_manager.get_cached_num_encoder_embeds)
         speculative_config = sonar_config.speculative_config
         self.use_eagle = False
         self.use_eagle_block_drop = False
@@ -2951,15 +2953,8 @@ class Scheduler(SchedulerInterface):
             if self.log_stats:
                 request.record_event(EngineCoreEventType.QUEUED)
 
-    def _drop_decode_boundary_scratch(self) -> bool:
-        """Reclaim low-priority scratch before preempting a running request."""
-        assert self.mamba_checkpoints is not None
-        if self.policy == SchedulingPolicy.PRIORITY:
-            order: Iterable[Request] = sorted(self.running, key=lambda r: (r.priority, r.arrival_time), reverse=True)
-        else:
-            order = reversed(self.running)
-        drop = self.mamba_checkpoints.drop_decode_boundary_scratch
-        return any(drop(request.request_id) for request in order)
+            if self.ec_connector is not None:
+                self.ec_connector.on_new_request(request)
 
     def finish_requests(self, request_ids: str | Iterable[str] | None, finished_status: RequestStatus) -> list[Request]:
         """Handles the finish signal from outside the scheduler.
