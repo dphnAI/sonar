@@ -32,6 +32,7 @@ const OFFLOADED_PATHS: &[&str] = &[
     "/tokenize",
     "/detokenize",
     "/inference/v1/generate",
+    "/generative_scoring",
     // gRPC routes:
     "/sonar.Inference/Generate",
     "/sonar.Inference/GenerateStream",
@@ -128,6 +129,7 @@ mod tests {
         assert!(should_offload("/tokenize"));
         assert!(should_offload("/detokenize"));
         assert!(should_offload("/inference/v1/generate"));
+        assert!(should_offload("/generative_scoring"));
         assert!(should_offload("/sonar.Inference/Generate"));
         assert!(should_offload("/sonar.Inference/GenerateStream"));
     }
