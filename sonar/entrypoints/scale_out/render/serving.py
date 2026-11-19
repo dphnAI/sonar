@@ -29,6 +29,7 @@ from sonar.entrypoints.scale_out.token_in_token_out.protocol import (
     MultiModalFeatures,
     ParseContext,
     ReasoningParserKwargs,
+    RenderedGenerateRequest,
 )
 from sonar.entrypoints.serve.engine.protocol import ErrorResponse
 from sonar.entrypoints.serve.engine.serving import BaseServing
@@ -181,7 +182,7 @@ class ServingRender(BaseServing):
 
         request_id = f"chatcmpl-{self._base_request_id(raw_request, request.request_id)}"
 
-        return GenerateRequest(
+        return RenderedGenerateRequest(
             request_id=request_id,
             token_ids=token_ids,
             features=self._extract_mm_features(engine_input, mm_payload=request.mm_payload),
@@ -284,7 +285,7 @@ class ServingRender(BaseServing):
             request_id = base_id if len(result) == 1 else f"{base_id}-{i}"
 
             generate_requests.append(
-                GenerateRequest(
+                RenderedGenerateRequest(
                     request_id=request_id,
                     token_ids=token_ids,
                     features=self._extract_mm_features(engine_input, mm_payload=request.mm_payload),
@@ -345,7 +346,7 @@ class ServingRender(BaseServing):
         params = request.to_sampling_params(max_tokens, self.default_sampling_params)
         kv_transfer_params, ec_transfer_params = _hoist_transfer_params(params)
 
-        return GenerateRequest(
+        return RenderedGenerateRequest(
             request_id=request.request_id,
             token_ids=list(token_ids),
             features=self._extract_mm_features(engine_input, mm_payload=request.mm_payload),
