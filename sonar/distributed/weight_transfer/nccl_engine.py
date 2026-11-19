@@ -37,6 +37,7 @@ from sonar.distributed.weight_transfer.nccl_common import (
 from sonar.distributed.weight_transfer.packed_tensor import (
     DEFAULT_PACKED_BUFFER_SIZE_BYTES,
     DEFAULT_PACKED_NUM_BUFFERS,
+    dtype_name,
     packed_nccl_broadcast_consumer,
     packed_nccl_broadcast_producer,
 )
@@ -134,11 +135,6 @@ def _manifest(metadata: Iterable[ParamMeta]) -> Manifest:
     return {m.name: (m.dtype, tuple(m.shape)) for m in metadata}
 
 
-def _dtype_name(dtype: torch.dtype) -> str:
-    """The wire name of `dtype` (`torch.bfloat16` -> `"bfloat16"`)."""
-    return str(dtype).split(".")[-1]
-
-
 def _check_manifest(manifest: Manifest, sent: Iterable[tuple[str, torch.dtype, Sequence[int]]]) -> None:
     """Every sent (name, dtype, shape) must be in the manifest sent at init; a
     subset is fine (a broadcaster sends only its own). The trainer checks
@@ -161,7 +157,7 @@ def _check_manifest(manifest: Manifest, sent: Iterable[tuple[str, torch.dtype, S
 def _metadata_payload(
     metadata: Iterable[ParamMeta],
 ) -> list[tuple[str, str, list[int]]]:
-    return [(m.name, _dtype_name(m.dtype), list(m.shape)) for m in metadata]
+    return [(m.name, dtype_name(m.dtype), list(m.shape)) for m in metadata]
 
 
 class NCCLWeightTransferEngine(WeightTransferEngine[NCCLWeightTransferInitInfo, NCCLWeightTransferUpdateInfo]):
@@ -557,7 +553,7 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
         else:
             update_info = NCCLWeightTransferUpdateInfo(
                 names=[m.name for m in meta],
-                dtype_names=[_dtype_name(m.dtype) for m in meta],
+                dtype_names=[dtype_name(m.dtype) for m in meta],
                 shapes=[list(m.shape) for m in meta],
                 src=src,
             )
@@ -611,7 +607,7 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
                 # NCCL sends `numel` elements straight from `data_ptr()`, so a
                 # non-contiguous view would ship whatever follows its base
                 # pointer. Keep the copy referenced until the broadcast is
-                # enqueued. (The packed path linearizes in `pack_tensors`.)
+                # enqueued. (The packed path copies into its chunk buffer.)
                 send = tensor if tensor.is_contiguous() else tensor.contiguous()
                 self.model_update_group.broadcast(send, src=src, stream=stream)
 
