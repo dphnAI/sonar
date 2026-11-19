@@ -20,9 +20,6 @@ from sonar.distributed import (
 )
 from sonar.logger import init_logger
 from sonar.model_executor.layers.vocab_parallel_embedding import VocabParallelEmbedding
-from sonar.model_executor.model_loader.reload import (
-    support_quantized_model_reload_from_hp_weights,
-)
 from sonar.model_executor.model_loader.weight_utils import default_weight_loader
 from sonar.model_executor.models.interfaces import supports_any_eagle
 from sonar.multimodal import NestedTensors
@@ -453,7 +450,6 @@ class AutoWeightsLoader:
                 )
                 raise ValueError(msg)
 
-    @support_quantized_model_reload_from_hp_weights
     def load_weights(
         self,
         weights: Iterable[tuple[str, torch.Tensor]],

@@ -10,8 +10,6 @@ from packaging import version
 from sonar.config import set_current_sonar_config
 from sonar.forward_context import set_forward_context
 from sonar.model_executor.layers.attention import Attention
-from sonar.model_executor.model_loader import get_model_loader
-from sonar.model_executor.model_loader.default_loader import DefaultModelLoader
 from sonar.platforms import current_platform
 from tests.quantization.utils import load_model_without_sonar_runner
 
@@ -93,8 +91,8 @@ def test_opt_125m_awq_int4wo_model_loading_with_params(sonar_runner):
     reason="requires torchao>=0.18.0 on gfx950",
 )
 def test_online_quant_config_dict_json(sonar_runner, enable_pickle):
-    """Testing online quantization, load_weights integration point,
-    with config dict serialized to json string
+    """Testing online quantization and reload_weights, with config dict
+    serialized to json string
     """
     torch._dynamo.reset()
     model_name = "facebook/opt-125m"
@@ -116,16 +114,7 @@ def test_online_quant_config_dict_json(sonar_runner, enable_pickle):
     ) as llm:
         output = llm.generate_greedy(["The capital of France is"], max_tokens=4)
 
-        load_config = llm.llm.llm_engine.sonar_config.load_config
-        model_config = llm.llm.llm_engine.sonar_config.model_config
-
-        def load_weights(model):
-            model_loader = get_model_loader(load_config)
-            assert isinstance(model_loader, DefaultModelLoader)
-            weights_iterator = model_loader.get_all_weights(model_config, model)
-            model.load_weights(weights_iterator)
-
-        llm.apply_model(load_weights)
+        llm.collective_rpc("reload_weights")
 
         reload_output = llm.generate_greedy(["The capital of France is"], max_tokens=4)
         assert output[0][0] == reload_output[0][0]
