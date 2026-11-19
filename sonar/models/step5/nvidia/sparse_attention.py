@@ -51,8 +51,14 @@ class _PrefillLayout(NamedTuple):
     page_stride: int
 
 
-def _upload(values: np.ndarray, device: torch.device, *, dtype=np.int64) -> torch.Tensor:
-    return torch.from_numpy(values.astype(dtype)).pin_memory().to(device, non_blocking=True)
+def _upload(
+    values: np.ndarray, device: torch.device, *, dtype=np.int64
+) -> torch.Tensor:
+    return (
+        torch.from_numpy(values.astype(dtype))
+        .pin_memory()
+        .to(device, non_blocking=True)
+    )
 
 
 @functools.cache
@@ -90,9 +96,16 @@ class Step5SplitKVFlashAttentionImpl(FlashAttentionImpl):
         **kwargs,
     ):
         config = get_current_sonar_config_or_none()
-        self.use_prims_ts = config is not None and config.kernel_config.step5_attention_backend == "prims_ts"
+        self.use_prims_ts = (
+            config is not None
+            and config.kernel_config.step5_attention_backend == "prims_ts"
+        )
         # FA2 validates the BF16 path; PrimTS handles all E4M3 attention.
-        parent_cache_dtype = "auto" if self.use_prims_ts and kv_cache_dtype in ("fp8", "fp8_e4m3") else kv_cache_dtype
+        parent_cache_dtype = (
+            "auto"
+            if self.use_prims_ts and kv_cache_dtype in ("fp8", "fp8_e4m3")
+            else kv_cache_dtype
+        )
         super().__init__(
             num_heads,
             head_size,
@@ -116,6 +129,7 @@ class Step5SplitKVFlashAttentionImpl(FlashAttentionImpl):
             self.prims_ts_swa = Step5PrimsTSSWA(
                 cast(SonarConfig, config).model_config.max_model_len,
                 self.sliding_window[0] + 1,
+                self.num_speculative_tokens,
             )
             self.supports_quant_query_input = False
 
@@ -124,15 +138,21 @@ class Step5SplitKVFlashAttentionImpl(FlashAttentionImpl):
             return False
         from .prims_ts import uses_prims_ts_attention
 
-        return uses_prims_ts_attention(metadata, self.num_speculative_tokens, self.kv_cache_dtype)
+        return uses_prims_ts_attention(
+            metadata, self.num_speculative_tokens, self.kv_cache_dtype
+        )
 
-    def _split_kv_cache(self, kv_cache: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    def _split_kv_cache(
+        self, kv_cache: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         return kv_cache.transpose(1, 2).split(self.head_size, dim=-1)
 
     def supports_fused_swa_decode(self) -> bool:
         return self.flash_attn_version == 2 and self.head_size == 192
 
-    def forward_with_headwise_gate(self, layer, query, key, value, kv_cache, attn_metadata, output, gate):
+    def forward_with_headwise_gate(
+        self, layer, query, key, value, kv_cache, attn_metadata, output, gate
+    ):
         if self.should_use_prims_ts_for_batch(attn_metadata):
             from .prims_ts import get_kv_cache_and_scales
 
@@ -147,7 +167,9 @@ class Step5SplitKVFlashAttentionImpl(FlashAttentionImpl):
                 v_scale,
             )
         if gate is None:
-            return self.forward(layer, query, key, value, kv_cache, attn_metadata, output)
+            return self.forward(
+                layer, query, key, value, kv_cache, attn_metadata, output
+            )
         if (
             attn_metadata is None
             or not attn_metadata.num_actual_tokens
@@ -167,7 +189,8 @@ class Step5SplitKVFlashAttentionImpl(FlashAttentionImpl):
             or self.head_size != 192
             or self.num_heads // self.num_kv_heads > 16
             or attn_metadata.max_query_len > 4
-            or attn_metadata.num_actual_tokens != attn_metadata.seq_lens.shape[0] * attn_metadata.max_query_len
+            or attn_metadata.num_actual_tokens
+            != attn_metadata.seq_lens.shape[0] * attn_metadata.max_query_len
         ):
             self.forward(layer, query, key, value, kv_cache, attn_metadata, output)
             gated = headwise_sigmoid_gate(output.flatten(1), gate)
@@ -226,20 +249,30 @@ def _validate_step5_dsa_attention_contract(
     sinks: torch.Tensor | None,
 ) -> None:
     if dtype != torch.bfloat16:
-        raise NotImplementedError(f"Step5 DSA kernels require bfloat16 activations, got {dtype}.")
+        raise NotImplementedError(
+            f"Step5 DSA kernels require bfloat16 activations, got {dtype}."
+        )
     if head_size != 192:
-        raise NotImplementedError(f"Step5 DSA kernels require head_size 192, got {head_size}.")
+        raise NotImplementedError(
+            f"Step5 DSA kernels require head_size 192, got {head_size}."
+        )
     if q_heads_per_kv not in (4, 8, 16):
-        raise ValueError(f"Step5 DSA kernels require q_heads_per_kv in {{4, 8, 16}}, got {q_heads_per_kv}.")
+        raise ValueError(
+            "Step5 DSA kernels require q_heads_per_kv in {4, 8, 16}, got "
+            f"{q_heads_per_kv}."
+        )
     if alibi_slopes is not None:
         raise NotImplementedError("Step5 DSA does not support ALiBi.")
     if sliding_window != (-1, -1):
-        raise NotImplementedError("Step5 DSA does not support sliding-window attention.")
+        raise NotImplementedError(
+            "Step5 DSA does not support sliding-window attention."
+        )
     if logits_soft_cap != 0:
         raise NotImplementedError("Step5 DSA does not support logits soft cap.")
     if attn_type != AttentionType.DECODER:
         raise NotImplementedError(
-            f"Step5 DSA supports causal decoder self-attention only, got attn_type={attn_type!r}."
+            "Step5 DSA supports causal decoder self-attention only, got "
+            f"attn_type={attn_type!r}."
         )
     if kv_sharing_target_layer_name is not None:
         raise NotImplementedError("Step5 DSA does not support KV cache sharing.")
@@ -361,9 +394,13 @@ class Step5DSAAttentionImpl(Step5SplitKVFlashAttentionImpl):
         self.kv_cache_dtype = kv_cache_dtype
         config = get_current_sonar_config_or_none()
         capability = current_platform.get_device_capability()
-        if capability is None or not Step5DSAAttentionBackend.supports_compute_capability(capability):
+        if (
+            capability is None
+            or not Step5DSAAttentionBackend.supports_compute_capability(capability)
+        ):
             raise NotImplementedError(
-                f"Step5 {'PrimTS' if self.use_prims_ts else 'native'} DSA does not support GPU capability {capability}"
+                f"Step5 {'PrimTS' if self.use_prims_ts else 'native'} DSA "
+                f"does not support GPU capability {capability}"
             )
         if config is not None:
             # FlashInfer builds host-side ragged plans before CUDA graph capture.
@@ -371,7 +408,9 @@ class Step5DSAAttentionImpl(Step5SplitKVFlashAttentionImpl):
                 1, config.compilation_config.cudagraph_num_of_warmups
             )
             if config.parallel_config.decode_context_parallel_size > 1:
-                raise NotImplementedError("Step5 does not support decode context parallelism")
+                raise NotImplementedError(
+                    "Step5 does not support decode context parallelism"
+                )
             if config.parallel_config.use_ubatching:
                 raise NotImplementedError("Step5 does not support DBO/ubatching")
         self.num_speculative_tokens = (
@@ -398,11 +437,15 @@ class Step5DSAAttentionImpl(Step5SplitKVFlashAttentionImpl):
             sinks=self.sinks,
         )
         self.sparse_topk = sparse_config.topk
-        self.indexer_heads = sparse_config.sparse_indexer_num_heads // sparse_config.index_tp_size
+        self.indexer_heads = (
+            sparse_config.sparse_indexer_num_heads // sparse_config.index_tp_size
+        )
         self.max_num_seqs = max_num_seqs or 1
         self.max_num_regions = ((max_model_len or 1048576) + 7) // 8
         # Created with the model so memory profiling counts its workspace.
-        device = torch.device(current_platform.device_type, torch.accelerator.current_device_index())
+        device = torch.device(
+            current_platform.device_type, torch.accelerator.current_device_index()
+        )
         self.adapter = (
             _shared_prims_ts_adapter(device, max_model_len or 1048576, self.sparse_topk)
             if self.use_prims_ts
@@ -447,7 +490,9 @@ class Step5DSAAttentionImpl(Step5SplitKVFlashAttentionImpl):
         # each request scores k + 1 tokens as independent rows. That path has
         # no host metadata, so it is FULL CUDA graph capturable.
         query_len = attn_metadata.max_query_len
-        is_decode = n == attn_metadata.num_actual_reqs * query_len and (query_len <= self.num_speculative_tokens + 1)
+        is_decode = n == attn_metadata.num_actual_reqs * query_len and (
+            query_len <= self.num_speculative_tokens + 1
+        )
         prims_ts = self.should_use_prims_ts_for_batch(attn_metadata)
         if (dsa_summary_updated or defer_inactive_clear) and not is_decode:
             raise ValueError("Decode attention fusions cannot be used for prefill")
@@ -475,7 +520,9 @@ class Step5DSAAttentionImpl(Step5SplitKVFlashAttentionImpl):
         if prims_ts:
             from .prims_ts import get_kv_cache_and_scales
 
-            kv_cache, qk_scale, v_scale = get_kv_cache_and_scales(query, kv_cache, layer)
+            kv_cache, qk_scale, v_scale = get_kv_cache_and_scales(
+                query, kv_cache, layer
+            )
             kv_scales = (qk_scale, v_scale)
         else:
             kv_scales = (
@@ -564,9 +611,13 @@ class Step5DSAAttentionImpl(Step5SplitKVFlashAttentionImpl):
                     dsa_proxy_weights[:n, group : group + 1],
                     dsa_proxy_z[:n],
                 )
-                self._forward_prefill(*args, summary_updated=group > 0, kv_scales=kv_scales)
+                self._forward_prefill(
+                    *args, summary_updated=group > 0, kv_scales=kv_scales
+                )
             if grouped_output is not None:
-                output[:n].view(n, groups, heads, query.shape[2]).copy_(grouped_output.transpose(0, 1))
+                output[:n].view(n, groups, heads, query.shape[2]).copy_(
+                    grouped_output.transpose(0, 1)
+                )
             return output
         if is_decode:
             return self._forward_decode(
@@ -612,7 +663,9 @@ class Step5DSAAttentionImpl(Step5SplitKVFlashAttentionImpl):
         count = attn_metadata.num_actual_reqs
         starts = attn_metadata.query_start_loc_cpu[: count + 1].numpy()
         query_lens = np.diff(starts)
-        host_positions = np.arange(n) + np.repeat(lengths - query_lens - starts[:-1], query_lens)
+        host_positions = np.arange(n) + np.repeat(
+            lengths - query_lens - starts[:-1], query_lens
+        )
         owners = _upload(
             np.repeat(np.arange(count), query_lens),
             device,
@@ -629,8 +682,14 @@ class Step5DSAAttentionImpl(Step5SplitKVFlashAttentionImpl):
         staging = (layout.quantized or groups > 1) and not self.use_prims_ts
         staged_pages = int(((lengths + block_size - 1) // block_size).sum())
         paged_plan = None
-        if not staging or (staged_pages * block_size * layout.head_size * 4 <= _PREFILL_STAGING_BYTES):
-            query_dtype = torch.float8_e4m3fn if self.use_prims_ts and layout.quantized else layout.dtype
+        if not staging or (
+            staged_pages * block_size * layout.head_size * 4 <= _PREFILL_STAGING_BYTES
+        ):
+            query_dtype = (
+                torch.float8_e4m3fn
+                if self.use_prims_ts and layout.quantized
+                else layout.dtype
+            )
             paged_plan = self.adapter.prepare_prefill_attention(
                 (n, layout.heads_per_group, layout.head_size),
                 query_dtype,
@@ -655,7 +714,11 @@ class Step5DSAAttentionImpl(Step5SplitKVFlashAttentionImpl):
         attn_table = table if staged is None else staged.table
         # Staged pages are dense.
         page_stride = layout.page_stride if staged is None else block_size // 8
-        chunks = make_prefill_chunks(host_positions.tolist(), self.sparse_topk, device) if paged_plan is None else None
+        chunks = (
+            make_prefill_chunks(host_positions.tolist(), self.sparse_topk, device)
+            if paged_plan is None
+            else None
+        )
         summary_plan = build_prefill_groups(
             attn_metadata.slot_mapping[:n],
             positions,
@@ -679,7 +742,9 @@ class Step5DSAAttentionImpl(Step5SplitKVFlashAttentionImpl):
         # their real heads instead of zero-padding each row to eight heads.
         paired = (
             self.adapter.prefill_pair_inputs(indexer)
-            if num_regions > self.sparse_topk and self.indexer_heads * 2 == 8 and not (query_lens % 2).any()
+            if num_regions > self.sparse_topk
+            and self.indexer_heads * 2 == 8
+            and not (query_lens % 2).any()
             else None
         )
         return (
@@ -738,7 +803,9 @@ class Step5DSAAttentionImpl(Step5SplitKVFlashAttentionImpl):
             )
         packed_summaries = None
         if num_regions > self.sparse_topk:
-            packed_summaries = self.adapter.pack_summaries(self.summary_cache.mean, table, num_regions)
+            packed_summaries = self.adapter.pack_summaries(
+                self.summary_cache.mean, table, num_regions
+            )
         # Bound logits and gathered KV scratch independently of prefill length.
         start = 0
         for chunk, indexer_meta in enumerate(indexer):
@@ -767,14 +834,18 @@ class Step5DSAAttentionImpl(Step5SplitKVFlashAttentionImpl):
                     self.sparse_topk,
                     topk_lengths=indexer_meta.topk_lengths,
                     paged_prefill=(
-                        paged_plan.page_metadata(attn_table, owners, kv_page_stride(attn_cache), start, end)
+                        paged_plan.page_metadata(
+                            attn_table, owners, kv_page_stride(attn_cache), start, end
+                        )
                         if paged_plan is not None
                         else None
                     ),
                     # Attention is order-independent; skipping the 1K sort
                     # makes selection ~2x cheaper.
                     sort=False,
-                    out=paged_plan.selection_output(start, end) if self.use_prims_ts else None,
+                    out=paged_plan.selection_output(start, end)
+                    if self.use_prims_ts
+                    else None,
                     history_only=self.use_prims_ts,
                 )
             if paged_plan is not None:
@@ -843,7 +914,9 @@ class Step5DSAAttentionImpl(Step5SplitKVFlashAttentionImpl):
                 self.csa_ring,
             )
         elif not summary_updated:
-            self.summary_cache.update_decode(proxy_key, proxy_z, slots, seq_lens - 1, self.csa_ring)
+            self.summary_cache.update_decode(
+                proxy_key, proxy_z, slots, seq_lens - 1, self.csa_ring
+            )
         num_regions = min(self.max_num_regions, table.shape[1] * kv_cache.shape[2] // 8)
         # Rows are (token, KV group): row r is group r % G of token r // G.
         scores, decode = self.adapter.decode_logits(
@@ -896,7 +969,10 @@ class Step5SplitKVFlashAttentionBackend(FlashAttentionBackend):
     @staticmethod
     def get_builder_cls():
         config = get_current_sonar_config_or_none()
-        if config is not None and config.kernel_config.step5_attention_backend == "prims_ts":
+        if (
+            config is not None
+            and config.kernel_config.step5_attention_backend == "prims_ts"
+        ):
             return Step5FlashAttentionMetadataBuilder
         return FlashAttentionMetadataBuilder
 
@@ -931,7 +1007,10 @@ class Step5PrimsTSSWABackend(Step5SplitKVFlashAttentionBackend):
             or has_sink
             or use_mm_prefix
         ):
-            return "Step5 PrimTS SWA requires BF16 D192 on SM100/103/107 without sinks or MLA"
+            return (
+                "Step5 PrimTS SWA requires BF16 D192 on SM100/103/107 "
+                "without sinks or MLA"
+            )
         return super().supports_combination(
             head_size,
             dtype,
@@ -1036,7 +1115,10 @@ class Step5DSAAttentionBackend(Step5SplitKVFlashAttentionBackend):
     @classmethod
     def supports_compute_capability(cls, capability: DeviceCapability) -> bool:
         config = get_current_sonar_config_or_none()
-        if config is not None and config.kernel_config.step5_attention_backend == "prims_ts":
+        if (
+            config is not None
+            and config.kernel_config.step5_attention_backend == "prims_ts"
+        ):
             return capability in _PRIMS_TS_CAPABILITIES
         return capability in (
             DeviceCapability(9, 0),
