@@ -352,26 +352,109 @@ def test_no_placeholder_underflow_on_stale_spec_frame():
         num_speculative_tokens=num_spec,
         speculative_method="ngram_gpu",
     )
-    req = create_requests(num_requests=1, max_tokens=20)[0]
-    req.num_computed_tokens = req.num_tokens
-    scheduler.requests[req.request_id] = req
-    scheduler.running.append(req)
-    req.status = RequestStatus.RUNNING
+    # Emulate PP at the scheduler level; constructing with
+    # pipeline_parallel_size>1 requires that many visible GPUs. Drive with
+    # queue_size=pp_size+1 (V2 async PP runs pp_size+1 concurrent batches).
+    scheduler.decode_stagger = pp_size
+    scheduler.use_pp = pp_size > 1
+    return scheduler
 
-    req.num_output_placeholders = num_spec + 1
-    req.num_in_flight_tokens = num_spec + 1
-    scheduler.running.remove(req)
-    scheduler._preempt_request(req, 0.0)
 
-    scheduler_output = SchedulerOutput(
-        scheduled_new_reqs=[],
-        scheduled_cached_reqs=CachedRequestData.make_empty(),
-        num_scheduled_tokens={req.request_id: num_spec + 1},
-        total_num_scheduled_tokens=num_spec + 1,
-        scheduled_encoder_inputs={},
-        scheduled_spec_decode_tokens={req.request_id: [10] * num_spec},
-        finished_req_ids=set(),
-        free_encoder_mm_hashes=[],
+def _assert_ordered_subset(delivered: list[int], emitted: list[int]) -> None:
+    """Delivered tokens must be an order-preserving subset of the emitted
+    tokens with no duplicates (tokens are globally unique)."""
+    it = iter(emitted)
+    for token in delivered:
+        assert token in it, f"token {token} delivered out of order or twice"
+
+
+def _assert_positions_consistent(req, engine: PipelinedEngine) -> None:
+    """The i-th delivered output token must be one the runner sampled for
+    exactly sequence position prompt_len + i: catches a preempted request's
+    stale output landing on a position the resumed request resampled (or
+    vice versa), which token-stream equality alone cannot see."""
+    for i, token in enumerate(req.output_token_ids):
+        expected = req.num_prompt_tokens + i
+        actual = engine.emitted_position[token]
+        assert actual == expected, (
+            f"output {i} of {req.request_id}: token sampled for position {actual}, delivered as position {expected}"
+        )
+
+
+@pytest.mark.parametrize("max_tokens", [1, 2, 5])
+@pytest.mark.parametrize("queue_size", [2, 3, 4])
+@pytest.mark.parametrize("num_spec", [0, 3])
+def test_no_steps_past_max_tokens_with_deep_batch_queue(num_spec: int, queue_size: int, max_tokens: int):
+    """No step is scheduled past max_tokens with several steps in flight, even
+    when every draft is rejected."""
+    scheduler = _create_async_pp_scheduler(num_spec, pp_size=1, num_blocks=10)
+    (request,) = create_requests(num_requests=1, max_tokens=max_tokens)
+    scheduler.add_request(request)
+
+    num_steps = 0
+    schedule = scheduler.schedule
+
+    def counting_schedule(*args, **kwargs) -> SchedulerOutput:
+        nonlocal num_steps
+        output = schedule(*args, **kwargs)
+        num_steps += request.request_id in output.num_scheduled_tokens
+        return output
+
+    scheduler.schedule = counting_schedule  # type: ignore[method-assign]
+    # The fake runner rejects every draft (no accept_drafts).
+    PipelinedEngine(scheduler, queue_size=queue_size).run()
+
+    assert request.num_output_tokens == max_tokens
+    assert request.num_output_placeholder_steps == 0
+    # One prefill step, then one decode step per remaining output token.
+    assert num_steps == max_tokens
+
+
+@pytest.mark.parametrize("num_spec", [0, 3])
+def test_kv_pressure_preemption_with_inflight_output(num_spec: int):
+    """KV-pressure preemption of requests with in-flight async output.
+
+    PP=3 + async scheduling (batch queue of 4), a block pool small enough
+    that decodes contend and preempt mid-flight, and staggered arrivals so
+    the batch queue actually pipelines. A preempted request's in-flight steps
+    still return: their tokens must be delivered exactly once, their stale
+    spec-rejection counts must not corrupt the rolled-back counters, and the
+    resume must not resample a position that output later delivers.
+
+    Regression for the num_output_placeholders underflow EngineCore crash:
+    with the fix reverted, the num_spec=3 variant fails with exactly
+    `assert request.num_output_placeholders >= 0` when a stale spec output
+    returns after the preempted request was resumed and sampled.
+    """
+    max_tokens = 24
+    scheduler = _create_async_pp_scheduler(num_spec)
+    requests = create_requests(num_requests=8, num_tokens=8, max_tokens=max_tokens, ignore_eos=True)
+    pending = list(requests)
+    for _ in range(2):
+        scheduler.add_request(pending.pop(0))
+
+    # Observe that the scenario under test actually occurs.
+    preempts_with_inflight_output = 0
+    orig_preempt = scheduler._preempt_request
+
+    def counting_preempt(request, timestamp, **kwargs):
+        nonlocal preempts_with_inflight_output
+        if request.num_in_flight_tokens > 0:
+            preempts_with_inflight_output += 1
+        return orig_preempt(request, timestamp, **kwargs)
+
+    scheduler._preempt_request = counting_preempt
+
+    def add_requests(step: int, engine: PipelinedEngine):
+        if pending:
+            scheduler.add_request(pending.pop(0))
+
+    engine = PipelinedEngine(
+        scheduler,
+        queue_size=4,
+        # Deterministically vary spec acceptance so stale outputs carry
+        # nonzero rejection counts.
+        accept_drafts=lambda step, req_id, n: (step + int(req_id)) % (n + 1),
     )
     model_runner_output = ModelRunnerOutput(
         req_ids=[req.request_id],

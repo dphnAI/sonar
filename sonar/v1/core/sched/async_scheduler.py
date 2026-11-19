@@ -35,7 +35,10 @@ class AsyncScheduler(Scheduler):
             if scheduler_output.has_structured_output_requests and request.use_structured_output:
                 pending_structured_output_tokens |= request.num_output_placeholders > 0
                 structured_output_spec_decode |= cur_num_spec_tokens > 0
-            request.num_output_placeholders += self.num_sampled_tokens_per_step + cur_num_spec_tokens
+            request.num_output_placeholders += (
+                self.num_sampled_tokens_per_step + cur_num_spec_tokens
+            )
+            request.num_output_placeholder_steps += 1
             # Add placeholders for the new draft/spec tokens.
             # We will update the actual spec token ids in the worker process.
             request.spec_token_ids = spec_token_placeholders

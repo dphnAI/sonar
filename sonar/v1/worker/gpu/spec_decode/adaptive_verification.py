@@ -223,6 +223,7 @@ class AdaptiveVerificationManager:
         num_bonus_tokens: int,
         max_total_logits: int,
         copy_admitted_drafts_to_host: bool = False,
+        max_concurrent_batches: int = 2,
     ):
         self.req_states = req_states
         self.num_speculative_steps = req_states.num_speculative_steps
@@ -258,7 +259,9 @@ class AdaptiveVerificationManager:
             self._admitted_drafts_cpu = torch.empty(max_num_reqs, dtype=torch.int32, pin_memory=True)
             self._admitted_drafts_event = torch.Event(blocking=True, device=device)
 
-        # Two D2H slots preserve stale inputs for budget selection.
+        # A ring of D2H slots, one per in-flight step, preserves stale inputs for
+        # budget selection; budgets read the oldest, so its copy rarely blocks.
+        num_slots = max(2, max_concurrent_batches)
         self._stale_confidences = [
             CpuGpuBuffer(
                 max_num_reqs,
@@ -266,10 +269,11 @@ class AdaptiveVerificationManager:
                 dtype=torch.float32,
                 device=device,
             )
-            for _ in range(2)
+            for _ in range(num_slots)
         ]
-        self._copy_events = [torch.Event(blocking=True, device=device) for _ in range(2)]
-        self._pending_resets: list[int] = []
+        self._copy_events = [torch.Event(blocking=True, device=device) for _ in range(num_slots)]
+        # Per slot, rows of requests added since its last copy was issued.
+        self._pending_resets: list[list[int]] = [[] for _ in range(num_slots)]
         self._stale_idx = 0
         for slot in self._stale_confidences:
             slot.np.fill(1.0)
@@ -282,7 +286,9 @@ class AdaptiveVerificationManager:
 
     def add_request(self, req_idx: int) -> None:
         self._stale_confidences[self._stale_idx].np[req_idx].fill(1.0)
-        self._pending_resets.append(req_idx)
+        for i, resets in enumerate(self._pending_resets):
+            if i != self._stale_idx:
+                resets.append(req_idx)
         self._confidence_probs[req_idx].fill_(1.0)
 
     def batches_to_profile(self, capture_sizes: list[int]) -> Iterator[dict[str, int]]:
@@ -351,14 +357,14 @@ class AdaptiveVerificationManager:
         """Publish this step's raw confidences for the ranking kernel and start
         copying them to the CPU, where a later step's budget reads them."""
         num_reqs = input_batch.num_reqs
-        ready_idx = self._stale_idx ^ 1
+        ready_idx = (self._stale_idx + 1) % len(self._stale_confidences)
         with gpu_sync_allowed():
             self._copy_events[ready_idx].synchronize()
-        if self._pending_resets:
-            self._stale_confidences[ready_idx].np[self._pending_resets] = 1.0
-            self._pending_resets.clear()
-        # Last step's copy has landed: budgets read it, this step overwrites the
-        # slot they were reading before.
+        if resets := self._pending_resets[ready_idx]:
+            self._stale_confidences[ready_idx].np[resets] = 1.0
+            resets.clear()
+        # The oldest step's copy has landed: budgets read it, this step
+        # overwrites the slot they were reading before.
         self._stale_idx, write_idx = ready_idx, self._stale_idx
 
         self._confidence_probs[input_batch.idx_mapping] = confidence_probs[:num_reqs]
@@ -603,4 +609,5 @@ def maybe_create_adaptive_verification_manager(
         num_bonus_tokens,
         max_total_logits=max_total_logits,
         copy_admitted_drafts_to_host=copy_admitted_drafts_to_host,
+        max_concurrent_batches=sonar_config.max_concurrent_batches,
     )

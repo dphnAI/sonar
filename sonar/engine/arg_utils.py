@@ -759,6 +759,7 @@ class EngineArgs:
     """Custom logitproc types"""
 
     async_scheduling: bool | None = SchedulerConfig.async_scheduling
+    async_scheduling_depth: int = SchedulerConfig.async_scheduling_depth
 
     stream_interval: int = SchedulerConfig.stream_interval
 
@@ -1581,6 +1582,7 @@ class EngineArgs:
             **scheduler_kwargs["disable_hybrid_kv_cache_manager"],
         )
         scheduler_group.add_argument("--async-scheduling", **scheduler_kwargs["async_scheduling"])
+        scheduler_group.add_argument("--async-scheduling-depth", **scheduler_kwargs["async_scheduling_depth"])
         scheduler_group.add_argument("--stream-interval", **scheduler_kwargs["stream_interval"])
 
         # Compilation arguments
@@ -2380,6 +2382,7 @@ class EngineArgs:
             cache_aware_admission_threshold=self.cache_aware_admission_threshold,
             disable_hybrid_kv_cache_manager=self.disable_hybrid_kv_cache_manager,
             async_scheduling=self.async_scheduling,
+            async_scheduling_depth=self.async_scheduling_depth,
             stream_interval=self.stream_interval,
         )
 
