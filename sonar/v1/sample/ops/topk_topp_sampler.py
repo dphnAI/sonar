@@ -527,6 +527,13 @@ def apply_top_k_top_p(
     if HAS_TRITON:
         return apply_top_k_top_p_triton(logits, k, p, has_topp_only_rows=has_topp_only_rows)
 
+    if current_platform.is_cpu() and current_platform.get_cpu_architecture() in (
+        CpuArchEnum.ARM,
+        CpuArchEnum.POWERPC,
+        CpuArchEnum.S390X,
+    ):
+        return apply_top_k_top_p_cpu(logits, k, p)
+
     is_cpu = current_platform.is_cpu()
     return apply_top_k_top_p_pytorch(logits, k, p, allow_cpu_sync=is_cpu)
 
@@ -597,43 +604,43 @@ def apply_top_k_only(logits: torch.Tensor, k: torch.Tensor) -> torch.Tensor:
     return logits.masked_fill_(logits < top_k_mask, -float("inf"))
 
 
-def empty_exponential_noise_like(probs: torch.Tensor, use_fp64_gumbel: bool) -> torch.Tensor:
-    dtype = torch.float64 if use_fp64_gumbel else probs.dtype
-    return torch.empty(probs.shape, dtype=dtype, device=probs.device)
-
-
-def sample_with_exponential_noise(probs: torch.Tensor, q: torch.Tensor) -> torch.Tensor:
-    if q.dtype == probs.dtype:
-        scores = probs.div_(q)
-    else:
-        scores = q.reciprocal_()
-        scores.mul_(probs)
-    return scores.argmax(dim=-1).view(-1)
-
-
-def random_sample(
-    probs: torch.Tensor,
-    generators: dict[int, torch.Generator],
-    use_fp64_gumbel: bool = False,
+def apply_top_k_top_p_cpu(
+    logits: torch.Tensor,
+    k: torch.Tensor | None,
+    p: torch.Tensor | None,
 ) -> torch.Tensor:
-    """Randomly sample from the probabilities.
+    """CPU-optimized top-k + top-p. Uses C++ ternary-search kernels."""
+    from sonar._cpu_ops import cpu_topk_sampling as _cpu_topk_sampling_op
+    from sonar._cpu_ops import (
+        cpu_topk_topp_sampling as _cpu_topk_topp_sampling_op,
+    )
+    from sonar._cpu_ops import cpu_topp_sampling as _cpu_topp_sampling_op
 
-    We use this function instead of torch.multinomial because torch.multinomial
-    causes CPU-GPU synchronization.
-    """
-    q = empty_exponential_noise_like(probs, use_fp64_gumbel)
-    # NOTE(woosuk): To batch-process the requests without their own seeds,
-    # which is the common case, we first assume that every request does
-    # not have its own seed. Then, we overwrite the values for the requests
-    # that have their own seeds.
-    if len(generators) != probs.shape[0]:
-        q.exponential_()
-    if generators:
-        # TODO(woosuk): This can be slow because we handle each request
-        # one by one. Optimize this.
-        for i, generator in generators.items():
-            q[i].exponential_(generator=generator)
-    return sample_with_exponential_noise(probs, q)
+    if p is None and k is None:
+        return logits
+
+    if k is not None:
+        # k=0 is not valid; callers use k=vocab_size to disable top-k.
+        assert (k > 0).all(), "k values must be > 0; use k=vocab_size to disable top-k filtering"
+        k = k.to(torch.int32).contiguous()
+
+    if p is not None:
+        p = p.float().contiguous()
+
+    if p is None:
+        logits = logits.contiguous()
+        _cpu_topk_sampling_op(logits, k)
+        return logits
+
+    if k is None:
+        logits = logits.contiguous()
+        _cpu_topp_sampling_op(logits, p)
+        return logits
+
+    # Joint k+p path.
+    logits = logits.contiguous()
+    _cpu_topk_topp_sampling_op(logits, k, p)
+    return logits
 
 
 def flashinfer_sample(
