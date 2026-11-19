@@ -117,6 +117,7 @@ if TYPE_CHECKING:
     SONAR_MAX_N_SEQUENCES: int = 16384
     SONAR_MAX_COMPLETION_PROMPTS: int = 1024
     SONAR_MAX_STOP_STRINGS: int = 4
+    SONAR_MAX_TOKENIZE_TOKENS: int | None = None
     SONAR_MAX_NUM_BAD_WORDS: int = 128
     SONAR_MAX_BAD_WORDS_TOTAL_TOKENS: int = 1024
     SONAR_PLUGINS: list[str] | None = None
@@ -1114,6 +1115,12 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_MAX_COMPLETION_PROMPTS": lambda: int(os.environ.get("SONAR_MAX_COMPLETION_PROMPTS", "1024")),
     # Maximum number of stop strings allowed in a single request.
     "SONAR_MAX_STOP_STRINGS": lambda: int(os.environ.get("SONAR_MAX_STOP_STRINGS", "4")),
+    # Maximum number of tokens allowed for /tokenize, /detokenize, and
+    # /v1/messages/count_tokens requests. Defaults to max(max_model_len * 2, 131072);
+    # set <= 0 to disable. The --max-tokenize-tokens CLI flag takes precedence.
+    "SONAR_MAX_TOKENIZE_TOKENS": lambda: (
+        int(val) if (val := os.environ.get("SONAR_MAX_TOKENIZE_TOKENS", "").strip()) else None
+    ),
     # Maximum number of bad-word token sequences generated per request.
     "SONAR_MAX_NUM_BAD_WORDS": lambda: int(os.environ.get("SONAR_MAX_NUM_BAD_WORDS", "128")),
     # Maximum total number of bad-word tokens (summed across all bad words)
@@ -2249,6 +2256,7 @@ def compile_factors() -> dict[str, object]:
         "SONAR_FLASHINFER_AUTOTUNE_SKIP_OPS",
         "SONAR_HTTP_TIMEOUT_KEEP_ALIVE",
         "SONAR_HTTP_MAX_REQUEST_BODY_SIZE",
+        "SONAR_MAX_TOKENIZE_TOKENS",
         "SONAR_EXECUTE_MODEL_TIMEOUT_SECONDS",
         "SONAR_WORKER_SHUTDOWN_TIMEOUT_SECONDS",
         "SONAR_KEEP_ALIVE_ON_ENGINE_DEATH",
