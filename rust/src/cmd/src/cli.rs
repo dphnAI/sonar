@@ -286,6 +286,10 @@ pub struct RenderArgs {
     /// applies to rendering.
     #[arg(long, value_parser = parse_json::<MmLimitPerPrompt>, value_name = "JSON", default_value = "{}")]
     limit_mm_per_prompt: MmLimitPerPrompt,
+    /// Multimodal processor options as JSON, merged into each modality's
+    /// checkpoint configuration before its processor is constructed.
+    #[arg(long, value_parser = parse_json::<HashMap<String, Value>>, value_name = "JSON", default_value = "{}")]
+    mm_processor_kwargs: HashMap<String, Value>,
     /// TLS options for HTTPS/mTLS.
     #[command(flatten)]
     ssl: SslArgs,
@@ -331,6 +335,7 @@ impl RenderArgs {
             language_model_only: self.language_model_only,
             dtype: self.dtype.model_dtype(),
             limit_mm_per_prompt: self.limit_mm_per_prompt,
+            mm_processor_kwargs: self.mm_processor_kwargs,
             tls,
         }
     }
@@ -541,19 +546,12 @@ pub struct SharedRuntimeArgs {
     #[serde(default)]
     pub limit_mm_per_prompt: MmLimitPerPrompt,
 
-    /// If set, only media URLs whose host is one of these names can be used
-    /// for multi-modal inputs, on every redirect hop too. Media is never
-    /// fetched from a host that names or resolves to a non-public address.
-    #[arg(long, num_args = 1.., value_name = "DOMAIN")]
+    /// Arguments to be forwarded to the model's processor for multi-modal data,
+    /// e.g., image processor.
+    /// Merged into the checkpoint processor configuration at startup.
+    #[arg(long, value_parser = parse_json::<HashMap<String, Value>>, value_name = "JSON", default_value = "{}")]
     #[serde(default)]
-    pub allowed_media_domains: Option<Vec<String>>,
-
-    /// Allowing API requests to read local images or videos from directories
-    /// specified by the server file system. This is a security risk. Should
-    /// only be enabled in trusted environments.
-    #[arg(long, value_name = "DIR")]
-    #[serde(default)]
-    pub allowed_local_media_path: Option<String>,
+    pub mm_processor_kwargs: HashMap<String, Value>,
 
     /// LoRA adapters to load before serving, each as `name=path` or a JSON
     /// object: `{"name": "name", "path": "lora_path", "base_model_name": "id"}`.
@@ -1077,15 +1075,13 @@ impl SharedRuntimeArgs {
         })
     }
 
-    /// Where request media may be loaded from. Like Python, an empty
-    /// `--allowed-local-media-path` allows no local files.
-    fn media_access(&self) -> MediaAccess {
-        MediaAccess {
-            allowed_domains: self.allowed_media_domains.clone(),
-            allowed_local_media_path: (self.allowed_local_media_path.as_deref())
-                .filter(|path| !path.is_empty())
-                .map(PathBuf::from),
-        }
+    /// Return the multimodal processor kwargs as JSON for managed Python engine
+    /// forwarding, or `None` when nothing is configured.
+    pub fn mm_processor_kwargs_json(&self) -> Option<String> {
+        (!self.mm_processor_kwargs.is_empty()).then(|| {
+            serde_json::to_string(&self.mm_processor_kwargs)
+                .expect("mm-processor-kwargs serialization should not fail")
+        })
     }
 
     /// Apply fallback logic for configuration from env variables, using
@@ -1206,7 +1202,7 @@ impl SharedRuntimeArgs {
             trust_request_chat_template: self.trust_request_chat_template,
             exclude_tools_when_tool_choice_none: self.exclude_tools_when_tool_choice_none,
             limit_mm_per_prompt: self.limit_mm_per_prompt,
-            media_access,
+            mm_processor_kwargs: self.mm_processor_kwargs,
             lora_modules: self.lora_modules,
             default_mm_loras: self.default_mm_loras,
             chat_template_content_format: self.chat_template_content_format,
@@ -1308,7 +1304,7 @@ impl SharedRuntimeArgs {
             trust_request_chat_template: self.trust_request_chat_template,
             exclude_tools_when_tool_choice_none: self.exclude_tools_when_tool_choice_none,
             limit_mm_per_prompt: self.limit_mm_per_prompt,
-            media_access,
+            mm_processor_kwargs: self.mm_processor_kwargs,
             lora_modules: self.lora_modules,
             default_mm_loras: self.default_mm_loras,
             chat_template_content_format: self.chat_template_content_format,
@@ -1745,6 +1741,11 @@ impl ServeArgs {
             managed_engine
                 .python_args
                 .extend(["--logging-config".to_string(), logging_config]);
+        }
+        if let Some(mm_processor_kwargs) = self.runtime.mm_processor_kwargs_json() {
+            managed_engine
+                .python_args
+                .extend(["--mm-processor-kwargs".to_string(), mm_processor_kwargs]);
         }
         // The engine checks the adapters against the model at startup, as it
         // does under the Python frontend.

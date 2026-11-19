@@ -236,7 +236,7 @@ mod tests {
                 files,
                 Arc::new(qwen3_vl_tokenizer()),
                 std::collections::HashMap::new(),
-                &Default::default(),
+                &std::collections::HashMap::new(),
             )
         };
 

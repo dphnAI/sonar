@@ -289,8 +289,7 @@ fn serve_args_forward_python_flags_with_separator() {
                         trust_request_chat_template: false,
                         exclude_tools_when_tool_choice_none: false,
                         limit_mm_per_prompt: {},
-                        allowed_media_domains: None,
-                        allowed_local_media_path: None,
+                        mm_processor_kwargs: {},
                         lora_modules: [],
                         default_mm_loras: {},
                         chat_template_content_format: Auto,
@@ -2419,8 +2418,7 @@ fn frontend_args_accept_json() {
                         trust_request_chat_template: false,
                         exclude_tools_when_tool_choice_none: false,
                         limit_mm_per_prompt: {},
-                        allowed_media_domains: None,
-                        allowed_local_media_path: None,
+                        mm_processor_kwargs: {},
                         lora_modules: [],
                         default_mm_loras: {},
                         chat_template_content_format: Auto,
@@ -3599,8 +3597,7 @@ fn serve_args_accept_handshake_aliases() {
                         trust_request_chat_template: false,
                         exclude_tools_when_tool_choice_none: false,
                         limit_mm_per_prompt: {},
-                        allowed_media_domains: None,
-                        allowed_local_media_path: None,
+                        mm_processor_kwargs: {},
                         lora_modules: [],
                         default_mm_loras: {},
                         chat_template_content_format: Auto,
@@ -3910,10 +3907,7 @@ fn serve_frontend_config_uses_dp_address_as_advertised_host() {
             trust_request_chat_template: false,
             exclude_tools_when_tool_choice_none: false,
             limit_mm_per_prompt: {},
-            media_access: MediaAccess {
-                allowed_domains: None,
-                allowed_local_media_path: None,
-            },
+            mm_processor_kwargs: {},
             lora_modules: [],
             default_mm_loras: {},
             chat_template_content_format: Auto,
@@ -4053,10 +4047,7 @@ fn serve_frontend_config_keeps_tcp_transport_for_non_local_only_topology() {
             trust_request_chat_template: false,
             exclude_tools_when_tool_choice_none: false,
             limit_mm_per_prompt: {},
-            media_access: MediaAccess {
-                allowed_domains: None,
-                allowed_local_media_path: None,
-            },
+            mm_processor_kwargs: {},
             lora_modules: [],
             default_mm_loras: {},
             chat_template_content_format: Auto,
@@ -4315,10 +4306,7 @@ fn frontend_config_uses_external_coordinator_when_coordinator_address_is_present
             trust_request_chat_template: false,
             exclude_tools_when_tool_choice_none: false,
             limit_mm_per_prompt: {},
-            media_access: MediaAccess {
-                allowed_domains: None,
-                allowed_local_media_path: None,
-            },
+            mm_processor_kwargs: {},
             lora_modules: [],
             default_mm_loras: {},
             chat_template_content_format: Auto,
@@ -4657,4 +4645,49 @@ fn frontend_dphn_capability_requires_enabled_runtime() {
     };
     assert!(args.require_dphn_network);
     assert!(args.into_config().dphn_network);
+}
+
+#[test]
+fn mm_processor_kwargs_reach_frontend_engine_and_render() {
+    let kwargs = r#"{"images_kwargs":{"min_pixels":3136,"max_pixels":12544}}"#;
+    let expected: HashMap<String, serde_json::Value> = serde_json::from_str(kwargs).unwrap();
+    let cli = Cli::try_parse_from([
+        "sonar-rs",
+        "serve",
+        "Qwen/Qwen2-VL-2B-Instruct",
+        "--mm-processor-kwargs",
+        kwargs,
+    ])
+    .unwrap();
+    let Command::Serve(args) = cli.command else {
+        panic!("expected serve args")
+    };
+    let engine = args.to_managed_engine_config(5555, &topology(&args), None);
+    let forwarded = engine
+        .python_args
+        .windows(2)
+        .find(|args| args[0] == "--mm-processor-kwargs")
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<HashMap<String, serde_json::Value>>(&forwarded[1]).unwrap(),
+        expected
+    );
+    assert_eq!(
+        args.to_frontend_config("tcp://127.0.0.1:62100".to_string(), &topology(&args))
+            .mm_processor_kwargs,
+        expected
+    );
+
+    let cli = Cli::try_parse_from([
+        "sonar-rs",
+        "render",
+        "Qwen/Qwen2-VL-2B-Instruct",
+        "--mm-processor-kwargs",
+        kwargs,
+    ])
+    .unwrap();
+    let Command::Render(args) = cli.command else {
+        panic!("expected render args")
+    };
+    assert_eq!(args.into_config().mm_processor_kwargs, expected);
 }
