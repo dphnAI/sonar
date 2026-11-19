@@ -1120,13 +1120,20 @@ def _process_weights_xpu(
     Viewing contiguous int32 weights as uint8 preserves the little-endian
     low-nibble-first packing along K expected by the XPU fused MoE kernel.
     """
-    del layer, quant_config  # unused — kept for parity with the marlin helper
+    del layer  # unused — kept for parity with the marlin helper
 
     if sys.byteorder != "little":
         raise NotImplementedError(
             "_process_weights_xpu requires a little-endian host: the "
             "int32 → uint8 nibble repack relies on LE byte ordering."
         )
+    from sonar.model_executor.layers.quantization.auto_awq import AutoAWQConfig
+
+    if isinstance(quant_config, AutoAWQConfig):
+        from sonar_xpu_kernels.quantization._quantize_convert import AWQUtils
+
+        w13_qweight = AWQUtils.moe_repack(w13_qweight)
+        w2_qweight = AWQUtils.moe_repack(w2_qweight)
 
     w13_xpu = w13_qweight.contiguous().view(torch.uint8)
     w2_xpu = w2_qweight.contiguous().view(torch.uint8)
