@@ -203,7 +203,7 @@ class HiSparseConnector(KVConnectorBase_V1, SupportsHMA):
 
     @classmethod
     def get_required_kvcache_layout(cls, sonar_config: SonarConfig) -> str:
-        return "BLHNC"
+        return "BLHNC" if sonar_config.model_config.use_mla else "BLNHC"
 
     def __init__(
         self,
