@@ -40,10 +40,6 @@ _CLASS_TO_MODULE: dict[str, str] = {
     "HYV4VLConfig": "sonar.transformers_utils.configs.hy_v4",
     "HYV4VLVisionConfig": "sonar.transformers_utils.configs.hy_v4",
     "IsaacConfig": "sonar.transformers_utils.configs.isaac",
-    # RWConfig is for the original tiiuae/falcon-40b(-instruct) and
-    # tiiuae/falcon-7b(-instruct) models. Newer Falcon models will use the
-    # `FalconConfig` class from the official HuggingFace transformers library.
-    "RWConfig": "sonar.transformers_utils.configs.falcon",
     "MiDashengLMConfig": "sonar.transformers_utils.configs.midashenglm",
     "MingV3ASRConfig": "sonar.transformers_utils.configs.ming_v3_asr",
     "MiniMaxM3MTPConfig": "sonar.transformers_utils.configs.minimax_m3",
@@ -70,7 +66,6 @@ _CLASS_TO_MODULE: dict[str, str] = {
     "OpenVLAConfig": "sonar.transformers_utils.configs.openvla",
     "OvisConfig": "sonar.transformers_utils.configs.ovis",
     "PixelShuffleSiglip2VisionConfig": "sonar.transformers_utils.configs.isaac",
-    "RadioConfig": "sonar.transformers_utils.configs.radio",
     "RicursiveConfig": "sonar.transformers_utils.configs.ricursive",
     "SpeculatorsConfig": "sonar.transformers_utils.configs.speculators",
     "UltravoxConfig": "sonar.transformers_utils.configs.ultravox",
@@ -120,7 +115,6 @@ __all__ = [
     "HYV4Config",
     "HyperCLOVAXConfig",
     "IsaacConfig",
-    "RWConfig",
     "MiDashengLMConfig",
     "MingV3ASRConfig",
     "MiniMaxM3MTPConfig",
@@ -149,7 +143,6 @@ __all__ = [
     "OpenVLAConfig",
     "OvisConfig",
     "PixelShuffleSiglip2VisionConfig",
-    "RadioConfig",
     "RicursiveConfig",
     "SpeculatorsConfig",
     "UltravoxConfig",

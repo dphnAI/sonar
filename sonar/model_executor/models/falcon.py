@@ -23,12 +23,11 @@
 import math
 from collections.abc import Iterable
 from itertools import islice
-from typing import TypeAlias
 
 import torch
 from torch import nn
 from torch.nn import LayerNorm
-from transformers import FalconConfig as HF_FalconConfig
+from transformers import FalconConfig
 
 from sonar.compilation.decorators import support_torch_compile
 from sonar.config import CacheConfig, SonarConfig
@@ -54,7 +53,6 @@ from sonar.model_executor.layers.vocab_parallel_embedding import (
 )
 from sonar.model_executor.model_loader.weight_utils import default_weight_loader
 from sonar.sequence import IntermediateTensors
-from sonar.transformers_utils.configs.falcon import RWConfig
 
 from .interfaces import SupportsPP
 from .utils import (
@@ -64,8 +62,6 @@ from .utils import (
     make_layers,
     maybe_prefix,
 )
-
-FalconConfig: TypeAlias = HF_FalconConfig | RWConfig
 
 
 def _get_alibi_slopes(total_num_heads: int) -> torch.Tensor:
@@ -152,7 +148,7 @@ class FalconAttention(nn.Module):
         assert not (self.use_rotary and self.use_alibi), "Rotary and alibi are mutually exclusive."
 
         if self.use_rotary:
-            max_position_embeddings = getattr(config, "max_position_embeddings", 8192)
+            max_position_embeddings = config.max_position_embeddings
             self.rotary_emb = get_rope(
                 self.head_dim,
                 max_position=max_position_embeddings,
@@ -262,9 +258,6 @@ class FalconDecoderLayer(nn.Module):
         self.self_attention = FalconAttention(config, cache_config, quant_config, prefix=f"{prefix}.self_attention")
         self.mlp = FalconMLP(config, quant_config, prefix=f"{prefix}.mlp")
         self.config = config
-
-        if not hasattr(config, "num_ln_in_parallel_attn"):
-            config.num_ln_in_parallel_attn = None
 
         if config.num_ln_in_parallel_attn is None and config.new_decoder_architecture:
             config.num_ln_in_parallel_attn = 2

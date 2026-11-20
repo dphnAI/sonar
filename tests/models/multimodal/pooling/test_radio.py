@@ -12,9 +12,8 @@ from safetensors.torch import load_file
 from transformers import AutoConfig, AutoModel, CLIPImageProcessor
 
 from sonar.distributed import cleanup_dist_env_and_memory
-from sonar.model_executor.models.radio import RadioModel
+from sonar.model_executor.models.radio import RadioModel, radio_config_from_args
 from sonar.platforms import current_platform
-from sonar.transformers_utils.configs.radio import RadioConfig
 from sonar.transformers_utils.repo_utils import hf_api
 from sonar.utils.torch_utils import STR_DTYPE_TO_TORCH_DTYPE
 
@@ -80,10 +79,7 @@ def run_radio_test(
 
     hf_outputs_per_image = [hf_model(pixel_value.to(DEVICE_TYPE)) for pixel_value in pixel_values]
 
-    sonar_config = RadioConfig(
-        model_name=hf_config.args["model"],
-        **hf_config.args,
-    )
+    sonar_config = radio_config_from_args(hf_config.args)
     sonar_model = RadioModel(sonar_config)
     loaded = sonar_model.load_weights(hf_model.state_dict())
     # Guard the remote-code -> Sonar key remap: every parameter must be loaded
@@ -131,10 +127,12 @@ def test_radio(default_sonar_config, dist_init, image_assets, model_id, dtype: s
 def _radio_summary(*, teachers, cls_token_per_teacher):
     """Summary tensor from a tiny RadioModel with no encoder layers, so it
     builds no parallel layers and needs neither a GPU nor a checkpoint."""
-    config = RadioConfig(
-        model_name="vit_small_patch16_224",
-        teachers=teachers,
-        cls_token_per_teacher=cls_token_per_teacher,
+    config = radio_config_from_args(
+        {
+            "model": "vit_small_patch16_224",
+            "teachers": teachers,
+            "cls_token_per_teacher": cls_token_per_teacher,
+        }
     )
     model = RadioModel(config, num_hidden_layers_override=0)
     # Synthetic encoder output: [batch, num_skip + num_patches, hidden].
@@ -144,7 +142,7 @@ def _radio_summary(*, teachers, cls_token_per_teacher):
 
 
 def test_summary_idxs_no_teachers_keeps_class_tokens():
-    # No teachers -> summary_idxs is None -> keep the class-token summary.
+    # No teachers -> keep every class token in the summary.
     summary = _radio_summary(teachers=[], cls_token_per_teacher=False)
     assert summary.shape[1] > 0
 
@@ -187,7 +185,7 @@ def test_native_format_weight_loading(default_sonar_config, dist_init):
     # with split attention projections; loading must fuse q/k/v into the packed
     # ``qkv`` in the right order and land every other tensor in place, matching
     # the legacy layout the integration test covers.
-    config = RadioConfig(model_name="vit_small_patch16_224")
+    config = radio_config_from_args({"model": "vit_small_patch16_224"})
     model = RadioModel(config, num_hidden_layers_override=2)
     # Uninitialized parameters may hold NaN, which never compares equal.
     with torch.no_grad():
@@ -250,7 +248,7 @@ def test_native_format_from_transformers(default_sonar_config, dist_init):
     assert not any(name.startswith("radio_model.") for name in native_weights)
 
     hf_config = AutoConfig.from_pretrained(model_id, trust_remote_code=True)
-    sonar_config = RadioConfig(model_name=hf_config.args["model"], **hf_config.args)
+    sonar_config = radio_config_from_args(hf_config.args)
     sonar_model = RadioModel(sonar_config)
     loaded = sonar_model.load_weights(native_weights)
 
