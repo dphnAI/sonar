@@ -23,6 +23,7 @@ import regex as re
 import torch
 import zmq
 
+from sonar.config import get_layers_from_sonar_config
 from sonar.distributed.kv_transfer.kv_connector.utils import (
     BlockIds,
     EngineId,
@@ -83,6 +84,7 @@ from sonar.distributed.parallel_state import (
     get_tensor_model_parallel_world_size,
 )
 from sonar.logger import init_logger
+from sonar.model_executor.layers.attention_layer_base import AttentionLayerBase
 from sonar.platforms import current_platform
 from sonar.utils.gpu_sync_debug import gpu_sync_allowed
 from sonar.utils.math_utils import cdiv
@@ -98,6 +100,7 @@ from sonar.v1.kv_cache_interface import (
     KVCacheSpec,
     MambaSpec,
     MLAAttentionSpec,
+    SparseCacheRole,
 )
 from sonar.v1.worker.utils import select_common_block_size
 
@@ -420,6 +423,30 @@ class NixlBaseConnectorWorker:
             )
             regions.add(i)
         return regions
+
+    def _compat_backend_name(self) -> str:
+        """Attention backend name folded into the compatibility hash.
+
+        Backends of indexer caches do not count: a model may build indexers on
+        some layers only, so a PP stage may start on, or hold only, layers
+        without one.
+        """
+        indexer_layers = [
+            name
+            for group in self.kv_cache_config.kv_cache_groups
+            for name, spec in group.kv_cache_specs.items()
+            if isinstance(spec, AttentionSpec) and spec.cache_role is SparseCacheRole.INDEXER
+        ]
+        layer_type = cast(type[Any], AttentionLayerBase)
+        indexer_backends = {
+            layer.get_attn_backend()
+            for layer in get_layers_from_sonar_config(self.sonar_config, layer_type, indexer_layers).values()
+        }
+        backends = [b for b in self.attn_backends if b not in indexer_backends]
+        if self._supports_pp_hma and self._has_packed_cache:
+            # PP can reorder the same backends across stages of a packed model.
+            return ",".join(sorted({backend.get_name() for backend in backends}))
+        return backends[0].get_name()
 
     def _set_region_layers(self, region_layers: list[list[str]]) -> None:
         self.region_members: list[list[str]] = region_layers
@@ -1469,13 +1496,9 @@ class NixlBaseConnectorWorker:
             tensor_shape=next(iter(kv_caches.values())).shape if not self._has_mamba else None,
             is_mamba=self._has_mamba,
         )
-        backend_name = self.backend_name
-        if self._supports_pp_hma and self._has_packed_cache:
-            # PP can reorder the same backends across stages of a packed model.
-            backend_name = ",".join(sorted({backend.get_name() for backend in self.attn_backends}))
         self.compat_hash = compute_nixl_compatibility_hash(
             self.sonar_config,
-            backend_name,
+            self._compat_backend_name(),
             transfer_mode=self._TRANSFER_MODE,
         )
 
