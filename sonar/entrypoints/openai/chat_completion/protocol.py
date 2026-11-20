@@ -18,6 +18,7 @@ from pydantic import (
     model_validator,
 )
 
+import sonar.envs as envs
 from sonar.config import ModelConfig
 from sonar.entrypoints.generate.base.protocol import (
     PRIORITY_MAX,
@@ -1099,7 +1100,9 @@ class BatchChatCompletionRequest(ExtendedSamplingRequest):
     - The `n` parameter must be 1 (or omitted).
     """
 
-    messages: list[Annotated[list[ChatCompletionMessageParam], Field(min_length=1)]] = Field(..., min_length=1)
+    messages: list[Annotated[list[ChatCompletionMessageParam], Field(min_length=1)]] = Field(
+        ..., min_length=1, max_length=envs.SONAR_MAX_COMPLETION_PROMPTS
+    )
     model: str | None = None
 
     # Shared sampling / generation fields — mirror ChatCompletionRequest.
