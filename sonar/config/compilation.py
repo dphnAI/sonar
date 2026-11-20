@@ -950,6 +950,7 @@ class CompilationConfig:
         "sonar::linear_attention",
         "sonar::qwen_gdn_attention_core",
         "sonar::qwen_gdn_attention_core_fused_norm_packed",
+        "sonar::qwen_gdn_attention_core_fused_norm_rocm",
         "sonar::gdn_attention_core_xpu",
         "sonar::olmo_hybrid_gdn_full_forward",
         "sonar::sparse_attn_indexer",
