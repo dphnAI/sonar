@@ -1,30 +1,14 @@
-# default base image
-ARG REMOTE_SONAR="0"
-ARG SONAR_REPO="https://github.com/dphnAI/sonar.git"
-ARG SONAR_BRANCH="main"
-ARG COMMON_WORKDIR=/app
-# Pinned: the rocm/vllm-dev:base tag moved from /opt/rocm 7.2.3 to the ROCm SDK 10.0.0
-# on 2026-10-18. When bumping, also bump the sonar-rocm-cmake-* cache id below
-# and the rocm723 wheel label in the wheel workflows.
-ARG BASE_IMAGE=rocm/vllm-dev:base@sha256:3cead535c32c11c59b222bbaa502076b9c737fb969b70b7bc9bb8ce77da5698e
+# syntax=docker/dockerfile:1.27@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
+# Sonar on ROCm. Build it with docker/docker-bake-rocm.hcl, which provides the
+# `stack` named context (the `final` stage of docker/Dockerfile.rocm_base)
+# and optionally prebuilt `runtime` and `test-deps` images.
+# Everything above the per-commit marker is hashed into the runtime key by .buildkite/scripts/rocm/build.sh.
 
-# Sccache configuration (only used in release pipeline)
-ARG USE_SCCACHE
-ARG SCCACHE_DOWNLOAD_URL
-ARG SCCACHE_ENDPOINT
-ARG SCCACHE_BUCKET_NAME=aphrodite-build-sccache
-ARG SCCACHE_REGION_NAME=us-west-2
-ARG SCCACHE_S3_NO_CREDENTIALS=0
-
-FROM ${BASE_IMAGE} AS base
-
-ARG ARG_PYTORCH_ROCM_ARCH
-ENV PYTORCH_ROCM_ARCH=${ARG_PYTORCH_ROCM_ARCH:-${PYTORCH_ROCM_ARCH}}
-# Do not set MORI_GPU_ARCHS here; MoRI automatically infers it at runtime.
-
-# Install basic utilities and ROCm build/runtime dependencies not guaranteed by
-# the base image.
-RUN apt-get update -q -y && apt-get install -q -y --no-install-recommends \
+FROM stack AS dev
+# Build tools plus the runtime system packages (RDMA userspace, FFmpeg for torchcodec).
+# mold is installed but not the default linker: some packages JIT-compile at runtime
+# with flags mold does not support. Build stages opt in via LDFLAGS="-fuse-ld=mold".
+RUN apt-get update -q -y && apt-get install -q -y \
     sqlite3 libsqlite3-dev libfmt-dev libmsgpack-dev libsuitesparse-dev \
     apt-transport-https ca-certificates wget curl git libnuma-dev unzip ccache \
     && rm -rf /var/lib/apt/lists/*
