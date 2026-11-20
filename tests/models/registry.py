@@ -668,7 +668,12 @@ _SEQUENCE_CLASSIFICATION_EXAMPLE_MODELS = {
         },
         max_model_len=4096,
     ),
-    "GPT2ForSequenceClassification": _HfExamplesInfo("vllm-project/sentiment-polish-gpt2-small"),
+    "GPT2ForSequenceClassification": _HfExamplesInfo("sonar-project/sentiment-polish-gpt2-small"),
+    "GteForSequenceClassification": _HfExamplesInfo(
+        "alibaba-nlp-community/gte-multilingual-reranker-base",
+        min_transformers_version="5.18",
+        hf_overrides={"architectures": ["GteForSequenceClassification"]},
+    ),
     "GteNewForSequenceClassification": _HfExamplesInfo(
         "Alibaba-NLP/gte-multilingual-reranker-base",
         trust_remote_code=True,
