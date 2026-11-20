@@ -4,9 +4,9 @@
 from types import SimpleNamespace
 
 import torch
+from transformers import InklingConfig, InklingTextConfig
 
 import sonar.models.inkling.nvidia.ops.fa4_rel_attention as fa4_rel_attention
-from sonar.models.inkling.configs import InklingMMConfig, InklingModelConfig
 from sonar.models.inkling.nvidia.ops.fa4_rel_attention import (
     InklingFA4RelAttentionKernel,
     _num_warps_bucket,
@@ -18,8 +18,8 @@ from sonar.models.inkling.nvidia.ops.fa4_rel_attention import (
 def _sonar_config_from_reference_config(config: SimpleNamespace) -> SimpleNamespace:
     return SimpleNamespace(
         model_config=SimpleNamespace(
-            hf_config=InklingMMConfig(
-                text_config=InklingModelConfig(
+            hf_config=InklingConfig(
+                text_config=InklingTextConfig(
                     num_attention_heads=config.num_heads,
                     num_key_value_heads=config.num_kv_heads,
                     head_dim=config.head_dim,

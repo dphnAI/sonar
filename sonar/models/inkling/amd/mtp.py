@@ -24,6 +24,7 @@ from collections.abc import Iterable
 import regex as re
 import torch
 from torch import nn
+from transformers import InklingTextConfig
 
 from sonar.config import SonarConfig
 from sonar.model_executor.layers.linear import ReplicatedLinear
@@ -35,7 +36,6 @@ from sonar.model_executor.models.interfaces import SupportsMultiModalEmbeddings
 from sonar.model_executor.models.utils import WeightsMapper, maybe_prefix
 from sonar.sequence import IntermediateTensors
 
-from ..configs import InklingModelConfig
 from .layernorm import InklingRMSNorm
 from .model import (
     InklingDecoderLayer,
@@ -75,7 +75,7 @@ class InklingMTPDepthLayer(nn.Module):
 
     def __init__(
         self,
-        config: InklingModelConfig,
+        config: InklingTextConfig,
         prefix: str,
         is_local: bool,
         quant_config: QuantizationConfig | None = None,
@@ -116,7 +116,7 @@ class InklingMultiTokenPredictor(nn.Module):
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = "") -> None:
         super().__init__()
         assert sonar_config.speculative_config is not None
-        config: InklingModelConfig = sonar_config.speculative_config.draft_model_config.hf_config
+        config: InklingTextConfig = sonar_config.speculative_config.draft_model_config.hf_config
         self.config = config
         # The checkpoint ships num_nextn_predict_layers depth blocks, but only
         # the first ``num_speculative_tokens`` are exercised (step i uses depth
@@ -250,7 +250,7 @@ class InklingMTP(nn.Module, SupportsMultiModalEmbeddings):
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = "") -> None:
         super().__init__()
         assert sonar_config.speculative_config is not None
-        config: InklingModelConfig = sonar_config.speculative_config.draft_model_config.hf_config
+        config: InklingTextConfig = sonar_config.speculative_config.draft_model_config.hf_config
         self.config = config
         self.model = InklingMultiTokenPredictor(
             sonar_config=sonar_config,
@@ -260,8 +260,8 @@ class InklingMTP(nn.Module, SupportsMultiModalEmbeddings):
         # never materialized here (same reasoning as model.embed_tokens).
         self.lm_head: ParallelLMHead = None  # type: ignore[assignment]
         self.logits_processor = LogitsProcessor(
-            config.padded_vocab_size,
-            org_vocab_size=config.vocab_size,
+            config.vocab_size,
+            org_vocab_size=config.unpadded_vocab_size or config.vocab_size,
             soft_cap=config.final_logit_softcapping,
         )
         self._logits_zero: torch.Tensor | None = None

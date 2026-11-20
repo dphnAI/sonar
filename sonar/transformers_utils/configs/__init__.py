@@ -77,10 +77,6 @@ _CLASS_TO_MODULE: dict[str, str] = {
     "Step5Config": "sonar.transformers_utils.configs.step5",
     "Step5VLConfig": "sonar.transformers_utils.configs.step5",
     "FlintConfig": "sonar.models.flint.configs",
-    "InklingModelConfig": "sonar.models.inkling.configs",
-    "InklingAudioConfig": "sonar.models.inkling.configs",
-    "InklingVisionConfig": "sonar.models.inkling.configs",
-    "InklingMMConfig": "sonar.models.inkling.configs",
     "Inkling2ModelConfig": "sonar.models.inkling2.configs",
     "Inkling2MMConfig": "sonar.models.inkling2.configs",
     # Upstream Transformers classes registered in _CONFIG_REGISTRY
@@ -155,10 +151,6 @@ __all__ = [
     "Step5Config",
     "Step5VLConfig",
     "FlintConfig",
-    "InklingModelConfig",
-    "InklingAudioConfig",
-    "InklingVisionConfig",
-    "InklingMMConfig",
     "Inkling2ModelConfig",
     "Inkling2MMConfig",
 ]
