@@ -1511,7 +1511,12 @@ def add_dataset_parser(parser: FlexibleArgumentParser):
         action="store_true",
         help="Trust remote code from huggingface",
     )
-    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=0,
+        help="Random seed for dataset sampling and shuffling.",
+    )
     parser.add_argument(
         "--num-prompts",
         type=int,
@@ -2215,6 +2220,7 @@ def get_samples(
         assert tokenizer is not None, f"Tokenizer must be initialized for the '{args.dataset_name}' dataset."
         dataset_mapping = {
             "spec_bench": lambda: SpecBench(
+                random_seed=args.seed,
                 dataset_path=args.dataset_path,
                 category=args.spec_bench_category,
                 disable_shuffle=args.disable_shuffle,
@@ -2312,6 +2318,7 @@ def get_samples(
                 no_oversample=args.no_oversample,
             ),
             "speed_bench": lambda: SpeedBench(
+                random_seed=args.seed,
                 dataset_path=args.dataset_path,
                 dataset_subset=args.speed_bench_dataset_subset,
                 category=args.speed_bench_category,
