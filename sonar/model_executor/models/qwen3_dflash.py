@@ -36,6 +36,7 @@ from sonar.model_executor.layers.vocab_parallel_embedding import (
 )
 from sonar.model_executor.model_loader.weight_utils import make_attention_sink
 from sonar.model_executor.utils import (
+    copy_weight_,
     refill_derived,
 )
 from sonar.multimodal.inputs import NestedTensors
@@ -76,7 +77,7 @@ _QKV_PARAM = re.compile(r"^layers\.(\d+)\.self_attn\.qkv_proj\.(weight|weight_sc
 def _load_context_kv_rows(param: torch.Tensor, loaded_weight: torch.Tensor, row_offset: int) -> None:
     """Weight loader of the MXFP8 context K/V projection: one layer's K or V
     rows, at their offset in the stacked projection."""
-    param.data.narrow(0, row_offset, loaded_weight.shape[0]).copy_(loaded_weight)
+    copy_weight_(param.data.narrow(0, row_offset, loaded_weight.shape[0]), loaded_weight)
 
 
 def _dflash_layer_causal(config: Qwen3Config, layer_idx: int) -> bool:
