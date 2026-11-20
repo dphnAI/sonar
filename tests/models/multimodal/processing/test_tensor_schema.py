@@ -125,7 +125,7 @@ def initialize_dummy_model(
 ):
     temp_file = tempfile.mkstemp()[1]
     current_device = torch.get_default_device()
-    sonar_config = SonarConfig(model_config=model_config, cache_config=CacheConfig(block_size=16))
+    sonar_config = SonarConfig(model_config=model_config, cache_config=CacheConfig())
     with set_current_sonar_config(sonar_config=sonar_config):
         init_distributed_environment(
             world_size=1,

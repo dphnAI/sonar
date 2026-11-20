@@ -867,7 +867,10 @@ _MULTIMODAL_EXAMPLE_MODELS = {
         "tencent/Hy4-flash",
         max_model_len=4096,
     ),
-    "HYV4VLForConditionalGeneration": _HfExamplesInfo("placeholder", is_available_online=False),
+    "HYV4VLForConditionalGeneration": _HfExamplesInfo(
+        "tencent/Hy4",
+        max_model_len=4096,
+    ),
     "Idefics3ForConditionalGeneration": _HfExamplesInfo(
         "HuggingFaceM4/Idefics3-8B-Llama3",
         extras={"tiny": "HuggingFaceTB/SmolVLM-256M-Instruct"},
