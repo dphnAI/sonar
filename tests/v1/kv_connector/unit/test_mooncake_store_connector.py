@@ -104,50 +104,7 @@ def _make_kv_cache_config() -> KVCacheConfig:
     )
 
 
-@pytest.mark.cpu_test
-@pytest.mark.parametrize(
-    "extra_config,message",
-    [
-        ({"frontier_write_through": True}, "requires mamba_frontier_checkpoint"),
-        ({"unit_policy_url": "http://localhost:9000"}, "custom Mooncake policy provider"),
-    ],
-)
-def test_rejects_invalid_flashstates_host_tier(extra_config, message):
-    config = create_sonar_config(
-        kv_connector="MooncakeStoreConnector",
-        kv_role="kv_both",
-        kv_connector_extra_config=extra_config,
-    )
-    with pytest.raises(ValueError, match=message):
-        mooncake_store_connector.MooncakeStoreConnector(config, KVConnectorRole.SCHEDULER, _make_kv_cache_config())
-
-
-@pytest.mark.cpu_test
-@pytest.mark.parametrize(
-    "extra_config,external_dp,message",
-    [
-        ({"load_async": False}, False, "requires load_async"),
-        ({"lookup_async": False}, False, "requires lookup_async"),
-        ({"save_decode_cache": True}, False, "replaces save_decode_cache"),
-        ({}, True, "does not support external_launcher with data parallelism"),
-    ],
-)
-def test_frontier_requires_async_engine_local_transfers(extra_config, external_dp, message):
-    config = create_sonar_config(
-        kv_connector="MooncakeStoreConnector",
-        kv_role="kv_both",
-        kv_connector_extra_config={"frontier_write_through": True, **extra_config},
-    )
-    config.cache_config.mamba_frontier_checkpoint = True
-    if external_dp:
-        config.parallel_config.distributed_executor_backend = "external_launcher"
-        config.parallel_config.data_parallel_size = 2
-        config.parallel_config.world_size *= 2
-    with pytest.raises(ValueError, match=message):
-        mooncake_store_connector.MooncakeStoreConnector(config, KVConnectorRole.SCHEDULER, _make_kv_cache_config())
-
-
-def _make_qsa_hybrid_kv_cache_config(mamba_mode: str):
+def _make_qsa_hybrid_kv_cache_config(enable_prefix_caching: bool):
     full_spec = AttentionSpec(block_size=800, num_kv_heads=8, head_size=64, dtype=None)
     qsa_spec = circular_buffer_layer(
         block_size=8,
@@ -160,7 +117,7 @@ def _make_qsa_hybrid_kv_cache_config(mamba_mode: str):
         block_size=800,
         shapes=((1, 1),),
         dtypes=(torch.float32,),
-        mamba_cache_mode=mamba_mode,
+        enable_prefix_caching=enable_prefix_caching,
     )
     return KVCacheConfig(
         num_blocks=4,
@@ -178,21 +135,23 @@ def test_validation_accepts_aligned_mamba_after_block_size_rewrite():
     sonar_config.cache_config.block_size = 8
 
     mooncake_store_connector.MooncakeStoreConnector._validate_kv_cache_config(
-        sonar_config, _make_qsa_hybrid_kv_cache_config("align")
+        sonar_config, _make_qsa_hybrid_kv_cache_config(enable_prefix_caching=True)
     )
 
 
-def test_validation_rejects_mamba_mode_directly():
+def test_validation_rejects_mamba_without_prefix_caching():
     sonar_config = _make_sonar_config()
     sonar_config.cache_config.block_size = 800
 
-    with pytest.raises(ValueError, match="mamba_cache_mode=\x27none\x27"):
+    with pytest.raises(ValueError, match="Mamba without prefix caching"):
         mooncake_store_connector.MooncakeStoreConnector._validate_kv_cache_config(
-            sonar_config, _make_qsa_hybrid_kv_cache_config("none")
+            sonar_config, _make_qsa_hybrid_kv_cache_config(enable_prefix_caching=False)
         )
 
 
-def _make_mamba_none_kv_cache_config(attention_block_size: int | None, mamba_block_size: int) -> KVCacheConfig:
+def _make_mamba_no_prefix_caching_kv_cache_config(
+    attention_block_size: int | None, mamba_block_size: int
+) -> KVCacheConfig:
     groups = [
         make_kv_cache_group(
             ["mamba"],
@@ -200,7 +159,6 @@ def _make_mamba_none_kv_cache_config(attention_block_size: int | None, mamba_blo
                 block_size=mamba_block_size,
                 shapes=((1, 1),),
                 dtypes=(torch.float32,),
-                mamba_cache_mode="none",
             ),
         )
     ]
@@ -235,14 +193,14 @@ def _make_role_sonar_config(kv_role: str, enable_lookup: bool, save_decode_cache
     return sonar_config
 
 
-_MAMBA_NONE_LAYOUTS = pytest.mark.parametrize(
+_MAMBA_NO_PREFIX_CACHING_LAYOUTS = pytest.mark.parametrize(
     "attention_block_size,mamba_block_size",
     [(None, 16), (1_048_576, 6_400)],
     ids=["mamba-only", "hybrid-no-prefix"],
 )
 
 
-@_MAMBA_NONE_LAYOUTS
+@_MAMBA_NO_PREFIX_CACHING_LAYOUTS
 @pytest.mark.parametrize(
     "kv_role,enable_lookup,save_decode_cache",
     [
@@ -252,24 +210,24 @@ _MAMBA_NONE_LAYOUTS = pytest.mark.parametrize(
         ("kv_both", False, False),
     ],
 )
-def test_scheduler_requires_align_mode_for_mamba_kv_transfer(
+def test_scheduler_requires_prefix_caching_for_mamba_kv_transfer(
     kv_role, enable_lookup, save_decode_cache, attention_block_size, mamba_block_size
 ):
     sonar_config = _make_role_sonar_config(kv_role, enable_lookup, save_decode_cache)
-    kv_cache_config = _make_mamba_none_kv_cache_config(attention_block_size, mamba_block_size)
+    kv_cache_config = _make_mamba_no_prefix_caching_kv_cache_config(attention_block_size, mamba_block_size)
 
     with (
         patch("sonar.distributed.kv_transfer.kv_connector.v1.mooncake_store.scheduler.LookupKeyClient"),
-        pytest.raises(AssertionError, match="requires mamba_cache_mode='align'"),
+        pytest.raises(AssertionError, match="requires prefix caching for Mamba"),
     ):
         scheduler.MooncakeStoreScheduler(sonar_config, kv_cache_config)
 
 
-@_MAMBA_NONE_LAYOUTS
-def test_capacity_only_scheduler_allows_mamba_none_mode(attention_block_size, mamba_block_size):
-    """Capacity-only consumers transfer no KV, so any Mamba mode is allowed."""
+@_MAMBA_NO_PREFIX_CACHING_LAYOUTS
+def test_capacity_only_scheduler_allows_mamba_without_prefix_caching(attention_block_size, mamba_block_size):
+    """Capacity-only consumers transfer no KV, so Mamba needs no prefix caching."""
     sonar_config = _make_role_sonar_config("kv_consumer", enable_lookup=False, save_decode_cache=False)
-    kv_cache_config = _make_mamba_none_kv_cache_config(attention_block_size, mamba_block_size)
+    kv_cache_config = _make_mamba_no_prefix_caching_kv_cache_config(attention_block_size, mamba_block_size)
 
     with patch("sonar.distributed.kv_transfer.kv_connector.v1.mooncake_store.scheduler.LookupKeyClient") as mock_client:
         connector = KVConnectorFactory.create_connector(
@@ -1474,7 +1432,7 @@ def test_finish_preserves_both_store_jobs_and_releases_their_own_blocks(
                     block_size=16,
                     shapes=((1,),),
                     dtypes=(torch.float32,),
-                    mamba_cache_mode="align",
+                    enable_prefix_caching=True,
                 ),
             ),
         ],

@@ -167,8 +167,8 @@ class MooncakeStoreConnector(KVConnectorBase_V1, SupportsHMA):
             if issubclass(config.manager_cls, CrossAttentionManager):
                 unsupported.append(f"group {group_id}: cross-attention")
             params = config.params
-            if isinstance(params, MambaManager.Params) and params.mamba_cache_mode != "align":
-                unsupported.append(f"group {group_id}: mamba_cache_mode={params.mamba_cache_mode!r} != 'align'")
+            if isinstance(params, MambaManager.Params) and not params.enable_prefix_caching:
+                unsupported.append(f"group {group_id}: Mamba without prefix caching")
         pcp = sonar_config.parallel_config.prefill_context_parallel_size
         transfer = sonar_config.kv_transfer_config
         frontier = transfer is not None and transfer.kv_connector_extra_config.get("frontier_write_through", False)

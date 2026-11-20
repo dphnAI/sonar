@@ -352,7 +352,7 @@ def _hybrid_kv_cache_config() -> KVCacheConfig:
     full = AttentionSpec(block_size=16, num_kv_heads=2, head_size=8, dtype=torch.float16)
     mamba = MambaManager.layer_config(
         MambaSpec(block_size=16, shapes=((4,),), dtypes=(torch.float32,)),
-        mamba_cache_mode="align",
+        enable_prefix_caching=True,
     )
     return KVCacheConfig(
         num_blocks=8,

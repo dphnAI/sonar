@@ -16,7 +16,7 @@ def test_qwen3_5_lm_head_receives_quant_config():
 
     mock_sonar_config = Mock()
     mock_sonar_config.model_config.hf_text_config = mock_hf_config
-    mock_sonar_config.cache_config.mamba_cache_mode = "align"
+    mock_sonar_config.cache_config.enable_prefix_caching = True
     mock_sonar_config.scheduler_config = Mock()
     mock_sonar_config.quant_config = mock_quant_config
     mock_sonar_config.lora_config = None
@@ -55,7 +55,7 @@ def test_qwen3_5_mtp_lm_head_receives_quant_config():
 
     mock_sonar_config = Mock()
     mock_sonar_config.model_config.hf_text_config = mock_hf_config
-    mock_sonar_config.cache_config.mamba_cache_mode = "align"
+    mock_sonar_config.cache_config.enable_prefix_caching = True
     mock_sonar_config.compilation_config.mode = CompilationMode.NONE
     mock_sonar_config.quant_config = mock_quant_config
 

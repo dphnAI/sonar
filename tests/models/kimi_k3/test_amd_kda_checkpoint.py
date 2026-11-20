@@ -59,13 +59,13 @@ class _StubSpeculativeConfig:
 
 def _builder(
     num_prefill_checkpoint_blocks: int = 1,
-    mamba_cache_mode: str = "align",
+    enable_prefix_caching: bool = True,
     block_size: int = BLOCK_SIZE,
     prefix_match_unit: int | None = None,
     num_spec: int = 0,
 ) -> KimiK3ROCmKDAMetadataBuilder:
     sonar_config = create_sonar_config(model_name="Qwen/Qwen3.5-0.8B", block_size=block_size)
-    sonar_config.cache_config.mamba_cache_mode = mamba_cache_mode
+    sonar_config.cache_config.enable_prefix_caching = enable_prefix_caching
     sonar_config.cache_config.prefix_match_unit = prefix_match_unit
     if num_spec:
         sonar_config.speculative_config = _StubSpeculativeConfig(num_spec)
@@ -192,10 +192,10 @@ def test_spec_checkpoint_metadata_gathers_non_spec_rows_by_index() -> None:
     torch.testing.assert_close(md.checkpoint.state_indices, _i32([width + 2, NULL_BLOCK_ID, 4 * width]))
 
 
-def test_checkpoint_metadata_absent_outside_align_mode() -> None:
+def test_checkpoint_metadata_absent_without_prefix_caching() -> None:
     md = _build(
         BatchSpec(seq_lens=[200], query_lens=[200]),
-        mamba_cache_mode="none",
+        enable_prefix_caching=False,
     )
     assert getattr(md, "checkpoint", None) is None
 
@@ -445,7 +445,7 @@ def _checkpoint_alignment_for(**attrs) -> int | None:
     ).items():
         setattr(layer, name, attrs.get(name, value))
     sonar_config = create_sonar_config(model_name="Qwen/Qwen3.5-0.8B")
-    sonar_config.cache_config.mamba_cache_mode = "align"
+    sonar_config.cache_config.enable_prefix_caching = True
     return layer.get_kv_cache_checkpoint_alignment(sonar_config)
 
 

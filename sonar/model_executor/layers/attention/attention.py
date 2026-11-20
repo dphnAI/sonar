@@ -392,6 +392,12 @@ class Attention(nn.Module, AttentionLayerBase):
             and envs.SONAR_BATCH_INVARIANT
             and (self.attn_backend.get_name() == "FLASHINFER" or self.attn_backend.get_name() == "TRITON_MLA")
         ):
+            if sonar_config.model_config is not None and sonar_config.model_config.is_hybrid:
+                raise ValueError(
+                    "Prefix caching with batch invariance is not supported for "
+                    "FLASHINFER/TRITON_MLA in hybrid Mamba models; pass "
+                    "--no-enable-prefix-caching."
+                )
             logger.warning_once(
                 "Disabling prefix caching for FLASHINFER/TRITON_MLA with batch invariance, as it is not yet supported.",
             )

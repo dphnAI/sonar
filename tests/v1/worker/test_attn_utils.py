@@ -205,6 +205,7 @@ def test_resolve_hisparse_specs_before_kv_cache_layout():
     layers = {name: SimpleNamespace(get_attn_backend=lambda: backend) for name in specs}
     sonar_config = SonarConfig(model_config=ModelConfig(max_model_len=8192))
     sonar_config.attention_config.hisparse_config = HiSparseConfig()
+    sonar_config.cache_config.enable_prefix_caching = False
     assert sonar_config.cache_config.kv_cache_layout is None
 
     resolved = attn_utils_module.resolve_hisparse_specs(sonar_config, specs, layers)

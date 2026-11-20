@@ -1944,7 +1944,7 @@ class MooncakeConnectorWorker:
                 is_mamba_group = issubclass(group_specs[group_index].manager_cls, MambaManager)
                 if is_mamba_group:
                     # Mamba/GDN prefix caching can use null blocks only as
-                    # align-mode placeholders. They do not carry transferable
+                    # placeholders. They do not carry transferable
                     # state, so skip them on both producer and consumer sides.
                     local_group = [block_id for block_id in local_group if block_id != NULL_BLOCK_ID]
                     remote_group = [block_id for block_id in remote_group if block_id != NULL_BLOCK_ID]

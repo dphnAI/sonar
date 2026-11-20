@@ -76,7 +76,6 @@ from sonar.config import (
 from sonar.config.cache import (
     CacheDType,
     KVOffloadingBackend,
-    MambaCacheMode,
     MambaDType,
     MambaSpecStateLayout,
     PrefixCacheEviction,
@@ -441,12 +440,6 @@ def get_kwargs(cls: ConfigType) -> dict[str, dict[str, Any]]:
     return copy.deepcopy(_compute_kwargs(cls))
 
 
-_MAMBA_CACHE_MODE_DEPRECATION_MESSAGE = (
-    "--mamba-cache-mode is deprecated and will be removed in v0.34.0. "
-    "It has no effect: Mamba prefix caching follows --enable-prefix-caching."
-)
-
-
 _IR_OP_PRIORITY_DEPRECATION_MESSAGE = (
     "ir_op_priority (--ir-op-priority) is deprecated because Sonar IR is being removed. It will be removed in v0.34.0."
 )
@@ -731,7 +724,6 @@ class EngineArgs:
     mamba_ssm_cache_dtype: MambaDType = CacheConfig.mamba_ssm_cache_dtype
     mamba_block_size: int | None = get_field(CacheConfig, "mamba_block_size")
     prefix_match_unit: int | None = get_field(CacheConfig, "prefix_match_unit")
-    mamba_cache_mode: MambaCacheMode | None = None
     enable_mamba_shared_prefix_checkpoint: bool = CacheConfig.enable_mamba_shared_prefix_checkpoint
     mamba_frontier_checkpoint: bool = CacheConfig.mamba_frontier_checkpoint
     mamba_prefill_export: bool = CacheConfig.mamba_prefill_export
@@ -1261,14 +1253,6 @@ class EngineArgs:
         cache_group.add_argument("--mamba-ssm-cache-dtype", **cache_kwargs["mamba_ssm_cache_dtype"])
         cache_group.add_argument("--mamba-block-size", **cache_kwargs["mamba_block_size"])
         cache_group.add_argument("--prefix-match-unit", **cache_kwargs["prefix_match_unit"])
-        cache_group.add_argument(
-            "--mamba-cache-mode",
-            **{
-                **cache_kwargs["mamba_cache_mode"],
-                "default": None,
-                "help": _MAMBA_CACHE_MODE_DEPRECATION_MESSAGE,
-            },
-        )
         cache_group.add_argument(
             "--enable-mamba-shared-prefix-checkpoint",
             **cache_kwargs["enable_mamba_shared_prefix_checkpoint"],
@@ -2022,8 +2006,6 @@ class EngineArgs:
         resolved_cache_dtype = resolve_kv_cache_dtype_string(self.kv_cache_dtype, model_config)
 
         assert self.enable_prefix_caching is not None, "enable_prefix_caching must be set by this point"
-        if self.mamba_cache_mode is not None:
-            logger.warning_once(_MAMBA_CACHE_MODE_DEPRECATION_MESSAGE)
 
         cache_config = CacheConfig(
             block_size=self.block_size,  # type: ignore[arg-type]

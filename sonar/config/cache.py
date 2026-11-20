@@ -307,14 +307,6 @@ class CacheConfig:
     """The data type to use for the Mamba cache (ssm state only, conv state will
     still be controlled by mamba_cache_dtype). If set to 'auto', the data type
     for the ssm state will be determined by mamba_cache_dtype."""
-    mamba_cache_mode: MambaCacheMode = "none"
-    """The cache strategy for Mamba layers, derived from `enable_prefix_caching`:
-
-    - "none": prefix caching is disabled.
-    - "align": prefix caching is enabled. Only cache the mamba state of the last
-      token of each scheduler step and when the token is at position
-      i * block_size.
-    """
     enable_mamba_shared_prefix_checkpoint: bool = False
     """Also register a Mamba "align" checkpoint at the shared-prefix junction --
     where an EAGLE/MTP sibling was observed to resume -- instead of only at the
@@ -353,7 +345,7 @@ class CacheConfig:
     use_replayssm: bool = False
     """Use the ReplaySSM Mamba2 decode kernel: cache recent SSM inputs and skip
     the per-step full-state store, writing the checkpoint back only on flush.
-    Triton and FlashInfer support the 'none' and 'align' Mamba cache modes.
+    Triton and FlashInfer support Mamba prefix caching on and off.
     Mamba2 speculative decoding supports both backends. Pipeline parallelism is not
     supported. Flushes are most efficient when mamba_block_size is a
     multiple of replayssm_buffer_len, but this is not required."""

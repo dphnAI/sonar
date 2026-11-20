@@ -278,7 +278,7 @@ class KimiGatedDeltaNetAttention(GatedDeltaNetAttention):
         )
         self._checkpoint_exporter = FlashKDAPrefillCheckpointExporter(state_len=self.conv_size - 1)
         self._triton_checkpoint_spec: TritonKDACheckpointSpec | None = None
-        if sonar_config.cache_config.mamba_cache_mode == "align":
+        if sonar_config.cache_config.enable_prefix_caching:
             self._triton_checkpoint_spec = reserve_triton_kda_checkpoint_buffer(
                 sonar_config,
                 self.local_num_heads,

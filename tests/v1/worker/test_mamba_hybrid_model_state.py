@@ -61,12 +61,55 @@ GPU_DEVICE = current_platform.device_type
 HAS_GPU = current_platform.is_cuda_alike() or current_platform.is_xpu()
 
 
+def test_prepare_attn_forwards_positions(monkeypatch: pytest.MonkeyPatch) -> None:
+    state = object.__new__(MambaHybridModelState)
+    state.sonar_config = SimpleNamespace(num_speculative_tokens=0)
+    state.model_config = SimpleNamespace(max_model_len=8192)
+    state.prefix_caching = False
+    state._use_replayssm_trackers = False
+    state.recoverssm = None
+
+    positions = torch.tensor([1536], dtype=torch.int64)
+    input_batch = SimpleNamespace(
+        num_reqs=1,
+        num_tokens=1,
+        num_reqs_after_padding=1,
+        num_tokens_after_padding=1,
+        query_start_loc_np=torch.tensor([0, 1], dtype=torch.int32).numpy(),
+        query_start_loc=torch.tensor([0, 1], dtype=torch.int32),
+        num_scheduled_tokens=torch.tensor([1], dtype=torch.int32),
+        max_query_len=None,
+        seq_lens_cpu_upper_bound=torch.tensor([1537], dtype=torch.int32),
+        seq_lens=torch.tensor([1537], dtype=torch.int32),
+        is_prefilling_np=torch.tensor([False]).numpy(),
+        prefill_runs_as_decode_np=None,
+        dcp_local_seq_lens=None,
+        positions=positions,
+        prompt_lens=torch.tensor([1024], dtype=torch.int32),
+    )
+    expected_metadata = {"layer": object()}
+    build_attn_metadata = Mock(return_value=expected_metadata)
+    monkeypatch.setattr(mamba_hybrid, "build_attn_metadata", build_attn_metadata)
+
+    metadata = state.prepare_attn(
+        input_batch=input_batch,
+        cudagraph_mode=CUDAGraphMode.NONE,
+        block_tables=(),
+        slot_mappings=torch.empty(0, dtype=torch.int64),
+        attn_groups=[],
+        kv_cache_config=Mock(),
+    )
+
+    assert metadata is expected_metadata
+    assert build_attn_metadata.call_args.kwargs["positions"] is positions
+
+
 def test_add_request_seeds_state_idx_in_mamba_blocks() -> None:
     """A drafter group can lower cache_config.block_size below the mamba
     block size; the seeded column must still be in mamba blocks."""
     state = object.__new__(MambaHybridModelState)
     state.cache_config = SimpleNamespace(block_size=16, mamba_block_size=880)
-    state._align_mode = True
+    state.prefix_caching = True
     state.mm_prefix_ranges = None
     state.rope_state = None
     state.prompt_embeds_state = None
@@ -93,8 +136,7 @@ def test_padded_prompt_tail_builds_as_spec_decode(
         speculative_config=SimpleNamespace(num_speculative_tokens=k),
     )
     state.model_config = SimpleNamespace(max_model_len=8192)
-    state._align_mode = False
-    state._pcp_enabled = False
+    state.prefix_caching = False
     state._use_replayssm_trackers = False
     state.recoverssm = None
     state.num_accepted_tokens_gpu = torch.ones(4, dtype=torch.int32)
@@ -162,8 +204,7 @@ def _mamba_hybrid_state(num_speculative_tokens: int) -> MambaHybridModelState:
         speculative_config=SimpleNamespace(num_speculative_tokens=num_speculative_tokens),
     )
     state.model_config = SimpleNamespace(max_model_len=8192)
-    state._align_mode = False
-    state._pcp_enabled = False
+    state.prefix_caching = False
     state._use_replayssm_trackers = False
     state.recoverssm = None
     # A request that accepted 3 drafts (plus the bonus token) on the previous
@@ -242,6 +283,7 @@ def test_replayssm_uses_built_mamba_decode_split(query_lens, seq_lens, prefillin
     state_config = create_sonar_config(max_num_seqs=4, max_num_batched_tokens=16)
     state_config.speculative_config = config.speculative_config
     state_config.cache_config.use_replayssm = True
+    state_config.cache_config.enable_prefix_caching = False
     state_config.mamba_config.backend = MambaBackendEnum.FLASHINFER
     state = MambaHybridModelState(state_config, torch.nn.Module(), None, DEVICE)
     # The groups use these backend types without instantiating them.
@@ -452,7 +494,7 @@ def test_chunked_prefill_tail_of_two_or_three_tokens_keeps_the_sentinel(
 def test_postprocess_state_scalar_with_int32_mapping(num_sampled: int, expected_value: int) -> None:
     state = object.__new__(MambaHybridModelState)
     state.num_accepted_tokens_gpu = torch.full((4,), 9, dtype=torch.int32, device=GPU_DEVICE)
-    state._align_mode = False
+    state.prefix_caching = False
     state._use_replayssm_trackers = False
     state.recoverssm = None
     state._mamba_ctx = None
@@ -467,7 +509,7 @@ def test_postprocess_state_scalar_with_int32_mapping(num_sampled: int, expected_
 @pytest.mark.skipif(not current_platform.is_cuda(), reason="Requires CUDA")
 def test_flashinfer_replayssm_prefix_uses_original_accepted_counts() -> None:
     state = object.__new__(MambaHybridModelState)
-    state._align_mode = True
+    state.prefix_caching = True
     state._use_replayssm_trackers = True
     state.recoverssm = None
     state.num_accepted_tokens_gpu = torch.ones(4, dtype=torch.int32, device="cuda")
@@ -537,7 +579,7 @@ def test_recoverssm_align_tracks_mixed_batch_state_and_neutralizes_copy_bias(
     computed: int, sampled: int, expected_column: int
 ) -> None:
     state = object.__new__(MambaHybridModelState)
-    state._align_mode = True
+    state.prefix_caching = True
     state._use_replayssm_trackers = False
     state._mamba_ctx = None
     state._mamba_state_idx_gpu = torch.full((5,), -1, dtype=torch.int32, device=GPU_DEVICE)

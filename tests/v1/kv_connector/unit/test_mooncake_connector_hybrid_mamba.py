@@ -65,7 +65,7 @@ def noop_shutdown():
 
 
 def make_hybrid_gdn_kv_cache_config(
-    block_size: int, num_blocks: int = 16, mamba_cache_mode: str = "none"
+    block_size: int, num_blocks: int = 16, enable_prefix_caching: bool = False
 ) -> KVCacheConfig:
     gdn_spec = MambaSpec(
         block_size=block_size,
@@ -91,7 +91,7 @@ def make_hybrid_gdn_kv_cache_config(
             make_kv_cache_group(
                 ["model.layers.1.linear_attn"],
                 gdn_spec,
-                manager_config=MambaManager.config(mamba_cache_mode=mamba_cache_mode),
+                manager_config=MambaManager.config(enable_prefix_caching=enable_prefix_caching),
             ),
         ],
     )
@@ -134,9 +134,9 @@ def test_hybrid_gdn_remote_prefill_uses_mamba_n_minus_one():
 def test_hybrid_gdn_remote_prefill_keeps_local_attention_prefix(kv_role: str, expected_attn_pull_blocks: int):
     sonar_config = create_sonar_config(kv_connector="MooncakeConnector", kv_role=kv_role)
     sonar_config.scheduler_config.disable_hybrid_kv_cache_manager = False
-    sonar_config.cache_config.mamba_cache_mode = "align"
+    sonar_config.cache_config.enable_prefix_caching = True
     block_size = sonar_config.cache_config.block_size
-    kv_cache_config = make_hybrid_gdn_kv_cache_config(block_size, num_blocks=64, mamba_cache_mode="align")
+    kv_cache_config = make_hybrid_gdn_kv_cache_config(block_size, num_blocks=64, enable_prefix_caching=True)
     scheduler = create_scheduler(
         sonar_config,
         num_blocks=kv_cache_config.num_blocks,
@@ -243,7 +243,7 @@ def test_lookahead_hashes_follow_truncated_prefill(
     kv_config = make_hybrid_gdn_kv_cache_config(block_size)
     kv_config.hash_block_size = hash_block_size
     group = kv_config.kv_cache_groups[1]
-    group.manager_config = group.manager_config.replace_params(mamba_cache_mode="align")
+    group.manager_config = group.manager_config.replace_params(enable_prefix_caching=True)
     scheduler = scheduler_cls(config, "test-engine", kv_config)
     init_none_hash(sha256)
     hasher = get_request_block_hasher(hash_block_size, sha256, num_lookahead)

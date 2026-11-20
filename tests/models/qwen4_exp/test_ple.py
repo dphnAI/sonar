@@ -99,6 +99,7 @@ def test_ple_metadata_preserves_request_and_token_order(
         pytest.skip("CUDA required")
     device = torch.device(device)
     config = SonarConfig()
+    config.cache_config.enable_prefix_caching = False
     config.speculative_config = SpeculativeConfig(method="ngram", num_speculative_tokens=3)
     config.compilation_config.cudagraph_mode = CUDAGraphMode.FULL if full_graph else CUDAGraphMode.NONE
     config.compilation_config.max_cudagraph_capture_size = 32

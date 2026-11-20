@@ -157,7 +157,7 @@ def test_replayssm_materializes_only_accepted_boundary_with_compacted_rows(post_
         sonar_config,
         [
             KVCacheGroup.from_layers(
-                {name: MambaManager.layer_config(spec, mamba_cache_mode="align") for name in names}
+                {name: MambaManager.layer_config(spec, enable_prefix_caching=True) for name in names}
             )
             for names in layer_names
         ],
@@ -643,7 +643,7 @@ def test_replayssm_mixer_selects_mtp_layout(
     mixer.use_flashinfer_replayssm = mixer.use_replayssm_trackers = True
     mixer.replayssm_buffer_len = 16
     mixer.mamba_config = MambaConfig(backend=MambaBackendEnum.FLASHINFER)
-    mixer.cache_config = SimpleNamespace(mamba_block_size=16, mamba_cache_mode="none")
+    mixer.cache_config = SimpleNamespace(mamba_block_size=16, enable_prefix_caching=False)
     mixer.conv_weights = torch.empty(0)
     mixer.conv1d = SimpleNamespace(bias=None)
     mixer.activation = "silu"

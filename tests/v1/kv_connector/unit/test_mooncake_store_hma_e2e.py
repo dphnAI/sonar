@@ -312,7 +312,7 @@ def test_hybrid_mamba_values_hold_only_group_states():
         shapes=((4, 8), (2, 8)),
         dtypes=(torch.float32, torch.float16),
         page_size_padded=page,
-        mamba_cache_mode="align",
+        enable_prefix_caching=True,
     )
     assert mamba.spec.state_content_size_bytes == 160 < page
     num_layers, num_blocks = 3, 4
@@ -384,7 +384,7 @@ _MAMBA = mamba_layer(
     shapes=((4, 8), (2, 8)),
     dtypes=(torch.float32, torch.float16),
     page_size_padded=_ATTN.page_size_bytes,
-    mamba_cache_mode="align",
+    enable_prefix_caching=True,
 )
 # Model shapes as KV cache groups: each group is (layer names, spec).
 _MODELS = {
@@ -653,7 +653,7 @@ def test_sub_block_partial_tail_offload_reads_cow_block():
         block_size=16,
         shapes=((1, 1),),
         dtypes=(torch.float32,),
-        mamba_cache_mode="align",
+        enable_prefix_caching=True,
     )
     groups = [
         make_kv_cache_group(["L0"], full),
@@ -739,7 +739,7 @@ def test_offload_syncs_event_before_put():
         block_size=16,
         shapes=((1, 1),),
         dtypes=(torch.float32,),
-        mamba_cache_mode="align",
+        enable_prefix_caching=True,
     )
     groups = [
         make_kv_cache_group(["L0"], full),
@@ -817,7 +817,7 @@ def test_sub_block_partial_tail_offload_covers_smaller_group_blocks():
         block_size=16,
         shapes=((1, 1),),
         dtypes=(torch.float32,),
-        mamba_cache_mode="align",
+        enable_prefix_caching=True,
     )
     groups = [
         make_kv_cache_group(["L0"], full),
@@ -907,7 +907,7 @@ def test_worker_lookup_hits_sub_block_partial_tail(num_lookahead):
         block_size=16,
         shapes=((1, 1),),
         dtypes=(torch.float32,),
-        mamba_cache_mode="align",
+        enable_prefix_caching=True,
     )
     cfg = KVCacheConfig(
         num_blocks=4,
@@ -997,7 +997,7 @@ def test_worker_setup_tolerates_finer_scratch_group():
         block_size=16,
         shapes=((1, 1),),
         dtypes=(torch.float32,),
-        mamba_cache_mode="align",
+        enable_prefix_caching=True,
     )
     # Scratch block 4 is not divisible by the hash unit 8 below.
     scratch = circular_buffer_layer(
@@ -1222,7 +1222,7 @@ def _full_plus_mamba_worker(store, *, partial_hash_hits=False):
         block_size=16,
         shapes=((1, 1),),
         dtypes=(torch.float32,),
-        mamba_cache_mode="align",
+        enable_prefix_caching=True,
     )
     cfg = KVCacheConfig(
         num_blocks=8,
