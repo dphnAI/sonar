@@ -32,6 +32,7 @@ from sonar.logger import init_logger
 from sonar.logging_utils import logtime
 from sonar.tasks import ScoreType
 from sonar.transformers_utils.dynamic_module import try_get_class_from_dynamic_module
+from sonar.utils.file_utils import atomic_writer
 from sonar.utils.hashing import safe_hash
 
 if TYPE_CHECKING:
@@ -1140,8 +1141,6 @@ class _LazyRegisteredModel(_BaseRegisteredModel):
 
     def _save_modelinfo_to_cache(self, mi: _ModelInfo, module_hash: str) -> None:
         """Save dictionary json file to cache."""
-        from sonar.model_executor.model_loader.weight_utils import atomic_writer
-
         try:
             modelinfo_dict = {
                 "hash": module_hash,
