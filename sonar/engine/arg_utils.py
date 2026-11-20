@@ -602,6 +602,7 @@ class EngineArgs:
     mm_processor_cache_type: MMCacheType | None = MultiModalConfig.mm_processor_cache_type
     mm_hasher_algorithm: MMHasherAlgorithm = get_field(MultiModalConfig, "mm_hasher_algorithm")
     mm_shm_cache_max_object_size_mb: int = MultiModalConfig.mm_shm_cache_max_object_size_mb
+    mm_shm_cache_buffer_name: str = get_field(MultiModalConfig, "mm_shm_cache_buffer_name")
     mm_encoder_only: bool = MultiModalConfig.mm_encoder_only
     mm_encoder_tp_mode: MMEncoderTPMode = MultiModalConfig.mm_encoder_tp_mode
     mm_encoder_attn_backend: AttentionBackendEnum | str | None = MultiModalConfig.mm_encoder_attn_backend
@@ -1312,6 +1313,10 @@ class EngineArgs:
             "--mm-shm-cache-max-object-size-mb",
             **multimodal_kwargs["mm_shm_cache_max_object_size_mb"],
         )
+        multimodal_group.add_argument(
+            "--mm-shm-cache-buffer-name",
+            **multimodal_kwargs["mm_shm_cache_buffer_name"],
+        )
         multimodal_group.add_argument("--mm-encoder-only", **multimodal_kwargs["mm_encoder_only"])
         multimodal_group.add_argument("--mm-encoder-tp-mode", **multimodal_kwargs["mm_encoder_tp_mode"])
         multimodal_group.add_argument(
@@ -1762,6 +1767,8 @@ class EngineArgs:
             mm_processor_kwargs=self.mm_processor_kwargs,
             mm_processor_cache_gb=self.mm_processor_cache_gb,
             mm_processor_cache_type=self.mm_processor_cache_type,
+            mm_shm_cache_max_object_size_mb=self.mm_shm_cache_max_object_size_mb,
+            mm_shm_cache_buffer_name=self.mm_shm_cache_buffer_name,
             mm_hasher_algorithm=self.mm_hasher_algorithm,
             mm_shm_cache_max_object_size_mb=self.mm_shm_cache_max_object_size_mb,
             mm_encoder_only=self.mm_encoder_only,

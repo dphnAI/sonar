@@ -7,7 +7,6 @@ import logging
 import os
 import sys
 import tempfile
-import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -307,7 +306,7 @@ if TYPE_CHECKING:
     SONAR_CUSTOM_SCOPES_FOR_PROFILING: bool = False
     SONAR_NVTX_SCOPES_FOR_PROFILING: bool = False
     SONAR_KV_EVENTS_USE_INT_BLOCK_HASHES: bool = True
-    SONAR_OBJECT_STORAGE_SHM_BUFFER_NAME: str = "SONAR_OBJECT_STORAGE_SHM_BUFFER"
+    SONAR_OBJECT_STORAGE_SHM_BUFFER_NAME: str | None = None
     SONAR_DEEPEP_BUFFER_SIZE_MB: int = 1024
     SONAR_DEEPEP_HIGH_THROUGHPUT_FORCE_INTRA_NODE: bool = False
     SONAR_MORI_EP_V2: bool | None = None
@@ -574,34 +573,6 @@ def get_sonar_port() -> int | None:
                 "check the warning in: https://sonar.dphn.ai/en/latest/configuration/env_vars.html"
             ) from None
         raise ValueError(f"SONAR_PORT '{port}' must be a valid integer") from err
-
-
-def _generate_shm_name() -> str:
-    import pybase64
-
-    # Fit macOS's 30-character limit without truncating the UUID.
-    encoded_uuid = pybase64.urlsafe_b64encode(uuid.uuid4().bytes).decode("ascii")
-    return "sonar_" + encoded_uuid.rstrip("=")
-
-
-def get_env_or_set_default(
-    env_name: str,
-    default_factory: Callable[[], str],
-) -> Callable[[], str]:
-    """Create a lambda that returns an environment variable value if set,
-    or generates and sets a default value using the provided factory function.
-    """
-
-    def _get_or_set_default() -> str:
-        value = os.getenv(env_name)
-        if value is not None:
-            return value
-
-        default_value = default_factory()
-        os.environ[env_name] = default_value
-        return default_value
-
-    return _get_or_set_default
 
 
 # The start-* and end* here are used by the documentation generator
@@ -1882,14 +1853,9 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Represent block hashes in KV cache events as 64-bit integers instead of
     # raw bytes. Defaults to True for backward compatibility.
     "SONAR_KV_EVENTS_USE_INT_BLOCK_HASHES": lambda: bool(int(os.getenv("SONAR_KV_EVENTS_USE_INT_BLOCK_HASHES", "1"))),
-    # Name of the shared memory buffer used for object storage.
-    # Only effective when mm_config.mm_processor_cache_type == "shm".
-    # Automatically generates a unique UUID-based name per process tree
-    # if not explicitly set.
-    "SONAR_OBJECT_STORAGE_SHM_BUFFER_NAME": get_env_or_set_default(
-        "SONAR_OBJECT_STORAGE_SHM_BUFFER_NAME",
-        _generate_shm_name,
-    ),
+    # Deprecated: use mm_config.mm_shm_cache_buffer_name instead.
+    # This environment variable will be removed in v0.36.0.
+    "SONAR_OBJECT_STORAGE_SHM_BUFFER_NAME": lambda: os.getenv("SONAR_OBJECT_STORAGE_SHM_BUFFER_NAME"),
     # The size in MB of the buffers (NVL and RDMA) used by DeepEP
     "SONAR_DEEPEP_BUFFER_SIZE_MB": lambda: int(os.getenv("SONAR_DEEPEP_BUFFER_SIZE_MB", "1024")),
     # Force DeepEP to use intranode kernel for inter-node communication in
