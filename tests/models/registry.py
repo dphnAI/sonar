@@ -688,6 +688,7 @@ _SEQUENCE_CLASSIFICATION_EXAMPLE_MODELS = {
     ),
     "ModernBertForSequenceClassification": _HfExamplesInfo("Alibaba-NLP/gte-reranker-modernbert-base"),
     "RobertaForSequenceClassification": _HfExamplesInfo("cross-encoder/quora-roberta-base"),
+    "ShieldGemma2ForImageClassification": _HfExamplesInfo("google/shieldgemma-2-4b-it"),
     "XLMRobertaForSequenceClassification": _HfExamplesInfo("BAAI/bge-reranker-v2-m3"),
 }
 
