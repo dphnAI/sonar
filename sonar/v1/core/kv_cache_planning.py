@@ -1482,39 +1482,31 @@ def get_kv_cache_configs(
     return kv_cache_configs
 
 
-def _retain_native_dsv41_decode_tail(sonar_config: SonarConfig, groups: list[KVCacheGroupSpec]) -> None:
-    cache = sonar_config.cache_config
-    if (
-        not cache.enable_prefix_caching
-        or cache.prefix_cache_retention_interval != 0
-        or cache.kv_offloading_size is not None
-        or sonar_config.kv_transfer_config is not None
-    ):
-        return
-    spec_config = sonar_config.speculative_config
-    hash_lookahead = sonar_config.num_hash_lookahead_tokens
-    if spec_config is not None and spec_config.use_eagle_block_drop() and not hash_lookahead:
-        return
+def resolve_mamba_block_size(
+    sonar_config: SonarConfig,
+    layer_configs: list[dict[str, KVCacheLayerConfig]],
+) -> int | None:
+    """Mamba block size for every worker's align-mode Mamba specs, or None if
+    the workers already agree.
 
-    # The final aligned hit can sit up to a scheduler block behind the
-    # computed prefix. Size this slack before the pool and admission checks.
-    alignment = math.lcm(*(group.kv_cache_spec.block_size for group in groups))
-    tokens = alignment + max(0, hash_lookahead - 1)
-    for group in groups:
-        spec = group.kv_cache_spec
-        first = spec.first_spec if isinstance(spec, UniformTypeKVCacheSpecs) else spec
-        if not (
-            isinstance(first, SlidingWindowMLASpec) and first.cache_dtype_str == "b12x_dsv41" and first.prefix_cacheable
-        ):
-            continue
-        if isinstance(spec, UniformTypeKVCacheSpecs):
-            layer_specs: dict[str, KVCacheSpec] = {}
-            for name, layer_spec in spec.kv_cache_specs.items():
-                assert isinstance(layer_spec, SlidingWindowMLASpec)
-                layer_specs[name] = replace(layer_spec, decode_tail_retention_tokens=tokens)
-            group.kv_cache_spec = replace(spec, kv_cache_specs=layer_specs)
-        else:
-            group.kv_cache_spec = replace(first, decode_tail_retention_tokens=tokens)
+    Each worker sizes its Mamba blocks from the attention layers it holds, which
+    a pipeline stage may lack, but the scheduler aligns every Mamba group to one
+    size. The result is the largest size that every attention block size of the
+    model is a multiple of.
+    """
+    if sonar_config.cache_config.mamba_cache_mode != "align":
+        return None
+    configs = [lc for worker in layer_configs for lc in worker.values()]
+    mamba_sizes = {lc.spec.block_size for lc in configs if isinstance(lc.spec, MambaSpec)}
+    if len(mamba_sizes) <= 1:
+        return None
+    return math.gcd(
+        *(
+            lc.spec.block_size
+            for lc in configs
+            if not isinstance(lc.spec, MambaSpec) and lc.manager_cls.prefix_cacheable(lc.manager_config)
+        )
+    )
 
 
 def get_global_kv_cache_groups(
