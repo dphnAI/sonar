@@ -1976,6 +1976,7 @@ class EngineCoreProc(EngineCore):
             enable_expert_parallel=parallel_config.enable_expert_parallel,
             supports_prompt_logprobs=(not self.sonar_config.cache_config.kv_sharing_fast_prefill),
             allow_missing_mm_embeddings=(mm_config is not None and mm_config.allow_missing_mm_embeddings),
+            max_mm_embeds_per_request=getattr(self.scheduler, "max_mm_embeds_per_request", None),
         )
 
     def process_input_sockets(
