@@ -8,7 +8,6 @@ import functools
 import json
 import os
 import sys
-import warnings
 from collections.abc import Callable
 from dataclasses import MISSING, asdict, dataclass, fields, is_dataclass
 from types import UnionType
@@ -445,12 +444,6 @@ _IR_OP_PRIORITY_DEPRECATION_MESSAGE = (
 )
 
 
-_DISABLE_CASCADE_ATTN_DEPRECATION_MESSAGE = (
-    "--disable-cascade-attn is deprecated and has no effect since cascade "
-    "attention has been removed. It will be removed in v0.33.0."
-)
-
-
 @dataclass
 class EngineArgs:
     """Arguments for Sonar engine."""
@@ -548,7 +541,6 @@ class EngineArgs:
     prefix_caching_hash_algo: PrefixCachingHashAlgo = CacheConfig.prefix_caching_hash_algo
     prefix_cache_retention_interval: int | None = get_field(CacheConfig, "prefix_cache_retention_interval")
     disable_sliding_window: bool = ModelConfig.disable_sliding_window
-    disable_cascade_attn: bool | None = None
     offload_backend: str = OffloadConfig.offload_backend
     cpu_offload_gb: float = UVAOffloadConfig.cpu_offload_gb
     cpu_offload_params: set[str] = get_field(UVAOffloadConfig, "cpu_offload_params")
@@ -896,12 +888,6 @@ class EngineArgs:
         model_group.add_argument("--use-fp64-gumbel", **model_kwargs["use_fp64_gumbel"])
         model_group.add_argument("--enable-trace-replay", **model_kwargs["enable_trace_replay"])
         model_group.add_argument("--disable-sliding-window", **model_kwargs["disable_sliding_window"])
-        model_group.add_argument(
-            "--disable-cascade-attn",
-            action=argparse.BooleanOptionalAction,
-            default=None,
-            help=_DISABLE_CASCADE_ATTN_DEPRECATION_MESSAGE,
-        )
         model_group.add_argument("--skip-tokenizer-init", **model_kwargs["skip_tokenizer_init"])
         model_group.add_argument("--enable-prompt-embeds", **model_kwargs["enable_prompt_embeds"])
         model_group.add_argument("--served-model-name", **model_kwargs["served_model_name"])
@@ -1721,8 +1707,6 @@ class EngineArgs:
                 "launched Sonar.",
                 self.seed,
             )
-        if self.disable_cascade_attn is not None:
-            warnings.warn(_DISABLE_CASCADE_ATTN_DEPRECATION_MESSAGE, stacklevel=1)
 
         return ModelConfig(
             model=self.model,
