@@ -486,6 +486,10 @@ class LMCacheMPConnectorUpstream(KVConnectorBase_V1):
 
 class LMCacheMPConnector(_LMCacheMPConnector):
     @classmethod
+    def supports_lookahead_block_hashes(cls, kv_transfer_config: KVTransferConfig) -> bool:
+        return False
+
+    @classmethod
     def kv_cache_access(cls, kv_transfer_config: KVTransferConfig) -> KVCacheAccess:
         # The maintained MP adapter shares the cache through CUDA IPC handles.
         return KVCacheAccess.LEGACY_IPC

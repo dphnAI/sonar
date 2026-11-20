@@ -103,12 +103,11 @@ def server(request):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "server, dropped_blocks",
-    # MTP's prefill lookahead pollutes the tail block, so EAGLE drops one.
-    [pytest.param(False, 0, id="base"), pytest.param(True, 1, id="mtp")],
+    "server",
+    [pytest.param(False, id="base"), pytest.param(True, id="mtp")],
     indirect=["server"],
 )
-async def test_prefix_cache_hit_rate(server: RemoteOpenAIServer, dropped_blocks: int) -> None:
+async def test_prefix_cache_hit_rate(server: RemoteOpenAIServer) -> None:
     # Isolate sessions so another conversation cannot hide a cache miss.
     salts = [uuid4().hex for _ in range(NUM_CONVERSATIONS)]
     histories: list[list[ChatCompletionMessageParam]] = [[] for _ in range(NUM_CONVERSATIONS)]
@@ -155,8 +154,11 @@ async def test_prefix_cache_hit_rate(server: RemoteOpenAIServer, dropped_blocks:
                     assert cached == 0, context
                     computed = 0
                 # Every token below the last reachable boundary must be reused.
-                floor = max(0, round_down(computed, block_size) - dropped_blocks * block_size)
-                print(f"{session=} {turn=} {replay=} {prompt=} {cached=} {floor=} hit_rate={cached / prompt:.4f}")
+                floor = max(0, round_down(computed, block_size))
+                print(
+                    f"{session=} {turn=} {replay=} {prompt=} {cached=} {floor=} "
+                    f"hit_rate={cached / prompt:.4f}"
+                )
                 assert cached >= floor, (
                     f"{context}, {computed=}, {block_size=}, "
                     f"hit_rate={cached / prompt:.4f}, "

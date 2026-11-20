@@ -12,7 +12,6 @@ import torch
 from tests.v1.core.utils import new_kv_cache_group, uniform_spec
 from tests.v1.kv_connector.umbp_test_utils import (
     MemoryRuntime,
-    _EmbeddedRuntime,
     _hybrid_kv_cache_config,
     _kv_cache_config,
     _SchedulerHandle,
@@ -22,12 +21,8 @@ from tests.v1.kv_connector.umbp_test_utils import (
     make_scheduler_output,
     mori_has_umbp,
 )
-from sonar.distributed.kv_transfer.kv_connector.v1.base import KVConnectorRole
 from sonar.distributed.kv_transfer.kv_connector.v1.umbp import (
     scheduler as umbp_scheduler,
-)
-from sonar.distributed.kv_transfer.kv_connector.v1.umbp.connector import (
-    UMBPStoreConnector,
 )
 from sonar.distributed.kv_transfer.kv_connector.v1.umbp.data import (
     BlockIdentityCodec,
@@ -45,9 +40,6 @@ from sonar.distributed.kv_transfer.kv_connector.v1.umbp.data import (
 from sonar.distributed.kv_transfer.kv_connector.v1.umbp.runtime import (
     EmbeddedRuntime,
     UMBPRuntimeConfig,
-)
-from sonar.distributed.kv_transfer.kv_connector.v1.umbp.runtime.factory import (
-    UMBPRuntimeFactory,
 )
 from sonar.distributed.kv_transfer.kv_connector.v1.umbp.scheduler import (
     UMBPStoreConnectorScheduler,
@@ -182,7 +174,7 @@ def test_store_plans_apply_core_reachable_block_mask(monkeypatch):
         assert kwargs["start_block"] == 0
         assert kwargs["end_block"] == 4
         assert kwargs["alignment_tokens"] == 16
-        assert kwargs["reachable_boundaries"] == (63,)
+        assert kwargs["reachable_boundaries"] == (63, 64)
         return [False, True, False, True]
 
     scheduler = UMBPStoreConnectorScheduler(
@@ -206,13 +198,11 @@ def test_store_plans_apply_core_reachable_block_mask(monkeypatch):
     assert [plan.block_id for plan in plans if plan.group_id == 1] == [6, 8]
 
 
-@pytest.mark.parametrize("use_eagle", [False, True])
-def test_single_sliding_window_stores_a_replayable_tail(use_eagle):
+def test_single_sliding_window_stores_a_replayable_tail():
     config = _kv_cache_config()
     config.kv_cache_groups[0].manager_config = SlidingWindowManager.config(sliding_window=32)
     config.prefix_cache_retention_interval = 0
     sonar_config = _sonar_config({})
-    sonar_config.speculative_config = SimpleNamespace(use_eagle_block_drop=lambda: use_eagle)
     codec = BlockIdentityCodec(UMBPNamespace("swa-replay"))
     handle = _SchedulerHandle({})
     scheduler = UMBPStoreConnectorScheduler(sonar_config, config, handle, codec)
@@ -224,11 +214,11 @@ def test_single_sliding_window_stores_a_replayable_tail(use_eagle):
     )
     try:
         plans = scheduler._store_plans(request, RequestTracker(), 64)
-        assert plans.block_ids == ([2, 3, 4] if use_eagle else [3, 4])
+        assert plans.block_ids == [3, 4]
         handle.hits = dict.fromkeys(plans.keys, True)
         matched, async_load = scheduler.get_num_new_matched_tokens(request, 0)
-        assert (matched, async_load) == (48 if use_eagle else 64, True)
-        destinations = ([0, 5, 6] if use_eagle else [0, 0, 5, 6],)
+        assert (matched, async_load) == (64, True)
+        destinations = ([0, 0, 5, 6],)
         scheduler.update_state_after_alloc(
             request,
             SimpleNamespace(get_block_ids=lambda group_ids: destinations),
@@ -236,7 +226,7 @@ def test_single_sliding_window_stores_a_replayable_tail(use_eagle):
         )
         loaded = scheduler._pending_loads[request.request_id]
         assert loaded.block_ids == [5, 6]
-        expected_hashes = [b"b", b"c"] if use_eagle else [b"c", b"d"]
+        expected_hashes = [b"c", b"d"]
         assert loaded.keys == [codec.key(block_hash) for block_hash in expected_hashes]
     finally:
         scheduler.close()
@@ -300,23 +290,21 @@ def test_external_chunked_local_hit_preserves_absolute_positions(chunk_object_re
         scheduler.close()
 
 
-def test_eagle_lookup_includes_the_aligned_prompt_proof_block():
+def test_lookup_stops_before_the_aligned_prompt_end():
     config = _kv_cache_config()
     config.kv_cache_groups.append(
         new_kv_cache_group(
             ["sliding"],
             SlidingWindowManager.layer_config(uniform_spec(config.kv_cache_groups[0]), sliding_window=32),
-            is_eagle_group=True,
         )
     )
     config.prefix_cache_retention_interval = 0
     sonar_config = _sonar_config({})
-    sonar_config.speculative_config = SimpleNamespace(use_eagle_block_drop=lambda: True)
-    codec = BlockIdentityCodec(UMBPNamespace("eagle-proof"))
+    codec = BlockIdentityCodec(UMBPNamespace("prompt-end"))
     handle = _SchedulerHandle({})
     scheduler = UMBPStoreConnectorScheduler(sonar_config, config, handle, codec)
     request = make_request(
-        "eagle",
+        "prompt-end",
         num_tokens=64,
         block_hashes=[b"a", b"b", b"c", b"d"],
         block_ids=([1, 2, 3, 4], [5, 6, 7, 8]),
@@ -325,7 +313,7 @@ def test_eagle_lookup_includes_the_aligned_prompt_proof_block():
         plans = scheduler._store_plans(request, RequestTracker(), 64)
         handle.hits = dict.fromkeys(plans.keys, True)
         assert scheduler.get_num_new_matched_tokens(request, 0) == (48, True)
-        assert codec.key(b"d", 1) in handle.queries[-1]
+        assert codec.key(b"d", 1) not in handle.queries[-1]
         scheduler.update_state_after_alloc(
             request,
             SimpleNamespace(
@@ -442,21 +430,6 @@ def test_hybrid_external_hit_keeps_local_sparse_checkpoint(
             ]
     finally:
         scheduler.close()
-
-
-def test_draft_groups_must_be_restorable(monkeypatch):
-    monkeypatch.setitem(UMBPRuntimeFactory._builders, "embedded", lambda config: _EmbeddedRuntime())
-    config = _kv_cache_config()
-    config.kv_cache_groups.append(
-        new_kv_cache_group(
-            ["draft"],
-            uniform_spec(config.kv_cache_groups[0]),
-            is_eagle_group=True,
-            enable_kv_transfer=False,
-        )
-    )
-    with pytest.raises(NotImplementedError, match="draft-model KV"):
-        UMBPStoreConnector(_sonar_config({"mode": "embedded"}), KVConnectorRole.SCHEDULER, config)
 
 
 def test_hybrid_model_loads_asynchronously_even_when_sync_is_requested():

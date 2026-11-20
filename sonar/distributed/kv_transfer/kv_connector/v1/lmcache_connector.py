@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 
-from sonar.config import SonarConfig
+from sonar.config import KVTransferConfig, SonarConfig
 from sonar.distributed.kv_events import (
     BlockStored,
     KVCacheEventType,
@@ -66,6 +66,10 @@ class LMCacheKVEvents(KVConnectorKVEvents):
 
 
 class LMCacheConnectorV1(KVConnectorBase_V1):
+    @classmethod
+    def supports_lookahead_block_hashes(cls, kv_transfer_config: KVTransferConfig) -> bool:
+        return False
+
     @classmethod
     def requires_piecewise_for_cudagraph(cls, extra_config: dict[str, Any]) -> bool:
         """LMCache requires PIECEWISE CUDA graph mode when layerwise
