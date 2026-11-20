@@ -97,7 +97,9 @@ def _compact_sampling_mask_triton(
     num_output_rows = num_reqs * rows_per_request
     device = logits.device
 
-    token_ids = torch.empty((num_output_rows, max_num_kept), dtype=torch.int32, device=device)
+    token_ids = torch.empty(
+        (num_output_rows, max_num_kept), dtype=torch.int32, device=device
+    )
     packed_mask = torch.empty(
         (num_output_rows, (vocab_size + 7) // 8),
         dtype=torch.uint8,
@@ -130,6 +132,8 @@ def _compact_sampling_mask_xpu(
     max_num_kept: int,
     rows_per_request: int,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    if logits.dtype != torch.float32:
+        logits = logits.to(torch.float32)
     return torch.ops._xpu_C.compact_sampling_mask(
         logits,
         cu_num_logits,
