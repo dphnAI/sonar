@@ -6,6 +6,8 @@ from sonar.v1.worker.gpu.spec_decode.mtp.config import MTPSpeculatorConfig
 class MultiModuleMTPSpeculatorConfig(MTPSpeculatorConfig):
     speculator_class = "sonar.v1.worker.gpu.spec_decode.multi_module_mtp.speculator.MultiModuleMTPSpeculator"
     supports_pcp = False
+    # Each draft step runs its own MTP module.
+    one_token_draft_decodes = False
 
     @property
     def num_prefill_lookahead_tokens(self) -> int:

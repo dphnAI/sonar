@@ -8,6 +8,7 @@ import pytest
 import torch
 
 from tests.utils import large_gpu_mark
+from tests.v1.spec_decode.utils import fake_speculative_config
 from sonar.platforms import current_platform
 from sonar.v1.worker.gpu.eplb_utils import EPLBController
 
@@ -80,7 +81,7 @@ def dspark_sonar_config():
             enable_eplb=True,
             enable_elastic_ep=False,
         ),
-        speculative_config=SimpleNamespace(
+        speculative_config=fake_speculative_config(
             method="dspark",
             draft_model_config=draft_model_config,
         ),
