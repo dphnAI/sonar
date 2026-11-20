@@ -44,6 +44,7 @@ from sonar.config import (
     SonarConfig,
     SpeculativeConfig,
     WatermarkConfig,
+    replace,
     update_config,
 )
 from sonar.config.compilation import CompilationMode, CUDAGraphMode, PassConfig
@@ -4070,6 +4071,29 @@ def test_is_prefix_caching_supported(
     assert reason in caplog_sonar.text
 
 
+def test_replace_keeps_compile_factors_with_blocked_fp8_weights(tmp_path):
+    """Caches keyed by the compile factors (the FlashInfer autotune cache,
+    compiled graphs) must resolve to the same entry before and after replace()."""
+    from transformers import LlamaConfig
+
+    from sonar.model_executor.layers.quantization.fp8 import Fp8Config
+
+    LlamaConfig(architectures=["LlamaForCausalLM"]).save_pretrained(tmp_path)
+    config = SonarConfig(
+        model_config=ModelConfig(str(tmp_path)),
+        quant_config=Fp8Config(weight_block_size=[128, 128]),
+    )
+    assert config.compilation_config.custom_ops.count("+quant_fp8") == 1
+    before = config.compile_factors()
+
+    copied = replace(config, cache_config=replace(config.cache_config))
+
+    assert copied.compilation_config.custom_ops.count("+quant_fp8") == 1
+    assert copied.compile_factors() == before
+    # replace() shares the compilation config with the original.
+    assert config.compile_factors() == before
+
+
 @pytest.mark.parametrize(
     ("backend", "custom_ops", "expected"),
     [
@@ -4085,6 +4109,21 @@ def test_is_custom_op_enabled(backend: str, custom_ops: list[str], expected: boo
     """Test that is_custom_op_enabled works correctly."""
     config = SonarConfig(compilation_config=CompilationConfig(backend=backend, custom_ops=custom_ops))
     assert config.compilation_config.is_custom_op_enabled("fused_layernorm") is expected
+
+
+@pytest.mark.parametrize(
+    ("custom_ops", "expected"),
+    [
+        ([], ["+quant_fp8"]),
+        (["+quant_fp8"], ["+quant_fp8"]),
+        (["-quant_fp8"], ["-quant_fp8"]),
+    ],
+)
+def test_enable_custom_op_by_default_is_idempotent(custom_ops: list[str], expected: list[str]):
+    config = CompilationConfig(custom_ops=custom_ops)
+    config.enable_custom_op_by_default("quant_fp8")
+    config.enable_custom_op_by_default("quant_fp8")
+    assert config.custom_ops == expected
 
 
 def test_sonar_config_defaults_are_none():
