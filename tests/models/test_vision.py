@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+import copy
 import math
 
 import pytest
@@ -11,6 +12,9 @@ from sonar.distributed.parallel_state import (
     init_distributed_environment,
     initialize_model_parallel,
 )
+from sonar.model_executor.models.kimi_k25_vit import (
+    Learnable2DInterpPosEmbDivided_fixed,
+)
 from sonar.model_executor.models.vision import (
     get_load_balance_assignment,
     resolve_visual_encoder_outputs,
@@ -20,8 +24,7 @@ from sonar.model_executor.models.vision import (
 from sonar.platforms import current_platform
 from sonar.utils.network_utils import get_open_port
 from sonar.utils.system_utils import update_environment_variables
-from sonar.utils.torch_utils import set_random_seed
-from tests.utils import ensure_current_sonar_config, multi_gpu_test
+from sonar.utils.torch_utils import set_default_torch_dtype, set_random_seed
 
 pytestmark = pytest.mark.cpu_test
 
@@ -467,3 +470,21 @@ def test_simple_mrope_vision_model_spatial_merge(spatial_merge_size: int):
 
     assert output.shape[0] == expected_output_patches
     assert output.shape[1] == vision_model.out_hidden_size
+
+
+@pytest.mark.parametrize("t", [1, 2, 4])
+def test_pos_emb_keeps_dtype_for_video_chunks(t: int):
+    """Video chunks (t > 1) add the float32 `time_weight` buffer; the output
+    must keep the tower's dtype even when the tower is not cast after
+    construction (e.g. ModelOpt-quantized checkpoints)."""
+    height, width, dim = 4, 4, 8
+    with set_default_torch_dtype(torch.bfloat16):
+        pos_emb = Learnable2DInterpPosEmbDivided_fixed(height=height, width=width, num_frames=4, dim=dim)
+    assert pos_emb.weight.dtype == torch.bfloat16
+    assert pos_emb.time_weight.dtype == torch.float32
+
+    cast_pos_emb = copy.deepcopy(pos_emb).to(torch.bfloat16)
+
+    x = torch.zeros(t * height * width, dim, dtype=torch.bfloat16)
+    grid = [[t, height, width]]
+    torch.testing.assert_close(pos_emb(x, grid), cast_pos_emb(x, grid), rtol=0, atol=0)
