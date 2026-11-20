@@ -600,7 +600,12 @@ class CudaGraphManager:
 
     def init_breakable_cg_runner(self, model: nn.Module, key_fn: Callable[..., Hashable] | None = None) -> None:
         if self.breakable_cg_runner is None:
-            self.breakable_cg_runner = BreakableCUDAGraphWrapper(model, self.sonar_config, key_fn=key_fn)
+            self.breakable_cg_runner = BreakableCUDAGraphWrapper(
+                model,
+                self.sonar_config,
+                runtime_mode=CUDAGraphMode.PIECEWISE,
+                key_fn=key_fn,
+            )
 
     def run_pw_graph(self, model: nn.Module, model_inputs: dict[str, Any]) -> Any:
         if not self.use_breakable_cg:
@@ -757,6 +762,8 @@ class ModelCudaGraphManager(CudaGraphManager):
 
                 def ubatch_forward_fn(cg_mode: CUDAGraphMode) -> None:
                     assert cg_mode != CUDAGraphMode.PIECEWISE, "DBO does not support PIECEWISE cudagraphs"
+                    for context in ubatch_state.forward_contexts:
+                        context.cudagraph_runtime_mode = cg_mode
                     store_capture_output(num_tokens, finish())
 
                 return ubatch_forward_fn
