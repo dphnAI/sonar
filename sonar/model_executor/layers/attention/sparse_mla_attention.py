@@ -494,7 +494,9 @@ class SparseMLACommonMetadataBuilder(AttentionMetadataBuilder[T]):
         shardq_split = build_shardq_split(common_attn_metadata, self.sonar_config) if self.use_shardq else None
         prefill_max_seq_len = 0
         prefill: SparseMLAPrefillMetadata | None = None
-        if num_prefills > 0 and self._prefill_backend is not None:
+        if num_prefills > 0 and (
+            self._prefill_backend is not None or self.sonar_config.attention_config.hisparse_config is not None
+        ):
             seq_lens_cpu = common_attn_metadata.seq_lens_cpu_upper_bound
             assert seq_lens_cpu is not None
             prefill_max_seq_len = int(seq_lens_cpu[num_decodes : num_decodes + num_prefills].max().item())
@@ -537,7 +539,8 @@ class SparseMLACommonMetadataBuilder(AttentionMetadataBuilder[T]):
                     use_shardq=shardq_split is not None,
                 ),
             )
-            self._prefill_backend.prepare_metadata(prefill)
+            if self._prefill_backend is not None:
+                self._prefill_backend.prepare_metadata(prefill)
 
         metadata = self.metadata_cls(  # type: ignore[call-arg]
             num_reqs=common_attn_metadata.num_reqs,
