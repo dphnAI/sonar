@@ -1996,6 +1996,15 @@ if(SONAR_GPU_LANG STREQUAL "HIP")
       "csrc/rocm/rdna35_gdn_chunked.cu")
   endif()
 
+  # The W4A8 MoE decode kernel supports every gfx11 GPU (gfx1100-gfx1103,
+  # gfx1150, gfx1151), so it does not need gfx1100 in the target list.
+  set(SONAR_ROCM_HAS_GFX11 OFF)
+  if(SONAR_GPU_ARCHES MATCHES "gfx11[0-9]+")
+    set(SONAR_ROCM_HAS_GFX11 ON)
+    list(APPEND SONAR_ROCM_EXT_SRC
+      "csrc/rocm/moe_w4a8_decode_rdna3.cu")
+  endif()
+
   # RDNA3.5 attention kernels (gfx1151 only).
   set(SONAR_ROCM_HAS_RDNA_ATTN OFF)
   if("gfx1151" IN_LIST SONAR_GPU_ARCHES)
@@ -2045,6 +2054,9 @@ if(SONAR_GPU_LANG STREQUAL "HIP")
   if(SONAR_ROCM_HAS_RDNA_ATTN)
     target_link_libraries(_rocm_C PRIVATE _rocm_C_rdna_attn)
     target_compile_definitions(_rocm_C PRIVATE SONAR_ROCM_RDNA_ATTN)
+  endif()
+  if(SONAR_ROCM_HAS_GFX11)
+    target_compile_definitions(_rocm_C PRIVATE SONAR_ROCM_GFX11)
   endif()
 endif()
 
