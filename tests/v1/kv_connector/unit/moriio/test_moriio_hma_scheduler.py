@@ -679,6 +679,8 @@ def test_hybrid_write_notifies_grouped_slots_or_releases_a_complete_local_hit(
 def test_plain_write_notify_skips_blocks_of_the_local_prefix_hit(num_cached, external_tokens):
     sched = _FakeScheduler(
         mode=MoRIIOMode.WRITE,
+        is_producer=False,
+        _write_recvs_in_flight={},
         _has_mamba=False,
         block_size=16,
         tp_size=1,
