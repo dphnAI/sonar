@@ -25,6 +25,7 @@
 """Inference-only Qwen3VL model compatible with HuggingFace weights."""
 
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
+from dataclasses import replace
 from functools import lru_cache, partial
 from itertools import islice
 from typing import Any, Literal
@@ -78,7 +79,10 @@ from sonar.model_executor.layers.linear import (
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
 from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.model_executor.layers.rotary_embedding import get_rope
-from sonar.model_executor.layers.vocab_parallel_embedding import ParallelLMHead
+from sonar.model_executor.layers.vocab_parallel_embedding import (
+    ParallelLMHead,
+    VocabParallelEmbedding,
+)
 from sonar.model_executor.models.module_mapping import MultiModelKeys
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.hasher import MultiModalHasher
@@ -1782,6 +1786,44 @@ class Qwen3VLForConditionalGeneration(
             self.video_pruning_method, self.video_pruning_rate = pruning_spec
         self.is_multimodal_pruning_enabled = multimodal_config.is_multimodal_pruning_enabled()
 
+    def _init_marker_embed_tokens(self, sonar_config: SonarConfig, prefix: str) -> None:
+        """Keep the token embedding on an encoder-only instance that prunes.
+
+        Pruned video outputs include the embeddings of the timestamp and
+        vision marker tokens, which `--mm-encoder-only` otherwise leaves
+        unloaded with the rest of the language model.
+        """
+        multimodal_config = sonar_config.model_config.get_multimodal_config()
+        if not (multimodal_config.mm_encoder_only and self.is_multimodal_pruning_enabled):
+            self.marker_embed_tokens = None
+            return
+
+        text_config = self.config.text_config
+        self.marker_embed_tokens = VocabParallelEmbedding(
+            text_config.vocab_size,
+            text_config.hidden_size,
+            quant_config=sonar_config.quant_config,
+            prefix=maybe_prefix(prefix, "language_model.model.embed_tokens"),
+        )
+        self.hf_to_sonar_mapper = self._get_marker_embed_weights_mapper()
+
+    @classmethod
+    def _get_marker_embed_weights_mapper(cls) -> WeightsMapper:
+        mapper = cls.hf_to_sonar_mapper
+        return replace(
+            mapper,
+            orig_to_new_prefix={
+                **mapper.orig_to_new_prefix,
+                "language_model.model.embed_tokens.": "marker_embed_tokens.",
+            },
+        )
+
+    def _embed_marker_tokens(self, input_ids: torch.Tensor) -> torch.Tensor:
+        marker_embed_tokens = getattr(self, "marker_embed_tokens", None)
+        if marker_embed_tokens is not None:
+            return marker_embed_tokens(input_ids)
+        return self.get_language_model().embed_input_ids(input_ids)
+
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = "model"):
         super().__init__()
         config: Qwen3VLConfig = sonar_config.model_config.hf_config
@@ -1831,6 +1873,7 @@ class Qwen3VLForConditionalGeneration(
                 ),
                 prefix=maybe_prefix(prefix, "language_model"),
             )
+        self._init_marker_embed_tokens(sonar_config, prefix)
 
         if not get_pp_group().is_first_rank and hasattr(config.vision_config, "deepstack_visual_indexes"):
             assert self.language_model.model.start_layer >= len(config.vision_config.deepstack_visual_indexes), (
@@ -2181,7 +2224,7 @@ class Qwen3VLForConditionalGeneration(
         is_video_embed = torch.isin(repl_token_ids, embed_token_id)
 
         # Get text embeddings for indicator tokens (has only `visual_dim``).
-        text_embeddings = self.get_language_model().embed_input_ids(repl_token_ids)
+        text_embeddings = self._embed_marker_tokens(repl_token_ids)
 
         if self.use_deepstack:
             (
