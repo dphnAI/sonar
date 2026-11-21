@@ -54,6 +54,7 @@ from sonar.model_executor.models.qwen3 import Qwen3ForCausalLM
 from sonar.model_executor.models.qwen3_omni_moe_thinker import (
     Qwen2_5OmniAudioFeatureInputs,
     Qwen3OmniMoeAudioEncoder,
+    Qwen3OmniMoeAudioEncoderCudaGraphMixin,
 )
 from sonar.model_executor.models.utils import (
     AutoWeightsLoader,
@@ -372,6 +373,7 @@ class Qwen3ASRForConditionalGeneration(
     SupportsTranscription,
     SupportsLoRA,
     SupportsEagle3,
+    Qwen3OmniMoeAudioEncoderCudaGraphMixin,
 ):
     # LoRA support
     packed_modules_mapping = {
