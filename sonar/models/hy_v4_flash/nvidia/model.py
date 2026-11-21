@@ -40,8 +40,11 @@ def validate_runtime(sonar_config: SonarConfig) -> None:
         raise NotImplementedError("HYV4 Flash requires NVIDIA CUDA")
     if sonar_config.model_config.dtype != torch.bfloat16:
         raise ValueError("HYV4 Flash requires bfloat16 compute")
-    if sonar_config.kv_transfer_config is not None or sonar_config.lora_config is not None:
-        raise ValueError("HYV4 Flash does not support KV transfer or LoRA")
+    if sonar_config.lora_config is not None:
+        raise ValueError("HYV4 Flash does not support LoRA")
+    kv_transfer = sonar_config.kv_transfer_config
+    if kv_transfer is not None and kv_transfer.kv_connector != "HiSparseConnector":
+        raise ValueError("HYV4 Flash supports only the HiSparseConnector KV connector")
     spec = sonar_config.speculative_config
     if spec is not None and spec.method != "dfly":
         raise ValueError("HYV4 Flash supports only DFly speculative decoding")

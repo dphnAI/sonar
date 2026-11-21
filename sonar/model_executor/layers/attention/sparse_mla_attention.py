@@ -861,7 +861,7 @@ class SparseMLACommonImpl(MLACommonBaseImpl[T], SharedTopkIndicesBuffer, Generic
             sonar_config = get_current_sonar_config()
             self.index_group, self.index_group_index = index_group_builder.register_layer(
                 indexer is not None,
-                sonar_config,
+                sonar_config if sliding_window is None else None,
                 row_width=(self.get_fp8_ds_mla_row_bytes() if kv_cache_dtype == "fp8_ds_mla" else head_size),
                 kv_cache_dtype=kv_cache_dtype,
             )
