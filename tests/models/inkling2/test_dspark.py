@@ -11,7 +11,11 @@ import torch.multiprocessing as mp
 
 from sonar.platforms import current_platform
 
-if not (current_platform.is_device_capability_family(100) or current_platform.is_device_capability(90)):
+if not (
+    current_platform.is_device_capability_family(100)
+    or current_platform.is_device_capability(90)
+    or current_platform.is_device_capability_family(120)
+):
     pytest.skip("Inkling2 requires Hopper or Blackwell", allow_module_level=True)
 
 from sonar.models.inkling2.nvidia.dspark import (  # noqa: E402

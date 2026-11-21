@@ -495,6 +495,10 @@ _MULTIMODAL_MODELS = {
         "sonar.models.kimi_k3",
         "KimiK3ForConditionalGeneration",
     ),
+    "Inkling2LoopForConditionalGeneration": (
+        "sonar.models.inkling2",
+        "Inkling2LoopForConditionalGeneration",
+    ),
     "Inkling2ForConditionalGeneration": (
         "sonar.models.inkling2",
         "Inkling2ForConditionalGeneration",
