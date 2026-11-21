@@ -5,6 +5,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import Field, model_validator
 
+from sonar import envs
 from sonar.config import ModelConfig
 from sonar.entrypoints.generate.base.protocol import validate_cache_salt
 from sonar.entrypoints.serve.engine.protocol import OpenAIBaseModel
@@ -204,6 +205,26 @@ class CompletionRequestMixin(OpenAIBaseModel):
         ),
     )
     # --8<-- [end:completion-extra-params]
+
+    @model_validator(mode="before")
+    @classmethod
+    def validate_input_list_length(cls, data):
+        if not isinstance(data, dict):
+            return data
+        max_prompts = envs.SONAR_MAX_COMPLETION_PROMPTS
+        input_val = data.get("input")
+        if not isinstance(input_val, list) or len(input_val) == 0:
+            return data
+        if isinstance(input_val[0], int):
+            return data
+        if len(input_val) > max_prompts:
+            raise SONARValidationError(
+                f"input list length {len(input_val)} exceeds the maximum "
+                f"allowed count of {max_prompts}. To increase this limit, "
+                "set the SONAR_MAX_COMPLETION_PROMPTS environment variable.",
+                parameter="input",
+            )
+        return data
 
 
 class ChatRequestOptionsMixin(OpenAIBaseModel):

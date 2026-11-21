@@ -5,9 +5,10 @@ from typing import Any, TypeAlias
 
 from pydantic import BaseModel, Field, model_validator
 
-from sonar import PoolingParams
+from sonar import PoolingParams, envs
 from sonar.config import ModelConfig
 from sonar.entrypoints.serve.engine.protocol import OpenAIBaseModel, UsageInfo
+from sonar.exceptions import SONARValidationError
 from sonar.renderers import TokenizeParams
 from sonar.tasks import PoolingTask
 from sonar.utils import random_uuid
@@ -62,6 +63,32 @@ class ScoringRequestMixin(PoolingBasicRequestMixin, ClassifyRequestMixin):
         ),
     )
     # --8<-- [end:scoring-common-params]
+
+    @model_validator(mode="before")
+    @classmethod
+    def validate_input_list_length(cls, data):
+        if not isinstance(data, dict):
+            return data
+        max_prompts = envs.SONAR_MAX_COMPLETION_PROMPTS
+        for field_name in (
+            "documents",
+            "items",
+            "text_2",
+            "data_2",
+            "queries",
+            "data_1",
+            "text_1",
+        ):
+            value = data.get(field_name)
+            if isinstance(value, list) and len(value) > max_prompts:
+                raise SONARValidationError(
+                    f"{field_name} list length {len(value)} exceeds the "
+                    f"maximum allowed count of {max_prompts}. To increase "
+                    "this limit, set the SONAR_MAX_COMPLETION_PROMPTS "
+                    "environment variable.",
+                    parameter=field_name,
+                )
+        return data
 
     @model_validator(mode="after")
     def _merge_instruction_into_kwargs(self) -> "ScoringRequestMixin":

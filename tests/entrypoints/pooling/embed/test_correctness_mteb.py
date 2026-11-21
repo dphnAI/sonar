@@ -11,6 +11,7 @@ from tests.models.language.pooling_mteb_test.mteb_embed_utils import (
     run_mteb_embed_task,
 )
 from tests.utils import RemoteOpenAIServer
+from sonar import envs
 
 os.environ["SONAR_LOGGING_LEVEL"] = "WARNING"
 
@@ -28,7 +29,7 @@ def server():
 
 def test_mteb_embed(server):
     client = server.get_client()
-    encoder = OpenAIClientMtebEncoder(MODEL_NAME, client)
+    encoder = OpenAIClientMtebEncoder(MODEL_NAME, client, batch_size=envs.SONAR_MAX_COMPLETION_PROMPTS)
     sonar_main_score = run_mteb_embed_task(encoder, MTEB_EMBED_TASKS)
     st_main_score = MAIN_SCORE
 
