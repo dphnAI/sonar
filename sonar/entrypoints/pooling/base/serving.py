@@ -22,6 +22,10 @@ from sonar.entrypoints.serve.utils.request_logger import RequestLogger
 from sonar.lora.request import LoRARequest
 from sonar.renderers.base import BaseRenderer
 from sonar.renderers.chat_utils import ChatTemplateConfig
+from sonar.renderers.chat_utils.item_tracker import (
+    MediaRequestBudgets,
+    use_media_request_budgets,
+)
 from sonar.utils.async_utils import make_async, merge_async_iterators
 
 from ...serve.engine.protocol import ErrorResponse
@@ -78,12 +82,14 @@ class PoolingBaseServing(ABC, BaseServing):
         raise NotImplementedError
 
     async def _preprocessing(self, io_processor: PoolingIOProcessor, ctx: PoolingServeContext):
-        requests = io_processor.get_request_factory_online(ctx)
+        budgets = MediaRequestBudgets()
+        with use_media_request_budgets(budgets):
+            requests = io_processor.get_request_factory_online(ctx)
 
         if len(requests) == 0:
             raise ValueError("You must pass at least one prompt")
 
-        ctx.engine_inputs = await asyncio.gather(*[io_processor.render_async(request) for request in requests])
+        ctx.engine_inputs = await asyncio.gather(*(io_processor.render_async(request, budgets) for request in requests))
 
     @torch.inference_mode()
     def _postprocessing(self, io_processor: PoolingIOProcessor, ctx: PoolingServeContext):
