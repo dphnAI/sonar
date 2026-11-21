@@ -161,8 +161,13 @@ def test_model_tensor_schema(model_id: str):
     if model_id == "deepseek-ai/DeepSeek-V4-Flash-Vision-Exp" and not current_platform.is_cuda_alike():
         pytest.skip("Deepseek V4 vision is only supported on CUDA and ROCm")
 
-    if model_id == "zai-org/GLM-5.3-Flash" and (current_platform.is_xpu()):
-        pytest.skip("GLM-5.3-Flash is not supported on XPU")
+    xpu_unsupported_models = {
+        "zai-org/GLM-5.3-Flash",
+        "tencent/Hy4-preview",
+        "tencent/Hy4",
+    }
+    if current_platform.is_xpu() and model_id in xpu_unsupported_models:
+        pytest.skip(f"{model_id} is not supported on XPU")
 
     if model_id == "thinkingmachines/Inkling-2-Small" and not current_platform.is_cuda():
         pytest.skip("Inkling 2 Small is only supported on CUDA")
