@@ -77,7 +77,9 @@ def check_low_batch_graph(sonar_config: SonarConfig) -> None:
     sizes = sonar_config.compilation_config.decode_cudagraph_capture_request_sizes
     if spec is None or not sizes:
         return
-    sample_from_anchor = getattr(spec.draft_model_config.hf_config, "sample_from_anchor", True)
+    sample_from_anchor = getattr(
+        spec.draft_model_config.hf_config, "sample_from_anchor", True
+    )
     rows = spec.num_speculative_tokens + (0 if sample_from_anchor else 1)
     smallest = min(sizes) * rows
     if smallest > LOW_BATCH_MAX_ROWS:
@@ -103,8 +105,10 @@ class DraftDecode:
     # copy of the table (`SpecializedDecode.embedding`).
     embedding: None = None
 
-    def __init__(self, target: SpecializedDecode, backbone: "DSparkDeepseekV4Model") -> None:
-        if backbone.use_sequence_parallel or backbone.use_native_mega_moe:
+    def __init__(
+        self, target: SpecializedDecode, backbone: "DSparkDeepseekV4Model"
+    ) -> None:
+        if backbone.use_sequence_parallel or backbone.layers[0].ffn.use_native_mega_moe:
             raise ValueError(
                 "decode_backend=latency_specialized runs the DSpark draft without "
                 "sequence parallelism or the native mega MoE"
@@ -118,8 +122,12 @@ class DraftDecode:
         self.tables = SparseIndexTables(attns)
         # The persistent KV counters are the target's: the draft's decode
         # launches run after the target's on the same stream.
-        self.mla = SparseMlaDecode(self.tables, FUSED_MHC_MAX_ROWS * max(attn.padded_heads for attn in attns))
-        gemms = build_routed_expert_gemms([layer.ffn.experts for layer in layers], fused_front=False)
+        self.mla = SparseMlaDecode(
+            self.tables, FUSED_MHC_MAX_ROWS * max(attn.padded_heads for attn in attns)
+        )
+        gemms = build_routed_expert_gemms(
+            [layer.ffn.experts for layer in layers], fused_front=False
+        )
         quantize = self.all_reduce.quantize_layer_input
         self.plans = [
             DraftLayerPlan(
