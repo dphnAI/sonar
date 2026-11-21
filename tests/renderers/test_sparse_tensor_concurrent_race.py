@@ -53,19 +53,19 @@ class TestNegativeControlWithoutRace:
 
     def test_malicious_sparse_rejected_by_prompt_loader(self, model_config):
         encoded = _encode_tensor(_create_malicious_sparse_tensor())
-        with pytest.raises((RuntimeError, ValueError, SonarValidationError)):
+        with pytest.raises(SONARValidationError):
             safe_load_prompt_embeds(model_config, encoded)
 
     def test_malicious_sparse_rejected_by_image_loader(self):
         io_handler = ImageEmbeddingMediaIO()
         encoded = _encode_tensor(_create_malicious_sparse_tensor())
-        with pytest.raises((RuntimeError, ValueError)):
+        with pytest.raises(SONARValidationError):
             io_handler.load_base64("", encoded.decode("utf-8"))
 
     def test_malicious_sparse_rejected_by_audio_loader(self):
         io_handler = AudioEmbeddingMediaIO()
         encoded = _encode_tensor(_create_malicious_sparse_tensor())
-        with pytest.raises((RuntimeError, ValueError)):
+        with pytest.raises(SONARValidationError):
             io_handler.load_base64("", encoded.decode("utf-8"))
 
 
@@ -133,7 +133,7 @@ class TestConcurrentRaceProtection:
             try:
                 safe_load_prompt_embeds(model_config, malicious_encoded)
                 bypassed.append(True)
-            except (RuntimeError, ValueError, SonarValidationError):
+            except SONARValidationError:
                 rejected.append(True)
 
         with ThreadPoolExecutor(max_workers=num_workers) as pool:
@@ -178,7 +178,7 @@ class TestGlobalFlagRestoration:
         initial = torch.sparse.check_sparse_tensor_invariants.is_enabled()
         malicious_encoded = _encode_tensor(_create_malicious_sparse_tensor())
 
-        with pytest.raises((RuntimeError, ValueError, SonarValidationError)):
+        with pytest.raises(SONARValidationError):
             safe_load_prompt_embeds(model_config, malicious_encoded)
 
         assert torch.sparse.check_sparse_tensor_invariants.is_enabled() == initial
@@ -189,7 +189,7 @@ class TestGlobalFlagRestoration:
         malicious_encoded = _encode_tensor(_create_malicious_sparse_tensor())
 
         def attempt_load(_):
-            with contextlib.suppress(RuntimeError, ValueError, SonarValidationError):
+            with contextlib.suppress(SONARValidationError):
                 safe_load_prompt_embeds(model_config, malicious_encoded)
 
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -222,18 +222,22 @@ class TestCrossLoaderLockSharing:
         t2.join(timeout=10)
 
         malicious = _encode_tensor(_create_malicious_sparse_tensor())
-        with pytest.raises((RuntimeError, ValueError, SonarValidationError)):
+        with pytest.raises(SONARValidationError):
             safe_load_prompt_embeds(model_config, malicious)
-        with pytest.raises((RuntimeError, ValueError)):
+        with pytest.raises(SONARValidationError):
             io_handler.load_base64("", malicious.decode("utf-8"))
 
-    def test_all_loaders_use_same_context_manager(self):
-        """Verify all modules reference the same context manager function."""
+    def test_all_loaders_use_same_payload_loader(self):
+        """Verify all modules share the loader that owns the sparse lock."""
         import sonar.multimodal.media.audio as audio_mod
         import sonar.multimodal.media.image as image_mod
+        import sonar.multimodal.media.video as video_mod
         import sonar.renderers.embed_utils as embed_mod
-        from sonar.utils.sparse_utils import check_sparse_tensor_invariants_threadsafe as cm_from_utils
+        from sonar.utils.sparse_utils import (
+            load_torch_payload as load_from_utils,
+        )
 
-        assert embed_mod.check_sparse_tensor_invariants_threadsafe is cm_from_utils
-        assert image_mod.check_sparse_tensor_invariants_threadsafe is cm_from_utils
-        assert audio_mod.check_sparse_tensor_invariants_threadsafe is cm_from_utils
+        assert embed_mod.load_torch_payload is load_from_utils
+        assert image_mod.load_torch_payload is load_from_utils
+        assert audio_mod.load_torch_payload is load_from_utils
+        assert video_mod.load_torch_payload is load_from_utils
