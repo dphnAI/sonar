@@ -16,6 +16,8 @@ numerically identical to the unfused model path.
 
 import torch
 
+import sonar.envs as envs
+
 from sonar.distributed.communication_op import tensor_model_parallel_all_reduce
 from sonar.distributed.parallel_state import (
     get_tensor_model_parallel_rank,
@@ -66,6 +68,8 @@ def _max_token_num(tp_size: int, hidden_size: int, dtype: torch.dtype) -> int | 
 
 def _can_use_flashinfer(hidden_states: torch.Tensor, tp_size: int) -> tuple[bool, int]:
     """Whether the flashinfer fused path applies; returns (ok, max_token_num)."""
+    if envs.SONAR_BATCH_INVARIANT:
+        return False, 0
     if flashinfer_trtllm_fused_allreduce_norm is None or get_fi_ar_workspace is None or _AR_RESIDUAL_RMS_NORM is None:
         return False, 0
     if (
@@ -166,7 +170,9 @@ def fused_allreduce_gemma_rms_norm(
         return norm_out, hidden_states
 
     # all-reduce-overlap: the fused all-reduce bypasses the microbatch hand-off.
-    if not dbo_enabled("all-reduce-overlap") and _can_use_aiter_fused_ar_rms(hidden_states):
+    if not dbo_enabled("all-reduce-overlap") and _can_use_aiter_fused_ar_rms(
+        hidden_states
+    ):
         from sonar._aiter_ops import rocm_aiter_ops
 
         return rocm_aiter_ops.get_fused_allreduce_rmsnorm_op()(
