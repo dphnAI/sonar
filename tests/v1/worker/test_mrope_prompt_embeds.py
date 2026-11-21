@@ -13,6 +13,7 @@ from transformers import Qwen2VLConfig
 
 from sonar.config import ModelConfig, SchedulerConfig, SonarConfig
 from sonar.model_executor.models.interfaces import SupportsMRoPE
+from sonar.platforms import current_platform
 from sonar.sampling_params import SamplingParams
 from sonar.v1.core.sched.output import NewRequestData
 from sonar.v1.request import Request
@@ -31,7 +32,9 @@ class FakeMRoPEModel(torch.nn.Module, SupportsMRoPE):
         return positions.clone(), 0
 
 
-def _add_request(tmp_path, prompt_token_ids: list[int] | None, prompt_embeds: torch.Tensor | None) -> RopeState:
+def _add_request(
+    tmp_path, prompt_token_ids: list[int] | None, prompt_embeds: torch.Tensor | None
+) -> RopeState:
     """Schedule a new request the way the scheduler does and add it to a
     model state with M-RoPE; return the initialized RoPE state."""
     request = Request(
@@ -67,7 +70,9 @@ def _add_request(tmp_path, prompt_token_ids: list[int] | None, prompt_embeds: to
             max_model_len=32,
         ),
     )
-    model_state = DefaultModelState(config, FakeMRoPEModel(), None, torch.device("cuda", 0))
+    model_state = DefaultModelState(
+        config, FakeMRoPEModel(), None, torch.device(current_platform.device_type)
+    )
     model_state.add_request(0, new_req_data)
     model_state.apply_staged_writes()
     assert model_state.rope_state is not None
@@ -81,7 +86,9 @@ def _add_request(tmp_path, prompt_token_ids: list[int] | None, prompt_embeds: to
         pytest.param([1, 2, 3, 4, 5], None, 5, id="token-ids"),
     ],
 )
-def test_mrope_positions_initialized(tmp_path, prompt_token_ids, prompt_embeds, num_tokens):
+def test_mrope_positions_initialized(
+    tmp_path, prompt_token_ids, prompt_embeds, num_tokens
+):
     rope_state = _add_request(tmp_path, prompt_token_ids, prompt_embeds)
     positions = rope_state.read_prefill_positions(0, num_tokens).cpu()
     expected = torch.arange(num_tokens, dtype=torch.int32).expand(NUM_DIMS, -1)
