@@ -27,7 +27,7 @@ if TYPE_CHECKING:
     )
 
 from sonar.v1.kv_hints import KvHintsEnvelope
-from sonar.v1.kv_offload.config import OffloadingConfig
+from sonar.v1.kv_offload.config import OffloadAccessMode, OffloadingConfig
 from sonar.v1.metrics.cache_hit_source import CacheHitSource
 
 # `OffloadKey` identifies an offloaded block. It combines a block hash with
@@ -802,6 +802,11 @@ class OffloadingSpec(ABC):
         # turns' generated tokens are dropped before the next turn (e.g.
         # reasoning models that strip thinking).
         self.offload_prompt_only: bool = bool(self.extra_config.get("offload_prompt_only", True))
+
+        # Direction(s) in which this connector's managers may transfer data.
+        # A read-only manager never accepts stores; a write-only manager never
+        # serves loads.
+        self.access_mode: OffloadAccessMode = OffloadAccessMode.from_config(self.extra_config.get("access_mode"))
 
         self.tokens_per_block = tuple(group.tokens_per_block for group in config.groups)
         self.tokens_per_hash = config.cache.tokens_per_hash
