@@ -242,6 +242,14 @@ class BaseMultiModalItemTracker(ABC, Generic[_T]):
             self._model_config.multimodal_config.media_io_kwargs if self._model_config.multimodal_config else None
         )
 
+    @cached_property
+    def video_io_defaults(self) -> dict[str, Any]:
+        """The HF video processor's frame caps, applied unless `media_io_kwargs`
+        overrides them. Read only when a request carries a video."""
+        if not self._model_config.is_multimodal_model:
+            return {}
+        return self.mm_processor.info.get_video_frame_limits()
+
     @property
     def allowed_local_media_path(self):
         return self._model_config.allowed_local_media_path
