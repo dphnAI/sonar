@@ -953,6 +953,8 @@ class CompilationConfig:
         "sonar::qwen_gdn_attention_core_fused_norm_rocm",
         "sonar::gdn_attention_core_xpu",
         "sonar::olmo_hybrid_gdn_full_forward",
+        "sonar::nemotron_shortcut_gdp",
+        "sonar::nemotron_shortcut_sdsa_indexer",
         "sonar::sparse_attn_indexer",
         "sonar::rocm_aiter_sparse_attn_indexer",
         "sonar::deepseek_v4_attention",
