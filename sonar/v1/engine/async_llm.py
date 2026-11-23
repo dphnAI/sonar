@@ -158,6 +158,8 @@ class AsyncLLM(EngineClient):
 
         has_custom_loggers = bool(custom_stat_loggers)
         self.log_stats = log_stats or has_custom_loggers
+        # Tracing reads the collected stats without enabling stat logging.
+        self.collect_stats = self.log_stats or tracing_endpoint is not None
         if not log_stats and has_custom_loggers:
             logger.info(
                 "AsyncLLM created with log_stats=False, "
@@ -179,7 +181,7 @@ class AsyncLLM(EngineClient):
         # Converts EngineCoreOutputs --> RequestOutput.
         self.output_processor = OutputProcessor(
             renderer.tokenizer,
-            log_stats=self.log_stats,
+            collect_stats=self.collect_stats,
             stream_interval=self.sonar_config.scheduler_config.stream_interval,
             tracing_enabled=tracing_endpoint is not None,
             admission_stats=self.admission_stats,
@@ -193,7 +195,7 @@ class AsyncLLM(EngineClient):
         self.engine_core = EngineCoreClient.make_async_mp_client(
             sonar_config=sonar_config,
             executor_class=executor_class,
-            log_stats=self.log_stats,
+            collect_stats=self.collect_stats,
             client_addresses=client_addresses,
             client_count=client_count,
             client_index=client_index,
@@ -839,7 +841,7 @@ class AsyncLLM(EngineClient):
         # object, or else it won't be garbage collected and cleaned up properly.
         engine_core = self.engine_core
         output_processor = self.output_processor
-        log_stats = self.log_stats
+        collect_stats = self.collect_stats
         # We use a mutable list for logger_manager so that it can be updated
         # during elastic EP scaling (see scale_elastic_ep) without creating
         # a circular reference via self.
@@ -857,7 +859,7 @@ class AsyncLLM(EngineClient):
                     outputs = await engine_core.get_output_async()
                     num_outputs = len(outputs.outputs)
 
-                    iteration_stats = IterationStats() if (log_stats and num_outputs) else None
+                    iteration_stats = IterationStats() if (collect_stats and num_outputs) else None
 
                     # Split outputs into chunks of at most
                     # SONAR_V1_OUTPUT_PROC_CHUNK_SIZE, so that we don't block the

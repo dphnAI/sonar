@@ -369,7 +369,7 @@ class TestEngineStartWarmupHook:
 
         mock_engine_core.assert_called_once()
         args, kwargs = mock_engine_core.call_args
-        assert len(args) == 3  # sonar_config, executor_class, log_stats
+        assert len(args) == 3  # sonar_config, executor_class, collect_stats
         assert "renderer" not in kwargs
         assert kwargs.get("executor_fail_callback") is callback
 
@@ -390,7 +390,7 @@ class TestEngineStartWarmupHook:
                 asyncio_mode=False,
                 sonar_config=cfg,
                 executor_class=MagicMock(),
-                log_stats=False,
+                collect_stats=False,
                 renderer=renderer,
             )
 
@@ -420,7 +420,7 @@ class TestEngineStartWarmupHook:
                 asyncio_mode=False,
                 sonar_config=cfg,
                 executor_class=MagicMock(),
-                log_stats=False,
+                collect_stats=False,
                 renderer=renderer,
             )
 
@@ -446,7 +446,7 @@ class TestEngineStartWarmupHook:
             cc.EngineCoreClient.make_async_mp_client(
                 cfg,
                 executor_class=MagicMock(),
-                log_stats=False,
+                collect_stats=False,
                 renderer=renderer,
             )
 

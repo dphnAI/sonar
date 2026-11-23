@@ -91,7 +91,7 @@ def _create_dflash_scheduler(num_speculative_tokens: int, enable_prefix_caching:
         sonar_config=sonar_config,
         kv_cache_config=kv_cache_config,
         block_size=BLOCK_SIZE,
-        log_stats=True,
+        collect_stats=True,
         structured_output_manager=StructuredOutputManager(sonar_config),
     )
 

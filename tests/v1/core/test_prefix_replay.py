@@ -86,7 +86,7 @@ def _replay_scheduler(
         sonar_config=sonar_config,
         kv_cache_config=kv_cache_config,
         block_size=BLOCK_SIZE,
-        log_stats=True,
+        collect_stats=True,
         structured_output_manager=StructuredOutputManager(sonar_config),
     )
     assert scheduler.prefix_replay_tokens == WINDOW

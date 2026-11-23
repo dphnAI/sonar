@@ -232,6 +232,11 @@ def run_headless(args: argparse.Namespace):
     # hybrid or external DP LB) also handshakes with them for their I/O.
     client_handshake_address = args.headless_client_handshake_address
 
+    # Tracing reads the collected stats without enabling stat logging.
+    collect_stats = (
+        not engine_args.disable_log_stats or sonar_config.observability_config.otlp_traces_endpoint is not None
+    )
+
     # Create the engines.
     engine_manager = CoreEngineProcManager(
         local_engine_count=local_engine_count,
@@ -241,7 +246,7 @@ def run_headless(args: argparse.Namespace):
         local_client=client_handshake_address is not None,
         handshake_address=handshake_address,
         executor_class=Executor.get_class(sonar_config),
-        log_stats=not engine_args.disable_log_stats,
+        collect_stats=collect_stats,
         client_handshake_address=client_handshake_address,
     )
 
@@ -306,7 +311,10 @@ def run_multi_api_server(args: argparse.Namespace):
         raise ValueError("SONAR_ALLOW_RUNTIME_LORA_UPDATING cannot be used with api_server_count > 1")
 
     executor_class = Executor.get_class(sonar_config)
-    log_stats = not engine_args.disable_log_stats
+    # Tracing reads the collected stats without enabling stat logging.
+    collect_stats = (
+        not engine_args.disable_log_stats or sonar_config.observability_config.otlp_traces_endpoint is not None
+    )
 
     parallel_config = sonar_config.parallel_config
     dp_rank = parallel_config.data_parallel_rank
@@ -319,7 +327,7 @@ def run_multi_api_server(args: argparse.Namespace):
     zmq_listeners = bind_engine_zmq_listeners(sonar_config, num_api_servers)
     addresses = zmq_listeners.addresses
 
-    with launch_core_engines(sonar_config, executor_class, log_stats, addresses) as engine_launch:
+    with launch_core_engines(sonar_config, executor_class, collect_stats, addresses) as engine_launch:
         local_engine_manager = engine_launch.engine_manager
         coordinator = engine_launch.coordinator
         addresses = engine_launch.addresses

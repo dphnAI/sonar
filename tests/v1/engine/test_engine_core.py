@@ -86,7 +86,7 @@ def test_engine_core():
     executor_class = Executor.get_class(sonar_config)
 
     with set_default_torch_num_threads(1):
-        engine_core = EngineCore(sonar_config=sonar_config, executor_class=executor_class, log_stats=True)
+        engine_core = EngineCore(sonar_config=sonar_config, executor_class=executor_class, collect_stats=True)
     """Test basic request lifecycle."""
 
     # First request.
@@ -241,7 +241,7 @@ def test_engine_core_advanced_sampling():
     executor_class = Executor.get_class(sonar_config)
 
     with set_default_torch_num_threads(1):
-        engine_core = EngineCore(sonar_config=sonar_config, executor_class=executor_class, log_stats=True)
+        engine_core = EngineCore(sonar_config=sonar_config, executor_class=executor_class, collect_stats=True)
     """Test basic request lifecycle."""
     # First request.
     request: EngineCoreRequest = make_request()
@@ -352,7 +352,7 @@ def test_engine_core_concurrent_batches():
             return_value=2,
         ),
     ):
-        engine_core = EngineCore(sonar_config=sonar_config, log_stats=False, executor_class=DummyExecutor)
+        engine_core = EngineCore(sonar_config=sonar_config, collect_stats=False, executor_class=DummyExecutor)
     assert engine_core.batch_queue is not None
 
     # Add two requests in a row. Each request have 12 prompt tokens.
@@ -497,7 +497,7 @@ def test_engine_core_tp():
     executor_class = Executor.get_class(sonar_config)
 
     with set_default_torch_num_threads(1):
-        engine_core = EngineCore(sonar_config=sonar_config, executor_class=executor_class, log_stats=True)
+        engine_core = EngineCore(sonar_config=sonar_config, executor_class=executor_class, collect_stats=True)
 
     def get_worker_cache_config_field(worker, key: str):
         return getattr(worker.cache_config, key)
@@ -516,7 +516,7 @@ def test_engine_core_invalid_request_id_type():
     executor_class = Executor.get_class(sonar_config)
 
     with set_default_torch_num_threads(1):
-        engine_core = EngineCore(sonar_config=sonar_config, executor_class=executor_class, log_stats=True)
+        engine_core = EngineCore(sonar_config=sonar_config, executor_class=executor_class, collect_stats=True)
 
     # Test with UUID object (common mistake)
     uuid_request = make_request()
@@ -617,7 +617,7 @@ def test_encoder_instance_zero_kv_cache(
     print(f"executor_class: {executor_class}")
 
     with set_default_torch_num_threads(1):
-        engine_core = EngineCore(sonar_config=sonar_config, executor_class=executor_class, log_stats=True)
+        engine_core = EngineCore(sonar_config=sonar_config, executor_class=executor_class, collect_stats=True)
 
     # Check encoder cache manager exists
     assert engine_core.scheduler.encoder_cache_manager is not None, "encoder_cache_manager should exist"
