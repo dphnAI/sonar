@@ -8,7 +8,10 @@ from torch import nn
 from sonar.config import ModelConfig, SonarConfig
 from sonar.config.load import LoadConfig
 from sonar.logger import init_logger
-from sonar.model_executor.model_loader.base_loader import BaseModelLoader
+from sonar.model_executor.model_loader.base_loader import (
+    BaseModelLoader,
+    bind_model_loader,
+)
 from sonar.model_executor.model_loader.default_loader import DefaultModelLoader
 from sonar.model_executor.model_loader.dummy_loader import DummyModelLoader
 from sonar.model_executor.model_loader.modelexpress_loader import (
@@ -123,8 +126,8 @@ def register_model_loader(load_format: str):
     return _wrapper
 
 
-def get_model_loader(load_config: LoadConfig) -> BaseModelLoader:
-    """Get a model loader based on the load format."""
+def get_model_loader_cls(load_config: LoadConfig) -> type[BaseModelLoader]:
+    """Get the model loader class for the load format."""
     load_format = load_config.load_format
     if load_format == "bitsandbytes" and load_format not in _LOAD_FORMAT_TO_MODEL_LOADER:
         from sonar.model_executor.model_loader.bitsandbytes_loader import BitsAndBytesModelLoader
@@ -132,7 +135,12 @@ def get_model_loader(load_config: LoadConfig) -> BaseModelLoader:
         return BitsAndBytesModelLoader(load_config)
     if load_format not in _LOAD_FORMAT_TO_MODEL_LOADER:
         raise ValueError(f"Load format `{load_format}` is not supported")
-    return _LOAD_FORMAT_TO_MODEL_LOADER[load_format](load_config)
+    return _LOAD_FORMAT_TO_MODEL_LOADER[load_format]
+
+
+def get_model_loader(load_config: LoadConfig) -> BaseModelLoader:
+    """Get a model loader based on the load format."""
+    return get_model_loader_cls(load_config)(load_config)
 
 
 def get_model(
@@ -149,8 +157,10 @@ def get_model(
 
 
 __all__ = [
+    "bind_model_loader",
     "get_model",
     "get_model_loader",
+    "get_model_loader_cls",
     "get_architecture_class_name",
     "get_model_architecture",
     "get_model_cls",

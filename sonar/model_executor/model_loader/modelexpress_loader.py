@@ -9,15 +9,18 @@ from torch import nn
 
 from sonar.config import ModelConfig, SonarConfig
 from sonar.config.load import LoadConfig
-from sonar.model_executor.model_loader.base_loader import BaseModelLoader
+from sonar.model_executor.model_loader.base_loader import (
+    BaseModelLoader,
+    bind_model_loader,
+)
 from sonar.tracing import instrument
 
-_MODELEXPRESS_LOADER_MODULE = "modelexpress.engines.aphrodite.loader"
+_MODELEXPRESS_LOADER_MODULE = "modelexpress.engines.vllm.loader"
 _MISSING_MODELEXPRESS_MODULES = frozenset(
     {
         "modelexpress",
         "modelexpress.engines",
-        "modelexpress.engines.aphrodite",
+        "modelexpress.engines.vllm",
         _MODELEXPRESS_LOADER_MODULE,
     }
 )
@@ -55,6 +58,36 @@ class ModelExpressModelLoader(BaseModelLoader):
     def load_weights(self, model: nn.Module, model_config: ModelConfig) -> None:
         self._loader.load_weights(model, model_config)
 
+    def on_sleep(self, level: int) -> None:
+        if hasattr(self._loader, "on_sleep"):
+            self._loader.on_sleep(level)
+
+    def on_wake_up(self, tags: list[str] | None) -> None:
+        if hasattr(self._loader, "on_wake_up"):
+            self._loader.on_wake_up(tags)
+
+    def reload_model(
+        self,
+        sonar_config: SonarConfig,
+        model_config: ModelConfig,
+        model: nn.Module,
+        *,
+        is_checkpoint_format: bool = True,
+    ) -> None:
+        if not hasattr(self._loader, "reload_model"):
+            super().reload_model(
+                sonar_config,
+                model_config,
+                model,
+                is_checkpoint_format=is_checkpoint_format,
+            )
+            return
+        self._loader.reload_model(
+            vllm_config=sonar_config,
+            model_config=model_config,
+            model=model,
+        )
+
     @instrument(span_name="Load model")
     def load_model(
         self,
@@ -63,8 +96,10 @@ class ModelExpressModelLoader(BaseModelLoader):
         prefix: str = "",
     ) -> nn.Module:
         model = self._loader.load_model(
-            aphrodite_config=sonar_config,
+            vllm_config=sonar_config,
             model_config=model_config,
             prefix=prefix,
         )
-        return model.eval()
+        model = model.eval()
+        bind_model_loader(model, self)
+        return model
