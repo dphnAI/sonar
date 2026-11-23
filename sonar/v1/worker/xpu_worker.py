@@ -4,12 +4,13 @@ import os
 
 import torch
 
-from sonar.config import SonarConfig
+from sonar.config import SonarConfig, set_current_sonar_config
 from sonar.logger import init_logger
 from sonar.platforms import current_platform
 from sonar.utils.gc_utils import freeze_gc_heap
 from sonar.utils.mem_utils import MemorySnapshot, format_gib
 from sonar.utils.torch_utils import set_random_seed
+from sonar.v1.kv_cache_interface import KVCacheLayerConfig
 from sonar.v1.worker.gpu_worker import Worker, init_worker_distributed_environment
 from sonar.v1.worker.xpu_model_runner import (
     XPUMMEncoderModelRunner,
@@ -38,6 +39,12 @@ class XPUWorker(Worker):
         device_config = self.device_config
         assert device_config.device_type == "xpu"
         assert current_platform.is_xpu()
+
+    def get_kv_cache_layer_configs(self) -> dict[str, KVCacheLayerConfig]:
+        # XPU FlashAttention's supported kernel block sizes depend on the current
+        # config; sliding-window layers query them while building their specs.
+        with set_current_sonar_config(self.sonar_config):
+            return super().get_kv_cache_layer_configs()
 
     def init_device(self):
         # In DP mode, XPU workers see all visible devices.
