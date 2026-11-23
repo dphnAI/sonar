@@ -63,7 +63,8 @@ class OpenAIServingDecisions(BaseServingDecisions):
             if len(request.questions) > self.limits.max_questions:
                 raise StructuredDecisionError(f"questions: at most {self.limits.max_questions} for this model")
             questions = [
-                make_read_question(i, question, self.limits.max_options) for i, question in enumerate(request.questions)
+                make_read_question(i, question, self.limits.max_options, self.limits.labeled)
+                for i, question in enumerate(request.questions)
             ]
             lora_request = self._maybe_get_adapters(request)  # type: ignore[arg-type]
             joint = self._admit(questions, request.joint)

@@ -27,7 +27,12 @@ from .question_types import (
 )
 
 
-def make_read_question(index: int, question: DecisionQuestion, max_options: int = len(LABELS)) -> Question:
+def make_read_question(
+    index: int,
+    question: DecisionQuestion,
+    max_options: int = len(LABELS),
+    labeled: bool = True,
+) -> Question:
     if isinstance(question, PredicateQuestion):
         # The same read as a /v1/systemone noul question: yes, then no.
         return build_question(str(index), "noul", question.instructions, None, max_options)
@@ -35,7 +40,7 @@ def make_read_question(index: int, question: DecisionQuestion, max_options: int 
         options = [Option(json.dumps(c.value, ensure_ascii=False), c.description) for c in question.choices]
     else:
         options = [Option(level.label, level.description) for level in question.levels]
-    limit = min(max_options, len(LABELS))
+    limit = min(max_options, len(LABELS)) if labeled else max_options
     if len(options) > limit:
         raise StructuredDecisionError(f"This model supports at most {limit} choices per question")
     return Question(
