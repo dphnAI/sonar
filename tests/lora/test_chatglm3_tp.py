@@ -47,31 +47,32 @@ def do_sample(llm: sonar.LLM, lora_path: str, lora_id: int) -> list[str]:
 
 @pytest.mark.skipif(current_platform.is_cuda_alike(), reason="Skipping to avoid redundant model tests")
 @create_new_process_for_each_test()
-def test_chatglm3_lora(chatglm3_lora_files):
-    llm = sonar.LLM(
+def test_chatglm3_lora(chatglm3_lora_files, sonar_runner):
+    with sonar_runner(
         MODEL_PATH,
         max_model_len=512,
+        enable_chunked_prefill=None,
         enable_lora=True,
         max_loras=2,
         max_num_seqs=16,
         max_lora_rank=64,
         trust_remote_code=True,
-    )
-
-    output1 = do_sample(llm, chatglm3_lora_files, lora_id=1)
-    for i in range(len(EXPECTED_LORA_OUTPUT)):
-        assert output1[i] == EXPECTED_LORA_OUTPUT[i]
-    output2 = do_sample(llm, chatglm3_lora_files, lora_id=2)
-    for i in range(len(EXPECTED_LORA_OUTPUT)):
-        assert output2[i] == EXPECTED_LORA_OUTPUT[i]
+    ) as runner:
+        output1 = do_sample(runner.llm, chatglm3_lora_files, lora_id=1)
+        for i in range(len(EXPECTED_LORA_OUTPUT)):
+            assert output1[i] == EXPECTED_LORA_OUTPUT[i]
+        output2 = do_sample(runner.llm, chatglm3_lora_files, lora_id=2)
+        for i in range(len(EXPECTED_LORA_OUTPUT)):
+            assert output2[i] == EXPECTED_LORA_OUTPUT[i]
 
 
 @pytest.mark.skipif(current_platform.is_cuda_alike(), reason="Skipping to avoid redundant model tests")
 @multi_gpu_test(num_gpus=4)
-def test_chatglm3_lora_tp4(chatglm3_lora_files):
-    llm = sonar.LLM(
+def test_chatglm3_lora_tp4(chatglm3_lora_files, sonar_runner):
+    with sonar_runner(
         MODEL_PATH,
         max_model_len=512,
+        enable_chunked_prefill=None,
         enable_lora=True,
         max_loras=2,
         max_lora_rank=64,
@@ -82,24 +83,24 @@ def test_chatglm3_lora_tp4(chatglm3_lora_files):
         compilation_config=sonar.config.CompilationConfig(  # Avoid OOM
             cudagraph_specialize_lora=False,
         ),
-    )
-
-    output1 = do_sample(llm, chatglm3_lora_files, lora_id=1)
-    for i in range(len(EXPECTED_LORA_OUTPUT)):
-        assert output1[i] == EXPECTED_LORA_OUTPUT[i]
-    output2 = do_sample(llm, chatglm3_lora_files, lora_id=2)
-    for i in range(len(EXPECTED_LORA_OUTPUT)):
-        assert output2[i] == EXPECTED_LORA_OUTPUT[i]
+    ) as runner:
+        output1 = do_sample(runner.llm, chatglm3_lora_files, lora_id=1)
+        for i in range(len(EXPECTED_LORA_OUTPUT)):
+            assert output1[i] == EXPECTED_LORA_OUTPUT[i]
+        output2 = do_sample(runner.llm, chatglm3_lora_files, lora_id=2)
+        for i in range(len(EXPECTED_LORA_OUTPUT)):
+            assert output2[i] == EXPECTED_LORA_OUTPUT[i]
 
 
 @multi_gpu_test(num_gpus=4)
-def test_chatglm3_lora_tp4_fully_sharded_loras(chatglm3_lora_files):
+def test_chatglm3_lora_tp4_fully_sharded_loras(chatglm3_lora_files, sonar_runner):
     # https://github.com/NVIDIA/nccl/issues/1790, set a lower value for
     # gpu_memory_utilization here because NCCL >= 2.26.3 seems to use
     # more GPU memory causing Sonar to OOM
-    llm = sonar.LLM(
+    with sonar_runner(
         MODEL_PATH,
         max_model_len=512,
+        enable_chunked_prefill=None,
         enable_lora=True,
         max_loras=2,
         max_lora_rank=64,
@@ -110,10 +111,10 @@ def test_chatglm3_lora_tp4_fully_sharded_loras(chatglm3_lora_files):
         compilation_config=sonar.config.CompilationConfig(  # Avoid OOM
             cudagraph_specialize_lora=False,
         ),
-    )
-    output1 = do_sample(llm, chatglm3_lora_files, lora_id=1)
-    for i in range(len(EXPECTED_LORA_OUTPUT)):
-        assert output1[i] == EXPECTED_LORA_OUTPUT[i]
-    output2 = do_sample(llm, chatglm3_lora_files, lora_id=2)
-    for i in range(len(EXPECTED_LORA_OUTPUT)):
-        assert output2[i] == EXPECTED_LORA_OUTPUT[i]
+    ) as runner:
+        output1 = do_sample(runner.llm, chatglm3_lora_files, lora_id=1)
+        for i in range(len(EXPECTED_LORA_OUTPUT)):
+            assert output1[i] == EXPECTED_LORA_OUTPUT[i]
+        output2 = do_sample(runner.llm, chatglm3_lora_files, lora_id=2)
+        for i in range(len(EXPECTED_LORA_OUTPUT)):
+            assert output2[i] == EXPECTED_LORA_OUTPUT[i]

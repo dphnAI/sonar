@@ -12,9 +12,7 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
-import sonar
 from sonar import PoolingParams
-from sonar.distributed import cleanup_dist_env_and_memory
 from sonar.lora.request import LoRARequest
 from sonar.platforms import current_platform
 
@@ -67,9 +65,9 @@ def _transformers_logits(path: Path) -> tuple[torch.Tensor, torch.Tensor]:
     return base, merged
 
 
-def _sonar_logits(lora: str) -> tuple[torch.Tensor, torch.Tensor]:
-    llm = sonar.LLM(
-        model=MODEL,
+def _sonar_logits(sonar_runner, lora: str) -> tuple[torch.Tensor, torch.Tensor]:
+    with sonar_runner(
+        MODEL,
         hf_overrides={"architectures": ["GteForSequenceClassification"]},
         runner="pooling",
         dtype="float32" if current_platform.is_cpu() else "float16",
@@ -78,20 +76,19 @@ def _sonar_logits(lora: str) -> tuple[torch.Tensor, torch.Tensor]:
         enable_lora=True,
         max_lora_rank=RANK,
         gpu_memory_utilization=0.3,
-    )
-    params = PoolingParams(task="classify", use_activation=False)
-    results = []
-    for request in [None, LoRARequest("native", 1, lora)]:
-        outputs = llm.classify(PROMPTS, pooling_params=params, lora_request=request, use_tqdm=False)
-        results.append(torch.tensor([o.outputs.probs for o in outputs]))
-    del llm
-    cleanup_dist_env_and_memory()
-    return results[0], results[1]
+        enable_chunked_prefill=None,
+    ) as runner:
+        params = PoolingParams(task="classify", use_activation=False)
+        results = []
+        for request in [None, LoRARequest("native", 1, lora)]:
+            outputs = runner.llm.classify(PROMPTS, pooling_params=params, lora_request=request, use_tqdm=False)
+            results.append(torch.tensor([o.outputs.probs for o in outputs]))
+        return results[0], results[1]
 
 
-def test_native_gte_lora_matches_transformers(tmp_path):
+def test_native_gte_lora_matches_transformers(sonar_runner, tmp_path):
     hf_base, hf_merged = _transformers_logits(tmp_path / "lora")
-    base, lora = _sonar_logits(str(tmp_path / "lora"))
+    base, lora = _sonar_logits(sonar_runner, str(tmp_path / "lora"))
 
     signal = (hf_merged - hf_base).abs().mean()
     assert signal > 1e-2

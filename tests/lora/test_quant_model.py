@@ -8,7 +8,6 @@ from dataclasses import dataclass
 import pytest
 
 import sonar
-from sonar.distributed import cleanup_dist_env_and_memory
 from sonar.lora.request import LoRARequest
 from sonar.platforms import current_platform
 
@@ -73,9 +72,9 @@ def do_sample(llm: sonar.LLM, lora_path: str | None, lora_id: int, max_tokens: i
 
 
 @pytest.mark.parametrize("model", MODELS)
-def test_quant_model_lora(qwen3_meowing_lora_files, qwen3_woofing_lora_files, model):
-    llm = sonar.LLM(
-        model=model.model_path,
+def test_quant_model_lora(sonar_runner, qwen3_meowing_lora_files, qwen3_woofing_lora_files, model):
+    with sonar_runner(
+        model.model_path,
         enable_lora=True,
         max_num_seqs=16,
         max_loras=4,
@@ -83,43 +82,38 @@ def test_quant_model_lora(qwen3_meowing_lora_files, qwen3_woofing_lora_files, mo
         gpu_memory_utilization=0.2,  # avoid OOM
         quantization=model.quantization,
         enable_chunked_prefill=True,
-    )
-
-    loras = [
-        (
-            qwen3_meowing_lora_files,
-            1,
-            ["Meow Meow Meow Meow Meow"] * 2,
-        ),
-        (
-            qwen3_woofing_lora_files,
-            2,
-            ["Woof Woof Woof Woof Woof"] * 2,
-        ),
-    ]
-    max_tokens = 10
-    try:
-        base_output = do_sample(llm, None, lora_id=0, max_tokens=max_tokens)
+    ) as runner:
+        loras = [
+            (
+                qwen3_meowing_lora_files,
+                1,
+                ["Meow Meow Meow Meow Meow"] * 2,
+            ),
+            (
+                qwen3_woofing_lora_files,
+                2,
+                ["Woof Woof Woof Woof Woof"] * 2,
+            ),
+        ]
+        max_tokens = 10
+        base_output = do_sample(runner.llm, None, lora_id=0, max_tokens=max_tokens)
         for lora_path, lora_id, expected_output in loras:
             output = do_sample(
-                llm,
+                runner.llm,
                 lora_path,
                 lora_id=lora_id,
                 max_tokens=max_tokens,
             )
             assert output == expected_output
             assert output != base_output
-    finally:
-        del llm
-        cleanup_dist_env_and_memory()
 
 
 @pytest.mark.parametrize("model", MODELS)
-def test_quant_model_tp_equality(qwen3_meowing_lora_files, num_gpus_available, model):
+def test_quant_model_tp_equality(sonar_runner, qwen3_meowing_lora_files, num_gpus_available, model):
     if num_gpus_available < 2:
         pytest.skip(f"Not enough GPUs for tensor parallelism {2}")
-    llm_tp1 = sonar.LLM(
-        model=model.model_path,
+    with sonar_runner(
+        model.model_path,
         enable_lora=True,
         max_num_seqs=16,
         max_loras=4,
@@ -127,15 +121,11 @@ def test_quant_model_tp_equality(qwen3_meowing_lora_files, num_gpus_available, m
         gpu_memory_utilization=0.2,  # avoid OOM
         quantization=model.quantization,
         enable_chunked_prefill=True,
-    )
-    try:
-        output_tp1 = do_sample(llm_tp1, qwen3_meowing_lora_files, lora_id=1, max_tokens=10)
-    finally:
-        del llm_tp1
-        cleanup_dist_env_and_memory()
+    ) as runner_tp1:
+        output_tp1 = do_sample(runner_tp1.llm, qwen3_meowing_lora_files, lora_id=1, max_tokens=10)
 
-    llm_tp2 = sonar.LLM(
-        model=model.model_path,
+    with sonar_runner(
+        model.model_path,
         enable_lora=True,
         max_num_seqs=16,
         max_loras=4,
@@ -144,11 +134,7 @@ def test_quant_model_tp_equality(qwen3_meowing_lora_files, num_gpus_available, m
         gpu_memory_utilization=0.2,  # avoid OOM
         quantization=model.quantization,
         enable_chunked_prefill=True,
-    )
-    try:
-        output_tp2 = do_sample(llm_tp2, qwen3_meowing_lora_files, lora_id=1, max_tokens=10)
-    finally:
-        del llm_tp2
-        cleanup_dist_env_and_memory()
+    ) as runner_tp2:
+        output_tp2 = do_sample(runner_tp2.llm, qwen3_meowing_lora_files, lora_id=1, max_tokens=10)
 
     assert output_tp1 == output_tp2

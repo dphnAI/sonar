@@ -15,9 +15,7 @@ import pytest
 import torch
 from safetensors.torch import load_file, save_file
 
-import sonar
 from sonar import EmbeddingRequestOutput, PoolingParams
-from sonar.distributed import cleanup_dist_env_and_memory
 from sonar.lora.request import LoRARequest
 from sonar.platforms import current_platform
 from sonar.transformers_utils.repo_utils import hf_api
@@ -84,9 +82,9 @@ def _build(root: Path, task: str) -> tuple[str, str, str]:
     return str(base), str(merged), str(lora)
 
 
-def _outputs(task: str, model: str, lora: str | None = None) -> list[torch.Tensor]:
-    llm = sonar.LLM(
-        model=model,
+def _outputs(sonar_runner, task: str, model: str, lora: str | None = None) -> list[torch.Tensor]:
+    with sonar_runner(
+        model,
         hf_overrides={"architectures": [MODELS[task][1]]},
         runner="pooling",
         trust_remote_code=True,
@@ -96,31 +94,30 @@ def _outputs(task: str, model: str, lora: str | None = None) -> list[torch.Tenso
         enable_lora=lora is not None,
         max_lora_rank=RANK,
         gpu_memory_utilization=0.3,
-    )
-    requests = [None] if lora is None else [None, LoRARequest("gte", 1, lora)]
-    results = []
-    for request in requests:
-        if task == "embed":
-            embeds = cast(
-                list[EmbeddingRequestOutput],
-                llm.embed(PROMPTS, lora_request=request, use_tqdm=False),
-            )
-            results.append(torch.tensor([o.outputs.embedding for o in embeds]))
-        else:
-            params = PoolingParams(task="classify", use_activation=False)
-            logits = llm.classify(PROMPTS, pooling_params=params, lora_request=request, use_tqdm=False)
-            results.append(torch.tensor([o.outputs.probs for o in logits]))
-    del llm
-    cleanup_dist_env_and_memory()
-    return results
+        enable_chunked_prefill=None,
+    ) as runner:
+        requests = [None] if lora is None else [None, LoRARequest("gte", 1, lora)]
+        results = []
+        for request in requests:
+            if task == "embed":
+                embeds = cast(
+                    list[EmbeddingRequestOutput],
+                    runner.llm.embed(PROMPTS, lora_request=request, use_tqdm=False),
+                )
+                results.append(torch.tensor([o.outputs.embedding for o in embeds]))
+            else:
+                params = PoolingParams(task="classify", use_activation=False)
+                logits = runner.llm.classify(PROMPTS, pooling_params=params, lora_request=request, use_tqdm=False)
+                results.append(torch.tensor([o.outputs.probs for o in logits]))
+        return results
 
 
 @pytest.mark.parametrize("task", list(MODELS))
-def test_gte_lora_matches_merged(tmp_path, task):
+def test_gte_lora_matches_merged(sonar_runner, tmp_path, task):
     base, merged, lora = _build(tmp_path, task)
 
-    base_out, lora_out = _outputs(task, base, lora)
-    (merged_out,) = _outputs(task, merged)
+    base_out, lora_out = _outputs(sonar_runner, task, base, lora)
+    (merged_out,) = _outputs(sonar_runner, task, merged)
 
     signal = (merged_out - base_out).abs().mean()
     assert signal > 1e-2
