@@ -58,7 +58,11 @@ from sonar.distributed.kv_transfer.kv_connector.v1.metrics import (
     PromMetric,
     PromMetricT,
 )
-from sonar.distributed.parallel_state import get_tensor_model_parallel_rank
+from sonar.distributed.parallel_state import (
+    get_pp_group,
+    get_tensor_model_parallel_rank,
+    get_tensor_model_parallel_world_size,
+)
 from sonar.forward_context import ForwardContext
 from sonar.logger import init_logger
 from sonar.v1.attention.backend import AttentionMetadata
@@ -527,7 +531,11 @@ class HF3FSKVConnector(KVConnectorBase_V1):
     def _setup_storage_clients(self):
         os.makedirs(self._storage_path, exist_ok=True)
 
-        self._rank = get_tensor_model_parallel_rank()
+        # Pipeline stages hold different layers, so each (PP, TP) rank needs its
+        # own data file and metadata rank.
+        self._rank = (
+            get_pp_group().rank_in_group * get_tensor_model_parallel_world_size() + get_tensor_model_parallel_rank()
+        )
         file_path = os.path.join(self._storage_path, f"hf3fs_sonar_data_file_{self._rank}")
 
         try:
