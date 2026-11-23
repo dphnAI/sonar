@@ -42,6 +42,7 @@ from sonar.v1.kv_cache_interface import (
     KVCacheLayerConfig,
     KVCacheLayout,
     KVCacheSpec,
+    KVCacheStage,
     KVCacheTensor,
     MambaSpec,
     MLAAttentionSpec,
@@ -1326,6 +1327,21 @@ def _project_kv_cache_groups_to_worker(
             )
         )
     return projected_groups
+
+
+def get_pipeline_stages(
+    sonar_config: SonarConfig,
+    kv_cache_configs: list[KVCacheConfig],
+) -> tuple[KVCacheStage, ...]:
+    """The KV cache of every pipeline stage, described by the first worker of
+    each stage (workers are ordered by PP rank, then by PCP and TP rank)."""
+    pipeline_parallel_size = sonar_config.parallel_config.pipeline_parallel_size
+    workers_per_stage = len(kv_cache_configs) // pipeline_parallel_size
+    builder = get_kv_cache_config_builder(sonar_config)
+    return tuple(
+        KVCacheStage(bytes_per_block=_pool_bytes_per_block_from_builder(builder, sonar_config, config.kv_cache_groups))
+        for config in kv_cache_configs[::workers_per_stage]
+    )
 
 
 def get_kv_cache_configs(

@@ -54,7 +54,7 @@ from sonar.v1.simple_kv_offload.metrics import (
     MetricName,
     SimpleCPUOffloadStats,
 )
-from sonar.v1.simple_kv_offload.sizing import gpu_total_bytes
+from sonar.v1.simple_kv_offload.sizing import gpu_total_bytes, num_offload_blocks
 
 if TYPE_CHECKING:
     from sonar.v1.core.kv_cache_manager import KVCacheBlocks
@@ -154,7 +154,6 @@ class SimpleCPUOffloadScheduler:
         disk_capacity_bytes: int = 0,
         use_page_cache: bool = False,
         num_cpu_blocks: int | None = None,
-        aligned_num_cpu_blocks: int | None = None,
     ):
         self.sonar_config = sonar_config
         self.kv_cache_config = kv_cache_config
@@ -170,9 +169,7 @@ class SimpleCPUOffloadScheduler:
         assert self.block_size % self.hash_block_size == 0
         # Derive a CPU KVCacheConfig from the GPU config and build a coordinator
         assert kv_cache_config is not None
-        self.cpu_kv_cache_config = self._derive_cpu_config(
-            kv_cache_config, offload_capacity, num_cpu_blocks, aligned_num_cpu_blocks
-        )
+        self.cpu_kv_cache_config = self._derive_cpu_config(kv_cache_config, offload_capacity, num_cpu_blocks)
         self.num_cpu_blocks = self.cpu_kv_cache_config.num_blocks
         self.prefix_cacheable_group_ids = self.cpu_kv_cache_config.prefix_cacheable_group_ids
         self.kv_event_medium = MEDIUM_STORAGE if disk_capacity_bytes > 0 else MEDIUM_CPU
@@ -274,14 +271,11 @@ class SimpleCPUOffloadScheduler:
         gpu_config: "KVCacheConfig",
         cpu_capacity_bytes: int,
         num_cpu_blocks: int | None = None,
-        aligned_num_cpu_blocks: int | None = None,
     ) -> "KVCacheConfig":
         """Derive a CPU KVCacheConfig from the GPU config.
         Same kv_cache_groups, num_blocks scaled by CPU/GPU memory ratio.
 
-        An explicit `num_cpu_blocks` is checked against local capacity.
-        `aligned_num_cpu_blocks` comes from the live worker allocations and
-        is used as-is when no explicit count is configured."""
+        An explicit `num_cpu_blocks` is checked against local capacity."""
         # Import here to avoid potential circular imports
         from sonar.v1.kv_cache_interface import KVCacheTensor
 
@@ -290,7 +284,11 @@ class SimpleCPUOffloadScheduler:
         num_gpu_blocks = gpu_config.num_blocks
         local_capacity = num_gpu_blocks * cpu_capacity_bytes // gpu_total_bytes(gpu_config)
         if num_cpu_blocks is None:
-            num_cpu_blocks = aligned_num_cpu_blocks if aligned_num_cpu_blocks is not None else max(1, local_capacity)
+            num_cpu_blocks = num_offload_blocks(
+                gpu_config,
+                cpu_capacity_bytes,
+                gpu_total_bytes(gpu_config) // num_gpu_blocks,
+            )
         elif type(num_cpu_blocks) is not int or not 0 < num_cpu_blocks <= local_capacity:
             raise ValueError(
                 f"num_cpu_blocks={num_cpu_blocks!r} must be between 1 and local offload capacity {local_capacity}"

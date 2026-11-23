@@ -15,7 +15,6 @@ from unittest.mock import MagicMock
 
 import pytest
 import torch
-import torch.distributed as dist
 
 from sonar.platforms import current_platform
 
@@ -23,10 +22,16 @@ if not current_platform.is_cuda_alike():
     pytest.skip("Requires CUDA or ROCm", allow_module_level=True)
 
 from tests.v1.attention.utils import dense_kv_cache_tensor, dense_kv_cache_views
+from tests.v1.core.utils import (
+    get_kv_cache_configs,
+    new_kv_cache_layer,
+    new_mamba_layer,
+    new_sliding_window_layer,
+)
 from tests.v1.kv_connector.unit.offloading_connector.utils import (
     make_kv_cache_group_from_specs,
 )
-from sonar.config import CacheConfig, KVTransferConfig, SonarConfig
+from sonar.config import CacheConfig, KVTransferConfig, ModelConfig, SonarConfig
 from sonar.distributed.kv_transfer.kv_connector.v1.simple_cpu_offload_connector import (
     SimpleCPUOffloadConnector,
 )
@@ -38,6 +43,7 @@ from sonar.distributed.kv_transfer.kv_transfer_state import (
 from sonar.v1.core.kv_cache_planning import (
     can_share_block_table,
     get_kv_cache_config_from_groups,
+    get_pipeline_stages,
 )
 from sonar.v1.core.kv_cache_utils import resolve_kv_cache_block_sizes
 from sonar.v1.core.sched.output import CachedRequestData, SchedulerOutput
@@ -61,7 +67,6 @@ from sonar.v1.simple_kv_offload.metadata import (
     SimpleCPUOffloadMetadata,
     SimpleCPUOffloadWorkerMetadata,
 )
-from sonar.v1.simple_kv_offload.sizing import sync_num_offload_blocks_across_workers
 from sonar.v1.simple_kv_offload.worker import SimpleCPUOffloadWorker
 from sonar.v1.worker.gpu.kv_connector import ActiveKVConnector
 from sonar.v1.worker.utils import allocate_kv_cache
@@ -512,57 +517,48 @@ def test_register_separate_kv_head_groups(monkeypatch):
     assert {cache.shape for cache in worker.gpu_kv_caches.values()} == {(num_blocks, per_group_block_bytes)}
 
 
-def test_sync_num_cpu_blocks_across_workers_noop_when_dist_uninitialized(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    monkeypatch.setattr(
-        "sonar.v1.simple_kv_offload.sizing.dist.is_initialized",
-        lambda: False,
-    )
-    assert sync_num_offload_blocks_across_workers(42) == 42
+@pytest.mark.parametrize("layout", [KVCacheLayout.LBNHC, KVCacheLayout.BLHNC])
+@pytest.mark.parametrize(
+    "other_layer",
+    [new_sliding_window_layer(sliding_window=32), new_mamba_layer()],
+    ids=["sliding_window", "mamba"],
+)
+def test_cpu_blocks_follow_the_planned_pipeline_stages(monkeypatch, layout, other_layer):
+    """Each stage's worker registers blocks of the bytes the planner reports
+    for its stage, overlaid cache groups included, and every worker sizes the
+    pool by the stage with the largest blocks."""
+    full = new_kv_cache_layer()
+    # Two sliding-window or Mamba layers per full attention layer, all with the
+    # same page size, split 2 / 4. The groups overlay, so stage 0's two layers
+    # share one page per block.
+    layers = {f"layer{i}": full if i % 3 == 2 else other_layer for i in range(6)}
+    names = list(layers)
+    layer_configs = [
+        {name: layers[name] for name in names[:2]},
+        {name: layers[name] for name in names[2:]},
+    ]
+    sonar_config = SonarConfig(model_config=ModelConfig(max_model_len=512))
+    sonar_config.cache_config.kv_cache_layout = layout.name
+    sonar_config.parallel_config.pipeline_parallel_size = 2
+    kv_cache_configs = get_kv_cache_configs(sonar_config, layer_configs, [2**22] * 2)
+    stages = get_pipeline_stages(sonar_config, kv_cache_configs)
+    page = full.spec.page_size_bytes
+    assert [stage.bytes_per_block for stage in stages] == [page, 2 * page]
 
-
-def test_sync_num_cpu_blocks_across_workers_noop_when_world_size_one(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class FakeGroup:
-        world_size = 1
-
-    monkeypatch.setattr(
-        "sonar.v1.simple_kv_offload.sizing.dist.is_initialized",
-        lambda: True,
-    )
-    monkeypatch.setattr(
-        "sonar.distributed.parallel_state.get_world_group",
-        lambda: FakeGroup(),
-    )
-    assert sync_num_offload_blocks_across_workers(42) == 42
-
-
-def test_sync_num_cpu_blocks_across_workers_all_reduce_min(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    class FakeGroup:
-        world_size = 4
-        cpu_group = object()
-
-    def fake_all_reduce(tensor, group, op) -> None:
-        assert op is dist.ReduceOp.MIN
-        tensor.fill_(5)
-
-    monkeypatch.setattr(
-        "sonar.v1.simple_kv_offload.sizing.dist.is_initialized",
-        lambda: True,
-    )
-    monkeypatch.setattr(
-        "sonar.distributed.parallel_state.get_world_group",
-        lambda: FakeGroup(),
-    )
-    monkeypatch.setattr(
-        "sonar.v1.simple_kv_offload.sizing.dist.all_reduce",
-        fake_all_reduce,
-    )
-    assert sync_num_offload_blocks_across_workers(10) == 5
+    monkeypatch.setattr("sonar.v1.simple_kv_offload.worker.PIN_MEMORY", False)
+    for kv_cache_config, stage in zip(kv_cache_configs, stages):
+        kv_cache_config.pipeline_stages = stages
+        kv_caches = allocate_kv_cache(kv_cache_config, torch.device("cuda"), layout)
+        worker = _make_worker(kv_cache_config, 4 * 2 * page)
+        try:
+            worker.register_kv_caches(kv_caches)
+            assert worker.gpu_kv_caches is not None
+            registered = sum(cache.stride(0) * cache.element_size() for cache in worker.gpu_kv_caches.values())
+            assert registered == stage.bytes_per_block
+            assert worker.num_cpu_blocks == 4
+        finally:
+            if worker._backend is not None:
+                worker._backend.shutdown()
 
 
 def _dsa_specs(num_layers: int, block_size: int) -> dict[str, KVCacheSpec]:
