@@ -591,46 +591,7 @@ class DeepseekV32Attention(MLAAttention):
         else:
             mqa_q_arg = (ql_nope[:num_actual], mqa_q[:num_actual])
 
-        if (
-            not self.use_pcp
-            and self.impl.dcp_world_size > 1
-            and getattr(attn_metadata, "prefill_local", None) is not None
-        ):
-            # Fresh-prompt SM89 prefill uses replicated KV and local TP heads;
-            # only the decode prefix participates in DCP collectives.
-            local_prefill_impl = cast("Sm89MLASparseImpl", self.impl)
-            local_prefill_metadata = cast("Sm89MLASparseMetadata", attn_metadata)
-            assert kv_c is not None and k_pe is not None
-            local_prefill_impl.build_local_prefill_pool(kv_c, k_pe, local_prefill_metadata, self._k_scale)
-            if isinstance(mqa_q_arg, tuple):
-                mqa_q_arg = torch.cat(mqa_q_arg, dim=-1)
-            num_decode_tokens = local_prefill_metadata.num_decode_tokens
-            prefill_q = mqa_q_arg[num_decode_tokens:]
-            if self.dcp_q_replicate:
-                prefill_q = self.q_b_proj._local_view(prefill_q)
-            if prefill_q.shape[0] > 0:
-                prefill_out = local_prefill_impl.forward_mqa_local_prefill(prefill_q, local_prefill_metadata)
-                self._v_up_proj(prefill_out, out=output[num_decode_tokens:num_actual])
-            if num_decode_tokens > 0:
-                assert self.dcp_manager is not None
-                decode_q = mqa_q_arg[:num_decode_tokens]
-                if not self.dcp_q_replicate:
-                    assert self.dcp_manager.query_gather is not None
-                    decode_q = self.dcp_manager.query_gather(decode_q)
-                decode_out, lse = local_prefill_impl.forward_mqa(decode_q, kv_cache, local_prefill_metadata, self)
-                assert lse is not None
-                decode_out = self.dcp_manager.combine(
-                    decode_out,
-                    lse,
-                    # SM89's per-row valid counts already produce (0, -inf)
-                    # for empty local shards; no request-length mask is needed.
-                    seq_lens=None,
-                    query_start_loc=None,
-                )
-                self._v_up_proj(decode_out, out=output[:num_decode_tokens])
-            return
-
-        shardq = getattr(attn_metadata, "shardq", None)
+        shardq = attn_metadata.shardq
         mqa_metadata = attn_metadata
         if self.use_pcp and self.impl.dcp_world_size > self.impl.pcp_world_size:
             if isinstance(mqa_q_arg, tuple):

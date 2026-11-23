@@ -37,6 +37,7 @@ from sonar.model_executor.layers.mla import (
 from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.model_executor.layers.quantization.online.nf12 import Nf12OnlineLinearMethod
 from sonar.model_executor.layers.rotary_embedding import get_rope
+from sonar.model_executor.layers.sparse_attn_indexer import dcp_shardq_context
 from sonar.model_executor.utils import is_weights_pre_processed
 from sonar.models.kimi_k3.common.dsa_cache import (
     KimiK3IndexerCache,
@@ -306,7 +307,11 @@ class KimiK3DSAIndexer(nn.Module):
         prefill = getattr(attn_metadata.get(self.k_cache.prefix), "prefill", None)
         if prefill is None:
             return None
-        return prefill.shardq_gather_indices
+        if prefill.shardq_gather_indices is not None:
+            return prefill.shardq_gather_indices
+        # Under DCP the MLA layer's gathered context plans the tokens.
+        dcp_shardq = dcp_shardq_context(forward_context, self.k_cache.prefix)
+        return None if dcp_shardq is None else dcp_shardq[1].gather_indices
 
     def _fused_k_insert(self, index_k: torch.Tensor, num_tokens: int) -> None:
         attn_metadata = get_forward_context().attn_metadata
@@ -684,6 +689,9 @@ class KimiK3DSAAttention(nn.Module):
         # its cache follows the MLA layer's split here.
         if self.mla_attn.mla_attn.use_shardq:
             indexer.k_cache.use_shardq = True
+            # Under DCP the indexer gathers the MLA layer's context too.
+            indexer.k_cache.shardq_layer_name = self.mla_attn.mla_attn.layer_name
+            self.mla_attn.mla_attn.shardq_index_entry_bytes = indexer.k_cache.head_dim
 
         self.aux_stream = aux_stream
         self._gate_events: tuple[torch.cuda.Event, torch.cuda.Event] | None = None

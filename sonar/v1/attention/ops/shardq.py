@@ -39,6 +39,7 @@ if TYPE_CHECKING:
         SparseMLACommonMetadata,
     )
     from sonar.v1.attention.backend import CommonAttentionMetadata
+    from sonar.v1.attention.ops.dcp_shardq.context import DcpShardQContext
 
 
 @dataclass(slots=True)
@@ -55,6 +56,9 @@ class ShardQMetadata:
     rank_offsets: torch.Tensor
     # forward_mqa metadata of this rank's tokens, which run with all heads.
     attn_metadata: "SparseMLACommonMetadata" = field(init=False)
+    # Under DCP, the gathered context this rank's tokens attend instead of the
+    # DCP-local caches (sonar.v1.attention.ops.dcp_shardq).
+    gathered_context: "DcpShardQContext | None" = None
 
     @property
     def local_token_ids(self) -> torch.Tensor:
