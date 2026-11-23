@@ -61,7 +61,9 @@ async def init_app_state(
     state.sonar_config = sonar_config
     state.args = args
     resolved_chat_template = load_chat_template(args.chat_template)
-    default_chat_template_kwargs = resolve_default_chat_template_kwargs(args)
+    default_chat_template_kwargs = resolve_default_chat_template_kwargs(
+        args, tokenizer_mode=sonar_config.model_config.tokenizer_mode
+    )
     state.tool_server = await init_tool_server(args) if "generate" in supported_tasks else None
 
     # Merge default_mm_loras into the static lora_modules
