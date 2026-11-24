@@ -199,7 +199,9 @@ def _refine_scales(
             error = torch.where(better, trial_error, error)
 
         values, weights = _rescale(blocks, exponent, tile_exponent)
-        trial_centers = _lloyd(values, weights, centers, preserve_zero, LUT_B_SCALE_ROUND_ITERATIONS)
+        trial_centers = _lloyd(
+            values, weights, centers, preserve_zero, LUT_B_SCALE_ROUND_ITERATIONS
+        )
         trial_error, _ = _block_errors(blocks, exponent, tile_exponent, trial_centers)
         better = trial_error.sum((1, 2)) < error.sum((1, 2))
         centers = torch.where(better[:, None], trial_centers, centers)
@@ -243,7 +245,9 @@ def quantize_lut_b(
     n_tiles, k_tiles = n // LUT_B_BLOCK_N, k // LUT_B_BLOCK_K
     tile_shape = (num_experts * n_tiles, k_tiles)
     packed = weight.new_empty(*tile_shape, LUT_B_PACKED_TILE_BYTES, dtype=torch.uint8)
-    codebooks = weight.new_empty(*tile_shape, LUT_B_CODEBOOK_SIZE, dtype=torch.float8_e4m3fn)
+    codebooks = weight.new_empty(
+        *tile_shape, LUT_B_CODEBOOK_SIZE, dtype=torch.float8_e4m3fn
+    )
     blocks_per_row = LUT_B_BLOCK_K // LUT_B_SCALE_BLOCK_K
     scales = weight.new_empty(
         num_experts * n_tiles,
@@ -278,10 +282,14 @@ def quantize_lut_b(
                 kept[better] = new[better]
         assert best is not None
         _, centers, _, exponent = best
-        indices, centers, exponent = _refine_scales(blocks, exponent, tile_exponent, centers, num_scale_rounds)
+        indices, centers, exponent = _refine_scales(
+            blocks, exponent, tile_exponent, centers, num_scale_rounds
+        )
 
         packed[start:end] = pack_lut_b_indices(indices).view(end - start, k_tiles, -1)
-        codebooks[start:end] = centers.to(torch.float8_e4m3fn).view(end - start, k_tiles, -1)
+        codebooks[start:end] = centers.to(torch.float8_e4m3fn).view(
+            end - start, k_tiles, -1
+        )
         scales[start:end] = (
             (exponent + _UE8M0_BIAS)
             .to(torch.uint8)
@@ -325,7 +333,9 @@ def dequantize_lut_b(
 
     books = codebooks.to(torch.float32)
     indices = unpack_lut_b_indices(packed).long()
-    values = torch.gather(books, -1, indices).view(num_experts, n_tiles, k_tiles, LUT_B_BLOCK_N, LUT_B_BLOCK_K)
+    values = torch.gather(books, -1, indices).view(
+        num_experts, n_tiles, k_tiles, LUT_B_BLOCK_N, LUT_B_BLOCK_K
+    )
     weight = values.permute(0, 1, 3, 2, 4).reshape(num_experts, n, k)
     # Codebook entries times a power of two are exact in FP32.
     block_scales = torch.exp2(scales.to(torch.float32) - _UE8M0_BIAS)
@@ -338,7 +348,6 @@ def dequantize_lut_b(
 # (expert, 128 N, 128 K) tile. See csrc/moe/lut_b_moe_sm107.cu.
 LUT_B_SM107_TILE_N = 128
 LUT_B_SM107_TILE_K = 128
-LUT_B_SM107_TILE_BYTES = 6144 + 512 + 512
 
 
 def lut_b_to_sm107_tiles(packed: torch.Tensor, codebooks: torch.Tensor, scales: torch.Tensor) -> torch.Tensor:
@@ -368,7 +377,9 @@ def lut_b_to_sm107_tiles(packed: torch.Tensor, codebooks: torch.Tensor, scales: 
     index_bytes = rows.permute(0, 1, 4, 2, 5, 3, 6).reshape(num_experts, nt, kt, 6144)
 
     block_scales = scales.view(num_experts, nt, 4, 32, kt, 4)
-    scale_bytes = block_scales.permute(0, 1, 4, 3, 2, 5).reshape(num_experts, nt, kt, 512)
+    scale_bytes = block_scales.permute(0, 1, 4, 3, 2, 5).reshape(
+        num_experts, nt, kt, 512
+    )
 
     books = codebooks.view(torch.uint8).view(num_experts, nt, 16, kt, 2, 8)
     books = books.permute(0, 1, 3, 2, 4, 5).reshape(num_experts, nt, kt, 256)
