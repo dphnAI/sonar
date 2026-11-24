@@ -16,6 +16,18 @@ This project aims to implement an alternative frontend to the Sonar Engine in Ru
     - Prefer built-in combinators and token parsers before adding local helpers.
     - Add short documentation comments like `Parse a ..` to all local parser/combinator functions.
     - Reuse existing utilities from `utils` module as much as possible, and add new ones there if needed.
+
+## Coding Styles
+
+- Always use workspace dependencies for Cargo crates.
+- Split code into modules by what they own. Every new file, helper, wrapper, and parameter needs a responsibility you can name; inline helpers that only forward a call, and widen visibility only as far as actual callers require.
+- When refactoring or reconstructing code, always preserve the original comments and documentation VERBATIM, if applicable.
+- If not specified, default to writing concise Rust documentation and comments that match the style of the existing codebase when generating code. Comments explain contracts, non-obvious invariants, and reasons; they do not narrate the code.
+- When migrating code from Python or any other language, preserve the original documentation comments whenever they still make sense in the Rust code.
+- Although you might be asked to only implement or migrate minimal functionality at the beginning, you should still leave necessary `TODO` comments in the code for the future improvements of the lacked features, so that it's easier for the next iteration to build upon the existing codebase.
+- Reuse the vocabulary already in the codebase and the protocol. Names state roles and effects, and a rename propagates through locals, tests, comments, and docs.
+- Derive serialization with Serde attributes instead of hand-writing it; absorb schema variants with `#[serde(alias)]` instead of parallel fields. Choose `Display` or `Debug` by meaning.
+- Parse JSON files from a model checkpoint (`config.json`, `tokenizer_config.json`, processor configs, `chat_template.json`) with `parse_checkpoint_json`, which, like Python's `json`, accepts the bare `NaN` and `Infinity` some of them contain. JSON that is not a checkpoint file (request bodies, model output, CLI values) stays on `serde_json`.
 - Rust error handling:
     - Never call `to_string()` directly on an error value.
     - Use `ToReportString` or `AsReport` by `thiserror-ext` instead.

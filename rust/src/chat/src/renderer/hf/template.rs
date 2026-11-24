@@ -18,7 +18,7 @@ use minijinja::{Environment, Error as MinijinjaError, ErrorKind, Value};
 use serde::{Deserialize, Serialize};
 use serde_json::{self};
 use sonar_text::backend::hf::HfSpecialTokens;
-use thiserror::Error as ThisError;
+use sonar_tokenizer::parse_checkpoint_json;
 
 use super::developer::DeveloperRole;
 use super::error::TemplateError;
@@ -152,7 +152,7 @@ pub fn load_chat_template(template_path: &Path) -> Result<Option<String>> {
         }
 
         let json_value =
-            serde_json::from_str(&content).map_err(TemplateError::ParseTemplateJson)?;
+            parse_checkpoint_json(&content).map_err(TemplateError::ParseTemplateJson)?;
         let json_template =
             serde_json::from_value(json_value).map_err(|_| TemplateError::InvalidTemplateJson)?;
 
