@@ -983,6 +983,7 @@ def test_mooncake_warmup_cache_store_e2e(sonar_runner, tmp_path, monkeypatch):
             "1",
         ],
     )
+    monkeypatch.setenv("SONAR_WORKER_MULTIPROC_METHOD", "spawn")
     # The baseline engine tunes from scratch in its own empty cache root.
     monkeypatch.setenv("SONAR_FLASHINFER_AUTOTUNE_CACHE_DIR", str(tmp_path / "engine_baseline"))
     baseline_outputs = generate(sonar_runner, case, None, fallback=True)
