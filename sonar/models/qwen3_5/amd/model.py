@@ -76,12 +76,14 @@ from sonar.model_executor.models.interfaces import (
     EagleModelMixin,
     HasInnerState,
     IsHybrid,
+    MambaStateShapes,
     MixtureOfExperts,
     MultiModalEmbeddings,
     SupportsEagle3,
     SupportsLoRA,
     SupportsMRoPE,
     SupportsPP,
+    SupportsReplaySSM,
     _require_is_multimodal,
 )
 from sonar.model_executor.models.qwen3_5 import (
@@ -515,6 +517,7 @@ class Qwen3_5ForCausalLMBase(
     SupportsLoRA,
     SupportsMRoPE,
     SupportsPP,
+    SupportsReplaySSM,
 ):
     packed_modules_mapping = {
         "qkv_proj": [
@@ -597,21 +600,21 @@ class Qwen3_5ForCausalLMBase(
     def get_mamba_state_dtype_from_config(
         cls,
         sonar_config: "SonarConfig",
-    ) -> tuple[torch.dtype, torch.dtype]:
+    ) -> tuple[torch.dtype, ...]:
         return MambaStateDtypeCalculator.gated_delta_net_state_dtype(
             sonar_config.model_config.dtype,
             sonar_config.cache_config.mamba_cache_dtype,
             sonar_config.cache_config.mamba_ssm_cache_dtype,
+            sonar_config.cache_config.use_replayssm,
         )
 
     @classmethod
-    def get_mamba_state_shape_from_config(
-        cls, sonar_config: "SonarConfig"
-    ) -> tuple[tuple[int, int], tuple[int, int, int]]:
+    def get_mamba_state_shape_from_config(cls, sonar_config: "SonarConfig") -> MambaStateShapes:
         parallel_config = sonar_config.parallel_config
         hf_config = sonar_config.model_config.hf_text_config
         tp_size = parallel_config.tensor_parallel_size
         num_spec = sonar_config.speculative_config.num_speculative_tokens if sonar_config.speculative_config else 0
+        cache_config = sonar_config.cache_config
         return MambaStateShapeCalculator.gated_delta_net_state_shape(
             tp_size,
             hf_config.linear_num_key_heads,
@@ -620,6 +623,7 @@ class Qwen3_5ForCausalLMBase(
             hf_config.linear_value_head_dim,
             hf_config.linear_conv_kernel_dim,
             num_spec,
+            cache_config.replayssm_buffer_len if cache_config.use_replayssm else None,
         )
 
     @classmethod
@@ -675,7 +679,7 @@ class Qwen3_5MoeForCausalLM(Qwen3_5ForCausalLMBase, QwenNextMixtureOfExperts):
     info=Qwen3_5ProcessingInfo,
     dummy_inputs=Qwen3VLDummyInputsBuilder,
 )
-class Qwen3_5ForConditionalGeneration(Qwen3VLForConditionalGeneration, IsHybrid):
+class Qwen3_5ForConditionalGeneration(Qwen3VLForConditionalGeneration, IsHybrid, SupportsReplaySSM):
     supports_multimodal_pruning = True
 
     hf_to_sonar_mapper = Qwen3VLForConditionalGeneration.hf_to_sonar_mapper | WeightsMapper(
@@ -788,21 +792,21 @@ class Qwen3_5ForConditionalGeneration(Qwen3VLForConditionalGeneration, IsHybrid)
     def get_mamba_state_dtype_from_config(
         cls,
         sonar_config: "SonarConfig",
-    ) -> tuple[torch.dtype, torch.dtype]:
+    ) -> tuple[torch.dtype, ...]:
         return MambaStateDtypeCalculator.gated_delta_net_state_dtype(
             sonar_config.model_config.dtype,
             sonar_config.cache_config.mamba_cache_dtype,
             sonar_config.cache_config.mamba_ssm_cache_dtype,
+            sonar_config.cache_config.use_replayssm,
         )
 
     @classmethod
-    def get_mamba_state_shape_from_config(
-        cls, sonar_config: "SonarConfig"
-    ) -> tuple[tuple[int, int], tuple[int, int, int]]:
+    def get_mamba_state_shape_from_config(cls, sonar_config: "SonarConfig") -> MambaStateShapes:
         parallel_config = sonar_config.parallel_config
         hf_config = sonar_config.model_config.hf_text_config
         tp_size = parallel_config.tensor_parallel_size
         num_spec = sonar_config.speculative_config.num_speculative_tokens if sonar_config.speculative_config else 0
+        cache_config = sonar_config.cache_config
         return MambaStateShapeCalculator.gated_delta_net_state_shape(
             tp_size,
             hf_config.linear_num_key_heads,
@@ -811,6 +815,7 @@ class Qwen3_5ForConditionalGeneration(Qwen3VLForConditionalGeneration, IsHybrid)
             hf_config.linear_value_head_dim,
             hf_config.linear_conv_kernel_dim,
             num_spec,
+            cache_config.replayssm_buffer_len if cache_config.use_replayssm else None,
         )
 
     @classmethod

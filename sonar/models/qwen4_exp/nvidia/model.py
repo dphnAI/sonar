@@ -34,12 +34,14 @@ from sonar.model_executor.layers.vocab_parallel_embedding import (
 from sonar.model_executor.models.interfaces import (
     HasInnerState,
     IsHybrid,
+    MambaStateShapes,
     MixtureOfExperts,
     MultiModalEmbeddings,
     SupportsHCSP,
     SupportsLoRA,
     SupportsMRoPE,
     SupportsPP,
+    SupportsReplaySSM,
     _require_is_multimodal,
 )
 from sonar.model_executor.models.qwen3_5 import (
@@ -675,6 +677,7 @@ class Qwen4ExpForCausalLM(
     SupportsPP,
     Qwen4ExpMixtureOfExperts,
     IsHybrid,
+    SupportsReplaySSM,
 ):
     # The QSA indexer is not listed: quant configs read this mapping before the
     # model is built, and `Qwen4ExpQSAAttention` fuses `indexer.index_qk_proj`
@@ -781,21 +784,21 @@ class Qwen4ExpForCausalLM(
         )
 
     @classmethod
-    def get_gdn_mamba_state_dtype_from_config(cls, sonar_config: SonarConfig) -> tuple[torch.dtype, torch.dtype]:
+    def get_gdn_mamba_state_dtype_from_config(cls, sonar_config: SonarConfig) -> tuple[torch.dtype, ...]:
         return MambaStateDtypeCalculator.gated_delta_net_state_dtype(
             sonar_config.model_config.dtype,
             sonar_config.cache_config.mamba_cache_dtype,
             sonar_config.cache_config.mamba_ssm_cache_dtype,
+            sonar_config.cache_config.use_replayssm,
         )
 
     @classmethod
-    def get_gdn_mamba_state_shape_from_config(
-        cls, sonar_config: SonarConfig
-    ) -> tuple[tuple[int, int], tuple[int, int]]:
+    def get_gdn_mamba_state_shape_from_config(cls, sonar_config: SonarConfig) -> MambaStateShapes:
         parallel_config = sonar_config.parallel_config
         hf_config = sonar_config.model_config.hf_text_config
         tp_size = parallel_config.tensor_parallel_size
         num_spec = sonar_config.speculative_config.num_speculative_tokens if sonar_config.speculative_config else 0
+        cache_config = sonar_config.cache_config
         return MambaStateShapeCalculator.gated_delta_net_state_shape(
             tp_size,
             hf_config.linear_num_key_heads,
@@ -804,17 +807,18 @@ class Qwen4ExpForCausalLM(
             hf_config.linear_value_head_dim,
             hf_config.linear_conv_kernel_dim,
             num_spec,
+            cache_config.replayssm_buffer_len if cache_config.use_replayssm else None,
         )
 
     @classmethod
     def get_mamba_state_dtype_from_config(
         cls,
         sonar_config: SonarConfig,
-    ) -> tuple[torch.dtype, torch.dtype]:
+    ) -> tuple[torch.dtype, ...]:
         return cls.get_gdn_mamba_state_dtype_from_config(sonar_config)
 
     @classmethod
-    def get_mamba_state_shape_from_config(cls, sonar_config: SonarConfig) -> tuple[tuple[int, int], tuple[int, int]]:
+    def get_mamba_state_shape_from_config(cls, sonar_config: SonarConfig) -> MambaStateShapes:
         return cls.get_gdn_mamba_state_shape_from_config(sonar_config)
 
     @classmethod
@@ -895,6 +899,7 @@ class Qwen4ExpForConditionalGeneration(
     HasInnerState,
     SupportsHCSP,
     Qwen4ExpMixtureOfExperts,
+    SupportsReplaySSM,
 ):
     """Qwen3-VL vision tower backed by the Qwen4Exp language model."""
 
@@ -1064,14 +1069,14 @@ class Qwen4ExpForConditionalGeneration(
     def get_mamba_state_dtype_from_config(
         cls,
         sonar_config: SonarConfig,
-    ) -> tuple[torch.dtype, torch.dtype]:
+    ) -> tuple[torch.dtype, ...]:
         return Qwen4ExpForCausalLM.get_mamba_state_dtype_from_config(sonar_config)
 
     @classmethod
     def get_mamba_state_shape_from_config(
         cls,
         sonar_config: SonarConfig,
-    ) -> tuple[tuple[int, int], tuple[int, int]]:
+    ) -> MambaStateShapes:
         return Qwen4ExpForCausalLM.get_mamba_state_shape_from_config(sonar_config)
 
     @classmethod

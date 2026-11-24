@@ -66,6 +66,7 @@ def _make_layer(gqa_interleaved_layout: bool):
     layer.gqa_interleaved_layout = gqa_interleaved_layout
     layer.qkvz_layout = "interleaved" if gqa_interleaved_layout else "flat"
     layer.use_aiter_fused_gdn_decode = False
+    layer.use_replayssm = False
 
     layer.calls = []
     layer._forward_core_decode_aiter = lambda **kw: layer.calls.append("aiter")
@@ -99,6 +100,14 @@ def test_pure_decode_takes_the_fast_path(gqa_interleaved_layout: bool) -> None:
     """Both packings reach the fast path; flat used to be guarded out."""
     layer = _make_layer(gqa_interleaved_layout)
     assert _run(layer, _make_metadata()) == "aiter"
+
+
+@pytest.mark.parametrize("gqa_interleaved_layout", [True, False])
+def test_replayssm_decode_skips_the_fast_path(gqa_interleaved_layout: bool) -> None:
+    """ReplaySSM decodes through its ring kernel in `_forward_core`."""
+    layer = _make_layer(gqa_interleaved_layout)
+    layer.use_replayssm = True
+    assert _run(layer, _make_metadata()) == "generic"
 
 
 @pytest.mark.parametrize("gqa_interleaved_layout", [True, False])
@@ -335,7 +344,9 @@ def test_hip_prefill_backend_without_kernel():
 @pytest.mark.parametrize("heads", [2, 4, 8, 16])
 @pytest.mark.parametrize("decodes", [1, 6, 33, 64])
 @torch.inference_mode()
-def test_fused_decode_matches_unfused(ratio, qkvz_layout, state_dtype, heads, decodes, default_sonar_config):
+def test_fused_decode_matches_unfused(
+    ratio, qkvz_layout, state_dtype, heads, decodes, default_sonar_config
+):
     """The fused AITER decode (conv1d + recurrence + gated RMSNorm) matches the
     unfused AITER decode followed by `RMSNormGated`, output and both states."""
     from sonar.model_executor.layers.layernorm import RMSNormGated
@@ -349,13 +360,17 @@ def test_fused_decode_matches_unfused(ratio, qkvz_layout, state_dtype, heads, de
     dim = 128
     v_heads = heads * ratio
     qkv_dim = (2 * heads + v_heads) * dim
-    conv_shape, ssm_shape = MambaStateShapeCalculator.gated_delta_net_state_shape(1, heads, v_heads, dim, dim, 4)
+    conv_shape, ssm_shape = MambaStateShapeCalculator.gated_delta_net_state_shape(
+        1, heads, v_heads, dim, dim, 4
+    )
     pool = 2 * decodes + 1
     conv_state = 0.05 * torch.randn(pool, *conv_shape, device="cuda").bfloat16()
     ssm_state = (0.05 * torch.randn(pool, *ssm_shape, device="cuda")).to(state_dtype)
     qkvz = (0.1 * torch.randn(decodes, qkv_dim + v_heads * dim)).bfloat16().cuda()
     ba = (0.1 * torch.randn(decodes, 2 * v_heads)).bfloat16().cuda()
-    norm = RMSNormGated(dim, eps=1e-6, norm_before_gate=True, activation="silu", device="cuda").bfloat16()
+    norm = RMSNormGated(
+        dim, eps=1e-6, norm_before_gate=True, activation="silu", device="cuda"
+    ).bfloat16()
     norm.weight.uniform_(0.5, 1.5)
     layer = types.SimpleNamespace(
         prefix=PREFIX,
@@ -370,9 +385,14 @@ def test_fused_decode_matches_unfused(ratio, qkvz_layout, state_dtype, heads, de
         activation="silu",
         A_log=0.1 * torch.randn(v_heads, device="cuda"),
         dt_bias=0.1 * torch.randn(v_heads, device="cuda").bfloat16(),
-        conv1d=types.SimpleNamespace(weight=(0.1 * torch.randn(qkv_dim, 1, 4)).bfloat16().cuda(), bias=None),
+        conv1d=types.SimpleNamespace(
+            weight=(0.1 * torch.randn(qkv_dim, 1, 4)).bfloat16().cuda(), bias=None
+        ),
         norm=norm,
-        _aiter_fused_conv_bias=torch.zeros(qkv_dim, device="cuda", dtype=torch.bfloat16),
+        _aiter_fused_conv_bias=torch.zeros(
+            qkv_dim, device="cuda", dtype=torch.bfloat16
+        ),
+        use_replayssm=False,
     )
     for name in (
         "_forward_core_rocm",
@@ -383,8 +403,13 @@ def test_fused_decode_matches_unfused(ratio, qkvz_layout, state_dtype, heads, de
         setattr(layer, name, types.MethodType(method, layer))
     meta = _make_metadata(
         num_decodes=decodes,
-        non_spec_query_start_loc=torch.arange(decodes + 1, device="cuda", dtype=torch.int32),
-        non_spec_state_indices_tensor=torch.randperm(pool - 1, device="cuda")[:decodes].int() + 1,
+        non_spec_query_start_loc=torch.arange(
+            decodes + 1, device="cuda", dtype=torch.int32
+        ),
+        non_spec_state_indices_tensor=torch.randperm(pool - 1, device="cuda")[
+            :decodes
+        ].int()
+        + 1,
     )
     ctx = types.SimpleNamespace(attn_metadata={PREFIX: meta})
 
@@ -394,7 +419,9 @@ def test_fused_decode_matches_unfused(ratio, qkvz_layout, state_dtype, heads, de
         layer.kv_cache = (conv_state.clone(), ssm_state.clone())
         out = torch.empty(decodes, v_heads, dim, device="cuda", dtype=torch.bfloat16)
         z = None if fused else torch.empty_like(out)
-        with patch.object(qwen_gdn_linear_attn, "get_forward_context", return_value=ctx):
+        with patch.object(
+            qwen_gdn_linear_attn, "get_forward_context", return_value=ctx
+        ):
             layer._forward_core_rocm(qkvz=qkvz, ba=ba, z_out=z, core_attn_out=out)
         # forward_cuda: the Triton kernel ROCm enables for unquantized models.
         results.append((out if fused else norm.forward_cuda(out, z), *layer.kv_cache))
