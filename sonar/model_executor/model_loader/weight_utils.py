@@ -27,7 +27,7 @@ import regex as re
 import torch
 from safetensors.torch import load, load_file, safe_open
 from tqdm.auto import tqdm
-from transformers.utils import SAFE_WEIGHTS_INDEX_NAME
+from transformers.utils import SAFE_WEIGHTS_INDEX_NAME, SAFE_WEIGHTS_NAME
 
 from sonar import envs
 from sonar.config import ModelConfig
@@ -563,6 +563,13 @@ def filter_duplicate_safetensors_files(hf_weights_files: list[str], hf_folder: s
     missing_files = {f for f in weight_files_in_index if not os.path.isfile(f)}
     if missing_files:
         raise FileNotFoundError(f"Weight files referenced in index but missing: {missing_files}")
+    dropped = set(hf_weights_files) - set(weight_files_in_index)
+    if any(os.path.basename(f) == SAFE_WEIGHTS_NAME for f in dropped):
+        logger.warning_once(
+            "Ignoring %s because it is not listed in %s. Other tools may load it instead of the indexed shards.",
+            SAFE_WEIGHTS_NAME,
+            index_file,
+        )
     # Take the files from the index, which may list some in a subdirectory.
     return weight_files_in_index
 
