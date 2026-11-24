@@ -19,7 +19,7 @@ from sonar.forward_context import get_forward_context
 from sonar.logger import init_logger
 from sonar.model_executor.model_loader.weight_utils import default_weight_loader
 from sonar.model_executor.utils import set_weight_attrs
-from sonar.models.hy_v4_flash.nvidia.engram_ops import (
+from sonar.models.hy_v4_flash.common.engram_ops import (
     gated_update,
     lookup_norm,
     ngram_hashes,

@@ -60,14 +60,18 @@ def _prepare_dfly_inputs_kernel(
     max_model_len = tl.load(max_model_len_ptr)
 
     # Rows past num_reqs are padding: every load below is masked off for them.
-    req_state_idx = tl.load(idx_mapping_ptr + req_idx, mask=is_real, other=-1).to(tl.int64)
+    req_state_idx = tl.load(idx_mapping_ptr + req_idx, mask=is_real, other=-1).to(
+        tl.int64
+    )
     query_end = tl.load(target_query_start_loc_ptr + req_idx + 1, mask=is_real, other=0)
     num_rejected = tl.load(num_rejected_ptr + req_idx, mask=is_real, other=0)
     source_row = tl.where(is_real, query_end - num_rejected - 1, 0).to(tl.int64)
     anchor = tl.load(target_positions_ptr + source_row, mask=is_real, other=-1) + 1
     num_sampled = tl.load(num_sampled_ptr + req_idx, mask=is_real, other=0)
     active = is_real & (num_sampled > 0) & (anchor + QUERY_WIDTH <= max_model_len)
-    bonus = tl.load(last_sampled_ptr + req_state_idx * last_sampled_stride, mask=active, other=0).to(tl.int32)
+    bonus = tl.load(
+        last_sampled_ptr + req_state_idx * last_sampled_stride, mask=active, other=0
+    ).to(tl.int32)
     tl.store(
         out_temperature_ptr + req_state_idx,
         tl.load(temperature_ptr + req_state_idx, mask=is_real),
@@ -138,7 +142,9 @@ def _dfly_query_slots_kernel(
     block_idx = positions // block_size
     valid = active & (positions < max_model_len) & (block_idx < num_blocks_per_req)
     block_id = tl.load(
-        block_table_ptr + req_idx * block_table_stride + tl.minimum(block_idx, num_blocks_per_req - 1),
+        block_table_ptr
+        + req_idx * block_table_stride
+        + tl.minimum(block_idx, num_blocks_per_req - 1),
         mask=in_block & valid,
         other=0,
     ).to(tl.int64)
@@ -179,8 +185,14 @@ def _build_dfly_reuse_indices_kernel(
     anchor = tl.load(anchors_ptr + req_idx)
     source_row = tl.load(source_rows_ptr + req_idx).to(tl.int64)
     slot = tl.load(layer_snapshot_slots_ptr + layer).to(tl.int64)
-    history_ptr = snapshot_ptr + slot * snapshot_slot_stride + source_row * snapshot_row_stride
-    out_row = out_ptr + layer * out_layer_stride + (req_idx * QUERY_WIDTH + query_offset).to(tl.int64) * out_row_stride
+    history_ptr = (
+        snapshot_ptr + slot * snapshot_slot_stride + source_row * snapshot_row_stride
+    )
+    out_row = (
+        out_ptr
+        + layer * out_layer_stride
+        + (req_idx * QUERY_WIDTH + query_offset).to(tl.int64) * out_row_stride
+    )
     window_start = anchor - LOCAL_WINDOW
     for i in range(0, OUT_WIDTH, BLOCK_SIZE):
         cols = i + tl.arange(0, BLOCK_SIZE)

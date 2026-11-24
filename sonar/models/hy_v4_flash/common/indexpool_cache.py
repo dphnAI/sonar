@@ -137,7 +137,9 @@ class IndexPoolCache(DeepseekV32IndexerCache):
             head_size=self.head_dim,
             dtype=self.dtype,
             cache_role=SparseCacheRole.INDEXER,
-            block_size=lcm(self.cache_config.block_size, self.ratio * POOL_PAGE_SIZE, ring),
+            block_size=lcm(
+                self.cache_config.block_size, self.ratio * POOL_PAGE_SIZE, ring
+            ),
             tokens_per_state=self.ratio,
         )
         return FullAttentionManager.layer_config(spec)

@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from dataclasses import replace
+from typing import TYPE_CHECKING
 
 import torch
 from torch import nn
@@ -9,13 +10,21 @@ from sonar.config import SonarConfig
 from sonar.v1.kv_cache_interface import KVCacheConfig, MLAAttentionSpec
 from sonar.v1.worker.utils import customize_attention_spec
 
-from .attention import HYV4MLAAttention
-from .dfly import HYV4DFlyForCausalLM
 from .dfly_inputs import build_dfly_reuse_indices
+
+if TYPE_CHECKING:
+    from sonar.models.hy_v4.nvidia.attention import HYV4MLAAttention
+    from sonar.models.hy_v4.nvidia.dfly import HYV4DFlyForCausalLM
 
 
 class HYV4DFlyTargetReuse:
-    def __init__(self, target: nn.Module, draft: HYV4DFlyForCausalLM, sonar_config: SonarConfig):
+    def __init__(
+        self,
+        target: nn.Module,
+        draft: "HYV4DFlyForCausalLM",
+        sonar_config: SonarConfig,
+        attention_cls: type["HYV4MLAAttention"],
+    ):
         config = draft.config
         if sonar_config.cache_config.cache_dtype not in (
             "auto",
@@ -23,7 +32,11 @@ class HYV4DFlyTargetReuse:
             "fp8_ds_mla",
         ):
             raise ValueError("DFly requires BF16 or fp8_ds_mla MLA KV cache")
-        language_model = target.get_language_model() if hasattr(target, "get_language_model") else target
+        language_model = (
+            target.get_language_model()
+            if hasattr(target, "get_language_model")
+            else target
+        )
         target_layers = language_model.model.layers
         self.index_layers: dict[int, HYV4MLAAttention] = {}
         self.layer_pairs: list[tuple[HYV4MLAAttention, HYV4MLAAttention]] = []
@@ -31,18 +44,26 @@ class HYV4DFlyTargetReuse:
         self.draft = draft
         self.config = config
 
-        def target_attention(index: int) -> HYV4MLAAttention:
+        def target_attention(index: int) -> "HYV4MLAAttention":
             attn = target_layers[index].self_attn
-            if not isinstance(attn, HYV4MLAAttention):
+            if not isinstance(attn, attention_cls):
                 raise ValueError(f"DFly target layer {index} is not HYV4 MLA")
             return attn
 
         for index in config.target_index_layer:
             attn = target_attention(index)
-            if attn.indexer is None or attn.skip_topk or attn.topk_indices_buffer is None:
-                raise ValueError(f"DFly target index layer {index} must run its own indexer")
+            if (
+                attn.indexer is None
+                or attn.skip_topk
+                or attn.topk_indices_buffer is None
+            ):
+                raise ValueError(
+                    f"DFly target index layer {index} must run its own indexer"
+                )
             if attn.topk_indices_buffer.shape[-1] != config.target_index_topk:
-                raise ValueError(f"DFly target index layer {index} has incompatible top-k width")
+                raise ValueError(
+                    f"DFly target index layer {index} has incompatible top-k width"
+                )
             self.index_layers[index] = attn
         for layer, index in zip(draft.model.layers, config.target_kv_layers):
             source, dest = target_attention(index), layer.self_attn
@@ -68,8 +89,13 @@ class HYV4DFlyTargetReuse:
                     )
                 )
             if storage_specs[0] != storage_specs[1]:
-                raise ValueError(f"DFly target KV layer {index} has incompatible cache spec")
-            if source.learnable_sink and not source.mla_attn.get_attn_backend().supports_sink():
+                raise ValueError(
+                    f"DFly target KV layer {index} has incompatible cache spec"
+                )
+            if (
+                source.learnable_sink
+                and not source.mla_attn.get_attn_backend().supports_sink()
+            ):
                 raise ValueError("DFly target backend must apply its learnable sink")
             self.layer_pairs.append((source, dest))
             self.aliases[dest.mla_attn.layer_name] = source.mla_attn.layer_name
@@ -104,14 +130,22 @@ class HYV4DFlyTargetReuse:
         KV cache is being allocated and bound.
         """
         for source, dest in self.layer_pairs:
-            dest.mla_attn.kv_sharing_target_layer_name = source.mla_attn.layer_name if enabled else None
+            dest.mla_attn.kv_sharing_target_layer_name = (
+                source.mla_attn.layer_name if enabled else None
+            )
 
     def validate_groups(self, config: KVCacheConfig) -> None:
         self._set_storage_aliases(True)
-        groups = {name: i for i, group in enumerate(config.kv_cache_groups) for name in group.layer_names}
+        groups = {
+            name: i
+            for i, group in enumerate(config.kv_cache_groups)
+            for name in group.layer_names
+        }
         for draft, target in self.aliases.items():
             if draft not in groups or groups[draft] != groups.get(target):
-                raise ValueError(f"DFly alias {draft} and {target} must share a KV group")
+                raise ValueError(
+                    f"DFly alias {draft} and {target} must share a KV group"
+                )
 
     def validate_storage(self) -> None:
         for source, dest in self.layer_pairs:
@@ -123,7 +157,9 @@ class HYV4DFlyTargetReuse:
                 or a.stride() != b.stride()
                 or a.dtype != b.dtype
             ):
-                raise ValueError("DFly query and target KV must alias the same local layout")
+                raise ValueError(
+                    "DFly query and target KV must alias the same local layout"
+                )
         self._set_storage_aliases(False)
 
     def update_indices(

@@ -24,6 +24,7 @@ from sonar.model_executor.models.utils import (
     init_sonar_registered_model,
     maybe_prefix,
 )
+from sonar.models.hy_v4.weight_utils import HYV4_PACKED_MODULES_MAPPING
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import MultiModalFeatureSpec
 from sonar.transformers_utils.processors.hy_v4 import (
@@ -37,7 +38,6 @@ from .mm_preprocess import (
     HYV4VLMultiModalProcessor,
     HYV4VLProcessingInfo,
 )
-from .model import HYV4ForCausalLM
 from .vision import HYV4VisionTransformer
 from .vl_cudagraph import HYV4VLEncoderCudaGraphMixin
 
@@ -75,7 +75,7 @@ class HYV4VLForConditionalGeneration(
     language_model_architecture = "HYV4ForCausalLM"
 
     packed_modules_mapping = {
-        **HYV4ForCausalLM.packed_modules_mapping,
+        **HYV4_PACKED_MODULES_MAPPING,
         "qkv": ["q_proj", "k_proj", "v_proj"],
     }
     hf_to_sonar_mapper = WeightsMapper(
@@ -104,7 +104,9 @@ class HYV4VLForConditionalGeneration(
         self.model_config = sonar_config.model_config
         self.config = sonar_config.model_config.hf_config
         self.multimodal_config = sonar_config.model_config.get_multimodal_config()
-        enabled = any(self.multimodal_config.get_limit_per_prompt(m) for m in ("image", "video"))
+        enabled = any(
+            self.multimodal_config.get_limit_per_prompt(m) for m in ("image", "video")
+        )
         with self._mark_tower_model(sonar_config, {"image", "video"}):
             self.visual = None
             if enabled:
@@ -122,14 +124,20 @@ class HYV4VLForConditionalGeneration(
                 architectures=[self.language_model_architecture],
                 prefix=maybe_prefix(prefix, "language_model"),
             )
-        self.make_empty_intermediate_tensors = self.language_model.make_empty_intermediate_tensors
+        self.make_empty_intermediate_tensors = (
+            self.language_model.make_empty_intermediate_tensors
+        )
 
-    def _parse_and_validate_image_input(self, **kwargs: object) -> HYV4VLImagePixelInputs | None:
+    def _parse_and_validate_image_input(
+        self, **kwargs: object
+    ) -> HYV4VLImagePixelInputs | None:
         pixel_values = kwargs.pop("pixel_values", None)
         if pixel_values is None:
             return None
         if isinstance(pixel_values, list):
-            pixel_values = torch.cat([item.reshape(-1, item.shape[-1]) for item in pixel_values])
+            pixel_values = torch.cat(
+                [item.reshape(-1, item.shape[-1]) for item in pixel_values]
+            )
         elif isinstance(pixel_values, torch.Tensor) and pixel_values.ndim > 0:
             pixel_values = pixel_values.reshape(-1, pixel_values.shape[-1])
         grid = kwargs.pop("image_grid_thw", None)
@@ -144,12 +152,16 @@ class HYV4VLForConditionalGeneration(
             resolve_bindings={"cps": config.num_channels * config.patch_size**2},
         )
 
-    def _parse_and_validate_video_input(self, **kwargs: object) -> HYV4VLVideoPixelInputs | None:
+    def _parse_and_validate_video_input(
+        self, **kwargs: object
+    ) -> HYV4VLVideoPixelInputs | None:
         pixel_values = kwargs.pop("pixel_values_videos", None)
         if pixel_values is None:
             return None
         if isinstance(pixel_values, list):
-            pixel_values = torch.cat([item.reshape(-1, item.shape[-1]) for item in pixel_values])
+            pixel_values = torch.cat(
+                [item.reshape(-1, item.shape[-1]) for item in pixel_values]
+            )
         elif isinstance(pixel_values, torch.Tensor) and pixel_values.ndim > 0:
             pixel_values = pixel_values.reshape(-1, pixel_values.shape[-1])
         grid = kwargs.pop("video_grid_thw", None)
@@ -165,7 +177,10 @@ class HYV4VLForConditionalGeneration(
         )
 
     def embed_multimodal(self, **kwargs: object) -> MultiModalEmbeddings:
-        if kwargs.get("image_embeds") is not None or kwargs.get("video_embeds") is not None:
+        if (
+            kwargs.get("image_embeds") is not None
+            or kwargs.get("video_embeds") is not None
+        ):
             raise ValueError("HYV4 VL does not support precomputed visual embeddings")
         outputs = []
         parsers = {
@@ -177,15 +192,22 @@ class HYV4VLForConditionalGeneration(
                 continue
             modality, parse_input = parsers[key]
             if self.visual is None:
-                raise ValueError("HYV4 visual inputs are disabled by limit_mm_per_prompt")
+                raise ValueError(
+                    "HYV4 visual inputs are disabled by limit_mm_per_prompt"
+                )
             mm_input = parse_input(**kwargs)
             assert mm_input is not None
             grids = mm_input[f"{modality}_grid_thw"].tolist()
-            counts = [vision_token_count(g, self.config.vision_config, modality) for g in grids]
+            counts = [
+                vision_token_count(g, self.config.vision_config, modality)
+                for g in grids
+            ]
             embeds = self.visual(mm_input[key], grids)
             for embedding, count in zip(embeds, counts, strict=True):
                 if embedding.shape != (count, self.config.text_config.hidden_size):
-                    raise ValueError(f"{modality} visual embeddings do not match token grid")
+                    raise ValueError(
+                        f"{modality} visual embeddings do not match token grid"
+                    )
             outputs.extend(embeds)
         return tuple(outputs)
 
@@ -199,7 +221,9 @@ class HYV4VLForConditionalGeneration(
     ):
         if intermediate_tensors is not None:
             inputs_embeds = None
-        return self.language_model(input_ids, positions, intermediate_tensors, inputs_embeds)
+        return self.language_model(
+            input_ids, positions, intermediate_tensors, inputs_embeds
+        )
 
     def compute_logits(self, hidden_states):
         return self.language_model.compute_logits(hidden_states)
@@ -230,7 +254,9 @@ class HYV4VLForConditionalGeneration(
         positions = torch.arange(len(input_tokens)).repeat(3, 1)
         if not input_tokens or not mm_features:
             return positions, 0
-        data = MultiModalFeatureSpec.gather_kwargs(mm_features, {"image_grid_thw", "video_grid_thw"})
+        data = MultiModalFeatureSpec.gather_kwargs(
+            mm_features, {"image_grid_thw", "video_grid_thw"}
+        )
         image_grids = [grid.tolist() for grid in data.get("image_grid_thw", [])]
         video_grids = [grid.tolist() for grid in data.get("video_grid_thw", [])]
         config = self.config
@@ -250,23 +276,32 @@ class HYV4VLForConditionalGeneration(
                 elif input_tokens[scan] == config.video_end_token_id:
                     inside_video = False
                 scan += 1
-            is_video = inside_video or (image_index + 1 >= len(image_grids) and video_index + 1 < len(video_grids))
+            is_video = inside_video or (
+                image_index + 1 >= len(image_grids)
+                and video_index + 1 < len(video_grids)
+            )
             if is_video:
                 video_index += 1
                 if video_index >= len(video_grids):
                     raise ValueError("Video placeholders do not match video_grid_thw")
-                frames, rows, cols = vision_token_grid(video_grids[video_index], vision, "video")
+                frames, rows, cols = vision_token_grid(
+                    video_grids[video_index], vision, "video"
+                )
             else:
                 image_index += 1
                 if image_index >= len(image_grids):
                     raise ValueError("Image placeholders do not match image_grid_thw")
-                frames, rows, cols = vision_token_grid(image_grids[image_index], vision, "image")
+                frames, rows, cols = vision_token_grid(
+                    image_grids[image_index], vision, "image"
+                )
             if mm_index + frames > len(starts) or mm_index + frames > len(ends):
                 raise ValueError("Missing HYV4 image/frame boundary tokens")
             extra = int(bool(vision.cat_extra_token))
             pos = marker + 1 + extra
             if start_pos < pos:
-                positions[:, start_pos:pos] = torch.arange(pos - start_pos) + start_index
+                positions[:, start_pos:pos] = (
+                    torch.arange(pos - start_pos) + start_index
+                )
                 start_index += pos - start_pos
             count = rows * cols
             for frame in range(frames):
@@ -276,20 +311,29 @@ class HYV4VLForConditionalGeneration(
                 if end + extra != ends[mm_index + frame] or not torch.all(
                     tokens[begin - extra : end + extra] == pad_id
                 ):
-                    raise ValueError("HYV4 visual placeholders do not match frame boundaries and grid")
+                    raise ValueError(
+                        "HYV4 visual placeholders do not match "
+                        "frame boundaries and grid"
+                    )
                 positions[0, begin:end] = start_index
-                positions[1, begin:end] = torch.arange(rows).repeat_interleave(cols) + start_index
+                positions[1, begin:end] = (
+                    torch.arange(rows).repeat_interleave(cols) + start_index
+                )
                 positions[2, begin:end] = torch.arange(cols).repeat(rows) + start_index
                 start_index += max(rows, cols)
                 if is_video and frame + 1 < frames:
                     bridge_start = ends[mm_index + frame]
                     bridge_end = starts[mm_index + frame + 1] + 1
-                    positions[:, bridge_start:bridge_end] = torch.arange(bridge_end - bridge_start) + start_index
+                    positions[:, bridge_start:bridge_end] = (
+                        torch.arange(bridge_end - bridge_start) + start_index
+                    )
                     start_index += bridge_end - bridge_start
             start_pos = ends[mm_index + frames - 1] if is_video else pos + count
             mm_index += frames
         if start_pos < len(input_tokens):
-            positions[:, start_pos:] = torch.arange(len(input_tokens) - start_pos) + start_index
+            positions[:, start_pos:] = (
+                torch.arange(len(input_tokens) - start_pos) + start_index
+            )
         if image_index + 1 != len(image_grids) or video_index + 1 != len(video_grids):
             raise ValueError("Unused HYV4 media grids after position construction")
         return positions, int(positions.max()) + 1 - len(input_tokens)
