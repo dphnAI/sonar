@@ -13,7 +13,6 @@ from unittest.mock import patch
 
 import torch
 import torch.nn as nn
-from torch._dynamo.symbolic_convert import InliningInstructionTranslator
 
 import sonar.envs as envs
 from sonar.compilation.counter import compilation_counter
@@ -633,6 +632,8 @@ def _support_torch_compile(
         # the function by calling InliningInstructionTranslator.inline_call_
         # we hijack this function to know all the functions called
         # during Dynamo tracing, and their corresponding files
+        from torch._dynamo.symbolic_convert import InliningInstructionTranslator
+
         inline_call = InliningInstructionTranslator.inline_call_
 
         def patched_inline_call(self_: Any) -> Any:
