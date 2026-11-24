@@ -206,8 +206,17 @@ class CacheConfig:
     """The finest token boundary (in tokens) a prefix-cache hit can land on.
 
     Prefix-cache keys are computed every `prefix_match_unit` tokens. It can
-    be set finer than the physical KV cache block sizes as long as every KV
-    cache group's `block_size` is divisible by it.
+    be set finer than the physical KV cache block sizes (e.g. 32 vs a
+    1024-token hybrid-model block) as long as every KV cache group's
+    `block_size` is divisible by it, enabling cache hits at boundaries
+    inside a physical block. It controls matching granularity only, not how
+    often states are stored.
+
+    An explicit value fails at startup if prefix-cache hits would fall back
+    to the scheduler block size (for example, when a sliding-window group
+    requires block-aligned lookups).
+
+    This equals to the `hash_block_size` used throughout the KV cache code.
     """
     gpu_memory_utilization: float | None = Field(default=None, gt=0, le=1)
     """The fraction of GPU memory to be used for the model executor, which can
