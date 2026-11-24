@@ -37,7 +37,6 @@ from sonar.v1.kv_offload.base import (
     OffloadKey,
     OffloadPolicy,
     ReqContext,
-    RequestOffloadingContext,
     ScheduleEndContext,
     StoreTrigger,
     TierFilter,
@@ -52,6 +51,7 @@ from sonar.v1.kv_offload.tiering.backpressure import EMABackpressureDetector
 from sonar.v1.kv_offload.tiering.base import (
     JobResult,
     SecondaryTierManager,
+    SecondaryTierRequestContext,
     TieringOffloadingMetrics,
     TransferJob,
 )
@@ -156,8 +156,8 @@ class MetricsSecondaryTierManager(SecondaryTierManager):
     def drain_jobs(self) -> None:
         return
 
-    def on_new_request(self, req_context: ReqContext) -> RequestOffloadingContext:
-        return RequestOffloadingContext()
+    def on_new_request(self, req_context: ReqContext) -> SecondaryTierRequestContext:
+        return SecondaryTierRequestContext()
 
     def get_stats(self) -> OffloadingConnectorStats | None:
         stats = self.stats
@@ -1290,7 +1290,7 @@ class TestTieringOffloadingManager:
         monkeypatch.setattr(
             self.secondary_tier1,
             "on_new_request",
-            lambda req_context: RequestOffloadingContext(policy=OffloadPolicy.REQUEST_LEVEL),
+            lambda req_context: SecondaryTierRequestContext(policy=OffloadPolicy.REQUEST_LEVEL),
         )
 
         ctx = ReqContext(req_id="req_policy_lifecycle_2")
@@ -1324,7 +1324,7 @@ class TestTieringOffloadingManager:
         monkeypatch.setattr(
             self.secondary_tier1,
             "on_new_request",
-            lambda req_context: RequestOffloadingContext(policy=OffloadPolicy.REQUEST_LEVEL),
+            lambda req_context: SecondaryTierRequestContext(policy=OffloadPolicy.REQUEST_LEVEL),
         )
 
         ctx = ReqContext(req_id="req_cascade")
@@ -1358,7 +1358,7 @@ class TestTieringOffloadingManager:
         monkeypatch.setattr(
             self.secondary_tier1,
             "on_new_request",
-            lambda req_context: RequestOffloadingContext(policy=OffloadPolicy.REQUEST_LEVEL),
+            lambda req_context: SecondaryTierRequestContext(policy=OffloadPolicy.REQUEST_LEVEL),
         )
         ctx = ReqContext(req_id=req_id)
         self.manager.on_new_request(ctx)
@@ -1488,7 +1488,7 @@ class TestTieringOffloadingManager:
         monkeypatch.setattr(
             self.secondary_tier1,
             "on_new_request",
-            lambda req_context: RequestOffloadingContext(policy=OffloadPolicy.REQUEST_LEVEL),
+            lambda req_context: SecondaryTierRequestContext(policy=OffloadPolicy.REQUEST_LEVEL),
         )
         rl_ctx = ReqContext(req_id="rl")
         self.manager.on_new_request(rl_ctx)
