@@ -401,16 +401,6 @@ class BeamSearchOfflineMixin(OfflineInferenceMixin):
                 tokenizer=tokenizer,
                 vocab_size=vocab_size,
             )
-        elif backend_name == "lm-format-enforcer":
-            from sonar.v1.structured_output.backend_lm_format_enforcer import (
-                LMFormatEnforcerBackend,
-            )
-
-            backend = LMFormatEnforcerBackend(
-                sonar_config=sonar_config,
-                tokenizer=tokenizer,
-                vocab_size=vocab_size,
-            )
         else:
             raise ValueError(f"Unsupported structured output backend: {backend_name}")
 

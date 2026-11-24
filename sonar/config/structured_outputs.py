@@ -6,11 +6,8 @@ from typing import Literal, Self
 from pydantic import model_validator
 
 from sonar.config.utils import CompileFactors, config
-from sonar.logger import init_logger
 
-logger = init_logger(__name__)
-
-StructuredOutputsBackend = Literal["auto", "xgrammar", "guidance", "outlines", "lm-format-enforcer"]
+StructuredOutputsBackend = Literal["auto", "xgrammar", "guidance", "outlines"]
 
 
 @config
@@ -21,9 +18,7 @@ class StructuredOutputsConfig:
     """Which engine will be used for structured outputs (e.g. JSON schema,
     regex, etc) by default. With "auto", we will make opinionated choices
     based on request contents and what the backend libraries currently support,
-    so the behavior is subject to change in each release.
-    The "lm-format-enforcer" backend is deprecated and will be removed in
-    v0.35.0. Use "auto", "xgrammar", or "guidance" instead."""
+    so the behavior is subject to change in each release."""
     disable_any_whitespace: bool = False
     """If `True`, json output will always be compact without any whitespace.
     If `False`, the model may generate whitespace between JSON fields,
@@ -56,13 +51,8 @@ class StructuredOutputsConfig:
         if self.disable_any_whitespace and self.backend not in ("xgrammar", "guidance"):
             raise ValueError("disable_any_whitespace is only supported for xgrammar and guidance backends.")
         if self.disable_additional_properties and self.backend != "guidance":
-            raise ValueError("disable_additional_properties is only supported for the guidance backend.")
-        if self.backend == "lm-format-enforcer":
-            logger.warning_once(
-                "The lm-format-enforcer structured outputs backend is deprecated "
-                "and will be removed in v0.35.0. Use auto, xgrammar, or guidance "
-                "instead. See https://sonar.dphn.ai/features/"
-                "structured_outputs/#migrating-from-lm-format-enforcer "
-                "for migration guidance."
+            raise ValueError(
+                "disable_additional_properties is only supported "
+                "for the guidance backend."
             )
         return self

@@ -9,9 +9,6 @@ from transformers import AutoTokenizer
 
 from sonar.config import DeviceConfig, SonarConfig
 from sonar.v1.structured_output.backend_guidance import GuidanceBackend
-from sonar.v1.structured_output.backend_lm_format_enforcer import (
-    LMFormatEnforcerBackend,
-)
 from sonar.v1.structured_output.backend_outlines import OutlinesBackend
 from sonar.v1.structured_output.backend_types import (
     StructuredOutputBackend,
@@ -26,13 +23,11 @@ BACKENDS = (
     pytest.param("xgrammar", id="xgrammar"),
     pytest.param("guidance", id="guidance"),
     pytest.param("outlines", id="outlines"),
-    pytest.param("lm-format-enforcer", id="lm-format-enforcer"),
 )
 BACKEND_CLASSES: dict[str, Callable[..., StructuredOutputBackend]] = {
     "xgrammar": XgrammarBackend,
     "guidance": GuidanceBackend,
     "outlines": OutlinesBackend,
-    "lm-format-enforcer": LMFormatEnforcerBackend,
 }
 
 
