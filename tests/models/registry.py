@@ -507,22 +507,15 @@ _TEXT_GENERATION_EXAMPLE_MODELS = {
     ),
     "SarvamMoEForCausalLM": _HfExamplesInfo(
         "sarvamai/sarvam-30b",
-        trust_remote_code=True,
         max_model_len=4096,
-        is_available_online=True,
+        min_transformers_version="5.24.0",
+        transformers_version_reason={"sonar": "Needs https://github.com/huggingface/transformers/pull/51023"},
     ),
     "SarvamMLAForCausalLM": _HfExamplesInfo(
         "sarvamai/sarvam-105b",
-        trust_remote_code=True,
         max_model_len=4096,
-        is_available_online=True,
-        max_transformers_version="5.3",
-        transformers_version_reason={
-            "hf": (
-                "Transformers v5.4 removed the ignore_keys param from "
-                "validate_rope(); Sonar patches validate_rope() and is unaffected"
-            )
-        },
+        min_transformers_version="5.24.0",
+        transformers_version_reason={"sonar": "Needs https://github.com/huggingface/transformers/pull/44569"},
     ),
     "SeedOssForCausalLM": _HfExamplesInfo("ByteDance-Seed/Seed-OSS-36B-Instruct"),
     "SmolLM3ForCausalLM": _HfExamplesInfo("HuggingFaceTB/SmolLM3-3B"),
