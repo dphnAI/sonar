@@ -917,6 +917,9 @@ async fn load_roundtrip_backends(case: &RoundtripCase) -> Result<sonar_chat::Loa
         LoadModelBackendsOptions {
             revision: case.revision.map(str::to_owned),
             renderer: RendererSelection::Auto,
+            // Roundtrips render and parse text only; some cases are multimodal
+            // checkpoints the Rust frontend serves only as text.
+            language_model_only: true,
             ..Default::default()
         },
     )
