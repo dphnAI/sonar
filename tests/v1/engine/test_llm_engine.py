@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, call
 
 import pytest
 
-from sonar import LLM
+from sonar import LLM, TokensPrompt
 from sonar.exceptions import ProfilerAlreadyActiveError
 from sonar.sampling_params import SamplingParams, StructuredOutputsParams
 from sonar.v1.engine.llm_engine import LLMEngine
@@ -239,6 +239,23 @@ def test_parallel_sampling(sonar_model, example_prompts) -> None:
         if len(completion_counts) != n:
             repeats = {txt: num for (txt, num) in completion_counts.items() if num > 1}
             raise AssertionError(f"{len(completion_counts)} unique completions; expected {n}. Repeats: {repeats}")
+
+
+def test_parallel_sampling_num_cached_tokens(sonar_runner) -> None:
+    """An `n>1` request reports prompt cache usage like an `n=1` request: a
+    child hitting blocks its sibling just wrote is not a prefix cache hit."""
+    prompt = TokensPrompt(prompt_token_ids=list(range(100, 220)))
+    params = SamplingParams(n=4, temperature=1.0, seed=0, max_tokens=1)
+    with _sonar_model(True, sonar_runner) as sonar_model:
+        llm: LLM = sonar_model.llm
+        [cold] = llm.generate(prompt, params)
+        [warm] = llm.generate(prompt, params)
+        [warm_n1] = llm.generate(prompt, SamplingParams(max_tokens=1))
+
+    assert warm_n1.num_cached_tokens > 0
+    assert cold.num_cached_tokens == 0
+    assert cold.num_cache_creation_tokens == warm_n1.num_cached_tokens
+    assert warm.num_cached_tokens == warm_n1.num_cached_tokens
 
 
 def test_engine_metrics(sonar_runner, example_prompts):
