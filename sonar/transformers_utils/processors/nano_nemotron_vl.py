@@ -24,9 +24,12 @@ from PIL import Image
 from transformers import BatchFeature, PreTrainedConfig, TensorType
 from transformers.image_transforms import to_pil_image
 
+from sonar import envs
+from sonar.exceptions import SONARValidationError
 from sonar.logger import init_logger
 from sonar.model_executor.models.parakeet import ParakeetExtractor
 from sonar.multimodal.inputs import AudioItem
+from sonar.multimodal.processing.context import is_profiling_media
 from sonar.multimodal.processing.processor import PromptUpdateDetails, cached_encode
 from sonar.multimodal.video_prune.evs import compute_retained_tokens_count
 from sonar.platforms import current_platform
@@ -267,6 +270,8 @@ def dynamic_preprocess(
         .permute(0, 2, 4, 1, 3, 5)
         .reshape(B * hp * wp, C, image_size, image_size)
     )
+    # Drop the resized buffer if rearranging the patches made a copy.
+    del resized_img
 
     if use_thumbnail and patches.shape[0] > 1:
         thumb = _bicubic_resize_and_normalize(
@@ -277,6 +282,7 @@ def dynamic_preprocess(
             do_cpu_normalize=do_cpu_normalize,
             dtype=dtype,
         )
+        del tensor
         patches = torch.cat([patches, thumb], dim=0)
 
     return patches
@@ -471,15 +477,18 @@ class DynamicResolutionImageTiler:
     def max_num_tokens_available(self, text_prompt_length: int) -> int:
         return self._max_model_len - text_prompt_length - 4
 
-    def _images_to_pixel_values_lst(
+    @dataclass(slots=True)
+    class DynamicResolutionParams:
+        media: Image.Image
+        num_tiles: int
+        num_embeddings: int
+        patch_size: tuple[int, int]
+
+    def get_image_tensors(
         self,
-        text_prompt_length: int,
-        images: list[Image.Image],
+        params_per_image: Sequence[DynamicResolutionParams],
         dtype: torch.dtype = torch.float32,
     ) -> tuple[list[torch.Tensor], list[int]]:
-        num_tokens_available = self.max_num_tokens_available(text_prompt_length)
-        params_per_image = self.compute_params(images, num_tokens_available)
-
         feature_sizes = []
         images = []
         for param in params_per_image:
@@ -488,13 +497,6 @@ class DynamicResolutionImageTiler:
                 images.append(t)
                 feature_sizes.append(param.num_embeddings)
         return images, feature_sizes
-
-    @dataclass(slots=True)
-    class DynamicResolutionParams:
-        media: Image.Image
-        num_tiles: int
-        num_embeddings: int
-        patch_size: tuple[int, int]
 
     def get_target_size(self, params: DynamicResolutionParams) -> tuple[int, int]:
         """Target (height, width) in pixels of the resized image."""
@@ -783,11 +785,72 @@ class BaseNanoNemotronVLProcessor(ABC):
 
         return num_patches * self.num_image_token
 
+    def _estimate_image_resize_bytes(
+        self,
+        images: Sequence[Image.Image],
+        resize_sizes: Sequence[tuple[int, int]],
+        pixels: int,
+        *,
+        concatenates: bool = False,
+    ) -> int:
+        if self.do_cpu_normalize:
+            dtype = self.dtype or torch.float32
+            itemsize = max(torch.float32.itemsize, dtype.itemsize)
+            scratch_pixels = max((image.width * image.height for image in images), default=0)
+            scratch_itemsize = torch.float32.itemsize
+        else:
+            itemsize = scratch_itemsize = torch.uint8.itemsize
+            # Reserve the RGB source copy and the larger of the horizontal
+            # interpolation buffer and the contiguous output's layout copy.
+            scratch_pixels = max(
+                (
+                    image.width * image.height + max(image.height, height) * width
+                    for image, (height, width) in zip(images, resize_sizes, strict=True)
+                ),
+                default=0,
+            )
+        output_bytes = pixels * 3 * itemsize
+        scratch_bytes = scratch_pixels * 3 * scratch_itemsize
+        # Resize working buffers are released before concatenating the tiles.
+        concat_bytes = output_bytes if concatenates else 0
+        return output_bytes + max(scratch_bytes, concat_bytes)
+
+    @staticmethod
+    def _validate_image_preprocessing_budget(size_bytes: int, limit: int) -> None:
+        if size_bytes > limit:
+            raise SONARValidationError(
+                "Image preprocessing exceeds SONAR_MAX_MEDIA_PREPROCESSING_BYTES="
+                f"{limit} (estimated {size_bytes} bytes).",
+                parameter="image",
+            )
+
     def _images_to_pixel_values_lst(
         self,
         images: list[Image.Image],
         max_num_tiles: int,
     ) -> list[torch.Tensor]:
+        limit = envs.SONAR_MAX_MEDIA_PREPROCESSING_BYTES
+        if limit > 0 and not is_profiling_media():
+            target_ratios = get_internvl_target_ratios(1, max_num_tiles)
+            tilings = [
+                calculate_internvl_targets(
+                    orig_width=image.width,
+                    orig_height=image.height,
+                    target_ratios=target_ratios,
+                    image_size=self.image_size,
+                    use_thumbnail=self.use_thumbnail,
+                )
+                for image in images
+            ]
+            num_patches = sum(count for count, _, _ in tilings)
+            size_bytes = self._estimate_image_resize_bytes(
+                images,
+                [(height, width) for _, width, height in tilings],
+                num_patches * self.image_size**2,
+                concatenates=(len(images) > 1 or (self.use_thumbnail and num_patches > 1)),
+            )
+            self._validate_image_preprocessing_budget(size_bytes, limit)
+
         return [
             dynamic_preprocess(
                 image,
@@ -816,18 +879,28 @@ class BaseNanoNemotronVLProcessor(ABC):
         if tiler := self.dynamic_tiler:
             sans_images = text[0].replace("<image>", "")
             text_prompt_length = len(self.tokenizer(sans_images, add_special_tokens=False).input_ids)
+            params = tiler.compute_params(images, tiler.max_num_tokens_available(text_prompt_length))
+            imgs_sizes = [tiler.get_target_size(p) for p in params]
+            limit = envs.SONAR_MAX_MEDIA_PREPROCESSING_BYTES
+            if limit > 0 and not is_profiling_media():
+                if self.device_resize:
+                    source_pixels = sum(p.media.width * p.media.height for p in params)
+                    size_bytes = source_pixels * 3 * torch.uint8.itemsize
+                else:
+                    resized_pixels = sum(height * width for height, width in imgs_sizes)
+                    size_bytes = self._estimate_image_resize_bytes(images, imgs_sizes, resized_pixels)
+                    output_dtype = (self.dtype or torch.float32) if self.do_cpu_normalize else torch.uint8
+                    # Packing retains resized images, rearranged patches, and the
+                    # concatenated output after the resize scratch is released.
+                    output_bytes = resized_pixels * 3 * output_dtype.itemsize
+                    size_bytes = max(size_bytes, 3 * output_bytes)
+                self._validate_image_preprocessing_budget(size_bytes, limit)
+            pixel_values: list[torch.Tensor] | torch.Tensor
             if self.device_resize:
-                params = tiler.compute_params(images, tiler.max_num_tokens_available(text_prompt_length))
                 pixel_values = [_pil_to_nhwc_tensor(p.media)[0] for p in params]
                 num_tokens_per_image = [p.num_embeddings for p in params]
-                imgs_sizes = [tiler.get_target_size(p) for p in params]
             else:
-                pixel_values_lst, num_tokens_per_image = tiler._images_to_pixel_values_lst(
-                    text_prompt_length=text_prompt_length,
-                    images=images,
-                    dtype=self.dtype,
-                )
-                imgs_sizes = [(pv.shape[-2], pv.shape[-1]) for pv in pixel_values_lst]
+                pixel_values_lst, num_tokens_per_image = tiler.get_image_tensors(params, dtype=self.dtype)
                 pixel_values = DynamicResolutionImageTiler.stack(pixel_values_lst, self.config.patch_size)[0]
             image_num_patches = torch.tensor(
                 [(height // self.config.patch_size) * (width // self.config.patch_size) for height, width in imgs_sizes]
@@ -1210,8 +1283,7 @@ class NanoNemotronVLProcessor(BaseNanoNemotronVLProcessor):
             )
         else:
             batch = BatchFeature(combined_inputs, tensor_type=return_tensors)
-            # allow images to be exempt from the BatchFeature validation:
-            # We will .stack() them in _parse_and_validate_image_input
+            # Raw images for device resize can have different shapes.
             batch.update(image_inputs)
         if raw_videos is not None:
             batch["pixel_values_raw_video"] = raw_videos

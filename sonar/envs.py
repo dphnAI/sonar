@@ -88,6 +88,7 @@ if TYPE_CHECKING:
     SONAR_MAX_EMBED_DECODE_BYTES: int = 2_147_483_648
     SONAR_MAX_IMAGE_PIXELS: int = 178_956_970
     SONAR_MAX_MEDIA_REQUEST_DECODE_BYTES: int = 715_827_880
+    SONAR_MAX_MEDIA_PREPROCESSING_BYTES: int = 715_827_880
     SONAR_VIDEO_LOADER_BACKEND: str = "opencv"
     SONAR_MEDIA_CONNECTOR: str = "http"
     SONAR_TARGET_DEVICE: str = "cuda"
@@ -994,6 +995,9 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # The default allows one image at the per-image pixel limit at 4 bytes
     # per pixel. Set to 0 to disable.
     "SONAR_MAX_MEDIA_REQUEST_DECODE_BYTES": lambda: int(os.getenv("SONAR_MAX_MEDIA_REQUEST_DECODE_BYTES", "715827880")),
+    # Maximum estimated bytes per prompt in supported media preprocessors.
+    # Set to 0 to disable the preprocessing checks.
+    "SONAR_MAX_MEDIA_PREPROCESSING_BYTES": lambda: int(os.getenv("SONAR_MAX_MEDIA_PREPROCESSING_BYTES", "715827880")),
     "SONAR_MAX_MEDIA_REQUEST_DOWNLOAD_SIZE_MB": lambda: int(
         os.getenv("SONAR_MAX_MEDIA_REQUEST_DOWNLOAD_SIZE_MB", "256")
     ),
@@ -2247,6 +2251,7 @@ def compile_factors() -> dict[str, object]:
         "SONAR_MAX_IMAGE_PIXELS",
         "SONAR_MAX_MEDIA_DOWNLOAD_SIZE_MB",
         "SONAR_MAX_MEDIA_REQUEST_DECODE_BYTES",
+        "SONAR_MAX_MEDIA_PREPROCESSING_BYTES",
         "SONAR_MAX_MEDIA_REQUEST_DOWNLOAD_SIZE_MB",
         "SONAR_VIDEO_LOADER_BACKEND",
         "SONAR_MEDIA_CONNECTOR",

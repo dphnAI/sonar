@@ -30,6 +30,7 @@ from sonar.distributed import (
 from sonar.model_executor.models.interfaces import supports_multimodal
 from sonar.multimodal import MULTIMODAL_REGISTRY, BatchedTensorInputs
 from sonar.multimodal.processing import BaseMultiModalProcessor, InputProcessingContext
+from sonar.multimodal.processing.context import profiling_media
 from sonar.multimodal.utils import group_and_batch_mm_kwargs
 from sonar.platforms import current_platform
 from sonar.tokenizers import cached_tokenizer_from_config
@@ -100,11 +101,13 @@ def create_batched_mm_kwargs(
     # video metadata will be added back to the resized video data here.
     token_prompt = get_token_prompt(processor, resized_mm_data)
 
-    mm_kwargs = processor(
-        prompt=token_prompt,
-        mm_items=processor.info.parse_mm_data(resized_mm_data),
-        hf_processor_mm_kwargs=processor_inputs.hf_processor_mm_kwargs,
-    )["mm_kwargs"].require_data()
+    # Exercise the full range of dummy tensor shapes as in startup profiling.
+    with profiling_media():
+        mm_kwargs = processor(
+            prompt=token_prompt,
+            mm_items=processor.info.parse_mm_data(resized_mm_data),
+            hf_processor_mm_kwargs=processor_inputs.hf_processor_mm_kwargs,
+        )["mm_kwargs"].require_data()
 
     return group_and_batch_mm_kwargs(
         [(modality, item) for modality in supported_mm_limits for item in mm_kwargs[modality]]
