@@ -240,7 +240,9 @@ def _fwd_kernel(
     ctx_loop_start = 0
     if SLIDING_WINDOW > 0:
         # Oldest key the first query row in this program can see.
-        ctx_loop_start = tl.maximum(0, cur_batch_ctx_len + block_start_loc - SLIDING_WINDOW + 1)
+        ctx_loop_start = tl.maximum(
+            0, cur_batch_ctx_len + block_start_loc - SLIDING_WINDOW + 1
+        )
         ctx_loop_start = tl.minimum(ctx_loop_start, cur_batch_ctx_len)
         # Round down to a tile so no in-window key is dropped.
         ctx_loop_start = (ctx_loop_start // CTX_SKIP_ALIGN) * CTX_SKIP_ALIGN
@@ -928,6 +930,12 @@ def context_attention_fwd(
     BLOCK_M = 128
     BLOCK_N = 64
     TRITON_BLOCK_SIZE = 32
+    num_unroll_cache = 4
+    if current_platform.is_rocm():
+        from sonar.platforms.rocm import on_rdna
+
+        if on_rdna():
+            BLOCK_M, BLOCK_N, TRITON_BLOCK_SIZE, num_unroll_cache = 64, 32, 16, 1
 
     num_unroll_cache = 4
     # Unroll 4 spills above head size 128 on gfx942; it only repays that past 2 GiB.
