@@ -51,7 +51,10 @@ from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.model_executor.models.utils import extract_layer_index
 from sonar.models.deepseek_v4.common.grouped_wo_a import DeepseekV4GroupedWoA
 from sonar.models.deepseek_v4.common.rope import build_deepseek_v4_rope
-from sonar.models.deepseek_v4.compressor import DeepseekCompressor
+from sonar.models.deepseek_v4.compressor import (
+    DeepseekCompressor,
+    dsv4_swa_replay_enabled,
+)
 from sonar.platforms import current_platform
 from sonar.triton_utils import tl, triton
 from sonar.utils.multi_stream_utils import (
@@ -347,6 +350,7 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
             prefix=f"{prefix}.swa_cache",
             cache_config=cache_config,
             backend_cls=self.swa_backend_cls,
+            bounded_replay=dsv4_swa_replay_enabled(sonar_config),
         )
 
         # Register with compilation context for metadata lookup.

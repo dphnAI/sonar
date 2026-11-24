@@ -95,6 +95,7 @@ from sonar.models.deepseek_v4.amd.mono_decode import MonoDecodeLayer
 from sonar.models.deepseek_v4.amd.rocm import DeepseekV4ROCMAiterMLAAttention
 from sonar.models.deepseek_v4.amd.silu_and_mul_mxfp8 import silu_and_mul_mxfp8
 from sonar.models.deepseek_v4.common.spec_decode import needs_mtp_hidden_buffer
+from sonar.models.deepseek_v4.compressor import dsv4_swa_replay_enabled
 from sonar.platforms import current_platform
 from sonar.platforms.rocm import on_gfx950, on_gfx1250
 from sonar.sequence import IntermediateTensors
@@ -1420,7 +1421,13 @@ def _make_deepseek_v4_weights_mapper(expert_dtype: str, fuse_shared_experts: boo
     )
 
 
-class DeepseekV4ForCausalLM(nn.Module, SupportsPP):
+def _swa_replay_model_state_cls():
+    from sonar.models.deepseek_v41.nvidia.model_state import DeepseekV41ModelState
+
+    return DeepseekV41ModelState
+
+
+class DeepseekV4ForCausalLM(nn.Module, SupportsPP, SupportsEagle3):
     model_cls = DeepseekV4Model
 
     # Default mapper assumes the original FP4-expert checkpoint layout.
@@ -1455,6 +1462,14 @@ class DeepseekV4ForCausalLM(nn.Module, SupportsPP):
         self.make_empty_intermediate_tensors = (  # type: ignore[method-assign]
             self.model.make_empty_intermediate_tensors
         )
+        # SWA replay (UMBP on ROCm) needs the replay-aware model state: it
+        # passes replay_start to the SWA metadata and pads the replayed slots
+        # of the prefix-cached groups so their restored KV is not rewritten.
+        if dsv4_swa_replay_enabled(sonar_config):
+            self.get_model_state_cls = _swa_replay_model_state_cls
+
+    # No engram lookback; read by the replay model state.
+    token_lookback_depth = 0
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.model.embed_input_ids(input_ids)

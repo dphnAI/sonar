@@ -46,13 +46,15 @@ from sonar.distributed.kv_transfer.kv_connector.v1.umbp.worker import (
     _StoreBatch,
 )
 from sonar.platforms import current_platform
-from tests.v1.kv_connector.umbp_test_utils import (
-    _kv_cache_config,
-    _sonar_config,
-    make_kv_caches,
-    make_request,
-    make_scheduler_output,
-    run_in_new_process,
+from sonar.v1.core.single_type_kv_cache_manager import (
+    FullAttentionManager,
+    SlidingWindowManager,
+)
+from sonar.v1.kv_cache_interface import (
+    KVCacheConfig,
+    KVCacheGroup,
+    KVCacheTensor,
+    MLAAttentionSpec,
 )
 
 pytestmark = pytest.mark.skipif(not current_platform.is_rocm(), reason="UMBP requires ROCm")
@@ -1172,3 +1174,34 @@ def test_stalled_store_stays_pending_and_refuses_new_transfers(server, monkeypat
     finally:
         release.set()
         worker.close()
+
+
+def _draft_replay_kv_cache_config() -> KVCacheConfig:
+    # Target MLA latents plus a draft sliding-window group that SWA replay
+    # (rebuild_sliding_window) keeps out of prefix caching.
+    spec = MLAAttentionSpec(block_size=16, num_kv_heads=1, head_size=32, dtype=torch.float16)
+    target = FullAttentionManager.layer_config(spec)
+    draft = SlidingWindowManager.layer_config(spec, sliding_window=16, bounded_replay=True)
+    return KVCacheConfig(
+        num_blocks=8,
+        kv_cache_tensors=[
+            KVCacheTensor(size=8192, layers=["layer1"], layer_stride=8192, block_stride=1024),
+            KVCacheTensor(size=8192, layers=["draft"], layer_stride=8192, block_stride=1024),
+        ],
+        kv_cache_groups=[
+            KVCacheGroup.from_layers({"layer1": target}),
+            KVCacheGroup.from_layers({"draft": draft}),
+        ],
+    )
+
+
+def test_dspark_draft_rebuilt_by_replay_is_accepted(server):
+    # DSpark/DFlash window KV derives from the target's hidden states, so the
+    # replay that rebuilds the target's window rebuilds the draft's too.
+    config = _draft_replay_kv_cache_config()
+    assert config.prefix_cacheable_group_ids == (0,)
+    UMBPStoreConnector(
+        _standalone_config(rebuild_sliding_window=True),
+        KVConnectorRole.SCHEDULER,
+        config,
+    )

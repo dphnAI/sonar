@@ -14,6 +14,9 @@ from sonar.distributed import (
     get_tensor_model_parallel_world_size,
     tensor_model_parallel_all_reduce,
 )
+from sonar.distributed.kv_transfer.kv_connector.utils import (
+    kv_connector_may_load_foreign_kv,
+)
 from sonar.forward_context import get_forward_context
 from sonar.logger import init_logger
 from sonar.model_executor.layers.rocm_paged_mxfp4_indexer import RocmSparseAttnIndexer
@@ -136,7 +139,8 @@ def _aiter_sparse_mla_enabled(has_kv_transfer: bool) -> bool:
     if has_kv_transfer:
         logger.warning_once(
             "SONAR_ROCM_USE_AITER_TRITON_SPARSE_MLA is ignored with a KV "
-            "connector; DeepSeek V4 keeps the Triton sparse attention."
+            "connector that may load non-canonical KV; DeepSeek V4 keeps the "
+            "Triton sparse attention."
         )
         return False
     return True
@@ -807,7 +811,7 @@ class DeepseekV4ROCMAiterSparseSWAMetadataBuilder(DeepseekSparseSWAMetadataBuild
         # build them under the same head-count gate the attention layer uses.
         self._use_aiter_sparse_mla_prefill = _aiter_sparse_mla_prefill_enabled(
             self.sonar_config.model_config.get_num_attention_heads(self.sonar_config.parallel_config),
-            self.sonar_config.kv_transfer_config is not None,
+            kv_connector_may_load_foreign_kv(self.sonar_config),
             self.sonar_config.cache_config.cache_dtype == "fp8_e4m3",
         )
 
@@ -896,7 +900,7 @@ class DeepseekV4ROCMAiterMLAAttention(DeepseekV4Attention):
     def __init__(self, *args, **kwargs):
         sonar_config = args[0] if args else kwargs["sonar_config"]
         super().__init__(*args, **kwargs)
-        self._has_kv_transfer = sonar_config.kv_transfer_config is not None
+        self._has_foreign_kv_writer = kv_connector_may_load_foreign_kv(sonar_config)
         # Block scale for the preshuffled weight; None = not preshuffled.
         self._wqa_wkv_scale: torch.Tensor | None = None
         self._wo_b_scale: torch.Tensor | None = None
@@ -917,10 +921,10 @@ class DeepseekV4ROCMAiterMLAAttention(DeepseekV4Attention):
         else:
             # Disable indexer inner overlap.
             self.indexer.aux_stream = None
-        self._use_aiter_sparse_mla_decode = _aiter_sparse_mla_enabled(self._has_kv_transfer)
+        self._use_aiter_sparse_mla_decode = _aiter_sparse_mla_enabled(self._has_foreign_kv_writer)
         self._plain_fp8_kv = self.kv_cache_torch_dtype == torch.float8_e4m3fn
         self._use_aiter_sparse_mla_prefill = _aiter_sparse_mla_prefill_enabled(
-            self.n_local_heads, self._has_kv_transfer, self._plain_fp8_kv
+            self.n_local_heads, self._has_foreign_kv_writer, self._plain_fp8_kv
         )
         if self._plain_fp8_kv:
             _register_plain_fp8_kv_scales(self, self._use_aiter_sparse_mla_decode)
@@ -1623,7 +1627,7 @@ class DeepseekV4ROCMAiterMLAAttention(DeepseekV4Attention):
             inv_rope_cos_sin_cache=self.rotary_emb.cos_sin_cache,
             extra_cache_nan_free=_trust_dsv4_extra_cache_nan_free(
                 self.kv_cache_dtype,
-                self._has_kv_transfer,
+                self._has_foreign_kv_writer,
                 not swa_only and kv_cache is not None,
             ),
         )
