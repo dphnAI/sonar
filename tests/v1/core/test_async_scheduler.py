@@ -259,7 +259,9 @@ def test_prefix_caching_for_multi_turn():
         block_size=BLOCK_SIZE,
     )
     for i, req in enumerate(next_turn_requests):
-        req.prompt_token_ids = requests[i].prompt_token_ids + list(requests[i].output_token_ids)
+        prompt_token_ids = requests[i].prompt_token_ids
+        assert prompt_token_ids is not None
+        req.prompt_token_ids = prompt_token_ids + list(requests[i].output_token_ids)
         req._all_token_ids = req.prompt_token_ids.copy()
         req.all_token_ids = ConstantList(req._all_token_ids)
         req.block_hashes = []
@@ -309,7 +311,7 @@ def test_abort_request_when_structured_output_fsm_cannot_advance():
     scheduler.recompute_kv_load_failures = False
     scheduler.defer_block_free = False
     scheduler.num_spec_tokens = 0
-    scheduler.make_stats = Mock(return_value=None)
+    scheduler.make_stats = Mock(return_value=None)  # type: ignore[method-assign]
     scheduler.max_model_len = 128
 
     def free_request(req, delay_free_blocks=False):
@@ -317,7 +319,9 @@ def test_abort_request_when_structured_output_fsm_cannot_advance():
         scheduler.requests.pop(req.request_id, None)
         return None, None
 
-    scheduler._free_request = Mock(side_effect=free_request)
+    scheduler._free_request = Mock(  # type: ignore[method-assign]
+        side_effect=free_request
+    )
 
     output = SchedulerOutput(
         scheduled_new_reqs=[],
@@ -352,6 +356,7 @@ def test_no_placeholder_underflow_on_stale_spec_frame():
         num_speculative_tokens=num_spec,
         speculative_method="ngram_gpu",
     )
+    assert isinstance(scheduler, AsyncScheduler)
     # Emulate PP at the scheduler level; constructing with
     # pipeline_parallel_size>1 requires that many visible GPUs. Drive with
     # queue_size=pp_size+1 (V2 async PP runs pp_size+1 concurrent batches).
@@ -443,7 +448,7 @@ def test_kv_pressure_preemption_with_inflight_output(num_spec: int):
             preempts_with_inflight_output += 1
         return orig_preempt(request, timestamp, **kwargs)
 
-    scheduler._preempt_request = counting_preempt
+    scheduler._preempt_request = counting_preempt  # type: ignore[method-assign]
 
     def add_requests(step: int, engine: PipelinedEngine):
         if pending:
@@ -456,12 +461,67 @@ def test_kv_pressure_preemption_with_inflight_output(num_spec: int):
         # nonzero rejection counts.
         accept_drafts=lambda step, req_id, n: (step + int(req_id)) % (n + 1),
     )
-    model_runner_output = ModelRunnerOutput(
-        req_ids=[req.request_id],
-        sampled_token_ids=[[999]],
-        logprobs=None,
-        prompt_logprobs_dict={},
-        pooler_output=[],
+    engine.run(before_step=add_requests)
+
+    assert preempts_with_inflight_output > 0, "test did not exercise preemption with in-flight output"
+    for req in requests:
+        assert req.is_finished()
+        assert req.num_output_tokens == max_tokens
+        # Lossless: delivered tokens are exactly the sampled tokens, in order
+        # (the excluded tail was emitted after the request finished).
+        emitted = engine.emitted[req.request_id]
+        assert list(req.output_token_ids) == emitted[:max_tokens]
+        _assert_positions_consistent(req, engine)
+
+
+@pytest.mark.parametrize("pp_size", [1, 3])
+def test_reset_prefix_cache_with_inflight_output_under_kv_pressure(pp_size: int):
+    """reset_prefix_cache(reset_running_requests=True) resumes requests in
+    the same step it preempts them, so in-flight output must be dropped (the
+    resume resamples those positions).
+
+    pp_size=1: regression for the frame-based discard this fix replaces,
+    which with spec decode drained one *token* count per output frame and
+    over-discarded, corrupting the fresh frames after the resume.
+    pp_size=3: back-to-back resets, so the second re-preempts requests whose
+    dropped stale share is still in flight -- it must be recorded once (not
+    accumulated) and stay dropped.
+    """
+    max_tokens = 24
+    scheduler = _create_async_pp_scheduler(num_spec=3, pp_size=pp_size)
+    requests = create_requests(num_requests=8, num_tokens=8, max_tokens=max_tokens, ignore_eos=True)
+    pending = list(requests)
+    for _ in range(2):
+        scheduler.add_request(pending.pop(0))
+
+    # Observe re-preemptions with an undrained stale share (the
+    # double-count hazard).
+    repreempts_with_stale = 0
+    orig_preempt = scheduler._preempt_request
+
+    def counting_preempt(request, timestamp, **kwargs):
+        nonlocal repreempts_with_stale
+        if getattr(request, "num_stale_output_tokens", 0) > 0:
+            repreempts_with_stale += 1
+        return orig_preempt(request, timestamp, **kwargs)
+
+    scheduler._preempt_request = counting_preempt  # type: ignore[method-assign]
+
+    resets = 0
+    reset_steps = {6, 14} if pp_size == 1 else {6, 7, 18, 19}
+
+    def before_step(step: int, engine: PipelinedEngine):
+        nonlocal resets
+        if pending:
+            scheduler.add_request(pending.pop(0))
+        if step in reset_steps and (engine.queue or scheduler.running):
+            scheduler.reset_prefix_cache(reset_running_requests=True)
+            resets += 1
+
+    engine = PipelinedEngine(
+        scheduler,
+        queue_size=pp_size + 1,
+        accept_drafts=lambda step, req_id, n: (step + int(req_id)) % (n + 1),
     )
 
     scheduler.update_from_output(scheduler_output, model_runner_output)

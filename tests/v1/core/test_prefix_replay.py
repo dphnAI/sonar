@@ -190,6 +190,7 @@ def test_throttle_defers_prefix_replay(via_connector):
     )
     _prefill(scheduler, first)
     if via_connector:
+        assert isinstance(scheduler.connector, MockKVConnector)
         scheduler.connector.config = dataclasses.replace(scheduler.connector.config, matched_tokens=HIT_TOKENS)
     scheduler.add_request(second)
 
@@ -321,7 +322,10 @@ def test_kv_load_carrying_window_does_not_replay(is_async, matched):
     blocks, and a hit no longer than the window is kept."""
     scheduler = _replay_scheduler(use_kv_connector=MockKVConfig(matched_tokens=matched, is_async=is_async))
     request = create_requests(num_requests=1, num_tokens=NUM_PROMPT_TOKENS, block_size=BLOCK_SIZE)[0]
-    scheduler.connector.get_loaded_kv_cache_group_ids = lambda request: (FULL, SWA)
+    assert scheduler.connector is not None
+    scheduler.connector.get_loaded_kv_cache_group_ids = (  # type: ignore[method-assign]
+        lambda request: (FULL, SWA)
+    )
     scheduler.add_request(request)
     out = scheduler.schedule()
     if is_async:
@@ -384,13 +388,17 @@ def test_kv_load_zeroing_respects_loaded_groups(is_async, loads_window):
     the non-cacheable window; stores leave it to be initialized locally."""
     local = 5 * BLOCK_SIZE
     scheduler = _replay_scheduler(use_kv_connector=MockKVConfig())
+    connector = scheduler.connector
+    assert isinstance(connector, MockKVConnector)
     if loads_window:
-        scheduler.connector.get_loaded_kv_cache_group_ids = lambda request: (FULL, SWA)
+        connector.get_loaded_kv_cache_group_ids = (  # type: ignore[method-assign]
+            lambda request: (FULL, SWA)
+        )
     assert scheduler.needs_kv_cache_zeroing
     first = create_requests(num_requests=1, num_tokens=local, same_prompt=True, block_size=BLOCK_SIZE)[0]
     _prefill(scheduler, first)
-    scheduler.connector.config = dataclasses.replace(
-        scheduler.connector.config,
+    connector.config = dataclasses.replace(
+        connector.config,
         matched_tokens=NUM_PROMPT_TOKENS - 1 - local,
         is_async=is_async,
     )

@@ -27,7 +27,9 @@ from sonar.v1.engine.logprobs import LogprobsProcessor
 from sonar.v1.outputs import LogprobsLists, LogprobsTensors
 
 
-def _make_processor(num_logprobs: int, flat_logprobs: bool = False) -> LogprobsProcessor:
+def _make_processor(
+    num_logprobs: int, flat_logprobs: bool = False
+) -> LogprobsProcessor:
     return LogprobsProcessor(
         tokenizer=None,
         logprobs=create_sample_logprobs(flat_logprobs=flat_logprobs),
@@ -52,6 +54,7 @@ def test_drops_trailing_sentinel_columns():
 
     processor._update_sample_logprobs(LogprobsLists(token_ids, logprobs, ranks))
 
+    assert processor.logprobs is not None
     assert len(processor.logprobs) == 1
     pos = processor.logprobs[0]
     # Exactly sampled + 3 requested tokens; trailing sentinels dropped.
@@ -72,6 +75,7 @@ def test_accepts_exactly_sized_row():
 
     processor._update_sample_logprobs(LogprobsLists(token_ids, logprobs, ranks))
 
+    assert processor.logprobs is not None
     pos = processor.logprobs[0]
     assert set(pos.keys()) == {7, 11, 13}
 
@@ -124,7 +128,9 @@ def test_flat_rows_match_list_logprobs(num_logprobs, width):
 
     assert isinstance(actual.logprobs, FlatLogprobs)
     assert list(actual.logprobs) == expected.logprobs
-    assert [actual.logprobs[i] for i in range(len(expected.logprobs))] == (expected.logprobs)
+    assert [actual.logprobs[i] for i in range(len(expected.logprobs))] == (
+        expected.logprobs
+    )
     assert list(actual.logprobs[-3:]) == expected.logprobs[-3:]
     assert actual.cumulative_logprob == expected.cumulative_logprob
 
@@ -134,9 +140,15 @@ def test_flat_rows_match_list_logprobs(num_logprobs, width):
     slots = width if num_logprobs == -1 else num_logprobs + 1
     assert token_ids.dtype == np.dtype("<i4") and logprobs.dtype == np.dtype("<f4")
     assert token_ids.flags.c_contiguous and logprobs.flags.c_contiguous
-    np.testing.assert_array_equal(token_ids, np.concatenate([s.logprob_token_ids[:, :slots] for s in steps]))
-    np.testing.assert_array_equal(logprobs, np.concatenate([s.logprobs[:, :slots] for s in steps]))
-    np.testing.assert_array_equal(ranks, np.concatenate([s.sampled_token_ranks for s in steps]))
+    np.testing.assert_array_equal(
+        token_ids, np.concatenate([s.logprob_token_ids[:, :slots] for s in steps])
+    )
+    np.testing.assert_array_equal(
+        logprobs, np.concatenate([s.logprobs[:, :slots] for s in steps])
+    )
+    np.testing.assert_array_equal(
+        ranks, np.concatenate([s.sampled_token_ranks for s in steps])
+    )
 
 
 def test_flat_irregular_rows_have_no_engine_rows():
@@ -160,7 +172,9 @@ def test_sample_logprobs_skip_detokenize():
     tokenizer (which would fail here if used)."""
     params = SamplingParams(logprobs=2, flat_logprobs=True)
     params._detokenize_logprobs = False
-    processor = LogprobsProcessor.from_new_request(tokenizer=object(), request=SimpleNamespace(sampling_params=params))
+    processor = LogprobsProcessor.from_new_request(
+        tokenizer=object(), request=SimpleNamespace(sampling_params=params)
+    )
     for step in _engine_steps(4, 3, 3):
         processor._update_sample_logprobs(step)
     assert isinstance(processor.logprobs, FlatLogprobs)
@@ -185,6 +199,8 @@ def test_prompt_logprob_start_pads_unscored_positions(flat_logprobs):
     assert prompt_logprobs is not None
     assert len(prompt_logprobs) == 5
     assert not any(prompt_logprobs[i] for i in range(3))
+    assert prompt_logprobs[3] is not None
+    assert prompt_logprobs[4] is not None
     assert prompt_logprobs[3][7].logprob == -0.5
     assert prompt_logprobs[4][8].logprob == -1.5
 
@@ -236,11 +252,22 @@ def test_byte_fallback_context_spans_rows_and_batches(prompt, flat_logprobs, spl
                 )
             )
         else:
-            processor._update_sample_logprobs(LogprobsLists(token_ids[rows], logprobs[rows], ranks[rows]))
+            processor._update_sample_logprobs(
+                LogprobsLists(token_ids[rows], logprobs[rows], ranks[rows])
+            )
         start += size
 
-    stored = processor.prompt_logprobs[1:] if prompt else processor.logprobs
-    decoded = [[lp.decoded_token for lp in position.values()] for position in stored]
+    if prompt:
+        assert processor.prompt_logprobs is not None
+        stored = processor.prompt_logprobs[1:]
+    else:
+        assert processor.logprobs is not None
+        stored = processor.logprobs
+    decoded = [
+        [lp.decoded_token for lp in position.values()]
+        for position in stored
+        if position is not None
+    ]
     # 12 completes "é" only right after a sampled 11 (a row's own sampled
     # token is not its context); row 4 samples 12, also a candidate.
     assert decoded == [
