@@ -195,7 +195,6 @@ if TYPE_CHECKING:
     SONAR_DP_RANK_LOCAL: int = -1
     SONAR_DP_SIZE: int = 1
     SONAR_USE_STANDALONE_COMPILE: bool = True
-    SONAR_ENABLE_PREGRAD_PASSES: bool = True
     SONAR_USE_BREAKABLE_CUDAGRAPH: bool = False
     SONAR_DP_MASTER_IP: str = "127.0.0.1"
     SONAR_DP_MASTER_PORT: int = 0
@@ -409,17 +408,13 @@ def disable_compile_cache() -> bool:
 
 
 def use_aot_compile() -> bool:
-    from sonar.utils.torch_version import is_torch_equal_or_newer
-
-    default_value = "1" if is_torch_equal_or_newer("2.10.0") and not disable_compile_cache() else "0"
+    default_value = "0" if disable_compile_cache() else "1"
 
     return os.environ.get("SONAR_USE_AOT_COMPILE", default_value) == "1"
 
 
 def use_mega_aot_artifact():
-    from sonar.utils.torch_version import is_torch_equal_or_newer
-
-    default_value = "1" if is_torch_equal_or_newer("2.12.0.dev") and use_aot_compile() else "0"
+    default_value = "1" if use_aot_compile() else "0"
 
     return os.environ.get("SONAR_USE_MEGA_AOT_ARTIFACT", default_value) == "1"
 
@@ -763,16 +758,7 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # flag to control the chunk size (in MB) for sleeping memory allocations under ROCm
     "SONAR_ROCM_SLEEP_MEM_CHUNK_SIZE": lambda: int(os.environ.get("SONAR_ROCM_SLEEP_MEM_CHUNK_SIZE", "256")),
     # Feature flag to enable/disable Inductor standalone compile.
-    # In torch <= 2.7 we ignore this flag; in torch >= 2.9 this is
-    # enabled by default.
     "SONAR_USE_STANDALONE_COMPILE": lambda: os.environ.get("SONAR_USE_STANDALONE_COMPILE", "1") == "1",
-    # Inductor's pre-grad passes don't do anything for Sonar.
-    # The pre-grad passes get run even on cache-hit and negatively impact
-    # sonar cold compile times by O(1s)
-    # Can remove this after the following issue gets fixed
-    # TODO(luka): maybe_inplace requires this
-    # https://github.com/pytorch/pytorch/issues/174502
-    "SONAR_ENABLE_PREGRAD_PASSES": lambda: os.environ.get("SONAR_ENABLE_PREGRAD_PASSES", "1") == "1",
     # Experimental: breakable cudagraph does not rely on torch.compile
     "SONAR_USE_BREAKABLE_CUDAGRAPH": lambda: os.environ.get("SONAR_USE_BREAKABLE_CUDAGRAPH", "0") == "1",
     # Debug pattern matching inside custom passes.
@@ -1381,7 +1367,7 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_LOG_BATCHSIZE_INTERVAL": lambda: float(os.getenv("SONAR_LOG_BATCHSIZE_INTERVAL", "-1")),
     "SONAR_DISABLE_COMPILE_CACHE": disable_compile_cache,
     # If set to "0", disable LayerName opaque type for layer_name
-    # parameters in custom ops.  Defaults to enabled on torch >= 2.11.
+    # parameters in custom ops.
     "SONAR_USE_LAYERNAME": lambda: bool(int(os.getenv("SONAR_USE_LAYERNAME", "1"))),
     # If set, use the Rust frontend binary instead of the Python API server
     # process(es).

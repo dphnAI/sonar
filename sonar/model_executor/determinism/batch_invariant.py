@@ -19,7 +19,6 @@ from sonar.triton_utils import tl, triton
 from sonar.utils.mem_utils import get_max_shared_memory_bytes
 from sonar.utils.nccl import pin_nccl_env
 from sonar.utils.platform_utils import num_compute_units
-from sonar.utils.torch_utils import is_torch_equal_or_newer
 
 
 def _matmul_launch_metadata(grid: Callable[..., Any], kernel: Any, args: dict[str, Any]) -> dict[str, Any]:
@@ -1394,7 +1393,7 @@ def enable_batch_invariant_mode():
         _batch_invariant_LIB.impl("aten::bmm", bmm_batch_invariant, key, allow_override=True)
         _batch_invariant_LIB.impl("aten::bmm.out", bmm_out_batch_invariant, key, allow_override=True)
 
-    reduced_precision_val = (False, False) if is_torch_equal_or_newer("2.10.0") else False
+    reduced_precision_val = (False, False)
     torch.backends.cuda.matmul.allow_fp16_reduced_precision_reduction = reduced_precision_val
     torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = reduced_precision_val
     if current_platform.is_cuda():

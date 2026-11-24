@@ -22,7 +22,6 @@ from sonar.config.utils import (
 from sonar.logger import init_logger
 from sonar.platforms import current_platform
 from sonar.utils.import_utils import resolve_obj_by_qualname
-from sonar.utils.torch_utils import is_torch_equal_or_newer
 
 if TYPE_CHECKING:
     from sonar.config import SonarConfig
@@ -457,7 +456,6 @@ class DynamicShapesConfig:
     assume_32_bit_indexing: bool = False
     """
     whether all tensor sizes can use 32 bit indexing.
-    `True` requires PyTorch 2.10+
     """
 
     def compile_factors(self) -> CompileFactors:
@@ -1085,25 +1083,6 @@ class CompilationConfig:
         if KEY not in self.inductor_compile_config:
             self.inductor_compile_config[KEY] = False
 
-        # Tie inductor runtime assertions to debug logging mode.
-        # These assertions add ~2ms overhead per forward pass on large
-        # models (e.g., DeepSeek-R1 671B: ~340 assert_size_stride + ~60
-        # assert_alignment calls per forward). PyTorch >= 2.12 has a
-        # native fix (assert-once), so we only apply this workaround on
-        # older versions. On torch < 2.12, enable asserts only when
-        # SONAR_LOGGING_LEVEL=DEBUG. Users can still override explicitly
-        # via --compilation-config '{"inductor_compile_config":
-        # {"size_asserts": true, ...}}'.
-        # See: https://github.com/pytorch/pytorch/issues/177719
-        if not is_torch_equal_or_newer("2.12.0.dev"):
-            enable_asserts = envs.SONAR_LOGGING_LEVEL == "DEBUG"
-            for key in (
-                "size_asserts",
-                "alignment_asserts",
-                "scalar_asserts",
-            ):
-                self.inductor_compile_config.setdefault(key, enable_asserts)
-
         if self.inductor_passes:
             from sonar.compilation.passes.inductor_pass import (
                 CallableInductorPass,
@@ -1127,8 +1106,7 @@ class CompilationConfig:
             self.custom_ops.append("+rotary_embedding")
 
         if (
-            is_torch_equal_or_newer("2.9.0.dev")
-            and "combo_kernels" not in self.inductor_compile_config
+            "combo_kernels" not in self.inductor_compile_config
             and "benchmark_combo_kernel" not in self.inductor_compile_config
             # (fixme @boyuan) combo kernel does not support cpu yet.
             and not current_platform.is_cpu()
@@ -1143,13 +1121,6 @@ class CompilationConfig:
                 "deterministic", getattr(inductor_config, "deterministic", False)
             )
             self.inductor_compile_config["benchmark_combo_kernel"] = not deterministic
-
-        if self.use_inductor_graph_partition and not is_torch_equal_or_newer("2.9.0.dev"):
-            raise ValueError(
-                "use_inductor_graph_partition is only "
-                "supported with torch>=2.9.0.dev. Set "
-                "use_inductor_graph_partition=False instead."
-            )
 
         for op in self.custom_ops:
             if op not in {"all", "none"} and (len(op) < 2 or op[0] not in {"+", "-"}):

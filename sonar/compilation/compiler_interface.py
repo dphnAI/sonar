@@ -16,7 +16,6 @@ import sonar.envs as envs
 from sonar.compilation.counter import compilation_counter
 from sonar.config import SonarConfig
 from sonar.config.utils import CompileFactors, Range, normalize_value
-from sonar.env_override import _apply_constrain_to_fx_strides_patch
 from sonar.logger import init_logger
 from sonar.utils.torch_utils import is_torch_equal_or_newer
 
@@ -219,59 +218,17 @@ def is_compile_cache_enabled(
     )
 
 
-def _patch_standalone_compile_atomic_save() -> None:
-    """Backport of pytorch/pytorch#162432 for torch < 2.10.0.
-
-    Patches CompiledArtifact.save() to use write_atomic for binary format,
-    preventing corrupt cache files when multiple processes compile
-    concurrently.
-    """
-    from torch._inductor.codecache import write_atomic
-    from torch._inductor.standalone_compile import CompiledArtifact as cls
-
-    if getattr(cls.save, "_sonar_patched", False):
-        return
-
-    original_save = cls.save
-
-    def _save(self: Any, *, path: str, format: Literal["binary", "unpacked"] = "binary") -> None:
-        if format != "binary":
-            return original_save(self, path=path, format=format)
-        from torch._dynamo.utils import dynamo_timed
-        from torch._inductor.codecache import torch_key
-        from torch.utils._appending_byte_serializer import BytesWriter
-
-        with dynamo_timed("CompiledArtifact.save"):
-            assert self._artifacts is not None
-            artifact_bytes, cache_info = self._artifacts
-            assert len(cache_info.aot_autograd_artifacts) == 1, cache_info
-            key = cache_info.aot_autograd_artifacts[0]
-            assert not os.path.isdir(path)
-            writer = BytesWriter()
-            writer.write_bytes(torch_key())
-            writer.write_str(key)
-            writer.write_bytes(artifact_bytes)
-            write_atomic(path, writer.to_bytes())
-
-    _save._sonar_patched = True  # type: ignore[attr-defined]
-    cls.save = _save  # type: ignore[assignment]
-    logger.debug("Patched %s.save for atomic writes (torch < 2.10)", cls.__name__)
-
-
 class InductorStandaloneAdaptor(CompilerInterface):
     """The adaptor for the Inductor compiler.
-    Requires PyTorch 2.8+.
-    This is not on by default yet, but we plan to turn it on by default for
-    PyTorch 2.8.
 
     Use SONAR_USE_STANDALONE_COMPILE to toggle this on or off.
     """
 
     name = "inductor_standalone"
 
-    def __init__(self, save_format: Literal["binary", "unpacked"], *, use_aot_compile: bool) -> None:
-        if not is_torch_equal_or_newer("2.10.0"):
-            _patch_standalone_compile_atomic_save()
+    def __init__(
+        self, save_format: Literal["binary", "unpacked"], *, use_aot_compile: bool
+    ) -> None:
         self.save_format = save_format
         self.use_aot_compile = use_aot_compile
 
@@ -291,7 +248,6 @@ class InductorStandaloneAdaptor(CompilerInterface):
         compile_range: Range,
         key: str | None = None,
     ) -> tuple[Callable[..., Any] | None, Any | None]:
-        _apply_constrain_to_fx_strides_patch()
         compilation_counter.num_inductor_compiles += 1
         current_config = {}
         if compiler_config is not None:
@@ -305,16 +261,6 @@ class InductorStandaloneAdaptor(CompilerInterface):
 
         from torch._inductor import standalone_compile
 
-        supports_aot = is_torch_equal_or_newer("2.10.0")
-
-        if not supports_aot and self.use_aot_compile and envs.SONAR_USE_MEGA_AOT_ARTIFACT:
-            logger.error(
-                "CRITICAL: SONAR_USE_MEGA_AOT_ARTIFACT "
-                "is enabled but PyTorch version does not support 'aot' "
-                "parameter in standalone_compile. This requires PyTorch "
-                "2.10.0+. Falling back to non-AOT mode."
-            )
-
         compile_kwargs = {
             "dynamic_shapes": dynamic_shapes,
             "options": {
@@ -325,25 +271,11 @@ class InductorStandaloneAdaptor(CompilerInterface):
         if is_torch_equal_or_newer("2.13.0.dev"):
             compile_kwargs["donate_graph_module"] = True  # type: ignore[assignment]
 
-        use_aot: bool = supports_aot and self.use_aot_compile and envs.SONAR_USE_MEGA_AOT_ARTIFACT
-        # only add 'aot' parameter if both supported and enabled...
+        use_aot: bool = self.use_aot_compile and envs.SONAR_USE_MEGA_AOT_ARTIFACT
         # this will set bundled_autograd_cache
         # https://github.com/pytorch/pytorch/blob/9bbc5b2905c260adf41bc866a732f9c121a2828a/torch/_inductor/standalone_compile.py#L359
         if use_aot:
             compile_kwargs["aot"] = True  # type: ignore[assignment]
-
-        # Inductor's pre-grad passes don't do anything for Sonar.
-        # The pre-grad passes get run even on cache-hit and negatively impact
-        # sonar cold compile times by O(1s)
-        # Fixed upstream in PyTorch 2.12:
-        # https://github.com/pytorch/pytorch/issues/174502
-        if is_torch_equal_or_newer("2.12.0.dev") or envs.SONAR_ENABLE_PREGRAD_PASSES:
-            pregrad_ctx: Any = contextlib.nullcontext()
-        else:
-            pregrad_ctx = patch(
-                "torch._inductor.compile_fx._recursive_pre_grad_passes",
-                lambda gm, _: gm,
-            )
 
         # When inputs are FakeTensors (from create_concrete_args),
         # standalone_compile("from_example_inputs") would normally create
@@ -378,7 +310,6 @@ class InductorStandaloneAdaptor(CompilerInterface):
             fake_mode_ctx = contextlib.nullcontext()
 
         with (
-            pregrad_ctx,
             fake_mode_ctx,
             set_functorch_config(self.use_aot_compile),
             set_compile_on_one_rank(),
@@ -484,7 +415,6 @@ class InductorAdaptor(CompilerInterface):
         compile_range: Range,
         key: str | None = None,
     ) -> tuple[Callable[..., Any] | None, Any | None]:
-        _apply_constrain_to_fx_strides_patch()
         compilation_counter.num_inductor_compiles += 1
         from torch._inductor.compile_fx import compile_fx
 
@@ -570,16 +500,12 @@ class InductorAdaptor(CompilerInterface):
                 )
             )
 
-            from torch._functorch._aot_autograd.autograd_cache import AOTAutogradCache
-
-            # torch 2.8+ on main uses _get_shape_env in AOTAutogradCache
-            if hasattr(AOTAutogradCache, "_get_shape_env"):
-                stack.enter_context(
-                    patch(
-                        "torch._functorch._aot_autograd.autograd_cache.AOTAutogradCache._get_shape_env",
-                        _get_shape_env,
-                    )
+            stack.enter_context(
+                patch(
+                    "torch._functorch._aot_autograd.autograd_cache.AOTAutogradCache._get_shape_env",
+                    _get_shape_env,
                 )
+            )
 
             # for forcing the graph to be cached
             stack.enter_context(
@@ -657,7 +583,6 @@ class InductorAdaptor(CompilerInterface):
         assert isinstance(handle[1], str)
         hash_str = handle[0]
 
-        from torch._functorch._aot_autograd.autograd_cache import AOTAutogradCache
         from torch._inductor.codecache import FxGraphCache
 
         with ExitStack() as exit_stack:
@@ -667,14 +592,12 @@ class InductorAdaptor(CompilerInterface):
                     lambda *args, **kwargs: AlwaysHitShapeEnv(),
                 )
             )
-            # torch 2.8+ on main uses _get_shape_env in AOTAutogradCache
-            if hasattr(AOTAutogradCache, "_get_shape_env"):
-                exit_stack.enter_context(
-                    patch(
-                        "torch._functorch._aot_autograd.autograd_cache.AOTAutogradCache._get_shape_env",
-                        lambda *args, **kwargs: AlwaysHitShapeEnv(),
-                    )
+            exit_stack.enter_context(
+                patch(
+                    "torch._functorch._aot_autograd.autograd_cache.AOTAutogradCache._get_shape_env",
+                    lambda *args, **kwargs: AlwaysHitShapeEnv(),
                 )
+            )
 
             # Dynamo metrics context, see method for more details.
             exit_stack.enter_context(self.metrics_context())
@@ -711,11 +634,8 @@ class InductorAdaptor(CompilerInterface):
         return compiled_graph
 
     def metrics_context(self) -> contextlib.AbstractContextManager[Any]:
-        """This method returns the Dynamo metrics context (if it exists,
-        otherwise a null context). It is used by various compile components.
-        Present in torch>=2.6, it's used inside FxGraphCache in
-        torch==2.6 (but not after). It might also be used in various other
-        torch.compile internal functions.
+        """This method returns the Dynamo metrics context. It might be used in
+        various torch.compile internal functions.
 
         Because it is re-entrant, we always set it (even if entering via Dynamo
         and the context was already entered). We might want to revisit if it
@@ -725,12 +645,9 @@ class InductorAdaptor(CompilerInterface):
         manually setting up internal contexts. But we also rely on non-public
         APIs which might not provide these guarantees.
         """
-        if is_torch_equal_or_newer("2.6"):
-            import torch._dynamo.utils
+        import torch._dynamo.utils
 
-            return torch._dynamo.utils.get_metrics_context()  # type: ignore[no-any-return]
-        else:
-            return contextlib.nullcontext()
+        return torch._dynamo.utils.get_metrics_context()  # type: ignore[no-any-return]
 
 
 def set_inductor_config(config: dict[str, Any], compile_range: Range) -> None:

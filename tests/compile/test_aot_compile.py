@@ -113,7 +113,6 @@ def use_sonar_config(sonar_config: SonarConfig):
         yield
 
 
-@pytest.mark.skipif(not is_torch_equal_or_newer("2.10.0"), reason="requires torch 2.10")
 def test_no_dynamo_cache_entry(monkeypatch: pytest.MonkeyPatch):
     with monkeypatch.context() as m:
         sonar_config = make_sonar_config()
@@ -137,7 +136,6 @@ def test_no_dynamo_cache_entry(monkeypatch: pytest.MonkeyPatch):
             assert torch.allclose(actual, expected)
 
 
-@pytest.mark.skipif(not is_torch_equal_or_newer("2.10.0"), reason="requires torch 2.10")
 def test_force_aot_load(monkeypatch: pytest.MonkeyPatch):
     with tempfile.TemporaryDirectory() as tmpdirname, monkeypatch.context() as m:
         args = (torch.randn(10, 10),)
@@ -151,7 +149,6 @@ def test_force_aot_load(monkeypatch: pytest.MonkeyPatch):
             CompiledMod(sonar_config=sonar_config)(*args)
 
 
-@pytest.mark.skipif(not is_torch_equal_or_newer("2.10.0"), reason="requires torch 2.10")
 def test_save_and_load(monkeypatch: pytest.MonkeyPatch):
     with monkeypatch.context() as m:
         args = (torch.randn(10, 10),)
@@ -221,8 +218,8 @@ def test_load_on_another_device(monkeypatch: pytest.MonkeyPatch, sonar_tmp_cache
 
 
 @pytest.mark.skipif(
-    not current_platform.is_cuda_alike() or not is_torch_equal_or_newer("2.10.0"),
-    reason="requires CUDA/ROCm and torch 2.10",
+    not current_platform.is_cuda_alike(),
+    reason="requires CUDA/ROCm",
 )
 def test_sparse_activation_standalone_aot_preserves_dependencies(
     monkeypatch: pytest.MonkeyPatch, sonar_tmp_cache: Path
@@ -264,7 +261,6 @@ def test_sparse_activation_standalone_aot_preserves_dependencies(
             )
 
 
-@pytest.mark.skipif(not is_torch_equal_or_newer("2.10.0"), reason="requires torch 2.10")
 def test_save_and_load_slice(monkeypatch: pytest.MonkeyPatch):
     from torch._subclasses import FakeTensorMode
     from torch.fx.experimental.symbolic_shapes import ShapeEnv
@@ -286,7 +282,6 @@ def test_save_and_load_slice(monkeypatch: pytest.MonkeyPatch):
     assert gm.code == loaded_gm.code
 
 
-@pytest.mark.skipif(not is_torch_equal_or_newer("2.10.0"), reason="requires torch 2.10")
 def test_cache_load_returns_tuple_consistency_tuple_output(
     monkeypatch: pytest.MonkeyPatch,
 ):
@@ -347,7 +342,6 @@ def test_cache_load_returns_tuple_consistency_tuple_output(
             )
 
 
-@pytest.mark.skipif(not is_torch_equal_or_newer("2.10.0"), reason="requires torch 2.10")
 def test_shape_env(monkeypatch: pytest.MonkeyPatch):
     """Test that the shape environment is correctly serialized and preserved
     when loading from cache.
@@ -383,8 +377,9 @@ def test_shape_env(monkeypatch: pytest.MonkeyPatch):
                 assert guards_string == " - s77 <= 42\n - Eq(Mod(s77, 2), 0)"
 
 
-@pytest.mark.skipif(not is_torch_equal_or_newer("2.10.0"), reason="requires torch 2.10")
-def test_partition_wrapper_applied_on_aot_load(monkeypatch: pytest.MonkeyPatch, sonar_tmp_cache: Path, mocker):
+def test_partition_wrapper_applied_on_aot_load(
+    monkeypatch: pytest.MonkeyPatch, sonar_tmp_cache: Path, mocker
+):
     """Test that partition wrappers are applied when loading AOT cached functions.
 
     This test verifies the fix for GitHub issue #31439 where AOT compile
@@ -495,7 +490,6 @@ def test_standalone_compile_correctness():
     )
 
 
-@pytest.mark.skipif(not is_torch_equal_or_newer("2.10.0"), reason="requires torch 2.10")
 @create_new_process_for_each_test("spawn")
 def test_gpt2_cache_hit(monkeypatch: pytest.MonkeyPatch):
     """Test that compiling gpt2 twice results in a cache hit.
@@ -550,7 +544,6 @@ def test_gpt2_cache_hit(monkeypatch: pytest.MonkeyPatch):
         assert llm_model.collective_rpc(_snap)[0] == (0, 0, 1)
 
 
-@pytest.mark.skipif(not is_torch_equal_or_newer("2.10.0"), reason="requires torch 2.10")
 class TestStandaloneCompiledArtifacts:
     def test_init(self):
         cache = StandaloneCompiledArtifacts()
@@ -724,7 +717,6 @@ class TestStandaloneCompiledArtifacts:
         assert len(restored_cache.loaded_submodule_store) == 0
 
 
-@pytest.mark.skipif(not is_torch_equal_or_newer("2.10.0"), reason="requires torch 2.10")
 class TestStandaloneCompiledArtifactsIntegration:
     def test_add_pickle_unpickle(self):
         cache = StandaloneCompiledArtifacts()
@@ -819,8 +811,9 @@ class TestStandaloneCompiledArtifactsIntegration:
         assert config["bundled_autograd_cache"] is True
 
 
-@pytest.mark.skipif(not is_torch_equal_or_newer("2.10.0"), reason="requires torch 2.10")
-def test_disable_compile_cache_skips_aot_save(monkeypatch: pytest.MonkeyPatch, fresh_sonar_cache: str):
+def test_disable_compile_cache_skips_aot_save(
+    monkeypatch: pytest.MonkeyPatch, fresh_sonar_cache: str
+):
     """When SONAR_DISABLE_COMPILE_CACHE=1, AOT artifacts must not be saved."""
     monkeypatch.setenv("SONAR_DISABLE_COMPILE_CACHE", "1")
     monkeypatch.setenv("SONAR_USE_AOT_COMPILE", "1")
@@ -851,8 +844,9 @@ def test_disable_compile_cache_skips_aot_save(monkeypatch: pytest.MonkeyPatch, f
                 assert f != "model", f"AOT artifact unexpectedly saved at {os.path.join(root, f)}"
 
 
-@pytest.mark.skipif(not is_torch_equal_or_newer("2.10.0"), reason="requires torch 2.10")
-def test_disable_compile_cache_skips_aot_load(monkeypatch: pytest.MonkeyPatch, fresh_sonar_cache: str):
+def test_disable_compile_cache_skips_aot_load(
+    monkeypatch: pytest.MonkeyPatch, fresh_sonar_cache: str
+):
     """When SONAR_DISABLE_COMPILE_CACHE=1, AOT artifacts must not be loaded."""
     # Phase 1: compile and save with cache enabled
     monkeypatch.setenv("SONAR_USE_AOT_COMPILE", "1")
@@ -999,7 +993,6 @@ def graph_cache_probe(tmp_path):
     return run
 
 
-@pytest.mark.skipif(not is_torch_equal_or_newer("2.10.0"), reason="requires torch 2.10")
 @pytest.mark.parametrize("standalone", ["0", "1"])
 def test_compile_opt_out_retraces_changed_closure(graph_cache_probe, standalone):
     """A warm graph is reused, but a changed closure never loads a stale handle."""
@@ -1012,14 +1005,12 @@ def test_compile_opt_out_retraces_changed_closure(graph_cache_probe, standalone)
             assert warm["autograd_hits"] > 0
 
 
-@pytest.mark.skipif(not is_torch_equal_or_newer("2.10.0"), reason="requires torch 2.10")
 def test_compile_opt_out_preserves_native_aot_roundtrip(graph_cache_probe):
     """Native AOT survives an opt-out module compiled first under the same config."""
     graph_cache_probe(0, native="cold")
     graph_cache_probe(0, native="warm")
 
 
-@pytest.mark.skipif(not is_torch_equal_or_newer("2.10.0"), reason="requires torch 2.10")
 def test_compile_opt_out_respected_in_dynamo_trace_once(monkeypatch, fresh_sonar_cache):
     """Opt-out skips model AOT without disabling tracing or causing retracing."""
     monkeypatch.setenv("SONAR_USE_AOT_COMPILE", "1")

@@ -33,7 +33,6 @@ from sonar.logging_utils import lazy
 from sonar.platforms import current_platform
 from sonar.tracing import instrument, instrument_manual
 from sonar.utils.import_utils import resolve_obj_by_qualname
-from sonar.utils.torch_utils import is_torch_equal_or_newer
 
 from .caching import (
     SonarSerializableFunction,
@@ -104,9 +103,7 @@ def make_compiler(compilation_config: CompilationConfig, *, use_aot_compile: boo
     )
 
     if compilation_config.backend == "inductor":
-        # Use standalone compile only if requested, version is new enough,
-        # and the symbol actually exists in this PyTorch build.
-        if envs.SONAR_USE_STANDALONE_COMPILE and hasattr(torch._inductor, "standalone_compile"):
+        if envs.SONAR_USE_STANDALONE_COMPILE:
             logger.debug("Using InductorStandaloneAdaptor")
             return InductorStandaloneAdaptor(
                 compilation_config.compile_cache_save_format,
@@ -585,14 +582,12 @@ def split_graph(graph: fx.GraphModule, splitting_ops: list[str]) -> tuple[fx.Gra
     # the semantics of the graph will change when we
     # have mutations in the graph
     with _use_lazy_graph_module(True):
-        has_tuple_return = is_torch_equal_or_newer("2.12.0.dev")
-        tuple_return_kwarg = {"tuple_return": True} if has_tuple_return else {}
         split_gm = torch.fx.passes.split_module.split_module(
             graph,
             None,
             lambda node: node_to_subgraph_id[node],
             keep_original_order=True,
-            **tuple_return_kwarg,
+            tuple_return=True,
         )
 
     outputs = []
