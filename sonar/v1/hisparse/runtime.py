@@ -14,7 +14,7 @@ import psutil
 import torch
 
 from sonar.config import CUDAGraphMode, SonarConfig
-from sonar.distributed import get_tp_group
+from sonar.distributed import get_tensor_model_parallel_rank, get_tp_group
 from sonar.forward_context import get_forward_context, in_piecewise_cudagraph
 from sonar.logger import init_logger
 from sonar.platforms import current_platform
@@ -281,7 +281,7 @@ def drop_hisparse_host_pool(sonar_config: SonarConfig) -> None:
 
 
 def use_shared_hisparse_host_pool(sonar_config: SonarConfig) -> bool:
-    """Whether replicated MLA host KV can share one local mmap."""
+    """Whether replicated MLA host KV can share one mmap per node."""
     parallel = sonar_config.parallel_config
     return (
         get_hisparse_backend().supports_shared_host_pool
@@ -291,8 +291,13 @@ def use_shared_hisparse_host_pool(sonar_config: SonarConfig) -> bool:
         and parallel.decode_context_parallel_size == 1
         and parallel.world_size == parallel.tensor_parallel_size
         and parallel.distributed_executor_backend == "mp"
-        and parallel.nnodes_within_dp == 1
     )
+
+
+def get_hisparse_host_leader_rank(sonar_config: SonarConfig) -> int:
+    """TP rank that creates and writes this node's shared host pool."""
+    local_world_size = sonar_config.parallel_config.local_world_size
+    return get_tensor_model_parallel_rank() // local_world_size * local_world_size
 
 
 def get_hisparse_host_block_stride(page_size_bytes: int, *, use_shared_host_pool: bool) -> int:
@@ -307,17 +312,22 @@ def allocate_hisparse_host_pools(
     num_blocks: int,
     host_block_stride: int,
 ) -> tuple[list[torch.Tensor], SharedOffloadRegion]:
-    """Allocate one host mmap shared by local TP ranks."""
+    """Allocate one host mmap shared by each node's TP ranks."""
     tp_group = get_tp_group()
+    local_world_size = sonar_config.parallel_config.local_world_size
     region = SharedOffloadRegion(
-        engine_id=(f"hisparse_{sonar_config.instance_id}_dp{sonar_config.parallel_config.data_parallel_index}"),
+        engine_id=(
+            f"hisparse_{sonar_config.instance_id}_"
+            f"dp{sonar_config.parallel_config.data_parallel_index}_"
+            f"tp{get_hisparse_host_leader_rank(sonar_config)}"
+        ),
         num_chunks=1,
         rank=0,
         kv_bytes_per_chunk=num_blocks * host_block_stride,
         cpu_page_size=sum(tensor_sizes),
         barrier=tp_group.barrier,
         creator_memory_check=check_hisparse_host_memory,
-        populate_shard=(tp_group.rank_in_group, tp_group.world_size),
+        populate_shard=(tp_group.rank_in_group % local_world_size, local_world_size),
         num_segments=REGION_SEGMENTS,
     )
     pinned: list[torch.Tensor] = []
