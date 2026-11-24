@@ -761,6 +761,7 @@ class CudaPlatformBase(Platform):
         return cls.is_device_capability(90) or cls.is_device_capability_family(100)
 
     @classmethod
+    @cache
     def is_integrated_gpu(cls, device_id: int | None = 0) -> bool:
         return bool(torch.cuda.get_device_properties(device_id).is_integrated)
 
