@@ -656,12 +656,14 @@ class HiSparseCoordinator:
         Imports land in the host tier. While the GPU pool has room above the
         transition watermark, the imported pages are restored into resident
         pages too, so decode reads them like a locally computed prefix. They are
-        clean copies of durable host pages: the residency policy unpins them,
-        and the pool reclaims them only after every other free block.
+        clean copies of durable host pages: the residency policy unpins them.
+
+        Promotion takes only blocks that hold no cached prefix: a host prefix
+        hit also needs its prefix-cached indexer blocks, and a promoted page
+        costs one block per resident group.
         """
         assert self.host_manager is not None
         num_managers = len(self.resident_managers)
-        spare = self.gpu_pool.get_num_free_blocks() - self.transition_watermark
         host_blocks = self.host_manager.req_to_blocks[request_id]
         num_pages = min(num_pages, len(host_blocks), self._num_resident_pages(request_id))
         state = self._get_request_state(request_id)
@@ -673,7 +675,12 @@ class HiSparseCoordinator:
         columns = [manager.get_residency_pages(request_id, candidates) for manager in self.resident_managers]
         pages = [
             page_idx for page_idx, blocks in zip(candidates, zip(*columns)) if all(block.is_null for block in blocks)
-        ][: max(spare, 0) // num_managers]
+        ]
+        spare = min(
+            self.gpu_pool.get_num_free_blocks() - self.transition_watermark,
+            self.gpu_pool.get_num_uncached_free_blocks(len(pages) * num_managers),
+        )
+        pages = pages[: max(spare, 0) // num_managers]
         if not pages:
             return []
         blocks = self.gpu_pool.get_new_blocks(len(pages) * num_managers)
@@ -986,25 +993,30 @@ class HiSparseCoordinator:
             # Preemption can cancel a scheduled forward after its spills were
             # planned, so its copies do not prove that the KV was computed.
             state.publication = None
-        for manager in self.resident_managers:
-            blocks = manager.get_residency_row(request_id)
-            released: list[KVCacheBlock] = []
-            dropped: list[int] = []
-            # Tail first, so a prefix loses its tail pages before its head.
-            for page_idx in reversed(range(len(blocks))):
-                block = blocks[page_idx]
-                if block.is_null:
+        rows = [manager.get_residency_row(request_id) for manager in self.resident_managers]
+        released: list[KVCacheBlock] = []
+        reclaimable: list[KVCacheBlock] = []
+        dropped: list[list[int]] = [[] for _ in rows]
+        # Tail pages first, each page's blocks across groups adjacent.
+        for page_idx in reversed(range(max(map(len, rows), default=0))):
+            for row, row_dropped in zip(rows, dropped):
+                if page_idx >= len(row) or row[page_idx].is_null:
                     continue
+                block = row[page_idx]
                 if page_idx in state.unpinned_pages:
                     self._discard_owner(block.block_id, (request_id, page_idx))
                 elif page_idx in state.valid_pages and page_idx not in state.pending_pages:
                     released.append(block)
                 else:
                     continue
-                dropped.append(page_idx)
-            if released:
-                self.gpu_pool.unpin_blocks(released, self._reuse_watcher)
-            manager.drop_resident_pages(request_id, dropped)
+                reclaimable.append(block)
+                row_dropped.append(page_idx)
+        if released:
+            self.gpu_pool.unpin_blocks(released, self._reuse_watcher)
+        if reclaimable:
+            self.gpu_pool.deprioritize_blocks(block for block in reclaimable if block.block_id not in self._owners)
+        for manager, row_dropped in zip(self.resident_managers, dropped):
+            manager.drop_resident_pages(request_id, row_dropped)
 
 
 def get_hisparse_coordinator(
