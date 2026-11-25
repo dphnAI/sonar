@@ -2259,6 +2259,15 @@ def compile_factors() -> dict[str, object]:
         "CUDA_VISIBLE_DEVICES",
         "NO_COLOR",
         "SONAR_SKIP_VERSION_SUFFIX",
+        # Install-time switches, like SONAR_SKIP_VERSION_SUFFIX above.
+        "SONAR_USE_PRECOMPILED",
+        "SONAR_USE_PRECOMPILED_RUST",
+        "SONAR_SKIP_PRECOMPILED_VERSION_SUFFIX",
+        # Frontend selection: the Python and Rust frontends drive the same
+        # engine graphs.
+        "SONAR_USE_RUST_FRONTEND",
+        "SONAR_USE_RUST_BENCH",
+        "SONAR_RUST_FRONTEND_PATH",
         "FORCE_COLOR",
         "SONAR_REQUEST_BODY_LOG_LEVEL",
         # Where Engram host tables live; the GPU views and graphs are the same.
