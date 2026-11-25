@@ -37,9 +37,9 @@ from sonar.config.attention import HiSparseConfig
 from sonar.platforms import current_platform
 from sonar.utils.mem_constants import GiB_bytes
 from sonar.v1.core.kv_cache_planning import (
+    DefaultKVCacheConfigBuilder,
+    _estimate_max_model_len_from_groups,
     can_share_block_table,
-    check_enough_kv_cache_memory,
-    estimate_max_model_len,
     get_kv_cache_groups,
     get_pipeline_stages,
     kv_cache_groups_tp_replicas,
@@ -130,7 +130,6 @@ def test_hisparse_hma_uses_resolved_gpu_block_size(monkeypatch, gpu_block_size, 
             distributed_executor_backend="mp",
         ),
         cache_config=SimpleNamespace(
-            num_gpu_blocks_override=7,
             prefix_cache_retention_interval=None,
             kv_cache_layout=KVCacheLayout.BLHNC.name,
             get_resolved_kv_cache_layout=lambda: KVCacheLayout.BLHNC,
@@ -138,7 +137,7 @@ def test_hisparse_hma_uses_resolved_gpu_block_size(monkeypatch, gpu_block_size, 
     )
     monkeypatch.setattr(kv_cache_planning, "get_hisparse_host_pool_bytes", lambda _: 2**30)
     cache_config = kv_cache_planning.get_kv_cache_config_from_groups(
-        config, get_hisparse_kv_cache_groups(config, specs), available_memory=2**30
+        config, get_hisparse_kv_cache_groups(config, specs), num_blocks=7
     )
     assert cache_config.num_blocks == 7
     assert cache_config.hisparse_host_num_blocks is not None
@@ -244,7 +243,6 @@ def test_hisparse_sparse_full_attention_owns_rank_local_complete_kv(monkeypatch)
             distributed_executor_backend="mp",
         ),
         cache_config=SimpleNamespace(
-            num_gpu_blocks_override=7,
             prefix_cache_retention_interval=None,
             enable_prefix_caching=False,
             kv_cache_layout=KVCacheLayout.BLNHC.name,
@@ -263,7 +261,7 @@ def test_hisparse_sparse_full_attention_owns_rank_local_complete_kv(monkeypatch)
     layers = {name: SimpleNamespace(get_attn_backend=lambda: backend) for name in source_names | indexer_names}
     layer_configs = resolve_hisparse_specs(config, layer_configs, layers)
     cache_config = kv_cache_planning.get_kv_cache_config_from_groups(
-        config, get_kv_cache_groups(config, layer_configs), available_memory=2**20
+        config, get_kv_cache_groups(config, layer_configs), num_blocks=7
     )
 
     # A logical block has 2 layers x 16 tokens x 2 unique heads x K/V x
@@ -836,7 +834,7 @@ def test_kv_cache_config_skips_uniform_group_owned_by_other_pp_stage():
             get_resolved_kv_cache_layout=lambda: KVCacheLayout.BLHNC,
         ),
     )
-    kv_cache_config = kv_cache_planning.get_kv_cache_config_from_groups(config, groups, available_memory=2**20)
+    kv_cache_config = kv_cache_planning.get_kv_cache_config_from_groups(config, groups, num_blocks=16)
     assert [tensor.layers for tensor in kv_cache_config.kv_cache_tensors] == [["layer2"]]
 
 
@@ -884,7 +882,7 @@ def test_sparse_mla_preserves_physical_row_addressing(with_draft, indexer_alignm
     if not with_draft:
         del specs["draft"]
     groups = get_kv_cache_groups(config, specs)
-    cache_config = kv_cache_planning.get_kv_cache_config_from_groups(config, groups, available_memory=8 * 1024 * 1024)
+    cache_config = kv_cache_planning.get_kv_cache_config_from_groups(config, groups, num_blocks=16)
     caches = allocate_kv_cache(cache_config, torch.device("cpu"), KVCacheLayout.BLHNC, [64] * len(groups))
     cache = caches["target"].squeeze(1)
     if indexer_alignment is not None:
@@ -974,6 +972,7 @@ def test_estimate_max_model_len(model_id, max_model_len, want_estimated_max_len)
         model_config=model_config,
         scheduler_config=scheduler_config,
     )
+    sonar_config.cache_config.kv_cache_layout = "LBNHC"
 
     # Create KV cache specs
     kv_cache_spec = {}
@@ -983,12 +982,15 @@ def test_estimate_max_model_len(model_id, max_model_len, want_estimated_max_len)
             AttentionSpec(block_size=16, num_kv_heads=32, head_size=128, dtype=torch.float16)
         )
     # Estimate the maximum model length, 16384 model_len need 8GB
-    estimated_max_len = estimate_max_model_len(sonar_config, kv_cache_spec, 8 * GiB_bytes)
+    groups = get_kv_cache_groups(sonar_config, kv_cache_spec)
+    estimated_max_len = _estimate_max_model_len_from_groups(
+        DefaultKVCacheConfigBuilder(), sonar_config, groups, 8 * GiB_bytes
+    )
     assert estimated_max_len == want_estimated_max_len
 
 
 def test_get_kv_cache_config_one_worker():
-    # pass max_model_len to pass check_enough_kv_cache_memory
+    # pass max_model_len to pass _check_enough_kv_cache_memory
     model_config = ModelConfig(max_model_len=16)
     sonar_config = SonarConfig(model_config=model_config)
     sonar_config.cache_config.kv_cache_layout = "LBNHC"
@@ -1431,9 +1433,7 @@ def test_packed_groups_glm5_like_hybrid():
     assert len(mamba) == 3
     assert sum(len(g.layer_names) for g in mamba) == 34
 
-    kv_cache_config = kv_cache_planning.get_kv_cache_config_from_groups(
-        sonar_config, groups, available_memory=2 * 1024**3
-    )
+    kv_cache_config = kv_cache_planning.get_kv_cache_config_from_groups(sonar_config, groups, num_blocks=16)
     strides = {t.block_stride for t in kv_cache_config.kv_cache_tensors}
     assert len(strides) == 1
     (block_stride,) = strides
@@ -1576,7 +1576,7 @@ def test_multi_run_layer_compact_strides_place_hoisted_heads():
             new_kv_cache_group(["full.0", "full.1"], full),
             new_kv_cache_group(["swa.0", "swa.1"], swa),
         ],
-        available_memory=4 * page * 8,
+        num_blocks=16,
     )
 
     num_blocks = config.num_blocks
@@ -2139,6 +2139,14 @@ def test_kv_cache_reserves_null_block_for_max_model_len(use_override):
     with pytest.raises(ValueError, match="max seq len"):
         get_kv_cache_configs(sonar_config, [{"layer1": full_layer(spec)}], available_memory)
 
+    # 33 blocks -> 32 usable after the null block -> accept.
+    if use_override:
+        sonar_config.cache_config.num_gpu_blocks_override = 33
+    else:
+        available_memory = [spec.page_size_bytes * 33]
+    configs = get_kv_cache_configs(sonar_config, [{"layer1": full_layer(spec)}], available_memory)
+    assert configs[0].num_blocks == 33
+
 
 def test_auto_fit_max_model_len_reserves_null_block():
     """Auto-fit (max_model_len=-1) must size max_model_len against usable
@@ -2159,27 +2167,6 @@ def test_auto_fit_max_model_len_reserves_null_block():
     get_kv_cache_configs(sonar_config, [{"layer1": full_layer(spec)}], available_memory)
 
     assert sonar_config.model_config.max_model_len == 63 * block_size
-
-
-def test_check_enough_kv_cache_memory_reserves_null_block():
-    """The public admission check must reject a KV cache sized to exactly the
-    blocks a max_model_len request needs. BlockPool keeps one block as the
-    null block, so only num_blocks - 1 are usable; accepting
-    num_blocks == needed would leave the request unschedulable and hang the
-    engine.
-    """
-    block_size = 16
-    max_model_len = 512  # needs 512 / 16 = 32 blocks
-    sonar_config = SonarConfig(model_config=ModelConfig(max_model_len=max_model_len))
-    sonar_config.cache_config.kv_cache_layout = "LBNHC"
-    spec = new_kv_cache_spec(block_size=block_size)
-
-    # 32 blocks -> only 31 usable after the null block: one short -> reject.
-    with pytest.raises(ValueError, match="max seq len"):
-        check_enough_kv_cache_memory(sonar_config, {"layer1": full_layer(spec)}, spec.page_size_bytes * 32)
-
-    # 33 blocks -> 32 usable after the null block -> accept.
-    check_enough_kv_cache_memory(sonar_config, {"layer1": full_layer(spec)}, spec.page_size_bytes * 33)
 
 
 @pytest.mark.parametrize(
@@ -2344,9 +2331,7 @@ def test_shrink_kv_cache_configs_keeps_tensors_and_checks_fit():
     sonar_config = SonarConfig(model_config=ModelConfig(max_model_len=spec.block_size * 4))
     sonar_config.cache_config.kv_cache_layout = "LBNHC"
     groups = [new_kv_cache_group(["layer.0", "layer.1"], spec)]
-    config = kv_cache_planning.get_kv_cache_config_from_groups(
-        sonar_config, groups, available_memory=2 * spec.page_size_bytes * 16
-    )
+    config = kv_cache_planning.get_kv_cache_config_from_groups(sonar_config, groups, num_blocks=16)
     scheduler_config = generate_scheduler_kv_cache_config([config])
     assert config.num_blocks == 16
     tensors_before = copy.deepcopy(config.kv_cache_tensors)
@@ -2373,9 +2358,7 @@ def test_finalize_extensible_kv_cache_keeps_measured_count():
     sonar_config.cache_config.kv_cache_layout = "LBNHC"
     groups = [new_kv_cache_group(["layer.0", "layer.1"], spec)]
     capacity = 1000
-    config = kv_cache_planning.get_kv_cache_config_from_groups(
-        sonar_config, groups, available_memory=2 * spec.page_size_bytes * capacity
-    )
+    config = kv_cache_planning.get_kv_cache_config_from_groups(sonar_config, groups, num_blocks=capacity)
     scheduler_config = generate_scheduler_kv_cache_config([config])
 
     measured = [CompilationTimes(0.0, 0.0, num_kv_blocks=num_blocks) for num_blocks in (999, 997)]
@@ -2396,9 +2379,7 @@ def test_finalize_extensible_kv_cache_refits_auto_max_model_len():
     sonar_config = SonarConfig(model_config=model_config)
     sonar_config.cache_config.kv_cache_layout = "LBNHC"
     groups = [new_kv_cache_group(["layer.0", "layer.1"], spec)]
-    config = kv_cache_planning.get_kv_cache_config_from_groups(
-        sonar_config, groups, available_memory=2 * spec.page_size_bytes * 32
-    )
+    config = kv_cache_planning.get_kv_cache_config_from_groups(sonar_config, groups, num_blocks=32)
     scheduler_config = generate_scheduler_kv_cache_config([config])
 
     measured = [CompilationTimes(0.0, 0.0, num_kv_blocks=9)]
@@ -2426,9 +2407,7 @@ def test_finalize_extensible_kv_cache_auto_max_model_len_warns_when_short(short,
     sonar_config = SonarConfig(model_config=model_config)
     sonar_config.cache_config.kv_cache_layout = "LBNHC"
     groups = [new_kv_cache_group(["layer.0", "layer.1"], spec)]
-    config = kv_cache_planning.get_kv_cache_config_from_groups(
-        sonar_config, groups, available_memory=2 * spec.page_size_bytes * 32
-    )
+    config = kv_cache_planning.get_kv_cache_config_from_groups(sonar_config, groups, num_blocks=32)
     scheduler_config = generate_scheduler_kv_cache_config([config])
 
     caplog_sonar.clear()
@@ -2458,9 +2437,7 @@ def test_finalize_extensible_kv_cache_auto_max_model_len_no_room():
     sonar_config = SonarConfig(model_config=model_config)
     sonar_config.cache_config.kv_cache_layout = "LBNHC"
     groups = [new_kv_cache_group(["layer.0", "layer.1"], spec)]
-    config = kv_cache_planning.get_kv_cache_config_from_groups(
-        sonar_config, groups, available_memory=2 * spec.page_size_bytes * 32
-    )
+    config = kv_cache_planning.get_kv_cache_config_from_groups(sonar_config, groups, num_blocks=32)
     scheduler_config = generate_scheduler_kv_cache_config([config])
 
     # Only the null block fits.
@@ -2476,9 +2453,7 @@ def test_shrink_kv_cache_configs_leaves_host_resident_tensors():
     sonar_config = SonarConfig(model_config=ModelConfig(max_model_len=spec.block_size * 4))
     sonar_config.cache_config.kv_cache_layout = "LBNHC"
     groups = [new_kv_cache_group(["layer.0", "layer.1"], spec)]
-    config = kv_cache_planning.get_kv_cache_config_from_groups(
-        sonar_config, groups, available_memory=2 * spec.page_size_bytes * 16
-    )
+    config = kv_cache_planning.get_kv_cache_config_from_groups(sonar_config, groups, num_blocks=16)
     host_tensor = KVCacheTensor(
         size=16 * 3000,
         layers=["host.0"],

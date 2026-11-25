@@ -184,7 +184,7 @@ def test_allocation_and_warmup_follow_addressing_mode(monkeypatch, layout, backe
     )
     specs = {"mla": spec, "indexer": index_spec}
     group = KVCacheGroup.from_layers({"mla": layer_config, "indexer": index_config})
-    cache = get_kv_cache_config_from_groups(config, [group], 2**20)
+    cache = get_kv_cache_config_from_groups(config, [group], num_blocks=16)
     views = allocate_kv_cache(cache, torch.device(device), layout)
     register = MagicMock()
     monkeypatch.setattr(_CONVERT_REQ_INDEX_TO_GLOBAL_INDEX_KERNEL, "register_warmup", register)

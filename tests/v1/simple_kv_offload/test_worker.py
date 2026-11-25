@@ -619,7 +619,7 @@ def test_register_mixed_page_sizes_in_one_cache_group(monkeypatch):
 
     pages = [spec.page_size_bytes for spec in specs.values()]
     num_blocks = 4
-    kv_cache_config = get_kv_cache_config_from_groups(sonar_config, [group], sum(pages) * num_blocks)
+    kv_cache_config = get_kv_cache_config_from_groups(sonar_config, [group], num_blocks)
     assert kv_cache_config.num_blocks == num_blocks
     assert len(set(pages)) > 1, "the mixed page sizes are what this test covers"
 
@@ -672,7 +672,7 @@ def test_register_mixed_page_sizes_odd_block_counts(monkeypatch, rank_blocks):
     sonar_config.kv_transfer_config = None
 
     pages = [spec.page_size_bytes for spec in specs.values()]
-    kv_cache_config = get_kv_cache_config_from_groups(sonar_config, [group], sum(pages) * rank_blocks)
+    kv_cache_config = get_kv_cache_config_from_groups(sonar_config, [group], rank_blocks)
     assert kv_cache_config.num_blocks == rank_blocks
 
     kv_caches = allocate_kv_cache(kv_cache_config, torch.device("cuda"), layout)
@@ -716,8 +716,7 @@ def test_mixed_page_byte_placement_is_dcp_invariant():
         sonar_config.attention_config.hisparse_config = None
         sonar_config.kv_transfer_config = None
 
-        page_bytes = sum(spec.page_size_bytes for spec in specs.values())
-        config = get_kv_cache_config_from_groups(sonar_config, [group], page_bytes * 4)
+        config = get_kv_cache_config_from_groups(sonar_config, [group], num_blocks=4)
         scheduler_block_size, _ = resolve_kv_cache_block_sizes(config, sonar_config)
         assert scheduler_block_size == 128 * dcp_size
         placements.append(
