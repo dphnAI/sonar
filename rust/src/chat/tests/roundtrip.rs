@@ -1212,6 +1212,7 @@ fn decoded_completion_stream(
             events.push(DecodedTextEvent::TextDelta {
                 decoded: chunk.delta,
                 sampled: sonar_text::SampledDelta {
+                    timestamp: 0.0,
                     token_ids: chunk.token_ids,
                     logprobs: None,
                     sampling_mask: None,
