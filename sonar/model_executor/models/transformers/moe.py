@@ -241,8 +241,11 @@ class MoEMixin(MixtureOfExperts, Base):
     num_local_physical_experts: int
 
     def __init__(self, *, sonar_config: "SonarConfig", prefix: str = ""):
-        if sonar_config.model_config.hf_config.model_type == "aria":
+        model_type = sonar_config.model_config.hf_config.model_type
+        if model_type == "aria":
             self.check_version("5.18.0", "Aria")
+        elif model_type == "axk1":
+            self.check_version("5.23.0", "A.X-K1")
         # Skip MixtureOfExperts.__init__ and call the next class in MRO
         super(MixtureOfExperts, self).__init__(sonar_config=sonar_config, prefix=prefix)
 
