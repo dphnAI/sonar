@@ -18,8 +18,9 @@ use futures::StreamExt as _;
 use sonar_engine_core_client::TransportMode;
 use sonar_engine_core_client::protocol::structured_outputs::StructuredOutputBackend;
 use sonar_server::{
-    AccessLogConfig, ApiServerOptions, ChatTemplateContentFormatOption, Config, CoordinatorMode,
-    CorsConfig, HttpListenerMode, ParserSelection, RendererSelection, serve,
+    AccessLogConfig, ApiServerOptions, ChatTemplateContentFormatOption, CoordinatorMode,
+    CorsConfig, EngineCoreConfig, HttpListenerMode, LlmSource, ParserSelection, RendererSelection,
+    Server, ServerConfig,
 };
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
@@ -51,18 +52,7 @@ async fn main() -> Result<()> {
     init_tracing();
     let args = Args::parse();
     let port = unique_local_port()?;
-    let config = Config {
-        transport_mode: TransportMode::HandshakeOwner {
-            handshake_address: args.handshake_address,
-            advertised_host: args.host,
-            engine_start_index: 0,
-            engine_count: args.engine_count,
-            data_parallel_size: args.engine_count,
-            ready_timeout: Duration::from_secs(args.ready_timeout_secs),
-            local_input_address: None,
-            local_output_address: None,
-        },
-        coordinator_mode: CoordinatorMode::MaybeInProc,
+    let config = ServerConfig {
         model: args.model,
         revision: None,
         tokenizer: None,
@@ -91,14 +81,8 @@ async fn main() -> Result<()> {
         exclude_tools_when_tool_choice_none: false,
         limit_mm_per_prompt: HashMap::new(),
         mm_processor_kwargs: HashMap::new(),
-        lora_modules: Vec::new(),
-        default_mm_loras: Default::default(),
         chat_template_content_format: ChatTemplateContentFormatOption::Auto,
         max_logprobs: None,
-        logprobs_mode: Default::default(),
-        diffusion_canvas_length: None,
-        stream_interval: NonZeroU32::MIN,
-        admission_limits: Default::default(),
         api_server_options: ApiServerOptions::default(),
         fingerprint_mode: Default::default(),
         cors: CorsConfig::default(),
@@ -106,14 +90,31 @@ async fn main() -> Result<()> {
         tls: None,
         root_path: None,
         api_keys: Vec::new(),
-        disable_log_stats: false,
-        custom_histogram_buckets: Default::default(),
-        log_stats_interval: Some(Duration::from_secs(10)),
-        disable_request_id_randomization: false,
-        keep_alive_on_engine_death: false,
         shutdown_timeout: Duration::ZERO,
-        manages_engine: false,
+        keep_alive_on_engine_death: false,
         keep_alive_timeout: Duration::from_secs(5),
+    };
+    let engine_core = EngineCoreConfig {
+        transport_mode: TransportMode::HandshakeOwner {
+            handshake_address: args.handshake_address,
+            advertised_host: args.host,
+            engine_start_index: 0,
+            engine_count: args.engine_count,
+            data_parallel_size: args.engine_count,
+            ready_timeout: Duration::from_secs(args.ready_timeout_secs),
+            local_input_address: None,
+            local_output_address: None,
+        },
+        coordinator_mode: CoordinatorMode::MaybeInProc,
+        lora_modules: Vec::new(),
+        default_mm_loras: Default::default(),
+        stream_interval: NonZeroU32::MIN,
+        admission_limits: Default::default(),
+        disable_log_stats: false,
+        log_stats_interval: Some(Duration::from_secs(10)),
+        custom_histogram_buckets: Default::default(),
+        disable_request_id_randomization: false,
+        manages_engine: false,
         profiler: None,
         dphn_network: false,
         dphn_network_config: None,
@@ -123,7 +124,11 @@ async fn main() -> Result<()> {
     let shutdown = CancellationToken::new();
     let server_config = config.clone();
     let server_shutdown = shutdown.clone();
-    let server_task = tokio::spawn(async move { serve(server_config, server_shutdown).await });
+    let server_task = tokio::spawn(async move {
+        Server::new(server_config, LlmSource::EngineCore(engine_core))
+            .serve(server_shutdown)
+            .await
+    });
 
     let client = Client::with_config(
         OpenAIConfig::new()

@@ -159,6 +159,7 @@ fn main() -> ExitCode {
 
 async fn async_main(cli: Cli) -> Result<()> {
     match cli.command {
+        Command::Frontend(args) => args.into_config().into_server().serve(shutdown_signal()).await,
         Command::Bench(BenchCommand::Serve(bench_args)) => {
             sonar_bench::prepare_process();
             sonar_bench::run(bench_args).await
@@ -180,7 +181,7 @@ async fn async_main(cli: Cli) -> Result<()> {
                     "running Rust frontend without a managed local Python engine"
                 );
                 let config = args.to_frontend_config(handshake_address, &topology);
-                return sonar_server::serve(config, shutdown_signal()).await;
+                return config.into_server().serve(shutdown_signal()).await;
             }
 
             let shutdown_timeout = args.runtime.shutdown_timeout();
@@ -221,7 +222,7 @@ async fn async_main(cli: Cli) -> Result<()> {
                 let config = frontend_config.expect("non-headless frontend configuration");
                 let shutdown = shutdown.clone();
                 tokio::spawn(async move {
-                    let result = sonar_server::serve(config, shutdown).await;
+                    let result = config.into_server().serve(shutdown).await;
                     if result.is_ok() {
                         info!("OpenAI server shut down gracefully");
                     }
