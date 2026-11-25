@@ -17,6 +17,7 @@ import einops
 import torch
 import torch.nn.functional as F
 
+from sonar import envs
 from sonar._aiter_ops import rocm_aiter_ops
 from sonar.platforms import current_platform
 from sonar.utils.gpu_sync_debug import gpu_sync_allowed
@@ -44,6 +45,8 @@ def flash_attn_maxseqlen_wrapper(
 
         if not current_platform.is_rocm() and fa_version is not None:
             kwargs["fa_version"] = fa_version
+        if fa_version == 3 and envs.SONAR_BATCH_INVARIANT:
+            kwargs["num_splits"] = 1
 
     q_len = q.size(1)
     if cu_seqlens is None:
