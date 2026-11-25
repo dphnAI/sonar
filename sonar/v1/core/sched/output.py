@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from sonar.multimodal.utils import strip_covered_mm_data
 from sonar.utils.gc_utils import untrack_long_lists
+from sonar.v1.metrics.iteration_workload import ScheduledWorkload
 
 if TYPE_CHECKING:
     import numpy as np
@@ -196,6 +197,8 @@ class IterationDetails:
     num_decode_tokens: int = 0
     num_encoder_inputs: int = 0
     num_encoder_output_tokens: int = 0
+    # Only with --enable-logging-iteration-details.
+    scheduled_workload: ScheduledWorkload | None = None
 
 
 @dataclass(slots=True)
