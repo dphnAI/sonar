@@ -3,7 +3,9 @@
 import argparse
 import contextlib
 import json
+import math
 import multiprocessing
+import sys
 import threading
 import time
 import weakref
@@ -266,6 +268,26 @@ class APIServerProcessManager:
             _shutdown_processes_and_cleanup_listeners(self.processes, self._listeners, timeout=timeout)
 
 
+# Rust frontend arguments that Python reads only from environment variables,
+# or, for `api_key` and `max_tokenize_tokens`, from the environment when the
+# CLI flag is not given. `sonar.envs` resolves them and --args-json carries the
+# result, so the Rust frontend reads no environment on that path.
+_RUST_FRONTEND_ENV_ARGS = {
+    "api_key": "SONAR_API_KEY",
+    "max_tokenize_tokens": "SONAR_MAX_TOKENIZE_TOKENS",
+    "log_stats_interval": "SONAR_LOG_STATS_INTERVAL",
+    "disable_request_id_randomization": "SONAR_DISABLE_REQUEST_ID_RANDOMIZATION",
+    "keep_alive_on_engine_death": "SONAR_KEEP_ALIVE_ON_ENGINE_DEATH",
+    "http_max_request_body_size": "SONAR_HTTP_MAX_REQUEST_BODY_SIZE",
+    "skip_model_name_validation": "SONAR_SKIP_MODEL_NAME_VALIDATION",
+    "server_dev_mode": "SONAR_SERVER_DEV_MODE",
+    "allow_runtime_lora_updating": "SONAR_ALLOW_RUNTIME_LORA_UPDATING",
+    "max_n_sequences": "SONAR_MAX_N_SEQUENCES",
+    "enable_cohere_api": "SONAR_ENABLE_COHERE_API",
+    "enable_responses_api_store": "SONAR_ENABLE_RESPONSES_API_STORE",
+}
+
+
 class RustFrontendProcessManager:
     """Manages a single Rust frontend subprocess.
 
@@ -376,6 +398,18 @@ class RustFrontendProcessManager:
         # frontends.
         args_dict["engine_ready_timeout_secs"] = envs.SONAR_ENGINE_READY_TIMEOUT_S
         args_dict["http_timeout_keep_alive"] = envs.SONAR_HTTP_TIMEOUT_KEEP_ALIVE
+        for key, name in _RUST_FRONTEND_ENV_ARGS.items():
+            if key in args_dict or not envs.is_set(name):
+                continue
+            value = getattr(envs, name)
+            # Like a default, an off value is left out, so the Rust frontend
+            # does not refuse a disabled feature it does not implement.
+            if value is None or value is False or value == "":
+                continue
+            # JSON has no infinity; Rust reads a too long interval as never.
+            if value == math.inf:
+                value = sys.float_info.max
+            args_dict[key] = value
 
         # `--log-level` and `--logging-config` default to
         # argparse.SUPPRESS, so get_non_default_args() never sees them;

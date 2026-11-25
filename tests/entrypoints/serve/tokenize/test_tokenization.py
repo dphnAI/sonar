@@ -5,6 +5,8 @@ import pytest
 import pytest_asyncio
 import requests
 
+import sonar.envs as envs
+from tests.utils import RemoteOpenAIServer
 from sonar.tokenizers import get_tokenizer
 from tests.utils import RemoteOpenAIServer
 
@@ -23,8 +25,11 @@ def server():
         "--enforce-eager",
         "--max-num-seqs",
         "128",
-        "--enable-tokenizer-info-endpoint",
     ]
+    # The Rust frontend does not implement /tokenizer_info and fails startup with
+    # this flag; its CI lane deselects the tokenizer_info tests.
+    if not envs.SONAR_USE_RUST_FRONTEND:
+        args.append("--enable-tokenizer-info-endpoint")
 
     with RemoteOpenAIServer(MODEL_NAME, args) as remote_server:
         yield remote_server
