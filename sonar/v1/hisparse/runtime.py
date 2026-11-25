@@ -294,10 +294,21 @@ def use_shared_hisparse_host_pool(sonar_config: SonarConfig) -> bool:
     )
 
 
-def get_hisparse_host_leader_rank(sonar_config: SonarConfig) -> int:
-    """TP rank that creates and writes this node's shared host pool."""
+def get_hisparse_host_leader_rank(sonar_config: SonarConfig, tp_rank: int | None = None) -> int:
+    """TP rank that creates and writes this node's shared host pool.
+
+    Args:
+        sonar_config: Engine config; its `local_world_size` sets the node size.
+        tp_rank: TP rank to resolve; defaults to this process's TP rank.
+
+    Returns:
+        The first TP rank on `tp_rank`'s node.
+
+    """
+    if tp_rank is None:
+        tp_rank = get_tensor_model_parallel_rank()
     local_world_size = sonar_config.parallel_config.local_world_size
-    return get_tensor_model_parallel_rank() // local_world_size * local_world_size
+    return tp_rank // local_world_size * local_world_size
 
 
 def get_hisparse_host_block_stride(page_size_bytes: int, *, use_shared_host_pool: bool) -> int:
