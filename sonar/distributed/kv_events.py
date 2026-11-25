@@ -6,8 +6,8 @@ import threading
 import time
 from abc import ABC, abstractmethod
 from collections import Counter, deque
-from collections.abc import Callable, Sequence
-from dataclasses import asdict
+from collections.abc import Callable
+from dataclasses import asdict, replace
 from itertools import count
 from queue import Queue
 from typing import Any
@@ -15,7 +15,8 @@ from typing import Any
 import msgspec
 import zmq
 
-from sonar.config.kv_events import KVEventsConfig
+from sonar.config.ec_events import ECEventsConfig
+from sonar.config.kv_events import KVEventsConfig, PublisherConfig
 from sonar.logger import init_logger
 from sonar.utils.network_utils import (
     get_ip,
@@ -311,8 +312,13 @@ class EventPublisher(ABC):
     operates independently of DP topology and shouldn't need DP awareness.
     """
 
-    def __init__(self, data_parallel_rank: int = 0) -> None:
+    def __init__(
+        self,
+        data_parallel_rank: int = 0,
+        config: PublisherConfig | None = None,
+    ) -> None:
         self._data_parallel_rank = data_parallel_rank
+        self._publisher_config = config
 
     @abstractmethod
     def publish(self, events: EventBatch) -> None:
@@ -326,9 +332,9 @@ class EventPublisher(ABC):
     def shutdown(self) -> None:
         """Shutdown the publisher."""
 
-    def get_publisher_config(self) -> KVEventsConfig | None:
+    def get_publisher_config(self) -> PublisherConfig | None:
         """Return the publisher's resolved runtime configuration."""
-        return None
+        return self._publisher_config
 
 
 class NullEventPublisher(EventPublisher):
@@ -371,9 +377,10 @@ class ZmqEventPublisher(EventPublisher):
         hwm: int = 100_000,
         max_queue_size: int = 100_000,
         topic: str = "",
+        config: PublisherConfig | None = None,
     ) -> None:
         # Storage
-        super().__init__(data_parallel_rank)
+        super().__init__(data_parallel_rank, config)
         self._event_queue = Queue[EventBatch | None](maxsize=max_queue_size)
         self._buffer = deque[tuple[int, bytes]](maxlen=buffer_steps)
 
@@ -391,15 +398,25 @@ class ZmqEventPublisher(EventPublisher):
         # HWM/2 stale messages; 2x lets a full replay plus marker always fit.
         self._replay_hwm = 2 * (buffer_steps + 1)
         self._socket_setup()
-        self._publisher_config = KVEventsConfig(
-            enable_kv_cache_events=True,
-            publisher="zmq",
-            endpoint=self._endpoint,
-            replay_endpoint=self._replay_endpoint,
-            buffer_steps=buffer_steps,
-            hwm=hwm,
-            max_queue_size=max_queue_size,
-            topic=topic,
+        # Keep the caller's config type (KVEventsConfig / ECEventsConfig) but
+        # report the DP-offset endpoints consumers actually need to connect to.
+        self._publisher_config = (
+            replace(
+                config,
+                endpoint=self._endpoint,
+                replay_endpoint=self._replay_endpoint,
+            )
+            if config is not None
+            else KVEventsConfig(
+                enable_kv_cache_events=True,
+                publisher="zmq",
+                endpoint=self._endpoint,
+                replay_endpoint=self._replay_endpoint,
+                buffer_steps=buffer_steps,
+                hwm=hwm,
+                max_queue_size=max_queue_size,
+                topic=topic,
+            )
         )
 
         # Payload
@@ -413,7 +430,8 @@ class ZmqEventPublisher(EventPublisher):
         self._thread = threading.Thread(target=self._publisher_thread, daemon=True, name="zmq-publisher")
         self._thread.start()
 
-    def get_publisher_config(self) -> KVEventsConfig:
+    def get_publisher_config(self) -> PublisherConfig:
+        assert self._publisher_config is not None
         return self._publisher_config
 
     def publish(self, events: EventBatch) -> None:
@@ -593,6 +611,16 @@ class EventPublisherFactory:
         "zmq": ZmqEventPublisher,
     }
 
+    # The built-in publisher only accepts transport settings and the config.
+    _TRANSPORT_FIELDS = (
+        "endpoint",
+        "replay_endpoint",
+        "buffer_steps",
+        "hwm",
+        "max_queue_size",
+        "topic",
+    )
+
     @classmethod
     def register_publisher(cls, name: str, ctor: Callable[..., EventPublisher]) -> None:
         if name in cls._registry:
@@ -600,17 +628,27 @@ class EventPublisherFactory:
         cls._registry[name] = ctor
 
     @classmethod
-    def create(cls, config: KVEventsConfig | None, data_parallel_rank: int = 0) -> EventPublisher:
+    def create(cls, config: PublisherConfig | None, data_parallel_rank: int = 0) -> EventPublisher:
         """Create publisher from a config mapping."""
-        if config is None or not config.enable_kv_cache_events or config.publisher == "null":
+        if config is None or not config.enable_events or config.publisher == "null":
             return NullEventPublisher()
 
-        config_dict = asdict(config)
-
-        kind = config_dict.pop("publisher")
-        config_dict.pop("enable_kv_cache_events")
+        kind = config.publisher
         try:
             constructor = cls._registry[kind]
         except KeyError as exc:
             raise ValueError(f"Unknown event publisher '{kind}'") from exc
-        return constructor(data_parallel_rank=data_parallel_rank, **config_dict)
+
+        if kind == "zmq":
+            kwargs = {name: getattr(config, name) for name in cls._TRANSPORT_FIELDS}
+            return constructor(data_parallel_rank=data_parallel_rank, config=config, **kwargs)
+
+        # Registered publishers receive individual fields, including any
+        # fields added by their own config subclass.
+        kwargs = asdict(config)
+        kwargs.pop("publisher")
+        if isinstance(config, KVEventsConfig):
+            kwargs.pop("enable_kv_cache_events")
+        elif isinstance(config, ECEventsConfig):
+            kwargs.pop("enable_ec_cache_events")
+        return constructor(data_parallel_rank=data_parallel_rank, **kwargs)

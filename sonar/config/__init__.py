@@ -12,13 +12,13 @@ from sonar.config.compilation import (
 )
 from sonar.config.device import DeviceConfig
 from sonar.config.diffusion import DiffusionConfig
-from sonar.config.dphn import DphnNetworkConfig
+from sonar.config.ec_events import ECEventsConfig
 from sonar.config.ec_manager_config import EncoderCacheManagerConfig
 from sonar.config.ec_transfer import ECTransferConfig
 from sonar.config.engram import EngramConfig
 from sonar.config.fault_tolerance import FaultToleranceConfig
 from sonar.config.kernel import KernelConfig
-from sonar.config.kv_events import KVEventsConfig
+from sonar.config.kv_events import KVEventsConfig, PublisherConfig
 from sonar.config.kv_transfer import KVTransferConfig
 from sonar.config.load import LoadConfig
 from sonar.config.logging import LoggingConfig
@@ -86,8 +86,8 @@ __all__ = [
     "DeviceConfig",
     # From sonar.config.diffusion
     "DiffusionConfig",
-    # From sonar.config.dphn
-    "DphnNetworkConfig",
+    # From sonar.config.ec_events
+    "ECEventsConfig",
     # From sonar.config.ec_manager_config
     "EncoderCacheManagerConfig",
     # From sonar.config.ec_transfer
@@ -98,6 +98,7 @@ __all__ = [
     "KernelConfig",
     # From sonar.config.kv_events
     "KVEventsConfig",
+    "PublisherConfig",
     # From sonar.config.kv_transfer
     "KVTransferConfig",
     # From sonar.config.load

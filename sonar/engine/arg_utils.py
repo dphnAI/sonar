@@ -41,7 +41,7 @@ from sonar.config import (
     ConfigType,
     DeviceConfig,
     DiffusionConfig,
-    DphnNetworkConfig,
+    ECEventsConfig,
     ECTransferConfig,
     EncoderCacheManagerConfig,
     EngramConfig,
@@ -697,6 +697,7 @@ class EngineArgs:
     kv_transfer_config: KVTransferConfig | None = None
     kv_events_config: KVEventsConfig | None = None
 
+    ec_events_config: ECEventsConfig | None = None
     ec_transfer_config: ECTransferConfig | None = None
     ec_manager_config: EncoderCacheManagerConfig = get_field(SonarConfig, "ec_manager_config")
     reasoning_config: ReasoningConfig = get_field(SonarConfig, "reasoning_config")
@@ -1622,6 +1623,7 @@ class EngineArgs:
         sonar_group.add_argument("--diffusion-config", "-dc", **sonar_kwargs["diffusion_config"])
         sonar_group.add_argument("--kv-transfer-config", **sonar_kwargs["kv_transfer_config"])
         sonar_group.add_argument("--kv-events-config", **sonar_kwargs["kv_events_config"])
+        sonar_group.add_argument("--ec-events-config", **sonar_kwargs["ec_events_config"])
         sonar_group.add_argument("--ec-transfer-config", **sonar_kwargs["ec_transfer_config"])
         sonar_group.add_argument("--ec-manager-config", **sonar_kwargs["ec_manager_config"])
         sonar_group.add_argument("--compilation-config", "-cc", **sonar_kwargs["compilation_config"])
@@ -2560,6 +2562,7 @@ class EngineArgs:
             compilation_config=compilation_config,
             kv_transfer_config=self.kv_transfer_config,
             kv_events_config=self.kv_events_config,
+            ec_events_config=self.ec_events_config,
             ec_transfer_config=self.ec_transfer_config,
             ec_manager_config=self.ec_manager_config,
             reasoning_config=self.reasoning_config,
