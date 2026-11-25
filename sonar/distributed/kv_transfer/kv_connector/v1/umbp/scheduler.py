@@ -14,8 +14,7 @@ from itertools import islice
 from typing import Any, cast
 
 from sonar.config import SonarConfig
-from sonar.distributed.kv_events import BlockRemoved, BlockStored, KVCacheEventType
-from sonar.distributed.kv_transfer.kv_connector.v1.base import KVConnectorMetadata
+from sonar.distributed.kv_events import BlockRemoved, BlockStored, KVCacheEvent
 from sonar.logger import init_logger
 from sonar.utils.math_utils import cdiv
 from sonar.v1.attention.backends.utils import NULL_BLOCK_ID
@@ -651,7 +650,7 @@ class UMBPStoreConnectorScheduler:
         )
         self._pending_loads[request.request_id] = plans
 
-    def build_connector_meta(self, scheduler_output: SchedulerOutput) -> KVConnectorMetadata:
+    def build_connector_meta(self, scheduler_output: SchedulerOutput) -> UMBPConnectorMetadata:
         meta = UMBPConnectorMetadata(async_load=self.load_async)
         reserved_store_keys = {key for event in self._store_events.values() for key in event.iter_keys()}
         for request_id in scheduler_output.finished_req_ids:

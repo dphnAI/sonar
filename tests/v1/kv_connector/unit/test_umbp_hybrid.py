@@ -26,6 +26,7 @@ from sonar.distributed.kv_transfer.kv_connector.v1.umbp import (
 )
 from sonar.distributed.kv_transfer.kv_connector.v1.umbp.data import (
     BlockIdentityCodec,
+    BlockLoadBatch,
     BlockTransferPlan,
     KVLayoutPlanner,
     LoadSpec,
@@ -93,6 +94,7 @@ def test_mamba_align_states_store_only_from_boundary_handoffs():
         )
 
     positional = scheduler.build_connector_meta(output({}))
+    assert isinstance(positional, UMBPConnectorMetadata)
     assert {(plan.group_id, plan.block_id) for plan in positional.iter_store_plans()} == {
         (0, 3),
         (0, 4),
@@ -100,6 +102,7 @@ def test_mamba_align_states_store_only_from_boundary_handoffs():
 
     scheduler._request_trackers["m"].saved_tokens = 0
     handed_off = scheduler.build_connector_meta(output({"m": [(1, 9, 32)]}))
+    assert isinstance(handed_off, UMBPConnectorMetadata)
     handed_off_plans = list(handed_off.iter_store_plans())
     assert (1, 9) in {(plan.group_id, plan.block_id) for plan in handed_off_plans}
     assert not any(plan.group_id == 1 and plan.block_id in (6, 7, 8) for plan in handed_off_plans)
@@ -225,6 +228,7 @@ def test_single_sliding_window_stores_a_replayable_tail():
             matched,
         )
         loaded = scheduler._pending_loads[request.request_id]
+        assert isinstance(loaded, BlockLoadBatch)
         assert loaded.block_ids == [5, 6]
         expected_hashes = [b"c", b"d"]
         assert loaded.keys == [codec.key(block_hash) for block_hash in expected_hashes]
@@ -325,6 +329,7 @@ def test_lookup_stops_before_the_aligned_prompt_end():
             48,
         )
         loaded = scheduler._pending_loads[request.request_id]
+        assert isinstance(loaded, BlockLoadBatch)
         assert loaded.keys == [
             codec.key(b"a", 0),
             codec.key(b"b", 0),
@@ -470,6 +475,7 @@ def test_hybrid_lookup_uses_latest_mamba_checkpoint(lookup_async, monkeypatch):
         codec,
     )
     try:
+        assert scheduler._lookup_coordinator is not None
         pool = scheduler._lookup_coordinator.block_pool
         for operation in (
             "get_new_blocks",
@@ -523,7 +529,9 @@ def test_hybrid_shadow_lookup_cleans_up_after_failure(monkeypatch, failure_stage
     request = make_request("r", num_tokens=33)
     handle.hits = {codec.key(h, g): True for h in request.block_hashes for g in (0, 1)}
     coordinator = scheduler._lookup_coordinator
+    assert coordinator is not None
     pool = coordinator.block_pool
+    assert isinstance(pool, umbp_scheduler._LookupBlockPool)
     free_blocks = pool.get_num_free_blocks()
 
     def fail(*args, **kwargs):
@@ -612,6 +620,8 @@ def test_scheduler_accepts_only_computed_hash_aligned_tail(boundary, monkeypatch
     scheduler.bind_gpu_block_pool(pool)
     assert not scheduler.register_finished_partial_tail(request, ([7],), [(0, 7, boundary)])
     metadata = scheduler.build_connector_meta(make_scheduler_output())
+    assert isinstance(metadata, UMBPConnectorMetadata)
+    assert scheduler.codec is not None
 
     assert len(metadata.store_plans) == (1 if boundary == 12 else 0)
     if metadata.store_plans:
@@ -650,6 +660,8 @@ def test_scheduler_stores_exact_hybrid_boundary_state():
         )
     )
 
+    assert isinstance(metadata, UMBPConnectorMetadata)
+    assert scheduler.codec is not None
     assert len(metadata.store_plans) == 1
     plan = metadata.store_plans[0]
     assert plan.group_id == 1
@@ -754,6 +766,7 @@ def test_finished_hybrid_tail_pins_full_pages_until_all_workers_finish():
     assert scheduler.has_pending_push_work()
     metadata = scheduler.build_connector_meta(make_scheduler_output(finished={request.request_id}))
 
+    assert isinstance(metadata, UMBPConnectorMetadata)
     assert len(metadata.store_plans) == 2
     assert {(plan.group_id, plan.block_id) for plan in metadata.store_plans} == {
         (0, 7),
@@ -852,6 +865,7 @@ def test_finished_hybrid_tail_restores_every_byte(socket_dir, device):
     output = make_scheduler_output(finished={"tail"})
     try:
         metadata = scheduler.build_connector_meta(output)
+        assert isinstance(metadata, UMBPConnectorMetadata)
         assert len(metadata.store_plans) == 2
         worker.enqueue_stores(metadata)
         worker.wait_for_save()
@@ -882,7 +896,9 @@ def test_finished_hybrid_tail_restores_every_byte(socket_dir, device):
             expected = torch.zeros_like(cache)
             expected[block_id] = pages[name]
             assert torch.equal(cache, expected), name
-        counters = worker.get_kv_connector_stats().reduce()
+        connector_stats = worker.get_kv_connector_stats()
+        assert connector_stats is not None
+        counters = connector_stats.reduce()
         page_bytes = sum(group.page_size_bytes for group in groups)
         assert counters["load_num_bytes"] == page_bytes
         assert counters["store_num_bytes"] == page_bytes
@@ -954,6 +970,8 @@ def test_eager_restored_prefix_rechecks_residency_per_group_and_rank(failure, re
     )
     try:
         meta = scheduler.build_connector_meta(output)
+        assert isinstance(meta, UMBPConnectorMetadata)
+        assert scheduler.codec is not None
         expected = {(0, b"c"), (0, b"d"), (1, b"d")} if restored_tokens == 32 else set()
         if failure == "missing-rank":
             expected.add((0, b"a"))

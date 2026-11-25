@@ -171,6 +171,7 @@ def _latency_test(llm: LLM, subscriber: MockSubscriber | None):
     total_cpu_hit_time = 0.0
     sonar_config = llm.llm_engine.sonar_config
     max_model_len = sonar_config.model_config.max_model_len
+    assert sonar_config.kv_transfer_config is not None
     extra_config = sonar_config.kv_transfer_config.kv_connector_extra_config
     cpu_block_size = extra_config.get(
         "block_size",
@@ -232,6 +233,7 @@ def _latency_test(llm: LLM, subscriber: MockSubscriber | None):
 
 def _accuracy_test(llm: LLM, subscriber: MockSubscriber | None):
     sampling_params = SamplingParams(max_tokens=1)
+    assert llm.llm_engine.sonar_config.kv_transfer_config is not None
     extra_config = llm.llm_engine.sonar_config.kv_transfer_config.kv_connector_extra_config
     cpu_block_size = extra_config.get("block_size")
     if cpu_block_size is None:
@@ -336,6 +338,7 @@ def test_cpu_offloading(
 
 def _sliding_window_partial_chunk_test(llm: LLM) -> None:
     sonar_config = llm.llm_engine.sonar_config
+    assert sonar_config.kv_transfer_config is not None
     extra_config = sonar_config.kv_transfer_config.kv_connector_extra_config
     assert extra_config["store_threshold"] == 2
     blocks_per_chunk = extra_config["blocks_per_chunk"]

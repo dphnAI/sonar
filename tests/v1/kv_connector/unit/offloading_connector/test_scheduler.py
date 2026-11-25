@@ -17,6 +17,7 @@ from tests.v1.kv_connector.unit.offloading_connector.test_config import (
     _make_sonar_config,
 )
 from tests.v1.kv_connector.unit.offloading_connector.utils import (
+    MockLoadStoreSpec,
     MockOffloadingSpec,
     generate_store_output,
     make_kv_cache_group,
@@ -167,7 +168,7 @@ def test_update_offload_keys_without_scanning_hash_prefix():
                 assert context.get_offload_key_position(key) == chunk_idx * stride * 16
 
 
-def test_streaming_resume_refreshes_recomputed_offload_keys():
+def test_streaming_resume_refreshes_recomputed_offload_keys(monkeypatch):
     scheduler = _make_partial_tail_scheduler()
     scheduler.num_hash_lookahead_tokens = 1
     request = _make_partial_tail_request(scheduler, num_tokens=160)
@@ -178,7 +179,7 @@ def test_streaming_resume_refreshes_recomputed_offload_keys():
 
     # Core recomputes the hashes after the request loses its resident KV.
     request.block_hashes[16:] = [BlockHash(f"new{i}".encode()) for i in range(len(request.block_hashes) - 16)]
-    scheduler._lookup = MagicMock(return_value=0)
+    monkeypatch.setattr(scheduler, "_lookup", MagicMock(return_value=0))
     assert scheduler.get_num_new_matched_tokens(request, 0) == (0, False)
 
     for config, group, old in zip(scheduler.config.kv_group_configs, state.group_states, old_keys):
@@ -929,7 +930,9 @@ def test_partial_tail_store_addresses_each_group_block_size_under_dcp():
     # full-attention (32-token) blocks: [0,32) [32,64); recurrent (16) blocks
     req_status.group_states[0].block_ids[:] = [11, 12]
     req_status.group_states[1].block_ids[:] = [0, 0, 0, 24]
-    scheduler.manager.prepare_store.side_effect = lambda keys, req_context, trigger: generate_store_output(keys)
+    _as_mock(scheduler.manager.prepare_store).side_effect = lambda keys, req_context, trigger: generate_store_output(
+        keys
+    )
 
     # boundary 44 = last hash boundary of a 46-token prompt: inside the second
     # full-attention block (idx 1) and the third recurrent block (idx 2)
@@ -971,7 +974,9 @@ def test_partial_tail_store_skips_aligned_boundary_under_dcp():
     req_status = scheduler._req_status["req"]
     req_status.group_states[0].block_ids[:] = [11, 12, 13]
     req_status.group_states[1].block_ids[:] = [0, 0, 0, 0, 25]
-    scheduler.manager.prepare_store.side_effect = lambda keys, req_context, trigger: generate_store_output(keys)
+    _as_mock(scheduler.manager.prepare_store).side_effect = lambda keys, req_context, trigger: generate_store_output(
+        keys
+    )
     # 64 is a full-attention chunk boundary: handled by the aligned path only
     output = SimpleNamespace(
         kv_connector_block_state=KVConnectorBlockState(
@@ -983,8 +988,10 @@ def test_partial_tail_store_skips_aligned_boundary_under_dcp():
     jobs = _partial_tail_store_jobs(scheduler, output)
     assert len(jobs) == 1
     [job] = jobs.values()
-    assert job.src_spec.block_ids.tolist() == [99]
-    assert job.src_spec.group_sizes == [0, 1]
+    src_spec = job.src_spec
+    assert isinstance(src_spec, GPULoadStoreSpec)
+    assert src_spec.block_ids.tolist() == [99]
+    assert src_spec.group_sizes == [0, 1]
 
 
 def _dcp_partial_tail_store(
@@ -998,7 +1005,9 @@ def _dcp_partial_tail_store(
     req_status = scheduler._req_status["req"]
     req_status.group_states[0].block_ids[:] = [11, 12]
     req_status.group_states[1].block_ids[:] = recurrent_blocks
-    scheduler.manager.prepare_store.side_effect = lambda keys, req_context, trigger: generate_store_output(keys)
+    _as_mock(scheduler.manager.prepare_store).side_effect = lambda keys, req_context, trigger: generate_store_output(
+        keys
+    )
     return _partial_tail_store_jobs(
         scheduler,
         SimpleNamespace(
@@ -1064,7 +1073,7 @@ def test_partial_lookup_and_load_address_each_group_block_size_under_dcp():
     request = _make_dcp_shaped_request(scheduler, num_tokens=46)
     req_status = scheduler._req_status["req"]
     req_status.update_offload_keys()
-    scheduler.manager.lookup.return_value = LookupResult.HIT
+    _as_mock(scheduler.manager.lookup).return_value = LookupResult.HIT
     assert scheduler._lookup(req_status) == 44
     assert req_status.partial_tail_boundary == 44
 
@@ -1083,7 +1092,9 @@ def test_partial_lookup_and_load_address_each_group_block_size_under_dcp():
         num_external_tokens=44,
     )
     [load_job] = scheduler._current_batch_load_jobs.values()
-    assert [(get_offload_group_idx(key), get_offload_block_hash(key)) for key in load_job.src_spec.offload_keys] == [
+    src_spec = load_job.src_spec
+    assert isinstance(src_spec, MockLoadStoreSpec)
+    assert [(get_offload_group_idx(key), get_offload_block_hash(key)) for key in src_spec.offload_keys] == [
         (0, b"h7"),
         (0, b"h10"),
         (1, b"h10"),
@@ -1245,7 +1256,7 @@ def test_sync_partial_tail_load_targets_hashed_blocks():
     scheduler.config = scheduler.config._replace(sync_load_budget_bytes=1 << 40)
     request = _make_partial_tail_request(scheduler)
     req_status = scheduler._req_status["req"]
-    scheduler.manager.lookup.return_value = LookupResult.HIT
+    _as_mock(scheduler.manager.lookup).return_value = LookupResult.HIT
 
     assert scheduler.get_num_new_matched_tokens(request, 0) == (28, False)
     assert "req" in scheduler._current_batch_sync_loads
@@ -1281,7 +1292,7 @@ def test_sync_load_budget_is_shared_per_step():
     scheduler.config = scheduler.config._replace(sync_load_budget_bytes=hit_bytes)
     first = _make_partial_tail_request(scheduler, request_id="a")
     second = _make_partial_tail_request(scheduler, request_id="b")
-    scheduler.manager.lookup.return_value = LookupResult.HIT
+    _as_mock(scheduler.manager.lookup).return_value = LookupResult.HIT
 
     assert scheduler.get_num_new_matched_tokens(first, 0) == (28, False)
     assert scheduler.get_num_new_matched_tokens(second, 0) == (28, True)
@@ -1352,13 +1363,15 @@ def test_sparse_group_miss_registers_shared_prefix_junction():
     request = _make_partial_tail_request(scheduler)
     request.shared_prefix_boundary = 0
     stored: set[OffloadKey] = set()
-    scheduler.manager.lookup.side_effect = _hybrid_lookup(stored)
+    _as_mock(scheduler.manager.lookup).side_effect = _hybrid_lookup(stored)
 
     assert scheduler.get_num_new_matched_tokens(request, 0) == (0, False)
     assert request.shared_prefix_boundary == 16
 
     # The recompute's Mamba state at the junction is handed off and stored.
-    scheduler.manager.prepare_store.side_effect = lambda keys, req_context, trigger: generate_store_output(keys)
+    _as_mock(scheduler.manager.prepare_store).side_effect = lambda keys, req_context, trigger: generate_store_output(
+        keys
+    )
     sink = scheduler_module._StoreJobSink(scheduler, StoreTrigger.ON_HANDOFF)
     _on_handoff(scheduler)._build_aligned_boundary_store_jobs({"req": [(1, 77, 16)]}, scheduler._req_status, sink)
     [job_id] = sink.jobs
@@ -1374,7 +1387,7 @@ def test_shared_prefix_junction_is_not_lowered():
     request = _make_partial_tail_request(scheduler)
     # e.g. a longer junction from the local prefix cache
     request.shared_prefix_boundary = 24
-    scheduler.manager.lookup.side_effect = _hybrid_lookup(set())
+    _as_mock(scheduler.manager.lookup).side_effect = _hybrid_lookup(set())
 
     assert scheduler.get_num_new_matched_tokens(request, 0) == (0, False)
     assert request.shared_prefix_boundary == 24
@@ -1449,7 +1462,7 @@ def test_no_shared_prefix_junction_when_sparse_group_hits():
     scheduler = _make_sparse_retention_scheduler()
     request = _make_partial_tail_request(scheduler)
     request.shared_prefix_boundary = 0
-    scheduler.manager.lookup.return_value = LookupResult.HIT
+    _as_mock(scheduler.manager.lookup).return_value = LookupResult.HIT
 
     tokens, _ = scheduler.get_num_new_matched_tokens(request, 0)
     assert tokens == 28
@@ -1871,7 +1884,7 @@ def _make_anchored_partial_tail_request(scheduler, hits, num_tokens=30):
     request = _make_partial_tail_request(scheduler, num_tokens=num_tokens)
     req_status = scheduler._req_status["req"]
     req_status.update_offload_keys()
-    scheduler.manager.lookup.side_effect = _resident_lookup(hits)
+    _as_mock(scheduler.manager.lookup).side_effect = _resident_lookup(hits)
     return request, req_status
 
 
@@ -1901,7 +1914,9 @@ def test_partial_lookup_anchor_loads_only_verified_chunks():
         num_external_tokens=28,
     )
     [load_job] = scheduler._current_batch_load_jobs.values()
-    assert [(get_offload_group_idx(key), get_offload_block_hash(key)) for key in load_job.src_spec.offload_keys] == [
+    src_spec = load_job.src_spec
+    assert isinstance(src_spec, MockLoadStoreSpec)
+    assert [(get_offload_group_idx(key), get_offload_block_hash(key)) for key in src_spec.offload_keys] == [
         (0, b"h3"),
         (0, b"h6"),
         (1, b"h6"),
@@ -1932,7 +1947,7 @@ def test_partial_lookup_defers_only_for_viable_pending_boundary(pending_result, 
             return pending_result if get_offload_group_idx(key) == 0 else required_result
         return LookupResult.MISS
 
-    scheduler.manager.lookup.side_effect = lookup
+    _as_mock(scheduler.manager.lookup).side_effect = lookup
     assert scheduler.get_num_new_matched_tokens(request, 0) == (expected, False)
 
 
@@ -1957,6 +1972,7 @@ def test_partial_lookup_prefers_tail_over_aligned_recurrent_state():
 def test_partial_lookup_defers_while_anchor_chunk_is_loading():
     scheduler = _make_partial_tail_scheduler()
     _, req_status = _make_anchored_partial_tail_request(scheduler, {0: {b"h3", b"h6"}, 1: {b"h6"}})
+    assert scheduler._chunks_being_loaded is not None
     scheduler._chunks_being_loaded.add(req_status.group_states[0].offload_keys[0])
     assert scheduler._lookup(req_status) is None
     assert req_status.partial_tail_boundary is None
@@ -1968,14 +1984,14 @@ def test_partial_lookup_does_not_defer_on_pending_anchor_chunk():
     # being stored does not defer the request; the tail is not reported.
     scheduler = _make_partial_tail_scheduler()
     _, req_status = _make_anchored_partial_tail_request(scheduler, {0: {b"h6"}, 1: {b"h6"}})
-    resident = scheduler.manager.lookup.side_effect
+    resident = _as_mock(scheduler.manager.lookup).side_effect
 
     def lookup(key, req_context):
         if get_offload_group_idx(key) == 0 and get_offload_block_hash(key) == b"h3":
             return LookupResult.HIT_PENDING
         return resident(key, req_context)
 
-    scheduler.manager.lookup.side_effect = lookup
+    _as_mock(scheduler.manager.lookup).side_effect = lookup
     assert scheduler._lookup(req_status) == 0
     assert req_status.partial_tail_boundary is None
 
@@ -2078,7 +2094,7 @@ def test_partial_lookup_after_recurrent_group_tightens_hit():
         ready = group_idx == 0 or block_hash in (b"h3", b"h6")
         return LookupResult.HIT if ready else LookupResult.MISS
 
-    scheduler.manager.lookup.side_effect = lookup
+    _as_mock(scheduler.manager.lookup).side_effect = lookup
     assert scheduler._lookup(req_status) == 28
     assert req_status.partial_tail_boundary == 28
     assert lookups.count("0h7") == 1
@@ -2107,10 +2123,12 @@ def test_partial_tail_round_trip_serves_mamba_checkpoint(cow_on_completion_step)
     """Store, finish and reload a hash-ready Mamba partial checkpoint."""
     scheduler = _make_partial_tail_scheduler()
     stored: set = set()
-    scheduler.manager.lookup.side_effect = lambda key, req_context: (
+    _as_mock(scheduler.manager.lookup).side_effect = lambda key, req_context: (
         LookupResult.HIT if key in stored else LookupResult.MISS
     )
-    scheduler.manager.prepare_store.side_effect = lambda keys, req_context, trigger: generate_store_output(keys)
+    _as_mock(scheduler.manager.prepare_store).side_effect = lambda keys, req_context, trigger: generate_store_output(
+        keys
+    )
 
     def run_step(num_scheduled_tokens, handoffs=None, finished=()):
         output = SchedulerOutput.make_empty()
@@ -2123,6 +2141,7 @@ def test_partial_tail_round_trip_serves_mamba_checkpoint(cow_on_completion_step)
                 boundary_state_offloads=handoffs,
             )
         meta = scheduler.build_connector_meta(output)
+        assert isinstance(meta, OffloadingConnectorMetadata)
         for job_id in meta.store_jobs:
             stored.update(scheduler._job_statuses[job_id].keys)
         scheduler.update_connector_output(
@@ -2459,6 +2478,7 @@ def test_partially_stored_handoff_is_reported():
     jobs = _partial_tail_store_jobs(scheduler, output)
 
     [job] = jobs.values()
+    assert isinstance(job.src_spec, GPULoadStoreSpec)
     assert job.src_spec.block_ids.tolist() == [12]
     reduced = scheduler._connector_stats.reduce()
     assert reduced[_ConnectorMetricName.ALLOCATION_FAILURE] == 1
@@ -2554,12 +2574,12 @@ def test_finish_mid_prefill_stores_only_computed_blocks(request_runner, finish_s
     runner.scheduler.finish_requests(req_id, finish_status)
     metadata = runner.scheduler.schedule().kv_connector_metadata
     assert isinstance(metadata, OffloadingConnectorMetadata)
-    stored_blocks = sorted(
-        int(block_id)
-        for job in metadata.store_jobs.values()
-        if job.req_id == req_id
-        for block_id in job.src_spec.block_ids
-    )
+    stored_blocks: list[int] = []
+    for job in metadata.store_jobs.values():
+        if job.req_id == req_id:
+            assert isinstance(job.src_spec, GPULoadStoreSpec)
+            stored_blocks.extend(int(block_id) for block_id in job.src_spec.block_ids)
+    stored_blocks.sort()
     assert not stored_blocks, (
         f"{finish_status.name}: stored {len(stored_blocks)} blocks {stored_blocks} "
         f"but only {6 // block_size} full block(s) were computed "
@@ -4525,7 +4545,9 @@ def test_hisparse_host_block_id_does_not_flush_gpu_store(async_scheduling):
     )
     scheduler = create_scheduler(config, kv_cache_config=kv_cache_config, hash_block_size=4)
     get_hisparse_coordinator(scheduler.kv_cache_manager)
-    offloading = scheduler.connector.scheduler
+    connector = scheduler.connector
+    assert isinstance(connector, OffloadingConnector)
+    offloading = connector.scheduler
     manager = offloading.manager
     assert isinstance(manager, CPUOffloadingManager)
 
@@ -4539,7 +4561,9 @@ def test_hisparse_host_block_id_does_not_flush_gpu_store(async_scheduling):
     a_blocks = scheduler.kv_cache_manager.get_blocks(request_a.request_id).blocks
     host_block_id = a_blocks[0][0].block_id
     gpu_block_id = a_blocks[1][0].block_id
-    assert a_blocks[0][0].pool() is not a_blocks[1][0].pool()
+    host_pool, gpu_pool = a_blocks[0][0].pool, a_blocks[1][0].pool
+    assert host_pool is not None and gpu_pool is not None
+    assert host_pool() is not gpu_pool()
     assert host_block_id == gpu_block_id
     scheduler.update_from_output(output, create_model_runner_output(scheduler.running))
 
@@ -5083,6 +5107,7 @@ def test_write_access_mode_gates_store_handlers(access_mode: str, writes: bool, 
         assert calls
     else:
         assert calls == []
+        assert isinstance(meta, OffloadingConnectorMetadata)
         assert meta.store_jobs == {}
         spec.manager.prepare_store.assert_not_called()
 
@@ -5131,7 +5156,8 @@ def test_reset_cache(request_runner, async_scheduling: bool):
     on_compute = _on_compute(runner.connector_scheduler)
     for req_status in runner.connector_scheduler._req_status.values():
         for idx in range(len(req_status.group_states)):
-            assert on_compute.first_live_chunk_idx(req_status, idx) > 0
+            first_live_chunk_idx = on_compute.first_live_chunk_idx(req_status, idx)
+            assert first_live_chunk_idx is not None and first_live_chunk_idx > 0
 
     # Reset the cache
     runner.connector_scheduler.reset_cache()
@@ -6787,7 +6813,7 @@ def test_lookahead_partial_lookup_uses_available_hashes(lookahead):
         block_hasher=get_request_block_hasher(4, sha256, lookahead),
     )
     engine.add_request(request)
-    connector.scheduler.manager.lookup.return_value = LookupResult.HIT
+    _as_mock(connector.scheduler.manager.lookup).return_value = LookupResult.HIT
     assert connector.get_num_new_matched_tokens(request, 0) == (
         min(40, len(request.block_hashes) * 4),
         True,
@@ -6809,7 +6835,7 @@ def test_lookahead_partial_store_uses_checkpoint_hash(lookahead):
         block_hasher=get_request_block_hasher(4, sha256, lookahead),
     )
     engine.add_request(request)
-    scheduler.manager.prepare_store.side_effect = lambda keys, ctx, trigger: generate_store_output(keys)
+    _as_mock(scheduler.manager.prepare_store).side_effect = lambda keys, ctx, trigger: generate_store_output(keys)
     offered = set()
     for _ in range(5):
         step = engine.schedule()
