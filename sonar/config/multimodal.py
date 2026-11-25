@@ -513,12 +513,6 @@ class MultiModalConfig:
     @field_validator("mm_encoder_attn_backend", mode="before")
     @classmethod
     def _validate_mm_encoder_attn_backend(cls, value: str | AttentionBackendEnum | None) -> AttentionBackendEnum | None:
-        if isinstance(value, str) and value.upper() == "XFORMERS":
-            raise ValueError(
-                "Attention backend 'XFORMERS' has been removed (See PR #29262 for "
-                "details). Please select a supported attention backend."
-            )
-
         if value is None or isinstance(value, AttentionBackendEnum):
             return value
 
