@@ -27,6 +27,7 @@ class ECTieringConnector(ECCPUConnector):
         self.connector_scheduler.on_new_request(request)
 
     def bind_encoder_cache_query(self, query: Callable[[Request, int], int | None]) -> None:
+        super().bind_encoder_cache_query(query)
         self._encoder_cache_query = query
 
     def ensure_cache_available(self, request: Request, num_computed_tokens: int) -> bool:
