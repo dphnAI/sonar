@@ -7,6 +7,7 @@ import pytest
 
 from sonar.v1.core.sched.async_scheduler import AsyncScheduler
 from sonar.v1.core.sched.output import CachedRequestData, SchedulerOutput
+from sonar.v1.core.sched.pp_utils import PPMicrobatchCap
 from sonar.v1.outputs import ModelRunnerOutput
 from sonar.v1.request import RequestStatus
 from sonar.v1.structured_output import StructuredOutputGrammar
@@ -349,20 +350,158 @@ def test_abort_request_when_structured_output_fsm_cannot_advance():
     assert not scheduler.running
 
 
-def test_no_placeholder_underflow_on_stale_spec_frame():
-    num_spec = 5
+class PipelinedEngine:
+    """Drive a real AsyncScheduler like EngineCore.step_with_batch_queue:
+    schedule until the batch queue is full, then process the oldest step's
+    output. Async PP runs pp_size+1 concurrent batches, so up to pp_size
+    steps are in flight at each schedule() call -- the window in which
+    preemption must handle output that has not yet returned. (Single-GPU e2e
+    tests can never create this window: at PP=1, exactly one step is in
+    flight and it is processed before a preempted request can resume.)
+
+    The model runner is emulated with the V2 runner's own bookkeeping, from
+    only what the scheduler serializes to it: slots flushed on
+    preempted_req_ids, resumed requests re-added from the NewRequestData
+    snapshot, sampling when a step reaches the end of the runner's own view
+    of the sequence. This makes preemption races observable: a stale token
+    delivered after a resume is scheduled extends the scheduler's sequence
+    but not the runner's.
+
+    Every sample emits a globally unique token tagged with its sampled
+    position, so tests can assert exact delivery.
+    """
+
+    def __init__(
+        self,
+        scheduler: AsyncScheduler,
+        queue_size: int,
+        accept_drafts: Callable[[int, str, int], int] | None = None,
+    ):
+        self.scheduler = scheduler
+        self.queue_size = queue_size
+        self.accept_drafts = accept_drafts
+        # In-flight steps: (scheduler_output, new_reqs snapshot) in FIFO order.
+        self.queue: deque[tuple[SchedulerOutput, list[tuple[str, int, int]]]] = deque()
+        # Runner-side request state: req_id -> [seq_len, num_computed] as the
+        # runner sees them (its own sampled tokens, not the scheduler's).
+        self.runner_view: dict[str, list[int]] = {}
+        # All tokens the fake runner ever sampled, per request, in order.
+        self.emitted: dict[str, list[int]] = defaultdict(list)
+        # Sequence position each (globally unique) token was sampled for.
+        self.emitted_position: dict[int, int] = {}
+        self.step_idx = 0
+        self._next_token = 1000
+
+    def _schedule(self) -> bool:
+        scheduler_output = self.scheduler.schedule()
+        self.step_idx += 1
+        # Snapshot what NewRequestData serializes at schedule time (both new
+        # and resumed requests for the V2 runner).
+        new_reqs = [
+            (r.req_id, len(r.prefill_token_ids), r.num_computed_tokens) for r in scheduler_output.scheduled_new_reqs
+        ]
+        # Enqueue empty steps too (the engine executes them), so the runner
+        # still observes their preempted/finished request ids in step order.
+        self.queue.appendleft((scheduler_output, new_reqs))
+        return True
+
+    def _process_oldest_step(self) -> None:
+        scheduler_output, new_reqs = self.queue.pop()
+        # Worker-side state updates, in step order: flush preempted/finished
+        # slots, then (re-)add new/resumed requests.
+        for req_id in scheduler_output.preempted_req_ids or ():
+            self.runner_view.pop(req_id, None)
+        for req_id in scheduler_output.finished_req_ids or ():
+            self.runner_view.pop(req_id, None)
+        for req_id, seq_len, num_computed in new_reqs:
+            self.runner_view[req_id] = [seq_len, num_computed]
+
+        req_ids = list(scheduler_output.num_scheduled_tokens.keys())
+        sampled_token_ids: list[list[int]] = []
+        for req_id in req_ids:
+            num_scheduled = scheduler_output.num_scheduled_tokens[req_id]
+            view = self.runner_view.get(req_id)
+            if view is None:
+                # Slot already flushed (request finished/aborted mid-flight).
+                sampled_token_ids.append([])
+                continue
+            seq_len, num_computed = view
+            end = num_computed + num_scheduled
+            if end < seq_len:
+                # Partial prefill by the runner's own bookkeeping: no sample.
+                view[1] = end
+                sampled_token_ids.append([])
+                continue
+            drafts = scheduler_output.scheduled_spec_decode_tokens.get(req_id, ())
+            num_accepted = (
+                min(self.accept_drafts(self.step_idx, req_id, len(drafts)), len(drafts))
+                if drafts and self.accept_drafts
+                else 0
+            )
+            num_rejected = len(drafts) - num_accepted
+            tokens = list(range(self._next_token, self._next_token + 1 + num_accepted))
+            self._next_token += 1 + num_accepted
+            self.emitted[req_id].extend(tokens)
+            sampled_token_ids.append(tokens)
+            # Rejected drafts roll back computed; the sampled tokens extend
+            # the runner's sequence.
+            view[1] = end - num_rejected
+            view[0] = view[1] + 1
+            for offset, token in enumerate(tokens):
+                self.emitted_position[token] = view[0] - len(tokens) + offset
+        model_runner_output = ModelRunnerOutput(
+            req_ids=req_ids,
+            sampled_token_ids=sampled_token_ids,
+            logprobs=None,
+            prompt_logprobs_dict={},
+            pooler_output=[],
+        )
+        self.scheduler.update_from_output(scheduler_output, model_runner_output)
+
+    def run(
+        self,
+        max_steps: int = 2000,
+        before_step: Callable[[int, "PipelinedEngine"], None] | None = None,
+    ) -> None:
+        for i in range(max_steps):
+            if not self.scheduler.has_requests() and not self.queue:
+                return
+            if before_step is not None:
+                before_step(i, self)
+            scheduled = self.scheduler.has_requests() and len(self.queue) < self.queue_size and self._schedule()
+            if scheduled and len(self.queue) < self.queue_size:
+                # Queue not yet full: the engine returns without blocking.
+                continue
+            if self.queue:
+                self._process_oldest_step()
+        raise AssertionError("engine loop did not converge")
+
+
+def _create_async_pp_scheduler(num_spec: int, pp_size: int = 3, num_blocks: int = 5, **kwargs) -> AsyncScheduler:
     scheduler = create_scheduler(
         async_scheduling=True,
-        num_speculative_tokens=num_spec,
-        speculative_method="ngram_gpu",
+        num_speculative_tokens=num_spec or None,
+        speculative_method="ngram_gpu" if num_spec else None,
+        num_blocks=num_blocks,
+        block_size=16,
+        max_num_batched_tokens=512,
+        **kwargs,
     )
     assert isinstance(scheduler, AsyncScheduler)
     # Emulate PP at the scheduler level; constructing with
     # pipeline_parallel_size>1 requires that many visible GPUs. Drive with
     # queue_size=pp_size+1 (V2 async PP runs pp_size+1 concurrent batches).
     scheduler.decode_stagger = pp_size
-    scheduler.use_pp = pp_size > 1
+    scheduler.use_pp = scheduler.skip_idle_steps = pp_size > 1
+    scheduler.pp_microbatch_cap = PPMicrobatchCap.create(scheduler, pp_size)
     return scheduler
+
+
+def _pp_cap(scheduler: AsyncScheduler, min_tokens: int) -> PPMicrobatchCap:
+    cap = scheduler.pp_microbatch_cap
+    assert cap is not None
+    cap.min_tokens = min_tokens
+    return cap
 
 
 def _assert_ordered_subset(delivered: list[int], emitted: list[int]) -> None:
@@ -659,3 +798,151 @@ def test_resumable_request_handoff():
     resumed_step = pending.popleft()
     scheduler.update_from_output(resumed_step, _make_model_runner_output(resumed_step))
     assert len(request.output_token_ids) == 1
+
+
+@pytest.mark.parametrize("max_tokens", [1, 4])
+def test_should_schedule_skips_idle_steps(max_tokens: int):
+    """PP: after an empty step that no request needs, no more are scheduled until
+    a request arrives or that step completes. A request that will decode needs
+    them, to advance the PP cadence."""
+    scheduler = _create_async_pp_scheduler(num_spec=0, pp_size=4)
+    (request,) = create_requests(num_requests=1, num_tokens=8, max_tokens=max_tokens, ignore_eos=True)
+    scheduler.add_request(request)
+    prefill = scheduler.schedule()
+    assert prefill.num_scheduled_tokens[request.request_id] == 8
+    assert scheduler.should_schedule()
+
+    # Nothing is schedulable until the cadence elapses or the step returns.
+    idle = scheduler.schedule()
+    assert idle.total_num_scheduled_tokens == 0
+    assert scheduler.should_schedule() == (max_tokens > 1)
+
+    if max_tokens == 1:
+        (other,) = create_requests(1, 8, max_tokens=1, req_ids=["other"])
+        scheduler.add_request(other)
+        assert scheduler.should_schedule()
+        assert scheduler.schedule().num_scheduled_tokens == {"other": 8}
+        assert not scheduler.schedule().total_num_scheduled_tokens
+        assert not scheduler.should_schedule()
+        scheduler.update_from_output(prefill, _make_model_runner_output(prefill))
+        assert scheduler.should_schedule()
+
+
+@pytest.mark.parametrize(
+    "arrivals,expected",
+    [
+        ([[400]], [100, 75, 64]),  # 400-token backlog: split over the 4 stages
+        ([[400, 400]], [200, 150, 113]),  # 800: larger chunks
+        ([[400] * 8], [512]),  # backlog >= 4 x budget: full budget
+        ([[40]], [40]),  # below the 64 floor: one step
+        ([[40], [400]], [40, 100]),  # 1st's last chunk in flight adds nothing
+    ],
+)
+def test_pp_microbatch_cap(arrivals: list[list[int]], expected: list[int]):
+    """Each inner list is a group of prompts arriving before one schedule()."""
+    scheduler = _create_async_pp_scheduler(num_spec=0, pp_size=4, num_blocks=1000)
+    _pp_cap(scheduler, 64)
+    steps = []
+    for i, lens in enumerate(arrivals):
+        for j, n in enumerate(lens):
+            (request,) = create_requests(1, n, max_tokens=1, req_ids=[f"{i}-{j}"])
+            scheduler.add_request(request)
+        steps.append(scheduler.schedule().total_num_scheduled_tokens)
+    while len(steps) < len(expected):
+        steps.append(scheduler.schedule().total_num_scheduled_tokens)
+    assert steps == expected
+
+
+def test_pp_microbatch_cap_cached_backlog(monkeypatch: pytest.MonkeyPatch):
+    """Waiting requests count their uncached tokens (never below 0), each looked
+    up in the prefix cache again only if its num_tokens changes or more of its
+    prefix has been cached."""
+    scheduler = _create_async_pp_scheduler(num_spec=0, pp_size=4, num_blocks=1000)
+    cap = _pp_cap(scheduler, 16)
+    ids = [f"r{i}" for i in range(6)]
+    for request in create_requests(6, 400, max_tokens=1, req_ids=ids):
+        scheduler.add_request(request)
+    # r1's hit exceeds its tokens, as for a preempted request with cached output.
+    hits = {"r0": 384, "r1": 1000, "r2": 384, "r3": 384, "r4": 384, "r5": 0}
+    looked_up: list[str] = []
+
+    def hit(request):
+        looked_up.append(request.request_id)
+        return hits[request.request_id]
+
+    monkeypatch.setattr(scheduler.kv_cache_manager, "get_num_cached_tokens", hit)
+    # 16 + 0 + 16 + 16 + 16 + 400 = 464 tokens -> ceil(464 / 4).
+    assert cap.apply(512) == 116
+    assert looked_up == ids
+
+    # Hits are remembered while requests wait, until num_tokens changes.
+    assert cap.apply(512) == 116
+    assert looked_up == ids
+    scheduler.requests["r2"].append_output_token_ids(0)
+    cap.apply(512)
+    assert looked_up == ids + ["r2"]
+
+    # More of r3's prefix is cached since its lookup.
+    kv_cache_manager = scheduler.kv_cache_manager
+    extend = kv_cache_manager.extend_cached_prefix
+    monkeypatch.setattr(
+        kv_cache_manager,
+        "extend_cached_prefix",
+        lambda request, n: extend(request, n) + 16 * (request.request_id == "r3"),
+    )
+    cap.apply(512)
+    assert looked_up == ids + ["r2", "r3"]
+
+
+def test_pp_microbatch_cap_skips_decode_only_steps():
+    """Without a prefill to split the cap is the full budget, so steps with only
+    decodes don't scan the running requests."""
+    scheduler = _create_async_pp_scheduler(num_spec=0, pp_size=4, num_blocks=1000)
+    cap = _pp_cap(scheduler, 128)
+    for request in create_requests(3, 40, max_tokens=8):
+        scheduler.add_request(request)
+    assert scheduler.schedule().total_num_scheduled_tokens == 120
+    assert not scheduler._inflight_prefills
+    scheduler.running = _NoIter(scheduler.running)
+    assert cap.apply(512) == 512
+
+
+class _NoIter(list):
+    def __iter__(self):
+        raise AssertionError("running requests scanned")
+
+
+def test_pp_microbatch_cap_default_on(monkeypatch: pytest.MonkeyPatch):
+    """On by default (4096 floor): a lone 18k prefill at budget 16k. The cap is
+    recomputed from the remaining prompt each step, hence the 1212-token tail."""
+    monkeypatch.setenv("SONAR_ALLOW_LONG_MAX_MODEL_LEN", "1")
+    scheduler = create_scheduler(
+        async_scheduling=True,
+        num_blocks=2000,
+        max_num_batched_tokens=16384,
+        max_model_len=32768,
+    )
+    scheduler.use_pp = True
+    scheduler.pp_microbatch_cap = PPMicrobatchCap.create(scheduler, 4)
+    scheduler.add_request(create_requests(1, 18000, max_tokens=1)[0])
+    steps = [scheduler.schedule().total_num_scheduled_tokens for _ in range(5)]
+    assert steps == [4500, 4096, 4096, 4096, 1212]
+
+
+@pytest.mark.parametrize("unchunked", [None, "enable_chunked_prefill", "disable_chunked_mm_input"])
+def test_pp_microbatch_cap_progress(unchunked: str | None):
+    """No zero-token steps; the cap is skipped when prompts or media can't be
+    chunked."""
+    kwargs = {unchunked: unchunked == "disable_chunked_mm_input"} if unchunked else {}
+    scheduler = _create_async_pp_scheduler(num_spec=0, pp_size=4, num_blocks=1000, **kwargs)
+    if unchunked:
+        assert scheduler.pp_microbatch_cap is None
+    else:
+        _pp_cap(scheduler, 1)
+    scheduler.num_prefill_lookahead = 4
+    scheduler.add_request(create_requests(1, 400, max_tokens=1)[0])
+    steps: list[int] = []
+    while sum(steps) < 400 and 0 not in steps:
+        steps.append(scheduler.schedule().total_num_scheduled_tokens)
+    assert sum(steps) == 400 and 0 not in steps
+    assert not unchunked or steps == [400]
