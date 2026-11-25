@@ -21,6 +21,7 @@ use sonar_chat::{
 use sonar_engine_core_client::protocol::multimodal::MmModality;
 use sonar_engine_core_client::protocol::structured_outputs::StructuredOutputBackend;
 use sonar_engine_core_client::{CoordinatorMode as EngineCoreCoordinatorMode, TransportMode};
+use sonar_llm::AdmissionLimits;
 use sonar_metrics::CustomHistogramBuckets;
 use sonar_text::backend::hf::{HfOverrides, HfToken, ModelSource};
 
@@ -486,6 +487,8 @@ pub struct Config {
     /// output after the first one. Requests can raise it with their own
     /// `stream_interval`.
     pub stream_interval: NonZeroU32,
+    /// Queue limits that reject new requests with HTTP 503.
+    pub admission_limits: AdmissionLimits,
     /// HTTP/API-server behavior switches.
     pub api_server_options: ApiServerOptions,
     /// What `system_fingerprint` reports on chat and completion responses.

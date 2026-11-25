@@ -98,6 +98,7 @@ async fn main() -> Result<()> {
         logprobs_mode: Default::default(),
         diffusion_canvas_length: None,
         stream_interval: NonZeroU32::MIN,
+        admission_limits: Default::default(),
         api_server_options: ApiServerOptions::default(),
         fingerprint_mode: Default::default(),
         cors: CorsConfig::default(),
