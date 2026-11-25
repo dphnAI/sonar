@@ -25,6 +25,7 @@ import sonar.envs as envs
 from sonar.connections import (
     HTTPConnection,
     MediaDownloadSizeExceededError,
+    MediaFetchDeadlineExceededError,
     MediaRequestDownloadBudget,
     MediaRequestDownloadSizeExceededError,
     global_http_connection,
@@ -55,20 +56,20 @@ MODALITY_IO_MAP: dict[str, type[MediaIO]] = {
 }
 
 
-def _wrap_media_fetch_error(url: str, exc: Exception) -> SonarUnprocessableEntityError | Exception:
-    """Convert media fetch exceptions to SonarUnprocessableEntityError.
+def _wrap_media_fetch_error(
+    url: str, exc: Exception, *, request_field: str = "image_url"
+) -> SONARUnprocessableEntityError | Exception:
+    """Convert media fetch exceptions to SONARUnprocessableEntityError.
 
-    This handles HTTP errors that indicate the media resource is invalid
-    (4xx responses except 408/429, malformed URLs) and converts them to a
-    422 Unprocessable Entity error instead of 500.
+    Invalid media URLs (4xx responses except 408/429 and malformed URLs) and
+    exceeded media fetch deadlines produce a 422 Unprocessable Entity error.
 
     Transient errors (5xx, 408, 429, DNS failures, connection errors,
-    timeouts) are returned as-is to allow retry logic to handle them
+    socket timeouts) are returned as-is to allow retry logic to handle them
     appropriately.
 
     Returns:
-        SonarUnprocessableEntityError for permanent client errors (4xx except
-            408/429, invalid URL)
+        SONARUnprocessableEntityError for invalid URLs and exceeded deadlines.
         Original exception for transient errors (5xx, 408, 429, network blips)
             or other exceptions
 
@@ -111,6 +112,13 @@ def _wrap_media_fetch_error(url: str, exc: Exception) -> SonarUnprocessableEntit
         return SonarUnprocessableEntityError(
             f"Failed to fetch media from URL: {exc}",
             parameter="image_url",
+            value=url,
+        )
+
+    if isinstance(exc, MediaFetchDeadlineExceededError):
+        return SONARUnprocessableEntityError(
+            f"Failed to fetch media from URL: {exc}",
+            parameter=request_field,
             value=url,
         )
 
@@ -385,13 +393,22 @@ class MediaConnector:
                 data = connection.get_bytes(
                     url_spec.url,
                     timeout=fetch_timeout,
+                    deadline=(time.monotonic() + 2 * fetch_timeout if fetch_timeout is not None else None),
                     allow_redirects=envs.SONAR_MEDIA_URL_ALLOW_REDIRECTS,
                     max_bytes=max_bytes,
                     **budget_kwargs,
                 )
             except Exception as e:
-                wrapped = _wrap_media_fetch_error(url, e)
-                if isinstance(wrapped, SonarUnprocessableEntityError):
+                request_field = next(
+                    (
+                        f"{modality}_url"
+                        for modality, io_type in MODALITY_IO_MAP.items()
+                        if isinstance(media_io, io_type)
+                    ),
+                    "image_url",
+                )
+                wrapped = _wrap_media_fetch_error(url, e, request_field=request_field)
+                if isinstance(wrapped, SONARUnprocessableEntityError):
                     raise wrapped from e
                 raise
 
