@@ -32,7 +32,7 @@ model:
   base_env: {}
 
 dependencies:
-  - command: 'uv pip install "fastokens>=0.3.5"'
+  - command: 'uv pip install "fastokens>=0.3.6"'
     note: "Required by the BF16 variant, which sets SONAR_USE_FASTOKENS=1; Sonar does not bundle it yet (vllm-project/vllm#47859)"
 
 features:
@@ -242,7 +242,7 @@ guide: |
   - **Speculative decoding**: DSpark is preferred on DGX Spark. On DGX Station, prefer
     MTP — choose it in the Speculative Decoding panel above.
   - **DGX Spark (GB10)**: the selectable config is the one measured on 2026-08-31 with
-    aiperf 0.12.0 on vLLM `0.28.1rc1.dev130+g44fe2a392` — DSpark drafting 7 tokens at
+    aiperf 0.12.0 on Sonar `0.28.1rc1.dev130+g44fe2a392` — DSpark drafting 7 tokens at
     `--gpu-memory-utilization 0.7`, prefix caching and fastsafetensors
     loading, served from `vllm/vllm-openai:nightly`. On SPEED-Bench at 8K input / 256
     output, concurrency 1, it reached 7,252 prefill tok/s and 93.3 decode tok/s at a

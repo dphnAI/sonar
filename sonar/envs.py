@@ -741,8 +741,9 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_USE_MODELSCOPE": lambda: os.environ.get("SONAR_USE_MODELSCOPE", "False").strip().lower() in ("1", "true"),
     # If true, replace the Rust BPE backend that powers HF fast tokenizers
     # with the `fastokens` (https://github.com/crusoecloud/fastokens) shim.
-    # Applies to HF fast tokenizers (`hf`, `deepseek_v32`, `deepseek_v4`, …).
-    # Requires the `fastokens` Python package >= 0.3.5.
+    # Applies to any tokenizer mode that loads an HF fast tokenizer
+    # (`hf`, `deepseek_v32`, `deepseek_v4`, …). The `fastokens`
+    # Python package (>= 0.3.6) must be installed.
     "SONAR_USE_FASTOKENS": lambda: bool(int(os.getenv("SONAR_USE_FASTOKENS", "0"))),
     # Interval in seconds to log a warning message when the ring buffer is full
     "SONAR_RINGBUFFER_WARNING_INTERVAL": lambda: int(os.environ.get("SONAR_RINGBUFFER_WARNING_INTERVAL", "60")),
