@@ -3,7 +3,10 @@
 
 from typing import Any
 
+from mistral_common.tokens.tokenizers.base import SpecialTokenPolicy
+
 from sonar.config import SonarConfig
+from sonar.inputs import TokensPrompt
 from sonar.logger import init_logger
 from sonar.renderers.chat_utils import (
     ChatCompletionMessageParam,
@@ -14,7 +17,12 @@ from sonar.renderers.chat_utils import (
 from sonar.tokenizers.mistral import MistralTokenizer
 from sonar.utils.async_utils import make_async
 
-from .base import BaseRenderer
+from .hf import (
+    BaseHfRenderer,
+    _get_detokenization_tokens,
+    detokenize_prompt,
+    detokenize_prompt_async,
+)
 from .inputs import DictPrompt
 from .inputs.preprocess import parse_dec_only_prompt
 from .params import ChatParams
@@ -57,7 +65,7 @@ def _get_chat_template_kwargs(params: ChatParams) -> dict[str, Any]:
     return kwargs
 
 
-class MistralRenderer(BaseRenderer[MistralTokenizer]):
+class MistralRenderer(BaseHfRenderer[MistralTokenizer]):
     def __init__(
         self,
         config: SonarConfig,
@@ -66,6 +74,22 @@ class MistralRenderer(BaseRenderer[MistralTokenizer]):
         super().__init__(config, tokenizer)
 
         self._apply_chat_template_async = make_async(safe_apply_chat_template, executor=self._executor)
+
+    def _detokenize_prompt(self, prompt: TokensPrompt) -> TokensPrompt:
+        tokenizer = self.get_tokenizer()
+        if not tokenizer.is_tekken and "prompt_special_tokens_mask" in prompt:
+            # SentencePiece KEEP returns pieces; decode text prompts natively.
+            prompt["prompt"] = tokenizer.tokenizer.decode(_get_detokenization_tokens(prompt), SpecialTokenPolicy.IGNORE)
+            return prompt
+        return detokenize_prompt(tokenizer, prompt)
+
+    async def _detokenize_prompt_async(self, prompt: TokensPrompt) -> TokensPrompt:
+        tokenizer = self.get_tokenizer()
+        if not tokenizer.is_tekken and "prompt_special_tokens_mask" in prompt:
+            decode = make_async(tokenizer.tokenizer.decode, executor=self._executor)
+            prompt["prompt"] = await decode(_get_detokenization_tokens(prompt), SpecialTokenPolicy.IGNORE)
+            return prompt
+        return await detokenize_prompt_async(self._async_tokenizer_decode, prompt)
 
     def render_messages(
         self,

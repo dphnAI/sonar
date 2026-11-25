@@ -311,6 +311,7 @@ class MistralTokenizer(TokenizerLike):
         add_special_tokens: bool = True,
         truncation: bool = False,
         max_length: int | None = None,
+        return_special_tokens_mask: bool = False,
     ) -> "BatchEncoding":
         if text_pair is not None:
             raise ValueError("`text_pair` is not supported by `MistralTokenizer.__call__`.")
@@ -321,6 +322,7 @@ class MistralTokenizer(TokenizerLike):
             add_special_tokens=add_special_tokens,
             truncation=truncation,
             max_length=max_length,
+            return_special_tokens_mask=return_special_tokens_mask,
         )
 
     @property
