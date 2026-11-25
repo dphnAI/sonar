@@ -27,6 +27,7 @@ def test_registered_attention_wrapper_fake_layouts():
         outputs = (
             torch.ops.sonar.flash_attn_maxseqlen_wrapper(q, q, q, 1, False, None, None, cu_seqlens, max_seqlen),
             torch.ops.sonar.triton_attn_wrapper(q, q, q, 1, None, cu_seqlens, max_seqlen),
+            torch.ops.sonar.triton_attn_wrapper(q, q, q, 1, None, cu_seqlens, max_seqlen, sequence_lengths),
             torch.ops.sonar.torch_sdpa_wrapper(q, q, q, None, None, False),
             torch.ops.sonar.flashinfer_wrapper(
                 q,
