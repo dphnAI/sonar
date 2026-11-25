@@ -234,7 +234,6 @@ class MambaAttentionBackendEnum(Enum, metaclass=_AttentionBackendEnumMeta):
         logger.info("Registered new attention backend: %s -> %s", name, value)
         return member
 
-    MAMBA1 = "sonar.v1.attention.backends.mamba1_attn.Mamba1AttentionBackend"
     MAMBA2 = "sonar.v1.attention.backends.mamba2_attn.Mamba2AttentionBackend"
     SHORT_CONV = "sonar.v1.attention.backends.short_conv_attn.ShortConvAttentionBackend"
     LINEAR = "sonar.v1.attention.backends.linear_attn.LinearAttentionBackend"
