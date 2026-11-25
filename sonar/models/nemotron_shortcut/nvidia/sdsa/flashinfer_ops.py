@@ -5,7 +5,7 @@
 SDSA's indexer, selectors and token-sparse core come from FlashInfer
 (`flashinfer.sdsa`, `flashinfer.token_sparse`, the gvr_2 Top-K and trtllm-gen
 decode); its FA4 cores come from the FlashAttention 4 that Sonar ships
-(`sonar.sonar_flash_attn.cute`). The
+(`sonar.vllm_flash_attn.cute`). The
 layers import them where they call them; SdsaAttention calls
 `check_requirements` when it is built, so a missing kernel stops startup with
 one error that lists everything missing, instead of failing in the first step.
@@ -28,8 +28,8 @@ _REQUIRED: dict[str, tuple[str, ...]] = {
     "flashinfer.topk_varlen.kernels.gvr2_topk_host": ("run_varlen", "workspace_bytes"),
     "flashinfer.decode": ("trtllm_batch_decode_with_kv_cache",),
     "flashinfer.utils": ("get_trtllm_gen_multi_ctas_kv_counter_bytes",),
-    "sonar.sonar_flash_attn.cute.interface": ("_flash_attn_fwd",),
-    "sonar.sonar_flash_attn.cute.utils": ("ssa_to_scalar",),
+    "sonar.vllm_flash_attn.cute.interface": ("_flash_attn_fwd",),
+    "sonar.vllm_flash_attn.cute.utils": ("ssa_to_scalar",),
 }
 
 
@@ -55,10 +55,17 @@ def missing_requirements() -> tuple[str, ...]:
 
 
 @functools.cache
-def has_nvfp4_kv_gather() -> bool:
-    """FlashInfer gathers packed NVFP4 K/V to FP8, as the core needs for an
-    NVFP4 KV cache."""
-    return not _missing({"flashinfer.sdsa.token_sparse": ("gather_nvfp4_kv_cache",)})
+def has_nvfp4_kv_conversion() -> bool:
+    """FlashInfer converts packed NVFP4 K/V to FP8 by key position, as the core
+    needs for an NVFP4 KV cache (flashinfer-ai/flashinfer#9527)."""
+    return not _missing(
+        {
+            "flashinfer.sdsa.token_sparse": (
+                "compact_nvfp4_kv_cache",
+                "gather_nvfp4_kv_cache_by_position",
+            )
+        }
+    )
 
 
 def check_requirements() -> None:
@@ -66,6 +73,6 @@ def check_requirements() -> None:
     if missing := missing_requirements():
         raise RuntimeError(
             "SDSA attention needs FlashInfer with its SDSA kernels and Sonar's "
-            "FlashAttention 4 (sonar.sonar_flash_attn.cute); missing: "
+            "FlashAttention 4 (sonar.vllm_flash_attn.cute); missing: "
             + ", ".join(missing)
         )
