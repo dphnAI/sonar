@@ -27,7 +27,10 @@ from sonar.exceptions import ProfilerAlreadyActiveError, RetryableRequestError
 from sonar.inputs import PromptType
 from sonar.outputs import RequestOutput
 from sonar.platforms import current_platform
-from sonar.profiler.wrapper import WorkerProfiler
+from sonar.profiler.wrapper import (
+    _DEFAULT_TORCH_PROFILER_ACTIVITIES,
+    WorkerProfiler,
+)
 from sonar.sampling_params import RequestOutputKind
 from sonar.utils.torch_utils import set_default_torch_num_threads
 from sonar.v1.engine.async_llm import AsyncLLM
@@ -38,8 +41,10 @@ from sonar.v1.metrics.loggers import (
     PrometheusStatLogger,
 )
 
-if not current_platform.is_cuda():
-    pytest.skip(reason="V1 currently only supported on CUDA.", allow_module_level=True)
+if not (current_platform.is_cuda() or current_platform.is_xpu()):
+    pytest.skip(reason="V1 currently only supported on CUDA/XPU.", allow_module_level=True)
+
+DEVICE_ACTIVITY = _DEFAULT_TORCH_PROFILER_ACTIVITIES[current_platform.device_type][-1]
 
 TEXT_ENGINE_ARGS = AsyncEngineArgs(
     model="meta-llama/Llama-3.2-1B-Instruct",
@@ -176,7 +181,7 @@ def test_cuda_only_torch_profiler_skips_frontend_cpu_trace(
     sonar_config = _mock_sonar_config()
     sonar_config.profiler_config.profiler = "torch"
     sonar_config.profiler_config.ignore_frontend = False
-    sonar_config.profiler_config.torch_profiler_activities = ["CUDA"]
+    sonar_config.profiler_config.torch_profiler_activities = [DEVICE_ACTIVITY]
     sonar_config.profiler_config.should_profile_frontend = False
     _mock_async_llm_dependencies(monkeypatch)
     profiler = MagicMock()
@@ -432,7 +437,7 @@ def test_frontend_profiler_ignores_worker_iteration_bounds(monkeypatch: pytest.M
     sonar_config.profiler_config = ProfilerConfig(
         profiler="torch",
         torch_profiler_dir=str(tmp_path),
-        torch_profiler_activities=["CPU", "CUDA"],
+        torch_profiler_activities=["CPU", DEVICE_ACTIVITY],
         delay_iterations=5,
         max_iterations=2,
         wait_iterations=3,
@@ -941,6 +946,10 @@ async def test_abort_final_output(output_kind: RequestOutputKind):
         with set_default_torch_num_threads(1):
             engine = AsyncLLM.from_engine_args(TEXT_ENGINE_ARGS)
         after.callback(engine.shutdown)
+
+        # Warm up so cold-start latency doesn't make the abort land before
+        # any token is generated.
+        await _generate(engine, "test-abort-final-output-warmup")
 
         request_id = "test-abort-final-output"
 
