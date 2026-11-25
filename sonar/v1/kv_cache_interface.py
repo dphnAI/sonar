@@ -6,7 +6,7 @@ from __future__ import annotations
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
-from enum import IntEnum, StrEnum
+from enum import IntEnum, StrEnum, unique
 from fractions import Fraction
 from functools import cached_property
 from math import prod
@@ -36,7 +36,6 @@ DS_MLA_STATE_CONTENT_BYTES = {"fp8_ds_mla": 656, "nvfp4_ds_mla": 352}
 # ---------------------------------------------------------------------------
 
 
-# Duplicate values would silently alias one mode to another.
 @unique
 class KVQuantMode(IntEnum):
     """KV cache quantization mode.
