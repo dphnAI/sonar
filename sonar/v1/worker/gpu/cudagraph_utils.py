@@ -677,6 +677,8 @@ class ModelCudaGraphManager(CudaGraphManager):
             (d.num_tokens for descs in self._capture_descs.values() for d in descs),
             default=0,
         )
+        model_config = self.sonar_config.model_config
+        uses_inputs_embeds = model_config.supports_multimodal_inputs or model_config.enable_prompt_embeds
 
         def persistent_like(x: torch.Tensor) -> torch.Tensor:
             return x.new_empty((max(max_tokens, x.shape[0]), *x.shape[1:]))
@@ -724,9 +726,17 @@ class ModelCudaGraphManager(CudaGraphManager):
                 torch.full((self.dp_size,), num_tokens, dtype=torch.int32, device="cpu") if self.dp_size > 1 else None
             )
 
+            input_ids: torch.Tensor | None = input_buffers.input_ids[:num_tokens]
+            inputs_embeds: torch.Tensor | None = None
+            if uses_inputs_embeds and self.is_first_pp_rank:
+                inputs_embeds = model_state.dummy_inputs_embeds(num_tokens)
+                if inputs_embeds is not None and not requires_raw_input_tokens(model):
+                    input_ids = None
+
             model_inputs = {
-                "input_ids": input_buffers.input_ids[:num_tokens],
+                "input_ids": input_ids,
                 "positions": input_buffers.positions[:num_tokens],
+                "inputs_embeds": inputs_embeds,
                 "intermediate_tensors": None,
                 **model_state.prepare_dummy_inputs(num_reqs, num_tokens),
             }
