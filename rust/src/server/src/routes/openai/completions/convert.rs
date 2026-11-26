@@ -392,7 +392,7 @@ mod tests {
         fn new_chat_output_processor(
             &self,
             _request: &mut ChatRequest,
-            _options: NewChatOutputProcessorOptions<'_>,
+            _options: NewChatOutputProcessorOptions,
         ) -> sonar_chat::Result<DynChatOutputProcessor> {
             unreachable!("completions do not parse chat output")
         }
