@@ -6,7 +6,7 @@ use std::slice;
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value};
-use sonar_chat::{AllowedToolsMode, ChatTool};
+use sonar_chat::{AllowedToolsMode, ChatTool, InputAudioFormat};
 use sonar_engine_core_client::protocol::multimodal::MmModality;
 use sonar_llm::{PromptCacheUsage, TokenUsage};
 
@@ -275,11 +275,11 @@ pub struct AudioUrl {
     pub url: String,
 }
 
-#[serde_with::skip_serializing_none]
+/// Base64-encoded audio bytes in OpenAI `input_audio` form.
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
 pub struct InputAudio {
     pub data: String,
-    pub format: Option<String>,
+    pub format: InputAudioFormat,
 }
 
 // ============================================================================

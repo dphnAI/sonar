@@ -536,15 +536,9 @@ fn convert_content_parts(content: ResponseMessageContent) -> Result<ChatContent,
                         });
                     }
                     ResponseInputContentPart::InputAudio { input_audio } => {
-                        let Some(format) = input_audio.format else {
-                            bail_invalid_request!(
-                                param = "input",
-                                "input_audio parts require 'input_audio.format'."
-                            );
-                        };
                         converted.push(ChatContentPart::InputAudio {
                             data: input_audio.data,
-                            format: Some(format),
+                            format: Some(input_audio.format),
                             uuid: None,
                         });
                     }
@@ -808,7 +802,7 @@ fn should_continue_final_message(items: &[ResponseInputItem]) -> bool {
 mod tests {
     use expect_test::expect;
     use serde_json::{Value, json};
-    use sonar_chat::{AllowedToolsMode, ChatTokenUsage, ChatTool};
+    use sonar_chat::{AllowedToolsMode, ChatTokenUsage, ChatTool, InputAudioFormat};
     use sonar_llm::TokenUsage;
 
     use super::*;
@@ -1103,6 +1097,21 @@ mod tests {
     }
 
     #[test]
+    fn input_audio_requires_an_openai_format_name() {
+        for input_audio in [
+            json!({"data": "dGVzdA=="}),
+            json!({"data": "dGVzdA==", "format": "WAV"}),
+            json!({"data": "dGVzdA==", "format": "flac"}),
+        ] {
+            let content = json!([{"type": "input_audio", "input_audio": input_audio}]);
+            assert!(
+                serde_json::from_value::<Vec<ResponseInputContentPart>>(content).is_err(),
+                "{input_audio} must be rejected"
+            );
+        }
+    }
+
+    #[test]
     fn input_audio_uses_the_nested_responses_wire_shape() {
         let content = serde_json::from_value(json!([
             {
@@ -1120,7 +1129,7 @@ mod tests {
             converted,
             ChatContent::Parts(vec![ChatContentPart::InputAudio {
                 data: "dGVzdA==".to_string(),
-                format: Some("wav".to_string()),
+                format: Some(InputAudioFormat::Wav),
                 uuid: None,
             }])
         );
