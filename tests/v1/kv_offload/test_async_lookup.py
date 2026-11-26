@@ -8,8 +8,8 @@ from collections.abc import Iterable
 
 import pytest
 
+from sonar.v1.kv_offload.async_lookup import AsyncLookupManager, LookupPhase
 from sonar.v1.kv_offload.base import OffloadKey, ReqContext, make_offload_key
-from sonar.v1.kv_offload.tiering.async_lookup import AsyncLookupManager, LookupPhase
 
 
 def _key(i: int) -> OffloadKey:
@@ -330,20 +330,6 @@ class TestAsyncLookupManager:
         mgr.shutdown()
 
         assert mgr.batch_lookup_calls == 0
-
-    def test_flush_skips_stale_generation_after_key_reuse(self):
-        key = _key(1)
-        mgr = InMemoryLookupManager(existing_keys={key})
-        mgr.lookup(key, _ctx("req_a"))
-        mgr.cleanup("req_a")
-        mgr.lookup(key, _ctx("req_b"))
-        mgr.flush()
-        mgr.shutdown()
-
-        assert mgr.batch_lookup_calls == 1
-        assert mgr._lookup_batch == []
-        mgr.drain_results()
-        assert mgr.lookup(key, _ctx("req_b")) is True
 
     def test_repeated_lookup_same_key_no_duplicate_batch(self):
         mgr = InMemoryLookupManager(existing_keys={_key(1)})

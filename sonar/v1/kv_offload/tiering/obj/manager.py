@@ -12,6 +12,7 @@ import numpy as np
 from sonar.distributed.nixl_utils import NixlWrapper as nixl_agent
 from sonar.distributed.nixl_utils import nixl_agent_config
 from sonar.logger import init_logger
+from sonar.v1.kv_offload.async_lookup import AsyncLookupManager
 from sonar.v1.kv_offload.base import (
     Locality,
     LookupResult,
@@ -22,7 +23,6 @@ from sonar.v1.kv_offload.base import (
 )
 from sonar.v1.kv_offload.config import OffloadAccessMode
 from sonar.v1.kv_offload.file_mapper import FileMapper
-from sonar.v1.kv_offload.tiering.async_lookup import AsyncLookupManager
 from sonar.v1.kv_offload.tiering.backpressure import BackpressureDetector
 from sonar.v1.kv_offload.tiering.base import (
     JobId,

@@ -19,13 +19,6 @@ import os
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, ClassVar
 
-try:
-    from sonar.fs_io_C import batch_lookup as batch_lookup_C
-
-    _HAS_BATCH_LOOKUP_C = True
-except ImportError:
-    _HAS_BATCH_LOOKUP_C = False
-
 from typing_extensions import override
 
 from sonar.logger import init_logger
@@ -39,7 +32,7 @@ from sonar.v1.kv_offload.base import (
 )
 from sonar.v1.kv_offload.config import OffloadAccessMode
 from sonar.v1.kv_offload.file_mapper import FileMapper
-from sonar.v1.kv_offload.tiering.async_lookup import AsyncLookupManager
+from sonar.v1.kv_offload.fs.lookup import FsAsyncLookupManager
 from sonar.v1.kv_offload.tiering.backpressure import BackpressureDetector
 from sonar.v1.kv_offload.tiering.base import (
     JobId,
@@ -59,25 +52,6 @@ if TYPE_CHECKING:
     from sonar.v1.kv_offload.base import OffloadingSpec
 
 logger = init_logger(__name__)
-
-
-class FsAsyncLookupManager(AsyncLookupManager):
-    """Async lookup manager for FileSystemTierManager."""
-
-    def __init__(
-        self,
-        tier: "FileSystemTierManager",
-        tier_type: str,
-    ) -> None:
-        super().__init__(tier_type=tier_type)
-        self._tier = tier
-
-    def batch_lookup(self, keys: list[OffloadKey], req_context: ReqContext) -> Iterable[bool]:
-        paths = [self._tier.file_mapper.get_file_name(k) for k in keys]
-        if _HAS_BATCH_LOOKUP_C:
-            # C extension: GIL released for the entire faccessat() batch.
-            return batch_lookup_C(paths)
-        return (os.path.exists(p) for p in paths)
 
 
 class FileSystemTierManager(SecondaryTierManager):
@@ -214,7 +188,7 @@ class FileSystemTierManager(SecondaryTierManager):
             thread_name_prefix="sonar_kv_py_fs",
         )
 
-        self._lookup_manager = FsAsyncLookupManager(tier=self, tier_type=self.tier_type)
+        self._lookup_manager = FsAsyncLookupManager(self.file_mapper, self.tier_type)
 
     @override
     def lookup(self, key: OffloadKey, req_context: ReqContext) -> LookupResult:

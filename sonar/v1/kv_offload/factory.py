@@ -65,3 +65,4 @@ OffloadingSpecFactory.register_spec(
     "sonar.v1.kv_offload.tiering.spec",
     "TieringOffloadingSpec",
 )
+OffloadingSpecFactory.register_spec("FSOffloadingSpec", "sonar.v1.kv_offload.fs.spec", "FSOffloadingSpec")
