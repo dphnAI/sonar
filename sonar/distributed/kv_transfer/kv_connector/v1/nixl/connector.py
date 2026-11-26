@@ -69,7 +69,7 @@ if TYPE_CHECKING:
     from sonar.distributed.kv_transfer.kv_connector.v1.nixl.base_worker import (
         NixlBaseConnectorWorker,
     )
-    from sonar.v1.core.kv_cache_manager import KVCacheBlocks
+    from sonar.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager
     from sonar.v1.kv_cache_interface import KVCacheConfig
     from sonar.v1.request import Request
 
@@ -194,6 +194,11 @@ class NixlBaseConnector(KVConnectorBase_V1, SupportsHMA):
     ) -> KVConnectorMetadata:
         assert self.connector_scheduler is not None
         return self.connector_scheduler.build_connector_meta(scheduler_output)
+
+    def bind_kv_cache_manager(self, kv_cache_manager: "KVCacheManager") -> None:
+        super().bind_kv_cache_manager(kv_cache_manager)
+        if self.connector_scheduler is not None:
+            self.connector_scheduler.bind_kv_cache_manager(kv_cache_manager)
 
     def on_new_request(self, request: "Request") -> None:
         assert self.connector_scheduler is not None
