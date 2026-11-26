@@ -689,7 +689,7 @@ fn chat_request_rejects_conflicting_generation_modes() {
 
     assert!(matches!(
         error,
-        sonar_chat::Error::ContinueFinalAssistantWithoutFinalAssistant
+        sonar_chat::Error::InvalidContinueFinalMessage { .. }
     ));
 }
 
