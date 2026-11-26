@@ -169,7 +169,7 @@ def test_moe_layer_quantized_only_when_its_experts_are_in_the_checkpoint():
     assert is_moe_layer_gptq_quantized("mtp.layers.0.mlp.experts", ["mlp.experts.0.down_proj"])
     # Configs that never mention experts carry no information about them.
     assert is_moe_layer_gptq_quantized("mtp.layers.0.mlp.experts", ["mtp.layers.0.self_attn.q_proj"])
-    # The runtime prefix may be the experts' parent (DBRX's `...ffn`).
+    # The runtime prefix may be the experts' parent.
     assert is_moe_layer_gptq_quantized("transformer.blocks.0.ffn", ["transformer.blocks.0.ffn.experts.mlp.w1"])
     assert not is_moe_layer_gptq_quantized("transformer.blocks.1.ffn", ["transformer.blocks.0.ffn.experts.mlp.w1"])
 
