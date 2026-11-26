@@ -14,6 +14,7 @@ from sonar.exceptions import SonarValidationError
 from sonar.lora.request import LoRARequest
 from sonar.renderers import BaseRenderer, merge_kwargs
 from sonar.renderers.chat_utils import ChatTemplateConfig
+from sonar.renderers.chat_utils.chat_template import has_request_chat_template
 from sonar.renderers.chat_utils.item_tracker import (
     MediaRequestBudgets,
     use_media_request_budgets,
@@ -270,16 +271,15 @@ class PoolingIOProcessor:
         chat_template_kwargs: dict[str, Any] | None,
         trust_request_chat_template: bool,
     ):
-        if not trust_request_chat_template and (
-            request_chat_template is not None
-            or (chat_template_kwargs and chat_template_kwargs.get("chat_template") is not None)
-        ):
-            raise SonarValidationError(
+        if not has_request_chat_template(request_chat_template, chat_template_kwargs):
+            return
+        if not trust_request_chat_template:
+            raise SONARValidationError(
                 "Chat template is passed with request, but "
                 "--trust-request-chat-template is not set. "
                 "Refused request with untrusted chat template."
             )
-        return None
+        self.renderer.validate_request_chat_template()
 
     def _params_to_seq(
         self,
