@@ -203,7 +203,6 @@ class Llama4Attention(nn.Module):
         self.floor_scale = getattr(config, "floor_scale", 8192.0)
         self.attn_scale = getattr(config, "attn_scale", 0.1)
         self.max_position_embeddings = max_position_embeddings
-        self.n_rep = self.num_heads // self.num_kv_heads
         self.qk_norm = (
             RMSNorm(
                 hidden_size=self.head_dim,
@@ -313,7 +312,6 @@ class Llama4DecoderLayer(nn.Module):
         quant_config = sonar_config.quant_config
 
         self.layer_idx = extract_layer_index(prefix)
-        self.global_layer = config.no_rope_layers[self.layer_idx] == 0
         self.hidden_size = config.hidden_size
         max_position_embeddings = config.max_position_embeddings
 
@@ -477,7 +475,12 @@ class Llama4Model(LlamaModel):
                 layer_idx = extract_layer_index(name)
                 expert_map = self.layers[layer_idx].feed_forward.experts.expert_map
                 if expert_map is not None:
-                    local_expert_indices = (expert_map != -1).nonzero().flatten().to(new_loaded_weight.device)
+                    local_expert_indices = (
+                        (expert_map != -1)
+                        .nonzero()
+                        .flatten()
+                        .to(new_loaded_weight.device)
+                    )
                     new_loaded_weight = new_loaded_weight[local_expert_indices]
                     expert_id = local_expert_indices[0].item()
             else:

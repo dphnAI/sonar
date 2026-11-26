@@ -102,32 +102,14 @@ class BoundaryProvider(Provider, Protocol):
     ) -> None: ...
 
 
-class AttentionProvider(Provider, Protocol):
-    """The attention: QKV front (QKV GEMM, QK norm, RoPE, KV insert), the
-    attention core with o-norm and sigmoid gate, and o_proj. `x` bf16 [b, H]
-    in; returns the bf16 [b, H] tensor holding this rank's row-parallel o_proj
-    partial (before the all-reduce)."""
-
-    def run(self, step: Step, metadata: Any, x: torch.Tensor) -> torch.Tensor: ...
-
-
 class AttentionBoundaryProvider(Provider, Protocol):
     """The attention boundary: all-reduce of `partial` (bf16 [b, H]),
     post_attn_norm, the gated add into `stream` (fp32 [b, H], in place) and
     pre_ffn_norm into `out` (bf16 [b, H])."""
 
-    def run(self, partial: torch.Tensor, stream: torch.Tensor, out: torch.Tensor) -> None: ...
-
-
-class MoEProvider(Provider, Protocol):
-    """The MoE: router (fp32 GateLinear [b, H] -> [b, NUM_EXPERTS]), routing
-    (`RoutedTopk`), pooler GEMM and gather + pre_expert_norm + quant
-    (`ExpertsInput`), the routed experts (`RoutedExpertsOps` ->
-    `UnfinalizedExperts`), the tail (post_expert_norm, weighted sum, EP
-    combine) and the unpooler GEMM, whose [b, H / tp] column block is published,
-    zero-copy, into the mailbox of the next boundary (bound at build)."""
-
-    def run(self, x: torch.Tensor) -> None: ...
+    def run(
+        self, partial: torch.Tensor, stream: torch.Tensor, out: torch.Tensor
+    ) -> None: ...
 
 
 class RoutedTopk(NamedTuple):
@@ -178,7 +160,9 @@ class RoutedExpertsOps(Protocol):
         self, layer: int, inputs: ExpertsInput, topk: RoutedTopk, plan: Any = None
     ) -> UnfinalizedExperts: ...
 
-    def routed_experts_bf16(self, layer: int, x: ExpertsInputBf16, router_logits: torch.Tensor) -> UnfinalizedExperts:
+    def routed_experts_bf16(
+        self, layer: int, x: ExpertsInputBf16, router_logits: torch.Tensor
+    ) -> UnfinalizedExperts:
         """The BF16 op routes inside, from the fp32 [b, NUM_EXPERTS] router
         logits, as the stock BF16 layers do."""
         ...
@@ -243,9 +227,13 @@ class QkvAttention:
 
         assert layer is not None
         attn = layer.self_attn
-        reason = cute_ops.unsupported_attn2(attn) or cute_ops.unsupported_projection(attn)
+        reason = cute_ops.unsupported_attn2(attn) or cute_ops.unsupported_projection(
+            attn
+        )
         reason = reason or cute_ops.unsupported_kv_cache(attn.attn)
-        if reason is None and (attn.use_attn_temperature_tuning or not attn.fused_qk_norm_rope_kv_insert):
+        if reason is None and (
+            attn.use_attn_temperature_tuning or not attn.fused_qk_norm_rope_kv_insert
+        ):
             reason = "attention without the stock fused QK-norm/RoPE/KV insert"
         if reason is not None:
             raise ValueError(f"layer {layer.layer_idx}: {reason}")
@@ -315,7 +303,9 @@ class QkvAttention:
             fmt=layout,
         )
 
-    def front_call(self, step: Step, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor] | None:
+    def front_call(
+        self, step: Step, x: torch.Tensor
+    ) -> tuple[torch.Tensor, torch.Tensor] | None:
         """(kv_cache, slot_mapping) of this layer's QKV front call on `x`
         (the step's attention input) into its qkv rows in the current forward
         context, or None if the kernel does not take the call. Host state
@@ -350,7 +340,9 @@ class QkvAttention:
         # front_call is the launch's check.
         call = self.front_call(step, x)
         if call is None:
-            raise RuntimeError(f"{self.layer_name}: the QKV front cannot take this step")
+            raise RuntimeError(
+                f"{self.layer_name}: the QKV front cannot take this step"
+            )
         kv_cache, slot_mapping = call
         # Read at the call: the scales are loaded after the build.
         kv_quant = cute_ops.kv_quant(self.attn.attn)
@@ -474,18 +466,26 @@ class RoutedMoE:
         # The stock layer feeds the router the bf16 MoE input at decode batches
         # (an fp32 copy only above 32 tokens); the router here reads the same.
         if any(moe.wants_fp32_router_input(b) for b in BATCHES):
-            raise ValueError(f"layer {layer.layer_idx}: an fp32 router input at the decode batch")
+            raise ValueError(
+                f"layer {layer.layer_idx}: an fp32 router input at the decode batch"
+            )
         routing = None if ops.is_bf16(layer.layer_idx) else MuseRouting(moe.moe_router)
         buffers = {
             "topk_ids": _scratch(ctx, "topk_ids", (PREPARED_MAX, TOP_K), torch.int32),
-            "topk_weights": _scratch(ctx, "topk_weights", (PREPARED_MAX, TOP_K), torch.float32),
+            "topk_weights": _scratch(
+                ctx, "topk_weights", (PREPARED_MAX, TOP_K), torch.float32
+            ),
             "moe_out": _scratch(ctx, "moe_out", (PREPARED_MAX, POOLED), torch.bfloat16),
-            "columns": _scratch(ctx, "columns", (PREPARED_MAX, HIDDEN // ctx.tp), torch.bfloat16),
+            "columns": _scratch(
+                ctx, "columns", (PREPARED_MAX, HIDDEN // ctx.tp), torch.bfloat16
+            ),
         }
         unpooler = Unpooler.from_moe(moe, ctx.tp, ctx.rank, mailbox=mailbox)
         tail_layer = tail.bind(moe.post_expert_norm)
         # The router's kernel for the decode batch, before capture.
-        moe.router(torch.zeros(BATCHES[0], HIDDEN, dtype=torch.bfloat16, device=ctx.device))
+        moe.router(
+            torch.zeros(BATCHES[0], HIDDEN, dtype=torch.bfloat16, device=ctx.device)
+        )
         provider = cls(
             layer.layer_idx,
             moe,
@@ -523,7 +523,9 @@ class RoutedMoE:
         chosen = torch.arange(b * TOP_K, device=device).view(b, TOP_K) * stride
         logits = torch.full((b, NUM_EXPERTS), -30.0, device=device)
         logits.scatter_(1, chosen, 30.0)
-        self.routing(logits, topk.ids, topk.weights, None if plan is None else plan.metadata)
+        self.routing(
+            logits, topk.ids, topk.weights, None if plan is None else plan.metadata
+        )
         experts = self.ops.routed_experts(self.index, inputs, topk, plan)
         self.tail.run(experts, self.moe_out[:b])
 
