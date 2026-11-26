@@ -208,7 +208,6 @@ class SonarSerializableFunction(SerializableCallable):  # type: ignore[misc]
         optimized_call: Callable[..., Any],
         is_encoder: bool = False,
         sonar_backend: Any | None = None,
-        sym_tensor_indices: list[int] | None = None,
         aot_autograd_config: dict[str, Any] | None = None,
         execution_code: str | None = None,
         submod_names: list[str] | None = None,
@@ -221,7 +220,6 @@ class SonarSerializableFunction(SerializableCallable):  # type: ignore[misc]
         self.is_encoder = is_encoder
         self.shape_env = None
         self.sonar_backend = sonar_backend
-        self.sym_tensor_indices = sym_tensor_indices
         self.execution_code = execution_code
         self.submod_names = submod_names
         self.consts = consts
@@ -277,21 +275,12 @@ class SonarSerializableFunction(SerializableCallable):  # type: ignore[misc]
                     node.meta.pop("source_fn_stack", None)
                     node.meta.pop("nn_module_stack", None)
 
-        if state.get("sym_tensor_indices"):
-            # put tensor inputs on meta device since their data
-            # isn't needed, yet we need the meta for make_copy_and_call
-            state["example_inputs"] = pytree.tree_map_only(
-                torch.Tensor,
-                lambda inp: torch.empty_like(inp, device="meta"),
-                state["example_inputs"],
-            )
-        else:
-            # mask off all tensor inputs since they are large and not needed.
-            state["example_inputs"] = pytree.tree_map_only(
-                torch.Tensor,
-                lambda inp: torch.empty_like(inp, device="meta"),
-                state["example_inputs"],
-            )
+        # mask off all tensor inputs since they are large and not needed.
+        state["example_inputs"] = pytree.tree_map_only(
+            torch.Tensor,
+            lambda inp: torch.empty_like(inp, device="meta"),
+            state["example_inputs"],
+        )
 
         state["graph_module"] = cls.serialize_graph_module(state["graph_module"])
         state["example_inputs"] = GraphPickler.dumps(state["example_inputs"])
@@ -455,7 +444,7 @@ def reconstruct_serializable_fn_from_mega_artifact(
     Args:
         fake_mode: FakeTensorMode used to unpickle the cached graph.
         state: Deserialized state dict containing graph_module, example_inputs,
-            prefix, sym_tensor_indices, is_encoder, etc.
+            prefix, is_encoder, etc.
         standalone_compile_artifacts: The StandaloneCompiledArtifacts containing
             pre-compiled artifacts for each submodule/shape combination.
         sonar_config: The Sonar configuration.
@@ -468,7 +457,6 @@ def reconstruct_serializable_fn_from_mega_artifact(
     """
     from sonar.compilation.backends import (
         SonarBackend,
-        make_copy_and_call,
         wrap_with_cudagraph_if_needed,
     )
     from sonar.compilation.piecewise_backend import PiecewiseBackend
@@ -549,19 +537,9 @@ def reconstruct_serializable_fn_from_mega_artifact(
         logger.warning("No execution code found, falling back to graph module execution.")
         runtime_callable = GraphPickler.loads(state["graph_module"], fake_mode=fake_mode)
 
-    if compilation_config.cudagraph_copy_inputs:
-        sym_tensor_indices = state["sym_tensor_indices"]
-        input_buffers = [
-            torch.empty_like(state["example_inputs"][idx], device=sonar_config.device_config.device)
-            for idx in sym_tensor_indices
-        ]
-        optimized_call = make_copy_and_call(sym_tensor_indices, input_buffers, runtime_callable)
-    else:
-        optimized_call = runtime_callable
-
     fn = SonarSerializableFunction(
         **state,
-        optimized_call=optimized_call,
+        optimized_call=runtime_callable,
         sonar_backend=None,
     )
     return fn
