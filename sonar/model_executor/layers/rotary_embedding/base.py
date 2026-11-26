@@ -6,6 +6,7 @@ import torch
 
 import sonar.kernels  # noqa: F401
 from sonar import ir
+
 from sonar._aiter_ops import rocm_aiter_ops
 from sonar.model_executor.custom_op import CustomOp
 
@@ -126,9 +127,8 @@ class RotaryEmbeddingBase(CustomOp):
 
 
 class RotaryEmbedding(RotaryEmbeddingBase):
-    # A Sonar IR op: under torch.compile it returns new tensors.
+    # A vLLM IR op: under torch.compile it returns new tensors.
     rope_is_inplace = False
-
     def __init__(
         self,
         head_size: int,
@@ -238,7 +238,11 @@ class RotaryEmbedding(RotaryEmbeddingBase):
             )
             return query, key
 
-        cos_sin_cache = self._match_cos_sin_cache_dtype(query)
+        # The kernel providers read the table in its own dtype and compute in
+        # FP32, so an FP32 table is passed as is instead of a query-dtype copy.
+        cos_sin_cache = self.cos_sin_cache
+        if cos_sin_cache.device != query.device:
+            cos_sin_cache = self._match_cos_sin_cache_dtype(query)
 
         # Eager callers rely on in-place RoPE, but a non-inplace provider (e.g.
         # the native fallback) returns new tensors. Under torch.compile inputs
