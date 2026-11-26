@@ -361,7 +361,7 @@ fn convert_content(content: MessageContent) -> Result<ChatContent, ApiError> {
                 ),
                 ContentPart::ImageUrl { image_url, uuid } => Ok(ChatContentPart::ImageUrl {
                     image_url: image_url.url,
-                    detail: image_url.detail,
+                    detail: image_url.detail.map(Into::into),
                     uuid,
                 }),
                 ContentPart::VideoUrl { video_url, uuid } => Ok(ChatContentPart::VideoUrl {
@@ -498,7 +498,6 @@ mod tests {
 
     use axum::http::{HeaderMap, StatusCode};
     use expect_test::expect;
-    use llm_multimodal::ImageDetail;
     use serde_json::json;
     use thiserror_ext::AsReport as _;
     use sonar_chat::{
@@ -522,8 +521,8 @@ mod tests {
     };
     use crate::routes::openai::utils::structured_outputs::{JsonSchemaFormat, ResponseFormat};
     use crate::routes::openai::utils::types::{
-        AudioUrl, ChatMessage, ContentPart, Function, FunctionCallResponse, ImageUrl, InputAudio,
-        MessageContent, StreamOptions, Tool, ToolCall, ToolChoice, ToolChoiceObject,
+        AudioUrl, ChatMessage, ContentPart, Function, FunctionCallResponse, ImageDetail, ImageUrl,
+        InputAudio, MessageContent, StreamOptions, Tool, ToolCall, ToolChoice, ToolChoiceObject,
         ToolChoiceValue, VideoUrl,
     };
     use crate::utils::{ResolvedRequestContext, resolve_request_context};
@@ -1354,7 +1353,7 @@ mod tests {
                     ContentPart::ImageUrl {
                         image_url: ImageUrl {
                             url: "https://example.com/image.png".to_string(),
-                            detail: Some(ImageDetail::Low),
+                            detail: Some(ImageDetail::Original),
                         },
                         uuid: Some("image-1".to_string()),
                     },
@@ -1380,7 +1379,7 @@ mod tests {
                 ChatContentPart::text("describe "),
                 ChatContentPart::ImageUrl {
                     image_url: "https://example.com/image.png".to_string(),
-                    detail: Some(ImageDetail::Low),
+                    detail: Some(llm_multimodal::ImageDetail::High),
                     uuid: Some("image-1".to_string()),
                 },
                 ChatContentPart::text(" briefly"),
