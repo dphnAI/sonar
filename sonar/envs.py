@@ -145,6 +145,7 @@ if TYPE_CHECKING:
     SONAR_MXFP4_EMULATION_DEQUANT_AT_LOAD: bool = False
     SONAR_MXFP4_COMPRESS_SCALES: bool = False
     SONAR_MXFP8_EMULATION_DEQUANT_AT_LOAD: bool = True
+    SONAR_RESIDUAL_SP_MIN_TOKENS: int = 1024
     SONAR_ROCM_USE_AITER: bool = False
     SONAR_ROCM_USE_AITER_CUSTOM_AR: bool = True
     SONAR_ROCM_MUSE_MOE_REDUCE_DTYPE: str = "fp32"
@@ -1177,6 +1178,9 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_MXFP8_EMULATION_DEQUANT_AT_LOAD": lambda: (
         os.getenv("SONAR_MXFP8_EMULATION_DEQUANT_AT_LOAD", "True").lower() in ("true", "1")
     ),
+    # Minimum tokens per forward for residual sequence parallelism in supported
+    # models Default: 1024;
+    "SONAR_RESIDUAL_SP_MIN_TOKENS": lambda: int(os.getenv("SONAR_RESIDUAL_SP_MIN_TOKENS", "1024")),
     # Disable aiter ops unless specifically enabled.
     # Acts as a parent switch to enable the rest of the other operations.
     "SONAR_ROCM_USE_AITER": lambda: os.getenv("SONAR_ROCM_USE_AITER", "False").lower() in ("true", "1"),
@@ -1193,7 +1197,12 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Muse Spark on ROCm with TP + expert parallelism: forwards of at least this
     # many tokens keep the residual stream sharded by token across the TP ranks.
     # Disabled by =0.
-    "SONAR_ROCM_MUSE_SP_MIN_TOKENS": lambda: int(os.getenv("SONAR_ROCM_MUSE_SP_MIN_TOKENS", "1024")),
+    "SONAR_ROCM_MUSE_SP_MIN_TOKENS": lambda: int(
+        os.getenv(
+            "SONAR_ROCM_MUSE_SP_MIN_TOKENS",
+            os.getenv("SONAR_RESIDUAL_SP_MIN_TOKENS", "1024"),
+        )
+    ),
     # use aiter linear op if aiter ops are enabled
     # The following list of related ops
     # - scaled_mm (per-tensor / rowwise)
