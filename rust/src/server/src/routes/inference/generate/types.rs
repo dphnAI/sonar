@@ -17,9 +17,7 @@ use super::features::MultiModalFeatures;
 use crate::routes::openai::utils::metrics::{
     SpeculativeDecodingMetrics, StreamingSpeculativeDecodingMetrics,
 };
-use crate::routes::openai::utils::types::{
-    ChatLogProbs, Normalizable, StreamOptions, StringOrArray, Usage,
-};
+use crate::routes::openai::utils::types::{ChatLogProbs, StreamOptions, StringOrArray, Usage};
 
 /// Sampling parameters for the token-in/token-out generate API.
 ///
@@ -59,7 +57,7 @@ pub struct GenerateSamplingParams {
 /// Sonar-compatible request type for the token-in/token-out generate API.
 #[serde_with::skip_serializing_none]
 #[serde_with::serde_as]
-#[derive(Debug, Clone, Deserialize, Serialize, Validate)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct GenerateRequest {
     pub request_id: Option<String>,
     pub model: Option<String>,
@@ -93,8 +91,6 @@ pub struct GenerateRequest {
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
-
-impl Normalizable for GenerateRequest {}
 
 /// Response level of the generate API, mirroring Python's `OutputMode`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, Serialize)]

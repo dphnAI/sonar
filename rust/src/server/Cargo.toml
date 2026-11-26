@@ -47,7 +47,6 @@ tracing-futures.workspace = true
 tracing-subscriber.workspace = true
 url.workspace = true
 uuid.workspace = true
-validator.workspace = true
 sonar-build-info.workspace = true
 sonar-chat.workspace = true
 sonar-engine-core-client.workspace = true

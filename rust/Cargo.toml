@@ -148,7 +148,7 @@ tracing-subscriber = { version = "0.3.20", features = ["env-filter", "fmt"] }
 trait-set = "0.3.0"
 url = "2.5.7"
 uuid = { version = "1.22.0", features = ["v4"] }
-validator = { version = "0.20.0", features = ["derive"] }
+sonar-bench = { path = "src/bench" }
 sonar-build-info = { path = "src/build-info" }
 sonar-chat = { path = "src/chat" }
 sonar-bench = { path = "src/bench" }

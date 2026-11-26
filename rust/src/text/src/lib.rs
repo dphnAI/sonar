@@ -15,7 +15,7 @@ pub use backend::{
     DefaultMaxTokens, DynTextBackend, GenerationConfigMode, SamplingHints, SamplingLimits,
     TextBackend,
 };
-pub use error::{Error, LogprobsError, Result, SamplingParamsError, TokenIdsError};
+pub use error::{Error, ErrorKind, LogprobsError, Result, SamplingParamsError, TokenIdsError};
 use futures::Stream;
 pub use lower::{
     EffectiveSampling, PreparedTextRequest, lower_sampling_params, lower_text_request,
@@ -26,7 +26,8 @@ pub use output::{
     DecodedText, DecodedTextEvent, DecodedTokenLogprob, Finished, SampledDelta, TextDecodeOptions,
     TextOutputStreamExt, TokenAnchor, TokenAttribution,
 };
-pub use request::{Prompt, SamplingParams, TextRequest, is_valid_cache_salt, normalize_top_k};
+pub use request::{Prompt, SamplingParams, TextRequest, normalize_top_k, validate_cache_salt};
+use trait_set::trait_set;
 use sonar_engine_core_client::protocol::structured_outputs::StructuredOutputBackend;
 pub use sonar_llm::FinishReason;
 use sonar_llm::{BoxGenerateOutputStream, GenerateRequest, Llm};
@@ -483,10 +484,7 @@ mod tests {
         ]
         .map(|result| {
             let error = result.unwrap_err();
-            (
-                error.is_request_validation_error(),
-                error.to_report_string(),
-            )
+            (error.kind().is_invalid_request(), error.to_report_string())
         });
         expect_test::expect![[r#"
             [
