@@ -19,7 +19,7 @@ from sonar.platforms import current_platform
 from sonar.platforms.cpu import CpuPlatform
 from sonar.platforms.cuda import CudaPlatform
 from sonar.platforms.interface import DeviceCapability
-from sonar.platforms.rocm import RocmPlatform, on_mi3xx
+from sonar.platforms.rocm import RocmPlatform, on_cdna, on_mi3xx
 from sonar.utils.torch_utils import set_default_torch_dtype, set_random_seed
 from sonar.v1.attention.backends.registry import AttentionBackendEnum
 from sonar.v1.attention.selector import _cached_get_attn_backend
@@ -58,11 +58,22 @@ def test_mha_attn_platform(default_sonar_config, device: str):
             attn = MMEncoderAttention(16, 64, scale=1)
             assert attn.attn_backend == AttentionBackendEnum.TORCH_SDPA
     elif device == "hip":
-        with (
-            patch("sonar.model_executor.models.vision.current_platform", RocmPlatform()),
-        ):
-            attn = MMEncoderAttention(16, 64, scale=1)
-            assert attn.attn_backend == AttentionBackendEnum.FLASH_ATTN
+        cases = [(False, AttentionBackendEnum.FLASH_ATTN)]
+        if on_cdna():
+            cases.append((True, AttentionBackendEnum.ROCM_AITER_FA))
+        for aiter_mha_enabled, expected_backend in cases:
+            with (
+                patch(
+                    "sonar.model_executor.models.vision.current_platform",
+                    RocmPlatform(),
+                ),
+                patch(
+                    "sonar._aiter_ops.rocm_aiter_ops.is_mha_enabled",
+                    return_value=aiter_mha_enabled,
+                ),
+            ):
+                attn = MMEncoderAttention(16, 64, scale=1)
+                assert attn.attn_backend == expected_backend
     else:
         # Test CUDA with head_size=64 (divisible by 32)
         # - should use Sonar's FlashAttention
