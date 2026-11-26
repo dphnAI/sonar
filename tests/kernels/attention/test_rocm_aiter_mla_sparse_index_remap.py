@@ -343,6 +343,7 @@ def _make_metadata():
         paged_kv_indices=torch.zeros(NUM_TOKENS * TOPK_TOKENS, dtype=torch.int32, device="cpu"),
         block_size=1,
         topk_tokens=TOPK_TOKENS,
+        topk_start=0,
         remapped_buf=None,
         remapped_epoch=-1,
     )

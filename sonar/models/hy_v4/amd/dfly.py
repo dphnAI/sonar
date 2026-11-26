@@ -33,10 +33,7 @@ from sonar.model_executor.models.utils import (
     WeightsMapper,
     maybe_prefix,
 )
-from sonar.models.hy_v4.dfly_config import (
-    HYV4DFlySpeculatorConfig,
-    verify_rocm_dfly_kv_cache_dtype,
-)
+from sonar.models.hy_v4.dfly_config import HYV4DFlySpeculatorConfig
 from sonar.platforms import current_platform
 from sonar.transformers_utils.configs.hy_v4 import HYV4Config
 from sonar.utils.math_utils import round_up
@@ -185,7 +182,7 @@ class HYV4DFlyAttention(HYV4MLAAttention):
 
     def _resolve_sink_backend(self, kv_cache_dtype: str) -> type[AttentionBackend] | None:
         backend = super()._resolve_sink_backend(kv_cache_dtype)
-        if backend is not ROCMAiterMLASparseBackend:
+        if backend is None or not issubclass(backend, ROCMAiterMLASparseBackend):
             name = backend.get_name() if backend is not None else None
             raise NotImplementedError(f"HYV4 DFly on ROCm requires the ROCM_AITER_MLA_SPARSE draft backend, got {name}")
         return HYV4AiterMLASparseBackend
@@ -346,9 +343,6 @@ class HYV4DFlyForCausalLM(nn.Module):
         super().__init__()
         if not current_platform.is_rocm():
             raise NotImplementedError("The HYV4 DFly AMD implementation requires ROCm")
-        # Covers a cache dtype inherited from the target, which the speculative
-        # config cannot see.
-        verify_rocm_dfly_kv_cache_dtype(sonar_config.cache_config.cache_dtype)
         self.model = HYV4DFlyModel(sonar_config, maybe_prefix(prefix, "model"))
         self.config = self.model.config
         self.has_own_embed_tokens = False
