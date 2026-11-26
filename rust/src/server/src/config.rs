@@ -113,74 +113,13 @@ pub struct ApiServerOptions {
     pub max_n_sequences: i64,
 }
 
-/// What the engine returns as logprobs (`--logprobs-mode`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LogprobsMode {
-    RawLogits,
-    #[default]
-    RawLogprobs,
-    ProcessedLogits,
-    ProcessedLogprobs,
-}
-
-impl LogprobsMode {
-    const ALL: [Self; 4] = [
-        Self::RawLogits,
-        Self::RawLogprobs,
-        Self::ProcessedLogits,
-        Self::ProcessedLogprobs,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::RawLogits => "raw_logits",
-            Self::RawLogprobs => "raw_logprobs",
-            Self::ProcessedLogits => "processed_logits",
-            Self::ProcessedLogprobs => "processed_logprobs",
-        }
-    }
-
-    /// Whether the engine returns log probabilities rather than logits.
-    pub fn returns_logprobs(self) -> bool {
-        matches!(self, Self::RawLogprobs | Self::ProcessedLogprobs)
-    }
-}
-
-impl fmt::Display for LogprobsMode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for LogprobsMode {
-    type Err = String;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        Self::ALL.into_iter().find(|mode| mode.as_str() == value).ok_or_else(|| {
-            let modes: Vec<_> = Self::ALL.iter().map(|mode| mode.as_str()).collect();
-            format!("expected one of {}", modes.join(", "))
-        })
-    }
-}
-
-/// Engine and frontend settings that decide how `/v1/decisions` and
-/// `/v1/systemone` read the model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
-pub struct DecisionsConfig {
-    /// What the engine returns as logprobs; reads need log probabilities.
-    pub logprobs_mode: LogprobsMode,
-    /// The served canvas of a diffusion model (`--diffusion-config`
-    /// `canvas_length`), over the model config's `canvas_length`.
-    pub diffusion_canvas_length: Option<u32>,
-    /// Whether the server sets `--chat-template`, which a trusted request's
-    /// `chat_template_kwargs.chat_template` does not replace.
-    pub server_chat_template: bool,
-    /// Whether the model serves as language-only and takes no media.
-    pub language_model_only: bool,
-    /// Whether requests may pass their own chat template
-    /// (`--trust-request-chat-template`).
-    pub trust_request_chat_template: bool,
+/// The Decisions API read strategies the Rust frontend implements, named
+/// after Python's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum DecisionsReadStrategy {
+    /// Python's `NextTokenStrategy`: each question is one request, read from
+    /// the logprobs of the option labels as the reply's first token.
+    NextToken,
 }
 
 /// Which generated outputs to log, like Python's `--enable-log-outputs` and
@@ -451,6 +390,9 @@ pub struct ServerConfig {
     /// Server-default chat template override, as a file path or inline
     /// template.
     pub chat_template: Option<String>,
+    /// How `/v1/decisions` reads the model, the strategy Python's
+    /// `select_read_strategy` picks for it. Without one, it answers 501.
+    pub decisions_read_strategy: Option<DecisionsReadStrategy>,
     /// Server-default keyword arguments merged into every chat-template render.
     pub default_chat_template_kwargs: Option<HashMap<String, Value>>,
     /// Server-side rewrites of the request's typed reasoning effort.
