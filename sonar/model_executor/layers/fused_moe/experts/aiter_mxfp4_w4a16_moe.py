@@ -335,6 +335,10 @@ class AiterW4A16ExpertsMonolithic(mk.FusedMoEExpertsMonolithic):
 
     @staticmethod
     def is_supported_config(cls, moe_config, weight_key, activation_key, activation_format):
+        supported, reason = super().is_supported_config(cls, moe_config, weight_key, activation_key, activation_format)
+        if not supported:
+            return supported, reason
+
         from sonar.platforms.rocm import on_gfx1250
 
         parallel_config = moe_config.moe_parallel_config
@@ -351,7 +355,7 @@ class AiterW4A16ExpertsMonolithic(mk.FusedMoEExpertsMonolithic):
                 "gfx1250: SILU falls back to the a8w4 kernel there, which "
                 "takes no expert_map"
             )
-        return super().is_supported_config(cls, moe_config, weight_key, activation_key, activation_format)
+        return True, None
 
     @staticmethod
     def _supports_current_device() -> bool:
