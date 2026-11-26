@@ -17,6 +17,7 @@ from sonar.renderers.chat_utils import (
 from sonar.tokenizers.mistral import MistralTokenizer
 from sonar.utils.async_utils import make_async
 
+from .base import SERVER_OWNED_CHAT_TEMPLATE_KWARGS
 from .hf import (
     BaseHfRenderer,
     _get_detokenization_tokens,
@@ -66,6 +67,8 @@ def _get_chat_template_kwargs(params: ChatParams) -> dict[str, Any]:
 
 
 class MistralRenderer(BaseHfRenderer[MistralTokenizer]):
+    _server_owned_chat_template_kwargs = SERVER_OWNED_CHAT_TEMPLATE_KWARGS
+
     def __init__(
         self,
         config: SonarConfig,
@@ -79,7 +82,9 @@ class MistralRenderer(BaseHfRenderer[MistralTokenizer]):
         tokenizer = self.get_tokenizer()
         if not tokenizer.is_tekken and "prompt_special_tokens_mask" in prompt:
             # SentencePiece KEEP returns pieces; decode text prompts natively.
-            prompt["prompt"] = tokenizer.tokenizer.decode(_get_detokenization_tokens(prompt), SpecialTokenPolicy.IGNORE)
+            prompt["prompt"] = tokenizer.tokenizer.decode(
+                _get_detokenization_tokens(prompt), SpecialTokenPolicy.IGNORE
+            )
             return prompt
         return detokenize_prompt(tokenizer, prompt)
 
@@ -87,7 +92,9 @@ class MistralRenderer(BaseHfRenderer[MistralTokenizer]):
         tokenizer = self.get_tokenizer()
         if not tokenizer.is_tekken and "prompt_special_tokens_mask" in prompt:
             decode = make_async(tokenizer.tokenizer.decode, executor=self._executor)
-            prompt["prompt"] = await decode(_get_detokenization_tokens(prompt), SpecialTokenPolicy.IGNORE)
+            prompt["prompt"] = await decode(
+                _get_detokenization_tokens(prompt), SpecialTokenPolicy.IGNORE
+            )
             return prompt
         return await detokenize_prompt_async(self._async_tokenizer_decode, prompt)
 

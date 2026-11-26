@@ -11,6 +11,7 @@ from sonar.renderers.chat_utils.item_tracker import _get_embeds_data
 from sonar.tokenizers.deepseek_v4 import DeepseekV4Tokenizer
 from sonar.utils.async_utils import make_async
 
+from .base import SERVER_OWNED_CHAT_TEMPLATE_KWARGS
 from .hf import BaseHfRenderer
 from .inputs import DictPrompt
 from .inputs.preprocess import parse_dec_only_prompt
@@ -22,6 +23,8 @@ _FIM_END = "<｜fim▁end｜>"
 
 
 class DeepseekV4Renderer(BaseHfRenderer[DeepseekV4Tokenizer]):
+    _server_owned_chat_template_kwargs = SERVER_OWNED_CHAT_TEMPLATE_KWARGS
+
     def __init__(
         self,
         config: SonarConfig,

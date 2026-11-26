@@ -47,6 +47,22 @@ def _check_config_access(model, revision):
 chatml_jinja_path = SONAR_PATH / "examples/template_chatml.jinja"
 assert chatml_jinja_path.exists()
 
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("tokenize", False),
+        ("padding", False),
+        ("max_length", 8),
+        ("tokenizer_kwargs", {}),
+    ],
+)
+def test_reject_request_tokenizer_options(key, value):
+    with pytest.raises(SONARValidationError, match=key) as exc:
+        HfRenderer.validate_request_chat_template_kwargs({key: value})
+    assert exc.value.parameter == "chat_template_kwargs"
+
+
 # Define models, templates, and their corresponding expected outputs
 MODEL_TEMPLATE_GENERATION_OUTPUT = [
     (
