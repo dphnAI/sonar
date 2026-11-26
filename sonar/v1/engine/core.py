@@ -89,6 +89,7 @@ from sonar.v1.engine import (
     EngineCoreReadyResponse,
     EngineCoreRequest,
     EngineCoreRequestType,
+    EngineHealthState,
     FinishReason,
     PauseMode,
     PrefixHashConfig,
@@ -1660,6 +1661,21 @@ class EngineCoreProc(EngineCore):
     def _init_data_parallel(self, sonar_config: SonarConfig):
         pass
 
+    def check_health_generate(self) -> EngineHealthState:
+        """Health check served by the busy loop between steps.
+
+        A busy engine adds no GPU work; an idle one runs the forward probe.
+        """
+        if self.is_sleeping():
+            return EngineHealthState.SLEEPING
+        if self.has_work():
+            return EngineHealthState.BUSY
+        self._probe_forward()
+        return EngineHealthState.OK
+
+    def _probe_forward(self) -> None:
+        self.model_executor.probe_forward()
+
     def has_work(self) -> bool:
         """Returns true if the engine should be stepped."""
         return self.engines_running or self.scheduler.has_requests() or bool(self.batch_queue)
@@ -2492,6 +2508,13 @@ class DPEngineCoreProc(EngineCoreProc):
         # always-running — no coordinator wake-up is available.
         if has_global_unfinished or (self.enable_fault_tolerance and self.ft_sentinel.coordinator_disabled):
             self.engines_running = True
+
+    def _probe_forward(self) -> None:
+        """Liveness only: the reply proves the busy loop is not wedged.
+
+        A dummy batch here would run outside the DP wave and could deadlock
+        against a peer's wave collectives.
+        """
 
     def barrier(self):
         """Blocking barrier on the DP process group (test-only utility)."""

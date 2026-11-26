@@ -8,6 +8,7 @@ from concurrent.futures import Future
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, overload
 
+import sonar.envs as envs
 from sonar.config import SonarConfig
 from sonar.config.kv_transfer import KVCacheAccess
 from sonar.distributed.ec_transfer.ec_connector.utils import ECOutputAggregator
@@ -137,7 +138,9 @@ class Executor(ABC):
             self.sonar_config.compilation_config.encoder_compilation_time = max(t.encoder for t in compilation_times)
         return compilation_times
 
-    def extensible_kv_cache_unsupported_reason(self, layer_configs: list[dict[str, KVCacheLayerConfig]]) -> str | None:
+    def extensible_kv_cache_unsupported_reason(
+        self, layer_configs: list[dict[str, KVCacheLayerConfig]]
+    ) -> str | None:
         """Why the extensible KV cache cannot be used on some worker, if so."""
         if not any(layer_configs):
             return "the model has no KV cache"
@@ -294,6 +297,16 @@ class Executor(ABC):
     def execute_dummy_batch(self) -> list[SchedulerIterationDetails] | None:
         """Returns the iteration records the output worker has completed."""
         return self.collective_rpc("execute_dummy_batch")[0]
+
+    def probe_forward(self) -> None:
+        # Unlike execute_dummy_batch, wait for every rank: PP stages other
+        # than the output rank fail independently.
+        errors: list[str | None] = self.collective_rpc(
+            "probe_forward", timeout=envs.SONAR_EXECUTE_MODEL_TIMEOUT_SECONDS
+        )
+        for rank, error in enumerate(errors):
+            if error is not None:
+                raise RuntimeError(f"Forward probe failed on worker {rank}: {error}")
 
     def take_draft_token_ids(self) -> DraftTokenIds | None:
         output: list[DraftTokenIds] = self.collective_rpc("take_draft_token_ids")
