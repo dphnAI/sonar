@@ -79,7 +79,7 @@ from sonar.utils.deep_gemm import (
     mqa_logits_use_mx_scales,
 )
 from sonar.utils.import_utils import has_cutedsl
-from sonar.utils.math_utils import round_up
+from sonar.utils.math_utils import cdiv, round_up
 from sonar.utils.platform_utils import num_compute_units
 from sonar.utils.torch_utils import (
     STR_DTYPE_TO_TORCH_DTYPE,
@@ -528,6 +528,19 @@ def _gather_workspace_shapes(
     )
 
 
+def dcp_decode_logits_width(max_model_len: int, dcp_world_size: int, cp_kv_cache_interleave_size: int) -> int:
+    """Logits columns a decode row can use on one rank.
+
+    Under DCP each rank scores only the KV it holds, so its decode context
+    lengths are local (`get_dcp_local_seq_lens`): at most
+    `cdiv(max_model_len, dcp_world_size * interleave) * interleave` tokens.
+    """
+    if dcp_world_size <= 1:
+        return max_model_len
+    interleave = cp_kv_cache_interleave_size
+    return cdiv(max_model_len, dcp_world_size * interleave) * interleave
+
+
 def kv_cache_as_quant_view(
     kv_cache: torch.Tensor,
     head_dim: int,
@@ -713,10 +726,14 @@ def sparse_attn_indexer(
                 decode_budget // (logits_dtype.itemsize * max_model_len),
             )
             decode_copy_bytes = 0
+        decode_width = max_model_len
+        if not use_pcp:
+            # Decode rows score only this rank's KV shard, as below.
+            decode_width = dcp_decode_logits_width(max_model_len, dcp_world_size, cp_kv_cache_interleave_size)
         prefill_budget = envs.SONAR_SPARSE_INDEXER_MAX_LOGITS_MB * 1024 * 1024
         max_logits_bytes = max(
             prefill_budget // torch.float32.itemsize * (logits_dtype.itemsize + copy_bytes),
-            max_decode_tokens * round_up(max_model_len, row_align) * (logits_dtype.itemsize + decode_copy_bytes),
+            max_decode_tokens * round_up(decode_width, row_align) * (logits_dtype.itemsize + decode_copy_bytes),
         )
         _ = torch.empty(max_logits_bytes, dtype=torch.uint8, device=hidden_states.device)
 
@@ -1189,23 +1206,12 @@ def sparse_attn_indexer(
                         end,
                     )
                 return topk_indices_buffer
-        use_compact_candidates = sm120_candidate_geometry and supports_sm120_candidate_decode(
-            padded_q_quant_cast, kv_cache, decode_weights, seq_lens, candidate_blocks
-        )
-        topk_indices = topk_indices_buffer[:num_padded_tokens, :topk_tokens]
-        if use_compact_candidates:
-            assert candidate_blocks is not None
-            sm120_fp8_candidate_topk(
-                padded_q_quant_cast,
-                kv_cache,
-                decode_weights,
-                seq_lens,
-                decode_metadata.block_table,
-                candidate_blocks,
-                max_model_len,
-                topk_indices,
-            )
-        elif current_platform.is_xpu():
+        # With localized (DCP) seq_lens a row scores only this rank's KV
+        # shard: size its logits by that, not by the whole model length.
+        decode_width = max_model_len
+        if decode_metadata.global_seq_lens is not None:
+            decode_width = dcp_decode_logits_width(max_model_len, dcp_world_size, cp_kv_cache_interleave_size)
+        if current_platform.is_xpu():
             if padded_q_scale is not None:
                 raise RuntimeError("XPU fp8_paged_mqa_logits does not support FP4 Q")
             seq_lens_xpu = seq_lens[:, -1].contiguous() if seq_lens.ndim == 2 else seq_lens
@@ -1216,7 +1222,7 @@ def sparse_attn_indexer(
                 seq_lens_xpu,
                 decode_metadata.block_table,
                 decode_metadata.schedule_metadata,
-                max_model_len,
+                decode_width,
             )
         elif _use_sm89_dsa():
             # Must be checked before the deep_gemm branch; deep_gemm may be
@@ -1263,7 +1269,7 @@ def sparse_attn_indexer(
                 seq_lens,
                 decode_metadata.block_table,
                 decode_metadata.schedule_metadata,
-                max_model_len=max_model_len,
+                max_model_len=decode_width,
                 logits_dtype=logits_dtype,
                 indices=decode_metadata.indices,
             )
