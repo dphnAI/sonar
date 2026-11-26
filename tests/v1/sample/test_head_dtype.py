@@ -109,7 +109,8 @@ def test_head_dtype_equal_to_model_dtype_uses_quant_method(default_sonar_config)
 
 @pytest.mark.skipif(
     not (current_platform.is_cuda_alike() or current_platform.is_xpu()),
-    reason="Exercises the torch.mm(out_dtype=...) device fast path, available on CUDA, ROCm and XPU.",
+    reason="Exercises the torch.mm(out_dtype=...) device fast path, "
+    "available on CUDA, ROCm and XPU.",
 )
 def test_fp32_head_uses_mm_fast_path_on_device(default_sonar_config):
     # On ROCm, current_platform.is_cuda() is False, so this previously fell
@@ -123,7 +124,9 @@ def test_fp32_head_uses_mm_fast_path_on_device(default_sonar_config):
     lp.head_dtype = torch.float32
 
     device = current_platform.device_type
-    hidden_states = torch.randn(num_tokens, hidden_size, dtype=torch.bfloat16, device=device)
+    hidden_states = torch.randn(
+        num_tokens, hidden_size, dtype=torch.bfloat16, device=device
+    )
     weight = torch.randn(vocab_size, hidden_size, dtype=torch.bfloat16, device=device)
 
     with mock.patch("sonar.model_executor.layers.logits_processor.F.linear") as linear_mock:
@@ -136,14 +139,18 @@ def test_fp32_head_uses_mm_fast_path_on_device(default_sonar_config):
     torch.testing.assert_close(logits, expected)
 
 
-@pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="Measures device memory.")
+@pytest.mark.skipif(
+    not current_platform.is_cuda_alike(), reason="Measures device memory."
+)
 def test_soft_cap_holds_one_logits_sized_tensor(default_sonar_config):
     """The soft cap runs in place: a second logits-sized tensor in every step
     can exceed the torch memory cap of an extensible KV cache."""
     vocab_size, hidden_size, num_tokens = 262144, 16, 64
     lp = LogitsProcessor(vocab_size, soft_cap=30.0)
 
-    hidden_states = torch.randn(num_tokens, hidden_size, dtype=torch.bfloat16, device="cuda")
+    hidden_states = torch.randn(
+        num_tokens, hidden_size, dtype=torch.bfloat16, device="cuda"
+    )
     weight = torch.randn(vocab_size, hidden_size, dtype=torch.bfloat16, device="cuda")
     # Also warms up the GEMM, whose one-time workspace would count in the peak.
     expected = torch.nn.functional.linear(hidden_states, weight)
@@ -232,6 +239,43 @@ def test_get_top_tokens_honors_head_dtype(default_sonar_config):
 
     expected = torch.nn.functional.linear(hidden_states.float(), weight.float()).argmax(dim=-1)
     assert torch.equal(top, expected)
+
+
+@pytest.mark.skipif(
+    not current_platform.is_cuda_alike(), reason="Measures device memory."
+)
+def test_get_top_tokens_holds_one_logits_sized_tensor(default_sonar_config):
+    """The local-argmax path applies soft cap and scale in place: extra
+    logits-sized tensors in every draft step can exceed the torch memory cap
+    of an extensible KV cache."""
+    import types
+
+    vocab_size, hidden_size, num_tokens = 262144, 16, 64
+    lp = LogitsProcessor(vocab_size, scale=2.0, soft_cap=30.0)
+
+    hidden_states = torch.randn(
+        num_tokens, hidden_size, dtype=torch.bfloat16, device="cuda"
+    )
+    weight = torch.randn(vocab_size, hidden_size, dtype=torch.bfloat16, device="cuda")
+    lm_head = _fake_lm_head(
+        weight,
+        shard_indices=types.SimpleNamespace(
+            num_org_vocab_padding=0, org_vocab_start_index=0
+        ),
+    )
+    # Also warms up the GEMM, whose one-time workspace would count in the peak.
+    expected = torch.nn.functional.linear(hidden_states, weight)
+    expected = torch.tanh(expected / lp.soft_cap) * lp.soft_cap * lp.scale
+
+    torch.accelerator.reset_peak_memory_stats()
+    allocated = torch.accelerator.memory_allocated()
+    top = lp.get_top_tokens(lm_head, hidden_states)
+    peak = torch.accelerator.max_memory_allocated() - allocated
+
+    # The cap ties nearby logits in bf16, so compare the selected values.
+    selected = expected.gather(-1, top.unsqueeze(-1)).squeeze(-1)
+    assert torch.equal(selected, expected.max(dim=-1).values)
+    assert peak < 1.5 * expected.nbytes
 
 
 @pytest.mark.core_model
