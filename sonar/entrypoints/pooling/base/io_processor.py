@@ -63,7 +63,7 @@ class PoolingIOProcessor:
         self.chat_template_content_format: Final = chat_template_config.chat_template_content_format
         self.trust_request_chat_template = chat_template_config.trust_request_chat_template
 
-        self.template_kwargs = None
+        self.template_kwargs = chat_template_config.default_chat_template_kwargs
         self.tool_dicts = None
 
         # Shared thread pool executor for preprocessing
