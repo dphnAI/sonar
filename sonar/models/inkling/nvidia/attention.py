@@ -18,6 +18,7 @@ from sonar.model_executor.layers.linear import (
     RowParallelLinear,
 )
 from sonar.model_executor.layers.quantization import QuantizationConfig
+from sonar.platforms import current_platform
 from sonar.utils.torch_utils import (
     canonicalize_singleton_dim_strides,
     kv_cache_dtype_str_to_dtype,
@@ -160,7 +161,11 @@ class InklingAttention(nn.Module, AttentionLayerBase):
         compilation_config.static_forward_context[prefix] = self
         self.kv_cache = torch.tensor([])  # replaced by bind_kv_cache
 
-        if sonar_config.kernel_config.enable_jit_warmup:
+        # SM8x never runs the FA4 kernel, so there is nothing to warm up.
+        if (
+            sonar_config.kernel_config.enable_jit_warmup
+            and not current_platform.is_device_capability_family(80)
+        ):
             _INKLING_FA4_REL_ATTENTION_KERNEL.register_warmup()
 
     def get_attn_backend(self) -> type[AttentionBackend]:
@@ -176,7 +181,9 @@ class InklingAttention(nn.Module, AttentionLayerBase):
         )
         if self.is_local:
             assert self.local_extent is not None
-            return SlidingWindowManager.layer_config(spec, sliding_window=self.local_extent)
+            return SlidingWindowManager.layer_config(
+                spec, sliding_window=self.local_extent
+            )
         return FullAttentionManager.layer_config(spec)
 
     def _split_kv_cache(self) -> tuple[torch.Tensor, torch.Tensor]:
