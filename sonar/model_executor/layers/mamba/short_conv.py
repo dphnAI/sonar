@@ -5,7 +5,7 @@
 import torch
 
 from sonar.compilation.breakable_cudagraph import eager_break_during_capture
-from sonar.config import CacheConfig, ModelConfig, SonarConfig, get_current_sonar_config
+from sonar.config import CacheConfig, ModelConfig, get_current_sonar_config
 from sonar.distributed import get_tensor_model_parallel_world_size
 from sonar.forward_context import ForwardContext, get_forward_context
 from sonar.model_executor.custom_op import PluggableLayer
@@ -333,7 +333,7 @@ class ShortConv(MambaBase, PluggableLayer):
         # Final linear projection
         output[:num_actual_tokens], _ = self.out_proj(hidden_states)
 
-    def get_kv_cache_checkpoint_alignment(self, sonar_config: SonarConfig) -> int | None:
+    def get_cache_checkpoint_alignment(self) -> int | None:
         # The window ending at a checkpoint is a copy of its last inputs, so
         # any position works; the CPU path has no export.
         return None if current_platform.is_cpu() else 1

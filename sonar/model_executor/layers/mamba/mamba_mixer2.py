@@ -8,7 +8,7 @@ import torch
 from torch import nn
 
 from sonar.compilation.breakable_cudagraph import eager_break_during_capture
-from sonar.config import CacheConfig, ModelConfig, SonarConfig, get_current_sonar_config
+from sonar.config import CacheConfig, ModelConfig, get_current_sonar_config
 from sonar.config.mamba import MambaBackendEnum
 from sonar.distributed import (
     divide,
@@ -1122,7 +1122,7 @@ class MambaMixer2(MambaBase, PluggableLayer):
                     is_blackwell=self.is_blackwell,
                 )
 
-    def get_kv_cache_checkpoint_alignment(self, sonar_config: SonarConfig) -> int | None:
+    def get_cache_checkpoint_alignment(self) -> int | None:
         # The block-boundary state can be exported from inside one forward
         # pass, so the scheduler need not split the prefill; every reader
         # acts on this only with prefix caching. The metadata builder puts a chunk

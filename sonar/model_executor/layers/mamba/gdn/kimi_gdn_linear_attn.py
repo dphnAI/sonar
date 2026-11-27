@@ -276,7 +276,9 @@ class KimiGatedDeltaNetAttention(GatedDeltaNetAttention):
         assert backend == "triton", (
             f"The shared Kimi GDN layer only supports the Triton KDA prefill backend, got {backend!r}."
         )
-        self._checkpoint_exporter = FlashKDAPrefillCheckpointExporter(state_len=self.conv_size - 1)
+        self._checkpoint_exporter = FlashKDAPrefillCheckpointExporter(
+            state_len=self.conv_size - 1
+        )
         self._triton_checkpoint_spec: TritonKDACheckpointSpec | None = None
         if sonar_config.cache_config.enable_prefix_caching:
             self._triton_checkpoint_spec = reserve_triton_kda_checkpoint_buffer(
@@ -323,7 +325,7 @@ class KimiGatedDeltaNetAttention(GatedDeltaNetAttention):
             max_num_tokens=sonar_config.scheduler_config.max_num_seqs,
         )
 
-    def get_kv_cache_checkpoint_alignment(self, sonar_config: SonarConfig) -> int | None:
+    def get_cache_checkpoint_alignment(self) -> int | None:
         return kda_prefill_checkpoint_alignment("triton")
 
     def rearrange_mixed_qkv(self, mixed_qkv: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:

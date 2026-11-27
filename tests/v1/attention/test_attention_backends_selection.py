@@ -33,7 +33,6 @@ def test_replayssm_does_not_reserve_speculative_state_blocks(use_replayssm, expe
         is_kv_cache_tp_replicated=False,
         use_flashinfer_replayssm=False,
         state_alignment=1,
-        get_kv_cache_checkpoint_alignment=lambda sonar_config: None,
     )
     sonar_config = SimpleNamespace(
         cache_config=SimpleNamespace(

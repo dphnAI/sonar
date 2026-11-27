@@ -110,7 +110,7 @@ class BaseMambaAttentionMetadataBuilder(AttentionMetadataBuilder[M], abc.ABC):
     ):
         super().__init__(kv_cache_spec, layer_names, sonar_config, device)
         self.num_speculative_blocks = get_mamba_num_speculative_blocks(sonar_config)
-        self.checkpoint_alignment = get_kv_cache_checkpoint_alignment(sonar_config, layer_names)
+        self.checkpoint_alignment = get_kv_cache_checkpoint_alignment(sonar_config)
 
         # Enable speculative decoding support
         self.speculative_config = sonar_config.speculative_config

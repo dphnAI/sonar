@@ -12,11 +12,7 @@ from sonar.compilation.breakable_cudagraph import eager_break_during_capture
 from sonar.config import CacheConfig, ModelConfig, SonarConfig, get_current_sonar_config
 from sonar.forward_context import get_forward_context
 from sonar.model_executor.layers.linear import MergedColumnParallelLinear
-from sonar.model_executor.layers.mamba.abstract import (
-    MambaBase,
-    get_mamba_prefill_checkpoint_alignment,
-    get_mamba_prefill_checkpoint_grid,
-)
+from sonar.model_executor.layers.mamba.abstract import MambaBase
 from sonar.model_executor.layers.mamba.checkpoint import (
     MambaPrefillCheckpointExporter,
 )
@@ -46,7 +42,10 @@ class Qwen4ExpPLEGroupedNorm(nn.Module):
     ) -> None:
         super().__init__()
         if group_size is not None and hidden_size % group_size:
-            raise ValueError(f"hidden_size ({hidden_size}) must be divisible by group_size ({group_size})")
+            raise ValueError(
+                f"hidden_size ({hidden_size}) must be divisible by "
+                f"group_size ({group_size})"
+            )
         self.eps = eps
         self.group_size = group_size
         self.weight = nn.Parameter(torch.zeros(hidden_size, dtype=dtype))
@@ -58,7 +57,9 @@ class Qwen4ExpPLEGroupedNorm(nn.Module):
             variance = hidden_states.square().mean(dim=-1, keepdim=True)
             normalized = hidden_states * torch.rsqrt(variance + self.eps)
         else:
-            grouped = hidden_states.unflatten(-1, (hidden_states.shape[-1] // self.group_size, self.group_size))
+            grouped = hidden_states.unflatten(
+                -1, (hidden_states.shape[-1] // self.group_size, self.group_size)
+            )
             variance = grouped.square().mean(dim=-1, keepdim=True)
             normalized = (grouped * torch.rsqrt(variance + self.eps)).flatten(-2)
         return (normalized * (1.0 + self.weight.float())).to(input_dtype)
@@ -82,7 +83,11 @@ class Qwen4ExpPLELayer(nn.Module, MambaBase):
         self.model_config: ModelConfig = model_config
         self.cache_config: CacheConfig = cache_config
         self.layer_idx = layer_idx
-        self.ple_dense_layer_id = int(ple_dense_layer_id) if ple_dense_layer_id is not None else int(layer_idx)
+        self.ple_dense_layer_id = (
+            int(ple_dense_layer_id)
+            if ple_dense_layer_id is not None
+            else int(layer_idx)
+        )
         self.prefix = prefix
         self.hidden_size = int(config.hidden_size)
         self.hc_count = config.hc_count
@@ -91,7 +96,9 @@ class Qwen4ExpPLELayer(nn.Module, MambaBase):
         self.short_conv_dilation = int(config.ngram_size)
         self.conv_state_len = (self.conv_kernel_size - 1) * self.short_conv_dilation
         # The conv window ending at a checkpoint is a copy of its last inputs.
-        self._checkpoint_exporter = MambaPrefillCheckpointExporter(state_len=self.conv_state_len)
+        self._checkpoint_exporter = MambaPrefillCheckpointExporter(
+            state_len=self.conv_state_len
+        )
         self.num_spec_tokens = sonar_config.num_speculative_tokens
         self.activation = "silu"
         self.ple_embedding = Qwen4ExpNGramEmbedding(
@@ -186,21 +193,8 @@ class Qwen4ExpPLELayer(nn.Module, MambaBase):
             num_spec=self.num_spec_tokens,
         )
 
-    def get_prefill_checkpoint_alignment(self) -> int | None:
-        return 1 if self.cache_config.enable_prefix_caching else None
-
-    def get_kv_cache_checkpoint_alignment(self, sonar_config: SonarConfig) -> int | None:
-        # The scheduler takes internal checkpoints only when every Mamba layer
-        # can export them.
-        if (
-            self.get_prefill_checkpoint_alignment() is None
-            or get_mamba_prefill_checkpoint_alignment(sonar_config) is None
-        ):
-            return None
-        grid = get_mamba_prefill_checkpoint_grid(sonar_config)
-        # Offsets are multiples of the grid, so the window holds only inputs.
-        assert grid >= self.conv_state_len
-        return grid
+    def get_cache_checkpoint_alignment(self) -> int | None:
+        return 1
 
     def _short_conv_dilated_dispatch(
         self,
@@ -238,7 +232,9 @@ class Qwen4ExpPLELayer(nn.Module, MambaBase):
             num_accepted_tokens = metadata.num_accepted_tokens
             assert query_start_loc is not None
             assert num_accepted_tokens is not None
-            spec_state_indices = metadata.spec_state_indices_tensor[: metadata.num_spec_decodes]
+            spec_state_indices = metadata.spec_state_indices_tensor[
+                : metadata.num_spec_decodes
+            ]
             # Mixed batches stay in their original row order; the kernels map
             # logical spec/non-spec rows instead of materializing both groups.
             ple_conv(
@@ -262,10 +258,16 @@ class Qwen4ExpPLELayer(nn.Module, MambaBase):
         state_indices = metadata.state_indices_tensor
         assert state_indices is not None
         if has_prefill:
-            state_indices_d, state_indices_p = torch.split(state_indices, [num_decodes, num_prefills], dim=0)
+            state_indices_d, state_indices_p = torch.split(
+                state_indices, [num_decodes, num_prefills], dim=0
+            )
             if non_spec_token_indices is None:
-                inputs_d, inputs_p = torch.split(inputs, [num_decode_tokens, num_prefill_tokens], dim=0)
-                residual_d, residual_p = torch.split(residual, [num_decode_tokens, num_prefill_tokens], dim=0)
+                inputs_d, inputs_p = torch.split(
+                    inputs, [num_decode_tokens, num_prefill_tokens], dim=0
+                )
+                residual_d, residual_p = torch.split(
+                    residual, [num_decode_tokens, num_prefill_tokens], dim=0
+                )
                 outer_residual_d: torch.Tensor | None = None
                 outer_residual_p: torch.Tensor | None = None
                 if outer_residual is not None:
@@ -305,7 +307,9 @@ class Qwen4ExpPLELayer(nn.Module, MambaBase):
                 raise ValueError("query_start_loc is required for prefill short-conv")
             has_initial_states = metadata.has_initial_states_p
             if has_initial_states is None:
-                raise ValueError("has_initial_states_p is required for prefill short-conv")
+                raise ValueError(
+                    "has_initial_states_p is required for prefill short-conv"
+                )
             ple_conv(
                 inputs=inputs_p,
                 residual=residual_p,
@@ -329,7 +333,11 @@ class Qwen4ExpPLELayer(nn.Module, MambaBase):
                     token_indices=non_spec_token_indices,
                 )
         else:
-            num_decode_rows = non_spec_token_indices.numel() if non_spec_token_indices is not None else inputs.size(0)
+            num_decode_rows = (
+                non_spec_token_indices.numel()
+                if non_spec_token_indices is not None
+                else inputs.size(0)
+            )
             ple_conv(
                 inputs=inputs,
                 residual=residual,
@@ -412,7 +420,10 @@ class Qwen4ExpPLELayer(nn.Module, MambaBase):
         ngram_context: torch.Tensor,
     ) -> torch.Tensor:
         input_ids = input_ids.reshape(-1)
-        if not self.use_sequence_parallel and input_ids.shape[0] != hidden_states.shape[0]:
+        if (
+            not self.use_sequence_parallel
+            and input_ids.shape[0] != hidden_states.shape[0]
+        ):
             raise ValueError(
                 "PLE expects input_ids and hidden_states to have the same "
                 f"token length, got {input_ids.shape[0]} and "

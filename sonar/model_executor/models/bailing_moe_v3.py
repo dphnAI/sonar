@@ -758,7 +758,7 @@ class BailingMoeV3KimiDeltaAttention(PluggableLayer, MambaBase):
         if compilation_config.splitting_ops is not None and splitting_op not in compilation_config.splitting_ops:
             compilation_config.splitting_ops.append(splitting_op)
 
-    def get_kv_cache_checkpoint_alignment(self, sonar_config: SonarConfig) -> int | None:
+    def get_cache_checkpoint_alignment(self) -> int | None:
         return kda_prefill_checkpoint_alignment("triton")
 
     def forward(

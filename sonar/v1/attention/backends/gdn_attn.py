@@ -191,7 +191,7 @@ class GDNAttentionMetadataBuilder(AttentionMetadataBuilder[GDNAttentionMetadata]
     ):
         super().__init__(kv_cache_spec, layer_names, sonar_config, device)
         self.num_speculative_blocks = get_mamba_num_speculative_blocks(sonar_config)
-        self.checkpoint_alignment = get_kv_cache_checkpoint_alignment(sonar_config, layer_names)
+        self.checkpoint_alignment = get_kv_cache_checkpoint_alignment(sonar_config)
         self.compilation_config = sonar_config.compilation_config
         self.speculative_config = sonar_config.speculative_config
         self._adaptive_verification = bool(

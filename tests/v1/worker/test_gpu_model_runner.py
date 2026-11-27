@@ -14,7 +14,6 @@ from sonar.config.load import LoadConfig
 from sonar.lora.layers import LoRAMappingType
 from sonar.lora.request import LoRARequest
 from sonar.model_executor.layers.attention import Attention
-from sonar.model_executor.layers.mamba.abstract import MambaBase
 from sonar.model_executor.model_loader.base_loader import (
     BaseModelLoader,
     bind_model_loader,
@@ -32,7 +31,6 @@ from sonar.v1.attention.backends.mla.indexer import DeepseekV32IndexerBackend
 from sonar.v1.attention.backends.mla.rocm_aiter_mla_sparse import (
     ROCMAiterMLASparseBackend,
 )
-from sonar.v1.attention.backends.registry import MambaAttentionBackendEnum
 from sonar.v1.core.single_type_kv_cache_manager import FullAttentionManager
 from sonar.v1.hisparse.binding import fit_mamba_blocks_to_attention
 from sonar.v1.kv_cache_interface import (
@@ -224,38 +222,29 @@ def test_alignment_rejected_by_a_sibling_backend_raises(monkeypatch, cpu):
         platform.update_block_size_for_backend(sonar_config)
 
 
-class _CheckpointingMambaLayer(MambaBase):
-    mamba_type = MambaAttentionBackendEnum.GDN_ATTN
-
-    def __init__(self, prefill_checkpoint_alignment: int | None):
-        self._prefill_checkpoint_alignment = prefill_checkpoint_alignment
-
-    def get_prefill_checkpoint_alignment(self) -> int | None:
-        return self._prefill_checkpoint_alignment
-
-    def get_state_shape(self):
-        return ()
-
-    def get_state_dtype(self):
-        return ()
-
-
-def _align_qwen3_5_blocks(*prefill_checkpoint_alignments: int | None):
-    from tests.v1.attention.utils import create_sonar_config
+def _align_qwen3_5_blocks(
+    *prefill_checkpoint_alignments: int | None,
+    grid_layers: set[int] | None = None,
+    prefix_match_unit: int | None = None,
+):
+    from tests.v1.attention.utils import CheckpointingMambaLayer, create_sonar_config
 
     sonar_config = create_sonar_config(model_name="Qwen/Qwen3.5-0.8B")
     cache_config = sonar_config.cache_config
     cache_config.enable_prefix_caching = True
+    cache_config.prefix_match_unit = prefix_match_unit
     forward_context = sonar_config.compilation_config.static_forward_context
     for i, alignment in enumerate(prefill_checkpoint_alignments):
-        forward_context[f"mamba.{i}"] = _CheckpointingMambaLayer(alignment)
+        forward_context[f"mamba.{i}"] = CheckpointingMambaLayer(
+            alignment, requires_grid=bool(grid_layers and i in grid_layers)
+        )
     Platform._align_hybrid_block_size(sonar_config, _mock_backend([MultipleOf(16)]))
     return sonar_config
 
 
 @pytest.mark.parametrize(
     ("prefill_checkpoint_alignments", "block_size"),
-    [((64,), 576), ((None,), 544), ((64, None), 544)],
+    [((64,), 576), ((16, 64), 576), ((None,), 544), ((64, None), 544)],
 )
 def test_blocks_land_on_the_mamba_checkpoint_grid(prefill_checkpoint_alignments, block_size):
     """A layer that checkpoints every 64 tokens needs 64-aligned blocks.
@@ -267,6 +256,40 @@ def test_blocks_land_on_the_mamba_checkpoint_grid(prefill_checkpoint_alignments,
     sonar_config = _align_qwen3_5_blocks(*prefill_checkpoint_alignments)
 
     assert sonar_config.cache_config.block_size == block_size
+
+
+@pytest.mark.parametrize(
+    ("alignments", "grid_layers", "prefix_match_unit", "expected_alignment"),
+    [
+        ((64, 1), set(), None, 64),
+        ((64, 1), {0}, None, 576),
+        ((64, 1), {0}, 16, 64),
+        ((64, 1), {0}, 256, 256),
+        ((64, None), {0}, None, None),
+    ],
+)
+def test_heterogeneous_mamba_layers_share_checkpoint_alignment(
+    alignments, grid_layers, prefix_match_unit, expected_alignment
+):
+    """All Mamba layers in a heterogeneous model derive one shared KV cache
+    checkpoint alignment from their per-layer declarations."""
+    from sonar.model_executor.layers.mamba.abstract import (
+        get_kv_cache_checkpoint_alignment,
+    )
+
+    sonar_config = _align_qwen3_5_blocks(
+        *alignments,
+        grid_layers=grid_layers,
+        prefix_match_unit=prefix_match_unit,
+    )
+    layers = sonar_config.compilation_config.static_forward_context
+
+    assert get_kv_cache_checkpoint_alignment(sonar_config) == expected_alignment
+    for i in range(len(alignments)):
+        layer_cfg = layers[f"mamba.{i}"].get_kv_cache_config(sonar_config)
+        params = layer_cfg.manager_config.params
+        assert params.prefill_checkpoint_alignment == expected_alignment
+        assert params.num_prefill_checkpoint_blocks == int(expected_alignment is not None)
 
 
 @pytest.mark.parametrize(("attn_block_sizes", "mamba_block_size"), [((576,), 576), ((128, 768), 384)])
