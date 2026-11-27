@@ -23,7 +23,7 @@ from sonar.entrypoints.serve.lora.protocol import (
 from sonar.exceptions import SonarNotFoundError
 from sonar.lora.request import LoRARequest
 
-MODEL_NAME = "vllm-project/tiny-random-LlamaForCausalLM"
+MODEL_NAME = "sonar/tiny-random-LlamaForCausalLM"
 BASE_MODEL_PATHS = [BaseModelPath(name=MODEL_NAME, model_path=MODEL_NAME)]
 LORA_LOADING_SUCCESS_MESSAGE = "Success: LoRA adapter '{lora_name}' added successfully."
 LORA_UNLOADING_SUCCESS_MESSAGE = "Success: LoRA adapter '{lora_name}' removed successfully."

@@ -19,7 +19,7 @@ from prometheus_client.parser import text_string_to_metric_families
 from sonar.utils.network_utils import get_open_port
 from tests.utils import RemoteOpenAIServer
 
-MODEL_NAME = "vllm-project/tiny-random-LlamaForCausalLM"
+MODEL_NAME = "sonar/tiny-random-LlamaForCausalLM"
 
 # GPU initialization might take take longer
 _SERVER_STARTUP_TIMEOUT = 120

@@ -36,10 +36,10 @@ JIT_MONITOR_MODELS = [
     JitModel("deepseek-ai/DeepSeek-V3"),
     JitModel("ibm-granite/granite-4.0-tiny-preview"),
     JitModel(
-        "sonar-project/deepseek_mtp_main_random",
-        draft="sonar-project/deepseek_mtp_draft_random",
+        "sonar/deepseek_mtp_main_random",
+        draft="sonar/deepseek_mtp_draft_random",
     ),
-    JitModel("sonar-project/deepseek-v3-random", draft="sonar-project/eagle-deepseek-v3-random"),
+    JitModel("sonar/deepseek-v3-random", draft="sonar/eagle-deepseek-v3-random"),
 ]
 
 

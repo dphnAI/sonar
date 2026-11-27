@@ -20,8 +20,8 @@ from sonar.v1.engine.async_llm import AsyncLLM
 from sonar.v1.metrics.reader import Counter, Metric
 from tests.utils import multi_gpu_marks, multi_gpu_only
 
-DEEPSEEK_MTP_MAIN_RANDOM = "vllm-project/deepseek_mtp_main_random"
-DEEPSEEK_MTP_DRAFT_RANDOM = "vllm-project/deepseek_mtp_draft_random"
+DEEPSEEK_MTP_MAIN_RANDOM = "sonar/deepseek_mtp_main_random"
+DEEPSEEK_MTP_DRAFT_RANDOM = "sonar/deepseek_mtp_draft_random"
 QWEN3_NEXT = "Qwen/Qwen3-Next-80B-A3B-Instruct"
 
 PROMPT = "The capital of France is"

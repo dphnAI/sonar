@@ -66,7 +66,7 @@ def test_adaptive_indexer_uses_configured_max_decode_len():
         dtype=torch.bfloat16,
     )
     sonar_config = create_sonar_config(
-        model_name="vllm-project/tiny-random-LlamaForCausalLM",
+        model_name="sonar/tiny-random-LlamaForCausalLM",
         max_model_len=1024,
     )
     sonar_config.speculative_config = SpeculativeConfig(

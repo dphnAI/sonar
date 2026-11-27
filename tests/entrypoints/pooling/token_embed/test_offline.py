@@ -13,7 +13,7 @@ from sonar.pooling_params import LateChunkingParams
 from sonar.tasks import PoolingTask
 from tests.models.utils import check_embeddings_close
 
-MODEL_NAME = "vllm-project/multilingual-e5-small"
+MODEL_NAME = "sonar/multilingual-e5-small"
 
 prompt = "The chef prepared a delicious meal."
 prompt_token_ids = [0, 581, 21861, 133888, 10, 8, 150, 60744, 109911, 5, 2]

@@ -7,7 +7,7 @@ import pytest
 
 from sonar import LLM, SamplingParams
 
-MODEL = "vllm-project/tiny-random-LlamaForCausalLM"
+MODEL = "vllm/tiny-random-LlamaForCausalLM"
 PROMPT = "Hello my name is Robert and I"
 
 

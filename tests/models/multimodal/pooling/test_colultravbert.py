@@ -8,7 +8,7 @@ from transformers import Idefics3ImageProcessor
 from sonar.entrypoints.pooling.scoring.utils import compute_maxsim_score
 from sonar.model_executor.models.colultravbert import get_capped_longest_edge
 
-MODEL_NAME = "vllm-project/ColUltraVBERT"
+MODEL_NAME = "sonar/ColUltraVBERT"
 DTYPE = "bfloat16"
 PAGE_PROMPT = "User:<image>Describe the image.<end_of_utterance>\nAssistant:"
 IMAGE_SEQ_LEN = 64

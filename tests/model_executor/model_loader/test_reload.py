@@ -1452,7 +1452,7 @@ def test_reload_weights_with_lora_moe(sonar_runner, monkeypatch, reload_mode):
     monkeypatch.setenv("SONAR_ALLOW_INSECURE_SERIALIZATION", "1")
     monkeypatch.setenv("SONAR_BATCH_INVARIANT", "1")
     monkeypatch.setenv("SONAR_WORKER_MULTIPROC_METHOD", "spawn")
-    lora_path = hf_api().snapshot_download(repo_id="vllm-project/qwen3-moe-text2sql-spider")
+    lora_path = hf_api().snapshot_download(repo_id="sonar/qwen3-moe-text2sql-spider")
     prompts = [
         (
             "<|im_start|>user\nCount the rows of table candidate.<|im_end|>\n"

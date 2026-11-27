@@ -41,7 +41,7 @@ from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.sampling_params import SamplingParams
 from tests.utils import RemoteLaunchRenderServer
 
-MODEL_NAME = "vllm-project/tiny-random-LlamaForCausalLM"
+MODEL_NAME = "sonar/tiny-random-LlamaForCausalLM"
 GPT_OSS_MODEL_NAME = "openai/gpt-oss-20b"
 DEEPSEEK_V41_MODEL_NAME = "deepseek-ai/DeepSeek-V4.1-Flash"
 

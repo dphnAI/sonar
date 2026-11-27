@@ -10,7 +10,7 @@ from ...utils import create_new_process_for_each_test
 @create_new_process_for_each_test()
 def test_model_inspection_requires_explicit_call(sonar_runner):
     """Object display shows a summary; explicit inspection returns the model tree."""
-    model_name = "vllm-project/tiny-random-LlamaForCausalLM"
+    model_name = "sonar/tiny-random-LlamaForCausalLM"
     with sonar_runner(
         model_name,
         enforce_eager=True,
@@ -44,7 +44,7 @@ def test_collective_rpc(tp_size, backend, monkeypatch, sonar_runner):
 
     monkeypatch.setenv("SONAR_ALLOW_INSECURE_SERIALIZATION", "1")
     with sonar_runner(
-        "vllm-project/tiny-random-LlamaForCausalLM",
+        "sonar/tiny-random-LlamaForCausalLM",
         enforce_eager=True,
         load_format="dummy",
         tensor_parallel_size=tp_size,

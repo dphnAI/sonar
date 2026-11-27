@@ -9,7 +9,7 @@ from sonar import PoolingParams
 from sonar.utils.mistral import is_mistral_tokenizer
 from tests.entrypoints.pooling.scoring.util import EncoderScoringHfRunner
 
-MODEL_NAME = "vllm-project/multilingual-e5-small"
+MODEL_NAME = "sonar/multilingual-e5-small"
 PROMPT = "The chef prepared a delicious meal."
 EMBEDDING_SIZE = 384
 

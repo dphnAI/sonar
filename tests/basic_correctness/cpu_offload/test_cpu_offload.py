@@ -34,7 +34,7 @@ def test_cpu_offload(disable_pin_memory, disable_uva):
         args.append("--enforce-eager")
 
     compare_two_settings(
-        model="vllm-project/tiny-random-LlamaForCausalLM",
+        model="sonar/tiny-random-LlamaForCausalLM",
         arg1=[],
         arg2=args,
         env1=None,
@@ -85,7 +85,7 @@ def test_mrv2_weight_offloading(sonar_runner, monkeypatch, offload_kwargs, offlo
 
     try:
         with sonar_runner(
-            "vllm-project/tiny-random-LlamaForCausalLM",
+            "sonar/tiny-random-LlamaForCausalLM",
             enforce_eager=True,
             gpu_memory_utilization=0.03,
             max_model_len=128,
@@ -175,7 +175,7 @@ def test_tower_weight_offloading(sonar_runner, monkeypatch, model, model_impl, t
         envs.disable_envs_cache()
 
 
-@pytest.mark.parametrize("model", ["vllm-project/tiny-random-LlamaForCausalLM", "TitanML/tiny-mixtral"])
+@pytest.mark.parametrize("model", ["sonar/tiny-random-LlamaForCausalLM", "TitanML/tiny-mixtral"])
 def test_transformers_backend_weight_offloading(sonar_runner, monkeypatch, model):
     """Transformers backend decoder layers (including MoE experts) are offloaded as
     each one is built."""
@@ -265,7 +265,7 @@ PREFETCH_ARGS = [
 def test_transformers_backend_cpu_offload_outputs(offload_args, env):
     """The Transformers backend gives the same outputs with weights offloaded."""
     compare_two_settings(
-        model="vllm-project/tiny-random-LlamaForCausalLM",
+        model="sonar/tiny-random-LlamaForCausalLM",
         arg1=["--model-impl", "transformers"],
         arg2=["--model-impl", "transformers", *offload_args],
         env1=None,

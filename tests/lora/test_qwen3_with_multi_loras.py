@@ -15,9 +15,9 @@ from tests.utils import multi_gpu_test
 
 MODEL_PATH = "Qwen/Qwen3-0.6B"
 LORA_NAME_PATH_MAP = {
-    "Alice": "vllm-project/self_cognition_Alice",
-    "Bob": "vllm-project/self_cognition_Bob",
-    "Cat": "vllm-project/self_cognition_Bob",  # same as Bob
+    "Alice": "sonar/self_cognition_Alice",
+    "Bob": "sonar/self_cognition_Bob",
+    "Cat": "sonar/self_cognition_Bob",  # same as Bob
 }
 
 LORA_NAME_ID_MAP = {}

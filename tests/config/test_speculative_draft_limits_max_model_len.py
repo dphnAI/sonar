@@ -13,8 +13,8 @@ from sonar.config import ModelConfig, ParallelConfig, SonarConfig, SpeculativeCo
 from sonar.engine.arg_utils import EngineArgs
 
 # All repos are public; only config/tokenizer-config files are fetched.
-AR_MODEL = "vllm-project/llama-68m"  # max_position_embeddings=2048
-EAGLE3_DRAFT = "vllm-project/EAGLE3-LLaMA3.1-Instruct-8B"  # max_position_embeddings=2048
+AR_MODEL = "sonar/llama-68m"  # max_position_embeddings=2048
+EAGLE3_DRAFT = "sonar/EAGLE3-LLaMA3.1-Instruct-8B"  # max_position_embeddings=2048
 LLAMA3_TARGET = "unsloth/Meta-Llama-3.1-8B-Instruct"  # max_position_embeddings=131072
 HYBRID_MODEL = "tiiuae/Falcon-H1-Tiny-90M-Instruct"  # hybrid Mamba2/attention
 # Ships an MTP layer; max_position_embeddings=262144 in its nested text_config.

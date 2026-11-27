@@ -9,7 +9,7 @@ from sonar.platforms import current_platform
 from sonar.v1.engine import EngineCoreRequest
 from sonar.v1.engine.core import EngineCore
 
-MODEL_NAME = "vllm-project/tiny-random-LlamaForCausalLM"
+MODEL_NAME = "sonar/tiny-random-LlamaForCausalLM"
 
 
 def test_preprocess_error_handling(monkeypatch: pytest.MonkeyPatch):

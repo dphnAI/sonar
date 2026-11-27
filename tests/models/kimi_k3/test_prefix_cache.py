@@ -25,9 +25,9 @@ from tests.models.utils import check_logprobs_close
 from tests.utils import RemoteOpenAIServer, multi_gpu_marks
 
 # Official Kimi-K3 config with 8 layers and no weights.
-MODEL = "vllm-project/Kimi-K3-8L-dummy"
+MODEL = "vllm/Kimi-K3-8L-dummy"
 # The recipe's DSpark draft, reading target layers that exist in MODEL.
-DRAFT = "vllm-project/Kimi-K3-DSpark-for-8L-dummy"
+DRAFT = "vllm/Kimi-K3-DSpark-for-8L-dummy"
 
 # Conversation: the first prompt spans FIRST_PROMPT_BLOCKS blocks plus an
 # unaligned tail, and each later turn appends TURN_TOKENS random tokens.

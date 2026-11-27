@@ -15,11 +15,11 @@ import torch
 from ....conftest import SonarRunner
 
 MODELS = [
-    "vllm-project/colqwen3.5-4.5B-v3",
+    "sonar/colqwen3.5-4.5B-v3",
 ]
 
 EMBED_DIMS = {
-    "vllm-project/colqwen3.5-4.5B-v3": 320,
+    "sonar/colqwen3.5-4.5B-v3": 320,
 }
 
 TEXT_QUERIES = [

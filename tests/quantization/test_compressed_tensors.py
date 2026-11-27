@@ -479,7 +479,7 @@ def test_compressed_tensors_nvfp4(args, dist_init, workspace_init):
 )
 @pytest.mark.parametrize(
     "args",
-    [("vllm-project/TinyLlama-1.1B-Chat-v1.0-W4A8-e2e", CompressedTensorsW4A8Fp8)],
+    [("sonar/TinyLlama-1.1B-Chat-v1.0-W4A8-e2e", CompressedTensorsW4A8Fp8)],
 )
 def test_compressed_tensors_w4a8_fp8(sonar_runner, args):
     model, scheme = args
@@ -1054,7 +1054,7 @@ def test_scheme_selection(weight_bits, weight_strategy, input_act, output_act, f
 )
 def test_compressed_tensors_mxfp8_moe_setup(sonar_runner):
     """Verify MXFP8 scheme, dtypes, and generation for a MoE model."""
-    model_path = "vllm-project/Qwen3-30B-A3B-MXFP8"
+    model_path = "sonar/Qwen3-30B-A3B-MXFP8"
     with sonar_runner(
         model_path,
         enforce_eager=True,

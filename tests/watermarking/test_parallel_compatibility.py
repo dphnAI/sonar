@@ -11,7 +11,7 @@ from sonar.engine.arg_utils import AsyncEngineArgs
 from sonar.v1.engine.async_llm import AsyncLLM
 from tests.utils import multi_gpu_test
 
-MODEL = "vllm-project/tiny-random-LlamaForCausalLM"
+MODEL = "vllm/tiny-random-LlamaForCausalLM"
 
 
 @multi_gpu_test(num_gpus=2)

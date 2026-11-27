@@ -18,7 +18,7 @@ ATTN_BACKENDS: list[str | None] = [None] if current_platform.is_rocm() else ["FL
 @pytest.mark.parametrize(
     "PP_SIZE, MODEL_NAME",
     [
-        (2, "vllm-project/llama-160m"),
+        (2, "vllm/llama-160m"),
     ],
 )
 @pytest.mark.parametrize(

@@ -147,7 +147,7 @@ def check_implementation(
     "model,model_impl,num_fused,trust_remote_code",
     [
         ("meta-llama/Llama-3.2-1B-Instruct", "transformers", None, False),
-        ("sonar-project/Ilama-3.2-1B", "auto", None, True),
+        ("sonar/Ilama-3.2-1B", "auto", None, True),
         ("allenai/OLMoE-1B-7B-0924", "transformers", {"QKVFuser": 1}, False),  # MoE
     ],
 )
@@ -251,7 +251,7 @@ def test_hybrid_attention(sonar_runner: type[SonarRunner]) -> None:
         sonar_runner,
         sonar_runner,
         prompts,
-        model="vllm-project/tiny-random-Gemma2ForCausalLM",
+        model="sonar/tiny-random-Gemma2ForCausalLM",
         kwargs_ref=kwargs_ref,
         kwargs_test=kwargs_test,
     )
@@ -310,7 +310,7 @@ def test_sinks(hf_runner: type[HfRunner], sonar_runner: type[SonarRunner]) -> No
 
 
 def test_mla(sonar_runner: type[SonarRunner], example_prompts: list[str]) -> None:
-    model = "vllm-project/tiny-random-DeepseekV2ForCausalLM"
+    model = "sonar/tiny-random-DeepseekV2ForCausalLM"
     args = (example_prompts, 32, 5)
     kwargs: dict[str, Any] = {"max_model_len": 2048, "enforce_eager": True}
 
@@ -365,7 +365,7 @@ def test_distributed(
 @pytest.mark.parametrize(
     "model, quantization_kwargs",
     [
-        ("vllm-project/TinyLlama-1.1B-Chat-v0.3-AWQ", {}),
+        ("sonar/TinyLlama-1.1B-Chat-v0.3-AWQ", {}),
         ("LnL-AI/TinyLlama-1.1B-Chat-v1.0-GPTQ-4bit", {}),
     ],
 )

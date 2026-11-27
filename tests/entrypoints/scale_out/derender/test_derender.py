@@ -23,7 +23,7 @@ from sonar.tokenizers import get_tokenizer
 from sonar.tokenizers.detokenizer_utils import convert_ids_list_to_tokens
 from tests.utils import RemoteLaunchRenderServer
 
-MODEL_NAME = "vllm-project/tiny-random-LlamaForCausalLM"
+MODEL_NAME = "sonar/tiny-random-LlamaForCausalLM"
 
 
 @pytest.fixture(scope="module")

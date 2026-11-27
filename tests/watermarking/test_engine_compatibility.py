@@ -9,7 +9,7 @@ from sonar import LLM, SamplingParams
 from sonar.platforms import current_platform
 from sonar.sampling_params import StructuredOutputsParams
 
-MODEL = "vllm-project/tiny-random-LlamaForCausalLM"
+MODEL = "sonar/tiny-random-LlamaForCausalLM"
 MAX_NUM_BATCHED_TOKENS = 32
 
 pytestmark = pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="requires a CUDA-like accelerator")

@@ -71,7 +71,7 @@ from sonar.utils import random_uuid
 from tests.entrypoints.scale_out.derender.utils import stream_chat_derender
 from tests.utils import RemoteLaunchRenderServer
 
-MODEL_NAME = "vllm-project/tiny-random-LlamaForCausalLM"
+MODEL_NAME = "sonar/tiny-random-LlamaForCausalLM"
 
 
 def _merge_fake_deltas(accumulated: DeltaMessage | None, new: DeltaMessage | None) -> DeltaMessage | None:
