@@ -87,6 +87,7 @@ def test_llama_lora(sonar_runner, llama32_lora_files, cudagraph_specialize_lora:
     with sonar_runner(
         MODEL_PATH,
         enable_lora=True,
+        enable_lora_embedding_modules=True,
         # also test odd max_num_seqs
         max_num_seqs=7,
         max_model_len=1024,
@@ -106,6 +107,7 @@ def test_llama_lora_transformers_backend(sonar_runner, llama32_lora_files):
         MODEL_PATH,
         model_impl="transformers",
         enable_lora=True,
+        enable_lora_embedding_modules=True,
         max_num_seqs=7,
         max_model_len=1024,
         max_loras=4,
@@ -120,6 +122,7 @@ def test_llama_lora_tp4(sonar_runner, llama32_lora_files):
     with sonar_runner(
         MODEL_PATH,
         enable_lora=True,
+        enable_lora_embedding_modules=True,
         max_num_seqs=7,
         max_model_len=1024,
         max_loras=4,
@@ -134,6 +137,7 @@ def test_llama_lora_tp4_fully_sharded_loras(sonar_runner, llama32_lora_files):
     with sonar_runner(
         MODEL_PATH,
         enable_lora=True,
+        enable_lora_embedding_modules=True,
         max_num_seqs=8,
         max_loras=4,
         max_model_len=1024,
