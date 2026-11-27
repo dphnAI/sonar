@@ -17,6 +17,8 @@ from sonar.distributed import (
 )
 from sonar.forward_context import get_forward_context
 from sonar.logger import init_logger
+from sonar.model_executor.model_loader import get_model_loader_cls
+from sonar.model_executor.model_loader.dummy_loader import DummyModelLoader
 from sonar.model_executor.model_loader.weight_utils import default_weight_loader
 from sonar.model_executor.utils import set_weight_attrs
 from sonar.models.hy_v4_flash.common.engram_ops import (
@@ -90,6 +92,11 @@ def head_range(sizes, tp, rank):
         boundaries.append(min(candidates, key=lambda i: abs(prefix[i] - target)))
     boundaries.append(len(sizes))
     return boundaries[rank], boundaries[rank + 1]
+
+
+def loads_dummy_weights(sonar_config) -> bool:
+    """Whether the weights are random rather than read from the checkpoint."""
+    return issubclass(get_model_loader_cls(sonar_config.load_config), DummyModelLoader)
 
 
 class FlashNgramHashState(nn.Module):
@@ -306,7 +313,7 @@ class FlashEngram(nn.Module):
                 "DP sharing, cross-DP sharding and disk offload are unsupported"
             )
         dtype = None
-        if sonar_config.load_config.load_format == "dummy":
+        if loads_dummy_weights(sonar_config):
             dtype = torch.float8_e4m3fn if config.engram_fp8_embedding else torch.bfloat16
         self.multi_head_embedding = FlashEmbedding(sizes, layout.head_dim, dtype, storage.cpu_offload)
         self.hidden_size, self.hc_mult = config.hidden_size, config.hc_mult

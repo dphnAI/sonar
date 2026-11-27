@@ -119,8 +119,12 @@ class HYV4DFlySpeculator(DraftModelSpeculator):
                 "omit speculative_config.kv_cache_dtype to inherit the target"
             )
         kv_transfer = sonar_config.kv_transfer_config
-        if kv_transfer is not None and kv_transfer.kv_connector != "DecodeBenchConnector":
-            raise ValueError("DFly does not support PD disaggregation")
+        if kv_transfer is not None and kv_transfer.kv_connector not in (
+            "DecodeBenchConnector",
+            "NixlConnector",
+            "MooncakeConnector",
+        ):
+            raise ValueError("DFly supports PD disaggregation only with NixlConnector or MooncakeConnector")
         if sonar_config.lora_config is not None or sonar_config.parallel_config.use_ubatching:
             raise ValueError("DFly does not support LoRA or microbatching")
         super().__init__(sonar_config, device)

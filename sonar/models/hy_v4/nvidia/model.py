@@ -329,7 +329,10 @@ class HYV4Model(nn.Module):
         self.enable_ihc = getattr(config, "enable_ihc", False)
         self.ihc_sequence_parallel = ihc_sequence_parallel_enabled(sonar_config, self.supports_ihc_sequence_parallel)
 
-        if get_pp_group().is_first_rank or (self.config.tie_word_embeddings and get_pp_group().is_last_rank):
+        # The DFly drafter on the last stage embeds through the target table.
+        if get_pp_group().is_first_rank or (
+            (self.config.tie_word_embeddings or self.dfly_enabled) and get_pp_group().is_last_rank
+        ):
             self.embed_tokens = VocabParallelEmbedding(
                 config.vocab_size,
                 config.hidden_size,
