@@ -1055,6 +1055,7 @@ COPY tools/install_kv_connectors.sh /tmp/install_kv_connectors.sh
 RUN --mount=type=cache,target=/opt/uv/cache \
     --mount=type=bind,source=requirements/kv_connectors.txt,target=/tmp/sonar-requirements/kv_connectors.txt,ro \
     --mount=type=bind,source=requirements/kv_connectors_cu12.txt,target=/tmp/sonar-requirements/kv_connectors_cu12.txt,ro \
+    --mount=type=bind,source=requirements/test/kv_connectors_cuda.overrides,target=/tmp/sonar-requirements/kv_connectors.overrides,ro \
     set -eu; \
     CUDA_VERSION_DASH=$(echo $CUDA_VERSION | cut -d. -f1,2 | tr '.' '-'); \
     CUDA_HOME=/usr/local/cuda; \
@@ -1063,10 +1064,25 @@ RUN --mount=type=cache,target=/opt/uv/cache \
                 libcublas-dev-${CUDA_VERSION_DASH} \
                 libcusolver-dev-${CUDA_VERSION_DASH}"; \
     if [ "$INSTALL_KV_CONNECTORS" = "true" ]; then \
-        UV_NO_BUILD=true bash /tmp/install_kv_connectors.sh /tmp/sonar-requirements || ( \
+        KV_REQUIREMENTS=/tmp/sonar-requirements/kv_connectors.txt; \
+        if [ "${CUDA_MAJOR}" = "12" ]; then \
+            KV_REQUIREMENTS=/tmp/sonar-requirements/kv_connectors_cu12.txt; \
+        fi; \
+        # Preserve the stack used to compile Sonar when resolving optional dependencies. \
+        uv pip freeze --system > /tmp/kv-installed.txt; \
+        grep -E '^(torch|torchaudio|torchvision|triton|cuda-bindings|cuda-python|cuda-toolkit)==' \
+            /tmp/kv-installed.txt > /tmp/kv-constraints.txt; \
+        # Keep Sonar's OpenTelemetry versions over lmcache's caps, as the CI image does. \
+        # --override replaces UV_OVERRIDE, so pass the NCCL override file again. \
+        uv pip install --system -c /tmp/kv-constraints.txt -r "${KV_REQUIREMENTS}" \
+            --override /tmp/sonar-requirements/kv_connectors.overrides \
+            ${UV_OVERRIDE:+--override "${UV_OVERRIDE}"} --no-build || ( \
+            # if the above fails, install from source
             apt-get update -y && \
             apt-get install -y --no-install-recommends --allow-change-held-packages ${BUILD_PKGS} && \
-            UV_NO_BUILD_ISOLATION=true bash /tmp/install_kv_connectors.sh /tmp/sonar-requirements && \
+            uv pip install --system -c /tmp/kv-constraints.txt -r "${KV_REQUIREMENTS}" \
+                --override /tmp/sonar-requirements/kv_connectors.overrides \
+                ${UV_OVERRIDE:+--override "${UV_OVERRIDE}"} --no-build-isolation && \
             apt-get purge -y ${BUILD_PKGS} && \
             rm -rf /var/lib/apt/lists/* \
         ); \
