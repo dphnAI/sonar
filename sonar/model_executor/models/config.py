@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING, Literal, TypeVar
 
 from pydantic import Field
 
+from sonar import envs
 from sonar.config import utils as config_utils
 from sonar.config.diffusion import DiffusionConfig, DiffusionModelOptions
 from sonar.logger import init_logger
@@ -547,7 +548,7 @@ class Gemma4Config(VerifyAndUpdateConfig):
 
         max_head_dim = max(head_dims.values())
 
-        if is_fa_version_supported(4) and max_head_dim <= 512:
+        if not envs.SONAR_BATCH_INVARIANT and is_fa_version_supported(4) and max_head_dim <= 512:
             if sonar_config.attention_config.flash_attn_version is None and sonar_config.attention_config.backend in (
                 None,
                 AttentionBackendEnum.FLASH_ATTN,
@@ -583,7 +584,8 @@ class Gemma4Config(VerifyAndUpdateConfig):
                 backend = AttentionBackendEnum.FLASHINFER
             sonar_config.attention_config.backend = backend
             logger.info(
-                "Gemma4 model has heterogeneous head dimensions %s. FA4 not available, forcing %s backend.",
+                "Gemma4 model has heterogeneous head dimensions "
+                "%s. FA4 is unavailable for this configuration, forcing %s backend.",
                 head_dims,
                 backend.name,
             )
