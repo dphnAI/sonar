@@ -23,6 +23,7 @@ if TYPE_CHECKING:
     from sonar.config.compilation import CUDAGraphCaptureDefaults
     from sonar.config.kernel import IrOpPriorityConfig
     from sonar.inputs import EngineInput
+    from sonar.model_executor.layers.fused_moe.modular_kernel import FusedMoEExperts
     from sonar.pooling_params import PoolingParams
     from sonar.sampling_params import SamplingParams
     from sonar.utils.argparse_utils import FlexibleArgumentParser
@@ -416,6 +417,13 @@ class Platform:
         kernel launch. The default implementation does nothing.
         """
         return
+
+    @classmethod
+    def get_moe_backends(cls) -> dict[str, type["FusedMoEExperts"]]:
+        """Out-of-tree MoE backends by `--moe-backend` name, in the priority
+        order used by `auto`. Names are lowercase with underscores and must not
+        reuse an in-tree backend's."""
+        return {}
 
     @classmethod
     def get_attn_backend_cls(

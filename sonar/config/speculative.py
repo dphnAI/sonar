@@ -11,8 +11,7 @@ from typing import TYPE_CHECKING, Any, Literal, Self, get_args
 from pydantic import Field, SkipValidation, field_validator, model_validator
 
 from sonar.config.cache import CacheDType
-from sonar.config.kernel import MoEBackend
-from sonar.config.load import LoadConfig
+from sonar.config.kernel import MoEBackend, validate_moe_backend
 from sonar.config.model import HfOverrides, ModelConfig
 from sonar.config.parallel import ParallelConfig
 from sonar.config.utils import (
@@ -1734,6 +1733,13 @@ class SpeculativeConfig:
                 sub_config = replace(getattr(sonar_config, config_name), **{dst: value})
                 sonar_config = replace(sonar_config, **{config_name: sub_config})
         return self.apply_draft_eplb_overrides(sonar_config)
+
+    @field_validator("moe_backend")
+    @classmethod
+    def _validate_moe_backend(cls, value: str | None) -> str | None:
+        if value is not None:
+            validate_moe_backend(value)
+        return value
 
     @field_validator("method")
     @classmethod
