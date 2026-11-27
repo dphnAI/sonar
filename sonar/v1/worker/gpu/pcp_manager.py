@@ -10,6 +10,7 @@ import torch
 from sonar.config import CUDAGraphMode, SonarConfig
 from sonar.distributed.parallel_state import get_dcp_group, get_pcp_group
 from sonar.logger import init_logger
+from sonar.platforms import current_platform
 from sonar.utils.torch_utils import async_tensor_h2d
 from sonar.v1.attention.backends.utils import PAD_SLOT_ID, get_dcp_local_seq_lens
 from sonar.v1.attention.ops.pcp import PCPTokenMapping
@@ -172,8 +173,10 @@ class PCPManager:
             raise NotImplementedError("MRV2 PCP currently supports MLA models only.")
         if model_config.is_encoder_decoder:
             raise NotImplementedError("MRV2 PCP does not support encoder-decoder models yet.")
-        if supports_mm_inputs:
-            raise NotImplementedError("MRV2 PCP does not support MM inputs yet.")
+        if supports_mm_inputs and not (
+            current_platform.is_cuda() and model_config.architecture == "DeepseekV41ForCausalLM"
+        ):
+            raise NotImplementedError("MRV2 PCP supports MM inputs only for DeepSeek-V4.1 on CUDA.")
         if sonar_config.lora_config is not None:
             raise NotImplementedError("MRV2 PCP does not support LoRA yet.")
         speculative_config = sonar_config.speculative_config
