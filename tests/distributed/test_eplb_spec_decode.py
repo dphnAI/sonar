@@ -307,7 +307,7 @@ def test_eplb_spec_decode(
 
 @large_gpu_mark(min_gb=80)
 def test_eplb_spec_decode_qwen3_next_mtp_async() -> None:
-    """Ensure async EPLB works with MTP speculative decoding for Qwen3-Next."""
+    """Default async policy subprocess works with Qwen3-Next MTP decoding."""
     TASK = "gsm8k"
     FILTER = "exact_match,strict-match"
     RTOL = 0.03
@@ -321,9 +321,9 @@ def test_eplb_spec_decode_qwen3_next_mtp_async() -> None:
         model_max_len=4096,
         use_async=True,
     )
-
-    results = evaluate_sonar(
-        model_args,
+    results = lm_eval.simple_evaluate(
+        model="sonar",
+        model_args=model_args,
         tasks=TASK,
         batch_size=64,
         num_fewshot=8,
