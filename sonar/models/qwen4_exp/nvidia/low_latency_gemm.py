@@ -509,7 +509,11 @@ def enable_qwen4_exp_low_latency_gemm(
     warmup_configs: set[SkinnyGemmConfig] = set()
     for child in module.modules():
         is_linear = isinstance(child, LinearBase) and type(child.quant_method) is UnquantizedLinearMethod
-        is_head = isinstance(child, ParallelLMHead) and type(child.quant_method) is UnquantizedEmbeddingMethod
+        # ModelOpt gives an excluded head UnquantizedLinearMethod.
+        is_head = isinstance(child, ParallelLMHead) and type(child.quant_method) in (
+            UnquantizedEmbeddingMethod,
+            UnquantizedLinearMethod,
+        )
         if not (is_linear or is_head):
             continue
         weight = getattr(child, "weight", None)
