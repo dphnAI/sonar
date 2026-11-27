@@ -27,7 +27,7 @@ use sonar_text::DecodedLogprobs;
 use self::convert::{ResponseOptions, prepare_chat_request};
 pub(crate) use self::types::ChatCompletionRequest;
 use crate::config::{ApiServerOptions, OutputLogConfig};
-use crate::error::{ApiError, bail_server_error, chat_submit_error, engine_error, server_error};
+use crate::error::{ApiError, bail_server_error, chat_request_error, engine_error};
 use crate::lora::LoraModelResolution;
 use crate::routes::openai::chat_completions::types::{
     AssistantRole, ChatCompletionChoice, ChatCompletionMessage, ChatCompletionResponse,
@@ -103,7 +103,7 @@ pub async fn chat_completions(
         .chat_n(prepared.chat_request, n)
         .instrument(request_span.clone())
         .await
-        .map_err(|error| chat_submit_error("failed to submit chat request", error))?;
+        .map_err(|error| chat_request_error("failed to submit chat request", error))?;
 
     if stream {
         let chunk_streams = chat_streams
@@ -703,7 +703,7 @@ pub(crate) async fn chat_completion_chunk_stream(
                     error = %error.as_report(),
                     "chat stream failed"
                 );
-                bail_server_error!("{}", error.to_report_string());
+                return Err(chat_request_error("chat stream failed", error));
             }
         }
     }
