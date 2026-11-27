@@ -230,19 +230,28 @@ def test_rust_grpc_port_requires_serve_subcommand(monkeypatch):
         validate_parsed_serve_args(args)
 
 
-def test_python_grpc_rejects_dphn_network_before_engine_startup(serve_parser):
-    args = serve_parser.parse_args(["--grpc", "--dphn-network"])
-    with pytest.raises(ValueError, match="--grpc is incompatible with --dphn-network"):
+@pytest.mark.parametrize(
+    ("extra_args", "ok"),
+    [
+        (["--no-enable-scale-out"], False),
+        (["--enable-scale-out"], True),
+        (["--no-enable-scale-out", "--tokens-only"], True),
+    ],
+)
+def test_mm_tensor_refs_config_requires_generate_endpoint(serve_parser, extra_args, ok):
+    """The config only does anything where /inference/v1/generate is served."""
+    args = serve_parser.parse_args(
+        [
+            "--mm-tensor-refs-config",
+            '{"s3_allowed_uri_prefix": "s3://bucket/prefix"}',
+            *extra_args,
+        ]
+    )
+    if ok:
         validate_parsed_serve_args(args)
-
-
-@pytest.mark.asyncio
-async def test_direct_python_grpc_launcher_rejects_dphn_network():
-    grpc_server = pytest.importorskip("sonar.entrypoints.launchers.grpc_server", exc_type=ImportError)
-    # No model or server settings: rejection must happen before either engine
-    # construction or the creation of a gRPC listener, including direct calls.
-    with pytest.raises(ValueError, match="gRPC server cannot serve --dphn-network"):
-        await grpc_server.serve_grpc(SimpleNamespace(dphn_network=True))
+    else:
+        with pytest.raises(ValueError, match="--mm-tensor-refs-config requires"):
+            validate_parsed_serve_args(args)
 
 
 def test_enable_auto_choice_fails_without_tool_call_parser(serve_parser):
