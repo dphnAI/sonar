@@ -21,6 +21,7 @@ from sonar.v1.watermarking import (
 )
 from sonar.v1.watermarking.gpu_sampler import GPUWatermarkSampler
 from sonar.v1.watermarking.gumbel import GumbelWatermarker
+from sonar.v1.watermarking.prfs import PhiloxPRF
 from sonar.v1.watermarking.spec_decode import (
     DraftWatermarker,
     _resolve_watermark_key,
@@ -245,8 +246,12 @@ def test_speculative_decoding_uses_fixed_dual_key_roles():
         deduplicate_contexts_max_history=None,
     )
 
+    assert isinstance(target, GumbelWatermarker)
+    assert isinstance(target.prf, PhiloxPRF)
     assert target.prf.key == derive_watermark_key(42, b"key_b")
     assert draft is not None
+    assert isinstance(draft.watermarker, GumbelWatermarker)
+    assert isinstance(draft.watermarker.prf, PhiloxPRF)
     assert draft.watermarker.prf.key == derive_watermark_key(42, b"key_a")
     assert draft.num_speculative_steps == 3
     assert draft.state.deduplicate_contexts == "all"
@@ -471,8 +476,16 @@ def test_gpu_sampler_skips_watermarking_for_repeated_contexts(monkeypatch):
         any_greedy=lambda idx_mapping_np: False,
     )
     sampler.use_fp64_gumbel = False
-    sampler._get_contexts = lambda expanded_idx_mapping: torch.zeros(2, 1, dtype=torch.int64)
-    sampler._get_repeated_contexts = lambda expanded_idx_mapping, contexts: torch.tensor([True, False])
+    monkeypatch.setattr(
+        sampler,
+        "_get_contexts",
+        lambda expanded_idx_mapping: torch.zeros(2, 1, dtype=torch.int64),
+    )
+    monkeypatch.setattr(
+        sampler,
+        "_get_repeated_contexts",
+        lambda expanded_idx_mapping, contexts: torch.tensor([True, False]),
+    )
     monkeypatch.setattr(
         "sonar.v1.watermarking.watermarker.gumbel_sample",
         lambda *args, **kwargs: torch.tensor([3, 4]),
@@ -508,9 +521,17 @@ def test_gpu_sampler_skips_partial_contexts_independently_of_deduplication(monke
         any_greedy=lambda idx_mapping_np: False,
     )
     sampler.use_fp64_gumbel = False
-    sampler._get_contexts = lambda expanded_idx_mapping: torch.tensor([[-1 if partial else 0], [0]])
-    sampler._get_repeated_contexts = lambda *args: (
-        pytest.fail("context deduplication should not run") if scope == "none" else torch.zeros(2, dtype=torch.bool)
+    monkeypatch.setattr(
+        sampler,
+        "_get_contexts",
+        lambda expanded_idx_mapping: torch.tensor([[-1 if partial else 0], [0]]),
+    )
+    monkeypatch.setattr(
+        sampler,
+        "_get_repeated_contexts",
+        lambda *args: (
+            pytest.fail("context deduplication should not run") if scope == "none" else torch.zeros(2, dtype=torch.bool)
+        ),
     )
     monkeypatch.setattr(
         "sonar.v1.watermarking.watermarker.gumbel_sample",
@@ -712,12 +733,25 @@ def test_repeated_context_mask_max_history_accelerator_parity(max_history: int, 
 
     expected = repeated_context_mask(*inputs, max_history=max_history, include_prompt=include_prompt)
     actual = repeated_context_mask(
-        *(value.cuda() for value in inputs),
+        *_cuda_mask_inputs(inputs),
         max_history=max_history,
         include_prompt=include_prompt,
     ).cpu()
 
     assert torch.equal(actual, expected)
+
+
+def _cuda_mask_inputs(
+    inputs: tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor],
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    tokens, indices, prompt_lens, total_lens, contexts = inputs
+    return (
+        tokens.cuda(),
+        indices.cuda(),
+        prompt_lens.cuda(),
+        total_lens.cuda(),
+        contexts.cuda(),
+    )
 
 
 @pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="requires a CUDA-like accelerator")
@@ -732,7 +766,7 @@ def test_repeated_context_mask_partial_context_accelerator_parity():
 
     expected = repeated_context_mask(*inputs, include_prompt=True, skip_partial_context=True)
     actual = repeated_context_mask(
-        *(value.cuda() for value in inputs),
+        *_cuda_mask_inputs(inputs),
         include_prompt=True,
         skip_partial_context=True,
     ).cpu()
@@ -740,7 +774,7 @@ def test_repeated_context_mask_partial_context_accelerator_parity():
     assert torch.equal(actual, expected)
 
 
-def _unaligned_max_history_inputs() -> tuple[torch.Tensor, ...]:
+def _unaligned_max_history_inputs() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """One row whose only repeated context ends at position 680.
 
     680 is not a multiple of the kernel's 512-position block, so the scan window
@@ -763,7 +797,7 @@ def test_repeated_context_mask_unaligned_max_history_accelerator_parity(max_hist
     inputs = _unaligned_max_history_inputs()
 
     reference = repeated_context_mask(*inputs, max_history=max_history)
-    actual = repeated_context_mask(*(value.cuda() for value in inputs), max_history=max_history).cpu()
+    actual = repeated_context_mask(*_cuda_mask_inputs(inputs), max_history=max_history).cpu()
 
     assert torch.equal(reference, torch.tensor([expected]))
     assert torch.equal(actual, reference)

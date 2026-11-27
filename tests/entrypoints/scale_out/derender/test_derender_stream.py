@@ -133,7 +133,7 @@ class _FakeParser(Parser):
     - Anything else emits nothing.
     """
 
-    tool_parser_cls = _FakeToolParser  # type: ignore[assignment]
+    tool_parser_cls = _FakeToolParser
 
     TOOL_START = 9
     TOOL_ARG = 10
@@ -394,7 +394,9 @@ async def test_parsed_derender_leaves_out_stop_token_like_engine(tokenizer, stop
                 stop_reason=stop_reason if finish_reason == "stop" else None,
             )
             response = GenerateTokensResponse(request_id="test", prompt_token_ids=[11, 12], choices=[choice])
-            return derenderer._derender_chat(response, request)[0][0].message.content
+            content = derenderer._derender_chat(response, request)[0][0].message.content
+            assert content is not None
+            return content
 
         # Same decode window and seeding; "length" never drops a token.
         expected = batch_content(answer_ids if dropped else answer_ids + [last_id], "length")

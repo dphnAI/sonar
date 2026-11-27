@@ -162,6 +162,7 @@ def test_completion_derender_matches_coupled_completion(tokenizer, vocab_ids, se
 def test_without_a_logprobs_request_derender_keeps_every_candidate(tokenizer, vocab_ids, top_limit):
     token_ids, dicts = _positions(tokenizer, vocab_ids, 2, RANKS)
     derendered = _resolve_logprobs(_generate(token_ids, dicts), tokenizer, top_limit=top_limit)
+    assert derendered.content is not None
     assert [len(e.top_logprobs) for e in derendered.content] == [len(d) for d in dicts]
 
 
