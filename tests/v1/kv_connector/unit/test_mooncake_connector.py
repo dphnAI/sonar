@@ -1152,6 +1152,12 @@ def _live_peer_monitor() -> MagicMock:
 def patch_worker_dependencies():
     """Helper to mock all distributed and network dependencies for Worker tests."""
     with (
+        patch("torch.accelerator.current_device_index", return_value=0),
+        patch(
+            "sonar.distributed.kv_transfer.kv_connector.v1.mooncake.mooncake_connector.get_current_attn_backends",
+            return_value=[],
+        ),
+        patch("sonar.distributed.kv_transfer.kv_connector.v1.mooncake.mooncake_connector.current_platform.set_device"),
         patch(
             "sonar.distributed.kv_transfer.kv_connector.v1.mooncake.mooncake_connector.TransferEngine",
             FakeMooncakeWrapper,
@@ -1254,13 +1260,33 @@ def _xfer_meta(
 
 
 @contextlib.contextmanager
-def mooncake_register_worker(kv_cache_config, *, kv_role: str = "kv_consumer"):
+def mooncake_register_worker(
+    kv_cache_config,
+    *,
+    kv_role: str = "kv_consumer",
+    sonar_config=None,
+    tp_size=1,
+    tp_rank=0,
+):
     """Build a worker whose engine registration and sender thread are patched."""
-    sonar_config = _make_worker_sonar_config(kv_role)
+    if sonar_config is None:
+        sonar_config = _make_worker_sonar_config(kv_role)
     connector_mod = "sonar.distributed.kv_transfer.kv_connector.v1.mooncake.mooncake_connector"
     with (
         set_current_sonar_config(sonar_config),
         patch_worker_dependencies(),
+        patch(
+            f"{connector_mod}.get_tensor_model_parallel_world_size",
+            return_value=tp_size,
+        ),
+        patch(
+            f"{connector_mod}.get_tensor_model_parallel_rank",
+            return_value=tp_rank,
+        ),
+        patch(
+            "sonar.v1.hisparse.runtime.get_tensor_model_parallel_rank",
+            return_value=tp_rank,
+        ),
         patch(f"{connector_mod}.threading.Event"),
         patch(f"{connector_mod}.threading.Thread") as mock_thread,
     ):
