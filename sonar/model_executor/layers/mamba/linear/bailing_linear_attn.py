@@ -35,6 +35,7 @@ from sonar.third_party.flash_linear_attention.ops.layernorm_guard import (
 )
 from sonar.triton_utils import tl, triton
 from sonar.v1.attention.backends.linear_attn import LinearAttentionMetadata
+from sonar.v1.attention.backends.utils import NULL_BLOCK_ID
 
 
 def clear_linear_attention_cache_for_new_sequences(
@@ -96,16 +97,29 @@ def linear_attention_prefill_and_mix(
         ks = k[start:end].transpose(0, 1).contiguous()
         vs = v[start:end].transpose(0, 1).contiguous()
         slice_layer_cache = kv_cache[slot_id, ...]
-        out_slice = prefix_fn(
-            qs,
-            ks,
-            vs,
-            slice_layer_cache,
-            slope_rate,
-            block_size,
-            layer_idx=layer_idx,
-        )
-        hidden.append(out_slice.contiguous())
+        # A checkpoint splits the prefill: the state after the first part is
+        # copied out, and the second part continues from it.
+        bounds = [_start, _end]
+        if checkpoint is not None:
+            assert checkpoint.offsets is not None
+            if checkpoint.offsets[_prefill_idx]:
+                bounds.insert(1, _start + checkpoint.offsets[_prefill_idx])
+        for part, (part_start, part_end) in enumerate(zip(bounds, bounds[1:])):
+            if part > 0:
+                assert checkpoint is not None
+                # The null block marks a checkpoint block that was not reserved.
+                dst = checkpoint.state_indices[_prefill_idx]
+                kv_cache[dst] = torch.where(dst != NULL_BLOCK_ID, slice_layer_cache, kv_cache[dst])
+            out_slice = prefix_fn(
+                q[part_start:part_end].transpose(0, 1).contiguous(),
+                k[part_start:part_end].transpose(0, 1).contiguous(),
+                v[part_start:part_end].transpose(0, 1).contiguous(),
+                slice_layer_cache,
+                slope_rate,
+                block_size,
+                layer_idx=layer_idx,
+            )
+            hidden.append(out_slice.contiguous())
 
     if attn_metadata.num_decode_tokens > 0:
         hidden_decode = decode_fn(q, k, v, kv_cache, state_indices_tensor, attn_metadata)
@@ -445,6 +459,10 @@ class BailingMoELinearAttention(LinearAttention):
         )
 
         return BailingLinearAttentionBackend
+
+    def get_cache_checkpoint_alignment(self) -> int | None:
+        # The prefill splits at any checkpoint offset.
+        return 1
 
     def forward(
         self,
