@@ -7,6 +7,8 @@ import time
 
 import torch
 
+import sonar.envs as envs
+
 from sonar import _custom_ops as ops
 from sonar.config import get_current_sonar_config, get_current_sonar_config_or_none
 from sonar.logger import init_logger
@@ -74,6 +76,7 @@ def deep_select_topk(
     end: torch.Tensor | None = None,
     output_idx: torch.Tensor | None = None,
     indices_dtype: torch.dtype = torch.int32,
+    mask_out_of_range: bool = False,
 ) -> torch.Tensor:
     """Select the top-k indices per row of `input` with DeepSelect.
 
@@ -87,6 +90,9 @@ def deep_select_topk(
         output_idx: Optional preallocated (num_rows, topk) output tensor whose
             stride(0) is 32B-aligned (e.g. a slice of a wider buffer).
         indices_dtype: Output dtype when `output_idx` is not provided.
+        mask_out_of_range: Replace indices at or past `end` with -1. DeepSelect
+            writes one to slot 0 of a row with NaN logits; callers that bound
+            the indices themselves leave this off.
 
     Returns:
         The (num_rows, topk) indices tensor.
@@ -119,6 +125,10 @@ def deep_select_topk(
         # logits from uninitialized KV cache; the reference topk kernels do
         # not trap on NaN, and trapping would abort CUDA graph capture.
     )
+    if mask_out_of_range:
+        assert end is not None
+        selected = output_idx[:num_rows, :topk]
+        selected.masked_fill_(selected >= end.unsqueeze(1), IDX_OOB_FILL_VALUE)
     return output_idx
 
 
@@ -158,6 +168,14 @@ class SparseIndexerTopk(torch.nn.Module):
         self._gvr2_warmed: set[tuple[int, int, int]] = set()
         self._is_cuda = current_platform.is_cuda()
         self._has_deep_select = self._is_cuda and (current_platform.is_device_capability_family(100))
+        self._prefill_deep_select = (
+            self._has_deep_select
+            and _HAS_DEEP_SELECT_C
+            and (
+                backend == "deep_select"
+                or (backend == "auto" and not envs.SONAR_BATCH_INVARIANT)
+            )
+        )
         self._has_flashinfer_topk = has_flashinfer()
         self._has_flashinfer_gvr2 = (
             self._is_cuda and current_platform.is_device_capability_family(100) and has_flashinfer_topk_varlen_gvr2()
@@ -251,6 +269,19 @@ class SparseIndexerTopk(torch.nn.Module):
             and current_platform.is_device_capability_family(100)
             and topk_tokens in (512, 1024, 2048)
             and self.resolve_backend(logits, topk_tokens, num_rows) == "persistent"
+        )
+
+    def prefill_takes_bf16_logits(
+        self, logits: torch.Tensor, topk_tokens: int, dcp_world_size: int
+    ) -> bool:
+        """Whether a prefill chunk ranks its BF16 logits with DeepSelect instead
+        of an FP32 copy: for "deep_select", and for "auto" unless batch-invariant
+        mode is on. The DCP top-k merge reads FP32 logits."""
+        return (
+            self._prefill_deep_select
+            and logits.dtype == torch.bfloat16
+            and dcp_world_size == 1
+            and is_deep_select_supported(logits, topk_tokens)
         )
 
     def _resolve_auto(self, logits: torch.Tensor, topk_tokens: int, num_rows: int) -> str:
@@ -559,7 +590,11 @@ class SparseIndexerTopk(torch.nn.Module):
         # The kernel writes rows of topk_tokens back to back.
         direct = topk_indices.is_contiguous()
         out = (
-            topk_indices if direct else torch.empty(topk_indices.shape, dtype=topk_indices.dtype, device=logits.device)
+            topk_indices
+            if direct
+            else torch.empty(
+                topk_indices.shape, dtype=topk_indices.dtype, device=logits.device
+            )
         )
         ops.top_k_per_row_decode(
             logits,
