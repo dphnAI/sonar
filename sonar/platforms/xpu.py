@@ -361,6 +361,10 @@ class XPUPlatform(Platform):
         return "sonar.compilation.cuda_graph.CUDAGraphWrapper"
 
     @classmethod
+    def is_current_stream_capturing(cls) -> bool:
+        return torch.xpu.is_current_stream_capturing()
+
+    @classmethod
     def check_and_update_config(cls, sonar_config: SonarConfig) -> None:
         # lazy import to avoid circular import
         from sonar.config import CUDAGraphMode
