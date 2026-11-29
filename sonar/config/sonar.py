@@ -125,6 +125,7 @@ DEFAULT_BREAKABLE_CUDAGRAPH_ARCHITECTURES = frozenset(
         "KimiK31ForConditionalGeneration",
         "KimiK3MTPModel",
         "KimiLinearForCausalLM",
+        "MiniCPM5MoEForCausalLM",
         "MiniMaxM3SparseForCausalLM",
         "MiniMaxM3SparseForConditionalGeneration",
         "MistralLarge4ForCausalLM",
