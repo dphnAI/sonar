@@ -439,6 +439,9 @@ def test_fused_recurrent_kda_more_than_65535_programs(num_seqs: int, num_heads: 
         ("flashkda", 16),
         ("flashkda", 144),
         ("flashkda", 256),
+        # FlashInfer CuTe DSL KDA checkpoints on 32-token boundaries.
+        ("flashinfer", 32),
+        ("flashinfer", 256),
         # The Triton path checkpoints on its 64-token chunk boundaries.
         ("triton", 64),
         ("triton", 256),
@@ -459,7 +462,10 @@ def test_prefill_checkpoint_resumes_suffix(monkeypatch, dim_first, num_spec, bac
         FlashKDAPrefillCheckpointExporter,
     )
     from sonar.models.glm5next.common import kda
-    from sonar.v1.attention.backends.gdn_attn import GDNAttentionMetadata
+    from sonar.v1.attention.backends.gdn_attn import (
+        GDNAttentionMetadata,
+        build_flashinfer_kda_checkpoint_plan,
+    )
     from sonar.v1.attention.backends.utils import compute_causal_conv1d_metadata
     from sonar.v1.worker.workspace import WorkspaceManager
 
@@ -467,6 +473,10 @@ def test_prefill_checkpoint_resumes_suffix(monkeypatch, dim_first, num_spec, bac
         if kda._resolve_kda_prefill_backend("auto", D, torch.bfloat16, -5) != backend:
             pytest.skip("requires FlashKDA")
         import sonar._flashkda_C  # noqa: F401
+    elif backend == "flashinfer" and not kda._is_flashinfer_kda_prefill_supported(
+        D, torch.bfloat16, torch.float32, -5.0
+    ):
+        pytest.skip("requires FlashInfer KDA prefill")
 
     torch.manual_seed(42)
     device = torch.device("cuda")
@@ -499,6 +509,8 @@ def test_prefill_checkpoint_resumes_suffix(monkeypatch, dim_first, num_spec, bac
             ),
             ((1, 2 * length, heads, D), torch.bfloat16),
         )
+    elif backend == "flashinfer":
+        layer._flashinfer_checkpoint_spec = (state_shape, torch.float32)
     else:
         layer._triton_checkpoint_spec = (state_shape, torch.float32)
     layer._checkpoint_exporter = FlashKDAPrefillCheckpointExporter(state_len=3)
@@ -533,6 +545,11 @@ def test_prefill_checkpoint_resumes_suffix(monkeypatch, dim_first, num_spec, bac
             non_spec_query_start_loc=cu_cpu.to(device),
             non_spec_state_indices_tensor=torch.tensor(slots, dtype=torch.int32, device=device),
             checkpoint=checkpoint,
+            flashinfer_checkpoint_plan=(
+                build_flashinfer_kda_checkpoint_plan(checkpoint, device)
+                if backend == "flashinfer" and checkpoint is not None
+                else None
+            ),
             nums_dict=nums,
             batch_ptr=batch_ptr,
             token_chunk_offset_ptr=chunk_offsets,
@@ -565,6 +582,8 @@ def test_prefill_checkpoint_resumes_suffix(monkeypatch, dim_first, num_spec, bac
     checkpoint = MambaPrefillCheckpointMetadata(
         torch.tensor([offset, 0], dtype=torch.int32, device=device),
         torch.tensor([3, 0], dtype=torch.int32, device=device),
+        offsets=[offset, 0],
+        query_lens=[length, length],
     )
     expected = run(raw_qkv, gate, beta, [1, 2], [False, False], checkpoint)
     expected_state = recurrent[1].clone()
