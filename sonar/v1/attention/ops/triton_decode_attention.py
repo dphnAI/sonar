@@ -345,7 +345,9 @@ def _fwd_grouped_kernel_stage1(
         )
         q = q_desc.load([cur_head_id * VALID_BLOCK_H, 0])
     else:
-        offs_q = cur_batch * stride_qbs + cur_head[:, None] * stride_qh + offs_d[None, :]
+        offs_q = (
+            cur_batch * stride_qbs + cur_head[:, None] * stride_qh + offs_d[None, :]
+        )
         q = tl.load(
             Q + offs_q,
             mask=(mask_h[:, None]) & (mask_d[None, :]),
@@ -365,7 +367,11 @@ def _fwd_grouped_kernel_stage1(
             )
             qpe = qpe_desc.load([cur_head_id * VALID_BLOCK_H, BLOCK_DMODEL])
         else:
-            off_qpe = cur_batch * stride_qbs + cur_head[:, None] * stride_qh + offs_dpe[None, :]
+            off_qpe = (
+                cur_batch * stride_qbs
+                + cur_head[:, None] * stride_qh
+                + offs_dpe[None, :]
+            )
             qpe = tl.load(
                 Q + off_qpe,
                 mask=(mask_h[:, None]) & (mask_dpe[None, :]),
@@ -726,13 +732,13 @@ def _decode_softmax_reducev_fwd_warmup_inputs(
     sliding_window: int = 0,
 ) -> dict[str, Any]:
     # TritonMLAImpl.forward_mqa: [B, H, num_kv_splits, Lv + 1] scratch, and a
-    # [B, H, Lv] output and [B, H] LSE in the query dtype.
+    # [B, H, Lv] output in the query dtype and an fp32 [B, H] LSE.
     splits: Any = WarmupChoices(*num_kv_splits)
     return dict(
         logits=TritonWarmupTensor(torch.float32, shape=(1, num_heads, splits, kv_lora_rank + 1)),
         q=TritonWarmupTensor(dtype, shape=(1, num_heads, 1)),
         o=TritonWarmupTensor(dtype, shape=(1, num_heads, kv_lora_rank)),
-        lse=TritonWarmupTensor(dtype, shape=(1, num_heads)),
+        lse=TritonWarmupTensor(torch.float32, shape=(1, num_heads)),
         v_buffer=TritonWarmupTensor(dtype, shape=(1, 1, 1, kv_lora_rank)),
         b_seq_len=TritonWarmupTensor(torch.int32),
         num_kv_splits=splits,
