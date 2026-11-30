@@ -186,8 +186,6 @@ async def test_audio_connector_threads_byte_limit_to_http_reader(
             assert kwargs["request_budget"] is budget
             raise SonarValidationError("Maximum file size exceeded")
 
-    connector = MediaConnector(  # type: ignore[arg-type]
-        connection=_Connection(), download_budget=budget
-    )
-    with pytest.raises(SonarValidationError, match="Maximum file size exceeded"):
+    connector = MediaConnector(connection=_Connection(), download_budget=budget)
+    with pytest.raises(SONARValidationError, match="Maximum file size exceeded"):
         await connector.fetch_audio_async("https://example.test/audio")

@@ -58,8 +58,14 @@ def test_reduce_scatterv_preserves_caller_output(monkeypatch, use_aiter):
         assert out is output
         out.copy_(inp.view(2, 2, 3).sum(dim=0))
 
-    communicator.pynccl_comm = SimpleNamespace(disabled=False, nccl_version=22902, reduce_scatter=reduce_scatter)
-    communicator._can_use_aiter_ag_rs = lambda sizes: use_aiter and sizes is None
+    communicator.pynccl_comm = SimpleNamespace(
+        disabled=False, nccl_version=22902, reduce_scatter=reduce_scatter
+    )
+    monkeypatch.setattr(
+        communicator,
+        "_can_use_aiter_ag_rs",
+        lambda sizes: use_aiter and sizes is None,
+    )
     communicator.aiter_ar_comm = SimpleNamespace(
         should_custom_rs=lambda inp, dim: True,
         custom_reduce_scatter=lambda inp, out, dim: reduce_scatter(out, inp),

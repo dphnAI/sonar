@@ -525,9 +525,7 @@ def test_apc_single_prompt(
     except ValueError:
         pass
 
-    compare_operator: Callable = (
-        check_logprobs_close if num_logprobs > 0 else check_outputs_equal  # type: ignore
-    )
+    compare_operator: Callable = check_logprobs_close if num_logprobs > 0 else check_outputs_equal
 
     # Sample prompts.
     generated_prompts = [APC_MULTIPLY_BY * example_prompts[0]]
@@ -587,9 +585,7 @@ def test_apc_single_prompt_block_align_alignment(
     except ValueError:
         pass
 
-    compare_operator: Callable = (
-        check_logprobs_close if num_logprobs > 0 else check_outputs_equal  # type: ignore
-    )
+    compare_operator: Callable = check_logprobs_close if num_logprobs > 0 else check_outputs_equal
 
     # Sample prompts. This custom prompt is used, as it causes the most issues
     generated_prompts = ["The president of the United States is " * APC_MULTIPLY_BY]
@@ -664,9 +660,7 @@ def test_apc_multiple_prompts_all_cached_outputs(
     except ValueError:
         pass
 
-    compare_operator: Callable = (
-        check_logprobs_close if num_logprobs > 0 else check_outputs_equal  # type: ignore
-    )
+    compare_operator: Callable = check_logprobs_close if num_logprobs > 0 else check_outputs_equal
 
     # Sample prompts.
     generated_prompts = [APC_MULTIPLY_BY * prompt for prompt in example_prompts]
@@ -731,9 +725,7 @@ def test_apc_multiple_prompts_block_align_alignment(
     except ValueError:
         pass
 
-    compare_operator: Callable = (
-        check_logprobs_close if num_logprobs > 0 else check_outputs_equal  # type: ignore
-    )
+    compare_operator: Callable = check_logprobs_close if num_logprobs > 0 else check_outputs_equal
 
     # Sample prompts. This custom prompt is used, as it causes the most issues
     prompt_text = "The president of the United States is "
@@ -810,9 +802,7 @@ def test_apc_multiple_prompts_partial_cached_outputs(
     except ValueError:
         pass
 
-    compare_operator: Callable = (
-        check_logprobs_close if num_logprobs > 0 else check_outputs_equal  # type: ignore
-    )
+    compare_operator: Callable = check_logprobs_close if num_logprobs > 0 else check_outputs_equal
 
     # Sample prompts.
     generated_prompts = [APC_MULTIPLY_BY * prompt for prompt in example_prompts]

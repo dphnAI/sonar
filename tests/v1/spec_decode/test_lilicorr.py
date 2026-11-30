@@ -534,7 +534,7 @@ def test_candidate_walk_revisited_position_matches_step_seed(use_fp64):
 def test_checkpoint_rejects_wrong_heads_and_allows_partial_buckets(monkeypatch, convolution, mismatch, quantized):
     from sonar.model_executor.models.lilicorr import LiLiCorr, LiLiCorrForCausalLM
 
-    wrapper = LiLiCorrForCausalLM.__new__(LiLiCorrForCausalLM)  # type: ignore[type-abstract]
+    wrapper = LiLiCorrForCausalLM.__new__(LiLiCorrForCausalLM)
     nn.Module.__init__(wrapper)
     wrapper.model = LiLiCorr.__new__(LiLiCorr)
     nn.Module.__init__(wrapper.model)

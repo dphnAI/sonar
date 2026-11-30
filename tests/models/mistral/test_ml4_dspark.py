@@ -135,7 +135,7 @@ def _internal_embed_dspark_inputs(
     mask_token_id: int,
     mask_embedding: torch.Tensor,
 ) -> torch.Tensor:
-    """mistral_sonar.models.dspark.utils.embed_dspark_inputs (#43772)."""
+    """mistral_vllm.models.dspark.utils.embed_dspark_inputs (#43772)."""
     if mask_embedding.ndim == 1:
         is_mask = input_ids == mask_token_id
         embeddings = embedding(input_ids.masked_fill(is_mask, 0))
@@ -189,6 +189,7 @@ def test_sliding_window_matches_trainer_mask():
         layer_types=["sliding_attention"], sliding_window=sliding_window
     )
     (window,) = draft_attention_windows(config, depth)
+    assert window is not None
     for source in range(12):
         # Context K/V at positions 0..source; the block (anchor at source + 1)
         # occupies source + 1 .. source + depth.

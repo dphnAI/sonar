@@ -176,7 +176,9 @@ def roundtrip(
     # within the first `DEFAULT_PACKED_NUM_BUFFERS` chunks.
     layout = chunks(((t.shape, t.dtype) for _, t in params), buffer_size_bytes)
     first_load = next(
-        k for k, chunk in enumerate(layout) if any(p.end == params[p.position][1].nbytes for p in chunk.pieces)
+        k
+        for k, chunk in enumerate(layout)
+        if any(p.end == params[p.position][1].nbytes for p in chunk.pieces)
     )
     fill_pending = consume(sleep=True)
     if first_load < DEFAULT_PACKED_NUM_BUFFERS:
@@ -191,7 +193,9 @@ def roundtrip(
 class TestPackedBroadcastRoundtrip:
     """Test producer-consumer roundtrip behavior."""
 
-    @pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16, *QUANT_DTYPES])
+    @pytest.mark.parametrize(
+        "dtype", [torch.float32, torch.float16, torch.bfloat16, *QUANT_DTYPES]
+    )
     def test_roundtrip_different_dtypes(self, dtype):
         """Test roundtrip with different data types, also strided."""
         params = create_mock_model_params(num_layers=2, dtype=dtype)
@@ -322,8 +326,12 @@ class TestPackedBroadcastDeferredConsumer:
         )
         torch.testing.assert_close(observed, torch.full_like(observed, expected))
 
-    @pytest.mark.parametrize(("num_buffers", "packs_per_layer"), [(2, 4), (2, 5), (3, 5)])
-    def test_freed_pack_not_reused_while_replay_pending(self, num_buffers, packs_per_layer):
+    @pytest.mark.parametrize(
+        ("num_buffers", "packs_per_layer"), [(2, 4), (2, 5), (3, 5)]
+    )
+    def test_freed_pack_not_reused_while_replay_pending(
+        self, num_buffers, packs_per_layer
+    ):
         """Views dropped right after the replay is enqueued (as layerwise
         reload's `info.reset()` does) must not let the next receive reuse a
         buffer the replay still reads."""
@@ -331,7 +339,9 @@ class TestPackedBroadcastDeferredConsumer:
         # A size unique to this run keeps blocks cached by earlier tests from
         # being picked instead of the ones this layer frees.
         numel = 128 * int(torch.randint(1, 64, ()).item())
-        state_dict_info = [(f"w{i}", ([numel], torch.float32)) for i in range(num_packs)]
+        state_dict_info = [
+            (f"w{i}", ([numel], torch.float32)) for i in range(num_packs)
+        ]
         sentinels = torch.randperm(2**20)[:num_packs].float().tolist()
         group = SentinelBroadcastGroup(sentinels)
         observed = torch.full((packs_per_layer, numel), -1.0, device="cuda")
@@ -380,7 +390,9 @@ class TestPackedBroadcastDeferredConsumer:
                     f"pack {i} reused pack {j}'s buffer while the replay was pending"
                 )
         expected = torch.tensor(sentinels[:packs_per_layer], device="cuda")
-        torch.testing.assert_close(observed, expected.unsqueeze(1).expand_as(observed), rtol=0, atol=0)
+        torch.testing.assert_close(
+            observed, expected.unsqueeze(1).expand_as(observed), rtol=0, atol=0
+        )
 
 
 # --- Unit Tests: packed_ipc_producer ---
@@ -392,7 +404,9 @@ class TestPackedIpcProducer:
 
     def test_producer_yields_chunks(self):
         """Test that the producer yields PackedIpcChunk objects."""
-        params = [(f"w{i}", torch.randn(50, 50, dtype=torch.float32).cuda()) for i in range(6)]
+        params = [
+            (f"w{i}", torch.randn(50, 50, dtype=torch.float32).cuda()) for i in range(6)
+        ]
 
         chunks = list(
             packed_ipc_producer(
@@ -460,7 +474,9 @@ class TestPackedIpcProducer:
                 buffer_size_bytes=1000,
             )
         )
-        assert [(c.names, c.ipc_handle, c.last) for c in chunks] == [(names, None, True)][: len(names)]
+        assert [(c.names, c.ipc_handle, c.last) for c in chunks] == [
+            (names, None, True)
+        ][: len(names)]
 
 
 # --- Integration Tests: IPC Producer-Consumer Roundtrip ---
@@ -600,7 +616,9 @@ class TestPackedIpcRoundtrip:
             assert res_tensor.dtype == orig_tensor.dtype
             assert torch.allclose(res_tensor, orig_tensor.cpu(), rtol=1e-4, atol=1e-6)
 
-    @pytest.mark.parametrize("dtype", [torch.float32, torch.float16, torch.bfloat16, *QUANT_DTYPES])
+    @pytest.mark.parametrize(
+        "dtype", [torch.float32, torch.float16, torch.bfloat16, *QUANT_DTYPES]
+    )
     def test_roundtrip_dtypes(self, dtype):
         """Test IPC roundtrip with different dtypes, also strided."""
         params = create_mock_model_params(num_layers=2, dtype=dtype)
@@ -620,7 +638,9 @@ class TestPackedIpcRoundtrip:
         )
 
         assert len(result) == len(params_cuda)
-        for (orig_name, orig_tensor), (res_name, res_tensor) in zip(params_cuda, result):
+        for (orig_name, orig_tensor), (res_name, res_tensor) in zip(
+            params_cuda, result
+        ):
             assert orig_name == res_name
             assert res_tensor.dtype == dtype
             assert torch.equal(_flat(res_tensor), _flat(orig_tensor.cpu()))
@@ -628,7 +648,9 @@ class TestPackedIpcRoundtrip:
     @pytest.mark.parametrize("device", ["cuda", "cpu"])
     def test_roundtrip_multiple_chunks(self, device):
         """Test IPC roundtrip across multiple chunks, also from CPU sources."""
-        params = [(f"layer{i}.weight", torch.randn(100, 100, device=device)) for i in range(8)]
+        params = [
+            (f"layer{i}.weight", torch.randn(100, 100, device=device)) for i in range(8)
+        ]
         gpu_uuid = self._get_gpu_uuid()
         device_index = torch.cuda.current_device()
 
@@ -702,7 +724,9 @@ class TestPackedIpcRoundtrip:
             torch.cuda.current_device(),
         )
         assert num_chunks == {10_000_000: 1, 64: 4, 50: 5}[buffer_size_bytes]
-        for (orig_name, orig_tensor), (res_name, res_tensor) in zip(params, result, strict=True):
+        for (orig_name, orig_tensor), (res_name, res_tensor) in zip(
+            params, result, strict=True
+        ):
             assert orig_name == res_name
             assert res_tensor.dtype == orig_tensor.dtype
             assert torch.equal(res_tensor, orig_tensor.detach().cpu())
@@ -723,6 +747,7 @@ class TestPackedIpcRoundtrip:
         )
 
         c = chunks[0]
+        assert c.ipc_handle is not None
         fake_handle = {"fake-uuid-12345": c.ipc_handle[gpu_uuid]}
 
         with pytest.raises(ValueError, match="IPC handle not found"):
@@ -749,7 +774,9 @@ def _layout_bytes(layout: list[Chunk], tensors: list[torch.Tensor]) -> list[byte
     for nbytes, pieces, _ in layout:
         buf = torch.zeros(nbytes, dtype=torch.uint8)
         for p in pieces:
-            buf[p.offset : p.offset + p.end - p.start] = _flat(tensors[p.position])[p.start : p.end]
+            buf[p.offset : p.offset + p.end - p.start] = _flat(tensors[p.position])[
+                p.start : p.end
+            ]
         out.append(buf.numpy().tobytes())
     return out
 
@@ -898,7 +925,9 @@ class TestChunkedRoundtrip:
             iterator=iter([(n, (shape, torch.float32)) for n, _ in params]),
             group=group,
             src=0,
-            post_unpack_func=lambda items: seen.extend(t.sum().item() for _, t in items),
+            post_unpack_func=lambda items: seen.extend(
+                t.sum().item() for _, t in items
+            ),
             buffer_size_bytes=limit,
         )
         torch.accelerator.synchronize()
@@ -910,7 +939,10 @@ class TestChunkedRoundtrip:
 def _packed_chunks(tensors, limit):
     layout = list(chunks(((t.shape, t.dtype) for t in tensors), limit))
     cpu = [t.cpu() for t in tensors]
-    return [torch.frombuffer(bytearray(b), dtype=torch.uint8).cuda() for b in _layout_bytes(layout, cpu)]
+    return [
+        torch.frombuffer(bytearray(b), dtype=torch.uint8).cuda()
+        for b in _layout_bytes(layout, cpu)
+    ]
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA not available")

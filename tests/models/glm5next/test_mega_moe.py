@@ -41,10 +41,13 @@ LOCAL_EXPERTS = slice(2, 4)
 def sm100_mega_moe_layout(monkeypatch):
     """Build the SM100 kernel layout on any device."""
     monkeypatch.setattr(
-        "sonar.model_executor.layers.fused_moe.deep_gemm_mega_moe.check_deep_gemm_mega_moe_supported",
+        "sonar.model_executor.layers.fused_moe.deep_gemm_mega_moe."
+        "check_deep_gemm_mega_moe_supported",
         lambda *args: None,
     )
-    monkeypatch.setattr(current_platform, "is_device_capability", lambda *args, **kwargs: False)
+    monkeypatch.setattr(
+        current_platform, "is_device_capability", lambda *args, **kwargs: False
+    )
 
 
 def _block_fp8(real: torch.Tensor, power_of_two: bool = False):
@@ -83,7 +86,7 @@ def _experts(weight_block_size=BLOCK) -> Glm5NextMegaMoEExperts:
         compilation_config=SimpleNamespace(static_forward_context={}),
     )
     return Glm5NextMegaMoEExperts(
-        sonar_config,  # type: ignore[arg-type]
+        sonar_config,
         num_experts=NUM_EXPERTS,
         num_local_experts=2,
         experts_start_idx=2,
@@ -190,7 +193,9 @@ def _sm90_scale_reads(sf, is_l1):
     )
     rows = torch.arange(mn * 128)
     tiles = rows // 128
-    words = torch.where(rows % 16 < 8, tiles & 2, (tiles & 2) + 1) if is_l1 else tiles & 3
+    words = (
+        torch.where(rows % 16 < 8, tiles & 2, (tiles & 2) + 1) if is_l1 else tiles & 3
+    )
     reads = memory[:, :, (tiles & ~3) + words].transpose(-1, -2)
     return reads if sf.dim() == 3 else reads[0]
 
@@ -290,7 +295,9 @@ class _Model(torch.nn.Module):
     "sm90",
     [
         False,
-        pytest.param(True, marks=pytest.mark.skipif(not has_deep_gemm(), reason="no DeepGEMM")),
+        pytest.param(
+            True, marks=pytest.mark.skipif(not has_deep_gemm(), reason="no DeepGEMM")
+        ),
     ],
 )
 @pytest.mark.parametrize("mode", ["layerwise", "direct"])
@@ -298,8 +305,12 @@ def test_reload_requantizes_into_the_kernel_tensors(monkeypatch, mode, sm90):
     """A reload writes the block-FP8 shards and finishes with the model's
     process_weights_after_loading; the kernel tensors keep their storage."""
     monkeypatch.setenv("SONAR_RELOAD_MODE", mode)
-    monkeypatch.setattr(current_platform, "is_device_capability", lambda cap, **_: sm90 and cap == 90)
-    model_config = SimpleNamespace(word_embeddings_untied_by_checkpoint=False, quantization=None)
+    monkeypatch.setattr(
+        current_platform, "is_device_capability", lambda cap, **_: sm90 and cap == 90
+    )
+    model_config = SimpleNamespace(
+        word_embeddings_untied_by_checkpoint=False, quantization=None
+    )
     device = torch.get_default_device()
     model = _Model()
     experts = model.experts
@@ -307,7 +318,7 @@ def test_reload_requantizes_into_the_kernel_tensors(monkeypatch, mode, sm90):
     ckpt, shared_ckpt = _checkpoint(seed=0), _shared_checkpoint(seed=0)
     _load_shuffled(experts, ckpt, seed=0)
     _load_shared(experts, shared_ckpt)
-    process_weights_after_loading(model, model_config, device)  # type: ignore[arg-type]
+    process_weights_after_loading(model, model_config, device)
     # A second call leaves the kernel tensors as they are.
     experts.finalize_block_fp8_weights()
     _assert_layout(_routed(experts), _expected_routed(ckpt, sm90), sm90)
@@ -321,7 +332,7 @@ def test_reload_requantizes_into_the_kernel_tensors(monkeypatch, mode, sm90):
     # Every loaded tensor is in, so the layer is not meta any more: the derived
     # kernel scales do not count as missing loads.
     assert not experts.w13_weight.is_meta
-    finish_reload(model, model_config, device)  # type: ignore[arg-type]
+    finish_reload(model, model_config, device)
 
     _assert_layout(_routed(experts), _expected_routed(ckpt, sm90), sm90)
     _assert_layout(_shared(experts), _expected_shared(shared_ckpt, sm90), sm90)
@@ -332,7 +343,9 @@ def test_sm90_eplb_views_cover_padded_block_scales(monkeypatch):
     """EPLB moves experts as rows of these views. The SM90 block scales pad
     their MN stride to 4 (N/128 = 2 for w2 here), and each row must still be one
     expert of the parameter."""
-    monkeypatch.setattr(current_platform, "is_device_capability", lambda cap, **_: cap == 90)
+    monkeypatch.setattr(
+        current_platform, "is_device_capability", lambda cap, **_: cap == 90
+    )
     experts = _experts()
     names = [n for n, _ in experts.named_parameters() if not n.startswith("shared_")]
     for name, view in zip(names, experts.get_expert_weights(), strict=True):
@@ -343,10 +356,16 @@ def test_sm90_eplb_views_cover_padded_block_scales(monkeypatch):
 
 
 def test_sm90_format_rejected_on_sm100(monkeypatch):
-    monkeypatch.setattr(current_platform, "is_device_capability", lambda *args, **kwargs: False)
-    monkeypatch.setattr(current_platform, "is_device_capability_family", lambda *args, **kwargs: True)
+    monkeypatch.setattr(
+        current_platform, "is_device_capability", lambda *args, **kwargs: False
+    )
+    monkeypatch.setattr(
+        current_platform, "is_device_capability_family", lambda *args, **kwargs: True
+    )
     with pytest.raises(NotImplementedError, match="requires SM90"):
-        check_deep_gemm_mega_moe_supported(torch.device("cpu"), HIDDEN, INTER, MEGA_MOE_FP8_BLOCK_SM90)
+        check_deep_gemm_mega_moe_supported(
+            torch.device("cpu"), HIDDEN, INTER, MEGA_MOE_FP8_BLOCK_SM90
+        )
 
 
 def test_bf16_checkpoint_loads_as_is():

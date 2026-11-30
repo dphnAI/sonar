@@ -185,6 +185,7 @@ def _load_draft(checkpoints, **spec):
 
     sonar_config = _sonar_config(checkpoints, **spec)
     sonar_config.quant_config = get_draft_quant_config(sonar_config)
+    assert sonar_config.speculative_config is not None
     draft_model_config = sonar_config.speculative_config.draft_model_config
     with set_current_sonar_config(sonar_config):
         return get_model(sonar_config=sonar_config, model_config=draft_model_config)

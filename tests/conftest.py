@@ -86,7 +86,7 @@ from sonar.logger import init_logger
 from sonar.logprobs import Logprob, PromptLogprobs, SampleLogprobs
 from sonar.multimodal.media import MediaWithBytes
 from sonar.multimodal.utils import fetch_image
-from sonar.outputs import RequestOutput
+from sonar.outputs import EmbeddingOutput, RequestOutput
 from sonar.platforms import current_platform
 from sonar.sampling_params import BeamSearchParams
 from sonar.transformers_utils.utils import maybe_model_redirect
@@ -1179,9 +1179,10 @@ class SonarRunner:
         for req_output in req_outputs:
             prompt_str = req_output.prompt
             prompt_ids = req_output.prompt_token_ids
+            assert prompt_ids is not None
             req_sample_output_ids: list[list[int]] = []
             req_sample_output_strs: list[str] = []
-            req_logprobs = []
+            req_logprobs: list[dict[int, Logprob] | None] = []
             if req_output.prompt_logprobs:
                 req_logprobs.extend(req_output.prompt_logprobs)
             for sample in req_output.outputs:
@@ -1381,7 +1382,10 @@ class SonarRunner:
         returned_outputs = []
         for output in outputs:
             token_ids = [x.tokens for x in output.sequences]
-            texts = [x.text for x in output.sequences]
+            texts: list[str] = []
+            for x in output.sequences:
+                assert x.text is not None
+                texts.append(x.text)
             returned_outputs.append((token_ids, texts))
         return returned_outputs
 
@@ -1401,7 +1405,11 @@ class SonarRunner:
         inputs = self.get_inputs(prompts, images=images, videos=videos, audios=audios)
 
         req_outputs = self.llm.embed(inputs, *args, **kwargs)
-        return [req_output.outputs.embedding for req_output in req_outputs]
+        embeddings: list[list[float]] = []
+        for req_output in req_outputs:
+            assert isinstance(req_output.outputs, EmbeddingOutput)
+            embeddings.append(req_output.outputs.embedding)
+        return embeddings
 
     def token_embed(self, prompts: list[str]) -> list[list[float]]:
         req_outputs = self.llm.encode(prompts, pooling_task="token_embed")
