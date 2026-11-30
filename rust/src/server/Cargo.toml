@@ -53,6 +53,7 @@ sonar-chat.workspace = true
 sonar-engine-core-client.workspace = true
 sonar-llm.workspace = true
 sonar-metrics.workspace = true
+sonar-mm-cache.workspace = true
 sonar-proto.workspace = true
 sonar-text.workspace = true
 

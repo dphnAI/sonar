@@ -34,6 +34,7 @@ sonar-build-info.workspace = true
 sonar-chat.workspace = true
 sonar-engine-core-client.workspace = true
 sonar-managed-engine.workspace = true
+sonar-mm-cache.workspace = true
 sonar-server.workspace = true
 sonar-text.workspace = true
 sonar-tracing.workspace = true

@@ -9,6 +9,7 @@ members = [
     "src/llm",
     "src/managed-engine",
     "src/metrics",
+    "src/mm-cache",
     "src/mock-engine",
     "src/parser",
     "src/parser/python",
@@ -156,6 +157,7 @@ sonar-engine-core-client = { path = "src/engine-core-client" }
 sonar-llm = { path = "src/llm" }
 sonar-managed-engine = { path = "src/managed-engine" }
 sonar-metrics = { path = "src/metrics" }
+sonar-mm-cache = { path = "src/mm-cache" }
 sonar-parser = { path = "src/parser" }
 sonar-proto = { path = "proto" }
 sonar-server = { path = "src/server" }

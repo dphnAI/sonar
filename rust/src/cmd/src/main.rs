@@ -6,6 +6,7 @@ mod cli;
 use std::env;
 use std::ffi::OsStr;
 use std::process::{ExitCode, ExitStatus};
+use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -14,6 +15,9 @@ use sonar_tracing::LogLevel;
 use thiserror_ext::AsReport as _;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
+use sonar_managed_engine::ManagedEngineHandle;
+use sonar_mm_cache::MmProcessorShmCache;
+use sonar_tracing::LogLevel;
 
 use crate::cli::{BenchCommand, Cli, Command, frontend_ipc_handshake_address};
 
@@ -166,6 +170,7 @@ async fn async_main(cli: Cli) -> Result<()> {
         }
         Command::Frontend(args) => sonar_server::serve(args.into_config(), shutdown_signal()).await,
         Command::Serve(args) => {
+            args.check_mm_shm_cache_support().map_err(anyhow::Error::msg)?;
             let topology = args.data_parallel_lb.resolve(&args.managed_engine, args.headless)?;
             let handshake_port = args.managed_engine.resolve_handshake_port()?;
 
@@ -191,11 +196,19 @@ async fn async_main(cli: Cli) -> Result<()> {
             let client_handshake_address = (!args.headless
                 && topology.frontend_engine_start_index() != 0)
                 .then(frontend_ipc_handshake_address);
+            let mm_cache_config = args.runtime.mm_shm_cache_config(&topology);
             let engine_config = args.to_managed_engine_config(
                 handshake_port,
                 &topology,
                 client_handshake_address.clone(),
+                mm_cache_config.as_ref(),
             );
+            // The workers open the segment during startup.
+            let mm_cache = mm_cache_config
+                .map(MmProcessorShmCache::create)
+                .transpose()
+                .context("failed to create the shm multi-modal processor cache")?
+                .map(Arc::new);
             let handshake_address =
                 client_handshake_address.unwrap_or_else(|| engine_config.handshake_address());
             // Reject an invalid frontend configuration before starting the engine.
@@ -222,7 +235,11 @@ async fn async_main(cli: Cli) -> Result<()> {
                 let config = frontend_config.expect("non-headless frontend configuration");
                 let shutdown = shutdown.clone();
                 tokio::spawn(async move {
-                    let result = config.into_server().serve(shutdown).await;
+                    let result = config
+                        .into_server()
+                        .with_mm_processor_cache(mm_cache)
+                        .serve(shutdown)
+                        .await;
                     if result.is_ok() {
                         info!("OpenAI server shut down gracefully");
                     }
