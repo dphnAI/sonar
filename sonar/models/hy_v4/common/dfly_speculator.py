@@ -301,7 +301,9 @@ class HYV4DFlySpeculator(DraftModelSpeculator):
         assert self.reuse is not None
         self.reuse.validate_storage()
 
-        def create_forward_fn(desc: BatchExecutionDescriptor, warmup: bool) -> Callable[[CUDAGraphMode], None]:
+        def create_forward_fn(
+            desc: BatchExecutionDescriptor,
+        ) -> Callable[[CUDAGraphMode], None]:
             count = desc.num_tokens
             batch = count // self.num_query_per_req
             self.block_tables.get_dummy_block_tables(batch)
