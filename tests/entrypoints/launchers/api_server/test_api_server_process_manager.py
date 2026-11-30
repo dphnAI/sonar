@@ -793,6 +793,7 @@ def test_rust_frontend_receives_resolved_logging_config(monkeypatch, cli_args, l
                 "SONAR_LOG_STATS_INTERVAL": "inf",
                 "SONAR_ENABLE_COHERE_API": "1",
                 "SONAR_MAX_TOKENIZE_TOKENS": "4096",
+                "SONAR_MAX_COMPLETION_PROMPTS": " 5 ",
                 "SONAR_API_KEY": "env-key",
             },
             {
@@ -802,6 +803,7 @@ def test_rust_frontend_receives_resolved_logging_config(monkeypatch, cli_args, l
                 "log_stats_interval": sys.float_info.max,
                 "enable_cohere_api": True,
                 "max_tokenize_tokens": 4096,
+                "max_completion_prompts": 5,
                 "api_key": "env-key",
             },
         ),

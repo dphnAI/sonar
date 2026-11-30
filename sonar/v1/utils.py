@@ -283,6 +283,7 @@ _RUST_FRONTEND_ENV_ARGS = {
     "server_dev_mode": "SONAR_SERVER_DEV_MODE",
     "allow_runtime_lora_updating": "SONAR_ALLOW_RUNTIME_LORA_UPDATING",
     "max_n_sequences": "SONAR_MAX_N_SEQUENCES",
+    "max_completion_prompts": "SONAR_MAX_COMPLETION_PROMPTS",
     "enable_cohere_api": "SONAR_ENABLE_COHERE_API",
     "enable_responses_api_store": "SONAR_ENABLE_RESPONSES_API_STORE",
 }
