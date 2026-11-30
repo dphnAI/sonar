@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 use sonar_managed_engine::ManagedEngineHandle;
 use sonar_mm_cache::MmProcessorShmCache;
+use sonar_server::{LlmSource, Server};
 use sonar_tracing::LogLevel;
 
 use crate::cli::{BenchCommand, Cli, Command, frontend_ipc_handshake_address};
@@ -171,6 +172,8 @@ async fn async_main(cli: Cli) -> Result<()> {
         Command::Frontend(args) => sonar_server::serve(args.into_config(), shutdown_signal()).await,
         Command::Serve(args) => {
             args.check_mm_shm_cache_support().map_err(anyhow::Error::msg)?;
+            let server_config = args.to_server_config();
+
             let topology = args.data_parallel_lb.resolve(&args.managed_engine, args.headless)?;
             let handshake_port = args.managed_engine.resolve_handshake_port()?;
 
@@ -185,8 +188,10 @@ async fn async_main(cli: Cli) -> Result<()> {
                     engine_count = args.managed_engine.data_parallel_size,
                     "running Rust frontend without a managed local Python engine"
                 );
-                let config = args.to_frontend_config(handshake_address, &topology);
-                return config.into_server().serve(shutdown_signal()).await;
+                let engine_core_config = args.to_engine_core_config(handshake_address, &topology);
+                return Server::new(server_config, LlmSource::EngineCore(engine_core_config))
+                    .serve(shutdown_signal())
+                    .await;
             }
 
             let shutdown_timeout = args.runtime.shutdown_timeout();
@@ -232,14 +237,14 @@ async fn async_main(cli: Cli) -> Result<()> {
                     Ok(())
                 })
             } else {
-                let config = frontend_config.expect("non-headless frontend configuration");
+                let engine_core_config = args.to_engine_core_config(handshake_address, &topology);
                 let shutdown = shutdown.clone();
                 tokio::spawn(async move {
-                    let result = config
-                        .into_server()
-                        .with_mm_processor_cache(mm_cache)
-                        .serve(shutdown)
-                        .await;
+                    let result =
+                        Server::new(server_config, LlmSource::EngineCore(engine_core_config))
+                            .with_mm_processor_cache(mm_cache)
+                            .serve(shutdown)
+                            .await;
                     if result.is_ok() {
                         info!("OpenAI server shut down gracefully");
                     }
