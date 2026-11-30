@@ -399,6 +399,10 @@ class CudaCommunicator(DeviceCommunicatorBase):
             scope="global",
         )
 
+    @property
+    def supports_sharded_sequential_sampling(self) -> bool:
+        return self.pynccl_comm is not None and not self.pynccl_comm.disabled
+
     def all_reduce(self, input_):
         pcie_pull_ar_comm = self.pcie_pull_ar_comm
         if pcie_pull_ar_comm is not None and pcie_pull_ar_comm.should_use(input_):
@@ -503,9 +507,17 @@ class CudaCommunicator(DeviceCommunicatorBase):
             if out is not None:
                 return out
             return super().all_gather(input_, dim)
-        if dim == 0 and should_nccl_symm_mem_ag_rs():
-            return self._all_gather_symm_mem(input_.contiguous())
-        return super().all_gather(input_, dim)
+
+        input_size = input_.size()
+        output_size = (input_size[0] * self.world_size,) + input_size[1:]
+        output_tensor = torch.empty(output_size, dtype=input_.dtype, device=input_.device)
+        pynccl_comm.all_gather(output_tensor, input_.contiguous())
+        if dim == 0:
+            # NCCL writes rank shards in the order needed for a dim-0 gather.
+            return output_tensor
+        output_tensor = output_tensor.reshape((self.world_size,) + input_size)
+        output_tensor = output_tensor.movedim(0, dim)
+        return output_tensor.reshape(input_size[:dim] + (self.world_size * input_size[dim],) + input_size[dim + 1 :])
 
     def _maybe_aiter_all_gather(self, input_: torch.Tensor, dim: int) -> torch.Tensor | None:
         aiter_comm = self.aiter_ar_comm

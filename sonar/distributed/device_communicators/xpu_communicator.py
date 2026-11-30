@@ -55,7 +55,11 @@ class XpuCommunicator(DeviceCommunicatorBase):
                 logger.info("Using AgRs manager on XPU device.")
 
     def _sum_gathered(self, gathered: torch.Tensor) -> torch.Tensor:
-        accumulation_dtype = torch.float32 if gathered.dtype in (torch.float16, torch.bfloat16) else gathered.dtype
+        accumulation_dtype = (
+            torch.float32
+            if gathered.dtype in (torch.float16, torch.bfloat16)
+            else gathered.dtype
+        )
         output = gathered[0].to(dtype=accumulation_dtype, copy=True)
         for rank in range(1, self.world_size):
             output.add_(gathered[rank])
@@ -90,13 +94,17 @@ class XpuCommunicator(DeviceCommunicatorBase):
             return output.view(input_.shape)
         return self._sum_gathered(gathered).view(input_.shape)
 
-    def _fixed_rank_reduce_scatter(self, input_: torch.Tensor, sizes: list[int] | None = None) -> torch.Tensor:
+    def _fixed_rank_reduce_scatter(
+        self, input_: torch.Tensor, sizes: list[int] | None = None
+    ) -> torch.Tensor:
         if input_.dtype in (torch.float16, torch.bfloat16, torch.float32):
             from sonar.model_executor.determinism.batch_invariant import (
                 reduce_scatter_batch_invariant,
             )
 
-            return reduce_scatter_batch_invariant(input_, self.device_group, sizes=sizes)
+            return reduce_scatter_batch_invariant(
+                input_, self.device_group, sizes=sizes
+            )
 
         if sizes is None:
             assert input_.shape[0] % self.world_size == 0
@@ -115,7 +123,9 @@ class XpuCommunicator(DeviceCommunicatorBase):
             output_split_sizes=[rows] * self.world_size,
             group=self.device_group,
         )
-        return self._sum_gathered(gathered.view(self.world_size, rows, *input_.shape[1:]))
+        return self._sum_gathered(
+            gathered.view(self.world_size, rows, *input_.shape[1:])
+        )
 
     def _fixed_rank_sum_sharded(self, input_: torch.Tensor) -> torch.Tensor:
         flat_input = input_.reshape(-1)
@@ -133,11 +143,18 @@ class XpuCommunicator(DeviceCommunicatorBase):
         dist.all_gather_single(output, reduced, group=self.device_group)
         return output[:numel].view(input_.shape)
 
+    @property
+    def supports_sharded_sequential_sampling(self) -> bool:
+        return True
+
     def all_reduce(self, input_: torch.Tensor) -> torch.Tensor:
         if envs.SONAR_BATCH_INVARIANT:
             # XCCL changes its reduction order with message size. Both paths
             # accumulate in rank order, independent of the token batch.
-            if input_.numel() * input_.element_size() <= _BATCH_INVARIANT_GATHER_MAX_BYTES:
+            if (
+                input_.numel() * input_.element_size()
+                <= _BATCH_INVARIANT_GATHER_MAX_BYTES
+            ):
                 return self._fixed_rank_sum(input_)
             else:
                 return self._fixed_rank_sum_sharded(input_)
@@ -162,14 +179,19 @@ class XpuCommunicator(DeviceCommunicatorBase):
         output_shape = (chunk_size,) + input_tensor.shape[1:]
 
         if envs.SONAR_BATCH_INVARIANT:
-            if input_tensor.numel() * input_tensor.element_size() <= _BATCH_INVARIANT_GATHER_MAX_BYTES:
+            if (
+                input_tensor.numel() * input_tensor.element_size()
+                <= _BATCH_INVARIANT_GATHER_MAX_BYTES
+            ):
                 reduced = self._fixed_rank_sum(input_tensor)
                 start = self.rank_in_group * chunk_size
                 output = reduced.narrow(0, start, chunk_size).clone()
             else:
                 output = self._fixed_rank_reduce_scatter(input_tensor)
         else:
-            output = torch.empty(output_shape, dtype=input_tensor.dtype, device=input_tensor.device)
+            output = torch.empty(
+                output_shape, dtype=input_tensor.dtype, device=input_tensor.device
+            )
             dist.reduce_scatter_tensor(output, input_tensor, group=self.device_group)
 
         # Reshape before returning
@@ -196,13 +218,24 @@ class XpuCommunicator(DeviceCommunicatorBase):
 
         if envs.SONAR_BATCH_INVARIANT:
             # Avoid uneven all-to-all during capture or with restricted visibility.
-            if input_tensor.numel() * input_tensor.element_size() <= _BATCH_INVARIANT_GATHER_MAX_BYTES or (
-                sizes is not None
-                and sizes.count(sizes[0]) != world_size
-                and (torch.xpu.device_count() < world_size or torch.xpu.is_current_stream_capturing())
+            if (
+                input_tensor.numel() * input_tensor.element_size()
+                <= _BATCH_INVARIANT_GATHER_MAX_BYTES
+                or (
+                    sizes is not None
+                    and sizes.count(sizes[0]) != world_size
+                    and (
+                        torch.xpu.device_count() < world_size
+                        or torch.xpu.is_current_stream_capturing()
+                    )
+                )
             ):
                 reduced = self._fixed_rank_sum(input_tensor)
-                start = self.rank_in_group * chunk_size if sizes is None else sum(sizes[: self.rank_in_group])
+                start = (
+                    self.rank_in_group * chunk_size
+                    if sizes is None
+                    else sum(sizes[: self.rank_in_group])
+                )
                 output = reduced.narrow(0, start, chunk_size).clone()
             else:
                 output = self._fixed_rank_reduce_scatter(input_tensor, sizes)

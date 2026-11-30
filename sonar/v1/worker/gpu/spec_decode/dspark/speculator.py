@@ -34,14 +34,15 @@ import torch
 import sonar.envs as envs
 from sonar.config import SonarConfig
 from sonar.config.compilation import CUDAGraphMode
-from sonar.distributed.device_communicators.pynccl import PyNcclCommunicator
+from sonar.distributed.device_communicators.base_device_communicator import (
+    DeviceCommunicatorBase,
+)
 from sonar.distributed.parallel_state import get_tp_group
 from sonar.logger import init_logger
 from sonar.utils.math_utils import cdiv
 from sonar.v1.worker.gpu.sample.batch_shard import (
     all_to_all_vocab_shards,
     batch_sharded_sampling_enabled,
-    get_tp_pynccl_comm,
 )
 from sonar.v1.worker.gpu.sample.greedy_argmax import greedy_argmax
 from sonar.v1.worker.gpu.sample.gumbel import gumbel_sample
@@ -76,7 +77,7 @@ class DSparkSpeculator(DFlashSpeculator):
         self.use_confidence_head: bool = False
 
         # Set when the sequential sampling can be batch-sharded across TP.
-        self._sharded_sequential_comm: PyNcclCommunicator | None = None
+        self._sharded_sequential_comm: DeviceCommunicatorBase | None = None
 
         # Whether the markov bias is fused into the Gumbel sample kernel.
         self._fuse_markov_bias: bool = False
@@ -96,9 +97,10 @@ class DSparkSpeculator(DFlashSpeculator):
         )
 
     def _try_enable_sharded_sequential_sampling(self) -> None:
-        tp_size = get_tp_group().world_size
+        tp_group = get_tp_group()
+        tp_size = tp_group.world_size
+        comm = tp_group.device_communicator
         lm_head = getattr(self.model, "lm_head", None)
-        pynccl_comm = get_tp_pynccl_comm()
         reason = None
         if self.draft_logits is not None and self.draft_logits.row_mapping is None:
             reason = "the draft logits cache is replicated"
@@ -110,8 +112,8 @@ class DSparkSpeculator(DFlashSpeculator):
             reason = "the draft model fuses its own sequential sampling"
         elif not hasattr(self.model, "compute_draft_logits_local") or (getattr(lm_head, "tp_size", None) != tp_size):
             reason = "the draft model cannot compute vocab-sharded draft logits"
-        elif pynccl_comm is None:
-            reason = "PyNCCL is unavailable"
+        elif comm is None or not comm.supports_sharded_sequential_sampling:
+            reason = "the TP communicator does not support sharded sequential sampling"
 
         if reason is not None:
             logger.info(
@@ -120,7 +122,7 @@ class DSparkSpeculator(DFlashSpeculator):
             )
             return
 
-        self._sharded_sequential_comm = pynccl_comm
+        self._sharded_sequential_comm = comm
         logger.info(
             "DSpark sequential sampling is batch-sharded across %d TP ranks.",
             tp_size,
@@ -474,8 +476,7 @@ class DSparkSpeculator(DFlashSpeculator):
         packed = local_tokens
         if confidence is not None:
             packed = torch.cat([local_tokens, confidence.float().view(torch.int32).long()], dim=1)
-        gathered = packed.new_empty(tp_size * capacity, packed.shape[1])
-        self._sharded_sequential_comm.all_gather(gathered, packed.contiguous())
+        gathered = self._sharded_sequential_comm.all_gather(packed.contiguous(), dim=0)
 
         # Write the output draft tokens and confidences.
         packed = gathered[gathered_src_idxs]
