@@ -17,6 +17,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
 use sonar_managed_engine::ManagedEngineHandle;
 use sonar_mm_cache::MmProcessorShmCache;
+use sonar_remote_llm::GrpcLlm;
 use sonar_server::{LlmSource, Server};
 use sonar_tracing::LogLevel;
 
@@ -173,6 +174,14 @@ async fn async_main(cli: Cli) -> Result<()> {
         Command::Serve(args) => {
             args.check_mm_shm_cache_support().map_err(anyhow::Error::msg)?;
             let server_config = args.to_server_config();
+            if let Some(url) = &args.remote_generation_url {
+                // Generation runs on a remote gRPC endpoint: no Python engine to
+                // launch and no engine-core handshake, so serve over a `GrpcLlm`.
+                let llm = GrpcLlm::from_url(url.clone(), args.remote_max_model_len()?)?;
+                return Server::new(server_config, LlmSource::Provided(Box::new(llm)))
+                    .serve(shutdown_signal())
+                    .await;
+            }
 
             let topology = args.data_parallel_lb.resolve(&args.managed_engine, args.headless)?;
             let handshake_port = args.managed_engine.resolve_handshake_port()?;

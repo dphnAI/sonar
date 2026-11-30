@@ -12,7 +12,7 @@ members = [
     "src/mm-cache",
     "src/mock-engine",
     "src/parser",
-    "src/parser/python",
+    "src/remote-llm",
     "src/server",
     "src/shm-object-storage",
     "src/text",
@@ -160,6 +160,7 @@ sonar-metrics = { path = "src/metrics" }
 sonar-mm-cache = { path = "src/mm-cache" }
 sonar-parser = { path = "src/parser" }
 sonar-proto = { path = "proto" }
+sonar-remote-llm = { path = "src/remote-llm" }
 sonar-server = { path = "src/server" }
 sonar-shm-object-storage = { path = "src/shm-object-storage" }
 sonar-text = { path = "src/text" }
