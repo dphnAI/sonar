@@ -11,7 +11,7 @@ import torch
 import torch.nn as nn
 
 from sonar.compilation.decorators import support_torch_compile
-from sonar.config import SonarConfig
+from sonar.config import SonarConfig, replace, set_current_sonar_config
 from sonar.distributed.parallel_state import in_single_pp_stage
 from sonar.logger import init_logger
 from sonar.model_executor.layers.layernorm import RMSNorm
@@ -139,14 +139,19 @@ class EagleMistralLarge3ForCausalLM(_EagleMistralLarge3ForCausalLMBase, Supports
         speculative_config = sonar_config.speculative_config
         assert speculative_config is not None
         target_layer_num = sonar_config.model_config.get_num_layers(sonar_config.parallel_config)
-        sonar_config.model_config = speculative_config.draft_model_config
         # draft model quantization config may differ from target model
-        self.quant_config = SonarConfig.get_quantization_config(
+        draft_quant_config = SonarConfig.get_quantization_config(
             speculative_config.draft_model_config, sonar_config.load_config
         )
-        sonar_config.quant_config = self.quant_config
+        draft_sonar_config = replace(
+            sonar_config,
+            model_config=speculative_config.draft_model_config,
+            quant_config=draft_quant_config,
+        )
+        self.quant_config = draft_quant_config
         self.model_cls = partial(EagleMistralLarge3Model, start_layer_id=target_layer_num)
-        super().__init__(sonar_config=sonar_config, prefix=prefix)
+        with set_current_sonar_config(draft_sonar_config, prefix=prefix):
+            super().__init__(sonar_config=draft_sonar_config, prefix=prefix)
 
     def get_language_model(self) -> torch.nn.Module:
         return self.model
