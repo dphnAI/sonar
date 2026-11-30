@@ -847,9 +847,10 @@ class QwenGatedDeltaNetAttention(GatedDeltaNetAttention):
                 persistent=False,
             )
         self.sonar_config = sonar_config
-        # The FlashInfer and Triton/FLA prefills emit mid-prefill states, so a
-        # prefix-cache checkpoint needs no split prefill. AITER FlyDSL cannot, so
-        # its steps that carry a checkpoint run the Triton/FLA prefill instead.
+        # The FlashInfer, Triton/FLA and SYCL prefills emit mid-prefill states,
+        # so a prefix-cache checkpoint needs no split prefill. SYCL writes them
+        # straight into the cache, without the exporter. AITER FlyDSL instead
+        # runs the Triton/FLA prefill for steps that carry a checkpoint.
         self._checkpoint_alignment: int | None = None
         if sonar_config.cache_config.enable_prefix_caching:
             if self.gdn_prefill_backend == "flashinfer":
@@ -860,7 +861,11 @@ class QwenGatedDeltaNetAttention(GatedDeltaNetAttention):
                 self.requires_grid_checkpoint_alignment = True
             elif self.gdn_prefill_backend in ("triton", "aiter_flydsl") and current_platform.is_cuda_alike():
                 self._checkpoint_alignment = FLA_CHUNK_SIZE
-        if self._checkpoint_alignment is not None:
+            elif self.gdn_prefill_backend == "sycl":
+                from sonar._xpu_ops import SYCL_GDN_CHECKPOINT_ALIGNMENT
+
+                self._checkpoint_alignment = SYCL_GDN_CHECKPOINT_ALIGNMENT
+        if self._checkpoint_alignment is not None and self.gdn_prefill_backend != "sycl":
             self._max_num_batched_tokens = sonar_config.scheduler_config.max_num_batched_tokens
             self._checkpoint_exporter = MambaPrefillCheckpointExporter(state_len=self.conv_kernel_size - 1)
         self.enable_packed_recurrent_decode = envs.SONAR_ENABLE_FLA_PACKED_RECURRENT_DECODE and self.beta_scale == 1.0
