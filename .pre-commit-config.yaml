@@ -233,6 +233,44 @@ repos:
     language: python
     entry: python tools/pre_commit/generate_nightly_torch_test.py
     files: ^requirements/test/cuda\.(in|txt)$
+  - id: check-label-rules
+    name: Check auto-label rules still match real files
+    language: python
+    entry: python tools/pre_commit/check_label_rules.py
+    always_run: true
+    pass_filenames: false
+    additional_dependencies: [PyYAML, regex]
+  - id: check-issue-model-labels
+    name: Check issue model label examples
+    language: node
+    language_version: 24.22.1
+    entry: node .github/workflows/scripts/test_model_labels.cjs
+    files: ^(\.github/workflows/(issue_autolabel\.yml|scripts/test_model_labels\.cjs)|tools/pre_commit/model_label_cases\.json|\.pre-commit-config\.yaml)$
+    pass_filenames: false
+    additional_dependencies: [yaml]
+  - id: check-agent-files
+    name: Check agent instruction files and skills
+    language: python
+    entry: python tools/pre_commit/check_agent_files.py
+    files: ^(\.agents/|\.claude/|(.*/)?(AGENTS|CLAUDE)\.md$|tools/pre_commit/check_agent_files\.py$)
+    pass_filenames: false
+    additional_dependencies: [PyYAML, regex]
+    verbose: true # `note:` lines are advisory, so the hook passes
+  - id: check-buildkite-step-keys
+    name: Check every Buildkite step declares an explicit key
+    language: python
+    entry: python tools/pre_commit/check_buildkite_step_keys.py
+    files: ^\.buildkite/.*\.ya?ml$
+    pass_filenames: false
+    additional_dependencies: [PyYAML]
+  - id: check-test-tethering
+    name: Check new tests are wired into Buildkite CI
+    language: python
+    entry: python tools/pre_commit/check_test_tethering.py
+    files: ^(tests/.*\.py|\.buildkite/(test_areas|hardware_tests|intel_jobs)/.*\.yaml|\.buildkite/(test-amd|ci_config[^/]*)\.yaml|tools/pre_commit/test_tethering_allowlist\.txt)$
+    additional_dependencies: [PyYAML, regex]
+    verbose: true # full-scan `note:` lines are advisory, so the hook passes
+    require_serial: true # one full scan, not one per pre-commit file batch
   - id: mypy # TODO: Use https://github.com/pre-commit/mirrors-mypy when mypy setup is less awkward
     name: Run mypy for the oldest supported Python version
     entry: python tools/pre_commit/mypy.py "3.11"
