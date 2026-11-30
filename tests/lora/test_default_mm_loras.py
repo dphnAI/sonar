@@ -45,12 +45,10 @@ SONAR_RUNNER_BASE_KWARGS = {
 def run_test(
     sonar_runner,
     audio_assets,
-    monkeypatch,
     lora_request,
     expected_suffix: str,
     **kwargs,
 ) -> None:
-    monkeypatch.setenv("SONAR_WORKER_MULTIPROC_METHOD", "spawn")
 
     inputs = [([AUDIO_PROMPT], [audio_assets[0].audio_and_sample_rate[0]])]
 
@@ -72,10 +70,9 @@ def run_test(
     assert output.endswith(expected_suffix)
 
 
-def run_greedy_logprobs(sonar_runner, audio_assets, monkeypatch, **kwargs):
+def run_greedy_logprobs(sonar_runner, audio_assets, **kwargs):
     """Greedy-decode the audio prompt, returning tokens, text and top-k
     logprobs so that two runs can be compared with check_logprobs_close."""
-    monkeypatch.setenv("SONAR_WORKER_MULTIPROC_METHOD", "spawn")
     sonar_runner_kwargs = {**SONAR_RUNNER_BASE_KWARGS, **kwargs}
     with sonar_runner(**sonar_runner_kwargs) as sonar_model:
         return sonar_model.generate_greedy_logprobs(
@@ -90,13 +87,11 @@ def run_greedy_logprobs(sonar_runner, audio_assets, monkeypatch, **kwargs):
 def test_active_default_mm_lora(
     sonar_runner: type[SonarRunner],
     audio_assets: AudioTestAssets,
-    monkeypatch: pytest.MonkeyPatch,
 ):
     """Ensure that we can use the default audio lora."""
     run_test(
         sonar_runner,
         audio_assets,
-        monkeypatch,
         lora_request=None,
         default_mm_loras={"audio": AUDIO_LORA_PATH},
         expected_suffix=RESPONSE_SUFFIX_WITH_LORA,
@@ -108,20 +103,18 @@ def test_active_default_mm_lora(
 def test_inactive_default_mm_lora(
     sonar_runner: type[SonarRunner],
     audio_assets: AudioTestAssets,
-    monkeypatch: pytest.MonkeyPatch,
 ):
     """Ensure that modalities are filtered properly."""
     # An image-only default LoRA must not change audio-only generation.
-    # The two runs use separate engine instances, and Sonar only guarantees
+    # The two runs use separate engine instances, and vLLM only guarantees
     # bitwise-identical outputs across runs in batch-invariant mode; on XPU
     # a near-tie token (e.g. "lamb," vs "lamb;") can flip between otherwise
     # identical runs. So compare greedy outputs via top-k logprobs: a
     # wrongly applied LoRA diverges to a token outside the other run's top-k.
-    outputs_without_default_lora = run_greedy_logprobs(sonar_runner, audio_assets, monkeypatch)
+    outputs_without_default_lora = run_greedy_logprobs(sonar_runner, audio_assets)
     outputs_with_inactive_default_lora = run_greedy_logprobs(
         sonar_runner,
         audio_assets,
-        monkeypatch,
         default_mm_loras={"image": IMAGE_LORA_PATH},
     )
     check_logprobs_close(
@@ -137,13 +130,11 @@ def test_inactive_default_mm_lora(
 def test_default_mm_lora_succeeds_with_redundant_lora_request(
     sonar_runner: type[SonarRunner],
     audio_assets: AudioTestAssets,
-    monkeypatch: pytest.MonkeyPatch,
 ):
     """Ensure that redundantly providing the lora works."""
     run_test(
         sonar_runner,
         audio_assets,
-        monkeypatch,
         lora_request=LoRARequest("audio", 1, AUDIO_LORA_PATH),
         default_mm_loras={"audio": AUDIO_LORA_PATH},
         expected_suffix=RESPONSE_SUFFIX_WITH_LORA,
@@ -155,14 +146,12 @@ def test_default_mm_lora_succeeds_with_redundant_lora_request(
 def test_default_mm_lora_fails_with_overridden_lora_request(
     sonar_runner: type[SonarRunner],
     audio_assets: AudioTestAssets,
-    monkeypatch: pytest.MonkeyPatch,
 ):
     """Ensure that if the lora_request conflicts with default_mm_loras,
     we use the lora_request."""
     run_test(
         sonar_runner,
         audio_assets,
-        monkeypatch,
         lora_request=LoRARequest("speech", 2, AUDIO_LORA_PATH),
         default_mm_loras={"audio": IMAGE_LORA_PATH},
         expected_suffix=RESPONSE_SUFFIX_WITH_LORA,
@@ -170,9 +159,7 @@ def test_default_mm_lora_fails_with_overridden_lora_request(
 
 
 @create_new_process_for_each_test()
-def test_default_mm_lora_does_not_expand_string_reqs(sonar_runner, monkeypatch):
-    # See run_test: force spawn to avoid the forked-child CUDA re-init crash.
-    monkeypatch.setenv("SONAR_WORKER_MULTIPROC_METHOD", "spawn")
+def test_default_mm_lora_does_not_expand_string_reqs(sonar_runner):
 
     class MockEngineException(Exception):
         pass

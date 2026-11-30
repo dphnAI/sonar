@@ -63,7 +63,6 @@ def test_dots_ocr_vision_without_host_sync(dist_init):
 def test_dots_ocr_tensor_parallel_without_host_sync(sonar_runner, monkeypatch):
     """OCR must survive strict sync checks and preserve results across TP sizes."""
     monkeypatch.setenv("SONAR_GPU_SYNC_CHECK", "error")
-    monkeypatch.setenv("SONAR_WORKER_MULTIPROC_METHOD", "spawn")
     images = []
     texts = ["HELLO 1234", "TOTAL 56"]
     font = ImageFont.load_default(size=40)
