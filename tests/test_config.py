@@ -52,7 +52,7 @@ from sonar.config.kernel import IrOpPriorityConfig
 from sonar.config.load import LoadConfig
 from sonar.config.mamba import MambaBackendEnum
 from sonar.config.profiler import ProfilerConfig
-from sonar.config.sonar import OPTIMIZATION_LEVEL_TO_CONFIG, OptimizationLevel
+from sonar.config.quantization import QuantizationConfigArgs
 from sonar.config.speculative import _validate_qwen3_omni_dspark
 from sonar.config.utils import get_field, hash_config
 from sonar.config.sonar import OPTIMIZATION_LEVEL_TO_CONFIG, OptimizationLevel
@@ -1215,6 +1215,12 @@ def test_breakable_cudagraph_platform_default(monkeypatch, architecture, is_rocm
         ("eager", 2048, (16, 8), 6144, 1, False),
         ("fp16", 2048, (16, 8), 6144, 1, False),
         ("quantized", 2048, (16, 8), 6144, 1, False),
+        ("mxfp4", 2048, (16, 8), 6144, 1, False),
+        ("gpt_oss_mxfp4", 2048, (16, 8), 6144, 1, True),
+        ("qcfg-linear", 2048, (16, 8), 6144, 1, False),
+        ("qcfg-linear-args", 2048, (16, 8), 6144, 1, False),
+        ("qcfg-targets", 2048, (16, 8), 6144, 1, False),
+        ("qcfg-moe", 2048, (16, 8), 6144, 1, True),
         ("untuned", 4096, (32, 32), 11008, 1, False),
         ("tp4-tuned", 4096, (8, 2), 12288, 4, True),
         ("list-intermediate", 2048, (16, 8), [2048, 4096], 1, False),
@@ -1245,7 +1251,17 @@ def test_batch_invariant_breakable_cudagraph(monkeypatch, case, hidden, heads, i
         architectures=["Qwen3ForCausalLM"],
         enforce_eager=case == "eager",
         dtype=torch.float16 if case == "fp16" else torch.bfloat16,
-        quantization="fp8" if case == "quantized" else None,
+        quantization={
+            "quantized": "fp8",
+            "mxfp4": "mxfp4",
+            "gpt_oss_mxfp4": "gpt_oss_mxfp4",
+        }.get(case),
+        quantization_config={
+            "qcfg-linear": {"linear": "fp8_per_tensor"},
+            "qcfg-linear-args": QuantizationConfigArgs(linear="fp8_per_tensor"),
+            "qcfg-targets": {"targets": {"re:.*qkv_proj": "fp8_per_tensor"}},
+            "qcfg-moe": {"moe": "fp8_per_tensor"},
+        }.get(case),
         hf_text_config=SimpleNamespace(intermediate_size=intermediate),
         get_hidden_size=lambda: hidden,
         get_head_size=lambda: 128,
