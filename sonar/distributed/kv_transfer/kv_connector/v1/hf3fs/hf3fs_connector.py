@@ -447,6 +447,10 @@ class HF3FSKVConnector(KVConnectorBase_V1):
     def supports_lookahead_block_hashes(cls, kv_transfer_config: KVTransferConfig) -> bool:
         return False
 
+    @property
+    def supports_transfer_polling(self) -> bool:
+        return True
+
     def __init__(
         self,
         sonar_config: "SonarConfig",
