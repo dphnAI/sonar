@@ -48,7 +48,6 @@ from sonar.model_executor.model_loader.weight_cache.weight_seed.utils import (
     SeedAddress,
     mirror_device_indices,
     parse_seed_addresses,
-    peer_cache_config,
     seed_address,
 )
 from sonar.usage.usage_lib import UsageContext
@@ -296,12 +295,11 @@ class PreloadSubcommand(CLISubcommand):
             else None
         )
         sonar_config = engine_args.create_engine_config(usage_context=usage_context)
-        load_format = sonar_config.load_config.load_format
-        if load_format in ("ipc_cache", "peer_cache"):
+        if sonar_config.load_config.load_format == "ipc_cache":
             raise ValueError(
-                f"--load-format {load_format} is not accepted here: the "
-                "weight cache daemon loads from disk by default, and "
-                "--weight-cache-seed switches it to peer_cache internally"
+                "--load-format ipc_cache is not accepted here: the weight "
+                "cache daemon loads from disk by default, or from a peer "
+                "replica with --weight-cache-seed"
             )
         # Config-only so it can fail before any model loading; the quant
         # method check needs the created model and runs in
@@ -396,8 +394,6 @@ class PreloadSubcommand(CLISubcommand):
             # source node.
             port_offset = group_index * world_size
             role = format_daemon_role(is_draft)
-            if seed_addresses:
-                config = peer_cache_config(config, is_draft=is_draft)
             for local_rank, global_rank in enumerate(local_ranks):
                 offset = port_offset + global_rank
                 source = seed_address(
@@ -414,6 +410,7 @@ class PreloadSubcommand(CLISubcommand):
                     listen=_seed_endpoint(args.seed_listen_host, args.seed_listen_port, offset),
                     source=source,
                     token=args.seed_token,
+                    seed_weights=bool(seed_addresses),
                 )
                 proc: BaseProcess = ctx.Process(
                     target=_run_daemon,
