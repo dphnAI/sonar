@@ -628,6 +628,7 @@ class TestIsUriPath:
             ("s3://bucket/path", True),
             ("hdfs://cluster/path", True),
             ("abfs://container/path", True),
+            ("az://container/path", True),
             ("http://example.com/path", True),
             ("https://example.com/path", True),
             # Local paths - should return False
