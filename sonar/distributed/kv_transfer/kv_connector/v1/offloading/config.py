@@ -220,7 +220,15 @@ def build_offloading_config(
             and parallel_config.world_size == tp_size
         )
 
+    canonical_kv_replicas = 1
     if canonical_layout:
+        total_kv_heads = sonar_config.model_config.get_total_num_kv_heads()
+        if is_parallelism_agnostic and all(
+            not isinstance(spec, MLAAttentionSpec)
+            for _, group in selected_groups
+            for spec in group.kv_cache_specs.values()
+        ):
+            canonical_kv_replicas = max(1, parallel_config.tensor_parallel_size // total_kv_heads)
         replicated_layout = (
             is_parallelism_agnostic
             and all(
@@ -267,5 +275,6 @@ def build_offloading_config(
         ),
         replicated_layout=replicated_layout,
         canonical_layout=canonical_layout,
+        canonical_kv_replicas=canonical_kv_replicas,
         kv_cache_layout=sonar_config.cache_config.kv_cache_layout,
     )
