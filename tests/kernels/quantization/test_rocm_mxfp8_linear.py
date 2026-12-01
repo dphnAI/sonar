@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Native CDNA4 MXFP8 linear (`RocmDotScaledMxfp8LinearKernel`).
+"""Native CDNA4 MXFP8 linear (`RocmDotScaledMxfp8LinearKernel`), plus
+`AiterTritonMxfp8LinearKernel` on the same reference test for its tuned shapes.
 
 DeepSeek V4.1 routes every attention linear through this kernel. It used to
 carry two BF16-dequantize workarounds on ROCm (one for all `.attn.` linears,
@@ -245,7 +246,9 @@ _WIDE_PREFILL_TILE = (256, 256, 128, 4, 2)
         (8192, 4992, 6144, 304, False),
     ],
 )
-def test_rocm_mxfp8_linear_wide_prefill_tile_follows_cu_waves(monkeypatch, num_tokens, n, k, num_cus, wide):
+def test_rocm_mxfp8_linear_wide_prefill_tile_follows_cu_waves(
+    monkeypatch, num_tokens, n, k, num_cus, wide
+):
     """The 256x256x128 tile is taken exactly when the 128x128 grid needs at
     least 10/3 as many CU waves as the 256x256 one."""
     from sonar.model_executor.kernels.linear.mxfp8 import rocm_native
@@ -289,12 +292,47 @@ def test_rocm_mxfp8_linear_wide_prefill_tile_matches_dequant_reference(name, n, 
     assert torch.isfinite(out).all(), f"{name}: non-finite output"
     x_q, x_scale = mxfp8_e4m3_quantize(x)
     expected = (
-        dequant_mxfp8_to_bf16(x_q, x_scale).float() @ dequant_mxfp8_to_bf16(layer.weight, layer.weight_scale).float().T
+        dequant_mxfp8_to_bf16(x_q, x_scale).float()
+        @ dequant_mxfp8_to_bf16(layer.weight, layer.weight_scale).float().T
     )
     rel = (out.float() - expected).norm() / expected.norm()
     assert rel < 5e-3, f"{name}: relative error {rel:.4f}"
 
 
+def _kernel_cls(backend: str, n: int, k: int) -> type:
+    """The MXFP8 linear kernel for `backend`; skips when AITER can't run it."""
+    if backend == "rocm_native":
+        from sonar.model_executor.kernels.linear.mxfp8.rocm_native import (
+            RocmDotScaledMxfp8LinearKernel,
+        )
+
+        return RocmDotScaledMxfp8LinearKernel
+
+    from sonar._aiter_ops import is_aiter_found_and_supported, rocm_aiter_ops
+    from sonar.model_executor.kernels.linear.mxfp8.aiter import (
+        AiterTritonMxfp8LinearKernel,
+    )
+
+    if not is_aiter_found_and_supported():
+        pytest.skip("AITER is not available")
+    if not rocm_aiter_ops.is_triton_gemm_afp8wfp8_tuned(n, k):
+        pytest.skip(f"AITER has no tuned MXFP8 config for N={n}, K={k}")
+    return AiterTritonMxfp8LinearKernel
+
+
+@pytest.fixture
+def aiter_enabled(monkeypatch):
+    from sonar._aiter_ops import rocm_aiter_ops
+
+    with monkeypatch.context() as context:
+        context.setenv("SONAR_ROCM_USE_AITER", "1")
+        rocm_aiter_ops.refresh_env_variables()
+        yield
+    rocm_aiter_ops.refresh_env_variables()
+
+
+@pytest.mark.usefixtures("aiter_enabled")
+@pytest.mark.parametrize("backend", ["rocm_native", "aiter"])
 @pytest.mark.parametrize(
     "name,n,k",
     V41_ATTN_SHAPES + M31_TP4_SHAPES + M31_TP2_SHAPES,
@@ -302,7 +340,7 @@ def test_rocm_mxfp8_linear_wide_prefill_tile_matches_dequant_reference(name, n, 
 )
 @pytest.mark.parametrize("num_tokens", [1, 2, 7, 8, 16, 31, 32, 48, 96, 128, 256, 1024])
 @torch.inference_mode()
-def test_rocm_mxfp8_linear_matches_dequant_reference(name, n, k, num_tokens):
+def test_rocm_mxfp8_linear_matches_dequant_reference(backend, name, n, k, num_tokens):
     """Output is finite and matches an exact MXFP8 GEMM of the same inputs.
 
     The reference quantizes the activation with the same quantizer and then
@@ -312,14 +350,12 @@ def test_rocm_mxfp8_linear_matches_dequant_reference(name, n, k, num_tokens):
     from sonar.model_executor.kernels.linear.mxfp8.Mxfp8LinearKernel import (
         Mxfp8LinearLayerConfig,
     )
-    from sonar.model_executor.kernels.linear.mxfp8.rocm_native import (
-        RocmDotScaledMxfp8LinearKernel,
-    )
 
+    kernel_cls = _kernel_cls(backend, n, k)
     torch.manual_seed(num_tokens)
     device = "cuda"
     layer = _make_layer(n, k, device)
-    kernel = RocmDotScaledMxfp8LinearKernel(Mxfp8LinearLayerConfig(weight_shape=(n, k)))
+    kernel = kernel_cls(Mxfp8LinearLayerConfig(weight_shape=(n, k)))
     kernel.process_weights_after_loading(layer)
 
     x = torch.randn(num_tokens, k, device=device, dtype=torch.bfloat16) * 0.5
@@ -334,6 +370,42 @@ def test_rocm_mxfp8_linear_matches_dequant_reference(name, n, k, num_tokens):
     )
     rel = (out.float() - expected).norm() / expected.norm()
     assert rel < 5e-3, f"{name}: relative error {rel:.4f}"
+
+
+@pytest.mark.usefixtures("aiter_enabled")
+@pytest.mark.parametrize("n,k", [(1056, 4128), (64, 256)])
+@pytest.mark.parametrize("num_tokens", [1, 8192, 8193])
+@torch.inference_mode()
+def test_aiter_mxfp8_linear_forced_untuned_shape(monkeypatch, n, k, num_tokens):
+    """A forced untuned (N, K) matches the reference on AITER's default tile,
+    either side of its M <= 8192 bucket."""
+    from sonar._aiter_ops import is_aiter_found_and_supported, rocm_aiter_ops
+    from sonar.model_executor.kernels.linear.mxfp8 import aiter
+    from sonar.model_executor.kernels.linear.mxfp8.aiter import (
+        AiterTritonMxfp8LinearKernel,
+    )
+
+    if not is_aiter_found_and_supported():
+        pytest.skip("AITER is not available")
+    assert not rocm_aiter_ops.is_triton_gemm_afp8wfp8_tuned(n, k)
+    monkeypatch.setattr(aiter, "_aiter_backend_forced", lambda: True)
+    config = Mxfp8LinearLayerConfig(weight_shape=(n, k))
+    assert AiterTritonMxfp8LinearKernel.can_implement(config) == (True, None)
+
+    torch.manual_seed(num_tokens)
+    layer = _make_layer(n, k, "cuda")
+    kernel = AiterTritonMxfp8LinearKernel(config)
+    kernel.process_weights_after_loading(layer)
+    x = torch.randn(num_tokens, k, device="cuda", dtype=torch.bfloat16) * 0.5
+    out = kernel.apply_weights(layer, x)
+
+    x_q, x_scale = mxfp8_e4m3_quantize(x)
+    expected = (
+        dequant_mxfp8_to_bf16(x_q, x_scale).float()
+        @ dequant_mxfp8_to_bf16(layer.weight, layer.weight_scale).float().T
+    )
+    assert torch.isfinite(out).all()
+    assert _rel_err(out, expected) < 5e-3
 
 
 @torch.inference_mode()
@@ -778,7 +850,7 @@ def aiter_flydsl_mxfp8_kernel(monkeypatch):
     as tuned (an untuned one runs AITER's heuristic kernel)."""
     pytest.importorskip("aiter.ops.flydsl.batched_gemm_a8w8")
     from sonar._aiter_ops import rocm_aiter_ops
-    from sonar.model_executor.kernels.linear.mxfp8.aiter_flydsl import (
+    from sonar.model_executor.kernels.linear.mxfp8.aiter import (
         AiterFlyDSLMxfp8LinearKernel,
     )
 
@@ -850,7 +922,7 @@ def test_aiter_flydsl_mxfp8_row_major_weight(aiter_flydsl_mxfp8_kernel):
     the weight as is for a layer the Triton kernel runs."""
     from types import SimpleNamespace
 
-    from sonar.model_executor.kernels.linear.mxfp8.aiter_flydsl import (
+    from sonar.model_executor.kernels.linear.mxfp8.aiter import (
         row_major_weight,
     )
 
@@ -900,13 +972,17 @@ def _require_tuned(n: int, k: int, batch: int | None = None) -> None:
 
 
 def _load(layer: torch.nn.Module, flydsl: bool) -> RocmDotScaledMxfp8LinearKernel:
-    kernel = RocmDotScaledMxfp8LinearKernel(Mxfp8LinearLayerConfig(weight_shape=tuple(layer.weight.shape)))
+    kernel = RocmDotScaledMxfp8LinearKernel(
+        Mxfp8LinearLayerConfig(weight_shape=tuple(layer.weight.shape))
+    )
     kernel.flydsl_enabled &= flydsl
     kernel.process_weights_after_loading(layer)
     return kernel
 
 
-@pytest.mark.parametrize("n,k", [(32768, 1280), (5120, 8192), (1792, 5120)], ids=["wq_b", "wo_b", "wqa"])
+@pytest.mark.parametrize(
+    "n,k", [(32768, 1280), (5120, 8192), (1792, 5120)], ids=["wq_b", "wo_b", "wqa"]
+)
 @pytest.mark.parametrize("m", [1, 48, 704, 4096])
 @torch.inference_mode()
 def test_rocm_mxfp8_linear_flydsl_matches_triton(flydsl, n, k, m):
@@ -939,7 +1015,9 @@ def test_rocm_mxfp8_wo_a_flydsl_matches_triton(flydsl, m):
     ref_wo_a = copy.deepcopy(wo_a)
     _load(wo_a, True), _load(ref_wo_a, False)
     assert wo_a.weight_preshuffled is not None
-    a, a_scale = mxfp8_e4m3_quantize(torch.randn(m, n_groups * group_dim, device="cuda", dtype=torch.bfloat16))
+    a, a_scale = mxfp8_e4m3_quantize(
+        torch.randn(m, n_groups * group_dim, device="cuda", dtype=torch.bfloat16)
+    )
     out = rocm_mxfp8_wo_a_bmm(a, a_scale, wo_a, n_groups, rank)
     expected = rocm_mxfp8_wo_a_bmm(a, a_scale, ref_wo_a, n_groups, rank).float()
     assert _rel_err(out, expected) < 1e-3

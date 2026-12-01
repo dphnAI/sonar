@@ -55,7 +55,7 @@ class SharedWeights:
 
 def fp8_rows(linear) -> tuple[torch.Tensor, torch.Tensor]:
     """`linear`'s FP8 weight [N, K] and per-row E8M0 scales [N, K / 32] (uint8)."""
-    from sonar.model_executor.kernels.linear.mxfp8.aiter_flydsl import row_major_weight
+    from sonar.model_executor.kernels.linear.mxfp8.aiter import row_major_weight
 
     # row-major even when AITER's FlyDSL MXFP8 linear preshuffled it in place
     w = row_major_weight(linear)
@@ -147,7 +147,7 @@ def build_shared_weights(mlp, decode: bool, sp: bool, group, fused: str | None =
         out.fused1 = {"shared_w1_bf16": shuffle_weight(dequant_bf16(gu, gu_s), layout=(16, 16))}
         out.fused2 = {"shared_w2_bf16": shuffle_weight(dequant_bf16(dn, dn_s), layout=(16, 16))}
     elif decode:
-        from sonar.model_executor.kernels.linear.mxfp8.aiter_flydsl import (
+        from sonar.model_executor.kernels.linear.mxfp8.aiter import (
             row_major_weight,
         )
 
