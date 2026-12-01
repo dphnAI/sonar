@@ -107,6 +107,8 @@ ignore = [
 docstring-code-format = true
 
 [tool.mypy]
+files = ["sonar", "tests"]
+exclude = ["/third_party/"]
 plugins = ['pydantic.mypy']
 ignore_missing_imports = true
 check_untyped_defs = true
