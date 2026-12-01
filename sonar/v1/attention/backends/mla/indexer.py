@@ -1003,6 +1003,7 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
         self.use_shardq = self.dcp_world_size == 1 and any(
             getattr(layers.get(name), "use_shardq", False) for name in self.layer_names
         )
+        self.use_sp_shardq = all(getattr(layers.get(name), "use_sp_shardq", False) for name in self.layer_names)
         # KV compression (DeepseekV4). Default to 1 for no compression.
         self.compress_ratio = 1
         if isinstance(self.kv_cache_spec, MLAAttentionSpec):
@@ -1664,6 +1665,14 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
         assert num_decodes + num_prefills == num_reqs
         assert num_decode_tokens + num_prefill_tokens == num_tokens
 
+        split = (
+            build_shardq_split(common_attn_metadata, self.sonar_config, self.use_sp_shardq) if self.use_shardq else None
+        )
+        if split is not None and split.sequence_parallel:
+            # Score local decode rows through the same causal prefill chunks.
+            num_decodes = num_decode_tokens = 0
+            num_prefills, num_prefill_tokens = num_reqs, num_tokens
+
         prefill_metadata = None
         if num_prefills > 0:
             compressed_seq_lens = seq_lens // self.compress_ratio if self.compress_ratio > 1 else seq_lens
@@ -1673,8 +1682,8 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
             assert common_attn_metadata.seq_lens_cpu_upper_bound is not None
             seq_lens_cpu = common_attn_metadata.seq_lens_cpu_upper_bound
             compressed_seq_lens_cpu = seq_lens_cpu // self.compress_ratio if self.compress_ratio > 1 else seq_lens_cpu
-            positions = shardq_gather_indices = split = None
-            if self.use_shardq and (split := build_shardq_split(common_attn_metadata, self.sonar_config)):
+            positions = shardq_gather_indices = None
+            if split is not None:
                 # Tokens this builder counts as decodes stay in place there.
                 assert num_decode_tokens <= split.num_decode_tokens
                 # Every rank scores every decode token in place, then its own
@@ -1688,6 +1697,9 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
                 token_to_req = torch.searchsorted(query_start_loc[1 : num_reqs + 1], shardq_gather_indices, right=True)
                 positions = shardq_gather_indices + seq_lens[token_to_req] - query_start_loc[token_to_req + 1]
                 query_start_loc = async_tensor_h2d(query_start_loc_cpu, self.device)
+                if split.sequence_parallel:
+                    # Q and head weights already arrive in the local row order.
+                    shardq_gather_indices = None
             prefill_query_lens_cpu = torch.diff(query_start_loc_cpu[num_decodes : num_decodes + num_prefills + 1])
             max_logits_bytes = envs.SONAR_SPARSE_INDEXER_MAX_LOGITS_MB * 1024 * 1024
             # Upper bound is exact for prefill rows (the `[num_decodes:]`

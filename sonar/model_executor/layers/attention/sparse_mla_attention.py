@@ -300,6 +300,7 @@ def build_shardq_metadata(
     shardq = ShardQMetadata(
         num_decode_tokens=num_decode_tokens,
         num_tokens_per_rank=split.num_tokens_per_rank.tolist(),
+        sequence_parallel=split.sequence_parallel,
         token_ids=async_tensor_h2d(split.token_ids, device=device),
         local_token_ids_cpu=split.local_token_ids,
         rank_offsets=async_tensor_h2d(np.r_[0, np.cumsum(split.num_tokens_per_rank)], device=device),
@@ -420,6 +421,11 @@ class SparseMLACommonMetadataBuilder(AttentionMetadataBuilder[T]):
             assert isinstance(mla_layer, MLAAttention)
             self.dcp_shardq = make_dcp_shardq_planner(kv_cache_spec, mla_layer, self.device)
             self.use_shardq = self.dcp_shardq is not None
+        self.use_sp_shardq = (
+            self.use_shardq
+            and self.dcp_world_size == 1
+            and all(getattr(layers[name], "use_sp_shardq", False) for name in layer_names)
+        )
 
     def _init_reorder_batch_threshold(
         self,
@@ -523,7 +529,9 @@ class SparseMLACommonMetadataBuilder(AttentionMetadataBuilder[T]):
                 decode_query_lens_cpu = torch.diff(common_attn_metadata.query_start_loc_cpu[: num_decodes + 1])
                 decode_max_query_len = int(decode_query_lens_cpu.max().item())
 
-        shardq_split = build_shardq_split(common_attn_metadata, self.sonar_config) if self.use_shardq else None
+        shardq_split = (
+            build_shardq_split(common_attn_metadata, self.sonar_config, self.use_sp_shardq) if self.use_shardq else None
+        )
         gathered_context = None
         if self.dcp_shardq is not None and shardq_split is not None:
             # Under DCP, a step whose prefill requests do not fit the gathered
