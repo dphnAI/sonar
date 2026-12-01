@@ -1203,9 +1203,10 @@ class Worker(WorkerBase):
 
             trigger_inductor_lazy_init(self.device)
 
-        pcie_pull_comm = getattr(self, "_pcie_pull_comm", None)
-        if pcie_pull_comm is not None:
-            pcie_pull_comm.validate_startup()
+        if current_platform.is_rocm():
+            from sonar._aiter_ops import rocm_aiter_ops
+
+            rocm_aiter_ops.log_untuned_gemm_shapes()
 
         # All warmup is done — start monitoring for unexpected JIT
         # compilations that would cause latency spikes during inference.
