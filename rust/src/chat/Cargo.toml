@@ -15,6 +15,7 @@ half.workspace = true
 image.workspace = true
 itertools.workspace = true
 llm-multimodal.workspace = true
+memchr.workspace = true
 minijinja.workspace = true
 minijinja-contrib.workspace = true
 ndarray.workspace = true
