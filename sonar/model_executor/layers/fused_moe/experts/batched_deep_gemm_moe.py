@@ -13,6 +13,9 @@ from sonar.model_executor.layers.fused_moe.config import (
     FusedMoEParallelConfig,
     FusedMoEQuantConfig,
 )
+from sonar.model_executor.layers.fused_moe.experts.deep_gemm_moe import (
+    DeepGemmExperts,
+)
 from sonar.model_executor.layers.fused_moe.topk_weight_and_reduce import (
     TopKWeightAndReduceDelegate,
 )
@@ -302,6 +305,8 @@ def persistent_masked_m_silu_mul_quant(
 
 
 class BatchedDeepGemmExperts(mk.FusedMoEExpertsModular):
+    prepare_fp8_weights = staticmethod(DeepGemmExperts.prepare_fp8_weights)
+
     def __init__(
         self,
         moe_config: FusedMoEConfig,

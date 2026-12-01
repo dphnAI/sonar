@@ -24,6 +24,8 @@ from sonar.utils.deep_gemm import (
 class TritonOrDeepGemmExperts(FallbackExperts):
     """DeepGemm with fallback to Triton for low latency shapes."""
 
+    prepare_fp8_weights = staticmethod(DeepGemmExperts.prepare_fp8_weights)
+
     def __init__(self, moe_config: FusedMoEConfig, quant_config: FusedMoEQuantConfig):
         super().__init__(
             experts=DeepGemmExperts(moe_config, quant_config),
