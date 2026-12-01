@@ -4,6 +4,10 @@
 //! Conversion between gRPC protobuf types and internal `sonar-text`
 //! request/response types.
 
+use std::num::NonZeroU32;
+
+use tonic::Status;
+use uuid::Uuid;
 use sonar_engine_core_client::protocol::kv_hints::{KvHintAction, KvHintsEnvelope};
 use sonar_engine_core_client::protocol::output::StopReason;
 use sonar_engine_core_client::protocol::request::ReasoningParserKwargs;
@@ -99,8 +103,11 @@ pub fn to_text_request(
     let mut sampling_params =
         build_sampling_params(req.temperature, sampling, decoding, stopping, response)?;
     sampling_params.watermarking = req.watermarking;
-    sampling_params.sonar_sampling =
-        req.sonar_sampling.map(sonar_sampling_from_proto).unwrap_or_default();
+    sampling_params.stream_interval = req
+        .stream_interval
+        .map(NonZeroU32::try_from)
+        .transpose()
+        .map_err(|_| Status::invalid_argument("stream_interval must be at least 1"))?;
 
     // Thread KVCacheParameters → SamplingParams fields.
     if let Some(kv) = kv {
@@ -693,118 +700,16 @@ mod tests {
     }
 
     #[test]
-    fn grpc_sonar_sampler_defaults_preserve_omission_and_empty_breakers() {
-        use sonar_engine_core_client::protocol::sampling::SonarSamplingParams;
-
-        for extension in [None, Some(pb::SonarSamplingParams::default())] {
+    fn grpc_rejects_zero_stream_interval() {
+        for stream in [false, true] {
             let request = pb::GenerateRequest {
-                sonar_sampling: extension,
+                stream_interval: Some(0),
                 ..base_request()
             };
-            let converted = to_text_request(request, false, &served()).unwrap();
-            assert_eq!(
-                converted.sampling_params.sonar_sampling,
-                SonarSamplingParams::default()
-            );
+            let status = to_text_request(request, stream, &served()).unwrap_err();
+            assert_eq!(status.code(), tonic::Code::InvalidArgument);
+            assert!(status.message().contains("stream_interval"));
         }
-
-        let converted = super::sonar_sampling_from_proto(pb::SonarSamplingParams {
-            dry_sequence_breakers: Some(pb::sonar_sampling_params::SequenceBreakers {
-                values: vec![],
-            }),
-            ..Default::default()
-        });
-        assert_eq!(converted.dry_sequence_breakers, Some(vec![]));
-    }
-
-    #[test]
-    fn grpc_sonar_samplers_survive_protobuf_conversion() {
-        use sonar_engine_core_client::protocol::sampling::SonarSamplingParams;
-
-        let expected = SonarSamplingParams {
-            no_repeat_ngram_size: 3,
-            dynatemp_min: 0.2,
-            dynatemp_max: 1.4,
-            dynatemp_exponent: 1.5,
-            temperature_last: true,
-            top_a: 0.2,
-            tfs: 0.9,
-            eta_cutoff: 0.1,
-            epsilon_cutoff: 0.01,
-            typical_p: 0.95,
-            smoothing_factor: 0.3,
-            smoothing_curve: 1.2,
-            xtc_threshold: 0.2,
-            xtc_probability: 0.4,
-            nsigma: 2.0,
-            mirostat_mode: 2,
-            mirostat_tau: 5.0,
-            mirostat_eta: 0.1,
-            dry_multiplier: 0.8,
-            dry_base: 1.9,
-            dry_allowed_length: 3,
-            dry_sequence_breakers: Some(vec!["\n".to_string()]),
-            dry_sequence_breaker_ids: vec![10],
-            dry_range: 512,
-            dry_max_ngram: 16,
-            dry_max_occurrences: 10,
-            dry_early_exit_match_len: 9,
-            skew: 0.1,
-        };
-        let request = pb::GenerateRequest {
-            sonar_sampling: Some(pb::SonarSamplingParams {
-                no_repeat_ngram_size: Some(expected.no_repeat_ngram_size),
-                dynatemp_min: Some(expected.dynatemp_min),
-                dynatemp_max: Some(expected.dynatemp_max),
-                dynatemp_exponent: Some(expected.dynatemp_exponent),
-                temperature_last: Some(expected.temperature_last),
-                top_a: Some(expected.top_a),
-                tfs: Some(expected.tfs),
-                eta_cutoff: Some(expected.eta_cutoff),
-                epsilon_cutoff: Some(expected.epsilon_cutoff),
-                typical_p: Some(expected.typical_p),
-                smoothing_factor: Some(expected.smoothing_factor),
-                smoothing_curve: Some(expected.smoothing_curve),
-                xtc_threshold: Some(expected.xtc_threshold),
-                xtc_probability: Some(expected.xtc_probability),
-                nsigma: Some(expected.nsigma),
-                mirostat_mode: Some(expected.mirostat_mode),
-                mirostat_tau: Some(expected.mirostat_tau),
-                mirostat_eta: Some(expected.mirostat_eta),
-                dry_multiplier: Some(expected.dry_multiplier),
-                dry_base: Some(expected.dry_base),
-                dry_allowed_length: Some(expected.dry_allowed_length),
-                dry_sequence_breakers: Some(pb::sonar_sampling_params::SequenceBreakers {
-                    values: expected.dry_sequence_breakers.clone().unwrap(),
-                }),
-                dry_sequence_breaker_ids: expected.dry_sequence_breaker_ids.clone(),
-                dry_range: Some(expected.dry_range),
-                dry_max_ngram: Some(expected.dry_max_ngram),
-                dry_max_occurrences: Some(expected.dry_max_occurrences),
-                dry_early_exit_match_len: Some(expected.dry_early_exit_match_len),
-                skew: Some(expected.skew),
-            }),
-            ..base_request()
-        };
-        let decoded = pb::GenerateRequest::decode(request.encode_to_vec().as_slice()).unwrap();
-        let converted = to_text_request(decoded, false, &served()).unwrap();
-        assert_eq!(converted.sampling_params.sonar_sampling, expected);
-    }
-
-    #[test]
-    fn grpc_sampler_and_media_extensions_keep_distinct_wire_fields() {
-        use prost::Message as _;
-
-        let request = pb::GenerateRequest {
-            sonar_sampling: Some(Default::default()),
-            media_io_kwargs: Some(Default::default()),
-            ..Default::default()
-        };
-        let bytes = request.encode_to_vec();
-        // Sonar's existing sampler field 19 must not become media field 20.
-        assert_eq!(bytes, [0x9a, 0x01, 0x00, 0xa2, 0x01, 0x00]);
-        let decoded = pb::GenerateRequest::decode(bytes.as_slice()).unwrap();
-        assert_eq!(decoded, request);
     }
 
     #[test]
