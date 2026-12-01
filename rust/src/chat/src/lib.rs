@@ -43,8 +43,9 @@ pub use renderer::{
     MediaPartSource, RenderedPrompt, RendererSelection,
 };
 pub use request::{
-    AllowedToolsMode, ChatContent, ChatContentPart, ChatMessage, ChatOptions, ChatRequest,
-    ChatRole, ChatTool, ChatToolChoice, GenerationPromptMode, ResolvedToolContext, SamplingParams,
+    AllowedToolsMode, ChatContent, ChatContentPart, ChatDocument, ChatMessage, ChatOptions,
+    ChatRequest, ChatRole, ChatTool, ChatToolChoice, GenerationPromptMode, ResolvedToolContext,
+    SamplingParams,
 };
 pub use sonar_engine_core_client::protocol::multimodal::MmFeatures;
 pub use sonar_llm::FinishReason;
@@ -282,6 +283,7 @@ impl ChatRequestProcessor {
     pub async fn prepare_for_tokenization(&self, mut request: ChatRequest) -> Result<TextRequest> {
         request.validate()?;
         self.map_reasoning_effort(&mut request);
+        request.chat_options.normalize_template_kwargs()?;
         let (text_request, _) = self.prepare_text_request(request, None).await?;
         Ok(text_request)
     }
@@ -351,6 +353,7 @@ impl ChatRequestProcessor {
     ) -> Result<PreparedChatRequest> {
         request.validate()?;
         self.map_reasoning_effort(&mut request);
+        request.chat_options.normalize_template_kwargs()?;
 
         let mut output_processors = (0..n.get())
             .map(|_| {

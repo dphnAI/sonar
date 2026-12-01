@@ -213,7 +213,7 @@ pub struct ChatCompletionRequest {
     pub add_special_tokens: bool,
 
     /// Documents for RAG (retrieval-augmented generation)
-    pub documents: Option<Vec<Value>>,
+    pub documents: Option<Vec<ChatDocument>>,
 
     /// Jinja chat template override
     pub chat_template: Option<String>,
