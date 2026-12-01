@@ -80,7 +80,8 @@ class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self._distinct_rows = {
-            name: torch.empty_like(host).view(torch.uint8).flatten(0, 1) for name, (_, host) in self._planes.items()
+            name: torch.empty_like(host).view(torch.uint8).flatten(0, 1)
+            for name, (_, host) in self._planes.items()
         }
         self._dummy = get_current_sonar_config().load_config.load_format == "dummy"
         self._shards: dict[str, dict[int, torch.Tensor]] = {n: {} for n in self._planes}
@@ -127,14 +128,17 @@ class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
         for name, shards in self._shards.items():
             rows = sum(shard.shape[0] for shard in shards.values())
             if rows != self.org_vocab_size:
-                raise ValueError(f"PLE {name} shards cover {rows} of {self.org_vocab_size} rows")
+                raise ValueError(
+                    f"PLE {name} shards cover {rows} of {self.org_vocab_size} rows"
+                )
             fds, bases = torch.zeros(2, len(shards)).long()
             for index, shard in shards.items():
                 # The loader hands over mmap views, so find their files here.
                 path, offset = _maps_entry(shard.data_ptr())
                 if not path or not os.path.isfile(path):
                     raise ValueError(
-                        f"PLE embedding shard {index} {name} is not a file-backed view ({path or 'anonymous'})"
+                        f"PLE embedding shard {index} {name} is not a "
+                        f"file-backed view ({path or 'anonymous'})"
                     )
                 if path not in self._fds:
                     self._fds[path] = os.open(path, os.O_RDONLY)
@@ -180,17 +184,24 @@ class Qwen4ExpPLEDiskOffloadEmbedding(Qwen4ExpPLEHostStagedEmbedding):
             first[run].tolist(),
             last[run.roll(-1)].tolist(),
         ):
-            os.posix_fadvise(fd, lo * page, (hi - lo + 1) * page, os.POSIX_FADV_WILLNEED)
+            os.posix_fadvise(
+                fd, lo * page, (hi - lo + 1) * page, os.POSIX_FADV_WILLNEED
+            )
         for row, fd, offset in zip(rows.numpy(), fds[shard].tolist(), start.tolist()):
             if os.preadv(fd, [row], offset) != row_bytes:
-                raise ValueError(f"PLE shard file {os.readlink(f'/proc/self/fd/{fd}')} is truncated at offset {offset}")
+                raise ValueError(
+                    f"PLE shard file {os.readlink(f'/proc/self/fd/{fd}')} is "
+                    f"truncated at offset {offset}"
+                )
 
 
 class Qwen4ExpPLEPoolEmbedding(Qwen4ExpPLEDeviceEmbedding, WeightReloadValidator):
     """Serve FP8 PLE rows from shards split over an NVLink or RDMA peer group."""
 
     def validate_weight_reload(self) -> None:
-        raise RuntimeError("Qwen4Exp Engram pool tables cannot reload weights; restart the group")
+        raise RuntimeError(
+            "Qwen4Exp Engram pool tables cannot reload weights; restart the group"
+        )
 
     def __init__(
         self,
@@ -217,7 +228,9 @@ class Qwen4ExpPLEPoolEmbedding(Qwen4ExpPLEDeviceEmbedding, WeightReloadValidator
             if get_current_sonar_config().load_config.load_format == "dummy":
                 self._loaded_ranges.append((start, end))
 
-    def allocate_embedding_weight(self, num_embeddings: int, embedding_dim: int, dtype: torch.dtype) -> torch.Tensor:
+    def allocate_embedding_weight(
+        self, num_embeddings: int, embedding_dim: int, dtype: torch.dtype
+    ) -> torch.Tensor:
         if torch.get_default_device().type == "meta":
             return torch.empty(num_embeddings, embedding_dim, dtype=dtype)
         self.pool = get_engram_pool(self._max_items, embedding_dim)
@@ -373,7 +386,8 @@ class Qwen4ExpNGramEmbedding(nn.Module):
             raise ValueError(f"heads_per_ngram must be > 0, got {self.heads_per_ngram}")
         if embedding_dim % self.ngram_heads:
             raise ValueError(
-                f"ple_embed_dim must be divisible by total ngram heads: {embedding_dim} % {self.ngram_heads} != 0"
+                "ple_embed_dim must be divisible by total ngram heads: "
+                f"{embedding_dim} % {self.ngram_heads} != 0"
             )
         self.head_dim = embedding_dim // self.ngram_heads
         self.eos_token_id = int(config.eos_token_id)
@@ -426,19 +440,25 @@ class Qwen4ExpNGramEmbedding(nn.Module):
             else Qwen4ExpPLEDiskOffloadEmbedding
             if engram_config is not None and engram_config.disk_offload
             else Qwen4ExpPLESharedHostEmbedding
-            if engram_config is not None and engram_config.dp_shared_memory and get_engram_dp_group() is not None
+            if engram_config is not None
+            and engram_config.dp_shared_memory
+            and get_engram_dp_group() is not None
             else Qwen4ExpPLEPinnedHostEmbedding
             if engram_config is not None and engram_config.cpu_offload
             else Qwen4ExpPLEDeviceEmbedding
         )
-        if issubclass(embedding_cls, Qwen4ExpPLEPinnedHostEmbedding) and not is_uva_available():
-            logger.info_once("UVA is unavailable; staging the CPU-offloaded PLE rows from host RAM.")
+        if (
+            issubclass(embedding_cls, Qwen4ExpPLEPinnedHostEmbedding)
+            and not is_uva_available()
+        ):
+            logger.info_once(
+                "UVA is unavailable; staging the CPU-offloaded PLE rows from host RAM."
+            )
             embedding_cls = Qwen4ExpPLEHostMemoryEmbedding
-        # Disk/shared state is loader-owned, and processed-weight loading cannot
+        # Disk-offload state is loader-owned, and processed-weight loading cannot
         # materialize the ordinary attributes used by host staging.
         if embedding_cls in (
             Qwen4ExpPLEDiskOffloadEmbedding,
-            Qwen4ExpPLESharedHostEmbedding,
             Qwen4ExpPLEHostMemoryEmbedding,
         ):
             embedding_quant_method.supports_pre_processed_weights = False
@@ -464,7 +484,9 @@ class Qwen4ExpNGramEmbedding(nn.Module):
         if self.ngram_embedding.supports_prefetch:
             # The side-stream lookup outlives eager-break args, whose
             # graph-pool storage later segments may reuse.
-            self._prefetch_ids = torch.empty(max_total_tokens, self.ngram_heads, dtype=torch.long)
+            self._prefetch_ids = torch.empty(
+                max_total_tokens, self.ngram_heads, dtype=torch.long
+            )
         weight = self.ngram_embedding.weight
         logger.info(
             "Initialized PLE embedding %s: "
@@ -480,10 +502,14 @@ class Qwen4ExpNGramEmbedding(nn.Module):
 
     def process_weights_after_loading(self) -> None:
         if self.ngram_embedding.supports_prefetch and self._prefetch_ids.is_meta:
-            self._prefetch_ids = torch.empty_like(self._prefetch_ids, device=self.layer_multipliers.device)
+            self._prefetch_ids = torch.empty_like(
+                self._prefetch_ids, device=self.layer_multipliers.device
+            )
 
     @staticmethod
-    def _shift_precompute(tokens: torch.Tensor, eos_token_id: int) -> tuple[torch.Tensor, torch.Tensor]:
+    def _shift_precompute(
+        tokens: torch.Tensor, eos_token_id: int
+    ) -> tuple[torch.Tensor, torch.Tensor]:
         if tokens.dim() != 2:
             raise ValueError("tokens must be a 2D tensor")
         batch_size, seq_len = tokens.shape
@@ -550,12 +576,18 @@ class Qwen4ExpNGramEmbedding(nn.Module):
         )
         request_indices = torch.searchsorted(query_start_loc, positions, right=True) - 1
         request_indices.clamp_(max=num_reqs - 1)
-        columns = (positions - query_start_loc[request_indices]).clamp(0, packed.shape[1] - 1)
+        columns = (positions - query_start_loc[request_indices]).clamp(
+            0, packed.shape[1] - 1
+        )
         packed[request_indices, columns] = input_ids
-        ngram_context = ngram_context[:num_reqs].to(device=input_ids.device, dtype=torch.long)
+        ngram_context = ngram_context[:num_reqs].to(
+            device=input_ids.device, dtype=torch.long
+        )
 
         context = torch.cat([ngram_context, packed], dim=-1)
-        positions_2d, position_in_segment = self._shift_precompute(context, self.eos_token_id)
+        positions_2d, position_in_segment = self._shift_precompute(
+            context, self.eos_token_id
+        )
         shifted = [context]
         for shift in range(1, self.ngram_size):
             shifted.append(
@@ -574,7 +606,9 @@ class Qwen4ExpNGramEmbedding(nn.Module):
             end = start + self.heads_per_ngram
             mixed = shifted[0] * self.layer_multipliers[0]
             for index in range(1, ngram):
-                mixed = torch.bitwise_xor(mixed, shifted[index] * self.layer_multipliers[index])
+                mixed = torch.bitwise_xor(
+                    mixed, shifted[index] * self.layer_multipliers[index]
+                )
             sizes = self.ngram_heads_vocab_sizes[start:end]
             offsets = self.ngram_heads_offsets[start:end]
             ids = torch.remainder(mixed.unsqueeze(-1), sizes) + offsets
@@ -608,7 +642,9 @@ class Qwen4ExpNGramEmbedding(nn.Module):
         elif isinstance(embedding, Qwen4ExpPLEHostStagedEmbedding):
             embeddings = embedding.staged_rows(input_ids.shape[0])
         else:
-            ngram_ids = self.compute_ngram_ids(input_ids, query_start_loc, ngram_context)
+            ngram_ids = self.compute_ngram_ids(
+                input_ids, query_start_loc, ngram_context
+            )
             embeddings = embedding(ngram_ids).flatten(-2)
         if not self.use_sequence_parallel:
             return embeddings
@@ -644,10 +680,14 @@ class Qwen4ExpNGramEmbedding(nn.Module):
         shard_prefix = "ngram_embedding.shard_"
         embedding = self.ngram_embedding
         method = getattr(embedding, "embedding_method", None)
-        nvfp4_method = method if isinstance(method, Qwen4ExpPLENvFp4EmbeddingMethod) else None
+        nvfp4_method = (
+            method if isinstance(method, Qwen4ExpPLENvFp4EmbeddingMethod) else None
+        )
         # NVFP4 tables split their block scales into shards like the rows.
         shard_parameters = ("weight", "weight_scale") if nvfp4_method else ("weight",)
-        shard_size = (embedding.org_vocab_size + self.split_ngram_parts - 1) // self.split_ngram_parts
+        shard_size = (
+            embedding.org_vocab_size + self.split_ngram_parts - 1
+        ) // self.split_ngram_parts
 
         for name, loaded_weight in weights:
             leaf_name = name.rsplit(".", 1)[-1]
@@ -657,7 +697,8 @@ class Qwen4ExpNGramEmbedding(nn.Module):
                 buffer = persistent_buffers[name]
                 if buffer.shape != loaded_weight.shape:
                     raise ValueError(
-                        f"Shape mismatch for {name}: expected {tuple(buffer.shape)}, got {tuple(loaded_weight.shape)}"
+                        f"Shape mismatch for {name}: expected "
+                        f"{tuple(buffer.shape)}, got {tuple(loaded_weight.shape)}"
                     )
                 buffer.copy_(loaded_weight.to(device=buffer.device, dtype=buffer.dtype))
                 loaded.add(name)
@@ -670,7 +711,8 @@ class Qwen4ExpNGramEmbedding(nn.Module):
                 shard_index = int(shard_text)
                 if shard_index >= self.split_ngram_parts:
                     raise ValueError(
-                        f"PLE embedding shard index {shard_index} exceeds split_ngram_parts={self.split_ngram_parts}"
+                        f"PLE embedding shard index {shard_index} exceeds "
+                        f"split_ngram_parts={self.split_ngram_parts}"
                     )
                 checkpoint_start = shard_index * shard_size
                 expected_rows = max(
@@ -688,10 +730,13 @@ class Qwen4ExpNGramEmbedding(nn.Module):
                 # A cast would silently reinterpret packed E2M1 bytes.
                 if nvfp4_method is not None and loaded_weight.dtype != parameter.dtype:
                     raise ValueError(
-                        f"NVFP4 PLE shard {shard_index} {suffix} requires {parameter.dtype}, got {loaded_weight.dtype}"
+                        f"NVFP4 PLE shard {shard_index} {suffix} requires "
+                        f"{parameter.dtype}, got {loaded_weight.dtype}"
                     )
                 if isinstance(embedding, Qwen4ExpPLEDiskOffloadEmbedding):
-                    embedding.accept_checkpoint_shard(shard_index, loaded_weight, shard_size, suffix)
+                    embedding.accept_checkpoint_shard(
+                        shard_index, loaded_weight, shard_size, suffix
+                    )
                 else:
                     parameter.weight_loader(
                         parameter,
@@ -699,7 +744,9 @@ class Qwen4ExpNGramEmbedding(nn.Module):
                         checkpoint_start=checkpoint_start,
                     )
                     if isinstance(embedding, Qwen4ExpPLEPoolEmbedding):
-                        embedding.record_checkpoint_rows(checkpoint_start, checkpoint_start + expected_rows)
+                        embedding.record_checkpoint_rows(
+                            checkpoint_start, checkpoint_start + expected_rows
+                        )
                 loaded.add(f"ngram_embedding.{suffix}")
                 continue
             if nvfp4_method is not None and name in (

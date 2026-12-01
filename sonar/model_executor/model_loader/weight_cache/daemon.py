@@ -117,7 +117,13 @@ from sonar.distributed.device_communicators.flashinfer_all_reduce import (
 from sonar.logger import configure_logging, init_logger
 from sonar.model_executor.model_loader import get_model_loader
 from sonar.model_executor.model_loader.utils import process_weights_after_loading
-from sonar.model_executor.model_loader.weight_cache.ipc_backends.base import StorageEntry
+from sonar.model_executor.model_loader.weight_cache.ipc_backends.base import (
+    StorageEntry,
+    StorageRecord,
+)
+from sonar.model_executor.model_loader.weight_cache.ipc_backends.memfd_storage import (
+    collect_shared_host_entries,
+)
 from sonar.model_executor.model_loader.weight_cache.ipc_backends.serial_utils import (
     recv_msg,
     send_msg,
@@ -297,17 +303,27 @@ class WeightCacheDaemon:
         tensors, kinds, aliases = collect_tensors(self.model)
         manifest, source_storages = build_manifest(tensors, kinds)
         attrs = export_model_attrs(self.model)
-        from sonar.compilation.wrapper import remove_bytecode_hooks
-        from sonar.model_executor.layers.rotary_embedding import _ROPE_DICT
+        shared_entries = collect_shared_host_entries(tensors, manifest, source_storages)
+        try:
+            for index in shared_entries:
+                source_storages[index] = torch.UntypedStorage(0)
+            from sonar.compilation.wrapper import remove_bytecode_hooks
+            from sonar.model_executor.layers.rotary_embedding import _ROPE_DICT
 
-        remove_bytecode_hooks(self.model)
-        self.model = None
-        self.sonar_config.compilation_config.static_forward_context.clear()
-        _ROPE_DICT.clear()
-        del tensors, kinds
-        gc.collect()
-        torch.accelerator.empty_cache()
-        storages = self.backend.materialize(source_storages)
+            remove_bytecode_hooks(self.model)
+            self.model = None
+            self.sonar_config.compilation_config.static_forward_context.clear()
+            _ROPE_DICT.clear()
+            del tensors, kinds
+            gc.collect()
+            torch.accelerator.empty_cache()
+            storages = self.backend.materialize(source_storages)
+            for index, entry in shared_entries.items():
+                storages[index] = StorageRecord(owner=entry, storage=torch.UntypedStorage(0))
+        except BaseException:
+            for entry in shared_entries.values():
+                entry.fd.close()
+            raise
         self.state = WeightCacheState(
             storages=storages,
             manifest=manifest,
