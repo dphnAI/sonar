@@ -286,6 +286,20 @@ _RUST_FRONTEND_ENV_ARGS = {
     "max_completion_prompts": "SONAR_MAX_COMPLETION_PROMPTS",
     "enable_cohere_api": "SONAR_ENABLE_COHERE_API",
     "enable_responses_api_store": "SONAR_ENABLE_RESPONSES_API_STORE",
+    "use_modelscope": "SONAR_USE_MODELSCOPE",
+    "enforce_strict_tool_calling": "SONAR_ENFORCE_STRICT_TOOL_CALLING",
+    "request_body_log_level": "SONAR_REQUEST_BODY_LOG_LEVEL",
+    "lora_resolver_cache_dir": "SONAR_LORA_RESOLVER_CACHE_DIR",
+    "lora_resolver_hf_repo_list": "SONAR_LORA_RESOLVER_HF_REPO_LIST",
+    "media_cache": "SONAR_MEDIA_CACHE",
+    "media_fetch_max_retries": "SONAR_MEDIA_FETCH_MAX_RETRIES",
+    "media_url_allow_redirects": "SONAR_MEDIA_URL_ALLOW_REDIRECTS",
+    "max_image_pixels": "SONAR_MAX_IMAGE_PIXELS",
+    "max_audio_decode_duration_s": "SONAR_MAX_AUDIO_DECODE_DURATION_S",
+    "max_audio_decode_bytes": "SONAR_MAX_AUDIO_DECODE_BYTES",
+    "video_loader_backend": "SONAR_VIDEO_LOADER_BACKEND",
+    "media_connector": "SONAR_MEDIA_CONNECTOR",
+    "max_media_preprocessing_bytes": "SONAR_MAX_MEDIA_PREPROCESSING_BYTES",
 }
 
 
@@ -435,9 +449,10 @@ class RustFrontendProcessManager:
             if key in args_dict or not envs.is_set(name):
                 continue
             value = getattr(envs, name)
-            # Like a default, an off value is left out, so the Rust frontend
-            # does not refuse a disabled feature it does not implement.
-            if value is None or value is False or value == "":
+            # An unset value is left out. Every other value is passed as is,
+            # off values included: the Rust frontend's argument types decide
+            # which values it implements.
+            if value is None or value == "":
                 continue
             # JSON has no infinity; Rust reads a too long interval as never.
             if value == math.inf:
