@@ -21,6 +21,7 @@ from sonar.inputs import MultiModalDataDict, MultiModalInput
 from sonar.model_executor.layers.activation import get_act_fn
 from sonar.model_executor.layers.attention import Attention, MMEncoderAttention
 from sonar.model_executor.layers.conv import Conv2dLayer
+from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from sonar.model_executor.layers.linear import (
     ColumnParallelLinear,
     QKVParallelLinear,
@@ -764,6 +765,7 @@ class CLIPVisionModel(nn.Module):
 )
 class CLIPEmbeddingModel(nn.Module, SupportsMultiModal, SupportsQuant):
     is_pooling_model = True
+    supports_mm_device_do_normalize = True
 
     hf_to_sonar_mapper = WeightsMapper(orig_to_new_substr={".position_ids": None})
 
@@ -805,6 +807,9 @@ class CLIPEmbeddingModel(nn.Module, SupportsMultiModal, SupportsQuant):
             )
 
         with self._mark_tower_model(sonar_config, "image"):
+            self.input_norm = build_mm_input_norm(
+                sonar_config.model_config, layout="bchw"
+            )
             self.vision_model = CLIPVisionTransformer(
                 vision_config,
                 quant_config=quant_config,
@@ -874,7 +879,7 @@ class CLIPEmbeddingModel(nn.Module, SupportsMultiModal, SupportsQuant):
         )
 
     def _process_image_inputs(self, inputs: CLIPImagePixelInputs) -> torch.Tensor:
-        pixel_values = inputs["data"]
+        pixel_values = self.input_norm(inputs["data"], self.vision_model.dtype)
 
         return self.get_image_features(pixel_values)
 
