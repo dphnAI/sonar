@@ -70,7 +70,6 @@ from sonar.v1.kv_offload.base import (
     make_offload_key,
 )
 from sonar.v1.kv_offload.config import OffloadingConfig
-from sonar.v1.metrics.cache_hit_source import CacheHitSource
 from sonar.v1.request import Request
 from sonar.v1.structured_output import StructuredOutputManager
 from tests.v1.kv_connector.unit.utils import (
@@ -218,8 +217,8 @@ class MockOffloadingSpec(OffloadingSpec):
         self.manager = MagicMock(spec=OffloadingManager)
         self.manager.prepare_load = lambda keys, req_context: MockLoadStoreSpec(keys)
         self.manager.lookup.return_value = LookupResult.MISS
+        self.manager.commit_hits.return_value = {}
         self.manager.prepare_store.return_value.keys_to_retry = []
-        self.manager.get_load_source.return_value = CacheHitSource.EXTERNAL_UNSPECIFIED
         self.manager.get_stats.return_value = None
         self.manager.config_info.return_value = [{}]
         self.manager.on_new_request.return_value = RequestOffloadingContext()
