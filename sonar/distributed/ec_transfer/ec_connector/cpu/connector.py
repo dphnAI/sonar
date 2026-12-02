@@ -8,7 +8,7 @@ GPU copy plumbing. An ec_both instance reuses encoder outputs it has already
 offloaded to CPU instead of recomputing them.
 """
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from typing import TYPE_CHECKING, Any
 
 import torch
@@ -25,6 +25,7 @@ from sonar.logger import init_logger
 
 if TYPE_CHECKING:
     from sonar.config import SonarConfig
+    from sonar.distributed.ec_transfer.ec_events import ECCacheEvent
     from sonar.v1.core.sched.output import SchedulerOutput
     from sonar.v1.outputs import ECConnectorOutput
     from sonar.v1.request import Request
@@ -142,6 +143,11 @@ class ECCPUConnector(ECConnectorBase):
         if self.connector_scheduler is not None:
             return self.connector_scheduler.has_pending_push_work()
         return False
+
+    def take_events(self) -> Iterable["ECCacheEvent"]:
+        if self.connector_scheduler is not None:
+            return self.connector_scheduler.take_events()
+        return ()
 
     # Shared.
     def shutdown(self) -> None:
