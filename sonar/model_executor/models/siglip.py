@@ -59,7 +59,7 @@ from sonar.utils.gpu_sync_debug import gpu_sync_allowed
 from sonar.utils.tensor_schema import TensorSchema, TensorShape
 from sonar.utils.torch_utils import async_tensor_h2d
 
-from ..layers.fusion.mm_input_norm import IdentityInputNorm
+from ..layers.fusion.mm_input_norm import IdentityInputNorm, build_mm_input_norm
 from .clip import dual_encoder_has_text_tokens, merge_dual_encoder_text_and_vision
 from .interfaces import MultiModalEmbeddings, SupportsMultiModal, SupportsQuant
 from .interfaces_base import default_pooling_type
@@ -865,6 +865,7 @@ class SiglipTextEmbeddings(nn.Module):
 )
 class SiglipEmbeddingModel(nn.Module, SupportsMultiModal, SupportsQuant):
     is_pooling_model = True
+    supports_mm_device_do_normalize = True
 
     hf_to_sonar_mapper = WeightsMapper(orig_to_new_substr={".position_ids": None})
 
@@ -907,6 +908,7 @@ class SiglipEmbeddingModel(nn.Module, SupportsMultiModal, SupportsQuant):
                 quant_config=quant_config,
                 prefix=maybe_prefix(prefix, "vision_model"),
                 use_head=None,  # Allows potential pooling head
+                input_norm=build_mm_input_norm(sonar_config.model_config, layout="bchw"),
             )
 
         pooler_config = sonar_config.model_config.pooler_config
