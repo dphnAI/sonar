@@ -928,7 +928,8 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # are evicted regardless of cache size. Default is 24 hours.
     "SONAR_MEDIA_CACHE_TTL_HOURS": lambda: float(os.getenv("SONAR_MEDIA_CACHE_TTL_HOURS", "24")),
     # Maximum number of retries for fetching media (images, audio, video)
-    # from URLs. Each retry quadruples the timeout. Default is 3.
+    # from URLs. Each retry quadruples the timeout. Default is 3. If the
+    # last attempt still fails, the request fails with HTTP 422.
     "SONAR_MEDIA_FETCH_MAX_RETRIES": lambda: int(os.getenv("SONAR_MEDIA_FETCH_MAX_RETRIES", "3")),
     # Maximum size in MB for a single remote media download. The limit is
     # enforced while streaming the response body so oversized or infinite
