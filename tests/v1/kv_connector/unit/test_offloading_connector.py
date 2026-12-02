@@ -18,6 +18,8 @@ from sonar.distributed.kv_transfer.kv_connector.v1.offloading.worker import (
 )
 from sonar.platforms import current_platform
 from sonar.utils.math_utils import cdiv
+from sonar.v1.kv_offload.cpu.common import CPUOffloadingMetrics
+from sonar.v1.kv_offload.cpu.spec import CPUOffloadingSpec
 from sonar.v1.kv_offload.tiering.manager import TieringOffloadingManager
 from sonar.v1.metrics.reader import Gauge
 
@@ -402,11 +404,23 @@ def test_cpu_offloading_sliding_window_partial_chunk() -> None:
         del llm
 
 
+class _OlderMetricSpec(CPUOffloadingSpec):
+    """Simulate a manager that reports a newer metric than its spec declares."""
+
+    @classmethod
+    def build_metric_definitions(cls, extra_config):
+        definitions = super().build_metric_definitions(extra_config)
+        del definitions[CPUOffloadingMetrics.CPU_CACHE_USAGE_PERC]
+        return definitions
+
+
 @pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="Requires CUDA or ROCm")
-def test_cpu_offloading_metrics() -> None:
+def test_cpu_offloading_metrics(caplog_sonar) -> None:
     """Verify that offloading Prometheus metrics (new flat and deprecated
     labeled) are emitted after stores and loads."""
     extra_config: dict = {
+        "spec_module_path": __name__,
+        "spec_name": _OlderMetricSpec.__name__,
         "cpu_bytes_to_use": 500 << 20,
         "block_size": CPU_BLOCK_SIZES,
     }
@@ -478,6 +492,8 @@ def test_cpu_offloading_metrics() -> None:
                             continue
                         total += sample.value
             return total
+
+        assert CPUOffloadingMetrics.CPU_CACHE_USAGE_PERC in caplog_sonar.text
 
         # New flat counter metrics
         store_bytes = _get_counter_value("sonar:kv_offload_store_bytes")
