@@ -11,6 +11,9 @@ from typing import Any, Generic, TypeVar, cast
 import numpy as np
 
 import sonar.envs as envs
+from sonar.exceptions import SONARValidationError
+from sonar.utils.math_utils import is_non_negative_number
+from sonar.utils.mem_constants import MiB_bytes
 
 _T = TypeVar("_T")
 
@@ -125,6 +128,13 @@ class MediaIO(ABC, Generic[_T]):
     error handling.
     """
 
+    max_filesize_mb: int | float | None = None
+
+    def __init__(self, *, max_filesize_mb: int | float | None = None) -> None:
+        if max_filesize_mb is not None and not is_non_negative_number(max_filesize_mb):
+            raise ValueError(f"max_filesize_mb must be a non-negative number, got {max_filesize_mb!r}")
+        self.max_filesize_mb = max_filesize_mb
+
     @classmethod
     def merge_kwargs(
         cls,
@@ -144,7 +154,24 @@ class MediaIO(ABC, Generic[_T]):
 
     def get_max_bytes(self) -> int | None:
         """Return the maximum encoded payload size accepted by this media IO."""
+        if self.max_filesize_mb is not None and self.max_filesize_mb > 0:
+            return int(self.max_filesize_mb * MiB_bytes)
         return None
+
+    def _validate_encoded_size(self, size: int) -> None:
+        max_bytes = self.get_max_bytes()
+        if max_bytes is not None and size > max_bytes:
+            raise SONARValidationError(
+                f"Maximum file size exceeded: max_filesize_mb={max_bytes / MiB_bytes:g}",
+                parameter="max_filesize_mb",
+                value=size / MiB_bytes,
+            )
+
+    def _validate_base64_size(self, data: str) -> None:
+        if self.get_max_bytes() is None:
+            return
+        encoded_size = (len(data) * 3) // 4 - data.endswith("=") - data.endswith("==")
+        self._validate_encoded_size(encoded_size)
 
     @abstractmethod
     def load_bytes(self, data: bytes) -> _T:
