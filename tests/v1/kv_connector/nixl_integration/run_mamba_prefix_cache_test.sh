@@ -13,15 +13,17 @@ SONAR_SERVE_EXTRA_ARGS=${SONAR_SERVE_EXTRA_ARGS:-}
 
 # ── Detect platform (CUDA vs XPU) ──────────────────────────────────
 
-# tail: Sonar logs go to stdout by default.
+# tail: vLLM logs go to stdout by default.
 GPU_PLATFORM=$(python3 -c 'from sonar.platforms import current_platform; print(current_platform.device_type)' | tail -n1)
 if [[ -z "$GPU_PLATFORM" ]]; then
-  echo "Failed to detect Sonar platform" >&2
+  echo "Failed to detect vLLM platform" >&2
   exit 1
 fi
 
 if [[ "$GPU_PLATFORM" == "xpu" ]]; then
   GPU_DEVICE_VAR="ZE_AFFINITY_MASK"
+  # Per-instance ZE_AFFINITY_MASK is incompatible with ze_ipc (see nixl_connector_usage.md).
+  export UCX_TLS="${UCX_TLS:-^ze_ipc}"
   ATTENTION_BACKEND=${ATTENTION_BACKEND:-FLASH_ATTN}
   # GPU IDs index into the CI-assigned mask so we stay on allocated devices.
   if [[ -n "${ZE_AFFINITY_MASK:-}" ]]; then
