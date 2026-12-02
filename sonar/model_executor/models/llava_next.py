@@ -14,6 +14,7 @@ from transformers.models.llava_next.modeling_llava_next import (
 )
 
 from sonar.config import SonarConfig
+from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import MultiModalFieldConfig, MultiModalKwargsItem
 from sonar.multimodal.parse import ImageSize
@@ -223,6 +224,7 @@ class LlavaNextMultiModalProcessor(BaseLlavaNextMultiModalProcessor[_I]):
 )
 class LlavaNextForConditionalGeneration(nn.Module, SupportsLoRA, SupportsMultiModal, SupportsPP):
     supports_tower_connector_lora = True
+    supports_mm_device_do_normalize = True
     packed_modules_mapping = {
         "qkv_proj": ["q_proj", "k_proj", "v_proj"],
         "gate_up_proj": ["gate_proj", "up_proj"],
@@ -274,6 +276,9 @@ class LlavaNextForConditionalGeneration(nn.Module, SupportsLoRA, SupportsMultiMo
         )
 
         with self._mark_tower_model(sonar_config, "image"):
+            self.input_norm = build_mm_input_norm(
+                sonar_config.model_config, layout="bchw"
+            )
             self.vision_tower = init_vision_tower_for_llava(
                 config,
                 quant_config=quant_config,
@@ -335,7 +340,7 @@ class LlavaNextForConditionalGeneration(nn.Module, SupportsLoRA, SupportsMultiMo
         # NOTE: we skip the step to select the vision feature layer since
         # this is already done inside the vision tower
         return vision_tower(
-            pixel_values,
+            self.input_norm(pixel_values, vision_tower.dtype),
             select_layers=self.select_layers,
             feature_select_strategy=self.config.vision_feature_select_strategy,
         )

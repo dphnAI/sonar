@@ -13,6 +13,7 @@ from sonar.config import SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.inputs import MultiModalDataDict
 from sonar.model_executor.layers.activation import get_act_fn
+from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from sonar.model_executor.models.clip import CLIPVisionModel
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import (
@@ -207,7 +208,9 @@ class LlavaNextVideoMultiModalProcessor(BaseMultiModalProcessor[LlavaNextVideoPr
                 num_video_tokens = videos.get_feature_size(item_idx)
             else:
                 assert isinstance(videos, VideoProcessorItems)
-                pixel_values = out_mm_kwargs["video"][item_idx]["pixel_values_videos"].data
+                pixel_values = out_mm_kwargs["video"][item_idx][
+                    "pixel_values_videos"
+                ].data
                 assert isinstance(pixel_values, torch.Tensor)
                 num_video_tokens = self.info.get_num_video_tokens(
                     image_width=pixel_values.shape[-1],
@@ -305,6 +308,7 @@ class LlavaNextVideoForConditionalGeneration(
     )
 
     supports_tower_connector_lora = True
+    supports_mm_device_do_normalize = True
 
     @classmethod
     def get_placeholder_str(cls, modality: str, i: int) -> str | None:
@@ -332,6 +336,9 @@ class LlavaNextVideoForConditionalGeneration(
         )
 
         with self._mark_tower_model(sonar_config, "video"):
+            self.input_norm = build_mm_input_norm(
+                sonar_config.model_config, layout="bchw"
+            )
             # Initialize the vision tower only up to the required feature layer
             self.vision_tower = init_vision_tower_for_llava(
                 config,
@@ -386,7 +393,7 @@ class LlavaNextVideoForConditionalGeneration(
         # NOTE: we skip the step to select the vision feature layer since
         # this is already done inside the vision tower
         image_features = vision_tower(
-            pixel_values,
+            self.input_norm(pixel_values, vision_tower.dtype),
             feature_select_strategy=self.config.vision_feature_select_strategy,
         )
         image_features = self.vision_resampler(image_features)
