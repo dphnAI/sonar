@@ -387,17 +387,16 @@ pub(super) fn text_error_to_status(error: sonar_text::Error) -> Status {
 }
 
 /// Like [`text_error_to_status`], for the chat pipeline, which wraps the text
-/// errors. A media URL that cannot be fetched is the client's, as over HTTP.
+/// errors.
 pub(super) fn chat_error_to_status(error: sonar_chat::Error) -> Status {
-    if error.is_unfetchable_media() {
-        return Status::invalid_argument(error.to_report_string());
-    }
     kind_to_status(error.kind(), error.to_report_string())
 }
 
 fn kind_to_status(kind: sonar_text::ErrorKind, message: String) -> Status {
     match kind {
-        sonar_text::ErrorKind::InvalidRequest { .. } => Status::invalid_argument(message),
+        sonar_text::ErrorKind::InvalidRequest { .. } | sonar_text::ErrorKind::Unprocessable => {
+            Status::invalid_argument(message)
+        }
         sonar_text::ErrorKind::Unavailable => Status::unavailable(message),
         sonar_text::ErrorKind::Internal => Status::internal(message),
     }

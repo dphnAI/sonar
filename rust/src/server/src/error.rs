@@ -226,11 +226,8 @@ pub fn text_request_error(context: &'static str, error: sonar_text::Error) -> Ap
 }
 
 /// Like [`text_request_error`], for the chat pipeline, which wraps the text
-/// errors. A media URL that cannot be fetched maps to HTTP 422, as in Python.
+/// errors.
 pub fn chat_request_error(context: &'static str, error: sonar_chat::Error) -> ApiError {
-    if error.is_unfetchable_media() {
-        return ApiError::unprocessable_entity(error.to_report_string(), None);
-    }
     classified_error(context, error.kind(), &error)
 }
 
@@ -242,6 +239,9 @@ fn classified_error(
     match kind {
         sonar_text::ErrorKind::InvalidRequest { param } => {
             invalid_request!(param = param, "{}", error.as_report())
+        }
+        sonar_text::ErrorKind::Unprocessable => {
+            ApiError::unprocessable_entity(error.to_report_string(), None)
         }
         sonar_text::ErrorKind::Unavailable => ApiError::ServiceUnavailable {
             message: error.to_report_string(),
