@@ -68,7 +68,7 @@ async def generate(
     "model",
     [
         "ibm-research/PowerMoE-3b",
-        "sonar/tiny-random-LlamaForCausalLM",
+        "vllm/tiny-random-LlamaForCausalLM",
     ],
 )
 @pytest.mark.parametrize(
@@ -124,7 +124,9 @@ async def test_load(
             data_parallel_backend=data_parallel_backend,
             async_scheduling=async_scheduling,
         )
-        engine = AsyncLLM.from_engine_args(engine_args, stat_loggers=[SimpleStatsLogger])
+        engine = AsyncLLM.from_engine_args(
+            engine_args, stat_loggers=[SimpleStatsLogger]
+        )
         after.callback(engine.shutdown)
 
         # The first request an engine serves pays a few hundred milliseconds of
@@ -152,12 +154,17 @@ async def test_load(
 
         request_ids = [f"request-{i}" for i in range(NUM_REQUESTS)]
 
-        # Create concurrent requests.
+        # Submit the whole burst back to back: until a request finishes, the
+        # router splits by in-flight count alone, regardless of engine speed.
         tasks = []
         for request_id in request_ids:
-            tasks.append(asyncio.create_task(generate(engine, request_id, prompt, output_kind, NUM_EXPECTED_TOKENS)))
-            # Short sleep to ensure that requests are distributed.
-            await asyncio.sleep(0.01)
+            tasks.append(
+                asyncio.create_task(
+                    generate(
+                        engine, request_id, prompt, output_kind, NUM_EXPECTED_TOKENS
+                    )
+                )
+            )
         # Confirm that we got all the EXPECTED tokens from the requests.
         done, pending = await asyncio.wait(tasks, return_when=asyncio.FIRST_EXCEPTION)
         for task in pending:
@@ -165,7 +172,8 @@ async def test_load(
         for task in done:
             num_generated_tokens, request_id = await task
             assert num_generated_tokens == NUM_EXPECTED_TOKENS, (
-                f"{request_id} generated {num_generated_tokens} but expected {NUM_EXPECTED_TOKENS}"
+                f"{request_id} generated {num_generated_tokens} but "
+                f"expected {NUM_EXPECTED_TOKENS}"
             )
 
         assert not engine.output_processor.has_unfinished_requests()
@@ -262,7 +270,7 @@ async def test_dp_prefill_schedule_interval(prefill_schedule_interval: int):
 # When expert_parallel=False: uses non-MoE model (DP replicas as separate engines).
 # When expert_parallel=True: uses MoE model + EP (DPEngineCoreProc, sync pause path).
 
-DP_PAUSE_MODEL = "sonar/tiny-random-LlamaForCausalLM"
+DP_PAUSE_MODEL = "vllm/tiny-random-LlamaForCausalLM"
 DP_PAUSE_MODEL_MOE = "ibm-research/PowerMoE-3b"
 DP_PAUSE_PROMPT = "This is a test of data parallel pause"
 
