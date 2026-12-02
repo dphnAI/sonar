@@ -452,7 +452,7 @@ def _leave_rings_mid_way(worker) -> None:
     for layer in layers.values():
         if layer.use_replayssm:
             layer._replayssm_ring_start.fill_(sonar_config.cache_config.replayssm_buffer_len // 2)
-            for ring in layer.kv_cache[2:]:
+            for ring in layer.kv_cache[2:5]:
                 ring.normal_()
 
 

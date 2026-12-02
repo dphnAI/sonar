@@ -33,7 +33,6 @@ def test_replayssm_does_not_reserve_speculative_state_blocks(use_replayssm, expe
         mamba_type=MambaAttentionBackendEnum.MAMBA2,
         is_kv_cache_tp_replicated=False,
         use_flashinfer_replayssm=False,
-        state_alignment=1,
     )
     sonar_config = SimpleNamespace(
         cache_config=SimpleNamespace(
