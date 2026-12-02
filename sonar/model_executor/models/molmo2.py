@@ -2209,8 +2209,8 @@ class Molmo2ForConditionalGeneration(nn.Module, SupportsMultiModal, SupportsPP, 
         out = []
         for image_features_i, image_tokens_i in zip(image_features_list, image_tokens_list):
             out_features = self.get_language_model().embed_input_ids(image_tokens_i)
-            is_image_patch = image_tokens_i == self.img_patch_id
-            out_features[is_image_patch] = image_features_i
+            patch_indices = (image_tokens_i == self.img_patch_id).nonzero(as_tuple=True)[0]
+            out_features.index_add_(0, patch_indices, image_features_i.to(out_features.dtype))
             out.append(out_features)
         return tuple(out)
 
@@ -2235,8 +2235,8 @@ class Molmo2ForConditionalGeneration(nn.Module, SupportsMultiModal, SupportsPP, 
         out = []
         for image_features_i, video_tokens_i in zip(image_features_list, video_tokens_list):
             out_features = self.get_language_model().embed_input_ids(video_tokens_i)
-            is_image_patch = video_tokens_i == self.img_patch_id
-            out_features[is_image_patch] = image_features_i
+            patch_indices = (video_tokens_i == self.img_patch_id).nonzero(as_tuple=True)[0]
+            out_features.index_add_(0, patch_indices, image_features_i.to(out_features.dtype))
             out.append(out_features)
         return tuple(out)
 
