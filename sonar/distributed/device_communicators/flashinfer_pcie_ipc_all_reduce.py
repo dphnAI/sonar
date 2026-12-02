@@ -17,6 +17,10 @@ import torch
 import torch.distributed as dist
 from torch.distributed import ProcessGroup
 
+from sonar.distributed.device_communicators.custom_all_reduce import (
+    _all_ranks_true,
+    _can_p2p,
+)
 from sonar.distributed.parallel_state import in_the_same_node_as
 from sonar.logger import init_logger
 from sonar.platforms import current_platform
@@ -77,6 +81,17 @@ class FlashInferPcieIpcAllReduce:
         if not all(in_the_same_node_as(tune_group, source_rank=0)):
             logger.warning_once("FlashInfer PCIe IPC all-reduce requires every rank in the TP group to be on one node.")
             return
+        # The IPC workspace maps every peer's buffer, so all ranks need P2P.
+        # Agreed across ranks so every rank raises, rather than some ranks
+        # failing later inside the workspace with a CUDART error.
+        if not _all_ranks_true(tune_group, _can_p2p(self.rank, self.world_size)):
+            raise ValueError(
+                "SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1 requires CUDA peer "
+                f"access between all {self.world_size} TP ranks, which this "
+                "platform does not provide. Unset "
+                "SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC to use another "
+                "all-reduce backend."
+            )
 
         # Setup is deferred until kernel_warmup, where the model hidden size and
         # exact CUDA Graph buckets are known. Until then dispatch falls through.
