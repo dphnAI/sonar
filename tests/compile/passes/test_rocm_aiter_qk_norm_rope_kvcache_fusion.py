@@ -58,8 +58,6 @@ from tests.v1.attention.utils import (
     dense_kv_cache_views,
 )
 
-pytestmark = pytest.mark.skip_global_cleanup
-
 if not is_aiter_found_and_supported():
     pytest.skip(
         "ROCm with supported AITER is required",
@@ -67,15 +65,6 @@ if not is_aiter_found_and_supported():
     )
 
 FP8_DTYPE = current_platform.fp8_dtype()
-
-
-@pytest.fixture(scope="module", autouse=True)
-def module_global_cleanup():
-    # Cleanup once at the end of the module
-    from sonar.distributed import cleanup_dist_env_and_memory
-
-    yield
-    cleanup_dist_env_and_memory()
 
 
 class QKNormRoPEKVCacheTestModel(torch.nn.Module):
