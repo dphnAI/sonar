@@ -413,8 +413,20 @@ class MuseSparkMoE(nn.Module):
         )
         if mega_backend and quant_config is not None and not isinstance(quant_config, ModelOptNvFp4Config):
             raise NotImplementedError("MuseSpark MegaMoE supports BF16 and NVFP4.")
-        self.use_mega_moe = mega_backend
-        self.is_nvfp4_mega_moe = mega_backend and layer_is_nvfp4
+        # The NVFP4 megakernel needs static GEMM2 input scales, so experts
+        # quantized online (nvfp4_per_token) run the stock TRT-LLM experts.
+        online_config = getattr(quant_config, "online_quantization_config", None)
+        online_experts = online_config is not None and bool(
+            online_config.resolve_quant_method_cls(self.post_norm_routed_experts_cls, f"{prefix}.experts")
+        )
+        if mega_backend and online_experts:
+            logger.info_once(
+                "%s is quantized online; running it with TRT-LLM MoE instead of MegaMoE.",
+                prefix,
+                scope="global",
+            )
+        self.use_mega_moe = mega_backend and not online_experts
+        self.is_nvfp4_mega_moe = self.use_mega_moe and layer_is_nvfp4
 
         self.ep_size = get_ep_group().device_group.size()
         self.n_routed_experts = config.num_local_experts
@@ -502,10 +514,9 @@ class MuseSparkMoE(nn.Module):
         self.is_sequence_parallel = is_sequence_parallel_enabled(sonar_config)
         threshold = get_trtllm_token_threshold(sonar_config)
         self.sp_min_tokens = threshold + 1
-        self.use_hybrid_moe = threshold > 0
+        self.use_hybrid_moe = threshold > 0 and self.use_mega_moe
         if self.use_hybrid_moe and (
-            not self.use_mega_moe
-            or self.tp_size not in (4, 8)
+            self.tp_size not in (4, 8)
             or parallel_config.data_parallel_size != 1
             or parallel_config.pipeline_parallel_size != 1
         ):
