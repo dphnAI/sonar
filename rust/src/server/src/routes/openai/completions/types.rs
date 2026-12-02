@@ -18,7 +18,7 @@ use validator::Validate;
 use crate::routes::openai::utils::metrics::{PerRequestMetrics, StreamPerRequestMetrics};
 use crate::routes::openai::utils::types::{
     LogProbs, PromptLogprobs, StreamOptions, StreamResponseEnvelope, StringOrArray, Usage,
-    default_true, deserialize_request_top_k,
+    SonarXargs, default_true, deserialize_request_top_k,
 };
 
 /// The `prompt` of a completions request: one prompt, or a batch of prompts
@@ -251,7 +251,7 @@ pub struct CompletionRequest {
 
     /// Additional request parameters with string or numeric values for custom
     /// extensions
-    pub sonar_xargs: Option<HashMap<String, Value>>,
+    pub sonar_xargs: Option<SonarXargs>,
 
     /// Additional fields
     #[serde(flatten)]

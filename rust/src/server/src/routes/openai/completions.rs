@@ -904,6 +904,7 @@ mod tests {
             stream::iter(vec![
                 Ok(DecodedTextEvent::Start {
                     prompt_token_ids: vec![1].into(),
+                    prompt_cache_usage: Default::default(),
                     prompt_logprobs: None,
                     prompt_token_id_logprobs: None,
                 }),
@@ -997,6 +998,7 @@ mod tests {
         let mut outputs = vec![
             Ok(DecodedTextEvent::Start {
                 prompt_token_ids: vec![1, 2, 3, 4, 5].into(),
+                prompt_cache_usage: Default::default(),
                 prompt_logprobs: None,
                 prompt_token_id_logprobs: None,
             }),
@@ -1221,6 +1223,7 @@ mod tests {
             let last = deltas.len() - 1;
             let events = std::iter::once(Ok(DecodedTextEvent::Start {
                 prompt_token_ids: vec![9].into(),
+                prompt_cache_usage: Default::default(),
                 prompt_logprobs: None,
                 prompt_token_id_logprobs: None,
             }))
@@ -1275,6 +1278,7 @@ mod tests {
         let stream = stream::iter(vec![
             Ok(DecodedTextEvent::Start {
                 prompt_token_ids: vec![1, 2].into(),
+                prompt_cache_usage: Default::default(),
                 prompt_logprobs: None,
                 prompt_token_id_logprobs: None,
             }),
@@ -1345,6 +1349,7 @@ mod tests {
         let stream = stream::iter(vec![
             Ok(DecodedTextEvent::Start {
                 prompt_token_ids: vec![1, 2].into(),
+                prompt_cache_usage: Default::default(),
                 prompt_logprobs: None,
                 prompt_token_id_logprobs: None,
             }),
@@ -1416,6 +1421,7 @@ mod tests {
         let stream = stream::iter(vec![
             Ok(DecodedTextEvent::Start {
                 prompt_token_ids: vec![1, 2].into(),
+                prompt_cache_usage: Default::default(),
                 prompt_logprobs: None,
                 prompt_token_id_logprobs: None,
             }),
@@ -1475,6 +1481,7 @@ mod tests {
         let stream = stream::iter(vec![
             Ok(DecodedTextEvent::Start {
                 prompt_token_ids: vec![9707].into(),
+                prompt_cache_usage: Default::default(),
                 prompt_logprobs: None,
                 prompt_token_id_logprobs: None,
             }),
@@ -1537,6 +1544,7 @@ mod tests {
         let stream = stream::iter(vec![
             Ok(DecodedTextEvent::Start {
                 prompt_token_ids: vec![1, 2].into(),
+                prompt_cache_usage: Default::default(),
                 prompt_logprobs: None,
                 prompt_token_id_logprobs: None,
             }),
@@ -1633,6 +1641,7 @@ mod tests {
         let stream = stream::iter(vec![
             Ok(DecodedTextEvent::Start {
                 prompt_token_ids: vec![9707].into(),
+                prompt_cache_usage: Default::default(),
                 prompt_logprobs: None,
                 prompt_token_id_logprobs: None,
             }),
@@ -1727,6 +1736,7 @@ mod tests {
         let stream = stream::iter(vec![
             Ok(DecodedTextEvent::Start {
                 prompt_token_ids: prompt_token_ids.clone().into(),
+                prompt_cache_usage: Default::default(),
                 prompt_logprobs: None,
                 prompt_token_id_logprobs: None,
             }),
@@ -1778,6 +1788,7 @@ mod tests {
         let stream = stream::iter(vec![
             Ok(DecodedTextEvent::Start {
                 prompt_token_ids: prompt_token_ids.into(),
+                prompt_cache_usage: Default::default(),
                 prompt_logprobs: None,
                 prompt_token_id_logprobs: None,
             }),
@@ -1836,6 +1847,7 @@ mod tests {
         let stream = stream::iter(vec![
             Ok(DecodedTextEvent::Start {
                 prompt_token_ids: vec![9707].into(),
+                prompt_cache_usage: Default::default(),
                 prompt_logprobs: None,
                 prompt_token_id_logprobs: None,
             }),
@@ -1898,6 +1910,7 @@ mod tests {
         let stream = stream::iter(vec![
             Ok(DecodedTextEvent::Start {
                 prompt_token_ids: vec![b'H'.into(), b'i'.into()].into(),
+                prompt_cache_usage: Default::default(),
                 prompt_logprobs: Some(DecodedPromptLogprobs {
                     first_token_id: b'H'.into(),
                     first_token: "H".to_string(),
@@ -1944,6 +1957,7 @@ mod tests {
         let stream = stream::iter(vec![
             Ok(DecodedTextEvent::Start {
                 prompt_token_ids: vec![1, 2].into(),
+                prompt_cache_usage: Default::default(),
                 prompt_logprobs: None,
                 prompt_token_id_logprobs: None,
             }),
@@ -1990,6 +2004,7 @@ mod tests {
         let stream = stream::iter(vec![
             Ok(DecodedTextEvent::Start {
                 prompt_token_ids: vec![1, 2].into(),
+                prompt_cache_usage: Default::default(),
                 prompt_logprobs: Some(DecodedPromptLogprobs {
                     first_token_id: 1,
                     first_token: "he".to_string(),

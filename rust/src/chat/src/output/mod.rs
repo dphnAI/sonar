@@ -7,7 +7,7 @@ use std::sync::Arc;
 use futures::Stream;
 use sonar_engine_core_client::protocol::output::RequestSpecDecodeMetrics;
 use sonar_engine_core_client::protocol::tensor::WireNdArray;
-use sonar_llm::{RequestTimestamps, WeightVersionSpan};
+use sonar_llm::{PromptCacheUsage, RequestTimestamps, WeightVersionSpan};
 use sonar_parser::output_grammar::BuiltOutputGrammar;
 use sonar_text::output::{DecodedLogprobs, DecodedPromptLogprobs, DecodedTextEvent};
 use trait_set::trait_set;
@@ -35,6 +35,7 @@ pub(crate) use structural_tag::apply_output_grammar;
 pub(crate) enum AssistantEvent {
     Start {
         prompt_token_ids: Arc<[u32]>,
+        prompt_cache_usage: PromptCacheUsage,
         prompt_logprobs: Option<DecodedPromptLogprobs>,
     },
     TextDelta {

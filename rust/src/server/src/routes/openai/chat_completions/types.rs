@@ -22,7 +22,7 @@ use crate::routes::openai::utils::structured_outputs::ResponseFormat;
 use crate::routes::openai::utils::types::{
     ChatLogProbs, ChatMessage, ContentPart, FunctionCallResponse, PromptLogprobs, ReasoningEffort,
     StreamOptions, StreamResponseEnvelope, StringOrArray, Tool, ToolCall, ToolCallDelta,
-    ToolChoice, Usage, default_true, deserialize_request_top_k,
+    ToolChoice, Usage, SonarXargs, default_true, deserialize_request_top_k,
 };
 
 /// Sonar-compatible request type for the Chat Completions API.
@@ -268,7 +268,7 @@ pub struct ChatCompletionRequest {
 
     /// Additional request parameters with string or numeric values for custom
     /// extensions
-    pub sonar_xargs: Option<HashMap<String, Value>>,
+    pub sonar_xargs: Option<SonarXargs>,
 
     /// Parameters for detecting repetitive N-gram patterns in output tokens
     pub repetition_detection: Option<RepetitionDetectionParams>,

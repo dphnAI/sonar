@@ -14,6 +14,7 @@ use crate::lora::LoraModelResolution;
 use crate::render::RenderContext;
 use crate::routes::openai::completions::validate;
 use crate::routes::openai::utils::structured_outputs::convert_from_response_format_value;
+use crate::routes::openai::utils::types::SonarXargs;
 use crate::routes::openai::utils::{resolve_generation_prompt_truncation, resolve_n};
 use crate::utils::{
     ResolvedRequestContext, convert_logit_bias, merge_ec_transfer_params, merge_kv_transfer_params,
@@ -132,7 +133,7 @@ pub(crate) fn prepare_completion_request(
     let session_id = resolve_session_id(
         &ctx,
         request.session_id.as_deref(),
-        request.sonar_xargs.as_ref(),
+        request.sonar_xargs.as_ref().map(SonarXargs::as_map),
     );
 
     let echo = request.echo;
@@ -186,7 +187,10 @@ pub(crate) fn prepare_completion_request(
             skip_reading_prefix_cache: None,
             routed_experts_prompt_start: request.routed_experts_prompt_start,
             sonar_xargs: merge_kv_transfer_params(
-                merge_ec_transfer_params(request.sonar_xargs, request.ec_transfer_params.as_ref()),
+                merge_ec_transfer_params(
+                    request.sonar_xargs.map(SonarXargs::into_inner),
+                    request.ec_transfer_params.as_ref(),
+                ),
                 request.kv_transfer_params.as_ref(),
             ),
             stream_interval: request.stream_interval,

@@ -1138,6 +1138,7 @@ fn decoded_completion_stream(
 ) -> Result<Pin<Box<dyn Stream<Item = sonar_chat::Result<DecodedTextEvent>> + Send>>> {
     let mut events = vec![DecodedTextEvent::Start {
         prompt_token_ids: Arc::from(prompt_token_ids.clone().into_boxed_slice()),
+        prompt_cache_usage: Default::default(),
         prompt_logprobs: None,
         prompt_token_id_logprobs: None,
     }];

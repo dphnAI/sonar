@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+use std::collections::HashMap;
 use std::fmt;
 use std::marker::PhantomData;
 use std::slice;
@@ -41,6 +42,65 @@ where
         Some(value) => sonar_text::normalize_top_k(value)
             .map(|value| Some(value.unwrap_or(0)))
             .map_err(serde::de::Error::custom),
+    }
+}
+
+/// `sonar_xargs` request parameters for custom extensions.
+///
+/// Values are strings or numbers, or lists of those, as Python types the field
+/// on every endpoint. Booleans become `1` and `0`, as pydantic coerces them to
+/// integers.
+///
+/// These rules exist only for Python parity, and it is unclear they are worth
+/// keeping. The custom args RFC (#17191) settled on arbitrary values, each
+/// extension validates the values it reads, and the engine passes the map
+/// through untouched. Clients already work around the rules by sending objects
+/// as JSON strings.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct SonarXargs(HashMap<String, Value>);
+
+impl SonarXargs {
+    pub fn as_map(&self) -> &HashMap<String, Value> {
+        &self.0
+    }
+
+    pub fn into_inner(self) -> HashMap<String, Value> {
+        self.0
+    }
+}
+
+impl<'de> Deserialize<'de> for SonarXargs {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: Deserializer<'de>,
+    {
+        fn scalar(value: Value) -> Option<Value> {
+            match value {
+                Value::Bool(value) => Some(u8::from(value).into()),
+                Value::String(_) | Value::Number(_) => Some(value),
+                Value::Null | Value::Array(_) | Value::Object(_) => None,
+            }
+        }
+
+        HashMap::<String, Value>::deserialize(deserializer)?
+            .into_iter()
+            .map(|(key, value)| {
+                let value = match value {
+                    Value::Array(items) => {
+                        items.into_iter().map(scalar).collect::<Option<Vec<_>>>().map(Value::Array)
+                    }
+                    value => scalar(value),
+                };
+                value.map(|value| (key.clone(), value)).ok_or_else(|| {
+                    de::Error::custom(format!(
+                        "sonar_xargs value for `{key}` must be a string, number, or boolean, \
+                         or a list of those values"
+                    ))
+                })
+            })
+            .collect::<Result<_, _>>()
+            .map(Self)
     }
 }
 
@@ -108,7 +168,31 @@ mod tests {
     use serde_json::{Value, json};
     use sonar_chat::ChatTool;
 
-    use super::{ChatMessage, Function, ImageDetail, ImageUrl};
+    use super::{ChatMessage, Function, ImageDetail, ImageUrl, SonarXargs};
+
+    /// Like pydantic, booleans become `1` and `0`, while null, objects, and
+    /// nested lists are rejected.
+    #[test]
+    fn sonar_xargs_coerces_booleans_and_rejects_non_scalar_values() {
+        let xargs: SonarXargs = serde_json::from_value(json!({
+            "label": "a", "size": 3, "ratio": 0.5, "flag": true, "ids": [1, "b", false],
+        }))
+        .unwrap();
+        assert_eq!(
+            json!(xargs),
+            json!({"label": "a", "size": 3, "ratio": 0.5, "flag": 1, "ids": [1, "b", 0]})
+        );
+
+        for value in [
+            json!(null),
+            json!({"nested": 1}),
+            json!([[1]]),
+            json!([null]),
+        ] {
+            let error = serde_json::from_value::<SonarXargs>(json!({"arg": value})).unwrap_err();
+            assert!(error.to_string().contains("`arg` must be"), "{error}");
+        }
+    }
 
     /// An omitted or `null` schema means none, and is echoed back as `null`.
     #[test]

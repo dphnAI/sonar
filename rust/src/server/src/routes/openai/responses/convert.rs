@@ -38,7 +38,9 @@ use crate::routes::openai::utils::resolve_generation_prompt_truncation;
 use crate::routes::openai::utils::structured_outputs::{
     JsonSchemaFormat, ResponseFormat, convert_from_response_format,
 };
-use crate::routes::openai::utils::types::{FunctionChoice, ToolChoiceValue, ToolReference};
+use crate::routes::openai::utils::types::{
+    FunctionChoice, ToolChoiceValue, ToolReference, SonarXargs,
+};
 use crate::utils::{
     ResolvedRequestContext, convert_logit_bias, merge_ec_transfer_params, merge_kv_transfer_params,
     resolve_session_id,
@@ -205,7 +207,11 @@ pub(crate) fn prepare_responses_request(
             )
         })?;
 
-    let session_id = resolve_session_id(&ctx, session_id.as_deref(), sonar_xargs.as_ref());
+    let session_id = resolve_session_id(
+        &ctx,
+        session_id.as_deref(),
+        sonar_xargs.as_ref().map(SonarXargs::as_map),
+    );
     let truncation = truncation.unwrap_or_default();
     let prompt_truncation = response_prompt_truncation(truncation)?;
 
@@ -239,7 +245,10 @@ pub(crate) fn prepare_responses_request(
             structured_outputs,
             skip_reading_prefix_cache: None,
             sonar_xargs: merge_kv_transfer_params(
-                merge_ec_transfer_params(sonar_xargs, ec_transfer_params.as_ref()),
+                merge_ec_transfer_params(
+                    sonar_xargs.map(SonarXargs::into_inner),
+                    ec_transfer_params.as_ref(),
+                ),
                 kv_transfer_params.as_ref(),
             ),
             ..SamplingParams::default()
