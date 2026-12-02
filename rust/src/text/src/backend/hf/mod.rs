@@ -238,7 +238,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use serde_json::{Map, Value};
-    use sonar_tokenizer::Tokenizer;
+    use sonar_tokenizer::{AddedTokens, Tokenizer};
 
     use super::{
         GenerationConfig, GenerationConfigMode, HfTextBackend, HfTokenizerConfig, ModelConfig,
@@ -250,16 +250,13 @@ mod tests {
     struct FakeTokenizer;
 
     impl Tokenizer for FakeTokenizer {
-        fn encode(
+        fn encode_with(
             &self,
             _text: &str,
             _add_special_tokens: bool,
+            _added_tokens: AddedTokens,
         ) -> sonar_tokenizer::Result<Vec<u32>> {
             Ok(vec![])
-        }
-
-        fn encode_ordinary(&self, text: &str) -> sonar_tokenizer::Result<Vec<u32>> {
-            self.encode(text, false)
         }
 
         fn decode(

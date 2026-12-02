@@ -521,8 +521,8 @@ mod tests {
     use super::{CONTENT_TEXT, CONTENT_THINKING, END_MESSAGE, InklingUnifiedParser, MESSAGE_MODEL};
     use crate::tool::Tool;
     use crate::unified::{UnifiedParser, UnifiedParserEvent, UnifiedParserOutput};
-    use sonar_tokenizer::{DecodedText, TokenAnchor, TokenAttribution, Tokenizer};
     use thiserror_ext::AsReport;
+    use sonar_tokenizer::{AddedTokens, DecodedText, TokenAnchor, TokenAttribution, Tokenizer};
 
     /// One token per character; `inkling2` adds Inkling2's native
     /// `<|content_xml|>` spelling.
@@ -531,16 +531,13 @@ mod tests {
     }
 
     impl Tokenizer for FakeTokenizer {
-        fn encode(
+        fn encode_with(
             &self,
             text: &str,
             _add_special_tokens: bool,
+            _added_tokens: AddedTokens,
         ) -> sonar_tokenizer::Result<Vec<u32>> {
             Ok(text.chars().map(u32::from).collect())
-        }
-
-        fn encode_ordinary(&self, text: &str) -> sonar_tokenizer::Result<Vec<u32>> {
-            self.encode(text, false)
         }
 
         fn decode(
@@ -949,16 +946,13 @@ mod tests {
         struct MissingTokenizer;
 
         impl Tokenizer for MissingTokenizer {
-            fn encode(
+            fn encode_with(
                 &self,
                 _text: &str,
                 _add_special_tokens: bool,
+                _added_tokens: AddedTokens,
             ) -> sonar_tokenizer::Result<Vec<u32>> {
                 Ok(vec![])
-            }
-
-            fn encode_ordinary(&self, text: &str) -> sonar_tokenizer::Result<Vec<u32>> {
-                self.encode(text, false)
             }
 
             fn decode(
