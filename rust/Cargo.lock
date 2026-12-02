@@ -6351,6 +6351,7 @@ dependencies = [
 name = "vllm-mm-cache"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "parking_lot",
  "rmp-serde",
  "rmpv",
