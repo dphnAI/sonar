@@ -153,8 +153,12 @@ def _run_prims_ts_nosync(query, kv, rows, valid):
         qk_rope_head_dim=64,
         kv_cache_format="native",
     )
-    size = get_prims_ts_sparse_mla_decode_workspace_size(device, batch, PADDED, return_lse=True, **kwargs)
-    plan = BatchSparseMLADecodePagedTSWrapper(torch.empty(size, dtype=torch.uint8, device=device))
+    size = get_prims_ts_sparse_mla_decode_workspace_size(
+        device, batch, PADDED, return_lse=True, **kwargs
+    )
+    plan = BatchSparseMLADecodePagedTSWrapper(
+        torch.empty(size, dtype=torch.uint8, device=device)
+    )
     plan.plan(device, batch, PADDED, return_lse=True, **kwargs)
     latent = torch.empty(batch, PADDED, LATENT, dtype=torch.bfloat16, device=device)
     lse = torch.empty(batch, PADDED, dtype=torch.float32, device=device)
@@ -202,7 +206,9 @@ def test_sparse_error_within_flashinfer(counts):
         e_ours = ((ours[b, :HEADS].float() - exact[b]) / scale).pow(2).mean().sqrt()
         e_fi = ((theirs[b, :HEADS].float() - exact[b]) / scale).pow(2).mean().sqrt()
         assert e_ours <= 1.25 * e_fi + 1e-4, (b, float(e_ours), float(e_fi))
-        torch.testing.assert_close(ours_lse[b, :HEADS], theirs_lse[b, :HEADS], atol=2e-3, rtol=1e-4)
+        torch.testing.assert_close(
+            ours_lse[b, :HEADS], theirs_lse[b, :HEADS], atol=2e-3, rtol=1e-4
+        )
 
 
 def test_sparse_push_into_value_mailbox():
@@ -275,8 +281,8 @@ LAYOUT_COUNTS = {
 
 def test_sparse_layout_policy():
     """Two head tiles per CTA and the bulk exchange only for the pushing DCP16
-    decode at 7-8 rows (one wave of clusters instead of two); every other shape
-    keeps the one-tile kernel."""
+    decode at 7-8 rows (one wave of clusters instead of two) and the DCP8 decode
+    at 5-15 rows; every other shape keeps the one-tile kernel."""
     from sonar.models.kimi_k3.nvidia.specialized_decode.cutedsl.dsa.attn_sparse import (
         sparse_layout,
     )
@@ -284,13 +290,17 @@ def test_sparse_layout_policy():
     for batch in range(1, 9):
         wide = (2, True) if batch >= 7 else (1, False)
         assert sparse_layout(batch, HEADS, (DCP16_OWNERS, DCP16)) == wide
-        assert sparse_layout(batch, HEADS, (12, 8)) == (1, False)
+        dcp8 = (2, True) if batch >= 5 else (1, False)
+        assert sparse_layout(batch, HEADS, (12, 8)) == dcp8
         assert sparse_layout(batch, HEADS, None) == (1, False)
     assert sparse_layout(8, 80, (5, DCP16)) == (1, True)  # 80 % 32: one tile
 
 
-def _pushed_mailboxes(counts, tiles, bulk, seed):
-    """The DCP16 pushing decode of `counts` rows with `tiles` / `bulk`: every
+def _pushed_mailboxes(
+    counts, tiles, bulk, seed, px=False, owners=DCP16_OWNERS, dcp=DCP16
+):
+    """The pushing decode of `counts` rows over `dcp` ranks (`owners` heads each,
+    DCP16 by default) with `tiles` / `bulk` (`px`: SparseDcpDecodePx instead): every
     owner's partial and LSE mailbox and the q mailbox after it."""
     from types import SimpleNamespace
 
@@ -300,7 +310,7 @@ def _pushed_mailboxes(counts, tiles, bulk, seed):
     )
     from sonar.models.kimi_k3.nvidia.specialized_decode.cutedsl.mla.dcp import PAIR_SENT
 
-    owners, dcp, parity, rank = DCP16_OWNERS, DCP16, 1, 5
+    parity, rank = 1, 5
     query, kv, rows, valid = _inputs(counts, seed=seed)
     batch = len(counts)
     shape = (dcp, 2, dcp, CAP, owners, LATENT)
@@ -313,7 +323,9 @@ def _pushed_mailboxes(counts, tiles, bulk, seed):
         lse_peers=torch.tensor([lboxes[o].data_ptr() for o in range(dcp)], **i64),
     )
     push = (owners, dcp)
-    kernel = compile_sparse(batch, HEADS, PADDED, WIDTH, CAP, 0, push=push, tiles=tiles, bulk=bulk)
+    kernel = compile_sparse(
+        batch, HEADS, PADDED, WIDTH, CAP, 0, push=push, tiles=tiles, bulk=bulk, px=px
+    )
     out = torch.zeros(batch, PADDED, LATENT, dtype=torch.bfloat16, device="cuda")
     out_lse = torch.zeros(batch, PADDED, device="cuda")
     scale_log2 = SOFTMAX * Q_SCALE * K_SCALE * math.log2(math.e)
@@ -325,7 +337,9 @@ def _pushed_mailboxes(counts, tiles, bulk, seed):
 
 @pytest.mark.parametrize("counts", list(LAYOUT_COUNTS))
 @pytest.mark.parametrize("batch", [7, 8])
-@pytest.mark.parametrize("tiles,bulk", [(2, False), (1, True), (2, True)], ids=["tiles2", "bulk", "both"])
+@pytest.mark.parametrize(
+    "tiles,bulk", [(2, False), (1, True), (2, True)], ids=["tiles2", "bulk", "both"]
+)
 def test_sparse_layouts_match_one_tile(tiles, bulk, batch, counts):
     """Two head tiles per CTA and the bulk cluster exchange change only which CTA
     and warp computes a head and how the partials move: the pushed rows, LSEs and
@@ -334,6 +348,20 @@ def test_sparse_layouts_match_one_tile(tiles, bulk, batch, counts):
     seed = 3 + batch
     want = _pushed_mailboxes(LAYOUT_COUNTS[counts][:batch], 1, False, seed)
     got = _pushed_mailboxes(LAYOUT_COUNTS[counts][:batch], tiles, bulk, seed)
+    for tensor, ref in zip(got, want):
+        assert torch.equal(tensor.view(torch.uint8), ref.view(torch.uint8))
+
+
+@pytest.mark.parametrize("counts", list(LAYOUT_COUNTS))
+@pytest.mark.parametrize("batch", [7, 8])
+def test_sparse_px_matches_partials_exchange(batch, counts):
+    """SparseDcpDecodePx exchanges each split's P before PV instead of the FP32
+    partials after it: the pushed rows, LSEs and the q mailbox re-arm match the
+    two-tile bulk decode byte for byte (DCP16 shapes)."""
+    seed = 3 + batch
+    rows = LAYOUT_COUNTS[counts][:batch]
+    want = _pushed_mailboxes(rows, 2, True, seed)
+    got = _pushed_mailboxes(rows, 2, True, seed, px=True)
     for tensor, ref in zip(got, want):
         assert torch.equal(tensor.view(torch.uint8), ref.view(torch.uint8))
 
@@ -351,7 +379,9 @@ def test_sparse_layouts_match_one_tile_latent(batch):
     scale_log2 = SOFTMAX * Q_SCALE * K_SCALE * math.log2(math.e)
     outs = []
     for tiles, bulk in ((1, False), (2, True), (2, False)):
-        kernel = compile_sparse(batch, HEADS, PADDED, WIDTH, CAP, 0, tiles=tiles, bulk=bulk)
+        kernel = compile_sparse(
+            batch, HEADS, PADDED, WIDTH, CAP, 0, tiles=tiles, bulk=bulk
+        )
         latent = torch.full((batch, PADDED, LATENT), float("nan"), device="cuda")
         latent = latent.bfloat16()
         lse = torch.full((batch, PADDED), float("nan"), device="cuda")
@@ -363,9 +393,38 @@ def test_sparse_layouts_match_one_tile_latent(batch):
         assert torch.equal(lse.view(torch.int32), outs[0][1].view(torch.int32))
 
 
+# DCP8 (TP8 + DCP8, DSpark k = 4): 12 owner heads of the 96 gathered heads, 8
+# sources; one to three requests are 5, 10 and 15 rows.
+DCP8_OWNERS, DCP8 = 12, 8
+LAYOUT8_COUNTS = {
+    "dcp8": [256, 241, 270, 229, 263, 251, 248, 260, 233, 266, 244, 258, 237, 271, 249],
+    "full": [384] * 15,
+    "chunks": [520, 300, 0, 1, 257, 128, 2048, 64, 384, 0, 700, 33, 1024, 255, 96],
+}
+
+
+@pytest.mark.parametrize("counts", list(LAYOUT8_COUNTS))
+@pytest.mark.parametrize("batch", [5, 10, 15])
+def test_sparse_layouts_match_one_tile_dcp8(batch, counts):
+    """The DCP8 entries of SPARSE_TILES / SPARSE_BULK (two head tiles per CTA and
+    the bulk exchange at 5-15 rows, on by default): the pushed rows, LSEs and the
+    q mailbox re-arm match the one-tile kernel byte for byte."""
+    from sonar.models.kimi_k3.nvidia.specialized_decode.cutedsl.dsa.attn_sparse import (
+        sparse_layout,
+    )
+
+    assert sparse_layout(batch, HEADS, (DCP8_OWNERS, DCP8)) == (2, True)
+    seed, rows = 11 + batch, LAYOUT8_COUNTS[counts][:batch]
+    want = _pushed_mailboxes(rows, 1, False, seed, owners=DCP8_OWNERS, dcp=DCP8)
+    got = _pushed_mailboxes(rows, 2, True, seed, owners=DCP8_OWNERS, dcp=DCP8)
+    for tensor, ref in zip(got, want):
+        assert torch.equal(tensor.view(torch.uint8), ref.view(torch.uint8))
+
+
 def test_dcp_value_rows_policy():
     """DcpValue `pushed` merges with one CTA per (head, 2 rows) only for DCP16 at
-    7-8 rows; every other shape keeps one CTA per (head, 16 rows)."""
+    7-8 rows and DCP8 at 5-15 rows; every other shape keeps one CTA per (head, 16
+    rows)."""
     from sonar.models.kimi_k3.nvidia.specialized_decode.cutedsl.mla.dcp import DcpValue
 
     def value(size, batch, pushed=True, **kw):
@@ -377,15 +436,17 @@ def test_dcp_value_rows_policy():
         dcp16 = value(DCP16, batch)
         assert dcp16.rows_per_cta == rows
         assert dcp16.grid == ((6, -(-batch // 2), 1) if rows else (6, 1, 1))
-        assert value(8, batch).rows_per_cta == 0
+        assert value(8, batch).rows_per_cta == (2 if batch >= 5 else 0)
         assert value(DCP16, batch, pushed=False).rows_per_cta == 0
     assert value(DCP16, 8, rows_per_cta=1).grid == (6, 8, 1)
 
 
-def _value_outputs(batch, rows_per_cta, seed=4):
-    """DcpValue `pushed` (DCP16, owner of 6 heads) over a filled "bf16" mailbox of
-    16 sources (source 3 of row 2 empty: LSE only; row 1 inactive): the gated
-    output and the mailbox after the merge (re-armed)."""
+def _value_outputs(
+    batch, rows_per_cta, seed=4, poll_all=None, heads=DCP16_OWNERS, size=DCP16
+):
+    """DcpValue `pushed` (DCP16, owner of 6 heads, by default) over a filled "bf16"
+    mailbox of `size` sources (source 3 of row 2 empty: LSE only; row 1 inactive):
+    the gated output and the mailbox after the merge (re-armed)."""
     from sonar.models.kimi_k3.nvidia.specialized_decode.cutedsl.common.host import (
         layout,
         stream,
@@ -398,7 +459,7 @@ def _value_outputs(batch, rows_per_cta, seed=4):
     )
 
     g = torch.Generator(device="cuda").manual_seed(seed)
-    heads, size, gathered = DCP16_OWNERS, DCP16, DCP16_OWNERS * DCP16
+    gathered = heads * size
     pitch = 2112 + heads * 128 + 160
     w_uv = (torch.randn(heads, 128, 512, generator=g, device="cuda") / 20).bfloat16()
     w_uv = w_uv.transpose(1, 2)
@@ -431,7 +492,16 @@ def _value_outputs(batch, rows_per_cta, seed=4):
     out = torch.full((batch, heads * 128), float("nan"), device="cuda").bfloat16()
     gate = projected[:, 2112:]
     args = heads, size, batch, CAP, layout(w_uv), pitch, 0, 148, 1, PADDED
-    kernel = compile_value(*args, False, False, "bf16", False, True, rows_per_cta=rows_per_cta)
+    kernel = compile_value(
+        *args,
+        False,
+        False,
+        "bf16",
+        False,
+        True,
+        rows_per_cta=rows_per_cta,
+        poll_all=poll_all,
+    )
     kernel(
         to_cute(latent),
         to_cute(rows_lse, 4),
@@ -459,14 +529,30 @@ def cutlass_int(value):
     return cutlass.Int32(value)
 
 
+@pytest.mark.parametrize("poll_all", [False, True])
 @pytest.mark.parametrize("rows_per_cta", [1, 2, 3, 4])
 @pytest.mark.parametrize("batch", [3, 8])
-def test_dcp_value_rows_match_tiles(batch, rows_per_cta):
+def test_dcp_value_rows_match_tiles(batch, rows_per_cta, poll_all):
     """DcpValue `pushed` with one CTA per (head, rows_per_cta rows) merges every
-    value with the operations and order of one CTA per (head, 16 rows): the gated
-    output and the re-armed mailbox match byte for byte."""
+    value with the operations and order of one CTA per (head, 16 rows), whether it
+    polls a row's sources one by one or together: the gated output and the
+    re-armed mailbox match byte for byte."""
     want = _value_outputs(batch, 0)
-    got = _value_outputs(batch, rows_per_cta)
+    got = _value_outputs(batch, rows_per_cta, poll_all=poll_all)
+    assert torch.equal(got[0].view(torch.int16), want[0].view(torch.int16))
+    assert torch.all(got[0][1] == 0)  # the inactive row
+    for tensor, ref in zip(got[1:], want[1:]):
+        assert torch.equal(tensor.view(torch.int32), ref.view(torch.int32))
+
+
+@pytest.mark.parametrize("rows_per_cta", [1, 2, 3, 4])
+@pytest.mark.parametrize("batch", [5, 10, 15])
+def test_dcp_value_rows_match_tiles_dcp8(batch, rows_per_cta):
+    """The same at DCP8 (12 owner heads, 8 sources) for the 5-15-row batches whose
+    VALUE_ROWS entry (2 rows per CTA) is on by default."""
+    dcp8 = dict(heads=DCP8_OWNERS, size=DCP8)
+    want = _value_outputs(batch, 0, **dcp8)
+    got = _value_outputs(batch, rows_per_cta, **dcp8)
     assert torch.equal(got[0].view(torch.int16), want[0].view(torch.int16))
     assert torch.all(got[0][1] == 0)  # the inactive row
     for tensor, ref in zip(got[1:], want[1:]):

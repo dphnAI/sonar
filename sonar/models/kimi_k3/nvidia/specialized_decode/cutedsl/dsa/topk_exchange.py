@@ -57,6 +57,7 @@ import torch
 from cutlass import Int32, Int64, Uint16, Uint32, Uint64
 from cutlass.cute.runtime import make_fake_stream
 
+import sonar.envs as envs
 from sonar.cute_utils import recast_val
 from sonar.models.kimi_k3.nvidia.ops.dcp_topk_merge import (
     LOCAL_INDEX_BITS,
@@ -77,7 +78,7 @@ LL64 = os.environ.get("SONAR_KIMI_K3_DSA_LL64", "1") != "0"
 # docstring) or "radix" (the #63 select, every other shape). Set where "digits"
 # shortened the merge's tail after the push in a one-GPU A/B of the LocalTopk
 # push -> merge chain (DCP16, 8 rows, 32K-512K contexts, the first or the last
-# source rank landing last).
+# source rank landing last). DCP8 takes "digits" only through DIGITS_HALF below.
 MERGE_SELECT = {16: "1-8:digits"}
 DIGIT_BINS = 2048  # "digits": the score's top 11 bits
 DIGIT_LOW = 32  # then its low 5 bits
@@ -88,6 +89,34 @@ TIE_REGS = 8  # ties ranked by ballots: up to 32 per register
 # Tunable; set from a one-GPU sweep.
 TIE_OWN = 8
 TABLE_CAP = 1024  # block-table columns staged in shared memory
+# "digits" round 1, batch tables per DCP size (1: on): a lane's bit-plane pair and B'
+# pairs are re-polled together (every pass reloads all of them) instead of one pair
+# after another, so pairs landing late cost one reload round, not one each. The same
+# words (bit for bit). DCP16: set by a 16-rank decode-step A/B.
+MERGE_SETTLE_ALL = {16: "1-8:1"}
+# SONAR_KIMI_K3_LOW_LATENCY_DECODE=1: the "digits" round 1 (with the re-poll of all
+# pairs) also where the DCP world is half the CTA's warps (DCP8): warp w < W owns source
+# rank w, the other warps read this rank's own source (it lands first) and drop its
+# keys, so they only take part in the scans. The same rows, counts, saturation word and
+# rescue (bit for bit). Rows up to DIGITS_HALF_ROWS. Opt-in; default off.
+DIGITS_HALF = envs.SONAR_KIMI_K3_LOW_LATENCY_DECODE
+DIGITS_HALF_ROWS = 48
+
+
+def digits_half(world) -> bool:
+    """Whether the "digits" form serves `world` ranks on half the warps
+    (SONAR_KIMI_K3_LOW_LATENCY_DECODE)."""
+    return DIGITS_HALF and 2 * world == TB // _WARP
+
+
+def merge_settle_all(rows, world, digits) -> bool:
+    """Whether the "digits" merge of `rows` rows over `world` ranks re-polls its
+    pairs together (MERGE_SETTLE_ALL)."""
+    if not digits:
+        return False
+    if digits_half(world) and rows <= DIGITS_HALF_ROWS:
+        return True
+    return batch_table(MERGE_SETTLE_ALL.get(world, "")).get(rows, 0) == 1
 
 
 def merge_select(rows, topk, local_topk, world, emit_ids) -> str:
@@ -96,8 +125,11 @@ def merge_select(rows, topk, local_topk, world, emit_ids) -> str:
     an even number of 32-pair groups per rank, a rank's keys within one 512-key
     stride, the rows only), else "radix"."""
     kind = batch_table(MERGE_SELECT.get(world, "")).get(rows, "radix")
+    half = digits_half(world)
+    if half and rows <= DIGITS_HALF_ROWS:
+        kind = "digits"
     fits = (
-        world == TB // _WARP
+        (world == TB // _WARP or half)
         and local_topk % 64 == 0
         and local_topk <= TB
         and local_topk < topk < world * local_topk
@@ -246,9 +278,12 @@ def reserve(group, device, world, rank, rows, local_topk):
 
 
 @functools.cache
-def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=False):
+def build_merge(
+    rows, topk, local_topk, world, block_size, emit_ids, digits=False, settle_all=False
+):
     """`ExchangeMerge` of `rows` rows (see the module docstring); `digits`:
-    its "digits" first round (`merge_select`)."""
+    its "digits" first round (`merge_select`); `settle_all`: that round re-polls a
+    lane's pairs together (`merge_settle_all`)."""
     from sonar.models.kimi_k3.nvidia.ops.dcp_topk_merge import kernels as stock
 
     from .indexer import low_digit, shared_add, shared_or, warp_inclusive
@@ -256,7 +291,7 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
     assert world <= 16 and local_topk < topk and block_size > 0
     assert stock._TB_SIZE == TB
     assert not digits or (
-        world == TB // _WARP
+        (world == TB // _WARP or 2 * world == TB // _WARP)
         and local_topk % 64 == 0
         and local_topk <= TB
         and topk < world * local_topk
@@ -264,6 +299,7 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
         and not emit_ids
     )
     n, tb = local_topk, TB
+    settle_all_pairs = bool(digits and settle_all)
     num_bins, num_warps = stock._NUM_BINS, TB // _WARP
     pairs = ll_pairs(n)
     num_r1 = world * n
@@ -307,6 +343,32 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
         return w0, w1
 
     @cute.jit
+    def settle_lane_pairs(base: Int64, plane_address: Int64, lane, pv, epoch: Uint32):
+        """`settle` of a lane's B' pairs (rows 0 .. groups - 1 of `pv`, at base +
+        (lane + 32 m) * 16) and its bit-plane pair (row groups, at plane_address),
+        every pass reloading all of them."""
+        bad = Uint32(0)
+        for m in cutlass.range_constexpr(groups + 1):
+            bad = bad | (pv[m, 1] ^ epoch) | (pv[m, 3] ^ epoch)
+        if bad != Uint32(0):
+            start = stock._globaltimer()
+            while bad != Uint32(0):
+                bad = Uint32(0)
+                for m in cutlass.range_constexpr(groups + 1):
+                    address = plane_address
+                    if cutlass.const_expr(m < groups):
+                        address = base + Int64(lane + Int32(32 * m)) * 16
+                    w0, e0, w1, e1 = ll_load_pair(address)
+                    pv[m, 0] = w0
+                    pv[m, 1] = e0
+                    pv[m, 2] = w1
+                    pv[m, 3] = e1
+                    bad = bad | (e0 ^ epoch) | (e1 ^ epoch)
+                if stock._globaltimer() - start > Int64(stock._SPIN_TIMEOUT_NS):
+                    cute.printf("DCP top-k exchange timeout epoch=%d\n", epoch)
+                    stock._trap()
+
+    @cute.jit
     def top_digit(
         counts, per_lane: cutlass.Constexpr[int], need: Uint32, warp, lane, wtot,
         info, at: cutlass.Constexpr[int],
@@ -320,7 +382,9 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
         if cutlass.const_expr(per_lane == 4):
             c = smem_words(counts.iterator + first)
         else:
-            c = load_words(counts.iterator + first, count=per_lane, shared=True, mutable=True)
+            c = load_words(
+                counts.iterator + first, count=per_lane, shared=True, mutable=True
+            )
         mine = Uint32(0)
         for q in cutlass.range_constexpr(per_lane):
             mine += c[q]
@@ -384,7 +448,9 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
             bits = Uint32(recast_val(logits[row, loc_idx], Uint16))
             if (bits & Uint32(0x7FFF)) <= Uint32(0x7F80):
                 b = Int32(stock._ord16(bits) >> Uint32(7))
-                cute.arch.atomic_add(hist.iterator + b, Int32(1), sem="relaxed", scope="cta")
+                cute.arch.atomic_add(
+                    hist.iterator + b, Int32(1), sem="relaxed", scope="cta"
+                )
         cute.arch.sync_threads()
         count = hist[Int32(num_bins - 1) - tid]
         incl = stock._block_scan_inclusive(count, lane, warp, warp_totals, num_warps)
@@ -412,7 +478,9 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
                         )
             cute.arch.sync_threads()
             count2 = hist[Int32(num_bins - 1) - tid]
-            incl2 = stock._block_scan_inclusive(count2, lane, warp, warp_totals, num_warps)
+            incl2 = stock._block_scan_inclusive(
+                count2, lane, warp, warp_totals, num_warps
+            )
             need2 = Int32(topk) - above
             if count2 > Int32(0) and incl2 >= need2 and incl2 - count2 < need2:
                 scalars[6] = Int32(num_bins - 1) - tid
@@ -468,7 +536,9 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
             eq_run += scalars[6] & Int32(0xFFFF)
             gt_run += scalars[6] >> Int32(16)
             cute.arch.sync_threads()
-        row_offset = (Int64(row) * Int64(num_slots) + Int64(slot)) * Int64(recv_words * 4)
+        row_offset = (Int64(row) * Int64(num_slots) + Int64(slot)) * Int64(
+            recv_words * 4
+        )
         for p in cutlass.range_constexpr(world):
             dst = stock._ld_i64(peer_recv + Int64(p * 8)) + row_offset
             for vi in cutlass.range(tid, recv_words // 4, tb, unroll=1):
@@ -485,7 +555,9 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
             flag = seq2[row] + Int32(1)
             flag_offset = (Int64(dcp_rank) * Int64(max_rows) + Int64(row)) * Int64(4)
             for p in cutlass.range_constexpr(world):
-                stock._st_release_sys(stock._ld_i64(peer_flags + Int64(p * 8)) + flag_offset, flag)
+                stock._st_release_sys(
+                    stock._ld_i64(peer_flags + Int64(p * 8)) + flag_offset, flag
+                )
 
     @cute.jit
     def rescue_rounds(
@@ -502,7 +574,9 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
             # The logits (IndexerScore, before IndexerLocalTopk): wait for them.
             cute.arch.griddepcontrol_wait()
             slot = recast_val(
-                cute.arch.popc(recast_val(mask & ((Int32(1) << dcp_rank) - Int32(1)), Uint32)),
+                cute.arch.popc(
+                    recast_val(mask & ((Int32(1) << dcp_rank) - Int32(1)), Uint32)
+                ),
                 Int32,
             )
             push_local_topk(
@@ -521,8 +595,14 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
                     if ((mask >> Int32(r)) & Int32(1)) != Int32(0):
                         owner[k] = Int32(r)
                         k += Int32(1)
-            if warp == Int32(0) and lane < Int32(world) and ((mask >> lane) & Int32(1)) != Int32(0):
-                flag_addr = flags + (Int64(lane) * Int64(max_rows) + Int64(row)) * Int64(4)
+            if (
+                warp == Int32(0)
+                and lane < Int32(world)
+                and ((mask >> lane) & Int32(1)) != Int32(0)
+            ):
+                flag_addr = flags + (
+                    Int64(lane) * Int64(max_rows) + Int64(row)
+                ) * Int64(4)
                 start = stock._globaltimer()
                 while stock._ld_acquire_sys(flag_addr) != expected:
                     stock._nanosleep()
@@ -553,7 +633,9 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
                         base = row_base + Int64(s) * Int64(recv_words * 4)
                         key = stock._decode_key(
                             stock._ld_u32(base + Int64(j) * Int64(4)),
-                            stock._ld_u32(base + Int64(Int32(topk) + (j >> Int32(5))) * Int64(4)),
+                            stock._ld_u32(
+                                base + Int64(Int32(topk) + (j >> Int32(5))) * Int64(4)
+                            ),
                             j,
                             recast_val(owner[s], Uint32),
                             world,
@@ -618,7 +700,9 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
                 base = recv + slot * Int64(pairs * 16)
                 word = ll_word(base + ll_offset(j), tag)
                 high = ll_word(base + ll_offset(Int32(n) + (j >> Int32(5))), tag)
-                key = stock._decode_key(word, high, j, recast_val(rank, Uint32), world, gid_bits)
+                key = stock._decode_key(
+                    word, high, j, recast_val(rank, Uint32), world, gid_bits
+                )
             keys[i] = key
         if tid < Int32(16):
             notsat[tid] = Int32(0)
@@ -742,7 +826,11 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
         ep = epoch[row] + Int32(1)
         tag = recast_val(ep, Uint32)
         part = Int64(ep & Int32(1))
-        slot = (part * Int64(world) + Int64(warp)) * Int64(xrows) + Int64(row)
+        srank = warp
+        if cutlass.const_expr(world < num_warps):  # noqa: SIM102 - compile-time test
+            if warp >= Int32(world):  # a spare warp: this rank's own source
+                srank = dcp_rank
+        slot = (part * Int64(world) + Int64(srank)) * Int64(xrows) + Int64(row)
         base = recv + slot * Int64(pairs * 16)
         raw = []
         for m in cutlass.range_constexpr(groups):
@@ -774,16 +862,29 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
             rows_out[row, i] = Int32(-1)
         cute.arch.sync_threads()
 
-        pw0, pw1 = settle(plane_address, praw[0], praw[1], praw[2], praw[3], tag)
+        if cutlass.const_expr(settle_all_pairs):
+            pv = cute.make_rmem_tensor((groups + 1, 4), Uint32)
+            for m in cutlass.range_constexpr(groups):
+                for k in cutlass.range_constexpr(4):
+                    pv[m, k] = raw[m][k]
+            for k in cutlass.range_constexpr(4):
+                pv[groups, k] = praw[k]
+            settle_lane_pairs(base, plane_address, lane, pv, tag)
+            pw0, pw1 = pv[groups, 0], pv[groups, 2]
+        else:
+            pw0, pw1 = settle(plane_address, praw[0], praw[1], praw[2], praw[3], tag)
         lt = lanemask_lt()
         me = recast_val(lane, Uint32)
         keys = cute.make_rmem_tensor((kpl,), Uint64)
-        source = recast_val(warp, Uint32)
+        source = recast_val(srank, Uint32)
         for m in cutlass.range_constexpr(groups):
-            w0, w1 = settle(
-                base + Int64(lane + Int32(32 * m)) * 16, raw[m][0], raw[m][1],
-                raw[m][2], raw[m][3], tag,
-            )  # fmt: skip
+            if cutlass.const_expr(settle_all_pairs):
+                w0, w1 = pv[m, 0], pv[m, 2]
+            else:
+                w0, w1 = settle(
+                    base + Int64(lane + Int32(32 * m)) * 16, raw[m][0], raw[m][1],
+                    raw[m][2], raw[m][3], tag,
+                )  # fmt: skip
             p0 = cute.arch.shuffle_sync(pw0, m)
             p1 = cute.arch.shuffle_sync(pw1, m)
             high = p0
@@ -791,7 +892,13 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
                 high = p1
             j = Int32(64 * m) + Int32(2) * lane  # w0's B' slot (w1's: j + 1)
             keys[2 * m] = stock._decode_key(w0, high, j, source, world, gid_bits)
-            keys[2 * m + 1] = stock._decode_key(w1, high, j + Int32(1), source, world, gid_bits)
+            keys[2 * m + 1] = stock._decode_key(
+                w1, high, j + Int32(1), source, world, gid_bits
+            )
+        if cutlass.const_expr(world < num_warps):  # noqa: SIM102 - compile-time test
+            if warp >= Int32(world):  # spare warps hold no candidate
+                for k in cutlass.range_constexpr(kpl):
+                    keys[k] = Uint64(0)
         for k in cutlass.range_constexpr(kpl):
             key = keys[k]
             if key != Uint64(0):
@@ -869,7 +976,9 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
             # by a block-wide select of its two digits; this rank's ties at or
             # above it are taken.
             listed = info[7]
-            many = partial and (listed > Int32(TIE_REGS * _WARP) or info[6] > Int32(TIE_OWN))
+            many = partial and (
+                listed > Int32(TIE_REGS * _WARP) or info[6] > Int32(TIE_OWN)
+            )
             cut = Uint32(0)
             if many:
                 for b in cutlass.range(tid, DIGIT_BINS, tb, unroll=1):
@@ -901,7 +1010,10 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
                     if many:
                         for k in cutlass.range_constexpr(kpl):
                             key = keys[k]
-                            if key != Uint64(0) and Uint32(key >> Uint64(gid_bits)) == v:
+                            if (
+                                key != Uint64(0)
+                                and Uint32(key >> Uint64(gid_bits)) == v
+                            ):
                                 taken[k] = Uint32(0)
                                 if Uint32(key & Uint64(gid_mask)) >= cut:
                                     taken[k] = Uint32(1)
@@ -916,10 +1028,15 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
                         for k in cutlass.range_constexpr(kpl):
                             key = keys[k]
                             inv = Uint32(key & Uint64(gid_mask))
-                            own_tie = key != Uint64(0) and Uint32(key >> Uint64(gid_bits)) == v
+                            own_tie = (
+                                key != Uint64(0)
+                                and Uint32(key >> Uint64(gid_bits)) == v
+                            )
                             pending = ballot(own_tie)
                             while pending != Uint32(0):
-                                src = popc((pending & (Uint32(0) - pending)) - Uint32(1))
+                                src = popc(
+                                    (pending & (Uint32(0) - pending)) - Uint32(1)
+                                )
                                 y = cute.arch.shuffle_sync(inv, Int32(src))
                                 r = Uint32(0)
                                 for c in cutlass.range_constexpr(TIE_REGS):
@@ -936,7 +1053,11 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
                     key = keys[k]
                     chosen = key != Uint64(0)
                     if full:
-                        chosen = chosen and Uint32(key >> Uint64(gid_bits)) >= v and taken[k] != Uint32(0)
+                        chosen = (
+                            chosen
+                            and Uint32(key >> Uint64(gid_bits)) >= v
+                            and taken[k] != Uint32(0)
+                        )
                     gid = Uint32(gid_mask) - Uint32(key & Uint64(gid_mask))
                     local = recast_val(gid // Uint32(world), Int32)
                     locs[k] = local
@@ -975,10 +1096,14 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
                                 page = table[block]
                             else:
                                 page = block_table[rq, block]
-                            rows_out[row, Int32(pos)] = page * stride_rows + (local - block * Int32(block_size))
+                            rows_out[row, Int32(pos)] = page * stride_rows + (
+                                local - block * Int32(block_size)
+                            )
                     for e in cutlass.range_constexpr(2):
                         run += popc(bits[2 * m + e])
-                for i in cutlass.range(Int32(total_own) + lane, Int32(n), _WARP, unroll=1):
+                for i in cutlass.range(
+                    Int32(total_own) + lane, Int32(n), _WARP, unroll=1
+                ):
                     rows_out[row, i] = Int32(-1)
                 if lane == Int32(0):
                     valid_out[row] = Int32(total_own)
@@ -1000,7 +1125,8 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
                 for m in cutlass.range_constexpr(groups):
                     for e in cutlass.range_constexpr(2):
                         flat = warp * Int32(n) + Int32(64 * m + e) + Int32(2) * lane
-                        ties[flat] = Uint32(keys[2 * m + e] >> Uint64(32 * h))
+                        if warp < Int32(world):
+                            ties[flat] = Uint32(keys[2 * m + e] >> Uint64(32 * h))
                 cute.arch.sync_threads()
                 for u in cutlass.range_constexpr(kpt):
                     flat = tid + Int32(u * tb)
@@ -1057,10 +1183,13 @@ def build_merge(rows, topk, local_topk, world, block_size, emit_ids, digits=Fals
 
 
 @functools.cache
-def compile_merge(rows, topk, local_topk, world, block_size, emit_ids, device, digits=False):
+def compile_merge(
+    rows, topk, local_topk, world, block_size, emit_ids, device, digits=False,
+    settle_all=False,
+):  # fmt: skip
     """The compiled `ExchangeMerge` of `rows` rows (shared by every layer)."""
     args = rows, topk, local_topk, world, block_size, emit_ids
-    entry = build_merge(*args, digits)
+    entry = build_merge(*args, digits, settle_all)
     i32 = torch.int32
     vec, mat = dynamic_fake(1, i32), dynamic_fake(2, i32)
     with torch.accelerator.device_index(device):
@@ -1100,7 +1229,10 @@ class ExchangeMerge:
         args = rows, topk, exchange.local_topk, exchange.world, block_size, emit_ids
         self.select = merge_select(*args[:4], emit_ids)
         digits = self.select == "digits"
-        self.kernel = compile_merge(*args, exchange.recv.device.index, digits)
+        settle_all = merge_settle_all(rows, exchange.world, digits)
+        self.kernel = compile_merge(
+            *args, exchange.recv.device.index, digits, settle_all
+        )
         self.emit_ids = emit_ids
 
     def __call__(

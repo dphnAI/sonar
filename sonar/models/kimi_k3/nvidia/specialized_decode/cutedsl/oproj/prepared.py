@@ -18,6 +18,8 @@ import torch
 import torch.distributed._symmetric_memory as symm_mem
 from cutlass.cute.runtime import make_fake_stream
 
+import sonar.envs as envs
+
 from ....specialized_decode.symm import multicast_rendezvous, peer_rendezvous
 from ..common.host import dynamic_fake, dynamic_view, fake, stream, to_cute
 from ..common.policy import batch_table
@@ -35,11 +37,15 @@ class OprojMailbox:
         shape = (2, tp, 64, 7168) if shape is None else shape
         self.buffer = symm_mem.empty(shape, dtype=torch.bfloat16, device=device)
         if multicast:
-            self.handle, self.mc = multicast_rendezvous(self.buffer, group, "Kimi K3 o-projection mailbox")
+            self.handle, self.mc = multicast_rendezvous(
+                self.buffer, group, "Kimi K3 o-projection mailbox"
+            )
         else:
             self.handle, self.mc = peer_rendezvous(self.buffer, group), 0
         if multicast and not self.mc:  # slot() offsets this address
-            raise RuntimeError("Kimi K3 specialized o-projection needs multicast memory")
+            raise RuntimeError(
+                "Kimi K3 specialized o-projection needs multicast memory"
+            )
         self.buffer.view(torch.int32).fill_(-0x80000000)
         torch.accelerator.synchronize(device)
         torch.distributed.barrier(group=group)
@@ -50,8 +56,10 @@ class OprojMailbox:
 
 # Two-shot all-reduce batches per TP (2-/4-node GB300, 32 MLA layers, us/layer, max over
 # ranks, multicast vs two-shot: TP8 B16 8.85/11.40, B32 10.63/11.32, B64 18.06/13.18;
-# TP16 B16 9.78/12.28, B32 14.96/13.05, B64 28.06/14.07).
-TWOSHOT = {8: "33-64:1", 16: "17-64:1"}
+# TP16 B16 9.78/12.28, B32 14.96/13.05, B64 28.06/14.07). TP8 keeps multicast up to 40
+# rows (eight requests at k = 4): decode-step A/B at 131K context, per token, -2.9% /
+# -0.6% at 35 / 40 rows.
+TWOSHOT = {8: "41-64:1", 16: "17-64:1"}
 
 
 def twoshot_batches(tp):
@@ -59,10 +67,28 @@ def twoshot_batches(tp):
     return {batch for batch, on in table.items() if on}
 
 
+# SONAR_KIMI_K3_LOW_LATENCY_DECODE=1: TP8 verify batches of 17-24 rows take the
+# tcgen05 engine, as 25-40 rows do. Not bit-identical to the grouped mma.sync engine
+# (another order of the K partial sums). Opt-in; default off.
+OPU17 = envs.SONAR_KIMI_K3_LOW_LATENCY_DECODE
+
+
+# SONAR_KIMI_K3_LOW_LATENCY_DECODE=1: TP8 consumers of 33-36 rows (seven requests at k
+# = 4) poll with four groups, summing every rank in rank order as one group does (the
+# same bits); measured faster in A/B (layer chain microbenchmark: input projection ->
+# core -> o-projection and all-reduce) at 35 rows, slower at 40. Default off.
+G4 = {8: "33-36:1"} if envs.SONAR_KIMI_K3_LOW_LATENCY_DECODE else {}
+
+
+def ordered_groups(batch, tp):
+    return bool(batch_table(G4.get(tp, "")).get(batch, 0))
+
+
 def engine(batch, tp):
-    """Producer engine above B8 (GB300): grouped mma.sync for TP8 up to B16, else
-    tcgen05."""
-    default = "mma" if tp == 8 and batch <= 16 else "umma"
+    """Producer engine above B8 (GB300): grouped mma.sync for TP8 up to B24, else
+    tcgen05. TP8 verify steps at k = 4, decode-step A/B at 131K context, per token:
+    mma.sync -2.3% at 20 rows (four requests), +2.1% at 25-30 rows."""
+    default = "mma" if tp == 8 and batch <= (16 if OPU17 else 24) else "umma"
     return default
 
 
@@ -79,7 +105,9 @@ def producer(k, batch, tp, mla, twoshot=False, kind=None):
     return OprojProducer(k, staged_blocks=0 if tp == 16 else 2, **grouped)
 
 
-def compile_oproj(kind, k, batch, tp, nb, has_delta, mla, front=False, cap=64, twoshot=False, ahead=0):
+def compile_oproj(
+    kind, k, batch, tp, nb, has_delta, mla, front=False, cap=64, twoshot=False, ahead=0
+):
     """Producer, consumer or fused kernel over a [TP, cap, 7168] parity view;
     `front`: the consumer also publishes x_moe [1, 4, 7168] and the epoch hint.
     `twoshot`: the two-shot pair (arguments as `TwoShot.views`). `ahead`: the
@@ -91,7 +119,12 @@ def compile_oproj(kind, k, batch, tp, nb, has_delta, mla, front=False, cap=64, t
         return _compile_producer(kind, k, batch, tp, mla, cap, twoshot)
     if kind == "consumer":  # B64: one 128-thread group per CTA polls every rank
         groups = 4 if batch <= 32 and not twoshot else 1
-        return _compile_consumer(tp, nb, has_delta, front, cap, twoshot, groups)
+        ordered = not twoshot and ordered_groups(batch, tp)
+        if ordered:
+            groups = 4
+        return _compile_consumer(
+            tp, nb, has_delta, front, cap, twoshot, groups, ordered
+        )
     return _compile_fused(k, batch, tp, nb, has_delta, front, cap, ahead)
 
 
@@ -123,8 +156,10 @@ def _compile_producer(kind, k, batch, tp, mla, cap, twoshot):
 
 
 @cache
-def _compile_consumer(tp, nb, has_delta, front, cap, twoshot, groups):
-    kernel = OprojConsumer(nb, groups=groups, twoshot=twoshot, has_delta=has_delta)
+def _compile_consumer(tp, nb, has_delta, front, cap, twoshot, groups, ordered):
+    kernel = OprojConsumer(
+        nb, groups=groups, twoshot=twoshot, has_delta=has_delta, ordered=ordered
+    )
     extra = (_peers(tp, cap)[0], cutlass.Int64(0), cutlass.Int32(0)) if twoshot else ()
     box = _box(tp, cap, twoshot)
     return cute.compile(kernel, box, *_rows(front), *extra, make_fake_stream())
@@ -180,7 +215,8 @@ class PreparedOproj:
             twoshot = b in self.twoshots and not fused
             shape = (k, b, tp, nb, delta, mla)
             self.codes[b] = tuple(
-                compile_oproj(kind, *shape, publish and kind != "producer", 64, twoshot) for kind in kinds
+                compile_oproj(kind, *shape, publish and kind != "producer", 64, twoshot)
+                for kind in kinds
             )
             if fused:
                 self.shapes[b] = (*shape, publish)
@@ -200,7 +236,9 @@ class PreparedOproj:
             if shape is None or b > cap or shape[3] == 0:
                 continue
             k, batch, tp, nb, delta, mla, publish = shape
-            self.ahead[b] = compile_oproj("fused", k, batch, tp, nb, delta, mla, publish, 64, False, cap)
+            self.ahead[b] = compile_oproj(
+                "fused", k, batch, tp, nb, delta, mla, publish, 64, False, cap
+            )
         return tuple(sorted(self.ahead))
 
     def run(self, local, prefix, blocks, out):
