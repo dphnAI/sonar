@@ -383,6 +383,7 @@ mod tests {
                     )),
                 },
                 mm_hash: None,
+                is_metadata_only: false,
             }]),
             ..EngineCoreRequest::default()
         };

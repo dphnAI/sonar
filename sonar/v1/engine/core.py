@@ -2032,6 +2032,9 @@ class EngineCoreProc(EngineCore):
             enable_expert_parallel=parallel_config.enable_expert_parallel,
             supports_prompt_logprobs=(not self.sonar_config.cache_config.kv_sharing_fast_prefill),
             allow_missing_mm_embeddings=(mm_config is not None and mm_config.allow_missing_mm_embeddings),
+            is_kv_consumer=(
+                self.sonar_config.kv_transfer_config is not None and self.sonar_config.kv_transfer_config.is_kv_consumer
+            ),
             max_mm_embeds_per_request=getattr(self.scheduler, "max_mm_embeds_per_request", None),
             device_type=self.sonar_config.device_config.device_type,
         )

@@ -48,7 +48,7 @@ mod input;
 mod item;
 mod local;
 mod models;
-mod preprocessed;
+pub(crate) mod preprocessed;
 mod tensor;
 mod timing;
 mod video;
@@ -1350,6 +1350,7 @@ impl MultimodalModelInfo {
                     identifier: item.mm_hash.clone(),
                     mm_position: range,
                     mm_hash: Some(item.mm_hash),
+                    is_metadata_only: false,
                 });
             }
         }
