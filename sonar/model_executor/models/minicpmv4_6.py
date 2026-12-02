@@ -43,6 +43,7 @@ from sonar.multimodal.processing.processor import (
     cached_encode,
 )
 from sonar.sequence import IntermediateTensors
+from sonar.utils.torch_utils import async_tensor_h2d
 
 from .idefics2_vision_model import Idefics2VarlenMetadata, Idefics2VisionTransformer
 from .interfaces import (
@@ -1276,7 +1277,7 @@ class MiniCPMV4_6ViTWindowAttentionMerger(nn.Module):
             all_merged.append(self._apply_mlp_downsample(hs, H, W))
             new_tgt_sizes[b] = torch.tensor(
                 [new_H, new_W],
-                device=device,
+                device=tgt_sizes.device,
                 dtype=tgt_sizes.dtype,
             )
 
@@ -1646,6 +1647,8 @@ class MiniCPMV4_6ForConditionalGeneration(
             )
             if varlen is not None:
                 merged_lens = tgt_sizes.prod(-1)
+                if merged_lens.device != device:
+                    merged_lens = async_tensor_h2d(merged_lens, device)
                 merged_mask = torch.arange(hidden_states.size(1), device=device) < merged_lens[:, None]
                 varlen = self.vpm.get_varlen_metadata(merged_mask)
 
