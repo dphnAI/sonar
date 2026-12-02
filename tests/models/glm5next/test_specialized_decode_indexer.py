@@ -14,7 +14,11 @@ from sonar.platforms import current_platform
 HIDDEN, KEY, GATE, DIM = 4096, 128, 128, 128
 HEADS = 32  # index_n_heads, replicated on every TP rank
 
-pytestmark = pytest.mark.skipif(not current_platform.is_device_capability_family(100), reason="Requires SM100")
+pytestmark = pytest.mark.skipif(
+    not current_platform.is_cuda()
+    or not any(current_platform.is_device_capability_family(sm) for sm in (90, 100)),
+    reason="Requires SM90 or SM100",
+)
 
 
 @pytest.mark.parametrize("tokens", [1, 40])
@@ -24,7 +28,9 @@ def test_projection_matches_linear(tokens):
     )
 
     g = torch.Generator(device="cuda").manual_seed(tokens)
-    wk = (torch.randn(KEY + HEADS, HIDDEN, generator=g, device="cuda") * 0.02).bfloat16()
+    wk = (
+        torch.randn(KEY + HEADS, HIDDEN, generator=g, device="cuda") * 0.02
+    ).bfloat16()
     gate = (torch.randn(GATE, HIDDEN, generator=g, device="cuda") * 0.02).bfloat16()
     indexer = SimpleNamespace(
         head_dim=KEY,
@@ -39,8 +45,12 @@ def test_projection_matches_linear(tokens):
     full = x.float() @ torch.cat([wk, gate]).float().t()
     key_ref = full[:, :KEY].bfloat16()
     torch.testing.assert_close(key, key_ref, atol=2**-8, rtol=2**-7)
-    torch.testing.assert_close(weights, full[:, KEY : KEY + HEADS], atol=1e-5, rtol=1e-5)
-    torch.testing.assert_close(gate_score, full[:, KEY + HEADS :].bfloat16(), atol=2**-8, rtol=2**-7)
+    torch.testing.assert_close(
+        weights, full[:, KEY : KEY + HEADS], atol=1e-5, rtol=1e-5
+    )
+    torch.testing.assert_close(
+        gate_score, full[:, KEY + HEADS :].bfloat16(), atol=2**-8, rtol=2**-7
+    )
 
 
 @pytest.mark.parametrize("tokens", [1, 40])
@@ -64,7 +74,9 @@ def test_query_epilogue_matches_unfused(tokens):
 
     ref_q, ref_scale = fwht128_quant_fp8(q.view(-1, DIM))
     ref_scale = ref_scale.view(tokens, HEADS)
-    assert torch.equal(q_fp8.view(torch.uint8), ref_q.view(tokens, HEADS, DIM).view(torch.uint8))
+    assert torch.equal(
+        q_fp8.view(torch.uint8), ref_q.view(tokens, HEADS, DIM).view(torch.uint8)
+    )
     assert torch.equal(weights, w * ref_scale * scale)
     ref_key = F.layer_norm(k.float(), (DIM,), norm.weight, norm.bias, norm.eps)
     torch.testing.assert_close(key, ref_key.bfloat16(), atol=2**-7, rtol=2**-7)
@@ -83,7 +95,9 @@ def test_fused_query_matches_pair(tokens):
     )
 
     g = torch.Generator(device="cuda").manual_seed(tokens)
-    wk = (torch.randn(KEY + HEADS, HIDDEN, generator=g, device="cuda") * 0.02).bfloat16()
+    wk = (
+        torch.randn(KEY + HEADS, HIDDEN, generator=g, device="cuda") * 0.02
+    ).bfloat16()
     gate = (torch.randn(GATE, HIDDEN, generator=g, device="cuda") * 0.02).bfloat16()
     projection = IndexerProjection(
         SimpleNamespace(
@@ -124,7 +138,9 @@ def test_bf16_head_weights_round_fp32(fused):
 
     tokens = 2
     g = torch.Generator(device="cuda").manual_seed(7)
-    wk = (torch.randn(KEY + HEADS, HIDDEN, generator=g, device="cuda") * 0.02).bfloat16()
+    wk = (
+        torch.randn(KEY + HEADS, HIDDEN, generator=g, device="cuda") * 0.02
+    ).bfloat16()
     gate = (torch.randn(GATE, HIDDEN, generator=g, device="cuda") * 0.02).bfloat16()
     projection = IndexerProjection(
         SimpleNamespace(
