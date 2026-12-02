@@ -391,11 +391,24 @@ class XPUPlatform(Platform):
             if model_config is not None and (
                 model_config.quantization is not None or sonar_config.quant_config is not None
             ):
-                raise ValueError(
-                    "XPU batch invariance currently supports only unquantized "
-                    f"models; got quantization={model_config.quantization!r}. "
-                    "Use an unquantized model or disable SONAR_BATCH_INVARIANT."
+                from sonar.model_executor.layers.quantization.fp8 import Fp8Config
+
+                quant_config = sonar_config.quant_config
+                # Without online overrides, block FP8 uses the W8A8 BI path.
+                # Overrides can change the activation scheme or execution kernel.
+                supported_fp8 = (
+                    isinstance(quant_config, Fp8Config)
+                    and quant_config.weight_block_size is not None
+                    and quant_config.online_quantization_config is None
                 )
+                if not supported_fp8:
+                    raise ValueError(
+                        "XPU batch invariance currently supports only unquantized "
+                        "models or block-wise FP8 models without online overrides; "
+                        f"got quantization={model_config.quantization!r}. "
+                        "Use a supported configuration or disable "
+                        "SONAR_BATCH_INVARIANT."
+                    )
 
             cache_dtype = sonar_config.cache_config.cache_dtype
             if cache_dtype not in ("auto", "float16", "bfloat16"):
@@ -430,6 +443,12 @@ class XPUPlatform(Platform):
             "fuse_rope_kvcache_cat_mla": "RoPE + KV cache + MLA fusion",
         }
         if compilation_config.mode != CompilationMode.NONE:
+            if envs.SONAR_BATCH_INVARIANT and pass_config.fuse_norm_quant:
+                logger.warning_once(
+                    "Disabling RMSNorm + quant fusion on XPU because its "
+                    "token-count-dependent reductions are not batch invariant."
+                )
+                pass_config.fuse_norm_quant = False
             for flag, feature_name in fusion_passes_to_disable.items():
                 if getattr(pass_config, flag):
                     logger.warning_once(
