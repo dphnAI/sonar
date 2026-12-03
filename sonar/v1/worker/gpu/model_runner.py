@@ -86,6 +86,7 @@ from sonar.v1.outputs import (
     ECConnectorOutput,
     ModelRunnerOutput,
 )
+from sonar.v1.sample.ops.topk_topp_sampler import maybe_reserve_topk_topp_workspace
 from sonar.v1.watermarking import create_watermarker
 from sonar.v1.watermarking.gpu_sampler import GPUWatermarkSampler
 from sonar.v1.watermarking.spec_decode import (
@@ -497,12 +498,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         if self.is_last_pp_rank and not self.is_pooling_model:
             # Speculative verification uses native top-k/top-p masking even
             # when target-only sampling can use FlashInfer's fused sampler.
-            # CPU has no fused sampler, so it always masks with the kernel.
-            if (
-                current_platform.is_rocm()
-                or current_platform.is_cpu()
-                or (current_platform.is_cuda() and self.speculative_config is not None)
-            ):
+            if current_platform.is_rocm() or (current_platform.is_cuda() and self.speculative_config is not None):
                 from sonar.v1.sample.ops.topk_topp_sampler import (
                     register_top_k_top_p_warmups,
                 )
@@ -1025,6 +1021,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             return
         num_reqs = hidden_states.shape[0]
         logits = self.model.compute_logits(hidden_states)
+        maybe_reserve_topk_topp_workspace(self.sonar_config, logits.device, logits.shape[-1])
         dummy_input_batch = InputBatch.make_dummy(num_reqs, num_reqs, self.input_buffers)
 
         # Default pass: compiles the kernels the first real step uses (logits in
