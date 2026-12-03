@@ -108,8 +108,6 @@ def _validate_tp_post_norm_deployment(moe_config: FusedMoEConfig, precision: str
         raise NotImplementedError(f"Muse Spark {precision} on ROCm currently requires DP1 and PCP1.")
     if parallel_config.is_sequence_parallel:
         raise NotImplementedError(f"Muse Spark {precision} on ROCm does not support sequence-parallel MoE.")
-    if parallel_config.enable_eplb:
-        raise NotImplementedError(f"Muse Spark {precision} on ROCm does not support EPLB.")
     if moe_config.is_lora_enabled:
         raise NotImplementedError(f"Muse Spark {precision} on ROCm does not support MoE LoRA.")
     if moe_config.skip_final_all_reduce and parallel_config.tp_size > 1:
@@ -131,6 +129,8 @@ def validate_bf16_deployment(moe_config: FusedMoEConfig) -> None:
 def validate_mxfp4_deployment(moe_config: FusedMoEConfig) -> None:
     """Reject deployments whose MXFP4 finalization is not implemented."""
     _validate_tp_post_norm_deployment(moe_config, "MXFP4")
+    if moe_config.moe_parallel_config.enable_eplb:
+        raise NotImplementedError("Muse Spark MXFP4 on ROCm does not support EPLB.")
 
 
 def validate_fp8_deployment(moe_config: FusedMoEConfig) -> None:
@@ -627,6 +627,11 @@ class MuseSparkQuarkW8A8Fp8FusedMoE(QuarkW8A8Fp8MoEMethod):
                 "the AITER backend with per-channel weight and per-token "
                 f"activation scales; got {self.fp8_backend.value}."
             )
+
+    @property
+    def supports_eplb(self) -> bool:
+        # Per-expert weights and scales are moved; shared scales are left alone.
+        return True
 
     def get_fused_moe_quant_config(self, layer: RoutedExperts) -> MuseSparkQuarkFp8MoEQuantConfig:
         base_config = super().get_fused_moe_quant_config(layer)

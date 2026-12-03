@@ -14,9 +14,15 @@ import torch
 import sonar.models.muse_spark.amd.muse_moe_runner as amd_muse_moe_runner
 from tests.kernels.moe.muse_spark_utils import run_moe
 from sonar import envs
-from sonar.config import ModelConfig, SonarConfig, set_current_sonar_config
+from sonar.config import (
+    KernelConfig,
+    ModelConfig,
+    SonarConfig,
+    set_current_sonar_config,
+)
 from sonar.config.kernel import MoEBackend
 from sonar.config.quantization import QuantizationConfigArgs
+from sonar.distributed.eplb.eplb_state import EplbState
 from sonar.model_executor.layers.fused_moe import FusedMoEFactory
 from sonar.model_executor.layers.fused_moe.activation import MoEActivation
 from sonar.model_executor.layers.fused_moe.config import (
@@ -210,7 +216,9 @@ def _route_launcher(
 
 def test_muse_aiter_experts_expand_routes_with_unit_weights(monkeypatch) -> None:
     config = _moe_config(parallel_config=_parallel_config(tp_size=8))
-    experts = MuseSparkAiterMxfp4Experts(config, _quant_config(_rms_norm, MuseSparkQuarkOCPMXMoEQuantConfig))
+    experts = MuseSparkAiterMxfp4Experts(
+        config, _quant_config(_rms_norm, MuseSparkQuarkOCPMXMoEQuantConfig)
+    )
     calls: list[dict[str, torch.Tensor | bool]] = []
 
     def _fake_aiter_fused_experts(**kwargs) -> torch.Tensor:
@@ -336,7 +344,9 @@ def test_muse_fp8_method_selects_route_preserving_experts(monkeypatch) -> None:
 
     state["backend"] = Fp8MoeBackend.AITER
     state["experts_cls"] = AiterFp8ChannelExperts
-    method = MuseSparkQuarkW8A8Fp8FusedMoE(config, kFp8StaticChannelSym, kFp8DynamicTokenSym)
+    method = MuseSparkQuarkW8A8Fp8FusedMoE(
+        config, kFp8StaticChannelSym, kFp8DynamicTokenSym
+    )
     assert method.experts_cls is MuseSparkAiterFp8Experts
 
     state["experts_cls"] = AiterFp8BlockExperts
@@ -442,7 +452,9 @@ _FAIL_CLOSED_EVERYWHERE = [
     (_moe_config(parallel_config=_parallel_config(enable_eplb=True)), "EPLB"),
     (_moe_config(is_lora_enabled=True), "LoRA"),
     (
-        _moe_config(parallel_config=_parallel_config(tp_size=8), skip_final_all_reduce=True),
+        _moe_config(
+            parallel_config=_parallel_config(tp_size=8), skip_final_all_reduce=True
+        ),
         "unreduced",
     ),
 ]
@@ -466,14 +478,20 @@ def test_unsupported_deployments_fail_closed(
 
 
 def test_expert_parallel_moe_may_leave_the_final_reduce_to_the_model() -> None:
-    config = _moe_config(parallel_config=_parallel_config(ep_size=8), skip_final_all_reduce=True)
+    config = _moe_config(
+        parallel_config=_parallel_config(ep_size=8), skip_final_all_reduce=True
+    )
     validate_bf16_deployment(config)
     validate_fp8_deployment(config)
     validate_mxfp4_deployment(config)
 
 
-@pytest.mark.parametrize("tp_size,ep_size,reduced", [(1, 1, False), (8, 1, True), (1, 4, False)])
-def test_runner_reduces_only_expert_parallel_partials(tp_size: int, ep_size: int, reduced: bool) -> None:
+@pytest.mark.parametrize(
+    "tp_size,ep_size,reduced", [(1, 1, False), (8, 1, True), (1, 4, False)]
+)
+def test_runner_reduces_only_expert_parallel_partials(
+    tp_size: int, ep_size: int, reduced: bool
+) -> None:
     """TP ranks are complete after the pre-norm all-reduce; EP ranks still need one."""
     config = _moe_config(parallel_config=_parallel_config(tp_size=tp_size, ep_size=ep_size))
     validate_bf16_deployment(config)
@@ -585,7 +603,9 @@ def _fp8_weights(
 
     def _quantize(w: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         num_experts, rows, cols = w.shape
-        w_quant, w_scale = ops.scaled_fp8_quant(w.reshape(-1, cols), use_per_token_if_dynamic=True)
+        w_quant, w_scale = ops.scaled_fp8_quant(
+            w.reshape(-1, cols), use_per_token_if_dynamic=True
+        )
         return (
             w_quant.view(num_experts, rows, cols),
             w_scale.view(num_experts, rows, 1),
@@ -600,7 +620,9 @@ def _fp8_weights(
         per_act_token_quant=True,
         per_out_ch_quant=True,
     )
-    quant_config = MuseSparkQuarkFp8MoEQuantConfig(**vars(base_quant_config), post_expert_norm_fn=_rms_norm)
+    quant_config = MuseSparkQuarkFp8MoEQuantConfig(
+        **vars(base_quant_config), post_expert_norm_fn=_rms_norm
+    )
     return w13_quant, w2_quant, quant_config
 
 
@@ -617,7 +639,9 @@ def _aiter_experts(
 @pytest.mark.skipif(not ROCM_AVAILABLE, reason="requires a ROCm GPU")
 @pytest.mark.parametrize("quant", ["mxfp4", "fp8"])
 @torch.inference_mode()
-def test_rocm_aiter_route_expansion_numeric_and_graph_replay(request: pytest.FixtureRequest, quant: str) -> None:
+def test_rocm_aiter_route_expansion_numeric_and_graph_replay(
+    request: pytest.FixtureRequest, quant: str
+) -> None:
     if not _AITER_QUANT_SUPPORTED[quant]:
         pytest.skip(f"AITER {quant} MoE is not supported on this GPU")
     request.getfixturevalue("enable_rocm_aiter")
@@ -897,7 +921,9 @@ def test_rocm_ep_ranks_sum_to_the_unsharded_output(request: pytest.FixtureReques
         out = reducer.apply(out, route_buffer, topk_weights, topk_ids, False)
         return routes, out, expert_map
 
-    def _assert_matches_unsharded(actual: torch.Tensor, expected: torch.Tensor, **tolerance: float) -> None:
+    def _assert_matches_unsharded(
+        actual: torch.Tensor, expected: torch.Tensor, **tolerance: float
+    ) -> None:
         if backend != "aiter_fp8":
             torch.testing.assert_close(actual, expected, **tolerance)
             return
@@ -1081,7 +1107,9 @@ def test_token_sharded_stream_keeps_only_the_current_ranks_finalized_rows(
         return x[x.shape[0] // 2 :]
 
     module = "sonar.models.muse_spark.amd.muse_moe_runner"
-    monkeypatch.setattr(f"{module}.tensor_model_parallel_reduce_scatter", _reduce_scatter)
+    monkeypatch.setattr(
+        f"{module}.tensor_model_parallel_reduce_scatter", _reduce_scatter
+    )
     for name in ("all_gather", "all_reduce"):
         monkeypatch.setattr(
             f"{module}.tensor_model_parallel_{name}",
@@ -1093,7 +1121,9 @@ def test_token_sharded_stream_keeps_only_the_current_ranks_finalized_rows(
 
     reducer = MuseSparkTopKWeightAndReduce(norm.forward, pre_norm_all_reduce=True)
     reducer.reduce_dtype = torch.bfloat16
-    output = torch.full((num_tokens, hidden), float("nan"), device="cuda", dtype=torch.bfloat16)
+    output = torch.full(
+        (num_tokens, hidden), float("nan"), device="cuda", dtype=torch.bfloat16
+    )
     with amd_muse_moe_runner.token_sharded_moe_output():
         reducer.apply(output, routed, weights, ids, False)
 
@@ -1126,7 +1156,9 @@ def _muse_moe(
     online_config = OnlineQuantizationConfig(QuantizationConfigArgs(targets=targets))
     quant_config: QuarkConfig | OnlineQuantizationConfig = online_config
     if checkpoint_format == "quark":
-        mxfp4 = dict(dtype="fp4", qscheme="per_group", group_size=32, scale_format="e8m0")
+        mxfp4 = dict(
+            dtype="fp4", qscheme="per_group", group_size=32, scale_format="e8m0"
+        )
         quant_config = QuarkConfig(
             {
                 "global_quant_config": {
@@ -1215,7 +1247,9 @@ def test_mxfp4_target_rounds_a_bf16_edge_layer(
     expected = (expected * topk_weights[..., None]).sum(dim=1)
     torch.testing.assert_close(out, expected.to(out.dtype))
     assert type(routed.quant_method) is MuseSparkOnlineMXFP4FusedMoE
-    assert online.quantized_layer_summaries == [f"feed_forward.experts: 1 (from targets: {pattern}, mxfp4)"]
+    assert online.quantized_layer_summaries == [
+        f"feed_forward.experts: 1 (from targets: {pattern}, mxfp4)"
+    ]
     assert online.online_quantization_time > 0
 
 
@@ -1230,6 +1264,133 @@ def test_mxfp4_target_rounds_a_bf16_edge_layer(
         ("fp8_per_tensor", 5, "bf16", "W4A4"),
     ],
 )
-def test_unsupported_online_expert_targets_raise(muse_sonar_config, target, layer, checkpoint_format, match) -> None:
+def test_unsupported_online_expert_targets_raise(
+    muse_sonar_config, target, layer, checkpoint_format, match
+) -> None:
     with pytest.raises(NotImplementedError, match=match):
         _muse_moe(layer, {"*feed_forward.experts*": target}, checkpoint_format)
+
+
+def _eplb_checkpoint(fmt: str, num_experts: int, hidden: int) -> list:
+    """BF16 experts stacked as `w13_weight`/`w2_weight`, or Quark PTPC FP8 per
+    expert and projection with per-channel scales, as the FP8 checkpoint ships."""
+    w13 = torch.randn(num_experts, 2 * hidden, hidden, device="cuda") / 16
+    w2 = torch.randn(num_experts, hidden, hidden, device="cuda") / 16
+    if fmt == "bf16_stacked":
+        return [("w13_weight", w13.bfloat16()), ("w2_weight", w2.bfloat16())]
+    gate, up = w13.chunk(2, dim=1)
+    checkpoint = []
+    for e in range(num_experts):
+        for proj, w in (
+            ("gate_proj", gate[e]),
+            ("up_proj", up[e]),
+            ("down_proj", w2[e]),
+        ):
+            scale = w.abs().amax(dim=1) / torch.finfo(torch.float8_e4m3fn).max
+            checkpoint.append(
+                (f"{e}.{proj}.weight", (w / scale[:, None]).to(torch.float8_e4m3fn))
+            )
+            checkpoint.append((f"{e}.{proj}.weight_scale", scale))
+    return checkpoint
+
+
+@pytest.mark.skipif(not ROCM_AVAILABLE, reason="requires a ROCm GPU")
+@pytest.mark.parametrize("fmt", ["bf16_stacked", "fp8_per_expert"])
+@torch.inference_mode()
+def test_eplb_replicas_and_moved_experts_keep_the_layer_output(
+    dist_init, workspace_init, fmt
+) -> None:
+    """Routing to the loaded redundant replicas, then to slots the weights were
+    moved to, gives the output of the same experts without EPLB."""
+    num_logical, num_redundant, hidden = 8, 4, 256
+    num_physical = num_logical + num_redundant
+    fp8 = dict(dtype="fp8_e4m3", qscheme="per_channel", symmetric=True)
+    quant_config = (
+        QuarkConfig(
+            {
+                "global_quant_config": {
+                    "weight": {**fp8, "ch_axis": 0, "is_dynamic": False},
+                    "input_tensors": {**fp8, "ch_axis": 1, "is_dynamic": True},
+                },
+                "layer_type_quant_config": {},
+                "exclude": [],
+            }
+        )
+        if fmt == "fp8_per_expert"
+        else None
+    )
+    sonar_config = SonarConfig(
+        model_config=ModelConfig(dtype=torch.bfloat16),
+        kernel_config=KernelConfig(moe_backend="triton"),
+    )
+    # As --enable-eplb sets it; the BF16 method skips the ROCm MoE padding then.
+    sonar_config.parallel_config.enable_eplb = True
+    set_random_seed(0)
+    checkpoint = _eplb_checkpoint(fmt, num_logical, hidden)
+    post_expert_norm = _post_expert_norm_module(hidden).cuda()
+
+    def _layer(redundant: int):
+        with set_current_sonar_config(sonar_config), torch.device("cuda"):
+            runner = FusedMoEFactory(
+                num_experts=num_logical,
+                top_k=2,
+                hidden_size=hidden,
+                intermediate_size=hidden,
+                router=MuseSparkRouter(2, num_logical, torch.zeros(num_logical), 1.0),
+                quant_config=quant_config,
+                prefix=f"model.layers.{1 + (redundant > 0)}.feed_forward.experts",
+                params_dtype=torch.bfloat16,
+                enable_eplb=redundant > 0,
+                num_redundant_experts=redundant,
+                routed_experts_cls=MuseSparkRoutedExperts,
+                runner_cls=MuseMoERunner,
+                runner_args={"post_expert_norm": post_expert_norm},
+                moe_config_cls=MuseSparkMoEConfig,
+            )
+        routed = runner.routed_experts
+        list(routed.load_weights(checkpoint))
+        routed.quant_method.process_weights_after_loading(routed)
+        return runner
+
+    plain, runner = _layer(0), _layer(num_redundant)
+    # FusedMoEFactory gives the caller-built Muse router the layer's EPLB state.
+    state = runner.router.eplb_state
+    assert state is not None
+    placement = EplbState.build_initial_global_physical_to_logical_map(
+        num_logical, num_redundant
+    )
+    weights = list(runner.get_expert_weights())
+    for physical, logical in enumerate(placement):
+        for w in weights:
+            torch.testing.assert_close(w[physical], w[logical], rtol=0, atol=0)
+
+    x = torch.randn(64, hidden, dtype=torch.bfloat16, device="cuda")
+    logits = torch.randn(64, num_logical, device="cuda")
+    expected = run_moe(plain, sonar_config, x, logits)
+
+    def _run_on(slots: torch.Tensor) -> torch.Tensor:
+        runner.set_eplb_state(
+            0,
+            torch.zeros(1, num_physical, dtype=torch.int32, device="cuda"),
+            slots.view(1, num_logical, 1).to(torch.int64).cuda(),
+            torch.ones(1, num_logical, dtype=torch.int32, device="cuda"),
+        )
+        state.should_record_tensor = torch.ones((), dtype=torch.bool, device="cuda")
+        state.num_unpadded_tokens_tensors = [torch.tensor(0, device="cuda")]
+        return run_moe(runner, sonar_config, x, logits)
+
+    # Each logical expert with a replica is served only by that replica.
+    slots = torch.tensor(
+        [
+            placement.index(e, num_logical) if e in placement[num_logical:] else e
+            for e in range(num_logical)
+        ]
+    )
+    torch.testing.assert_close(_run_on(slots), expected, rtol=2e-2, atol=2e-2)
+
+    # A rearrangement moves every weight and scale EPLB lists to a new slot.
+    perm = torch.randperm(num_physical)
+    for w in weights:
+        w.copy_(w[perm.to(w.device)])
+    moved = torch.argsort(perm)[slots]
+    torch.testing.assert_close(_run_on(moved), expected, rtol=2e-2, atol=2e-2)
