@@ -94,6 +94,8 @@ class AttentionBackendEnum(Enum, metaclass=_AttentionBackendEnumMeta):
     TRITON_MSA = "sonar.models.minimax_m3.nvidia.sparse_attention_msa.MiniMaxM3SparseTritonBackend"
     STEP5_DSA = "sonar.models.step5.nvidia.sparse_attention.Step5DSAAttentionBackend"
     NEMOTRON_SHORTCUT_SDSA = "sonar.models.nemotron_shortcut.nvidia.sdsa.backend.SdsaAttentionBackend"
+    # FLASHINFER on FlashInfer's Cake FMHA kernels (see AttentionConfig).
+    CAKE = "sonar.v1.attention.backends.flashinfer.CakeBackend"
     KIMI_K3_KV_BALANCED_MLA = "sonar.models.kimi_k3.nvidia.kv_balanced_mla.backend.KimiK3KvBalancedMLABackend"
     NO_ATTENTION = "sonar.v1.attention.backends.no_attention.NoAttentionBackend"
     FLEX_ATTENTION = "sonar.v1.attention.backends.flex_attention.FlexAttentionBackend"
