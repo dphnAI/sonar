@@ -707,8 +707,11 @@ def test_get_aux_output_connector_passes_config(monkeypatch):
 
     connector = Mock()
     constructor = Mock(return_value=connector)
-    monkeypatch.setattr(aux_output_worker, "AuxOutputWorkerConnector", constructor)
-    config = SimpleNamespace(scheduler_config=SimpleNamespace(max_num_batched_tokens=32))
+    monkeypatch.setattr(aux_output_worker, "InlineAuxOutputWorkerConnector", constructor)
+    config = SimpleNamespace(
+        aux_output_config=SimpleNamespace(object_key_prefix=None),
+        scheduler_config=SimpleNamespace(max_num_batched_tokens=32),
+    )
     model = Mock()
 
     result = aux_output_worker.get_aux_output_connector(model, config)
@@ -738,7 +741,7 @@ def test_aux_output_worker_connector_binds_capture_on_non_output_rank(monkeypatc
         scheduler_config=SimpleNamespace(max_num_batched_tokens=32),
     )
     model = Mock()
-    connector = aux_output_worker.AuxOutputWorkerConnector(sonar_config=config, model=model)
+    connector = aux_output_worker.InlineAuxOutputWorkerConnector(sonar_config=config, model=model)
     connector.initialize_output_storage(SimpleNamespace(kv_cache_groups=[_full_attention_kv_group()]))
 
     assert connector._store is None and connector._buffer is None
@@ -776,7 +779,7 @@ def test_aux_output_worker_connector_default_capacity(monkeypatch):
         scheduler_config=SimpleNamespace(max_num_seqs=8, max_num_batched_tokens=32),
         max_concurrent_batches=2,
     )
-    connector = aux_output_worker.AuxOutputWorkerConnector(sonar_config=config, model=Mock())
+    connector = aux_output_worker.InlineAuxOutputWorkerConnector(sonar_config=config, model=Mock())
     store_constructor.assert_not_called()
     buffer_constructor.assert_not_called()
 

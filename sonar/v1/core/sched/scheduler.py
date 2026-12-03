@@ -11,8 +11,7 @@ from typing import Any
 from sonar.compilation.cuda_graph import CUDAGraphStat
 from sonar.config import KVEventsConfig, SonarConfig
 from sonar.distributed.aux_output_connector.connector import (
-    AuxOutputSchedulerConnector,
-    retained_objects,
+    create_aux_output_scheduler_connector,
 )
 from sonar.distributed.ec_transfer.ec_connector.base import (
     ECConnectorBase,
@@ -468,10 +467,7 @@ class Scheduler(SchedulerInterface):
             self.perf_metrics = ModelMetrics(sonar_config)
 
         self.aux_output_connector = (
-            AuxOutputSchedulerConnector(
-                self.kv_cache_manager,
-                retained_objects(sonar_config, self.kv_cache_manager.kv_cache_config)[0],
-            )
+            create_aux_output_scheduler_connector(sonar_config, self.kv_cache_manager)
             if sonar_config.aux_output_config.enabled
             else None
         )
@@ -2302,6 +2298,8 @@ class Scheduler(SchedulerInterface):
         kv_connector_output = model_runner_output.kv_connector_output
         ec_connector_output = model_runner_output.ec_connector_output
         cudagraph_stats = model_runner_output.cudagraph_stats
+        if self.aux_output_connector is not None:
+            self.aux_output_connector.objects_dropped(model_runner_output.aux_dropped_objects)
 
         # Every GPU write enqueued by this and earlier steps has completed, so it is
         # safe to return deferred-free blocks to the pool.
@@ -2496,6 +2494,7 @@ class Scheduler(SchedulerInterface):
                 stopped = True
 
             routed_experts = None
+            aux_objects = None
             should_emit_output = bool(new_token_ids or pooler_output is not None or stopped)
             if self.aux_output_connector is not None and should_emit_output:
                 routed_experts = self.aux_output_connector.take_output(
@@ -2530,6 +2529,7 @@ class Scheduler(SchedulerInterface):
                     ):
                         self.kv_cache_manager.coordinator.cache_finished_decode_tail(request)
                     kv_transfer_params, ec_transfer_params = self._free_request(request)
+                    aux_objects = request.aux_objects
                     if (
                         prefill_stats is not None
                         and kv_transfer_params is not None
@@ -2580,6 +2580,7 @@ class Scheduler(SchedulerInterface):
                         routed_experts=routed_experts,
                         num_nans_in_logits=request.num_nans_in_logits,
                         watermarking=watermarking,
+                        aux_objects=aux_objects,
                     )
                 )
             else:
@@ -2606,6 +2607,8 @@ class Scheduler(SchedulerInterface):
         self.encoder_cache_mismatch_reqs.clear()
         if failed_kv_load_req_ids and not self.recompute_kv_load_failures:
             error_req_ids.update(failed_kv_load_req_ids)
+            if self.aux_output_connector is not None:
+                self.aux_output_connector.loads_failed(failed_kv_load_req_ids)
         if self.ec_connector is not None:
             # An encoder input the connector can no longer obtain. Failing is
             # retryable: re-issuing the request re-runs the encode.
@@ -3338,7 +3341,7 @@ class Scheduler(SchedulerInterface):
             reset_successful = self.reset_connector_cache() and reset_successful
 
         if reset_successful and self.aux_output_connector is not None:
-            self.aux_output_connector.reset()
+            self.aux_output_connector.reset(clear_dropped=self.connector is None)
 
         return reset_successful
 

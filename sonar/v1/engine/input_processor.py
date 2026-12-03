@@ -9,6 +9,7 @@ from typing import Any, Literal
 import sonar.envs as envs
 from sonar.config import SonarConfig
 from sonar.config.utils import hash_factors
+from sonar.distributed.aux_output_connector.params import check_object_request_n
 from sonar.exceptions import SONARValidationError
 from sonar.inputs import (
     EngineInput,
@@ -464,6 +465,8 @@ class InputProcessor:
                     parameter="routed_experts_prompt_start",
                     value=sampling_params.routed_experts_prompt_start,
                 )
+            if self.sonar_config.aux_output_config.object_key_prefix is not None:
+                check_object_request_n(self.sonar_config, sampling_params)
             start = sampling_params.prompt_logprob_start or 0
             if start and start >= prompt_len - 1:
                 raise SonarValidationError(
