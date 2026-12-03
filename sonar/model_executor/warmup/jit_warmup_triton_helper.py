@@ -456,7 +456,8 @@ class _AutomaticTritonJitKernel(SonarTritonJitKernel[TritonCompileKey]):
         cases_node = get_function_source_node(provider)
         if any(
             isinstance(node, ast.Call)
-            and (get_ast_full_name(node.func) or "").split(".")[-1] in {"WarmupIntRange", "WarmupChoices", "_when"}
+            and (get_ast_full_name(node.func) or "").split(".")[-1]
+            in {"WarmupIntRange", "WarmupChoices"}
             for node in ast.walk(cases_node)
         ):
             return self._expand_warmup_cases(provider, *args, **kwargs)
