@@ -62,12 +62,11 @@ Upper stages may call the owner's check early to short-circuit before expensive 
 
 ## Parsers
 
-- Always use workspace dependencies for Cargo crates.
-- Prefer splitting code into multiple smaller modules and files for better organization and readability, rather than putting everything in a single file.
-- When refactoring or reconstructing code, always preserve the original comments and documentation VERBATIM, if applicable.
-- If not specified, default to writing concise Rust documentation and comments that match the style of the existing codebase when generating code.
-- When migrating code from Python or any other language, preserve the original documentation comments whenever they still make sense in the Rust code.
-- Although you might be asked to only implement or migrate minimal functionality at the beginning, you should still leave necessary `TODO` comments in the code for the future improvements of the lacked features, so that it's easier for the next iteration to build upon the existing codebase.
+- A parser recognizes its protocol and emits ordered events, keeping only the state parsing needs. Response aggregation, assigning tool-call IDs, output policy, and the request lifecycle belong to the callers in `sonar-chat` and `sonar-server`; a parser reports a tool-call ID only when the model generated it.
+- Non-streaming output consumes the final state of the streaming parser, so both modes have one source for content and IDs.
+- A model whose behavior differs gets its own parser type: a thin wrapper that delegates generic parsing and overrides one extension point. Register one type under several names only when the behavior is identical. Model names stay out of generic code paths and error messages.
+- Derive the initial state from the real rendered prompt, such as a reasoning block the chat template already opened. Where the parser receives decoded tokens, match structural markers by token identity rather than by spelling alone (search for `Marker::token`), and preserve whitespace and chunk boundaries.
+- Set the supported input shapes by what official chat templates and real generation produce. Handcrafted malformed inputs are fine for robustness tests but are not regressions without a real trigger.
 - When writing parsers with `winnow`:
     - Prefer a declarative parser shape over imperative step-by-step parsing, as long as it's more readable and maintainable.
     - Prefer tuple-based parser composition over calling `parse_next` one parser at a time.
