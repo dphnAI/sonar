@@ -115,6 +115,8 @@ class RequestState:
     mlx_generator: Any | None = None
     generated_tokens: int = 0
     block_ids: list[int] = field(default_factory=list)  # Scheduler-assigned paged KV blocks
+    # Sampler state carried across decode steps (Mirostat's mu).
+    sampler_state: dict[str, Any] = field(default_factory=dict)
 
 
 class PrefillRequest(NamedTuple):
@@ -938,6 +940,7 @@ class MetalModelRunner:
             device=self.device,
             logitsprocs=self._logitsprocs,
             generators=generators,
+            persistent_data=[state.sampler_state for _, state in decode_reqs],
         )
         sample_result = sample_from_logits(next_token_logits, batch, self._sampler, self.device)
         next_tokens = sample_result.token_ids
@@ -1001,6 +1004,7 @@ class MetalModelRunner:
                 device=self.device,
                 logitsprocs=self._logitsprocs,
                 generators=generators,
+                persistent_data=[state.sampler_state],
             )
             sample_result = sample_from_logits(last_logits, batch, self._sampler, self.device)
             [next_token] = sample_result.token_ids
