@@ -31,6 +31,7 @@ import torch
 from torch import nn
 from transformers import PreTrainedConfig
 
+import sonar.envs as envs
 from sonar.config import CacheConfig, SonarConfig
 from sonar.distributed import (
     get_pp_group,
@@ -67,7 +68,6 @@ from sonar.models.common.ops.sequence_parallel import (
 )
 from sonar.models.hy_v4.common.mrope import set_token_rope
 from sonar.models.hy_v4.common.sequence_parallel import (
-    IHC_SP_MIN_TOKENS,
     ihc_sequence_parallel_enabled,
 )
 from sonar.models.hy_v4.weight_utils import (
@@ -357,6 +357,7 @@ class HYV4Model(nn.Module):
         else:
             self.norm = PPMissingLayer()
         self.pp_buffers = pp_topk_buffers(config, self.topk_indices_buffer, sparse_layer_ids(config))
+        self.ihc_sp_min_tokens = envs.SONAR_RESIDUAL_SP_MIN_TOKENS
         if self.enable_ihc:
             # iHC head layer: merge the residual channels into one stream.
             if get_pp_group().is_last_rank:
@@ -458,7 +459,7 @@ class HYV4Model(nn.Module):
     ) -> torch.Tensor | IntermediateTensors:
         full_num_tokens = positions.shape[-1]
         use_ihc_sequence_parallel = is_sequence_parallel_active(
-            self.ihc_sequence_parallel, full_num_tokens, IHC_SP_MIN_TOKENS
+            self.ihc_sequence_parallel, full_num_tokens, self.ihc_sp_min_tokens
         )
         if get_pp_group().is_first_rank:
             if inputs_embeds is not None:
