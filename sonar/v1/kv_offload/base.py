@@ -788,6 +788,8 @@ class OffloadingWorker(ABC):
 class OffloadingSpec(ABC):
     """Spec for an offloading connector"""
 
+    supports_canonical_layout: ClassVar[bool] = False
+
     @classmethod
     def build_metric_definitions(cls, extra_config: dict[str, Any]) -> dict[str, "OffloadingMetricMetadata"]:
         """Return Prometheus metric definitions emitted by this spec."""
@@ -806,6 +808,12 @@ class OffloadingSpec(ABC):
         return ()
 
     def __init__(self, config: OffloadingConfig):
+        if config.canonical_layout and not self.supports_canonical_layout:
+            raise ValueError(
+                f"canonical_layout is not supported by {type(self).__name__}. "
+                "Remove canonical_layout from kv_connector_extra_config or use "
+                "a spec that supports it."
+            )
         self.config = config
         self.extra_config = config.extra_config
         self.replicated_layout: bool = False
