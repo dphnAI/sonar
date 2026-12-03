@@ -54,6 +54,8 @@ class TieringOffloadingMetrics:
     """Metric names for TieringOffloadingManager."""
 
     LOOKUP_SYNC_DELAY = "sonar:kv_offload_tiering_lookup_sync_delay_seconds"
+    LOOKUP_SYNC_TIME = "sonar:kv_offload_tiering_lookup_sync_time_seconds"
+    LOOKUP_KEYS_QUERIED = "sonar:kv_offload_tiering_lookup_keys_queried"
     LOOKUP_ASYNC_DELAY = "sonar:kv_offload_tiering_lookup_async_delay_seconds"
     READ_BYTES = "sonar:kv_offload_tiering_read_bytes"
     READ_TIME = "sonar:kv_offload_tiering_read_time"
