@@ -40,6 +40,7 @@ def aiter_triton_kernel_w4a8_moe_forward(
     unpadded_K_w1=None,
     unpadded_N_w2=None,
     unpadded_K_w2=None,
+    routing_replay_out: torch.Tensor | None = None,
 ):
     assert quant_config is not None and quant_config.use_mxfp4_w4a8 and rocm_aiter_ops.is_enabled()
     from sonar.platforms.rocm import on_gfx1250
@@ -54,11 +55,12 @@ def aiter_triton_kernel_w4a8_moe_forward(
     aiter_routing = _routing_mod.routing
 
     routing_data, gather_idx, scatter_idx = aiter_routing(gating_output, topk, sm_first=not renormalize)
-    # gfx1250 requires an explicit gather before the expert kernel.
-    if on_gfx1250():
-        gather_src = gather_idx.to(torch.long) // topk
-        hidden_states = hidden_states[gather_src]
-        gather_idx = None
+
+    if routing_replay_out is not None:
+        topk_ids = routing_data.topk_ids
+        assert topk_ids is not None, "aiter routing must expose topk_ids"
+        routing_replay_out[: topk_ids.shape[0]].copy_(topk_ids)
+
     return triton_kernel_fused_mxfp4_w4a8_experts(
         None,
         hidden_states,
@@ -253,6 +255,9 @@ class AiterW4A8ExpertsMonolithic(mk.FusedMoEExpertsMonolithic):
     ) -> bool:
         return True
 
+    def supports_routing_replay_capture(self) -> bool:
+        return True
+
     @property
     def expects_unquantized_inputs(self) -> bool:
         return True
@@ -292,4 +297,5 @@ class AiterW4A8ExpertsMonolithic(mk.FusedMoEExpertsMonolithic):
             unpadded_K_w1=self.moe_config.hidden_dim_unpadded,
             unpadded_N_w2=self.moe_config.hidden_dim_unpadded,
             unpadded_K_w2=self.moe_config.intermediate_size_per_partition_unpadded,
+            routing_replay_out=routing_replay_out,
         )
