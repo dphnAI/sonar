@@ -312,17 +312,19 @@ class WorkspaceManager:
         view = current_workspace[start : start + num_bytes].view(dtype).reshape(shape)
         return view, intact
 
-    def _ensure_workspace_size(self, required_bytes: int) -> torch.Tensor:
+    def _ensure_workspace_size(self, required_bytes: int, workspace_id: int | None = None) -> torch.Tensor:
         """Ensure workspace is allocated and large enough, return current workspace.
 
         Args:
             required_bytes: The number of bytes required.
+            workspace_id: Slot to reserve, or the current execution slot.
 
         Returns:
             The current workspace tensor.
 
         """
-        workspace_id = self._get_workspace_id()
+        if workspace_id is None:
+            workspace_id = self._get_workspace_id()
         current_workspace = self._current_workspaces[workspace_id]
         current_size = self._workspace_size_bytes(current_workspace)
 
