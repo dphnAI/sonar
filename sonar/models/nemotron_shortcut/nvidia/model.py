@@ -748,6 +748,9 @@ class NemotronShortcutForCausalLM(nn.Module, SupportsPP, IsHybrid, SdsaKVCacheGr
     def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor | None:
         return self.logits_processor(self.lm_head, hidden_states)
 
+    def compute_logits_local(self, hidden_states: torch.Tensor) -> torch.Tensor:
+        return self.logits_processor(self.lm_head, hidden_states, skip_gather=True)
+
     @classmethod
     def get_mamba_state_dtype_from_config(cls, sonar_config: SonarConfig) -> tuple[torch.dtype, ...]:
         return gdp_state_dtype(
