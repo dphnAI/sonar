@@ -44,6 +44,8 @@ from sonar.v1.kv_offload.base import (
     ReqContext,
     RequestOffloadingContext,
     ScheduleEndContext,
+    StepEndContext,
+    StepResult,
     StoreTrigger,
 )
 from sonar.v1.kv_offload.cpu.common import CPULoadStoreSpec, CPUOffloadingInfo
@@ -125,7 +127,7 @@ class CPUPrimaryTierOffloadingManager(CPUOffloadingManager):
     """CPUOffloadingManager with a primary/secondary transfer interface.
 
     The inherited prepare_store/complete_store/prepare_load/complete_load are the
-    GPU-facing OffloadingManager interface. These aliases expose the same operations
+    GPU-facing operations. These aliases expose the same operations
     from the secondary tier perspective, where read/write refers to secondary
     accessing primary. This avoids confusion when reading TieringOffloadingManager
     code (e.g. calling prepare_load inside a cascade/store path would be misleading).
@@ -934,7 +936,6 @@ class TieringOffloadingManager(OffloadingManager):
         """
         return self.primary_tier.prepare_load(keys, req_context)
 
-    @override
     def complete_load(self, keys: Collection[OffloadKey], req_context: ReqContext):
         """Mark chunks as done loading from primary tier to GPU.
 
@@ -1073,7 +1074,6 @@ class TieringOffloadingManager(OffloadingManager):
             self._cascade_existing_chunks_to_request_level_tiers(keys, state.req_context, state.request_level_tiers)
             self._maybe_finalize_request(req_id)
 
-    @override
     def complete_store(
         self,
         keys: Collection[OffloadKey],
@@ -1221,7 +1221,25 @@ class TieringOffloadingManager(OffloadingManager):
         del self._req_state[req_id]
 
     @override
-    def on_schedule_end(self, context: ScheduleEndContext) -> None:
+    def on_step_end(self, context: StepEndContext) -> StepResult:
+        for transfer in context.transfers:
+            if transfer.trigger is None:
+                self.complete_load(transfer.keys, transfer.req_context)
+            else:
+                self.complete_store(
+                    transfer.keys,
+                    transfer.req_context,
+                    trigger=transfer.trigger,
+                    success=transfer.success,
+                )
+        return StepResult(
+            pending=self.has_pending_work(),
+            events=list(self.take_events()),
+            stats=self.get_stats(),
+        )
+
+    @override
+    def on_schedule_end(self, context: ScheduleEndContext) -> bool:
         """End-of-schedule hook: process finished jobs, flush deferred
         promotions, and reset the per-step gate.
 
@@ -1256,7 +1274,8 @@ class TieringOffloadingManager(OffloadingManager):
                 continue
             self._metrics.on_request_allocated(state.req_context)
 
-    @override
+        return self.has_pending_work()
+
     def has_pending_work(self) -> bool:
         """Report whether outstanding work needs an engine step to finish.
 
@@ -1277,7 +1296,6 @@ class TieringOffloadingManager(OffloadingManager):
             or any(tier.has_pending_work() for tier in self.secondary_tiers)
         )
 
-    @override
     def take_events(self) -> Iterable[OffloadingEvent]:
         """Yield events owned by the primary and secondary tiers.
 
@@ -1355,7 +1373,6 @@ class TieringOffloadingManager(OffloadingManager):
     def on_reset_flushed(self) -> None:
         self._promotions_held = False
 
-    @override
     def get_stats(self) -> OffloadingConnectorStats | None:
         stats = self.primary_tier.get_stats()
 

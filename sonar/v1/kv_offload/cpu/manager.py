@@ -23,6 +23,8 @@ from sonar.v1.kv_offload.base import (
     ReqContext,
     RequestOffloadingContext,
     ScheduleEndContext,
+    StepEndContext,
+    StepResult,
     StoreTrigger,
     get_offload_group_idx,
 )
@@ -266,7 +268,6 @@ class CPUOffloadingManager(OffloadingManager):
             self._record_request_cache_access(keys, req_context, reused_keys=keys)
         return self._get_load_store_spec(keys, chunks)
 
-    @override
     def complete_load(self, keys: Collection[OffloadKey], req_context: ReqContext) -> None:
         for key in keys:
             chunk = self._policy.get(key)
@@ -452,7 +453,6 @@ class CPUOffloadingManager(OffloadingManager):
             keys_to_retry=keys_to_retry,
         )
 
-    @override
     def complete_store(
         self,
         keys: Collection[OffloadKey],
@@ -548,8 +548,9 @@ class CPUOffloadingManager(OffloadingManager):
         return state
 
     @override
-    def on_schedule_end(self, context: ScheduleEndContext) -> None:
+    def on_schedule_end(self, context: ScheduleEndContext) -> bool:
         self._retention.sweep_expired()
+        return False
 
     @override
     def reset_cache(self) -> None:
@@ -568,6 +569,19 @@ class CPUOffloadingManager(OffloadingManager):
         self._num_allocated_chunks = 0
 
     @override
+    def on_step_end(self, context: StepEndContext) -> StepResult:
+        for transfer in context.transfers:
+            if transfer.trigger is None:
+                self.complete_load(transfer.keys, transfer.req_context)
+            else:
+                self.complete_store(
+                    transfer.keys,
+                    transfer.req_context,
+                    trigger=transfer.trigger,
+                    success=transfer.success,
+                )
+        return StepResult(events=list(self.take_events()), stats=self.get_stats())
+
     def take_events(self) -> Iterable[OffloadingEvent]:
         if self.events is None:
             return
