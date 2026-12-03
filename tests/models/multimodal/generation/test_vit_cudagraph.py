@@ -551,7 +551,10 @@ def get_compilation_config(config: VitCudagraphTestConfig):
 
 
 @pytest.mark.parametrize("model_id", params_with_marks(MODEL_CONFIGS))
-@pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="Skip if not cuda or rocm")
+@pytest.mark.skipif(
+    not (current_platform.is_cuda_alike() or current_platform.is_xpu()),
+    reason="Skip if not cuda, rocm or xpu",
+)
 def test_vit_cudagraph_image(model_id, sonar_runner, image_assets):
     config = MODEL_CONFIGS[model_id]
 
@@ -617,7 +620,10 @@ def test_vit_cudagraph_image(model_id, sonar_runner, image_assets):
 
 
 @pytest.mark.parametrize("model_id", params_with_marks(MODEL_CONFIGS))
-@pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="Skip if not cuda or rocm")
+@pytest.mark.skipif(
+    not (current_platform.is_cuda_alike() or current_platform.is_xpu()),
+    reason="Skip if not cuda, rocm or xpu",
+)
 def test_vit_cudagraph_video(model_id, sonar_runner, video_assets):
     config = MODEL_CONFIGS[model_id]
 
@@ -738,7 +744,10 @@ def _check_deepseek_ocr2_encoder_outputs(worker, batches):
 
 
 @pytest.mark.core_model
-@pytest.mark.skipif(not current_platform.is_cuda(), reason="Requires CUDA graphs")
+@pytest.mark.skipif(
+    not (current_platform.is_cuda() or current_platform.is_xpu()),
+    reason="Requires CUDA or XPU graphs",
+)
 def test_deepseek_ocr2_encoder_cudagraph_paths(sonar_runner, monkeypatch):
     """Match eager embeddings for untiled, tiled, and local-fallback images."""
     from PIL import Image
@@ -780,7 +789,10 @@ def test_deepseek_ocr2_encoder_cudagraph_paths(sonar_runner, monkeypatch):
     "model_id",
     params_with_marks({key: MODEL_CONFIGS[key] for key in ("qwen3_vl", "qwen3_5", "glm4_1v")}),
 )
-@pytest.mark.skipif(not current_platform.is_cuda(), reason="Requires CUDA graphs")
+@pytest.mark.skipif(
+    not (current_platform.is_cuda() or current_platform.is_xpu()),
+    reason="Requires CUDA or XPU graphs",
+)
 def test_eonly_vit_cudagraph_outputs(model_id, sonar_runner, image_assets, video_assets, monkeypatch):
     """Exercise startup capture, image/video replay, fallback and output ownership."""
     import numpy as np
@@ -808,8 +820,6 @@ def test_eonly_vit_cudagraph_outputs(model_id, sonar_runner, image_assets, video
         config.model,
         dtype=config.dtype,
         mm_encoder_only=True,
-        # FA padding NaNs are tracked separately in #57136.
-        mm_encoder_attn_backend="FLASHINFER",
         enable_prefix_caching=False,
         max_model_len=4096,
         max_num_seqs=2,
@@ -1034,7 +1044,10 @@ def test_dots_ocr_vit_cudagraph_replay_and_threshold(grids, hits, misses, sonar_
 
 
 @pytest.mark.core_model
-@pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="Skip if not cuda or rocm")
+@pytest.mark.skipif(
+    not (current_platform.is_cuda_alike() or current_platform.is_xpu()),
+    reason="Skip if not cuda, rocm or xpu",
+)
 def test_lfm3_vl_conv2d_gather_isolates_frames_and_tail_padding(dist_init):
     """Verify `conv_indices` gather kernels match eager and ignore NaN tails."""
     import torch
