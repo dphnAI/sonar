@@ -87,8 +87,19 @@ def test_tiled_projection_matches_full(monkeypatch, top_k):
     results = []
     for free in (2**60, 0):
         torch.manual_seed(0)
-        sampler, states = _make_sampler(num_reqs, canvas_len, vocab, hidden, weight, top_k)
-        monkeypatch.setattr(torch.accelerator, "get_memory_info", lambda free=free: (free, 2**60))
+        sampler, states = _make_sampler(
+            num_reqs, canvas_len, vocab, hidden, weight, top_k
+        )
+        monkeypatch.setattr(
+            torch.accelerator, "get_memory_info", lambda free=free: (free, 2**60)
+        )
+        # device_memory_info() bypasses get_memory_info on integrated GPUs and
+        # reads host memory instead, which would make the mock above a no-op
+        # there and always leave the sampler with headroom.
+        monkeypatch.setattr(
+            "sonar.model_executor.models.diffusion_gemma.device_memory_info",
+            lambda *a, free=free: (free, 2**60),
+        )
         out = sampler(hs.clone(), _make_batch(num_reqs, valid_lens))
         results.append((out, states))
 
@@ -113,7 +124,16 @@ def test_tiling_bounds_peak_memory(monkeypatch):
     for name, free in (("full", 2**60), ("tiled", 0)):
         torch.manual_seed(0)
         sampler, _ = _make_sampler(num_reqs, canvas_len, vocab, hidden, weight)
-        monkeypatch.setattr(torch.accelerator, "get_memory_info", lambda free=free: (free, 2**60))
+        monkeypatch.setattr(
+            torch.accelerator, "get_memory_info", lambda free=free: (free, 2**60)
+        )
+        # device_memory_info() bypasses get_memory_info on integrated GPUs and
+        # reads host memory instead, which would make the mock above a no-op
+        # there and always leave the sampler with headroom.
+        monkeypatch.setattr(
+            "sonar.model_executor.models.diffusion_gemma.device_memory_info",
+            lambda *a, free=free: (free, 2**60),
+        )
         sampler(hs.clone(), _make_batch(num_reqs, valid_lens))
         torch.accelerator.synchronize()
         torch.accelerator.reset_peak_memory_stats()

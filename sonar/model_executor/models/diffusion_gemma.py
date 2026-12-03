@@ -66,6 +66,7 @@ from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.platforms import current_platform
 from sonar.sampling_params import MAX_LOGPROB_TOKEN_IDS
 from sonar.utils.gpu_sync_debug import gpu_sync_allowed
+from sonar.utils.mem_utils import device_memory_info
 from sonar.utils.torch_utils import async_tensor_h2d
 from sonar.v1.outputs import LogprobsTensors
 from sonar.v1.sample.ops.topk_topp_sampler import apply_top_k_top_p
@@ -1466,7 +1467,7 @@ class DiffusionSampler:
         # free memory.
         widths_np = states.canvas_width_np[decode_slots_np]
         order = np.argsort(widths_np, kind="stable")
-        free = torch.accelerator.get_memory_info()[0] if num_decode > 0 else 0
+        free = device_memory_info()[0] if num_decode > 0 else 0
         run_start = 0
         while run_start < num_decode:
             W = int(widths_np[order[run_start]])

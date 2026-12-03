@@ -50,6 +50,7 @@ from sonar.model_executor.models.module_mapping import MultiModelKeys
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.processing.processor import PromptUpdateDetails
 from sonar.utils.gpu_sync_debug import gpu_sync_allowed
+from sonar.utils.mem_utils import device_memory_info
 
 from .utils import (
     AutoWeightsLoader,
@@ -397,7 +398,7 @@ class Gemma4UnifiedForConditionalGeneration(Gemma4ForConditionalGeneration):
             return self.embed_vision(embedded.to(target_dtype))
 
         patches_per_item = pixel_values.shape[1] if pixel_values.ndim == 3 else 1
-        free_bytes, total_bytes = torch.accelerator.get_memory_info() if pixel_values.is_cuda else (1 << 60, 1 << 60)
+        free_bytes, total_bytes = device_memory_info() if pixel_values.is_cuda else (1 << 60, 1 << 60)
         max_batch = self._vision_chunk(
             patches_per_item,
             free_bytes,
