@@ -5,7 +5,8 @@
 # Everything above the per-commit marker is hashed into the runtime key by .buildkite/scripts/rocm/build.sh.
 
 FROM stack AS dev
-# Build tools plus the runtime system packages (RDMA userspace, FFmpeg for torchcodec).
+# Build tools plus the runtime system packages (RDMA userspace, FFmpeg for torchcodec,
+# libturbojpeg and libwebp for sonar-rs).
 # mold is installed but not the default linker: some packages JIT-compile at runtime
 # with flags mold does not support. Build stages opt in via LDFLAGS="-fuse-ld=mold".
 RUN apt-get update -q -y && apt-get install -q -y \
