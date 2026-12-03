@@ -21,7 +21,7 @@ import psutil
 from sonar import envs
 
 if TYPE_CHECKING:
-    from sonar.config import SonarConfig
+    from sonar.config import ParallelConfig, SonarConfig
 
 logger = logging.getLogger(__name__)
 _NUMACTL_ARGS_ENV = "_SONAR_INTERNAL_NUMACTL_ARGS"
@@ -532,6 +532,30 @@ def _resolve_numactl_args(numactl_args: str) -> str:
     return ""
 
 
+def resolve_numa_bind(
+    parallel_config: "ParallelConfig",
+    local_rank: int = 0,
+    dp_local_rank: int | None = None,
+) -> bool:
+    """Resolve automatic NUMA binding (`numa_bind=None`) and return the result.
+
+    Resolve once in the launching process; spawned children inherit the
+    result through the pickled config instead of re-checking (a bound
+    EngineCore would fail the unconstrained-affinity check). Callers that
+    decide how to start processes must call this first: `None` can still
+    become `True`.
+    """
+    if parallel_config.numa_bind is None:
+        parallel_config.numa_bind = _can_auto_bind(parallel_config, local_rank, dp_local_rank)
+        parallel_config._numa_bind_auto = parallel_config.numa_bind
+        if not parallel_config.numa_bind:
+            logger.info(
+                "Automatic NUMA binding unavailable on this host; starting "
+                "unbound. Enable debug logging for the skip reason."
+            )
+    return bool(parallel_config.numa_bind)
+
+
 @contextmanager
 def configure_subprocess(
     sonar_config: "SonarConfig",
@@ -541,18 +565,7 @@ def configure_subprocess(
 ):
     """Temporarily replace the multiprocessing executable with a numactl wrapper."""
     parallel_config = sonar_config.parallel_config
-    if parallel_config.numa_bind is None:
-        # Resolve once in the launching process; spawned children inherit the
-        # result through the pickled config instead of re-checking (a bound
-        # EngineCore would fail the unconstrained-affinity check).
-        parallel_config.numa_bind = _can_auto_bind(parallel_config, local_rank, dp_local_rank)
-        parallel_config._numa_bind_auto = parallel_config.numa_bind
-        if not parallel_config.numa_bind:
-            logger.info(
-                "Automatic NUMA binding unavailable on this host; starting "
-                "unbound. Enable debug logging for the skip reason."
-            )
-    if not parallel_config.numa_bind:
+    if not resolve_numa_bind(parallel_config, local_rank, dp_local_rank):
         yield
         return
 
