@@ -276,8 +276,9 @@ class MultiConnector(KVConnectorBase_V1, SupportsHMA):
         ret: list[tuple[type[KVConnectorBaseType], SonarConfig]] = []
         for ktc in ktcs:
             temp_config = copy.copy(sonar_config)
-            engine_id = ktc.get("engine_id", sonar_config.kv_transfer_config.engine_id)
-            temp_config.kv_transfer_config = KVTransferConfig(**{**ktc, "engine_id": engine_id})
+            temp_config.kv_transfer_config = KVTransferConfig(
+                **{"engine_id": sonar_config.kv_transfer_config.engine_id, **ktc}
+            )
             ret.append(
                 (
                     KVConnectorFactory.get_connector_class(temp_config.kv_transfer_config),
