@@ -35,6 +35,7 @@ tracing-subscriber.workspace = true
 trait-set.workspace = true
 url.workspace = true
 uuid.workspace = true
+sonar-build-info.workspace = true
 sonar-engine-core-client.workspace = true
 sonar-llm.workspace = true
 sonar-metrics.workspace = true
