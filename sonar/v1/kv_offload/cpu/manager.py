@@ -124,7 +124,8 @@ class CPUOffloadingManager(OffloadingManager):
             chunks.append(ChunkStatus(self._free_list.pop()))
         return chunks
 
-    def _free_chunk(self, chunk: ChunkStatus) -> None:
+    def _free_chunk(self, key: OffloadKey, chunk: ChunkStatus) -> None:
+        self._retention.on_chunk_evicted(key)
         self._free_list.append(chunk.chunk_id)
 
     def _get_load_store_spec(
@@ -422,7 +423,7 @@ class CPUOffloadingManager(OffloadingManager):
                     CPUOffloadingMetrics.CPU_CHUNK_EVICTIONS,
                     labelvalues=("true" if chunk.ever_used else "false",),
                 )
-                self._free_chunk(chunk)
+                self._free_chunk(key, chunk)
                 to_evict.append(key)
 
         if to_evict and self.events is not None:
@@ -489,7 +490,7 @@ class CPUOffloadingManager(OffloadingManager):
                 if chunk is not None and not chunk.is_ready:
                     self._num_write_pending_chunks -= 1
                     self._policy.remove(key)
-                    self._free_chunk(chunk)
+                    self._free_chunk(key, chunk)
                     removed_keys.append(key)
 
         if removed_keys and self.events is not None:
@@ -615,9 +616,19 @@ class CPUOffloadingManager(OffloadingManager):
         stats.set_gauge(CPUOffloadingMetrics.CPU_CACHE_WRITE_USAGE_PERC, write_usage)
         stats.set_gauge(CPUOffloadingMetrics.CPU_CACHE_READ_USAGE_PERC, read_usage)
 
-        for allocation_size in self.allocation_sizes_in_current_batch:
-            stats.observe_histogram(CPUOffloadingMetrics.CPU_ALLOCATION_SIZE, allocation_size)
-        self.allocation_sizes_in_current_batch.clear()
+        # `usage` counts chunks in flight, not chunks resident: a ready chunk
+        # with no readers is evictable and is subtracted there. The share an
+        # operator needs is how much of the pool holds KV at all, so this
+        # reports the resident set and the part of it under a lease. The
+        # resident set also covers write-pending chunks -- a lease outliving an
+        # eviction can retain one before its write completes.
+        resident = self._num_allocated_chunks - len(self._free_list)
+        retained = self._retention.resident_retained
+        assert retained <= resident
+        retained_perc = retained / self._num_chunks if self._num_chunks > 0 else 0.0
+        resident_perc = resident / self._num_chunks if self._num_chunks > 0 else 0.0
+        stats.set_gauge(CPUOffloadingMetrics.CPU_CACHE_RETAINED_PERC, retained_perc)
+        stats.set_gauge(CPUOffloadingMetrics.CPU_CACHE_RESIDENT_PERC, resident_perc)
 
         if self.store_threshold >= 2:
             stats.increase_counter(
