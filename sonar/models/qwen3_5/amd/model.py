@@ -53,7 +53,6 @@ from sonar.distributed import (
     tensor_model_parallel_all_gather,
     tensor_model_parallel_all_reduce,
 )
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_allreduce_gemma_rms_norm import (
     fused_allreduce_gemma_rms_norm,
 )
@@ -130,8 +129,6 @@ from sonar.sequence import IntermediateTensors
 from sonar.tokenizers.registry import cached_tokenizer_from_config
 
 from ..common.fused_gdn_gated_norm import fused_gdn_gated_rms_norm
-
-logger = init_logger(__name__)
 
 
 def _fused_gdn_gated_rms_norm(*, out: torch.Tensor, out_proj: nn.Module, **kwargs) -> torch.Tensor:

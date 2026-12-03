@@ -7,7 +7,6 @@ import torch
 import torch.nn.functional as F
 
 import sonar.envs as envs
-from sonar.logger import init_logger
 from sonar.model_executor.custom_op import CustomOp
 from sonar.model_executor.layers.fused_moe.config import (
     FusedMoEConfig,
@@ -38,8 +37,6 @@ from sonar.platforms import current_platform
 
 if TYPE_CHECKING:
     from sonar.model_executor.layers.fused_moe.routed_experts import RoutedExperts
-
-logger = init_logger(__name__)
 
 
 # --8<-- [start:unquantized_fused_moe]

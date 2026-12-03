@@ -11,7 +11,6 @@ from transformers import Qwen3_5MoeTextConfig, Qwen3_5TextConfig
 from sonar.config import SonarConfig
 from sonar.distributed import tensor_model_parallel_all_gather
 from sonar.distributed.parallel_state import get_pp_group
-from sonar.logger import init_logger
 from sonar.model_executor.layers.linear import ColumnParallelLinear
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
 from sonar.model_executor.layers.vocab_parallel_embedding import (
@@ -38,8 +37,6 @@ from sonar.sequence import IntermediateTensors
 
 from .model import Qwen3_5DecoderLayer, Qwen3_5Model, Qwen3_5RMSNorm
 from .specialized_decode.hooks import initialize_specialized_decode
-
-logger = init_logger(__name__)
 
 
 class Qwen3_5MultiTokenPredictor(nn.Module):

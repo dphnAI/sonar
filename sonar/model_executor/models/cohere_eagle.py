@@ -10,7 +10,6 @@ from transformers import CohereConfig
 
 from sonar.compilation.decorators import support_torch_compile
 from sonar.config import SonarConfig
-from sonar.logger import init_logger
 from sonar.model_executor.layers.linear import ReplicatedLinear
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
 from sonar.model_executor.layers.quantization.base_config import QuantizationConfig
@@ -30,8 +29,6 @@ from .utils import (
     maybe_prefix,
     process_eagle_weight,
 )
-
-logger = init_logger(__name__)
 
 
 class CohereEagleDecoderLayer(CohereDecoderLayer):

@@ -21,8 +21,6 @@ from sonar.logger import init_logger
 from sonar.renderers.chat_utils import make_tool_call_id
 from sonar.sampling_params import StructuredOutputsParams
 
-logger = init_logger(__name__)
-
 StopParam: TypeAlias = str | Annotated[list[str], Field(max_length=envs.SONAR_MAX_STOP_STRINGS)] | None
 
 StopTokenIdsParam: TypeAlias = Annotated[list[int], Field(max_length=envs.SONAR_MAX_STOP_TOKEN_IDS)] | None

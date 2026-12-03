@@ -5,7 +5,6 @@ import dataclasses
 
 import torch
 
-from sonar.logger import init_logger
 from sonar.model_executor.layers.quantization.utils.humming import (
     apply_humming_linear,
     get_humming_linear_compute_config,
@@ -27,8 +26,6 @@ from sonar.utils.humming import create_humming_locks
 from sonar.utils.import_utils import has_humming
 
 from .base import NvFp4LinearKernel, NvFp4LinearLayerConfig
-
-logger = init_logger(__name__)
 
 
 class HummingNvFp4LinearKernel(NvFp4LinearKernel):

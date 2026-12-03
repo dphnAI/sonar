@@ -34,7 +34,6 @@ from transformers import PreTrainedConfig
 # from sonar.compilation.decorators import support_torch_compile
 from sonar.config import CacheConfig, SonarConfig
 from sonar.distributed import get_pp_group, get_tensor_model_parallel_world_size
-from sonar.logger import init_logger
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.fused_moe import (
     FusedMoEFactory,
@@ -72,8 +71,6 @@ from .utils import (
     make_layers,
     maybe_prefix,
 )
-
-logger = init_logger(__name__)
 
 
 class Ernie4_5_VLMoeMLP(Ernie4_5_MoeMLP):

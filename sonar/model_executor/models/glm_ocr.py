@@ -43,7 +43,6 @@ if TYPE_CHECKING:
 from sonar.config import SonarConfig
 from sonar.distributed import get_tensor_model_parallel_world_size, parallel_state
 from sonar.distributed import utils as dist_utils
-from sonar.logger import init_logger
 from sonar.model_executor.layers.attention.mm_encoder_attention import (
     MMEncoderAttention,
 )
@@ -81,8 +80,6 @@ from .vision import (
     get_vit_attn_backend,
     is_vit_use_data_parallel,
 )
-
-logger = init_logger(__name__)
 
 
 class GlmOcrVisionMLP(Glm4vVisionMLP):

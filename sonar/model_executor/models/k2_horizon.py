@@ -44,7 +44,6 @@ from sonar.distributed import (
     get_tensor_model_parallel_world_size,
     tensor_model_parallel_all_gather,
 )
-from sonar.logger import init_logger
 from sonar.model_executor.layers.activation import SiluAndMul
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.fused_moe import (
@@ -104,8 +103,6 @@ from sonar.model_executor.models.utils import (
 )
 from sonar.sequence import IntermediateTensors
 from sonar.triton_utils import tl
-
-logger = init_logger(__name__)
 
 
 def split_to_interleaved(x):

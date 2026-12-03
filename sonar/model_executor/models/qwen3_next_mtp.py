@@ -11,7 +11,6 @@ from transformers import Qwen3NextConfig
 from sonar.compilation.decorators import support_torch_compile
 from sonar.config import SonarConfig
 from sonar.distributed import tensor_model_parallel_all_gather
-from sonar.logger import init_logger
 from sonar.model_executor.layers.linear import ColumnParallelLinear
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
 from sonar.model_executor.layers.vocab_parallel_embedding import (
@@ -35,8 +34,6 @@ from .utils import (
     maybe_fuse_shared_experts,
     maybe_prefix,
 )
-
-logger = init_logger(__name__)
 
 KVCache = tuple[torch.Tensor, torch.Tensor]
 

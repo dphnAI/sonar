@@ -36,7 +36,6 @@ from sonar.distributed import (
     get_tensor_model_parallel_world_size,
 )
 from sonar.forward_context import get_forward_context
-from sonar.logger import init_logger
 from sonar.model_executor.layers.activation import get_act_and_mul_fn
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.fused_moe import (
@@ -85,8 +84,6 @@ from .utils import (
     maybe_prefix,
     model_should_use_tied_lm_head,
 )
-
-logger = init_logger(__name__)
 
 
 def _gemma4_layer_weights_mapper(config) -> WeightsMapper:

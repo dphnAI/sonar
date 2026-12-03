@@ -8,7 +8,6 @@ from typing import Any
 import torch
 
 from sonar.kernels.helion.case_key import CaseKey
-from sonar.logger import init_logger
 from sonar.utils.import_utils import has_helion
 
 if not has_helion():
@@ -17,8 +16,6 @@ if not has_helion():
 import helion.language as hl
 
 from sonar.kernels.helion.register import register_kernel
-
-logger = init_logger(__name__)
 
 
 def generate_silu_mul_fp8_inputs() -> dict[CaseKey, tuple[Any, ...]]:

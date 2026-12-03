@@ -24,10 +24,7 @@ from openai_harmony import (
 
 from sonar import envs
 from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionToolsParam
-from sonar.exceptions import SonarValidationError
-from sonar.logger import init_logger
-
-logger = init_logger(__name__)
+from sonar.exceptions import SONARValidationError
 
 
 def is_function_recipient(

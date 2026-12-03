@@ -21,7 +21,6 @@ from sonar.distributed import (
     get_tensor_model_parallel_world_size,
 )
 from sonar.forward_context import get_forward_context, is_forward_context_available
-from sonar.logger import init_logger
 from sonar.model_executor.layers.quantization.modelopt import ModelOptNvFp4Config
 from sonar.model_executor.utils import set_weight_attrs
 from sonar.models.common.ops.sequence_parallel import is_sequence_parallel_active
@@ -36,7 +35,6 @@ from sonar.utils.deep_gemm import _import_deep_gemm
 if TYPE_CHECKING:
     from sonar.models.muse_spark.nvidia.model import MuseSparkRMSNorm
 
-logger = init_logger(__name__)
 
 _TRTLLM_TOKEN_THRESHOLD_TEP4 = 128
 _TRTLLM_TOKEN_THRESHOLD_TEP8 = 256

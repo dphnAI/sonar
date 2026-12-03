@@ -8,14 +8,12 @@ from typing import TypeAlias, TypeVar
 
 from transformers import AutoTokenizer, BatchEncoding, PythonBackend, TokenizersBackend
 
-from sonar.logger import init_logger
 from sonar.transformers_utils.config import get_sentence_transformer_tokenizer_config
 
 from .protocol import TokenizerLike
 
 HfTokenizer: TypeAlias = PythonBackend | TokenizersBackend
 _T = TypeVar("_T", bound=TokenizerLike)
-logger = init_logger(__name__)
 
 
 def encode_with_special_tokens_mask(tokenizer: TokenizerLike, text: str, **kwargs) -> BatchEncoding:

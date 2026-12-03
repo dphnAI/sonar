@@ -12,7 +12,6 @@ from sonar.distributed.kv_transfer.kv_connector.v1.base import (
     KVConnectorRole,
 )
 from sonar.distributed.kv_transfer.kv_connector.v1.metrics import KVConnectorStats
-from sonar.logger import init_logger
 from sonar.v1.core.sched.output import SchedulerOutput
 from sonar.v1.outputs import KVConnectorOutput
 
@@ -23,8 +22,6 @@ if TYPE_CHECKING:
     from sonar.v1.core.kv_cache_manager import KVCacheBlocks
     from sonar.v1.kv_cache_interface import KVCacheConfig
     from sonar.v1.request import Request
-
-logger = init_logger(__name__)
 
 
 # FlexKV is a distributed KV Store and multi-level cache management system for

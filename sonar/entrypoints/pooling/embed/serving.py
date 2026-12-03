@@ -5,7 +5,6 @@ from typing import TypeAlias, assert_never, cast
 from fastapi.responses import Response, StreamingResponse
 
 from sonar.entrypoints.serve.utils.api_utils import create_json_response
-from sonar.logger import init_logger
 from sonar.outputs import PoolingRequestOutput
 from sonar.utils.serial_utils import EmbedDType, Endianness
 
@@ -32,9 +31,6 @@ from .protocol import (
     EmbeddingResponseData,
     build_typed_embeddings,
 )
-
-logger = init_logger(__name__)
-
 
 EmbeddingServeContext: TypeAlias = PoolingServeContext[EmbeddingRequest]
 

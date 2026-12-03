@@ -8,7 +8,6 @@ from dataclasses import dataclass
 import safetensors
 import torch
 
-from sonar.logger import init_logger
 from sonar.lora.lora_weights import LoRAFullModuleWeights, LoRALayerWeights
 from sonar.lora.peft_helper import PEFTHelper
 from sonar.lora.utils import (
@@ -18,8 +17,6 @@ from sonar.lora.utils import (
 )
 from sonar.model_executor.models.utils import WeightsMapper
 from sonar.utils.torch_utils import PIN_MEMORY
-
-logger = init_logger(__name__)
 
 
 @dataclass(frozen=True, slots=True)

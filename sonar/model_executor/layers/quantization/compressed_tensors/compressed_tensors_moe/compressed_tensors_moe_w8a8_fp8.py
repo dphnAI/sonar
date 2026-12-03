@@ -9,7 +9,6 @@ from compressed_tensors.quantization import (
     QuantizationStrategy,
 )
 
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe import (
     FusedMoeWeightScaleSupported,
     RoutedExperts,
@@ -47,8 +46,6 @@ from sonar.model_executor.layers.quantization.utils.w8a8_utils import (
 )
 from sonar.model_executor.utils import replace_parameter, set_weight_attrs
 from sonar.platforms import current_platform
-
-logger = init_logger(__name__)
 
 
 class CompressedTensorsW8A8Fp8MoEMethod(CompressedTensorsMoEMethod):

@@ -11,7 +11,6 @@ import torch.nn as nn
 import sonar.envs as envs
 from sonar.config import SonarConfig
 from sonar.forward_context import get_forward_context, is_forward_context_available
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe import (
     fused_moe_make_expert_params_mapping,
 )
@@ -44,8 +43,6 @@ from .model import (
     get_spec_layer_idx_from_weight_name,
     make_kimi_k3_mega_moe_expert_params_mapping,
 )
-
-logger = init_logger(__name__)
 
 
 class SharedHead(nn.Module):

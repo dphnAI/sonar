@@ -9,7 +9,6 @@ from torch import nn
 
 from sonar.config import ModelConfig, ParallelConfig, SonarConfig
 from sonar.config.load import LoadConfig
-from sonar.logger import init_logger
 from sonar.model_executor.model_loader.base_loader import BaseModelLoader
 from sonar.model_executor.model_loader.tensorizer import (
     TensorizerConfig,
@@ -23,8 +22,6 @@ from sonar.model_executor.model_loader.utils import (
     get_model_architecture,
 )
 from sonar.utils.torch_utils import set_default_torch_dtype
-
-logger = init_logger(__name__)
 
 BLACKLISTED_TENSORIZER_ARGS = {
     "device",  # Sonar decides this

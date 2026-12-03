@@ -151,10 +151,7 @@ _maybe_promote_torch_symbols_for_rocm()
 
 import torch
 
-from sonar.logger import init_logger
 from sonar.utils.torch_version import is_torch_equal_or_newer
-
-logger = init_logger(__name__)
 
 # set some common config/environment variables that should be set
 # for all processes created by sonar and all processes

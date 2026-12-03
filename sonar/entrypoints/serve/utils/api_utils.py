@@ -17,10 +17,7 @@ from starlette.background import BackgroundTask, BackgroundTasks
 from sonar.entrypoints.generate.base.protocol import StreamOptions
 from sonar.entrypoints.openai.models.protocol import LoRAModulePath
 from sonar.entrypoints.serve.engine.protocol import ErrorResponse
-from sonar.logger import init_logger
 from sonar.platforms import current_platform
-
-logger = init_logger(__name__)
 
 
 def create_json_response(

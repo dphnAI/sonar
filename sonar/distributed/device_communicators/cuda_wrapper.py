@@ -13,11 +13,8 @@ from typing import Any
 import torch  # noqa
 
 import sonar.envs as envs
-from sonar.logger import init_logger
 from sonar.platforms import current_platform
 from sonar.utils.system_utils import find_loaded_library
-
-logger = init_logger(__name__)
 
 # === export types and functions from cudart to Python ===
 # for the original cudart definition, please check

@@ -10,7 +10,6 @@ from transformers import BatchFeature, PaliGemmaConfig
 from sonar.config import SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.inputs import MultiModalDataDict, MultiModalInput
-from sonar.logger import init_logger
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import (
     MultiModalFieldConfig,
@@ -52,8 +51,6 @@ from .utils import (
     maybe_prefix,
 )
 from .vision import get_vision_encoder_info
-
-logger = init_logger(__name__)
 
 
 class PaliGemmaImagePixelInputs(TensorSchema):

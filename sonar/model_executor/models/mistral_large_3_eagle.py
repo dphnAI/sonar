@@ -13,7 +13,6 @@ import torch.nn as nn
 from sonar.compilation.decorators import support_torch_compile
 from sonar.config import SonarConfig, replace, set_current_sonar_config
 from sonar.distributed.parallel_state import in_single_pp_stage
-from sonar.logger import init_logger
 from sonar.model_executor.layers.layernorm import RMSNorm
 from sonar.model_executor.layers.linear import RowParallelLinear
 from sonar.model_executor.layers.vocab_parallel_embedding import VocabParallelEmbedding
@@ -36,9 +35,6 @@ from .utils import (
     make_empty_intermediate_tensors_factory,
     maybe_prefix,
 )
-
-logger = init_logger(__name__)
-
 
 if TYPE_CHECKING:
 

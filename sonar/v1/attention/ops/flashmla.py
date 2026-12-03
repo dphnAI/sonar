@@ -4,10 +4,7 @@
 
 import torch
 
-from sonar.logger import init_logger
 from sonar.platforms import current_platform
-
-logger = init_logger(__name__)
 
 if current_platform.is_cuda():
     try:

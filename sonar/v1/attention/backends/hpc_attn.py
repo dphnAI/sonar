@@ -16,7 +16,6 @@ from typing_extensions import override
 
 from sonar.config import SonarConfig
 from sonar.config.cache import CacheDType
-from sonar.logger import init_logger
 from sonar.platforms import current_platform
 from sonar.platforms.interface import DeviceCapability
 from sonar.utils.torch_utils import PIN_MEMORY
@@ -34,8 +33,6 @@ from sonar.v1.attention.backends.utils import (
     split_decodes_and_prefills,
 )
 from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheLayout, KVCacheSpec
-
-logger = init_logger(__name__)
 
 FP8_DTYPE = current_platform.fp8_dtype()
 

@@ -6,13 +6,9 @@ from contextlib import suppress
 from importlib import import_module
 
 import torch
-
-from sonar.logger import init_logger
 from sonar.model_executor.custom_op import CustomOp
 from sonar.platforms import current_platform
 from sonar.utils.torch_utils import direct_register_custom_op
-
-logger = init_logger(__name__)
 
 
 # common functions

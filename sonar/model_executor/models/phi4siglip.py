@@ -21,7 +21,6 @@ from transformers import (
 from sonar.config import SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.inputs import MultiModalDataDict
-from sonar.logger import init_logger
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import (
     MultiModalFieldConfig,
@@ -53,8 +52,6 @@ from .utils import (
     init_sonar_registered_model,
     maybe_prefix,
 )
-
-logger = init_logger(__name__)
 
 IMAGE_TOKEN_INDEX = -200
 DEFAULT_IMAGE_TOKEN = "<image>"

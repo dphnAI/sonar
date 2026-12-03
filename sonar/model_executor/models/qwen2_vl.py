@@ -47,7 +47,6 @@ from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.distributed import parallel_state, tensor_model_parallel_all_gather
 from sonar.distributed import utils as dist_utils
 from sonar.inputs import ModalityData, MultiModalDataDict
-from sonar.logger import init_logger
 from sonar.model_executor.layers.activation import QuickGELU
 from sonar.model_executor.layers.attention import MMEncoderAttention
 from sonar.model_executor.layers.conv import Conv3dLayer
@@ -113,8 +112,6 @@ from .vision import (
     is_vit_use_data_parallel,
     run_dp_sharded_mrope_vision_model,
 )
-
-logger = init_logger(__name__)
 
 # For profile run
 _MAX_FRAMES_PER_VIDEO = 14

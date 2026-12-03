@@ -7,7 +7,6 @@ from typing import Any
 import torch
 
 from sonar.kernels.helion.case_key import CaseKey
-from sonar.logger import init_logger
 from sonar.utils.import_utils import has_helion
 
 if not has_helion():
@@ -19,8 +18,6 @@ import helion.language as hl
 from sonar import ir
 from sonar.kernels.helion.register import register_kernel
 from sonar.model_executor.layers.rotary_embedding import RotaryEmbedding
-
-logger = init_logger(__name__)
 
 
 def _compute_cos_sin_cache(max_position_embeddings, rotary_dim, device="cuda", dtype=torch.float):

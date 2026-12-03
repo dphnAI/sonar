@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 from fastapi import FastAPI
 
 from sonar.config import ModelConfig, SonarConfig
-from sonar.logger import init_logger
 from sonar.plugins.io_processors import has_io_processor
 from sonar.renderers import BaseRenderer
 from sonar.renderers.chat_utils import ChatTemplateConfig
@@ -30,9 +29,6 @@ if TYPE_CHECKING:
 
 else:
     RequestLogger = object
-
-
-logger = init_logger(__name__)
 
 
 def init_pooling_io_processors(

@@ -14,7 +14,6 @@ from sonar.config.quantization import (
     QuantizationConfigArgs,
     QuantSpec,
 )
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe import (
     RoutedExperts,
 )
@@ -109,8 +108,6 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
     kNvfp4Static,
 )
 from sonar.model_executor.layers.vocab_parallel_embedding import ParallelLMHead
-
-logger = init_logger(__name__)
 
 
 class OnlineQuantizationSource(StrEnum):

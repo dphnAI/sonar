@@ -12,7 +12,6 @@ from sonar.config import (
     get_layers_from_sonar_config,
 )
 from sonar.config.cache import CacheDType
-from sonar.logger import init_logger
 from sonar.model_executor.layers.attention.mla_attention import (
     MLAAttention,
     MLACommonBackend,
@@ -41,8 +40,6 @@ from sonar.v1.worker.workspace import (
     current_workspace_manager,
     is_workspace_manager_initialized,
 )
-
-logger = init_logger(__name__)
 
 # num_kv_splits selection (shared by forward_mqa and the workspace reservation
 # so the two cannot drift). Both are hardware dependent.

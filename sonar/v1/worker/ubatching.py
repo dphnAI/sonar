@@ -6,10 +6,7 @@ import torch
 
 from sonar import forward_context
 from sonar.forward_context import ForwardContext
-from sonar.logger import init_logger
 from sonar.utils.torch_utils import current_stream
-
-logger = init_logger(__name__)
 
 _THREAD_ID_TO_CONTEXT: dict = {}
 # Here we hardcode the number of microbatches to 2 for default.

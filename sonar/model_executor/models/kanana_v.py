@@ -20,7 +20,6 @@ from transformers.models.qwen2_vl.configuration_qwen2_vl import Qwen2VLVisionCon
 from sonar.config import SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.inputs import MultiModalDataDict
-from sonar.logger import init_logger
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import (
     MultiModalFieldConfig,
@@ -43,8 +42,6 @@ from sonar.utils.torch_utils import async_tensor_h2d
 from .interfaces import MultiModalEmbeddings, SupportsMultiModal, SupportsPP
 from .qwen2_vl import Qwen2VisionTransformer
 from .utils import AutoWeightsLoader, init_sonar_registered_model, maybe_prefix
-
-logger = init_logger(__name__)
 
 
 class KananaVImagePixelInputs(TensorSchema):

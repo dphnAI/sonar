@@ -11,7 +11,6 @@ import torch
 
 import sonar.model_executor.layers.fused_moe.modular_kernel as mk
 from sonar import envs
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe.activation import MoEActivation
 from sonar.model_executor.layers.fused_moe.config import (
     FusedMoEParallelConfig,

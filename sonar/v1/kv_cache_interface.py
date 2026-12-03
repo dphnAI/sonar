@@ -14,7 +14,6 @@ from typing import TYPE_CHECKING, NamedTuple, Self
 
 import torch
 
-from sonar.logger import init_logger
 from sonar.utils.math_utils import cdiv, round_up
 from sonar.utils.torch_utils import get_dtype_size
 from sonar.v1.attention.backends.registry import MambaAttentionBackendEnum
@@ -25,7 +24,6 @@ if TYPE_CHECKING:
     from sonar.v1.attention.backend import MultipleOf
     from sonar.v1.core.single_type_kv_cache_manager import SingleTypeKVCacheManager
 
-logger = init_logger(__name__)
 
 # Packed NoPE, RoPE, and scales: these sizes cannot be derived from head_size.
 DS_MLA_STATE_CONTENT_BYTES = {"fp8_ds_mla": 656, "nvfp4_ds_mla": 352}

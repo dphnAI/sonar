@@ -7,14 +7,11 @@ from typing import TYPE_CHECKING
 import torch
 
 import sonar.envs as envs
-from sonar.logger import init_logger
 from sonar.platforms import current_platform
 from sonar.scalar_type import ScalarType
 from sonar.utils.flashinfer import (
     flashinfer_quant_nvfp4_8x4_sf_layout,
 )
-
-logger = init_logger(__name__)
 
 current_platform.import_kernels()
 

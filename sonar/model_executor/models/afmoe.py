@@ -15,7 +15,6 @@ from sonar.distributed import (
     get_pp_group,
     get_tensor_model_parallel_world_size,
 )
-from sonar.logger import init_logger
 from sonar.model_executor.layers.activation import SiluAndMul
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.fused_moe import (
@@ -55,8 +54,6 @@ from sonar.model_executor.models.utils import (
 )
 from sonar.sequence import IntermediateTensors
 from sonar.v1.attention.backend import AttentionType
-
-logger = init_logger(__name__)
 
 
 class AfmoeMLP(nn.Module):

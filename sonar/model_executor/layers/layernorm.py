@@ -9,13 +9,10 @@ import torch.nn.functional as F
 # Import kernels
 import sonar.kernels  # noqa: F401
 from sonar import envs, ir
-from sonar.logger import init_logger
 from sonar.model_executor.custom_op import CustomOp
 from sonar.model_executor.determinism.batch_invariant import rms_norm_batch_invariant
 from sonar.model_executor.utils import set_weight_attrs
 from sonar.utils.torch_utils import direct_register_custom_op
-
-logger = init_logger(__name__)
 
 
 def poly_norm(x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor, variance_epsilon: float) -> torch.Tensor:

@@ -17,7 +17,6 @@ import torch
 
 import sonar.model_executor.layers.fused_moe.modular_kernel as mk
 from sonar._aiter_ops import rocm_aiter_ops
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe.activation import (
     ApplyMoEActivationConfig,
     MoEActivation,
@@ -45,8 +44,6 @@ from sonar.platforms import current_platform
 
 if TYPE_CHECKING:
     from sonar.model_executor.layers.fused_moe.routed_experts import RoutedExperts
-
-logger = init_logger(__name__)
 
 _AITER_SWIGLU_ALPHA = 1.702
 _AITER_SWIGLU_BETA = 1.0

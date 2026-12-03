@@ -24,7 +24,6 @@ import torch
 
 from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
 from sonar.inputs import PromptType, TokensPrompt
-from sonar.logger import init_logger
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.parse import MultiModalDataItems
 from sonar.multimodal.processing import ProcessorInputs, TimingContext
@@ -44,8 +43,6 @@ from .qwen3_asr import (
     Qwen3ASRProcessingInfo,
     _get_feat_extract_output_lengths,
 )
-
-logger = init_logger(__name__)
 
 _PRE_ALLOCATE_BUFFER_SIZE_IN_S = 60
 

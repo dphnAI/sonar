@@ -6,12 +6,9 @@ from fastapi.responses import JSONResponse
 
 from sonar.engine.protocol import EngineClient
 from sonar.entrypoints.serve.tokenize.serving import ServingTokenization
-from sonar.logger import init_logger
 from sonar.version import __version__ as SONAR_VERSION
 
 router = APIRouter()
-
-logger = init_logger(__name__)
 
 
 def base(request: Request) -> ServingTokenization:

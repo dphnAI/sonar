@@ -7,7 +7,6 @@ from fastapi.responses import JSONResponse
 
 from sonar.entrypoints.serve.engine.protocol import ErrorResponse
 from sonar.entrypoints.serve.utils.api_utils import validate_json_request
-from sonar.logger import init_logger
 
 from ..token_in_token_out.protocol import (
     DerenderChatRequestUnion,
@@ -18,8 +17,6 @@ from ..token_in_token_out.protocol import (
     DerenderCompletionStreamResponse,
 )
 from .serving import ServingDerender
-
-logger = init_logger(__name__)
 
 router = APIRouter()
 

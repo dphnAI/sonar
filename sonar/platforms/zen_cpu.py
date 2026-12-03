@@ -3,10 +3,7 @@
 
 import torch
 
-from sonar.logger import init_logger
 from sonar.platforms.cpu import CpuPlatform
-
-logger = init_logger(__name__)
 
 
 class ZenCpuPlatform(CpuPlatform):

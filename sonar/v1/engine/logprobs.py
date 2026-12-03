@@ -6,7 +6,6 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from sonar.logger import init_logger
 from sonar.logprobs import (
     FlatLogprobs,
     PromptLogprobs,
@@ -21,8 +20,6 @@ from sonar.tokenizers.detokenizer_utils import (
 )
 from sonar.v1.engine import EngineCoreOutput, EngineCoreRequest
 from sonar.v1.outputs import LogprobsLists, LogprobsTensors
-
-logger = init_logger(__name__)
 
 NONES = itertools.repeat(None)
 

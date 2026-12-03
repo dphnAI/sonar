@@ -11,10 +11,6 @@ buffers.
 import torch
 from torch.distributed import ProcessGroup
 
-from sonar.logger import init_logger
-
-logger = init_logger(__name__)
-
 
 class AiterCustomAllreduce:
     # Default IPC buffer size for AITER's CustomAllreduce.

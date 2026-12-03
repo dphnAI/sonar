@@ -6,7 +6,6 @@ import torch
 
 from sonar.config import CacheConfig, SonarConfig
 from sonar.forward_context import ForwardContext, get_forward_context
-from sonar.logger import init_logger
 from sonar.model_executor.custom_op import CustomOp
 from sonar.model_executor.layers.attention import Attention
 from sonar.utils.math_utils import cdiv
@@ -33,8 +32,6 @@ from sonar.v1.kv_cache_interface import (
     KVCacheLayerConfig,
     get_kv_quant_mode,
 )
-
-logger = init_logger(__name__)
 
 
 @functools.lru_cache

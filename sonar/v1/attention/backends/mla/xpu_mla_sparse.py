@@ -9,7 +9,6 @@ import torch
 
 from sonar.config import SonarConfig
 from sonar.config.cache import CacheDType
-from sonar.logger import init_logger
 from sonar.model_executor.layers.attention.mla_attention import (
     get_mla_dims,
 )
@@ -36,7 +35,6 @@ from sonar.v1.kv_cache_interface import AttentionSpec, is_quantized_kv_cache
 
 if TYPE_CHECKING:
     from sonar.model_executor.models.deepseek_v2 import Indexer
-logger = init_logger(__name__)
 
 
 class XPUMLASparseBackend(AttentionBackend):

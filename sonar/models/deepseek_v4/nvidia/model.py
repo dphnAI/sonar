@@ -17,7 +17,6 @@ from sonar.distributed import (
     get_tensor_model_parallel_world_size,
 )
 from sonar.forward_context import get_forward_context, is_forward_context_available
-from sonar.logger import init_logger
 from sonar.model_executor.kernels.mhc.tilelang import (
     hc_head_fused_kernel_tilelang,
     mhc_fused_post_pre_tilelang,
@@ -91,8 +90,6 @@ from sonar.utils.math_utils import cdiv
 from sonar.v1.attention.backends.registry import AttentionBackendEnum
 
 from ..common.mm_preprocess import IMAGE_SENTINEL_BASE_ID
-
-logger = init_logger(__name__)
 
 
 class MegaGateRoutingMetadata(typing.NamedTuple):

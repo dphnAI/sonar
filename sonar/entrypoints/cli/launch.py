@@ -12,10 +12,7 @@ from sonar.entrypoints.common.cli_args import (
 )
 from sonar.entrypoints.common.startup import SONAR_SUBCMD_PARSER_EPILOG
 from sonar.entrypoints.launchers.render.entry import run_launch_fastapi
-from sonar.logger import init_logger
 from sonar.utils.argparse_utils import FlexibleArgumentParser
-
-logger = init_logger(__name__)
 
 DESCRIPTION = "Launch individual Sonar components."
 

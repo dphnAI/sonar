@@ -18,7 +18,6 @@ from sonar.distributed import (
     get_tensor_model_parallel_world_size,
     tensor_model_parallel_all_gather,
 )
-from sonar.logger import init_logger
 from sonar.model_executor.layers.linear import RowParallelLinear
 from sonar.model_executor.models.interfaces import MultiModalEmbeddings
 from sonar.model_executor.models.module_mapping import MultiModelKeys
@@ -41,9 +40,6 @@ from .processor import (
     MuseSparkOmniProcessingInfo,
 )
 from .vision import NaViT, get_navit_patch_count, get_navit_video_patch_count
-
-logger = init_logger(__name__)
-
 
 OMNI_WEIGHTS_MAPPER = WeightsMapper(
     orig_to_new_regex={

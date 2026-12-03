@@ -17,7 +17,6 @@ from sonar.distributed.kv_transfer.kv_connector.v1.offloading.common import (
 from sonar.distributed.kv_transfer.kv_connector.v1.offloading.config import (
     get_offloading_group_ids,
 )
-from sonar.logger import init_logger
 from sonar.v1.kv_cache_interface import (
     AttentionSpec,
     KVCacheConfig,
@@ -34,8 +33,6 @@ from sonar.v1.kv_offload.base import (
     OffloadingWorker,
 )
 from sonar.v1.kv_offload.pointer_utils import resolve_device_pointers
-
-logger = init_logger(__name__)
 
 
 class OffloadingConnectorWorker:

@@ -32,7 +32,6 @@ import torch
 
 from sonar import _cpu_ops as ops
 from sonar.config.cache import CacheDType
-from sonar.logger import init_logger
 from sonar.model_executor.layers.attention.mla_attention import (
     MLACommonBackend,
     MLACommonImpl,
@@ -43,8 +42,6 @@ from sonar.v1.attention.backend import (
     AttentionType,
     MultipleOf,
 )
-
-logger = init_logger(__name__)
 
 
 class CPUMLABackend(MLACommonBackend):

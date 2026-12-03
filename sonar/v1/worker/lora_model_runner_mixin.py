@@ -11,13 +11,10 @@ import torch.nn as nn
 
 from sonar.config import SonarConfig
 from sonar.config.lora import LoRAConfig
-from sonar.logger import init_logger
 from sonar.lora.layers import LoRAMapping, LoRAMappingType
 from sonar.lora.request import LoRARequest
 from sonar.lora.worker_manager import LRUCacheWorkerLoRAManager
 from sonar.model_executor.models import supports_lora
-
-logger = init_logger(__name__)
 
 
 # Defined as a mixin for GPUModelRunner

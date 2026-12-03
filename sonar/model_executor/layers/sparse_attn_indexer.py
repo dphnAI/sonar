@@ -25,7 +25,6 @@ from sonar.distributed import (
     get_pcp_group,
 )
 from sonar.forward_context import get_forward_context
-from sonar.logger import init_logger
 from sonar.model_executor.custom_op import CustomOp
 from sonar.model_executor.kernels.attention.dsa.candidate_blocks import (
     apply_candidate_mask as _apply_candidate_mask,
@@ -105,7 +104,6 @@ if TYPE_CHECKING:
     )
     from sonar.v1.attention.ops.dcp_shardq.context import DcpShardQContext
 
-logger = init_logger(__name__)
 
 DCP_TOPK_GATHER_MAX_BYTES = 256 * 1024 * 1024
 

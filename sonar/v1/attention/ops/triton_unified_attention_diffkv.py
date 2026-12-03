@@ -27,7 +27,6 @@ from typing import Any
 import torch
 
 import sonar.envs as envs
-from sonar.logger import init_logger
 from sonar.triton_utils import tl, triton
 from sonar.v1.attention.ops.triton_attention_helpers import (
     apply_alibi_to_score,
@@ -41,8 +40,6 @@ from sonar.v1.attention.ops.triton_attention_helpers import (
     softmax_step,
     store_segm_reduce_scalars,
 )
-
-logger = init_logger(__name__)
 
 is_batch_invariant = envs.SONAR_BATCH_INVARIANT
 

@@ -43,7 +43,6 @@ from sonar.distributed import (
     tensor_model_parallel_all_gather,
     tensor_model_parallel_all_reduce,
 )
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from sonar.model_executor.layers.layernorm import GemmaRMSNorm as Qwen3_5RMSNorm
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
@@ -113,8 +112,6 @@ if TYPE_CHECKING:
     from sonar_xpu_kernels.moe_shared_fused_interface import XpuFusedMoeWithSharedExpert
 
     from .specialized_decode.moe import FusedMoeDecode
-
-logger = init_logger(__name__)
 
 
 class Qwen3_5SparseMoeBlock(Qwen3NextSparseMoeBlock):

@@ -19,7 +19,6 @@ from transformers import Kimi_K25VisionConfig
 from transformers.activations import GELUActivation
 
 from sonar.distributed import divide, get_tensor_model_parallel_world_size
-from sonar.logger import init_logger
 from sonar.model_executor.layers.activation import get_act_fn
 from sonar.model_executor.layers.attention.mm_encoder_attention import MMEncoderAttention
 from sonar.model_executor.layers.conv import Conv2dLayer
@@ -43,8 +42,6 @@ from sonar.model_executor.models.vision import (
 from sonar.transformers_utils.configs.kimi_k3 import KimiK3VisionConfig
 from sonar.triton_utils import HAS_TRITON
 from sonar.utils.torch_utils import async_tensor_h2d
-
-logger = init_logger(__name__)
 
 
 def _get_pos_emb_size(config: Kimi_K25VisionConfig | KimiK3VisionConfig, dim: str) -> int:

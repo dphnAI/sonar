@@ -10,7 +10,6 @@ import torch
 import torch.distributed as dist
 
 import sonar.envs as envs
-from sonar.logger import init_logger
 from sonar.platforms import current_platform
 from sonar.utils.network_utils import (
     aiter_requires_tcp_store,
@@ -25,8 +24,6 @@ from sonar.v1.executor.sonar_net_devices import set_worker_net_device
 from sonar.v1.outputs import AsyncModelRunnerOutput, DraftTokenIds, ModelRunnerOutput
 from sonar.v1.serial_utils import run_method
 from sonar.v1.worker.worker_base import WorkerWrapperBase
-
-logger = init_logger(__name__)
 
 
 class AsyncOutputFuture(Future):

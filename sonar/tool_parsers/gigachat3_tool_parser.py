@@ -18,12 +18,9 @@ from sonar.entrypoints.openai.chat_completion.protocol import (
     ChatCompletionRequest,
 )
 from sonar.entrypoints.openai.responses.protocol import ResponsesRequest
-from sonar.logger import init_logger
 from sonar.renderers.chat_utils import make_tool_call_id
 from sonar.tokenizers import TokenizerLike
 from sonar.tool_parsers.abstract_tool_parser import Tool, ToolParser
-
-logger = init_logger(__name__)
 
 REGEX_FUNCTION_CALL = re.compile(
     r"(?:function call<\|role_sep\|>\n|<\|function_call\|>)(.*)",

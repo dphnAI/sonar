@@ -59,7 +59,6 @@ from sonar.distributed import (
 )
 from sonar.distributed import utils as dist_utils
 from sonar.inputs import ModalityData, MultiModalDataDict
-from sonar.logger import init_logger
 from sonar.model_executor.layers.activation import _ACTIVATION_REGISTRY
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.attention.mm_encoder_attention import (
@@ -138,8 +137,6 @@ from .vision import (
     is_vit_use_data_parallel,
     run_dp_sharded_mrope_vision_model,
 )
-
-logger = init_logger(__name__)
 
 # ---------------------------------------------------------------------------
 # Triton kernel: fused bilinear position-embedding interpolation

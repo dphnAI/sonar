@@ -7,7 +7,6 @@ import torch.nn as nn
 
 from sonar.config import ModelConfig, SonarConfig
 from sonar.inputs import TokensPrompt
-from sonar.logger import init_logger
 from sonar.model_executor.layers.linear import ColumnParallelLinear, RowParallelLinear
 from sonar.model_executor.layers.pooler import DispatchPooler
 from sonar.multimodal import MULTIMODAL_REGISTRY
@@ -27,8 +26,6 @@ from .qwen2_vl import (
     Qwen2VLProcessingInfo,
 )
 from .utils import AutoWeightsLoader, WeightsMapper, maybe_prefix
-
-logger = init_logger(__name__)
 
 
 class JinaVLScorer(nn.Module):

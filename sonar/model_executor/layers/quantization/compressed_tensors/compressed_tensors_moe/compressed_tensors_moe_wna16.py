@@ -9,7 +9,6 @@ from compressed_tensors.quantization import (
     QuantizationArgs,
 )
 
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe import (
     RoutedExperts,
     SharedExperts,
@@ -44,8 +43,6 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
     kInt8StaticGroupScale,
 )
 from sonar.model_executor.utils import replace_parameter, set_weight_attrs
-
-logger = init_logger(__name__)
 
 
 class CompressedTensorsWNA16MoEMethod(CompressedTensorsMoEMethod):

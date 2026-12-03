@@ -42,7 +42,6 @@ from sonar.distributed.kv_transfer.kv_connector.v1.metrics import (
 )
 from sonar.distributed.mooncake_store import MooncakeStoreConfig
 from sonar.forward_context import ForwardContext
-from sonar.logger import init_logger
 from sonar.v1.attention.backend import AttentionMetadata
 from sonar.v1.core.block_pool import BlockPool
 from sonar.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager
@@ -55,8 +54,6 @@ from .data import MooncakeStoreConnectorMetadata
 from .metrics import MooncakeStoreConnectorStats, MooncakeStorePromMetrics
 from .scheduler import MooncakeStoreScheduler
 from .worker import MooncakeStoreWorker
-
-logger = init_logger(__name__)
 
 
 class MooncakeStoreKVEvents(KVConnectorKVEvents):

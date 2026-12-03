@@ -19,7 +19,6 @@ from sonar.entrypoints.openai.chat_completion.protocol import (
     ChatCompletionRequest,
 )
 from sonar.entrypoints.openai.responses.protocol import ResponsesRequest
-from sonar.logger import init_logger
 from sonar.tokenizers import TokenizerLike
 from sonar.tool_parsers.abstract_tool_parser import (
     Tool,
@@ -30,8 +29,6 @@ from sonar.tool_parsers.utils import (
     extract_types_from_schema,
 )
 from sonar.utils import random_uuid
-
-logger = init_logger(__name__)
 
 
 class Step3ToolParser(ToolParser):

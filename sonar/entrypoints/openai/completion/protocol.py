@@ -44,9 +44,6 @@ from sonar.sampling_params import (
 from sonar.utils import random_uuid
 from sonar.utils.collection_utils import is_list_of
 
-logger = init_logger(__name__)
-
-
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
 

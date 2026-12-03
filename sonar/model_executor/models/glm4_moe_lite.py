@@ -40,7 +40,6 @@ from sonar.config import SonarConfig
 from sonar.distributed import (
     get_pp_group,
 )
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe import (
     fused_moe_make_expert_params_mapping,
 )
@@ -81,8 +80,6 @@ from .utils import (
     make_layers,
     maybe_prefix,
 )
-
-logger = init_logger(__name__)
 
 
 class Glm4MoeLiteMLP(Glm4MoeMLP):

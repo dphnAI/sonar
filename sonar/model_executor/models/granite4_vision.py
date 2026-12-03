@@ -26,7 +26,6 @@ from transformers.models.llava_next.modeling_llava_next import (
 from sonar.compilation.decorators import support_torch_compile
 from sonar.config import CacheConfig, SonarConfig
 from sonar.distributed.parallel_state import get_pp_group
-from sonar.logger import init_logger
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
 from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.model_executor.layers.vocab_parallel_embedding import ParallelLMHead
@@ -58,9 +57,6 @@ from sonar.multimodal.inputs import MultiModalFieldConfig
 from sonar.sequence import IntermediateTensors
 
 from .blip2 import Blip2QFormerModel
-
-logger = init_logger(__name__)
-
 
 # ---------------------------------------------------------------------------
 # Downsampler modules (translated from HF downsampling.py)

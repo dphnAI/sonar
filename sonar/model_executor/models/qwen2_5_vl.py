@@ -51,7 +51,6 @@ from sonar.config import SonarConfig
 from sonar.config.multimodal import VideoDummyOptions
 from sonar.distributed import parallel_state
 from sonar.distributed import utils as dist_utils
-from sonar.logger import init_logger
 from sonar.model_executor.layers.activation import get_act_and_mul_fn
 from sonar.model_executor.layers.attention import MMEncoderAttention
 from sonar.model_executor.layers.conv import Conv3dLayer
@@ -128,9 +127,6 @@ from .vision import (
     is_vit_use_data_parallel,
     run_dp_sharded_mrope_vision_model,
 )
-
-logger = init_logger(__name__)
-
 
 # === Vision Inputs === #
 

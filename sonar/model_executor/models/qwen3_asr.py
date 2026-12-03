@@ -37,7 +37,6 @@ from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.inputs import ModalityData, MultiModalDataDict, PromptType, TokensPrompt
-from sonar.logger import init_logger
 from sonar.model_executor.models.interfaces import (
     MultiModalEmbeddings,
     StreamingTranscriptionPostProcessor,
@@ -90,7 +89,6 @@ from sonar.sequence import IntermediateTensors
 from sonar.tokenizers import cached_tokenizer_from_config
 from sonar.transformers_utils.processor import cached_processor_from_config
 
-logger = init_logger(__name__)
 _ASR_TEXT_TAG = "<asr_text>"
 # User-supplied `prompt` / `response_prefix` must not inject extra ChatML turns.
 _CHATML_LIKE_TOKEN = re.compile(r"<\|[^|]+\|>")

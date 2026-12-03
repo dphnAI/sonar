@@ -29,8 +29,6 @@ from .protocol import (
     PoolingResponseData,
 )
 
-logger = init_logger(__name__)
-
 
 class ServingPooling(PoolingBaseServing):
     request_id_prefix = "pooling"

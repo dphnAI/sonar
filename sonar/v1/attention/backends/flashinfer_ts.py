@@ -32,7 +32,6 @@ from typing import TYPE_CHECKING, Any, ClassVar
 import torch
 
 from sonar.config import SonarConfig, get_layers_from_sonar_config
-from sonar.logger import init_logger
 from sonar.model_executor.layers.attention import Attention
 from sonar.platforms import current_platform
 from sonar.utils.math_utils import cdiv
@@ -54,7 +53,6 @@ if TYPE_CHECKING:
     from sonar.config.cache import CacheDType
     from sonar.platforms.interface import DeviceCapability
 
-logger = init_logger(__name__)
 
 # flashinfer/attention/prims_ts/decode.py: _SUPPORTED_PAGE_SIZES,
 # _SUPPORTED_HEAD_DIMS, _SUPPORTED_COMPUTE_CAPABILITIES. (10, 7) is SM107a /

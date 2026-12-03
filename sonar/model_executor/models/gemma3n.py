@@ -26,7 +26,6 @@ from sonar.compilation.decorators import support_torch_compile
 from sonar.config import CacheConfig, SonarConfig
 from sonar.distributed import get_tensor_model_parallel_world_size
 from sonar.forward_context import get_forward_context
-from sonar.logger import init_logger
 from sonar.model_executor.layers.activation import (
     _ACTIVATION_REGISTRY,
     GeluAndMul,
@@ -56,8 +55,6 @@ from .utils import (
     make_layers,
     maybe_prefix,
 )
-
-logger = init_logger(__name__)
 
 EPS = torch.tensor(torch.finfo().min)
 
@@ -961,7 +958,9 @@ class Gemma3nTextModel(nn.Module, SupportsQuant):
         forward_context = get_forward_context()
         orig_batch_desc = forward_context.batch_descriptor
         if orig_batch_desc is not None:
-            forward_context.batch_descriptor = replace(orig_batch_desc, num_tokens=num_padded_logits_indices)
+            forward_context.batch_descriptor = replace(
+                orig_batch_desc, num_tokens=num_padded_logits_indices
+            )
 
         cross_decoder_hidden_states = self.cross_decoder(
             positions=self.positions[:num_padded_logits_indices],

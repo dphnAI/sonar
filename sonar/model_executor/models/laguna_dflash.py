@@ -15,7 +15,6 @@ from torch import nn
 from sonar import _custom_ops as ops
 from sonar.compilation.decorators import support_torch_compile
 from sonar.config import SonarConfig
-from sonar.logger import init_logger
 from sonar.model_executor.layers.layernorm import RMSNorm
 from sonar.model_executor.layers.linear import ReplicatedLinear, UnquantizedLinearMethod
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
@@ -40,8 +39,6 @@ from .utils import (
     maybe_prefix,
     process_eagle_weight,
 )
-
-logger = init_logger(__name__)
 
 
 def _get_dflash_layer_types(config) -> tuple[str, ...]:

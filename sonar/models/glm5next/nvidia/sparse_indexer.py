@@ -11,7 +11,6 @@ from sonar.compilation.breakable_cudagraph import eager_break_during_capture
 from sonar.config import get_current_sonar_config_or_none
 from sonar.distributed import get_dcp_group
 from sonar.forward_context import get_forward_context
-from sonar.logger import init_logger
 from sonar.model_executor.custom_op import CustomOp
 from sonar.model_executor.kernels.attention.dsa.fused_mqa_topk import (
     fused_mqa_topk_chunk,
@@ -60,7 +59,6 @@ from sonar.v1.worker.workspace import current_workspace_manager
 if current_platform.is_cuda_alike():
     from sonar import _custom_ops as ops
 
-logger = init_logger(__name__)
 
 # The specialized decode's kpool stage (specialized_decode/kpool.py), when
 # installed: CuTe kernels for the decode kernels below inside planned steps.

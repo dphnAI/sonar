@@ -22,7 +22,6 @@ from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.inputs import MultiModalDataDict, PromptType, TokensPrompt
-from sonar.logger import init_logger
 from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.model_executor.model_loader.weight_utils import default_weight_loader
 from sonar.model_executor.models import SupportsPP
@@ -64,8 +63,6 @@ from sonar.transformers_utils.processors.voxtral import (
 
 from .interfaces import SupportsLoRA, SupportsMultiModal, SupportsTranscription
 from .utils import init_sonar_registered_model, maybe_prefix
-
-logger = init_logger(__name__)
 
 ISO639_1_SUPPORTED_LANGS = {
     "ar": "Arabic",

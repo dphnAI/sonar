@@ -5,11 +5,8 @@ import mori
 import torch
 
 import sonar.model_executor.layers.fused_moe.modular_kernel as mk
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe.config import FusedMoEQuantConfig
 from sonar.platforms import current_platform
-
-logger = init_logger(__name__)
 
 
 class MoriPrepareAndFinalize(mk.FusedMoEPrepareAndFinalizeModular):

@@ -31,7 +31,6 @@ from transformers import (
 from sonar.config import SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.inputs import MultiModalDataDict
-from sonar.logger import init_logger
 from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.model_executor.layers.vocab_parallel_embedding import VocabParallelEmbedding
 from sonar.multimodal import MULTIMODAL_REGISTRY
@@ -74,8 +73,6 @@ from .utils import (
     init_sonar_registered_model,
     maybe_prefix,
 )
-
-logger = init_logger(__name__)
 
 # Cannot find the following 2 numbers from hf config.
 _IMAGE_TOKEN_ID = 32044

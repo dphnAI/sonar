@@ -41,7 +41,6 @@ from sonar.config import SonarConfig
 from sonar.distributed import (
     get_pp_group,
 )
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from sonar.model_executor.layers.layernorm import GemmaRMSNorm as Qwen3_5RMSNorm
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
@@ -105,8 +104,6 @@ from .utils import (
     maybe_prefix,
     spec_decode_needs_target_embed,
 )
-
-logger = init_logger(__name__)
 
 
 class Qwen3_5ProcessingInfo(Qwen3VLProcessingInfo):

@@ -20,7 +20,6 @@ from sonar.forward_context import (
     get_forward_context,
     is_forward_context_available,
 )
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe.activation import MoEActivation
 from sonar.model_executor.layers.fused_moe.config import (
     FusedMoEConfig,
@@ -64,8 +63,6 @@ from sonar.utils.torch_utils import (
     LayerName,
     direct_register_custom_op,
 )
-
-logger = init_logger(__name__)
 
 
 def register_layer_for_moe_forward_op(
@@ -784,11 +781,17 @@ class MoERunner(MoERunnerInterface):
         # Apply output transform (e.g. latent -> full dim). A transform that
         # sets `accumulates_residual` adds the shared output itself, e.g. in
         # its GEMM epilogue.
-        if shared_output is not None and getattr(self.routed_output_transform, "accumulates_residual", False):
-            result = self.apply_routed_output_transform(fused_output, residual=shared_output)
+        if shared_output is not None and getattr(
+            self.routed_output_transform, "accumulates_residual", False
+        ):
+            result = self.apply_routed_output_transform(
+                fused_output, residual=shared_output
+            )
         else:
             fused_output = self.apply_routed_output_transform(fused_output)
-            result = fused_output if shared_output is None else shared_output + fused_output
+            result = (
+                fused_output if shared_output is None else shared_output + fused_output
+            )
 
         result = self._maybe_reduce_final_output(result, og_hidden_dim_post_xform, fused_output_is_reduced)
 
@@ -809,14 +812,20 @@ class MoERunner(MoERunnerInterface):
         if (
             not self._quant_method.accepts_quantized_input
             or kernel is None
-            or not isinstance(kernel.prepare_finalize, MoEPrepareAndFinalizeNoDPEPMonolithic)
+            or not isinstance(
+                kernel.prepare_finalize, MoEPrepareAndFinalizeNoDPEPMonolithic
+            )
             or kernel.fused_experts.expects_unquantized_inputs
             or qc is None
         ):
             return False
         if qc.use_nvfp4_w4a4:
             return qc.a1_gscale is not None and not qc.is_scale_swizzled
-        return qc.quant_dtype == current_platform.fp8_dtype() and qc.block_shape is not None and qc.a1_scale is None
+        return (
+            qc.quant_dtype == current_platform.fp8_dtype()
+            and qc.block_shape is not None
+            and qc.a1_scale is None
+        )
 
     def _maybe_dispatch(
         self,
@@ -837,7 +846,10 @@ class MoERunner(MoERunnerInterface):
             hidden_states, router_logits = result
 
         hidden_states_scale = None
-        if self.moe_config.pcp_size > 1 and not self.moe_config.moe_parallel_config.use_all2all_kernels:
+        if (
+            self.moe_config.pcp_size > 1
+            and not self.moe_config.moe_parallel_config.use_all2all_kernels
+        ):
             pcp_group = get_pcp_group()
             if self._quantizes_before_pcp_gather():
                 qc = self._quant_method.moe_quant_config

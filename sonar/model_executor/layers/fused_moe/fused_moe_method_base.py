@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 import torch
 
 import sonar.model_executor.layers.fused_moe.modular_kernel as mk
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe.config import (
     FusedMoEConfig,
     FusedMoEParallelConfig,
@@ -21,8 +20,6 @@ from sonar.model_executor.layers.quantization.base_config import (
 if TYPE_CHECKING:
     from sonar.model_executor.layers.fused_moe.routed_experts import RoutedExperts
     from sonar.model_executor.layers.fused_moe.runner.shared_experts import SharedExperts
-
-logger = init_logger(__name__)
 
 
 class FusedMoEMethodBase(QuantizeMethodBase):

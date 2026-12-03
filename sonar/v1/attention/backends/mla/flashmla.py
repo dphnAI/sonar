@@ -9,7 +9,6 @@ import torch
 import sonar.envs as envs
 from sonar.config import SonarConfig
 from sonar.config.cache import CacheDType
-from sonar.logger import init_logger
 from sonar.model_executor.layers.attention.mla_attention import (
     MLACommonBackend,
     MLACommonDecodeMetadata,
@@ -39,8 +38,6 @@ from sonar.v1.attention.ops.flashmla import (
     is_flashmla_dense_supported,
 )
 from sonar.v1.kv_cache_interface import AttentionSpec, is_quantized_kv_cache
-
-logger = init_logger(__name__)
 
 
 class FlashMLABackend(MLACommonBackend):

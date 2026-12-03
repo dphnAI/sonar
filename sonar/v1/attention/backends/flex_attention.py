@@ -25,7 +25,6 @@ from torch.nn.attention.flex_attention import (
 import sonar.envs as envs
 from sonar.config import SonarConfig, get_layers_from_sonar_config
 from sonar.config.cache import CacheDType
-from sonar.logger import init_logger
 from sonar.model_executor.layers.attention import Attention
 from sonar.platforms import current_platform
 from sonar.utils.math_utils import cdiv
@@ -47,8 +46,6 @@ from sonar.v1.kv_cache_interface import (
     KVCacheLayout,
     is_quantized_kv_cache,
 )
-
-logger = init_logger(__name__)
 
 torch._dynamo.config.recompile_limit = 16
 # Masks can outlive subsequent builds, so their tensors must not be backed by

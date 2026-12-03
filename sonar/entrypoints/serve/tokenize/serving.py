@@ -22,13 +22,10 @@ from sonar.entrypoints.serve.tokenize.protocol import (
 from sonar.entrypoints.serve.utils.request_logger import RequestLogger
 from sonar.exceptions import SONARValidationError
 from sonar.inputs import TokensPrompt, tokens_input
-from sonar.logger import init_logger
 from sonar.renderers.chat_utils import ChatTemplateContentFormatOption
 from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.renderers.params import apply_max_tokenize_tokens, resolve_max_tokenize_tokens
 from sonar.tokenizers import TokenizerLike
-
-logger = init_logger(__name__)
 
 
 class ServingTokenization(BaseServing):

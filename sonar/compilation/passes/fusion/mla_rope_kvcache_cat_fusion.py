@@ -5,7 +5,6 @@ from torch._higher_order_ops.auto_functionalize import auto_functionalized
 
 import sonar._custom_ops as ops
 from sonar.config import SonarConfig, get_layers_from_sonar_config
-from sonar.logger import init_logger
 from sonar.model_executor.layers.attention import MLAAttention
 from sonar.model_executor.layers.attention.attention import get_attention_context
 from sonar.model_executor.layers.rotary_embedding import RotaryEmbedding
@@ -19,8 +18,6 @@ from sonar.utils.torch_utils import (
 
 from ..sonar_inductor_pass import SonarFusionPatternMatcherPass, SonarPatternReplacement
 from .matcher_utils import MatcherDeepseekScalingRotaryEmbedding, MatcherRotaryEmbedding
-
-logger = init_logger(__name__)
 
 
 def fused_rope_unified_mla_kv_cache_update_impl(

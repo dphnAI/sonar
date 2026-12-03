@@ -91,7 +91,6 @@ from typing import Any
 
 from sonar.config import SonarConfig
 from sonar.exceptions import SONARValidationError
-from sonar.logger import init_logger
 from sonar.renderers.chat_utils import (
     ChatCompletionMessageParam,
     ConversationMessage,
@@ -105,9 +104,6 @@ from .hf import BaseHfRenderer
 from .inputs import DictPrompt
 from .inputs.preprocess import parse_dec_only_prompt
 from .params import ChatParams
-
-logger = init_logger(__name__)
-
 
 _DEFAULT_FORMAT = "cmd4"
 _VALID_FORMATS = ("cmd3", "cmd4")

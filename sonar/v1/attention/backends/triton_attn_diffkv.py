@@ -13,7 +13,6 @@ import torch
 
 from sonar.config import SonarConfig
 from sonar.config.cache import CacheDType
-from sonar.logger import init_logger
 from sonar.utils.math_utils import next_power_of_2
 from sonar.v1.attention.backend import AttentionLayer, AttentionType
 from sonar.v1.attention.backends.triton_attn import (
@@ -29,8 +28,6 @@ from sonar.v1.attention.ops.triton_unified_attention_diffkv import (
     unified_attention_diffkv,
 )
 from sonar.v1.kv_cache_interface import AttentionSpec, is_quantized_kv_cache
-
-logger = init_logger(__name__)
 
 
 class TritonAttentionDiffKVMetadataBuilder(TritonAttentionMetadataBuilder):

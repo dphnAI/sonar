@@ -6,7 +6,6 @@ import torch
 
 import sonar.model_executor.layers.fused_moe.modular_kernel as mk
 from sonar import _custom_ops as ops
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe.activation import (
     ApplyMoEActivationConfig,
     MoEActivation,
@@ -51,8 +50,6 @@ from sonar.model_executor.layers.quantization.utils.w8a8_utils import (
 from sonar.model_executor.utils import is_weights_pre_processed
 from sonar.platforms import current_platform
 from sonar.scalar_type import scalar_types
-
-logger = init_logger(__name__)
 
 
 def run_cutlass_moe_fp8(

@@ -18,7 +18,6 @@ from torch import fx, nn
 from typing_extensions import TypeIs
 
 from sonar.distributed import tensor_model_parallel_all_gather
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe import GateLinear
 from sonar.model_executor.layers.linear import ReplicatedLinear
 from sonar.model_executor.models.transformers.fx_utils import (
@@ -32,8 +31,6 @@ from sonar.model_executor.models.transformers.fx_utils import (
 )
 from sonar.model_executor.models.transformers.utils import named_state
 from sonar.model_executor.models.utils import maybe_prefix, sequence_parallel_chunk
-
-logger = init_logger(__name__)
 
 
 def _own_returns(node: ast.AST) -> Iterator[ast.Return]:
@@ -400,12 +397,17 @@ class MoEBlockFuser:
         combine = find_node(
             graph,
             lambda n: (
-                is_op(n, "add") and len(n.args) == 2 and not n.kwargs and any(unwrap(arg) is routed for arg in n.args)
+                is_op(n, "add")
+                and len(n.args) == 2
+                and not n.kwargs
+                and any(unwrap(arg) is routed for arg in n.args)
             ),
         )
         shared_name = shared_gate_name = None
         if combine is not None:
-            routed_idx = next(i for i, a in enumerate(combine.args) if unwrap(a) is routed)
+            routed_idx = next(
+                i for i, a in enumerate(combine.args) if unwrap(a) is routed
+            )
             shared = unwrap(combine.args[1 - routed_idx])
             if (match := cls._match_shared_experts(shared, x, moe_block)) is None:
                 combine = None
@@ -477,7 +479,9 @@ class MoEBlockFuser:
         setattr(moe_block, self.gate_name, gate)
         return gate
 
-    def shared_expert_gate(self, moe_block: nn.Module, prefix: str) -> ReplicatedLinear | None:
+    def shared_expert_gate(
+        self, moe_block: nn.Module, prefix: str
+    ) -> ReplicatedLinear | None:
         """Rebuild the HF shared expert's sigmoid gate, if any, as a
         `ReplicatedLinear`."""
         if self.shared_gate_name is None:

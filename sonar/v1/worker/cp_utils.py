@@ -6,8 +6,6 @@ from typing import TYPE_CHECKING, Any, cast
 import torch
 
 from sonar.config import SonarConfig, get_layers_from_sonar_config
-from sonar.distributed.parallel_state import get_dcp_group, get_pcp_group
-from sonar.logger import init_logger
 from sonar.v1.attention.backend import CommonAttentionMetadata
 from sonar.v1.attention.backends.utils import split_decodes_prefills_and_extends
 
@@ -15,8 +13,6 @@ if TYPE_CHECKING:
     from sonar.model_executor.layers.attention_layer_base import AttentionLayerBase
 else:
     AttentionLayerBase = object
-
-logger = init_logger(__name__)
 
 
 def check_attention_cp_compatibility(

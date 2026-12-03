@@ -39,7 +39,6 @@ from sonar.distributed import (
     get_tensor_model_parallel_world_size,
     tensor_model_parallel_all_gather,
 )
-from sonar.logger import init_logger
 from sonar.model_executor.layers.activation import SiluAndMul
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.fused_moe import (
@@ -81,8 +80,6 @@ from .utils import (
     extract_layer_index,
     maybe_prefix,
 )
-
-logger = init_logger(__name__)
 
 
 class InternS1ProProcessingInfo(Qwen3VLProcessingInfo):

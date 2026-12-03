@@ -7,7 +7,6 @@ import torch
 from torch.nn import Module
 
 from sonar.config import get_current_sonar_config
-from sonar.logger import init_logger
 from sonar.model_executor.kernels.linear import (
     init_fp8_linear_kernel,
 )
@@ -38,8 +37,6 @@ from sonar.model_executor.parameter import (
 )
 from sonar.model_executor.utils import replace_parameter
 from sonar.platforms import current_platform
-
-logger = init_logger(__name__)
 
 
 class FBGEMMFp8Config(QuantizationConfig):

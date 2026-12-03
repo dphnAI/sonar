@@ -30,7 +30,6 @@ from sonar.inputs import (
     mm_enc_dec_input,
     mm_input,
 )
-from sonar.logger import init_logger
 from sonar.tokenizers import TokenizerLike
 from sonar.utils.collection_utils import flatten_2d_lists, full_groupby
 
@@ -53,8 +52,6 @@ if TYPE_CHECKING:
     from ..cache import BaseMultiModalProcessorCache
 else:
     BaseMultiModalProcessorCache = object
-
-logger = init_logger(__name__)
 
 
 @lru_cache(maxsize=2048)

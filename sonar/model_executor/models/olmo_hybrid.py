@@ -39,7 +39,6 @@ from sonar.distributed import (
     tensor_model_parallel_all_gather,
 )
 from sonar.distributed.utils import split_tensor_along_last_dim
-from sonar.logger import init_logger
 from sonar.model_executor.layers.activation import SiluAndMul
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.layernorm import RMSNorm
@@ -74,8 +73,6 @@ from .utils import (
     make_layers,
     maybe_prefix,
 )
-
-logger = init_logger(__name__)
 
 
 class OlmoHybridAttention(nn.Module):

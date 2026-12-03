@@ -13,7 +13,6 @@ from sonar.distributed import (
     get_tensor_model_parallel_rank,
     get_tensor_model_parallel_world_size,
 )
-from sonar.logger import init_logger
 from sonar.model_executor.utils import copy_weight_
 
 __all__ = [
@@ -26,9 +25,6 @@ __all__ = [
     "PackedColumnParameter",
     "RowSonarParameter",
 ]
-
-logger = init_logger(__name__)
-
 
 class BaseSonarParameter(Parameter):
     """Base parameter for Sonar linear layers. Extends the torch.nn.parameter

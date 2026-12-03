@@ -6,7 +6,6 @@ from typing import TYPE_CHECKING
 import torch
 
 import sonar.model_executor.layers.fused_moe.modular_kernel as mk
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe.activation import MoEActivation
 from sonar.model_executor.layers.fused_moe.config import (
     FusedMoEConfig,
@@ -40,8 +39,6 @@ from sonar.utils.flashinfer import has_flashinfer_trtllm_fused_moe
 
 if TYPE_CHECKING:
     from sonar.model_executor.layers.fused_moe.routed_experts import RoutedExperts
-
-logger = init_logger(__name__)
 
 
 def prepare_deepseek_fp8_x_sf(x: torch.Tensor, x_sf: torch.Tensor) -> torch.Tensor:

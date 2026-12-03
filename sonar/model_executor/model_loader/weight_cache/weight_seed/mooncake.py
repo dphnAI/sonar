@@ -7,7 +7,6 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from sonar.logger import init_logger
 from sonar.model_executor.model_loader.weight_cache.weight_seed.core import (
     MOONCAKE_BACKEND,
     WeightMover,
@@ -25,7 +24,6 @@ try:
 except ImportError:
     TransferEngine = PlaceholderModule("mooncake.engine").placeholder_attr("TransferEngine")
 
-logger = init_logger(__name__)
 
 # An unknown transfer state or failed unregistration must not turn into a
 # use-after-free when the failed load drops its mover and destination tensors.

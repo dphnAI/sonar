@@ -15,7 +15,6 @@ from sonar.distributed import (
     get_tensor_model_parallel_world_size,
 )
 from sonar.forward_context import get_forward_context
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe import (
     FusedMoEFactory,
     GateLinear,
@@ -61,8 +60,6 @@ from .utils import (
     make_layers,
     maybe_prefix,
 )
-
-logger = init_logger(__name__)
 
 
 def is_linear_layer(layer_idx, layer_group_size):
@@ -175,7 +172,9 @@ class BailingMoeV25MLAAttention(nn.Module):
         # MLA rotates the full qk_rope_head_dim,
         # partial_rotary_factor is for the linear-attn head only.
         rope_parameters = {
-            k: v for k, v in (getattr(config, "rope_parameters", None) or {}).items() if k != "partial_rotary_factor"
+            k: v
+            for k, v in (getattr(config, "rope_parameters", None) or {}).items()
+            if k != "partial_rotary_factor"
         }
         rope_parameters["rope_dim"] = self.qk_rope_head_dim
         max_position = getattr(config, "max_position_embeddings", 8192)

@@ -1,9 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from sonar.config import SonarConfig
-from sonar.logger import init_logger
-
-logger = init_logger(__name__)
 
 
 def free_before_shutdown(sonar_config: SonarConfig) -> None:

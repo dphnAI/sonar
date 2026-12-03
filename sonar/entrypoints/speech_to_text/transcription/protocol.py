@@ -31,8 +31,6 @@ if TYPE_CHECKING:
 
     from sonar.config import ModelConfig, SpeechToTextConfig
 
-logger = init_logger(__name__)
-
 
 class TranscriptionResponseStreamChoice(OpenAIBaseModel):
     delta: DeltaMessage

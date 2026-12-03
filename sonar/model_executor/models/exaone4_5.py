@@ -34,7 +34,6 @@ from sonar.compilation.decorators import (
 from sonar.config import SonarConfig
 from sonar.distributed import parallel_state
 from sonar.distributed import utils as dist_utils
-from sonar.logger import init_logger
 from sonar.model_executor.layers.attention.mm_encoder_attention import MMEncoderAttention
 from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from sonar.model_executor.layers.layernorm import RMSNorm
@@ -59,9 +58,6 @@ from .utils import (
     init_sonar_registered_model,
     maybe_prefix,
 )
-
-logger = init_logger(__name__)
-
 
 # === Vision Encoder === #
 

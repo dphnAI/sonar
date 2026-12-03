@@ -21,7 +21,6 @@ from sonar.distributed.ec_transfer.ec_connector.base import (
 from sonar.distributed.ec_transfer.ec_connector.cpu.common import (
     ECCPUConnectorMetadata,
 )
-from sonar.logger import init_logger
 
 if TYPE_CHECKING:
     from sonar.config import SonarConfig
@@ -29,8 +28,6 @@ if TYPE_CHECKING:
     from sonar.v1.core.sched.output import SchedulerOutput
     from sonar.v1.outputs import ECConnectorOutput
     from sonar.v1.request import Request
-
-logger = init_logger(__name__)
 
 
 class ECCPUConnector(ECConnectorBase):

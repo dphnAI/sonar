@@ -11,7 +11,6 @@ from transformers import Qwen3_5MoeTextConfig, Qwen3_5TextConfig
 from sonar.config import SonarConfig
 from sonar.distributed import tensor_model_parallel_all_gather
 from sonar.kernels.triton.fused_pre_fc_norms import fused_pre_fc_norms
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_allreduce_gemma_rms_norm import (
     fused_allreduce_gemma_rms_norm,
 )
@@ -39,8 +38,6 @@ from sonar.model_executor.models.utils import (
 from sonar.sequence import IntermediateTensors
 
 from .model import Qwen3_5DecoderLayer, Qwen3_5Model, Qwen3_5RMSNorm
-
-logger = init_logger(__name__)
 
 
 class Qwen3_5MultiTokenPredictor(nn.Module):

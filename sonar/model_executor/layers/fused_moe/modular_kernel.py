@@ -10,7 +10,6 @@ from typing import TYPE_CHECKING, Any, final
 import torch
 
 import sonar.envs as envs
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe.activation import (
     ApplyMoEActivationConfig,
     MoEActivation,
@@ -50,8 +49,6 @@ from sonar.v1.worker.workspace import current_workspace_manager
 
 if TYPE_CHECKING:
     pass
-
-logger = init_logger(__name__)
 
 #
 # This file defines a set of base classes used to make MoE kernels more modular.

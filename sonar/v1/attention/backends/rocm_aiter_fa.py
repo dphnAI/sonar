@@ -14,7 +14,6 @@ from sonar.config import (
     get_layers_from_sonar_config,
 )
 from sonar.config.cache import CacheDType
-from sonar.logger import init_logger
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.warmup.jit_warmup import SonarJitKernel
 from sonar.platforms import current_platform
@@ -310,9 +309,6 @@ if current_platform.is_rocm():
             BLOCK_SIZE=head_size,
             QUANT=QUANT,
         )
-
-
-logger = init_logger(__name__)
 
 
 @dataclass(slots=True)
