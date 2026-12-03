@@ -43,6 +43,7 @@ from sonar.v1.attention.backends.mla.rocm_aiter_mla_sparse import (
     ROCMAiterMLASparseBackend,
 )
 
+from ..common.dfly_target_reuse import target_kv_layer_names
 from ..common.mrope import set_token_rope
 from ..nvidia.moe import HYV4FeedForward
 from .aiter_mla_sparse import HYV4AiterMLASparseBackend
@@ -244,6 +245,7 @@ class HYV4DFlyModel(nn.Module):
             ),
             persistent=False,
         )
+        kv_targets = target_kv_layer_names(sonar_config, config.target_kv_layers)
         self.layers = nn.ModuleList(
             [
                 HYV4DFlyDecoderLayer(
@@ -253,6 +255,7 @@ class HYV4DFlyModel(nn.Module):
                     quant_config=quant_config,
                     prefix=f"{prefix}.layers.{i}",
                     topk_indices_buffer=self.topk_indices[i],
+                    kv_sharing_target_layer_name=kv_targets[i],
                 )
                 for i in range(config.num_hidden_layers)
             ]
