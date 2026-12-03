@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import itertools
-import weakref
 from typing import TYPE_CHECKING
 
 from sonar.utils.math_utils import cdiv
-from sonar.v1.request import Request, RequestStatus
+from sonar.v1.core.sched.prefill_utils import WaitingPrefillEstimator
+from sonar.v1.request import RequestStatus
 
 if TYPE_CHECKING:
     from sonar.v1.core.sched.scheduler import Scheduler
@@ -20,8 +20,7 @@ class PPMicrobatchCap:
         self.scheduler = scheduler
         self.pp_size = pp_size
         self.min_tokens = min_tokens
-        # (num_tokens, prefix-cache hit, probed cached prefix) of waiting requests.
-        self._cached_tokens = weakref.WeakKeyDictionary[Request, tuple[int, int, int]]()
+        self.prefill_estimator = WaitingPrefillEstimator(scheduler.kv_cache_manager)
 
     @classmethod
     def create(cls, scheduler: "Scheduler", pp_size: int) -> "PPMicrobatchCap | None":
@@ -58,11 +57,11 @@ class PPMicrobatchCap:
             for request in scheduler.running
             if request.num_computed_tokens >= request.num_prompt_tokens and not scheduler._needs_no_more_steps(request)
         )
+        num_prefill_tokens = self.prefill_estimator.num_prefill_tokens
         for request in itertools.chain(*waiting_queues):
             if prefill >= budget * self.pp_size:
                 break  # cap already at the full budget
-            hit = self._num_cached_tokens(request)
-            prefill += max(0, request.num_tokens - hit)
+            prefill += num_prefill_tokens(request)
         # num_prefill_lookahead: the MTP lookahead reservation must leave a token.
         cap = max(
             self.min_tokens,
@@ -70,17 +69,3 @@ class PPMicrobatchCap:
             cdiv(prefill, self.pp_size),
         )
         return min(budget, cap + decode)
-
-    def _num_cached_tokens(self, request: Request) -> int:
-        """`get_num_cached_tokens`, redone only when num_tokens changes
-        (preemption) or more of the request's prefix has been cached since."""
-        kv_cache_manager = self.scheduler.kv_cache_manager
-        cached = self._cached_tokens.get(request)
-        if cached is not None and cached[0] == request.num_tokens:
-            _, num_cached, prefix = cached
-            if kv_cache_manager.extend_cached_prefix(request, prefix) == prefix:
-                return num_cached
-        num_cached = kv_cache_manager.get_num_cached_tokens(request)
-        prefix = kv_cache_manager.extend_cached_prefix(request, num_cached)
-        self._cached_tokens[request] = (request.num_tokens, num_cached, prefix)
-        return num_cached
