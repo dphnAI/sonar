@@ -21,7 +21,6 @@ import sonar.envs as envs
 from sonar.config import SonarConfig, get_current_sonar_config
 from sonar.forward_context import get_forward_context, is_forward_context_available
 from sonar.logger import init_logger
-from sonar.model_executor.kernels.mhc.torch import mhc_post_torch
 from sonar.model_executor.layers.fused_moe import (
     fused_moe_make_expert_params_mapping,
 )
@@ -215,7 +214,7 @@ class DSparkDeepseekV4Model(nn.Module):
                 residual,
             )
         mono_flush()
-        hidden_states = mhc_post_torch(hidden_states, residual, post_mix, res_mix)
+        hidden_states = self.layers[-1].mhc_post(hidden_states, residual, post_mix, res_mix)
         if self.use_sequence_parallel:
             hidden_states = sp_all_gather(hidden_states)[:full_num_tokens]
             pre_mix = sp_all_gather(pre_mix)[:full_num_tokens]
