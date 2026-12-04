@@ -43,7 +43,7 @@ from sonar.entrypoints.serve.engine.protocol import UsageInfo
 from sonar.exceptions import SonarValidationError
 from sonar.logger import init_logger
 from sonar.logprobs import Logprob
-from sonar.multimodal.s3_transport import S3MMReference
+from sonar.multimodal.tensor_transport import ObjectStorageMMReference
 from sonar.outputs import WeightVersionSpan
 from sonar.renderers import TokenizeParams
 from sonar.sampling_params import SamplingParams
@@ -54,7 +54,7 @@ logger = init_logger(__name__)
 ####### Tokens IN <> Tokens OUT #######
 
 OutputMode: TypeAlias = Literal["tokens", "text", "derender"]
-MMTensorReference: TypeAlias = S3MMReference
+MMTensorReference: TypeAlias = ObjectStorageMMReference
 
 
 class ParseContext(BaseModel):

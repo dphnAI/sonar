@@ -300,9 +300,11 @@ class FrontendArgs(BaseFrontendArgs):
     """Port number."""
     mm_tensor_refs_config: MMTensorRefsConfig | None = None
     """Enable `features.kwargs_refs` in `/inference/v1/generate`, which loads
-    processed multimodal tensors that clients upload to an S3-compatible store.
-    Requires `--enable-scale-out` or `--tokens-only`. Off by default. Example:
-    `'{"s3_allowed_uri_prefix": "s3://bucket/prefix"}'`."""
+    processed multimodal tensors that clients upload to an S3-compatible store
+    or Azure Blob Storage. Requires `--enable-scale-out` or `--tokens-only`.
+    Off by default. Examples:
+    `'{"s3_allowed_uri_prefix": "s3://bucket/prefix"}'` or
+    `'{"azure_allowed_uri_prefix": "az://container/prefix"}'`."""
     grpc_port: int | None = None
     """Enable the Rust frontend's additional gRPC Inference and Control services
     on this port. Requires `SONAR_USE_RUST_FRONTEND=1 sonar serve`; HTTP remains on
