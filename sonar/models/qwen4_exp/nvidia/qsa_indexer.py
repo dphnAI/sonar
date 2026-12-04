@@ -14,6 +14,7 @@ from sonar.model_executor.layers.layernorm import GemmaRMSNorm
 from sonar.model_executor.layers.linear import ReplicatedLinear
 from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.model_executor.layers.rotary_embedding.mrope import triton_mrope
+from sonar.platforms import current_platform
 
 from ..common.qsa_indexer import (
     QSACompressedKeyCache,
@@ -166,6 +167,12 @@ class QSAIndexer(nn.Module):
         # before quantization, and the logits kernels dot fp8 x fp8 directly.
         self.indexer_kv_dtype = sonar_config.attention_config.resolve_indexer_kv_dtype("bf16")
         if self.indexer_kv_dtype == "fp8":
+            # The indexer's Triton kernels use e4m3 (fp8e4nv), which needs SM89+.
+            if not current_platform.supports_fp8():
+                raise ValueError(
+                    "indexer_kv_dtype='fp8' requires SM89+ for the Qwen4Exp QSA "
+                    "indexer; use indexer_kv_dtype='bf16' or 'auto'."
+                )
             indexer_dtype = torch.float8_e4m3fn
         elif self.indexer_kv_dtype == "bf16":
             indexer_dtype = torch.bfloat16
