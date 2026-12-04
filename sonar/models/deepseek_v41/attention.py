@@ -372,6 +372,10 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
         backend. A platform subclass returns one with its own builder."""
         return DeepseekV4IndexerCache
 
+    @classmethod
+    def _wo_a_quant_config(cls, quant_config: QuantizationConfig | None) -> QuantizationConfig | None:
+        return quant_config
+
     def __init__(
         self,
         sonar_config: SonarConfig,
@@ -477,7 +481,7 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
             self.n_groups * self.o_lora_rank,
             n_groups=self.n_groups,
             bias=False,
-            quant_config=quant_config,
+            quant_config=self._wo_a_quant_config(quant_config),
             return_bias=False,
             prefix=f"{prefix}.wo_a",
         )
