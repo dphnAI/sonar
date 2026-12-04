@@ -313,7 +313,6 @@ class SubstitutedRoutedExperts(RoutedExperts):
             ckpt_up_proj_name or self.ckpt_up_proj_name,
             num_experts=self.expert_substitution.num_logical_experts,
             routed_experts_prefix="",
-            lora_base_layer_prefix=self.lora_base_layer_prefix,
         )
 
     def forward_modular(
