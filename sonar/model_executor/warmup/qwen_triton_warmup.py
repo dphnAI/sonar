@@ -209,7 +209,8 @@ def _warm_causal_conv1d_fwd_kernel(device: torch.device, config: _QwenGDNWarmupC
 
 
 def _warm_fused_post_conv_kernel(device: torch.device, config: _QwenGDNWarmupConfig) -> None:
-    from sonar.third_party.flash_linear_attention.ops.fused_gdn_prefill_post_conv import (
+    from sonar.third_party.flash_linear_attention.ops.fused_gdn_prefill_post_conv import (  # noqa: E501
+        fused_post_conv_gating,
         fused_post_conv_prep,
     )
 
@@ -231,6 +232,9 @@ def _warm_fused_post_conv_kernel(device: torch.device, config: _QwenGDNWarmupCon
             apply_l2norm=True,
             output_g_exp=config.post_conv_g_exp,
         )
+        if current_platform.is_rocm():
+            # g and beta of AITER's fused GDN prefill.
+            fused_post_conv_gating(a, b, config.a_log, config.dt_bias)
 
 
 def _warm_fused_sigmoid_gating_delta_rule_update_kernel(
@@ -361,6 +365,10 @@ def _warm_state_gather_scatter_kernels(device: torch.device, config: "_QwenGDNWa
         gathered = gather_initial_states(state, idx, has)
         scatter_states(state, gathered.to(torch.float32), idx)
         scatter_states(state, gathered, idx)
+        if current_platform.is_rocm():
+            # AITER's fused GDN prefill stages the state rows in bf16.
+            staged = gather_initial_states(state, idx, has, dtype=torch.bfloat16)
+            scatter_states(state, staged, idx)
 
 
 def _synchronize_device(device: torch.device) -> None:

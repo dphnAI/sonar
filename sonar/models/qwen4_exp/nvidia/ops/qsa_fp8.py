@@ -16,6 +16,11 @@ from sonar.model_executor.warmup.jit_warmup_triton_helper import (
     TritonWarmupTensor,
     triton_scalar_specialization_rep,
 )
+from sonar.models.qwen4_exp.nvidia.ops.qsa_indexer import (
+    qsa_selected_tokens,
+    qsa_selection_count,
+    qsa_selection_width,
+)
 from sonar.platforms import current_platform
 from sonar.triton_utils import tl, triton
 
@@ -25,18 +30,25 @@ def _is_sm100_family() -> bool:
     return current_platform.is_device_capability_family(100)
 
 
-@triton.jit(do_not_specialize=["num_requests", "num_cache_blocks"])
+# positions/token_to_req are one scalar load per row and arrive as row slices
+# at any offset (e.g. prefill rows after decode): no alignment specialization.
+@triton.jit(
+    do_not_specialize=["num_requests", "num_cache_blocks"],
+    do_not_specialize_on_alignment=["positions_ptr", "token_to_req_ptr"],
+)
 def _qsa_physical_slots_kernel(
-    indices_ptr,
+    block_ids_ptr,
+    positions_ptr,
     block_table_ptr,
     token_to_req_ptr,
     slots_ptr,
-    stride_indices_row,
+    stride_block_ids_row,
     stride_table_req,
     stride_slots_row,
     num_cache_blocks,
     num_requests,
-    TOPK: tl.constexpr,
+    BLOCK_TOPK: tl.constexpr,
+    COMPRESS_RATIO: tl.constexpr,
     PAGE_SIZE: tl.constexpr,
     PAGE_TABLE_WIDTH: tl.constexpr,
     SLOT_COLUMNS: tl.constexpr,
@@ -44,20 +56,21 @@ def _qsa_physical_slots_kernel(
     BLOCK: tl.constexpr,
     launch_pdl: tl.constexpr,
 ) -> None:
-    """Translate a row's logical tokens through the page table once, into
+    """Translate a row's selected tokens through the page table once, into
     page << OFFSET_BITS | page_offset slots shared by every KV head. An entry
-    the split-K kernel masks, and the padding past TOPK, becomes -1."""
+    the split-K kernel masks, and the padding past the selection, becomes -1."""
     row = tl.program_id(0)
     columns = tl.program_id(1) * BLOCK + tl.arange(0, BLOCK)
     if launch_pdl:
         tl.extra.cuda.gdc_wait()
     request = tl.load(token_to_req_ptr + row)
-    valid_count = tl.load(indices_ptr + row * stride_indices_row + TOPK)
     safe_request = tl.minimum(tl.maximum(request, 0), num_requests - 1)
-    logical_token = tl.load(
-        indices_ptr + row * stride_indices_row + columns,
-        mask=columns < tl.minimum(valid_count, TOPK),
-        other=-1,
+    logical_token = qsa_selected_tokens(
+        block_ids_ptr + row * stride_block_ids_row,
+        tl.load(positions_ptr + row),
+        columns,
+        BLOCK_TOPK,
+        COMPRESS_RATIO,
     )
     safe_token = tl.maximum(logical_token, 0)
     logical_page = safe_token // PAGE_SIZE
@@ -119,13 +132,17 @@ def _e4m3_pairs_to_fp16(pairs, HIGH: tl.constexpr):
         )
 
 
-@triton.jit(do_not_specialize=["num_rows", "num_requests", "num_cache_blocks"])
+@triton.jit(
+    do_not_specialize=["num_rows", "num_requests", "num_cache_blocks"],
+    do_not_specialize_on_alignment=["positions_ptr", "token_to_req_ptr"],
+)
 def _qsa_sparse_paged_decode_kernel(
     q_pairs_ptr,
     k_pairs_ptr,
     v_pairs_ptr,
     slots_ptr,
-    indices_ptr,
+    block_ids_ptr,
+    positions_ptr,
     block_table_ptr,
     token_to_req_ptr,
     partial_output_ptr,
@@ -140,7 +157,7 @@ def _qsa_sparse_paged_decode_kernel(
     stride_kv_token,
     stride_k_head,
     stride_v_head,
-    stride_indices_row,
+    stride_block_ids_row,
     stride_table_req,
     stride_slots_row,
     stride_output_row,
@@ -150,7 +167,8 @@ def _qsa_sparse_paged_decode_kernel(
     num_rows,
     num_cache_blocks,
     num_requests,
-    TOPK: tl.constexpr,
+    BLOCK_TOPK: tl.constexpr,
+    COMPRESS_RATIO: tl.constexpr,
     PAGE_SIZE: tl.constexpr,
     PAGE_TABLE_WIDTH: tl.constexpr,
     OFFSET_BITS: tl.constexpr,
@@ -177,6 +195,7 @@ def _qsa_sparse_paged_decode_kernel(
     precomputed page << OFFSET_BITS | page_offset entries.
     """
     HALF: tl.constexpr = HEAD_DIM // 2
+    TOPK: tl.constexpr = BLOCK_TOPK * COMPRESS_RATIO + COMPRESS_RATIO - 1
     row = tl.program_id(0)
     kv_head = tl.program_id(1)
     split_id = tl.program_id(2)
@@ -194,14 +213,15 @@ def _qsa_sparse_paged_decode_kernel(
         if launch_pdl:
             tl.extra.cuda.gdc_wait()
         q_pairs = tl.load(q_pair_ptrs, mask=head_mask, other=0)
-        valid_count = tl.load(indices_ptr + row * stride_indices_row + TOPK)
+        position = tl.load(positions_ptr + row)
+        valid_count = qsa_selection_count(position, BLOCK_TOPK, COMPRESS_RATIO)
         request = tl.load(token_to_req_ptr + row)
         safe_request = tl.minimum(tl.maximum(request, 0), num_requests - 1)
     else:
         # Load Q and valid_count before gdc_wait so they overlap the slot pass
         # tail (the slot pass already waited on earlier producers).
         q_pairs = tl.load(q_pair_ptrs, mask=head_mask, other=0)
-        valid_count = tl.load(indices_ptr + row * stride_indices_row + TOPK)
+        valid_count = qsa_selection_count(tl.load(positions_ptr + row), BLOCK_TOPK, COMPRESS_RATIO)
         if launch_pdl:
             tl.extra.cuda.gdc_wait()
     query_even = _e4m3_pairs_to_fp16(q_pairs, False)
@@ -219,10 +239,12 @@ def _qsa_sparse_paged_decode_kernel(
     for tile in tl.range(split_id, tile_end, NUM_SPLITS, num_stages=NUM_STAGES):
         if slots_ptr is None:
             cols = tile * BLOCK_N + column_offsets
-            logical_token = tl.load(
-                indices_ptr + row * stride_indices_row + cols,
-                mask=cols < tl.minimum(valid_count, TOPK),
-                other=-1,
+            logical_token = qsa_selected_tokens(
+                block_ids_ptr + row * stride_block_ids_row,
+                position,
+                cols,
+                BLOCK_TOPK,
+                COMPRESS_RATIO,
             )
             safe_token = tl.maximum(logical_token, 0)
             logical_page = safe_token // PAGE_SIZE
@@ -383,13 +405,15 @@ def qsa_sparse_paged_decode(
     q: torch.Tensor,
     k_cache: torch.Tensor,
     v_cache: torch.Tensor,
-    logical_indices: torch.Tensor,
+    block_ids: torch.Tensor,
+    positions: torch.Tensor,
     block_table: torch.Tensor,
     token_to_req: torch.Tensor,
     out: torch.Tensor,
     output_gate: torch.Tensor,
     softmax_scale: float,
     output_scale: float,
+    compress_ratio: int,
 ) -> torch.Tensor:
     """Sparse GQA over an fp8-e4m3 cache on Blackwell (single-pass & split-K)."""
     # e4m3 code pairs; strides and V's offset are even.
@@ -402,7 +426,8 @@ def qsa_sparse_paged_decode(
     num_rows, num_query_heads, head_dim = q.shape
     assert head_dim >= 32, f"Expected head_dim >= 32, got {head_dim}"
     num_cache_blocks, page_size, num_kv_heads = k_cache.shape[:3]
-    selection_width = logical_indices.shape[1] - 1
+    block_topk = block_ids.shape[1]
+    selection_width = qsa_selection_width(block_topk, compress_ratio)
     base_programs = num_rows * num_kv_heads
     (
         block_n,
@@ -416,22 +441,25 @@ def qsa_sparse_paged_decode(
     offset_bits, slot_columns = _decode_slot_layout(num_cache_blocks, page_size, num_tiles, block_n)
     if fused_slots:
         slots = None
+        block_ids_arg = block_ids
         table_arg = block_table
         req_arg = token_to_req
         stride_slots_row = 0
     else:
         slots = torch.empty((num_rows, slot_columns), dtype=torch.int32, device=q.device)
         _qsa_physical_slots_kernel[(num_rows, triton.cdiv(slot_columns, _SLOTS_BLOCK))](
-            logical_indices,
+            block_ids,
+            positions,
             block_table,
             token_to_req,
             slots,
-            logical_indices.stride(0),
+            block_ids.stride(0),
             block_table.stride(0),
             slots.stride(0),
             num_cache_blocks,
             block_table.shape[0],
-            TOPK=selection_width,
+            BLOCK_TOPK=block_topk,
+            COMPRESS_RATIO=compress_ratio,
             PAGE_SIZE=page_size,
             PAGE_TABLE_WIDTH=block_table.shape[1],
             SLOT_COLUMNS=slot_columns,
@@ -440,6 +468,7 @@ def qsa_sparse_paged_decode(
             num_warps=4,
             launch_pdl=use_pdl,
         )
+        block_ids_arg = None
         table_arg = None
         req_arg = None
         stride_slots_row = slots.stride(0)
@@ -465,7 +494,8 @@ def qsa_sparse_paged_decode(
         k_pairs,
         v_pairs,
         slots,
-        logical_indices,
+        block_ids_arg,
+        positions,
         table_arg,
         req_arg,
         partial_output,
@@ -480,7 +510,7 @@ def qsa_sparse_paged_decode(
         k_pairs.stride(1),
         k_pairs.stride(2),
         v_pairs.stride(2),
-        logical_indices.stride(0),
+        block_ids.stride(0),
         block_table.stride(0),
         stride_slots_row,
         out.stride(0),
@@ -490,7 +520,8 @@ def qsa_sparse_paged_decode(
         num_rows,
         num_cache_blocks,
         block_table.shape[0],
-        TOPK=selection_width,
+        BLOCK_TOPK=block_topk,
+        COMPRESS_RATIO=compress_ratio,
         PAGE_SIZE=page_size,
         PAGE_TABLE_WIDTH=block_table.shape[1],
         OFFSET_BITS=offset_bits,
@@ -535,9 +566,11 @@ def warmup_qsa_fp8_decode(
     block_table: torch.Tensor,
     *,
     num_query_heads: int,
-    selection_width: int,
+    block_topk: int,
+    compress_ratio: int,
 ) -> tuple[tuple[str, int, int, int], ...]:
     """Compile all reachable slot-pass, decode, and merge specializations."""
+    selection_width = qsa_selection_width(block_topk, compress_ratio)
     head_dim = kv_cache.shape[-1] // 2
     key_cache, value_cache = kv_cache.transpose(1, 2).split(head_dim, dim=-1)
     is_fp8 = kv_cache.dtype == torch.uint8
@@ -554,7 +587,8 @@ def warmup_qsa_fp8_decode(
     num_rows = 16
     num_requests = 16
     q_pairs_ptr = TritonWarmupTensor(torch.int16, shape=(num_rows, num_query_heads, head_dim // 2))
-    indices_ptr = TritonWarmupTensor(torch.int32, shape=(num_rows, selection_width + 1))
+    block_ids_ptr = TritonWarmupTensor(torch.int32, shape=(num_rows, block_topk))
+    positions_ptr = TritonWarmupTensor(torch.int64, shape=(num_rows,))
     block_table_ptr = TritonWarmupTensor(
         block_table.dtype,
         shape=tuple(block_table.shape),
@@ -598,27 +632,31 @@ def warmup_qsa_fp8_decode(
         offset_bits, slot_columns = _decode_slot_layout(kv_cache.shape[0], key_cache.shape[1], num_tiles, block_n)
         if fused_slots:
             slots_ptr = None
+            block_ids_arg = block_ids_ptr
             table_arg = block_table_ptr
             req_arg = token_to_req_ptr
             stride_slots_row = 0
         else:
             slots_ptr = TritonWarmupTensor(torch.int32, shape=(num_rows, slot_columns))
+            block_ids_arg = None
             table_arg = None
             req_arg = None
             stride_slots_row = slot_columns
             if (slot_columns, use_pdl) not in warmed_slots:
                 warmed_slots.add((slot_columns, use_pdl))
                 _qsa_physical_slots_kernel.warmup(
-                    indices_ptr,
+                    block_ids_ptr,
+                    positions_ptr,
                     block_table_ptr,
                     token_to_req_ptr,
                     slots_ptr,
-                    selection_width + 1,
+                    block_topk,
                     block_table.stride(0),
                     slot_columns,
                     num_cache_blocks,
                     num_requests,
-                    TOPK=selection_width,
+                    BLOCK_TOPK=block_topk,
+                    COMPRESS_RATIO=compress_ratio,
                     PAGE_SIZE=key_cache.shape[1],
                     PAGE_TABLE_WIDTH=block_table.shape[1],
                     SLOT_COLUMNS=slot_columns,
@@ -644,7 +682,8 @@ def warmup_qsa_fp8_decode(
             key_pairs_ptr,
             value_pairs_ptr,
             slots_ptr,
-            indices_ptr,
+            block_ids_arg,
+            positions_ptr,
             table_arg,
             req_arg,
             partial_output_ptr,
@@ -659,7 +698,7 @@ def warmup_qsa_fp8_decode(
             key_pairs.stride(1),
             key_pairs.stride(2),
             value_pairs.stride(2),
-            selection_width + 1,
+            block_topk,
             block_table.stride(0),
             stride_slots_row,
             row_stride,
@@ -669,7 +708,8 @@ def warmup_qsa_fp8_decode(
             num_rows,
             num_cache_blocks,
             num_requests,
-            TOPK=selection_width,
+            BLOCK_TOPK=block_topk,
+            COMPRESS_RATIO=compress_ratio,
             PAGE_SIZE=key_cache.shape[1],
             PAGE_TABLE_WIDTH=block_table.shape[1],
             OFFSET_BITS=offset_bits,

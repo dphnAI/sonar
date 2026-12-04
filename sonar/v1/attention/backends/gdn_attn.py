@@ -24,6 +24,7 @@ from sonar.model_executor.layers.mamba.kda_checkpoint import (
 from sonar.model_executor.layers.mamba.ops.ssu_dispatch import (
     get_replayssm_align_block_size,
 )
+from sonar.platforms import current_platform
 from sonar.utils.torch_utils import async_tensor_h2d
 from sonar.v1.attention.backend import (
     AttentionBackend,
@@ -202,6 +203,9 @@ class GDNAttentionMetadata:
     # The following attributes are for triton implementation of causal_conv1d
     nums_dict: dict | None = None
     batch_ptr: torch.Tensor | None = None
+    # Host token counts of the non-spec sequences (ROCm prefill steps only), for
+    # convolution kernels that take their layout on the host.
+    non_spec_query_lens_cpu: list[int] | None = None
     token_chunk_offset_ptr: torch.Tensor | None = None
 
 
@@ -418,6 +422,7 @@ class GDNAttentionMetadataBuilder(AttentionMetadataBuilder[GDNAttentionMetadata]
         query_start_loc = m.query_start_loc
         query_start_loc_cpu = m.query_start_loc_cpu
         nums_dict, batch_ptr, token_chunk_offset_ptr = None, None, None
+        non_spec_query_lens_host: list[int] | None = None
         aligned_state_indices = getattr(self, "mamba_aligned_state_indices", None)
         if aligned_state_indices is not None:
             block_table_tensor = aligned_state_indices[: m.num_reqs]
@@ -635,6 +640,8 @@ class GDNAttentionMetadataBuilder(AttentionMetadataBuilder[GDNAttentionMetadata]
                 non_spec_query_start_loc_cpu,
                 device=query_start_loc.device,
             )
+            if current_platform.is_rocm():  # AITER FlyDSL prefill convolution
+                non_spec_query_lens_host = torch.diff(non_spec_query_start_loc_cpu).tolist()
             if spec_sequence_masks is None and num_decodes > 0:
                 prefill_has_initial_state = has_initial_state[num_decodes:]
             else:
@@ -771,6 +778,7 @@ class GDNAttentionMetadataBuilder(AttentionMetadataBuilder[GDNAttentionMetadata]
             replayssm_seq_lens_d=replayssm_seq_lens_d,
             replayssm_align_block_size=replayssm_align_block_size,
             nums_dict=nums_dict,
+            non_spec_query_lens_cpu=non_spec_query_lens_host,
             batch_ptr=batch_ptr,
             token_chunk_offset_ptr=token_chunk_offset_ptr,
         )

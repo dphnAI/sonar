@@ -28,6 +28,7 @@ from sonar.parser.muse import MuseParser
 from sonar.parser.nemotron_v3 import NemotronV3Parser
 from sonar.parser.plamo3 import Plamo3Parser
 from sonar.parser.qwen3 import Qwen3Parser
+from sonar.parser.qwen4 import Qwen4Parser
 from sonar.parser.ripple import RippleParser
 from sonar.parser.seed_oss import SeedOssParser
 from sonar.parser.step3p5 import Step3p5Parser
@@ -97,6 +98,11 @@ from sonar.parser.zaya import ZayaParser
     Qwen3ParserReasoningAdapter,
     Qwen3ParserToolAdapter,
 ) = make_adapters(Qwen3Parser)
+
+(
+    Qwen4ParserReasoningAdapter,
+    Qwen4ParserToolAdapter,
+) = make_adapters(Qwen4Parser)
 
 (
     ZayaParserReasoningAdapter,
