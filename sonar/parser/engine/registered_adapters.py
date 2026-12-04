@@ -11,6 +11,7 @@ from sonar.parser.deepseek_v4 import DeepSeekV4Parser
 from sonar.parser.deepseek_v32 import DeepSeekV32Parser
 from sonar.parser.deepseek_v41 import DeepSeekV41Parser
 from sonar.parser.engine.adapters import make_adapters
+from sonar.parser.ergo import ErgoParser
 from sonar.parser.gemma4 import Gemma4Parser
 from sonar.parser.glm47_moe import Glm47MoeParser
 from sonar.parser.granite import GraniteParser
@@ -56,6 +57,11 @@ from sonar.parser.zaya import ZayaParser
     MinimaxM3ParserReasoningAdapter,
     MinimaxM3ParserToolAdapter,
 ) = make_adapters(MinimaxM3Parser)
+
+(
+    ErgoParserReasoningAdapter,
+    ErgoParserToolAdapter,
+) = make_adapters(ErgoParser)
 
 (
     Gemma4ParserReasoningAdapter,

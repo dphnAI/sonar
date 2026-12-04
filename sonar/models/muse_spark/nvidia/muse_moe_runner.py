@@ -49,6 +49,9 @@ from sonar.model_executor.layers.fused_moe.oracle.nvfp4 import (
 from sonar.model_executor.layers.fused_moe.oracle.unquantized import (
     UnquantizedMoeBackend,
 )
+from sonar.model_executor.layers.fused_moe.post_expert_norm import (
+    fused_post_expert_finalize,
+)
 from sonar.model_executor.layers.fused_moe.runner.moe_runner import MoERunner
 from sonar.model_executor.layers.fused_moe.unquantized_fused_moe_method import (
     UnquantizedFusedMoEMethod,
@@ -90,7 +93,6 @@ from sonar.models.muse_spark.common.moe import (  # noqa: F401 re-exported
 from sonar.models.muse_spark.common.moe import (
     MuseSparkMoEConfig as CommonMuseSparkMoEConfig,
 )
-from sonar.models.muse_spark.common.ops.fused_finalize import fused_post_expert_finalize
 from sonar.models.muse_spark.nvidia.ops.cute_dsl.moe_finalize_rmsnorm import (
     moe_finalize_with_rmsnorm,
     supports_moe_finalize,

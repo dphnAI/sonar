@@ -34,10 +34,10 @@ from sonar._aiter_ops import rocm_aiter_ops
 from sonar.distributed import tensor_model_parallel_all_reduce
 from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe.config import FusedMoEQuantConfig
-from sonar.models.muse_spark.common.layers import MuseSparkRMSNorm
-from sonar.models.muse_spark.common.ops.fused_finalize import (
+from sonar.model_executor.layers.fused_moe.post_expert_norm import (
     fused_post_expert_finalize,
 )
+from sonar.models.muse_spark.common.layers import MuseSparkRMSNorm
 
 from .muse_moe_runner import MuseSparkAiterMxfp4Experts, MuseSparkQuarkOCPMXFusedMoE
 from .ops.compact_moe import compact_moe_experts, supports_compact_moe
