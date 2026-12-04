@@ -65,6 +65,9 @@ class LLMEngine:
         mm_registry: MultiModalRegistry = MULTIMODAL_REGISTRY,
         multiprocess_mode: bool = False,
     ) -> None:
+        if not multiprocess_mode and sonar_config.model_config.checkpoint_prepare_on_startup:
+            # Only an engine core in its own process prepares at startup.
+            raise ValueError("checkpoint_prepare_on_startup requires SONAR_ENABLE_V1_MULTIPROCESSING=1")
         configure_logging_if_needed(sonar_config.logging_config)
         self.sonar_config = sonar_config
         self.model_config = sonar_config.model_config

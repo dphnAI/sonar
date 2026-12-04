@@ -257,6 +257,11 @@ class KVConnectorBase_V1(ABC):
         """
         return False
 
+    @classmethod
+    def supports_checkpoint(cls, sonar_config: "SonarConfig") -> bool:
+        """Whether a process checkpoint of the engine can be restored."""
+        return False
+
     def __init__(
         self,
         sonar_config: "SonarConfig",
@@ -280,6 +285,16 @@ class KVConnectorBase_V1(ABC):
     @property
     def role(self) -> KVConnectorRole:
         return self._role
+
+    def checkpoint_prepare(self) -> None:
+        """Release transports and peer state before a process checkpoint. The
+        KV cache is already released."""
+        return
+
+    def checkpoint_restore(self) -> None:
+        """Bring back what `checkpoint_prepare` released, under the new
+        `kv_transfer_config.engine_id`."""
+        return
 
     # ==============================
     # Worker-side methods
