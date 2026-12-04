@@ -86,7 +86,7 @@ def run_whisper_inference(
     return [output.outputs[0].text for output in outputs]
 
 
-@create_new_process_for_each_test()
+@create_new_process_for_each_test(method="spawn")
 def test_whisper_lora_inference(whisper_lora_files, sonar_runner):
     """Test basic Whisper inference with a LoRA adapter.
 
@@ -108,7 +108,7 @@ def test_whisper_lora_inference(whisper_lora_files, sonar_runner):
         print(f"Transcription output: {outputs[0]}")
 
 
-@create_new_process_for_each_test()
+@create_new_process_for_each_test(method="spawn")
 def test_whisper_multi_lora(whisper_lora_files, sonar_runner):
     """Test Whisper with multiple LoRA adapter IDs.
 
