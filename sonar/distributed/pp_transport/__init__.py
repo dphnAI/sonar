@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Alternatives to NCCL for sending a PP stage's intermediate tensors to the next
-stage, selected by `SONAR_PP_TRANSPORT`."""
+"""PP communication backends: the transport of a stage's intermediate tensors to
+the next stage (NCCL, or an alternative selected by `SONAR_PP_TRANSPORT`), and the
+last stage's per-step broadcasts to the earlier stages."""
 
 from abc import ABC, abstractmethod
 from collections.abc import Mapping
@@ -16,6 +17,7 @@ if TYPE_CHECKING:
     from sonar.config import SonarConfig
     from sonar.distributed.parallel_state import GroupCoordinator
     from sonar.sequence import IntermediateTensors
+    from sonar.v1.worker.gpu.pp_utils import PPHandler
 
 logger = init_logger(__name__)
 
@@ -54,7 +56,53 @@ class PPTransport(ABC):
         """Receive this step's inputs from the previous stage."""
 
 
-def create_pp_transport(sonar_config: "SonarConfig", persistent: "IntermediateTensors | None") -> PPTransport | None:
+# A broadcast tensor's dtype and maximum number of elements.
+BroadcastSpec = tuple[torch.dtype, int]
+
+
+class PPBroadcast(ABC):
+    """The last PP rank's per-step broadcast to the other ranks of its PP chain.
+    All ranks call it on the same steps with the same keys, in the same order;
+    the work is queued on the current stream."""
+
+    @abstractmethod
+    def send(self, tensors: dict[str, torch.Tensor]) -> None:
+        """Last rank: broadcast this step's `tensors`."""
+
+    @abstractmethod
+    def recv(self, shapes: dict[str, tuple[int, ...]]) -> dict[str, torch.Tensor]:
+        """Other ranks: receive this step's tensors into new ones of `shapes`."""
+
+
+class NcclBroadcast(PPBroadcast):
+    """`PPBroadcast` over a device process group."""
+
+    def __init__(
+        self,
+        group: torch.distributed.ProcessGroup,
+        src: int,
+        specs: dict[str, BroadcastSpec],
+        device: torch.device,
+    ) -> None:
+        self.group, self.src, self.device = group, src, device
+        self.dtypes = {k: dtype for k, (dtype, _) in specs.items()}
+
+    def send(self, tensors: dict[str, torch.Tensor]) -> None:
+        for t in tensors.values():
+            torch.distributed.broadcast(t.contiguous(), src=self.src, group=self.group)
+
+    def recv(self, shapes: dict[str, tuple[int, ...]]) -> dict[str, torch.Tensor]:
+        out = {k: torch.empty(shape, dtype=self.dtypes[k], device=self.device) for k, shape in shapes.items()}
+        for t in out.values():
+            torch.distributed.broadcast(t, src=self.src, group=self.group)
+        return out
+
+
+def create_pp_transport(
+    sonar_config: "SonarConfig",
+    persistent: "IntermediateTensors | None",
+    pp_handler: "PPHandler | None" = None,
+) -> PPTransport | None:
     """Collective over the PP group. Returns None (send over NCCL) without PP,
     under "auto" on ROCm, or under "auto" when copy engines are not usable on
     some rank; every rank makes the same choice.
@@ -63,6 +111,8 @@ def create_pp_transport(sonar_config: "SonarConfig", persistent: "IntermediateTe
         sonar_config: The engine config.
         persistent: The model runner's persistent intermediate tensors (non-first
             ranks), which received tensors are copied into.
+        pp_handler: The model runner's PP handler, whose broadcasts are moved to
+            the transport where it can carry them.
 
     """
     from sonar.distributed.parallel_state import get_pp_group
@@ -83,11 +133,22 @@ def create_pp_transport(sonar_config: "SonarConfig", persistent: "IntermediateTe
         return None
 
     try:
-        transport = CopyEngineTransport(sonar_config, pp_group, None if persistent is None else persistent.tensors)
+        transport = CopyEngineTransport(
+            sonar_config,
+            pp_group,
+            None if persistent is None else persistent.tensors,
+            # The standalone CPU runner's PP handler has no broadcasts.
+            getattr(pp_handler, "broadcast_specs", {}),
+        )
     except CopyEngineUnavailable as e:
         if mode == "copy_engine":
             raise
         logger.info_once("PP transport: NCCL (%s)", e)
         return None
-    logger.info_once("PP transport: copy engines")
+    if pp_handler is not None:
+        pp_handler.broadcasts.update(transport.broadcasts)
+    logger.info_once(
+        "PP transport: copy engines (broadcasts: %s)",
+        ", ".join(transport.broadcasts) or "none",
+    )
     return transport
