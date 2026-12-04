@@ -174,7 +174,7 @@ def is_known_kv_cache_dtype(name: str) -> bool:
 MambaDType = Literal["auto", "float32", "float16", "bfloat16"]
 MambaCacheMode = Literal["align", "none"]
 MambaSpecStateLayout = Literal["per_position", "compact"]
-PrefixCacheEviction = Literal["lru", "gds", "queueguard"]
+PrefixCacheEviction = Literal["lru", "gds", "queueguard", "swa_gds"]
 PrefixCachingHashAlgo = Literal["sha256", "sha256_cbor", "xxhash", "xxhash_cbor"]
 KVOffloadingBackend = Literal["native", "lmcache"]
 
@@ -331,9 +331,10 @@ class CacheConfig:
     """Export recurrent checkpoints inside prefill chunks without splitting
     the chunks at each checkpoint. Requires a supporting backend."""
     prefix_cache_eviction: PrefixCacheEviction = "lru"
-    """Evict by recency ("lru"), prefill cost per freed block ("gds"), or
-    FCFS prefix priority ("queueguard"). GDS requires frontier checkpoints.
-    QueueGuard protects waiting prefixes without a prefill cost model."""
+    """Evict by recency ("lru"), recurrent frontier cost ("gds"), FCFS prefix
+    priority ("queueguard"), or queue-aware sliding-window unit cost ("swa_gds").
+    Both cost modes require prefill_cost_coefficients. swa_gds requires full
+    attention plus cached sliding windows. QueueGuard needs no cost model."""
     prefill_cost_coefficients: tuple[float, float] | None = None
     """GDS cost coefficients (d, e). Prefilling positions [a, b) costs
     `d * (b - a) + e * (b**2 - a**2) / 200000` seconds.
@@ -528,11 +529,16 @@ class CacheConfig:
                 raise ValueError('prefix_cache_eviction="gds" requires mamba_frontier_checkpoint')
             if self.prefill_cost_coefficients is None:
                 raise ValueError('prefix_cache_eviction="gds" requires prefill_cost_coefficients')
-        elif self.prefix_cache_eviction == "queueguard":
+        elif self.prefix_cache_eviction in ("queueguard", "swa_gds"):
+            mode = self.prefix_cache_eviction
             if not self.enable_prefix_caching:
-                raise ValueError('prefix_cache_eviction="queueguard" requires prefix caching')
+                raise ValueError(f'prefix_cache_eviction="{mode}" requires prefix caching')
             if self.mamba_frontier_checkpoint:
-                raise ValueError('prefix_cache_eviction="queueguard" does not support frontier checkpoints')
+                raise ValueError(f'prefix_cache_eviction="{mode}" does not support frontier checkpoints')
+            if mode == "swa_gds" and self.prefill_cost_coefficients is None:
+                raise ValueError('prefix_cache_eviction="swa_gds" requires prefill_cost_coefficients')
+            if mode == "swa_gds" and self.kv_offloading_size is not None:
+                raise ValueError('prefix_cache_eviction="swa_gds" requires a local KV cache without offloading')
         if self.prefix_cache_eviction != "gds" and self.prefix_cache_leaf_last:
             raise ValueError('prefix_cache_leaf_last requires prefix_cache_eviction="gds"')
         if self.prefix_cache_leaf_idle_seconds is not None and not self.prefix_cache_leaf_last:

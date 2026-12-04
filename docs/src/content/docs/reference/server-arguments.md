@@ -2390,11 +2390,14 @@ Default: `False`.
 
 `--prefix-cache-eviction PREFIX_CACHE_EVICTION`
 
-Evict by recency (`lru`), prefill cost per freed block (`gds`), or
-FCFS prefix priority (`queueguard`). GDS requires frontier checkpoints.
-QueueGuard protects waiting prefixes without a prefill cost model.
+Evict by recency (`lru`), recurrent frontier cost (`gds`), FCFS prefix
+priority (`queueguard`), or queue-aware sliding-window unit cost (`swa_gds`).
+Both cost modes require `--prefill-cost-coefficients`. GDS requires frontier
+checkpoints. `swa_gds` requires full-attention history and cached sliding
+windows, as used by native SM120 DeepSeek-V4.1, with FCFS admission and no
+context parallelism or KV offloading. QueueGuard needs no cost model.
 
-Choices: `gds`, `lru`, `queueguard`.
+Choices: `gds`, `lru`, `queueguard`, `swa_gds`.
 
 Default: `lru`.
 
@@ -2402,7 +2405,7 @@ Default: `lru`.
 
 `--prefill-cost-coefficients PREFILL_COST_COEFFICIENTS`
 
-GDS cost coefficients (d, e). Prefilling positions [a, b) costs
+Cost coefficients (d, e) for `gds` and `swa_gds`. Prefilling positions [a, b) costs
 `d * (b - a) + e * (b**2 - a**2) / 200000` seconds.
 Only e/d affects ordering.
 

@@ -196,6 +196,23 @@ and does not change the model's replay settings.
 QueueGuard requires a local KV block pool. It does not support KV
 offloading or cache-aware admission.
 
+### Evict complete sliding-window prefixes
+
+For native SM120 DeepSeek-V4.1, `swa_gds` groups each cached window with the
+full-attention history needed to reuse it. Eviction preserves history shared
+by surviving units and prioritizes prefixes near the FCFS queue head.
+Other units use GDS prefill-cost ranking.
+
+Add `--prefix-cache-eviction swa_gds --prefill-cost-coefficients D E`, with
+coefficients fitted to prefill timings. Unlike `queueguard`, this mode needs
+a cost model. It requires uniform history pages and nonoverlapping cached
+windows in one local block pool. Context parallelism, KV offloading and
+cache-aware admission are unsupported.
+
+Compare policies at the same KV capacity and request load. The unit policy
+targets prefixes broken by eviction, so session count alone does not
+determine whether it helps.
+
 ### Hybrid-model checkpoints
 
 [FlashStates](https://github.com/FutureMLS-Lab/FlashStates) retains recurrent

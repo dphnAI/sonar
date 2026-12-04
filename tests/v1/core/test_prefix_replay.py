@@ -339,7 +339,12 @@ def test_kv_load_zeroing_respects_loaded_groups(is_async, loads_window):
 @pytest.mark.cpu_test
 @pytest.mark.parametrize(
     "native,num_drafts,eviction,expected_hit",
-    [(False, None, "lru", 96), (True, None, "lru", 192), (True, 7, "queueguard", 192)],
+    [
+        (False, None, "lru", 96),
+        (True, None, "lru", 192),
+        (True, 7, "queueguard", 192),
+        (True, 7, "swa_gds", 192),
+    ],
 )
 def test_sm120_continuation_reuses_final_output_window(tmp_path: Path, native, num_drafts, eviction, expected_hit):
     OPTConfig(architectures=["OPTForCausalLM"], max_position_embeddings=512).save_pretrained(tmp_path)
@@ -352,6 +357,8 @@ def test_sm120_continuation_reuses_final_output_window(tmp_path: Path, native, n
         max_model_len=512,
     ).sonar_config
     config.cache_config.prefix_cache_eviction = eviction
+    if eviction == "swa_gds":
+        config.cache_config.prefill_cost_coefficients = (1.0, 0.0)
     config.cache_config.kv_cache_layout = "BLHNC"
     window = SlidingWindowMLASpec(
         block_size=16,

@@ -62,6 +62,7 @@ from sonar.v1.core.sched.request_queue import (
 )
 from sonar.v1.core.sched.utils import check_stop, remove_all
 from sonar.v1.core.single_type_kv_cache_manager import FullAttentionManager, MambaManager, SlidingWindowManager
+from sonar.v1.core.sliding_window_eviction import SlidingWindowUnitEviction
 from sonar.v1.engine import EngineCoreEventType, EngineCoreOutput, EngineCoreOutputs
 from sonar.v1.kv_cache_interface import (
     KVCacheConfig,
@@ -389,6 +390,25 @@ class Scheduler(SchedulerInterface):
                 pool, page_size, lambda: itertools.chain(self.kv_holding_waiting, self.waiting)
             )
             pool.eviction_policy = self.queueguard
+
+        self.swa_gds: SlidingWindowUnitEviction | None = None
+        if self.cache_config.prefix_cache_eviction == "swa_gds":
+            if self.policy != SchedulingPolicy.FCFS or self.cache_aware_window:
+                raise ValueError("swa_gds requires FCFS without cache-aware admission")
+            if self.connector is not None or self.cache_config.kv_offloading_size is not None:
+                raise ValueError("swa_gds requires a local KV cache without offloading")
+            if (
+                self.parallel_config.decode_context_parallel_size != 1
+                or self.parallel_config.prefill_context_parallel_size != 1
+            ):
+                raise ValueError("swa_gds does not support context parallelism")
+            coefficients = self.cache_config.prefill_cost_coefficients
+            assert coefficients is not None
+            self.swa_gds = SlidingWindowUnitEviction(
+                self.kv_cache_manager.coordinator,
+                PrefillCostModel(*coefficients),
+                lambda: itertools.chain(self.kv_holding_waiting, self.waiting),
+            )
 
         self.has_mamba_layers = kv_cache_config.has_mamba_layers
         self.needs_kv_cache_zeroing = kv_cache_config.needs_kv_cache_zeroing
@@ -765,6 +785,8 @@ class Scheduler(SchedulerInterface):
         self.kv_cache_manager.new_step_starts()
         if self.queueguard is not None:
             self.queueguard.begin_step()
+        if self.swa_gds is not None:
+            self.swa_gds.begin_step()
         self._prefill_export_positions.clear()
 
         # DP prefill balancing: on a throttled (non-cadence-aligned) step, defer
@@ -3152,6 +3174,8 @@ class Scheduler(SchedulerInterface):
             self.mamba_checkpoints.reset()
         if reset_successful and self.queueguard is not None:
             self.queueguard.reset()
+        if reset_successful and self.swa_gds is not None:
+            self.swa_gds.reset()
         if reset_running_requests and not reset_successful:
             raise RuntimeError(
                 "Failed to reset KV cache even when all the running requests are "

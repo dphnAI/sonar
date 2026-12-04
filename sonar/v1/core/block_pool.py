@@ -185,6 +185,9 @@ class BlockPool:
         # are still being read until the pool reuses them.
         self._reuse_watchers: dict[int, Callable[[KVCacheBlock], None]] = {}
         self.key_removal_listener: Callable[[list[BlockHashWithGroupId]], None] | None = None
+        self.blocks_cached_listener: (
+            Callable[[Request, list[KVCacheBlock], int, int, int, int, list[bool] | None], None] | None
+        ) = None
         self.eviction_policy: CachedBlockEvictionPolicy | None = None
         self.removal_causes = False
         self.removal_cause: str | None = None
@@ -305,6 +308,10 @@ class BlockPool:
                 new_hashes.append(maybe_convert_block_hash(block_hash))
         with self.removing("replaced"):
             self._notify_keys_removed(promoted)
+        if self.blocks_cached_listener is not None:
+            self.blocks_cached_listener(
+                request, blocks, num_cached_blocks, num_full_blocks, block_size, kv_cache_group_id, block_mask
+            )
 
         if new_hashes is not None:
             if num_cached_blocks == 0:
