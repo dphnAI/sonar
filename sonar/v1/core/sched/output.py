@@ -301,12 +301,10 @@ class SchedulerOutput:
     # CoW copies to apply after zeroing new blocks and before forward.
     kv_cache_block_copies: list[KVCacheBlockCopy] | None = None
 
-    # Resolve accepted speculative states before zeroing or CoW copies.
-    mamba_state_gathers: list[MambaStateGather] | None = None
-
-    # Absolute token positions exported by non-final prefill chunks.
-    # None keeps the existing prompt-checkpoint rule.
-    prefill_checkpoint_positions: dict[str, int] | None = None
+    # Explicit per-Mamba-group prefill checkpoint exports:
+    # group_id -> {req_id: (query_offset, block_id)}.
+    # None when no request exports a prefill checkpoint in this step.
+    mamba_prefill_checkpoints: dict[int, dict[str, tuple[int, int]]] | None = None
 
     # Scheduler-local; always None by the time this reaches a worker.
     kv_connector_block_state: KVConnectorBlockState | None = None

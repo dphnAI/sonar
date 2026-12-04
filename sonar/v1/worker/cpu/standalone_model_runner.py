@@ -17,6 +17,9 @@ from sonar.config.compilation import CompilationMode
 from sonar.distributed.parallel_state import get_pp_group
 from sonar.forward_context import BatchDescriptor, set_forward_context
 from sonar.logger import init_logger
+from sonar.model_executor.layers.mamba.checkpoint import (
+    align_mamba_prefill_checkpoints,
+)
 from sonar.model_executor.layers.mamba.ops.ssu_dispatch import (
     initialize_mamba_ssu_backend,
 )
@@ -844,6 +847,9 @@ class StandaloneCPUModelRunner(LoRAModelRunnerMixin):
             has_structured_output_reqs=(scheduler_output.has_structured_output_requests),
             prompt_lens=prompt_lens,
             fast_prefill=fast_prefill,
+            mamba_prefill_checkpoints=align_mamba_prefill_checkpoints(
+                scheduler_output.mamba_prefill_checkpoints, req_ids
+            ),
         )
 
     def prepare_attn(self, input_batch: InputBatch) -> tuple[tuple[torch.Tensor, ...], torch.Tensor]:

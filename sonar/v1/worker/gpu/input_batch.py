@@ -128,8 +128,9 @@ class InputBatch:
     # adaptive verification with batch-sharded sampling, when the budget binds.
     num_admitted_draft_tokens: "AdmittedDraftCounts | None" = None
 
-    # Request ID -> absolute checkpoint offset exported by a non-final prefill.
-    prefill_checkpoint_positions: dict[str, int] | None = None
+    # Per-Mamba-group explicit prefill checkpoints indexed by batch row:
+    # group_id -> {row_idx: (checkpoint_offset, checkpoint_block_id)}.
+    mamba_prefill_checkpoints: dict[int, dict[int, tuple[int, int]]] | None = None
 
     @classmethod
     def make_dummy(

@@ -622,11 +622,12 @@ class Scheduler(SchedulerInterface):
         )
 
         end = start + num_new_tokens
-        checkpoint_position = get_reusable_prefix_length(
-            prefill_end,
+        prompt_checkpoint = get_reusable_prefix_length(
+            request.num_prompt_tokens,
             num_hash_lookahead_tokens=self.num_hash_lookahead_tokens,
             alignment_tokens=ckpt_block_size,
         )
+        checkpoint_position = prompt_checkpoint if prompt_checkpoint > start else last_cache_position
         use_internal_checkpoint = (
             self.mamba_has_prefill_checkpoint_blocks
             and end >= prefill_end
@@ -635,7 +636,6 @@ class Scheduler(SchedulerInterface):
                 query_end=end,
                 checkpoint_position=checkpoint_position,
                 hash_block_size=self.hash_block_size,
-                mamba_block_size=block_size,
                 checkpoint_alignment=self.mamba_prefill_checkpoint_alignment,
             )
         )
@@ -656,15 +656,7 @@ class Scheduler(SchedulerInterface):
                 end = aligned_end
 
         next_block_boundary = (start // block_size + 1) * block_size
-        tail_boundary = (
-            get_reusable_prefix_length(
-                request.num_prompt_tokens,
-                num_hash_lookahead_tokens=self.num_hash_lookahead_tokens,
-                alignment_tokens=self.hash_block_size,
-            )
-            if self.mamba_partial_cache_hit and not use_internal_checkpoint
-            else 0
-        )
+        tail_boundary = prompt_checkpoint if self.mamba_partial_cache_hit and not use_internal_checkpoint else 0
         junction = request.shared_prefix_boundary
         # Floored to the block grid: a sub-block junction's state is not
         # separately cacheable, and a chunk starting mid-block must still stop
@@ -3544,6 +3536,7 @@ class Scheduler(SchedulerInterface):
             num_tokens_main_model=full_num_tokens,
             apply_admission_cap=True,
             prefill_end=max(request.num_prompt_tokens, request.num_tokens - 1),
+            num_prompt_tokens=request.num_prompt_tokens,
         )
 
     def _set_kv_fetch_stage(self, request: Request, stage: str | None) -> None:

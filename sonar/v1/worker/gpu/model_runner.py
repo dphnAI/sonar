@@ -50,6 +50,9 @@ from sonar.distributed.parallel_state import get_dcp_group, get_pp_group, get_tp
 from sonar.forward_context import BatchDescriptor, set_forward_context
 from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe.all2all_utils import get_ep_all2all_manager
+from sonar.model_executor.layers.mamba.checkpoint import (
+    align_mamba_prefill_checkpoints,
+)
 from sonar.model_executor.layers.mamba.ops.ssu_dispatch import (
     initialize_mamba_ssu_backend,
 )
@@ -1637,7 +1640,9 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             prompt_lens=prompt_lens,
             fast_prefill=fast_prefill,
             max_query_len=(int(num_scheduled_tokens_upper_bound.max()) if adaptive_verification is not None else None),
-            prefill_checkpoint_positions=scheduler_output.prefill_checkpoint_positions,
+            mamba_prefill_checkpoints=align_mamba_prefill_checkpoints(
+                scheduler_output.mamba_prefill_checkpoints, req_ids
+            ),
         )
         if self.pcp_manager is not None:
             input_batch = self.pcp_manager.partition_batch(input_batch, batch_desc)

@@ -62,7 +62,7 @@ class ShortConvAttentionMetadataBuilder(BaseMambaAttentionMetadataBuilder[ShortC
         device: torch.device,
     ) -> None:
         super().__init__(kv_cache_spec, layer_names, sonar_config, device)
-        self.checkpoint_builder = MambaPrefillCheckpointBuilder(sonar_config, kv_cache_spec, self.checkpoint_alignment)
+        self.checkpoint_builder = MambaPrefillCheckpointBuilder(sonar_config, self.checkpoint_alignment)
 
     def _checkpoint_rows(self, num_reqs: int, num_prefills: int) -> list[int]:
         return list(range(num_reqs - num_prefills, num_reqs))
@@ -89,14 +89,8 @@ class ShortConvAttentionMetadataBuilder(BaseMambaAttentionMetadataBuilder[ShortC
         blk_table: torch.Tensor,
         slot_mapping: torch.Tensor,
     ) -> ShortConvAttentionMetadata:
-        new_metadata = super().update_block_table(metadata, blk_table, slot_mapping)
-        if metadata.checkpoint is None:
-            return new_metadata
-        # Checkpoint destinations are block-table entries of this group.
-        return replace(
-            new_metadata,
-            checkpoint=metadata.checkpoint.regather_state_indices(blk_table),
-        )
+        assert metadata.checkpoint is None
+        return super().update_block_table(metadata, blk_table, slot_mapping)
 
 
 @dataclass
