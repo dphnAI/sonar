@@ -13,6 +13,7 @@ import torch
 from sonar import _custom_ops as ops
 from sonar.config import CUDAGraphMode, get_current_sonar_config_or_none
 from sonar.lora.layers import LoRAMapping
+from sonar.lora.ops.torch_ops import lora_grouped_linear
 from sonar.lora.ops.xpu_ops import (
     bgmv_expand,
     bgmv_expand_slice,
@@ -321,6 +322,15 @@ class PunicaWrapperXPU(PunicaWrapperBase):
             allow_gemm,
             gemm_min_tokens,
         )
+
+    def add_lora_grouped_linear(
+        self,
+        y: torch.Tensor,
+        x: torch.Tensor,
+        lora_a_stacked: torch.Tensor,
+        lora_b_stacked: torch.Tensor,
+    ) -> None:
+        lora_grouped_linear(y, x, lora_a_stacked, lora_b_stacked, self.token_lora_indices)
 
     @property
     def sampler_indices_padded(self) -> torch.Tensor:
