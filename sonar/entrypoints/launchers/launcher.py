@@ -406,6 +406,7 @@ async def serve_http(
     config.load()
     server = NoSignalServer(config, peer_loads=peer_loads)
     app.state.server = server
+    app.state.draining = False
 
     loop = asyncio.get_running_loop()
 
@@ -437,6 +438,7 @@ async def serve_http(
 
     async def handle_shutdown() -> None:
         await shutdown_event.wait()
+        app.state.draining = True
 
         if engine_client is not None:
             timeout = engine_client.sonar_config.shutdown_timeout
