@@ -326,8 +326,19 @@ def select_unquantized_moe_backend(
 
     # Handle explicit AITER FP8 configuration.
     if envs.is_set("SONAR_ROCM_USE_AITER") or envs.is_set("SONAR_ROCM_USE_AITER_MOE"):
+        # Importing sonar.platforms.rocm probes the GPU arch, so only do it on ROCm.
+        aiter_moe_unsupported_arch = False
+        if current_platform.is_rocm():
+            from sonar.platforms.rocm import on_gfx1250
+
+            aiter_moe_unsupported_arch = on_gfx1250()
+
         skip_aiter_moe = (
-            not envs.SONAR_ROCM_USE_AITER or not envs.SONAR_ROCM_USE_AITER_MOE or rocm_aiter_ops.is_rdna_aiter_enabled()
+            not envs.SONAR_ROCM_USE_AITER
+            or not envs.SONAR_ROCM_USE_AITER_MOE
+            or rocm_aiter_ops.is_rdna_aiter_enabled()
+            # aiter has no unquantized (bf16/fp16) MoE kernel on gfx1250; use triton
+            or aiter_moe_unsupported_arch
         )
         if skip_aiter_moe:
             if UnquantizedMoeBackend.AITER in AVAILABLE_BACKENDS:
