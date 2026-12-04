@@ -471,6 +471,729 @@ class cmake_build_ext(build_ext):
                 )
 
 
+class precompiled_build_ext(build_ext):
+    """Disables extension building when using precompiled binaries."""
+
+    def run(self) -> None:
+        return
+
+    def build_extensions(self) -> None:
+        print("Skipping build_ext: using precompiled extensions.")
+        return
+
+
+class precompiled_build_rust(build_rust):
+    """Skips local Rust builds when all precompiled Rust artifacts are present."""
+
+    def run(self) -> None:
+        missing = []
+        if not PRECOMPILED_RUST_FRONTEND_PATH.exists():
+            missing.append(str(PRECOMPILED_RUST_FRONTEND_PATH))
+        missing_rust_extensions = get_missing_precompiled_rust_extension_modules()
+        if missing_rust_extensions:
+            missing.extend(str(ROOT_DIR / "sonar" / f"{module_name}*.so") for module_name in missing_rust_extensions)
+
+        if not missing:
+            logger.info(
+                "Skipping local Rust build: using precompiled %s and %s",
+                PRECOMPILED_RUST_FRONTEND_PATH,
+                get_precompiled_rust_extension_paths(),
+            )
+            return
+
+        logger.warning(
+            "Precompiled wheel did not provide all Rust artifacts (%s); falling back to local Rust build.",
+            ", ".join(missing),
+        )
+        super().run()
+
+
+class precompiled_wheel_utils:
+    """Extracts libraries and other files from an existing wheel."""
+
+    @staticmethod
+    def fetch_metadata_for_variant(
+        commit: str,
+        variant: str | None,
+        *,
+        rocm: bool = False,
+    ) -> tuple[list[dict], str]:
+        """Fetches metadata for a specific variant of the precompiled wheel.
+
+        For non-ROCm, fetches sonar metadata.
+
+        For ROCm, discovers all first-level packages and combines their
+        metadata into a single list.
+        """
+        import json
+        from html.parser import HTMLParser
+        from urllib.request import urlopen
+
+        variant_dir = f"{variant}/" if variant is not None else ""
+
+        if not rocm:
+            # Keep original behavior
+            repo_url = f"https://wheels.sonar.ai/{commit}/{variant_dir}sonar/"
+            meta_url = repo_url + "metadata.json"
+            print(f"Trying to fetch nightly build metadata from {meta_url}")
+            with urlopen(meta_url) as resp:
+                wheels = json.loads(resp.read().decode("utf-8"))
+
+            return wheels, repo_url
+
+        # ROCm: discover all packages under the variant directory.
+        repo_url = f"https://wheels.sonar.ai/rocm/{commit}/{variant_dir}"
+
+        class LinkParser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.links: list[str] = []
+
+            def handle_starttag(self, tag, attrs):
+                if tag == "a":
+                    href = dict(attrs).get("href")
+                    if href:
+                        self.links.append(href)
+
+        with urlopen(repo_url) as resp:
+            parser = LinkParser()
+            parser.feed(resp.read().decode("utf-8"))
+
+        packages = [
+            href.rstrip("/")
+            for href in parser.links
+            if href.endswith("/") and href not in ("../", "./", "/") and "/" not in href.rstrip("/")
+        ]
+
+        wheels: list[dict] = []
+
+        for package in packages:
+            meta_url = f"{repo_url}{package}/metadata.json"
+            print(f"Trying to fetch nightly build metadata from {meta_url}")
+            with urlopen(meta_url) as resp:
+                package_wheels = json.loads(resp.read().decode("utf-8"))
+            wheels.extend(package_wheels)
+        return wheels, repo_url
+
+    @staticmethod
+    def is_rocm_system() -> bool:
+        """Detect ROCm without relying on torch (for build environment)."""
+        if os.getenv("ROCM_PATH"):
+            return True
+        if os.path.isdir("/opt/rocm"):
+            return True
+        if which("rocminfo") is not None:
+            return True
+        try:
+            import torch
+
+            return torch.version.hip is not None
+        except ImportError:
+            return False
+
+    @staticmethod
+    def detect_system_cuda_variant() -> str:
+        """Auto-detect CUDA variant from torch, nvidia-smi, or env default."""
+        # Map CUDA major version to hosted wheel variants on wheels.sonar.ai
+        supported = {12: "cu129", 13: "cu132"}
+
+        # Respect explicitly set SONAR_MAIN_CUDA_VERSION
+        if envs.is_set("SONAR_MAIN_CUDA_VERSION"):
+            v = envs.SONAR_MAIN_CUDA_VERSION
+            print(f"Using SONAR_MAIN_CUDA_VERSION={v}")
+            return "cu" + v.replace(".", "")[:3]
+
+        # Try torch.version.cuda
+        cuda_version = None
+        try:
+            import torch
+
+            cuda_version = torch.version.cuda
+        except Exception:
+            pass
+
+        # Try nvidia-smi
+        if not cuda_version:
+            try:
+                out = subprocess.run(["nvidia-smi"], capture_output=True, text=True, timeout=10)
+                if m := re.search(r"CUDA Version:\s*(\d+\.\d+)", out.stdout):
+                    cuda_version = m.group(1)
+            except Exception:
+                pass
+
+        # Fall back to default
+        if not cuda_version:
+            cuda_version = envs.SONAR_MAIN_CUDA_VERSION
+
+        # Map to supported variant
+        major = int(cuda_version.split(".")[0])
+        variant = supported.get(major, supported[max(supported)])
+        print(f"Detected CUDA {cuda_version}, using variant {variant}")
+        return variant
+
+    @staticmethod
+    def rocm_version_to_variant(rocm_version: str) -> str:
+        """Convert a ROCm version string to a wheel variant from its major and
+        minor version, e.g. 7.2.3 -> rocm72, 10.0.0 -> rocm100.
+        """
+        return "rocm" + "".join(rocm_version.split(".")[:2])
+
+    @staticmethod
+    def detect_system_rocm_variant() -> str | None:
+        """Auto-detect the ROCm wheel variant from the installed ROCm stack."""
+        rocm_version = get_rocm_version()
+        if not rocm_version:
+            try:
+                import torch
+
+                rocm_version = torch.version.hip
+            except Exception:
+                pass
+        if not rocm_version:
+            return None
+        variant = precompiled_wheel_utils.rocm_version_to_variant(rocm_version)
+        print(f"Detected ROCm {rocm_version}, using variant {variant}")
+        return variant
+
+    @staticmethod
+    def fetch_available_rocm_variants(commit: str) -> list[str]:
+        """List ROCm wheel variants published for a commit on wheels.sonar.ai."""
+        from urllib.request import urlopen
+
+        index_url = f"https://wheels.sonar.ai/rocm/{commit}/"
+        print(f"Fetching available ROCm variants from {index_url}")
+        try:
+            with urlopen(index_url) as resp:
+                html = resp.read().decode("utf-8")
+        except Exception as e:
+            logger.warning("Failed to fetch ROCm variant index for commit %s: %s", commit, e)
+            return []
+        variants = sorted(set(re.findall(r"rocm\d+", html)))
+        print(f"Available ROCm variants for commit {commit}: {variants}")
+        return variants
+
+    @staticmethod
+    def resolve_rocm_wheel_variant(commit: str, variant_override: str | None) -> str | None:
+        """Resolve a ROCm wheel variant for a commit from wheels.sonar.ai."""
+        env_variant = precompiled_wheel_utils.detect_system_rocm_variant()
+        available = precompiled_wheel_utils.fetch_available_rocm_variants(commit)
+
+        if variant_override is not None:
+            if env_variant and variant_override != env_variant:
+                logger.warning(
+                    "SONAR_PRECOMPILED_WHEEL_VARIANT=%s does not match the "
+                    "detected environment ROCm variant %s; refusing to use a "
+                    "different ROCm patch wheel",
+                    variant_override,
+                    env_variant,
+                )
+                return None
+            if available and variant_override not in available:
+                logger.warning(
+                    "Requested ROCm variant %s is not available for commit %s (available: %s)",
+                    variant_override,
+                    commit,
+                    available,
+                )
+                return None
+            return variant_override
+
+        if env_variant is None:
+            if available:
+                print(
+                    "Could not detect ROCm version from the environment; "
+                    f"available variants for commit {commit}: {available}"
+                )
+            return None
+
+        if env_variant in available:
+            return env_variant
+
+        logger.warning(
+            "Environment ROCm variant %s is not available for commit %s "
+            "(available: %s). Precompiled wheels may not be compatible.",
+            env_variant,
+            commit,
+            available,
+        )
+        return None
+
+    @staticmethod
+    def warn_if_rocm_torch_version_mismatch(wheels: list[dict], repo_url: str, arch: str) -> None:
+        """Warn if installed torch differs from the custom ROCm build on
+        wheels.sonar.ai and suggest the correct install command."""
+        try:
+            installed = torch.__version__
+        except Exception:
+            return
+
+        def _wheel_version(pkg: str) -> str | None:
+            for w in wheels:
+                if w.get("package_name") == pkg and arch in w.get("platform_tag", ""):
+                    v = w["version"]
+                    if w.get("variant") and "+" not in v:
+                        v = f"{v}+{w['variant']}"
+                    return v
+            return None
+
+        expected = _wheel_version("torch")
+        if expected is None or installed == expected:
+            return
+
+        pkgs = f"torch=={expected}"
+        triton_ver = _wheel_version("triton")
+        if triton_ver:
+            pkgs += f" triton=={triton_ver}"
+
+        logger.warning(
+            "Installed PyTorch %s does not match the custom build %s "
+            "shipped with Sonar ROCm wheels. The ABI may differ from "
+            "official releases. If you hit extension load errors, "
+            "reinstall from the Sonar index:\n"
+            "  pip install %s --extra-index-url %s\n"
+            "  uv pip install %s --extra-index-url %s "
+            "--index-strategy unsafe-best-match",
+            installed,
+            expected,
+            pkgs,
+            repo_url,
+            pkgs,
+            repo_url,
+        )
+
+    @staticmethod
+    def find_local_rocm_wheel() -> str | None:
+        """Search for a local sonar wheel in common locations."""
+        import glob
+
+        for pattern in ["/sonar-workspace/dist/sonar-*.whl", "./dist/sonar-*.whl"]:
+            wheels = glob.glob(pattern)
+            if wheels:
+                return sorted(wheels)[-1]
+        return None
+
+    @staticmethod
+    def fetch_wheel_from_pypi_index(index_url: str, package: str = "sonar") -> str:
+        """Fetch the latest wheel URL from a PyPI-style simple index."""
+        import platform
+        from html.parser import HTMLParser
+        from urllib.parse import urljoin
+        from urllib.request import urlopen
+
+        arch = platform.machine()
+
+        class WheelLinkParser(HTMLParser):
+            def __init__(self):
+                super().__init__()
+                self.wheels = []
+
+            def handle_starttag(self, tag, attrs):
+                if tag == "a":
+                    for name, value in attrs:
+                        if name == "href" and value.endswith(".whl"):
+                            self.wheels.append(value)
+
+        simple_url = f"{index_url.rstrip('/')}/{package}/"
+        print(f"Fetching wheel list from {simple_url}")
+        with urlopen(simple_url) as resp:
+            html = resp.read().decode("utf-8")
+
+        parser = WheelLinkParser()
+        parser.feed(html)
+
+        for wheel in reversed(parser.wheels):
+            if arch in wheel:
+                if wheel.startswith("http"):
+                    return wheel
+                return urljoin(simple_url, wheel)
+
+        raise ValueError(f"No compatible wheel found for {arch} at {simple_url}")
+
+    @staticmethod
+    def determine_wheel_url_rocm() -> tuple[str, str | None]:
+        """Determine the precompiled wheel for ROCm."""
+        # Search for local wheel first
+        local_wheel = precompiled_wheel_utils.find_local_rocm_wheel()
+        if local_wheel is not None:
+            print(f"Found local ROCm wheel: {local_wheel}")
+            return local_wheel, None
+
+        import platform
+
+        arch = platform.machine()
+        commit = os.getenv("SONAR_PRECOMPILED_WHEEL_COMMIT", "").lower()
+        if not commit or len(commit) != 40:
+            print(f"SONAR_PRECOMPILED_WHEEL_COMMIT not valid: {commit}, trying to fetch base commit in main branch")
+            commit = precompiled_wheel_utils.get_base_commit_in_main_branch()
+        variant = precompiled_wheel_utils.resolve_rocm_wheel_variant(
+            commit, os.getenv("SONAR_PRECOMPILED_WHEEL_VARIANT", None)
+        )
+        print(f"Using precompiled ROCm wheel commit {commit} with variant {variant}")
+        wheels, repo_url = None, None
+        if variant is not None:
+            try:
+                wheels, repo_url = precompiled_wheel_utils.fetch_metadata_for_variant(commit, variant, rocm=True)
+                precompiled_wheel_utils.warn_if_rocm_torch_version_mismatch(wheels, repo_url, arch)
+            except Exception as e:
+                logger.warning(
+                    "Failed to fetch ROCm wheel metadata for variant %s: %s",
+                    variant,
+                    e,
+                )
+        if wheels is not None and repo_url is not None:
+            from urllib.parse import urljoin
+
+            for wheel in wheels:
+                if wheel.get("package_name") == "sonar" and arch in wheel.get("platform_tag", ""):
+                    print(f"Found precompiled wheel metadata: {wheel}")
+                    if "path" not in wheel:
+                        raise ValueError(f"Wheel metadata missing path: {wheel}")
+                    wheel_url = urljoin(f"{repo_url}sonar/", wheel["path"])
+                    download_filename = wheel.get("filename")
+                    print(f"Using precompiled wheel URL: {wheel_url}")
+                    return wheel_url, download_filename
+            logger.warning(
+                "No precompiled sonar wheel found for architecture %s from repo %s. All available wheels: %s",
+                arch,
+                repo_url,
+                wheels,
+            )
+
+        # Fall back to AMD's PyPI index
+        index_url = os.getenv("SONAR_ROCM_WHEEL_INDEX", "https://pypi.amd.com/sonar-rocm/simple")
+        print(f"Fetching ROCm precompiled wheel from {index_url}")
+        wheel_url = precompiled_wheel_utils.fetch_wheel_from_pypi_index(index_url)
+        download_filename = wheel_url.split("/")[-1].split("#")[0]
+        print(f"Using ROCm precompiled wheel: {wheel_url}")
+        return wheel_url, download_filename
+
+    # Publication lags main by roughly 5-10 commits; anything much older is
+    # unlikely to still match the checkout's compiled sources.
+    WHEEL_SEARCH_DEPTH = 20
+    # Changes here make an older wheel's extensions unusable.
+    WHEEL_BLOCKING_PATHS = (
+        "csrc",
+        "cmake",
+        "CMakeLists.txt",
+        "pyproject.toml",
+        "sonar/_custom_ops.py",
+        "sonar/_cpu_ops.py",
+    )
+    # Changes here are usually harmless for an older wheel.
+    WHEEL_WARNING_PATHS = ("rust", "setup.py")
+
+    @staticmethod
+    def find_published_wheel_commit(base_commit: str, variant: str | None, arch: str) -> str:
+        """Find the nearest ancestor of base_commit that has a published wheel.
+
+        Raises:
+            ValueError: If no wheel is published within WHEEL_SEARCH_DEPTH
+                commits, or compiled sources changed since the nearest one.
+
+        """
+        from urllib.error import HTTPError
+
+        utils = precompiled_wheel_utils
+        candidates = subprocess.check_output(
+            [
+                "git",
+                "rev-list",
+                "--first-parent",
+                f"--max-count={utils.WHEEL_SEARCH_DEPTH}",
+                base_commit,
+            ],
+            text=True,
+        ).splitlines()
+        for distance, commit in enumerate(candidates):
+            try:
+                wheels, _ = utils.fetch_metadata_for_variant(commit, variant)
+            except HTTPError as err:
+                if err.code != 404:
+                    raise
+                continue
+            if not any(
+                wheel.get("package_name") == "sonar" and arch in wheel.get("platform_tag", "") for wheel in wheels
+            ):
+                continue
+            if distance == 0:
+                return commit
+
+            diff = ["git", "diff", "--name-only", commit, base_commit, "--"]
+            blocking, warning = (
+                subprocess.check_output([*diff, *paths], text=True).strip()
+                for paths in (utils.WHEEL_BLOCKING_PATHS, utils.WHEEL_WARNING_PATHS)
+            )
+            if blocking:
+                raise ValueError(
+                    f"No precompiled wheel is published yet for {base_commit}, and "
+                    f"the nearest one ({commit}, {distance} commits older) was "
+                    f"built from different compiled sources:\n{blocking}\n"
+                    "Wait for wheel publication, rebase onto a commit with a "
+                    "published wheel, build from source (unset "
+                    "SONAR_USE_PRECOMPILED), or set SONAR_PRECOMPILED_WHEEL_COMMIT "
+                    "to a full commit SHA to skip this check."
+                )
+            if warning:
+                logger.warning(
+                    "Precompiled wheel %s predates changes to:\n%s\nThe Rust frontend and packaged files may be stale.",
+                    commit,
+                    warning,
+                )
+            print(f"No precompiled wheel is published yet for {base_commit}; using {commit} ({distance} commits older)")
+            return commit
+        raise ValueError(
+            f"No published precompiled wheel for variant {variant} and "
+            f"architecture {arch} within {utils.WHEEL_SEARCH_DEPTH} commits of "
+            f"{base_commit}. Wait for wheel publication or build Sonar from source."
+        )
+
+    @staticmethod
+    def determine_wheel_url() -> tuple[str, str | None]:
+        """Try to determine the precompiled wheel URL or path to use.
+        The order of preference is:
+        1. user-specified wheel location (can be either local or remote, via
+           SONAR_PRECOMPILED_WHEEL_LOCATION)
+        2. user-specified variant (SONAR_PRECOMPILED_WHEEL_VARIANT) from nightly repo
+           or CUDA variant selected from SONAR_MAIN_CUDA_VERSION, torch, or nvidia-smi
+
+        If downloading from the nightly repo, the commit can be specified via
+        SONAR_PRECOMPILED_WHEEL_COMMIT; otherwise, local checkouts search backwards
+        from their merge-base with upstream main for a compatible published wheel.
+        """
+        wheel_location = os.getenv("SONAR_PRECOMPILED_WHEEL_LOCATION", None)
+        if wheel_location is not None:
+            print(f"Using user-specified precompiled wheel location: {wheel_location}")
+            return wheel_location, None
+        else:
+            # ROCm: resolve wheels from wheels.sonar.ai with environment-matched variant
+            if precompiled_wheel_utils.is_rocm_system():
+                return precompiled_wheel_utils.determine_wheel_url_rocm()
+
+            import platform
+
+            arch = platform.machine()
+            # try to fetch the wheel metadata from the nightly wheel repo,
+            # detecting CUDA variant from system if not specified
+            variant = os.getenv("SONAR_PRECOMPILED_WHEEL_VARIANT", None)
+            if variant is None:
+                variant = precompiled_wheel_utils.detect_system_cuda_variant()
+            commit = os.getenv("SONAR_PRECOMPILED_WHEEL_COMMIT", "").lower()
+            if not commit or len(commit) != 40:
+                print(f"SONAR_PRECOMPILED_WHEEL_COMMIT not valid: {commit}, trying to fetch base commit in main branch")
+                commit = precompiled_wheel_utils.get_base_commit_in_main_branch()
+                if envs.SONAR_USE_PRECOMPILED and not envs.SONAR_DOCKER_BUILD_CONTEXT and commit != "nightly":
+                    commit = precompiled_wheel_utils.find_published_wheel_commit(commit, variant, arch)
+            print(f"Using precompiled wheel commit {commit} with variant {variant}")
+            download_filename = None
+            try:
+                wheels, repo_url = precompiled_wheel_utils.fetch_metadata_for_variant(commit, variant)
+            except Exception as e:
+                raise RuntimeError(
+                    "Failed to fetch precompiled wheel metadata for CUDA "
+                    f"variant {variant!r} at commit {commit}. The "
+                    "root/default variant is not used as a fallback because "
+                    "its CUDA compatibility with the selected variant cannot "
+                    "be verified. Provide a compatible wheel with "
+                    "SONAR_PRECOMPILED_WHEEL_LOCATION or disable "
+                    "SONAR_USE_PRECOMPILED to build from source."
+                ) from e
+            # The metadata.json has the following format:
+            # see .buildkite/scripts/generate-nightly-index.py for details
+            """[{
+    "package_name": "sonar",
+    "version": "0.11.2.dev278+gdbc3d9991",
+    "build_tag": null,
+    "python_tag": "cp38",
+    "abi_tag": "abi3",
+    "platform_tag": "manylinux1_x86_64",
+    "variant": null,
+    "filename": "sonar-0.11.2.dev278+gdbc3d9991-cp38-abi3-manylinux1_x86_64.whl",
+    "path": "../sonar-0.11.2.dev278%2Bgdbc3d9991-cp38-abi3-manylinux1_x86_64.whl"
+    },
+    ...]"""
+            from urllib.parse import urljoin
+
+            for wheel in wheels:
+                # TODO: maybe check more compatibility later? (python_tag, abi_tag, etc)
+                if wheel.get("package_name") == "sonar" and arch in wheel.get("platform_tag", ""):
+                    print(f"Found precompiled wheel metadata: {wheel}")
+                    if "path" not in wheel:
+                        raise ValueError(f"Wheel metadata missing path: {wheel}")
+                    wheel_url = urljoin(repo_url, wheel["path"])
+                    download_filename = wheel.get("filename")
+                    print(f"Using precompiled wheel URL: {wheel_url}")
+                    break
+            else:
+                raise ValueError(
+                    f"No precompiled sonar wheel found for architecture {arch} "
+                    f"from repo {repo_url}. All available wheels: {wheels}"
+                )
+
+        return wheel_url, download_filename
+
+    @staticmethod
+    def extract_precompiled_and_patch_package(
+        wheel_url_or_path: str,
+        download_filename: str | None,
+        *,
+        extract_extensions: bool,
+        extract_rust_frontend: bool,
+    ) -> dict:
+        import tempfile
+        import zipfile
+
+        temp_dir = None
+        try:
+            if not os.path.isfile(wheel_url_or_path):
+                # use provided filename first, then derive from URL
+                wheel_filename = download_filename or wheel_url_or_path.split("/")[-1]
+                temp_dir = tempfile.mkdtemp(prefix="sonar-wheels")
+                wheel_path = os.path.join(temp_dir, wheel_filename)
+                print(f"Downloading wheel from {wheel_url_or_path} to {wheel_path}")
+                from urllib.request import urlretrieve
+
+                urlretrieve(wheel_url_or_path, filename=wheel_path)
+            else:
+                wheel_path = wheel_url_or_path
+                print(f"Using existing wheel at {wheel_path}")
+
+            package_data_patch = {}
+
+            with zipfile.ZipFile(wheel_path) as wheel:
+                exact_members = set()
+                if extract_extensions:
+                    exact_members.update(
+                        {
+                            "sonar/_C.abi3.so",
+                            # x86 CPU wheels ship per-ISA variants of _C;
+                            # CpuPlatform.import_kernels() selects one at runtime.
+                            "sonar/_C_AVX512.abi3.so",
+                            "sonar/_C_AVX2.abi3.so",
+                            "sonar/_C_stable_libtorch.abi3.so",
+                            "sonar/_moe_C_stable_libtorch.abi3.so",
+                            "sonar/_flashmla_C.abi3.so",
+                            "sonar/_flashmla_extension_C.abi3.so",
+                            "sonar/_flashkda_C.abi3.so",
+                            "sonar/_sparse_flashmla_C.abi3.so",
+                            "sonar/_deepselect_C.abi3.so",
+                            "sonar/sonar_flash_attn/_sonar_fa2_C.abi3.so",
+                            "sonar/sonar_flash_attn/_sonar_fa3_C.abi3.so",
+                            "sonar/cumem_allocator.abi3.so",
+                            "sonar/spinloop.abi3.so",
+                            "sonar/fs_io_C.abi3.so",
+                            # ROCm-specific libraries
+                            "sonar/_rocm_C.abi3.so",
+                        }
+                    )
+                if extract_rust_frontend:
+                    exact_members.add("sonar/sonar-rs")
+
+                flash_attn_regex = re.compile(r"sonar/sonar_flash_attn/(?:[^/.][^/]*/)*(?!\.)[^/]*\.py")
+                # __init__.py and flash_attn_interface.py are source-controlled
+                # in sonar and should not be overwritten (matches cmake exclusions)
+                flash_attn_files_to_skip = {
+                    "sonar/sonar_flash_attn/__init__.py",
+                    "sonar/sonar_flash_attn/flash_attn_interface.py",
+                }
+                triton_kernels_regex = re.compile(r"sonar/third_party/triton_kernels/(?:[^/.][^/]*/)*(?!\.)[^/]*\.py")
+                flashmla_regex = re.compile(r"sonar/third_party/flashmla/(?:[^/.][^/]*/)*(?!\.)[^/]*\.py")
+                # DeepGEMM: extract all files (.py, .so, .cuh, .h, .hpp, etc.)
+                deep_gemm_regex = re.compile(r"sonar/third_party/deep_gemm/.*")
+                fmha_sm100_regex = re.compile(r"sonar/third_party/fmha_sm100/.*")
+                tml_fa4_regex = re.compile(r"sonar/third_party/tml_fa4/.*")
+                file_members = []
+                for member in wheel.filelist:
+                    if member.filename in exact_members:
+                        file_members.append(member)
+                        continue
+                    if extract_rust_frontend and PRECOMPILED_RUST_EXTENSION_MEMBER_REGEX.match(member.filename):
+                        file_members.append(member)
+                        continue
+
+                    if not extract_extensions:
+                        continue
+
+                    if (
+                        (flash_attn_regex.match(member.filename) and member.filename not in flash_attn_files_to_skip)
+                        or triton_kernels_regex.match(member.filename)
+                        or flashmla_regex.match(member.filename)
+                        or deep_gemm_regex.match(member.filename)
+                        or tml_fa4_regex.match(member.filename)
+                        or fmha_sm100_regex.match(member.filename)
+                    ):
+                        file_members.append(member)
+
+                for file in file_members:
+                    print(f"[extract] {file.filename}")
+                    target_path = os.path.join(".", file.filename)
+                    os.makedirs(os.path.dirname(target_path), exist_ok=True)
+                    with (
+                        wheel.open(file.filename) as src,
+                        open(target_path, "wb") as dst,
+                    ):
+                        shutil.copyfileobj(src, dst)
+                    mode = file.external_attr >> 16
+                    if mode:
+                        os.chmod(target_path, mode)
+
+                    pkg = os.path.dirname(file.filename).replace("/", ".")
+                    package_data_patch.setdefault(pkg, []).append(os.path.basename(file.filename))
+
+            return package_data_patch
+        finally:
+            if temp_dir is not None:
+                print(f"Removing temporary directory {temp_dir}")
+                shutil.rmtree(temp_dir)
+
+    @staticmethod
+    def get_base_commit_in_main_branch() -> str:
+        try:
+            # Get the latest commit hash of the upstream main branch.
+            curl_cmd = [
+                "curl",
+                "-s",
+                "https://api.github.com/repos/sonar-project/sonar/commits/main",
+            ]
+            github_token = os.getenv("GH_TOKEN", os.getenv("GITHUB_TOKEN"))
+            if github_token:
+                curl_cmd += [
+                    "-H",
+                    f"Authorization: token {github_token}",
+                ]
+            resp_json = subprocess.check_output(curl_cmd).decode("utf-8")
+            upstream_main_commit = json.loads(resp_json)["sha"]
+            print(f"Upstream main branch latest commit: {upstream_main_commit}")
+
+            # In Docker build context, .git may be immutable or missing.
+            if envs.SONAR_DOCKER_BUILD_CONTEXT:
+                return upstream_main_commit
+
+            # Check if the upstream_main_commit exists in the local repo
+            try:
+                subprocess.check_output(["git", "cat-file", "-e", f"{upstream_main_commit}"])
+            except subprocess.CalledProcessError:
+                # If not present, fetch it from the remote repository.
+                # Note that this does not update any local branches,
+                # but ensures that this commit ref and its history are
+                # available in our local repo.
+                subprocess.check_call(["git", "fetch", "https://github.com/vllm-project/vllm", "main"])
+
+            base_commit = (
+                subprocess.check_output(["git", "merge-base", upstream_main_commit, "HEAD"]).decode("utf-8").strip()
+            )
+            return base_commit
+        except ValueError as err:
+            raise ValueError(err) from None
+        except Exception as err:
+            logger.warning(
+                "Failed to get the base commit in the main branch. "
+                "Using the nightly wheel. The libraries in this "
+                "wheel may not be compatible with your dev branch: %s",
+                err,
+            )
+            return "nightly"
+
+
 def _no_device() -> bool:
     return SONAR_TARGET_DEVICE == "empty"
 
