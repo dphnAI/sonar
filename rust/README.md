@@ -43,8 +43,8 @@ For example:
 SONAR_USE_RUST_FRONTEND=1 sonar serve Qwen/Qwen3-0.6B
 ```
 
-To also expose the Rust frontend's gRPC inference, control, and render services,
-add `--grpc-port`. The HTTP listener remains on `--port`:
+To also expose the Rust frontend's gRPC inference, control, KV event, and render
+services, add `--grpc-port`. The HTTP listener remains on `--port`:
 
 ```bash
 SONAR_USE_RUST_FRONTEND=1 sonar serve Qwen/Qwen3-0.6B \
@@ -61,7 +61,9 @@ frontend process and cannot be combined with `--headless` or
 
 The separate `sonar serve MODEL --grpc --port 50051` command launches the Python
 SMG `SonarEngine` gRPC server in place of HTTP. The Rust listener exposes the
-`sonar.Inference`, `sonar.Control`, and `sonar.Render` services alongside HTTP. These are different
+`sonar.Inference`, `sonar.Control`, `sonar.KvEvents`, and `sonar.Render` services alongside HTTP.
+`sonar.KvEvents` streams the KV cache events of engines started with
+`--kv-events-config`; see [the protocol notes](proto/README.md#kv-cache-events). These are different
 gRPC APIs; `--grpc` and `--grpc-port` are mutually exclusive.
 
 ### Sonar sampling and capacity
