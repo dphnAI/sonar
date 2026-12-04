@@ -6,6 +6,8 @@ This project aims to implement an alternative frontend to the Sonar Engine in Ru
 
 Requests flow `HTTP/gRPC DTO → chat or text request → engine request`. Dependencies point downward: lower crates know nothing about the crates above them. Put a rule in the crate that owns its semantics, even if only one protocol triggers it today.
 
+Model-specific behavior lives in that model's renderer, parser, or processor modules. For a new model, shared code gains only registration rows: no checks on the model type or name, no guards that turn a model away from a generic path, and no model names in error messages. When a model needs something a shared interface cannot express, generalize that interface in its own model-neutral change with existing call sites unchanged, rather than adding a parallel mode beside it; do not add support for a configuration setting no current checkpoint uses.
+
 | Crate | Owns |
 | --- | --- |
 | `sonar-server` | HTTP and gRPC entry points, wire DTOs and wire-level validation, lowering DTOs into chat or text requests, building responses, error mapping |
@@ -24,11 +26,11 @@ The remaining crates are tooling and infrastructure (`sonar-metrics`, `sonar-tra
 
 1. **Trace the actual path before changing it.** Explain a bug with a concrete input and output, then ask whether the structure that produces it is needed at all; removing an unneeded task or branch often beats patching it.
 2. **Use strong types for known semantics.** Enums, structs, borrowed views, and typed errors replace strings, flags, and loose JSON for things like modalities, sampling modes, tool choice, and response format. Make the meaning of an absent `Option`, an empty collection, and the point where defaults apply visible in the code. Stop where the type costs more than it buys: a newtype needs a concrete constraint, such as rejecting invalid values at parse time or preventing invalid combinations.
-3. **Give each type and parameter one owner.** A type carries only the fields its own consumer reads; when splitting fields out of a request type, use `#[serde(flatten)]` so the wire shape stays unchanged. Trait methods take only what implementations read. A parameter every caller passes with the same value belongs inside the type that owns it.
-4. **Prefer a small library over a framework.** Extract shared semantics as a small trait plus a few building blocks, not a config-driven engine with knobs for each consumer. Before adding a flag and new branches, try expressing the new mode as a value in the existing data path. A little duplication across separate responsibilities is fine.
-5. **Fix configuration at construction; pass events to methods.** Policies, clients, and model config are fixed when the owner is built, ideally once at model load; requests, deltas, and chunks are method arguments. Parsers and streams keep construction, per-chunk updates, and finishing as separate steps. Register a resource and its cleanup together, and walk the success, error, cancellation, and drop paths. Where async cancellation opens a window, hold an RAII guard before the first relevant `.await`.
-6. **Tie every defensive check to a reachable input.** For each check, name the input that reaches it, what goes wrong without it, and which code owns it: the code that consumes the input, checking only what that consumer reads. Normalize first, then validate canonical values in one place. A branch that silently narrows output is worse than no branch.
-7. **Reject behavior that is not implemented.** A request field or CLI flag set to a non-default value whose behavior the Rust frontend does not implement returns a 400 or fails at startup; it is not warned about and ignored. Flags that have no meaning in the Rust frontend are accepted as documented no-ops (search for `Noop`).
+3. **Give each type and parameter one owner.** A type carries only the fields its own consumer reads; when splitting fields out of a request type, use `#[serde(flatten)]` so the wire shape stays unchanged. Trait methods take only what implementations read. A parameter every caller passes with the same value belongs inside the type that owns it. A layer defines its own type only where it decides on, changes, or re-represents a value; values it passes through keep the protocol type rather than a field-by-field copy. Derive state from the owner's fields through a view instead of storing a parallel field that must be kept in sync.
+4. **Prefer a small library over a framework.** Extract shared semantics as a small trait plus a few building blocks, not a config-driven engine with knobs for each consumer. Before adding a flag and new branches, try expressing the new mode as a value in the existing data path. A capability only one caller needs generalizes the shared core internally while the existing single-case entry point stays the default. A little duplication across separate responsibilities is fine.
+5. **Fix configuration at construction; pass events to methods.** Policies, clients, and model config are fixed when the owner is built, ideally once at model load; requests, deltas, and chunks are method arguments. How one call treats its input, such as whether client text may match special tokens, is an argument of that call chosen by the caller that knows the input's trust, not configuration fixed at load. Parsers and streams keep construction, per-chunk updates, and finishing as separate steps. Register a resource and its cleanup together, and walk the success, error, cancellation, and drop paths. Where async cancellation opens a window, hold an RAII guard before the first relevant `.await`.
+6. **Tie every defensive check to a reachable input.** For each check, name the input that reaches it, what goes wrong without it, and which code owns it: the code that consumes the input, checking only what that consumer reads. Normalize first, then validate canonical values in one place. A branch that silently narrows output is worse than no branch. Warnings follow the same rule: emit one at the point where behavior is actually dropped, and say what the drop can cause.
+7. **Reject behavior that is not implemented.** A request field or CLI flag set to a non-default value whose behavior the Rust frontend does not implement returns a 400 or fails at startup; it is not warned about and ignored. Flags that have no meaning in the Rust frontend are accepted as documented no-ops (search for `Noop`). A value the frontend only forwards to an engine that implements it counts as implemented and stays unread, passed through rather than mirrored in default-only types. An environment variable that gates behavior is a hidden CLI flag bound to it, so both share one refusal path. A model whose capability the frontend cannot serve at all fails at launch with a hint.
 
     ```rust
     if request.sampling_params.include_stop_str_in_output == Some(true) {
@@ -39,7 +41,7 @@ The remaining crates are tooling and infrastructure (`sonar-metrics`, `sonar-tra
     }
     ```
 
-8. **Keep compatibility code to real consumers.** Internal Rust APIs can change freely: migrate the callers and delete the old path in the same PR. A compatibility layer on a wire contract needs an actual consumer, such as independently versioned gRPC clients or a rolling upgrade, and stays narrow at the wire boundary.
+8. **Keep compatibility code to real consumers.** Internal Rust APIs can change freely: migrate the callers and delete the old path in the same PR. A compatibility layer on a wire contract needs an actual consumer, such as independently versioned gRPC clients or a rolling upgrade, and stays narrow at the wire boundary. The public gRPC wire is not broken; fix a wrong field additively (on requests, move the old field and its replacement into a `oneof`; on responses, add a parallel field and fill both). Components of one build that talk point to point serialize the existing Rust types and stay out of the published proto.
 
 ## Request validation
 
@@ -54,19 +56,31 @@ Upper stages may call the owner's check early to short-circuit before expensive 
 
 ## Python frontend parity
 
+- For a model's prompt and output format, the checkpoint (chat template, tokenizer files, and any official encoder or parser shipped with it) is the contract. The Python frontend's support for that model is another port held to the same standard, not a spec; reproduce none of its incidental behavior, such as Python float spelling or schema coercion of JSON tool-call arguments.
 - Match the Python frontend's wire behavior: serialization, omitted fields versus `null`, defaults, error status codes, and SSE frame order. Check the actual output, not the Python source alone.
 - When porting from Python, compare the port against the original line by line. Each deviation in observable behavior needs a basis (the wire contract, the official chat template or checkpoint files, or a reference implementation) and a note in the code or the PR description.
-- Port the contract, not incidental behavior. Do not reproduce a Python workaround or an edge-case quirk that no client depends on; do document the divergence.
+- Port the contract, not incidental behavior. Do not reproduce a Python workaround or an edge-case quirk that no client depends on; do document the divergence. For OpenAI-compatible request handling where Python's behavior may be incidental, the OpenAI API itself is the reference.
 - Parity is in behavior, not structure. Rust types, ownership, and library usage stay idiomatic, and wire parity does not require Python's field placement.
 - When a behavior fix changes a contract both frontends share, keep them consistent; a small fix in the Python owner that the change directly needs can land in the same PR.
+
+## Renderers
+
+- A renderer keeps template text and client text apart and chooses how each is encoded per call (design principle 5), so a control-token spelling in user content stays text. Which added tokens client text may still match is a fact of the vocabulary: none at all when control tokens are not flagged special, only the non-special ones when those are ordinary text pieces. Segment boundaries follow the reference encoder.
+- Content the model produced and the client replays, such as malformed tool-call `arguments` in assistant history, is rendered best-effort rather than rejected, even when the model's reference encoder raises on it; a 400 here breaks every later turn of the conversation. Design principle 7 covers unimplemented request options, not replayed content.
+- JSON in prompts uses the template's separators and the workspace's standard serializer; do not emulate Python's float or repr spelling.
+- Stop tokens come from the shared EOS resolution over the checkpoint's generation and tokenizer configs; a renderer adds no stop-token enforcement of its own.
 
 ## Parsers
 
 - A parser recognizes its protocol and emits ordered events, keeping only the state parsing needs. Response aggregation, assigning tool-call IDs, output policy, and the request lifecycle belong to the callers in `sonar-chat` and `sonar-server`; a parser reports a tool-call ID only when the model generated it.
 - Non-streaming output consumes the final state of the streaming parser, so both modes have one source for content and IDs.
-- A model whose behavior differs gets its own parser type: a thin wrapper that delegates generic parsing and overrides one extension point. Register one type under several names only when the behavior is identical. Model names stay out of generic code paths and error messages.
+- A model whose behavior differs gets its own parser type: a thin wrapper that delegates generic parsing and overrides one extension point. Register one type under several names only when the behavior is identical.
 - Derive the initial state from the real rendered prompt, such as a reasoning block the chat template already opened. Where the parser receives decoded tokens, match structural markers by token identity rather than by spelling alone (search for `Marker::token`), and preserve whitespace and chunk boundaries.
 - Set the supported input shapes by what official chat templates and real generation produce. Handcrafted malformed inputs are fine for robustness tests but are not regressions without a real trigger.
+- A parser adds no recovery for nonconforming output (misspelled markers, off-spec JSON, string or non-object arguments) unless the cause is general, such as truncation; a malformed call fails the parse and the output layer falls back to text. Keep tolerance for what real models emit without a grammar, such as reopening reasoning on its start token after the prompt closed it: a parser cannot assume a grammar is running.
+- JSON tool-call arguments pass through as the model generated them: no re-serialization and no schema coercion (schema-based conversion is for formats whose values are text, such as XML-style parameters). Parsed arguments keep the form the renderer writes, so a parse-then-render round trip is byte-identical.
+- A unified parser's output grammar covers generation from token zero, reasoning included, as the sibling native parsers do.
+- Before writing a parser, read the sibling parsers of the same shape and build on their shared primitives for markers, buffering, and JSON scanning. A parser that mirrors another implementation's control flow (regexes, hand-written byte scanners, chains of fallbacks for malformed output) gets rewritten.
 - When writing parsers with `winnow`:
     - Prefer a declarative parser shape over imperative step-by-step parsing, as long as it's more readable and maintainable.
     - Prefer tuple-based parser composition over calling `parse_next` one parser at a time.
@@ -77,13 +91,15 @@ Upper stages may call the owner's check early to short-circuit before expensive 
 ## Coding Styles
 
 - Always use workspace dependencies for Cargo crates.
-- Split code into modules by what they own. Every new file, helper, wrapper, and parameter needs a responsibility you can name; inline helpers that only forward a call, and widen visibility only as far as actual callers require.
+- Split code into modules by what they own. Every new file, helper, wrapper, and parameter needs a responsibility you can name; inline helpers that only forward a call, and widen visibility only as far as actual callers require. A separate crate needs a heavy dependency to isolate or a real transport boundary; self-contained logic gets its own module in the crate that owns the concept, with its tests beside it.
 - When refactoring or reconstructing code, always preserve the original comments and documentation VERBATIM, if applicable.
 - If not specified, default to writing concise Rust documentation and comments that match the style of the existing codebase when generating code. Comments explain contracts, non-obvious invariants, and reasons; they do not narrate the code.
 - When migrating code from Python or any other language, preserve the original documentation comments whenever they still make sense in the Rust code.
 - Although you might be asked to only implement or migrate minimal functionality at the beginning, you should still leave necessary `TODO` comments in the code for the future improvements of the lacked features, so that it's easier for the next iteration to build upon the existing codebase.
-- Reuse the vocabulary already in the codebase and the protocol. Names state roles and effects, and a rename propagates through locals, tests, comments, and docs.
+- Reuse the vocabulary already in the codebase and the protocol. Names state roles and effects, and a rename propagates through locals, tests, comments, and docs. Names do not imply relationships that do not exist or borrow a neighbouring layer's term; a helper is named for its operation, not its current caller; a boolean switch is a verb phrase.
 - Derive serialization with Serde attributes instead of hand-writing it; absorb schema variants with `#[serde(alias)]` instead of parallel fields. Choose `Display` or `Debug` by meaning.
+- In a trait, the general operation is the required method and special cases are provided on top of it. Give a type its text format through `impl FromStr`, and add methods on foreign types with `easy_ext`.
+- Sibling servers and listeners stay symmetric; a server-generic option is exposed on every server through one shared flag struct.
 - Parse JSON files from a model checkpoint (`config.json`, `tokenizer_config.json`, processor configs, `chat_template.json`) with `parse_checkpoint_json`, which, like Python's `json`, accepts the bare `NaN` and `Infinity` some of them contain. JSON that is not a checkpoint file (request bodies, model output, CLI values) stays on `serde_json`.
 - Rust error handling:
     - Never call `to_string()` directly on an error value.
