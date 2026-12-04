@@ -132,11 +132,17 @@ class LogprobsProcessor:
         `[n]` ranks of their sampled tokens."""
         width = token_ids.shape[1] if num_logprobs == -1 else num_logprobs + 1
         token_ids, logprobs = token_ids[:, :width], logprobs[:, :width]
-        decoded = self._decode_rows(token_ids, container) if detokenize and self.tokenizer is not None else None
+        decoded = (
+            self._decode_rows(token_ids, container)
+            if detokenize and self.tokenizer is not None
+            else None
+        )
         if isinstance(container, FlatLogprobs):
             container.append_rows(token_ids, logprobs, ranks, decoded)
             return
-        for i, (row_ids, row_logprobs, rank) in enumerate(zip(token_ids.tolist(), logprobs.tolist(), ranks.tolist())):
+        for i, (row_ids, row_logprobs, rank) in enumerate(
+            zip(token_ids.tolist(), logprobs.tolist(), ranks.tolist())
+        ):
             append_logprobs_for_next_position(
                 container,
                 row_ids,
@@ -158,9 +164,14 @@ class LogprobsProcessor:
         assert self.tokenizer is not None
         width = token_ids.shape[1]
         decoded = convert_ids_list_to_tokens(self.tokenizer, token_ids.ravel().tolist())
-        for row in sorted({i // width for i, t in enumerate(decoded) if t.endswith("�")}):
+        for row in sorted(
+            {i // width for i, t in enumerate(decoded) if t.endswith("�")}
+        ):
             in_batch = token_ids[max(0, row - 4) : row, 0].tolist()
-            context = self._get_sampled_context_ids(logprobs_source, 4 - len(in_batch)) + in_batch
+            context = (
+                self._get_sampled_context_ids(logprobs_source, 4 - len(in_batch))
+                + in_batch
+            )
             begin, end = row * width, (row + 1) * width
             decoded[begin:end] = self._verify_tokens(
                 decoded_tokens_list=decoded[begin:end],
@@ -330,9 +341,19 @@ class LogprobsProcessor:
 
         return decoded_tokens_list
 
-    def update_from_output(self, output: EngineCoreOutput) -> None:
-        if output.new_logprobs is not None:
-            self._update_sample_logprobs(output.new_logprobs)
+    def update_from_output(
+        self,
+        output: EngineCoreOutput,
+        packed_logprobs: LogprobsLists | None = None,
+        output_idx: int = 0,
+    ) -> None:
+        if packed_logprobs is not None and self.num_logprobs is not None:
+            sample_logprobs = packed_logprobs.slice_request(output_idx)
+            num_tokens = len(output.new_token_ids)
+            if len(sample_logprobs.logprobs) > num_tokens:
+                # Drop the rows of tokens trimmed at a stop string.
+                sample_logprobs = sample_logprobs.slice_request(0, num_tokens)
+            self._update_sample_logprobs(sample_logprobs)
         if output.new_prompt_logprobs_tensors is not None:
             self._update_prompt_logprobs(output.new_prompt_logprobs_tensors)
         if output.prompt_token_id_logprobs is not None:
