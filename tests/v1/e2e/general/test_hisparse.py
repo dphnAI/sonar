@@ -72,6 +72,26 @@ def _offload_load_bytes() -> float:
     )
 
 
+@pytest.fixture(autouse=True)
+def _use_aiter_on_rocm(monkeypatch: pytest.MonkeyPatch):
+    # Without AITER the ROCm DSv3.2 indexer falls back to PyTorch paged MQA
+    # logits, which cannot be captured in a FULL CUDA graph.
+    if current_platform.is_rocm():
+        monkeypatch.setenv("SONAR_ROCM_USE_AITER", "1")
+
+
+def _skip_without_sparse_mla() -> None:
+    if current_platform.is_rocm():
+        from sonar.platforms.rocm import on_gfx950
+
+        if not on_gfx950():
+            pytest.skip("HiSparse on ROCm requires gfx950")
+    else:
+        capability = current_platform.get_device_capability()
+        if capability is None or capability.major < 9:
+            pytest.skip("Sparse MLA requires Hopper or newer")
+
+
 def _get_hisparse_worker(runner: SonarRunner) -> HiSparseConnectorWorker:
     client = runner.llm.llm_engine.engine_core
     assert isinstance(client, InprocClient)
@@ -85,7 +105,10 @@ def _get_hisparse_worker(runner: SonarRunner) -> HiSparseConnectorWorker:
     return connector.connector_worker
 
 
-@pytest.mark.skipif(not current_platform.is_cuda(), reason="HiSparse requires NVIDIA CUDA")
+@pytest.mark.skipif(
+    current_platform.get_hisparse_backend_cls() is None,
+    reason="HiSparse is not supported on this platform",
+)
 @pytest.mark.parametrize(
     "with_offloading,attention_backend",
     [
@@ -109,9 +132,7 @@ def test_hisparse_spill_and_prefix_restore(
     MTP layers write after the target forward; their rows used to be mirrored
     before the drafter wrote them, so the drafter later read stale host rows.
     """
-    capability = current_platform.get_device_capability()
-    if capability is None or capability.major < 9:
-        pytest.skip("Sparse MLA requires Hopper or newer")
+    _skip_without_sparse_mla()
     if attention_backend and not current_platform.is_device_capability_family(100):
         pytest.skip("FA4 sparse MLA requires SM 10.x")
 
@@ -257,7 +278,10 @@ def test_hisparse_spill_and_prefix_restore(
             assert _offload_load_bytes() > load_bytes
 
 
-@pytest.mark.skipif(not current_platform.is_cuda(), reason="HiSparse requires NVIDIA CUDA")
+@pytest.mark.skipif(
+    current_platform.get_hisparse_backend_cls() is None,
+    reason="HiSparse is not supported on this platform",
+)
 @fork_new_process_for_each_test
 def test_hisparse_extensible_kv_cache(
     monkeypatch: pytest.MonkeyPatch,
@@ -270,9 +294,7 @@ def test_hisparse_extensible_kv_cache(
     hot group within its fixed-size block-table rows. The host pool stays in
     host memory, and the caches passed to connectors match the fixed path's.
     """
-    capability = current_platform.get_device_capability()
-    if capability is None or capability.major < 9:
-        pytest.skip("Sparse MLA requires Hopper or newer")
+    _skip_without_sparse_mla()
     monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
     monkeypatch.setenv("SONAR_DEEP_GEMM_WARMUP", "skip")
 
@@ -330,16 +352,17 @@ def test_hisparse_extensible_kv_cache(
     assert extensible == fixed
 
 
-@pytest.mark.skipif(not current_platform.is_cuda(), reason="HiSparse requires NVIDIA CUDA")
+@pytest.mark.skipif(
+    current_platform.get_hisparse_backend_cls() is None,
+    reason="HiSparse is not supported on this platform",
+)
 @fork_new_process_for_each_test
 def test_hisparse_host_exhaustion_defers_requests(
     monkeypatch: pytest.MonkeyPatch,
     sonar_runner: type[SonarRunner],
 ):
     """A full host pool defers requests instead of leaving pages GPU-only."""
-    capability = current_platform.get_device_capability()
-    if capability is None or capability.major < 9:
-        pytest.skip("Sparse MLA requires Hopper or newer")
+    _skip_without_sparse_mla()
     monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
     monkeypatch.setenv("SONAR_DEEP_GEMM_WARMUP", "skip")
     prompts = [[1000 + request_idx * 64 + i % 64 for i in range(257)] for request_idx in range(3)]
@@ -401,16 +424,17 @@ def test_hisparse_host_exhaustion_defers_requests(
         assert actual == expected
 
 
-@pytest.mark.skipif(not current_platform.is_cuda(), reason="HiSparse requires NVIDIA CUDA")
+@pytest.mark.skipif(
+    current_platform.get_hisparse_backend_cls() is None,
+    reason="HiSparse is not supported on this platform",
+)
 @fork_new_process_for_each_test
 def test_hisparse_terminal_prefix_reuse(
     monkeypatch: pytest.MonkeyPatch,
     sonar_runner: type[SonarRunner],
 ):
     """Finished requests publish mirrored host KV after a late acknowledgement."""
-    capability = current_platform.get_device_capability()
-    if capability is None or capability.major < 9:
-        pytest.skip("Sparse MLA requires Hopper or newer")
+    _skip_without_sparse_mla()
     monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
     monkeypatch.setenv("SONAR_DEEP_GEMM_WARMUP", "skip")
     target = [1000 + i % 64 for i in range(257)]

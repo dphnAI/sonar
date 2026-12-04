@@ -39,6 +39,10 @@ from sonar.model_executor.models.utils import (
 from sonar.models.deepseek_v32.common.kernels import fused_eh_norm
 from sonar.platforms import current_platform
 from sonar.sequence import IntermediateTensors
+from sonar.v1.attention.backends.mla.index_group import (
+    SparseMLAIndexGroupBuilder,
+    get_sparse_mla_index_group_max_rows,
+)
 
 from .model import DeepseekV32DecoderLayer
 
@@ -61,12 +65,17 @@ class DeepseekV32MultiTokenPredictorLayer(nn.Module):
             dtype=torch.int32,
             device=current_platform.device_type,
         )
+        index_group_builder = SparseMLAIndexGroupBuilder(
+            topk_indices_buffer,
+            get_sparse_mla_index_group_max_rows(sonar_config),
+        )
         self.shared_head = SharedHead(config=config, prefix=prefix, quant_config=quant_config)
         self.mtp_block = DeepseekV32DecoderLayer(
             sonar_config,
             prefix,
             config=config,
             topk_indices_buffer=topk_indices_buffer,
+            index_group_builder=index_group_builder,
         )
 
     def forward(

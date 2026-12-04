@@ -1177,6 +1177,8 @@ def _build_mtp_model(
     speculative_config: dict[str, object] = {
         "draft_model_config": SimpleNamespace(**draft_model_config),
         "method": "mtp",
+        "num_speculative_tokens": 1,
+        "max_num_new_slots_for_drafting": 0,
         "speculator_config": SimpleNamespace(speculator_class="MTP"),
         "enable_adaptive_verification": False,
         "use_dspark": lambda: False,
@@ -1386,6 +1388,7 @@ def test_models_fse_init(
         # The default decode backend checks the whole deployment config; only
         # the shared-expert wiring is under test here.
         sonar_config.additional_config = {"decode_backend": "stock"}
+
         for attention in ("Glm5NextLinearAttention", "Glm5NextMLAAttention"):
             monkeypatch.setattr(glm5_next_model, attention, _StubGlm5NextAttention)
         # The gate allows fusion only at TP4/TP8 on gfx950, and this test
@@ -1473,7 +1476,9 @@ def test_models_fse_init(
                 assert moe.experts.moe_config.is_fused_shared_expert_requested is aiter_fse_enabled
                 router = moe.experts.router
                 if isinstance(router, AiterSharedRoutedFusedMoERouter):
-                    assert router.has_shared_expert_gate is (shared_name == "shared_expert")
+                    assert router.has_shared_expert_gate is (
+                        shared_name == "shared_expert"
+                    )
                 if not fused and not exclude and model_type != "deepseek_v4":
                     scheme = getattr(moe, shared_name).gate_up_proj.scheme
                     expected_dtype = "mxfp8_e4m3" if idx == 1 and shared_expert_precision == "mixed" else "mxfp4"

@@ -538,7 +538,8 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
     "csrc/custom_all_gather_reduce_scatter_ops.cpp"
     "csrc/custom_all_reduce.cu"
     "csrc/fused_deepseek_v4_qnorm_rope_kv_insert_kernel.cu"
-    "csrc/fused_kimi_k3_mla_key_concat_kv_cache_kernel.cu")
+    "csrc/fused_kimi_k3_mla_key_concat_kv_cache_kernel.cu"
+    "csrc/hisparse_kernels.cu")
 
   if(SONAR_GPU_LANG STREQUAL "CUDA")
     list(APPEND SONAR_STABLE_EXT_SRC
@@ -558,7 +559,6 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
 
   if(SONAR_GPU_LANG STREQUAL "CUDA")
     list(APPEND SONAR_STABLE_EXT_SRC
-      "csrc/hisparse_kernels.cu"
       "csrc/attention/dcp_utils/dcp_direct_a2a_lse_reduce.cu"
       "csrc/attention/dcp_utils/dcp_direct_kv_gather.cu"
       "csrc/attention/dcp_utils/dcp_direct_q_gather.cu")
