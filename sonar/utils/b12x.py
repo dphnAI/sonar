@@ -292,6 +292,38 @@ def b12x_warmup_token_counts(
     return tuple(sorted(counts))
 
 
+def b12x_plan_capacity(sonar_config: "SonarConfig") -> tuple[int, tuple[int, ...]]:
+    """Return the largest row count the scheduler can send to a linear and the
+    CUDA graph capture sizes below it. Planning these at load time keeps b12x
+    from preparing an undeclared row count on first use after CUDA graph
+    capture. On GB10 that crashed NVFP4 W4A16 Nemotron-3.5-Bolt; it does not
+    reproduce with b12x alone yet, so there is no upstream issue to link."""
+    scheduler = sonar_config.scheduler_config
+    capture_sizes = sonar_config.compilation_config.cudagraph_capture_sizes or []
+    capacity = max(
+        scheduler.max_num_batched_tokens,
+        scheduler.max_num_scheduled_tokens or 0,
+        *capture_sizes,
+    )
+    return capacity, tuple(sorted({m for m in capture_sizes if 0 < m < capacity}))
+
+
+def plan_b12x_blockscaled(
+    api: ModuleType,
+    sonar_config: "SonarConfig",
+    query_fields: dict[str, Any],
+    **plan_kwargs: Any,
+) -> tuple[Any, Any]:
+    """Plan a b12x blockscaled linear for every row count it can be called with.
+
+    `query_fields` are the `BlockscaledQuery` fields other than `num_tokens`;
+    `plan_kwargs` are passed to `plan_regimes`. Returns the query and its plan.
+    """
+    capacity, exact_m = b12x_plan_capacity(sonar_config)
+    query = api.BlockscaledQuery(num_tokens=capacity, **query_fields)
+    return query, api.plan_regimes(query, exact_m=exact_m, **plan_kwargs)
+
+
 def _same_packed_layout(current: Any, replacement: Any) -> bool:
     if type(current) is not type(replacement):
         return False
