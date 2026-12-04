@@ -1299,6 +1299,7 @@ class AnthropicServingMessages(OpenAIServingChat):
         result = await self.render_chat_request(
             chat_req,
             enforce_max_tokenize_tokens=True,
+            skip_mm_cache=True,
         )
 
         if isinstance(result, ErrorResponse):
@@ -1324,6 +1325,8 @@ class AnthropicServingMessages(OpenAIServingChat):
         request: ChatCompletionRequest,
         tok_params: TokenizeParams | None = None,
         enforce_max_tokenize_tokens: bool = False,
+        *,
+        skip_mm_cache: bool = False,
     ) -> tuple[list[ConversationMessage], list[EngineInput]] | ErrorResponse:
         if enforce_max_tokenize_tokens:
             try:
@@ -1333,4 +1336,4 @@ class AnthropicServingMessages(OpenAIServingChat):
                 )
             except SONARValidationError as e:
                 return self.create_error_response(str(e))
-        return await super().render_chat_request(request, tok_params=tok_params)
+        return await super().render_chat_request(request, tok_params=tok_params, skip_mm_cache=skip_mm_cache)
