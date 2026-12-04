@@ -28,6 +28,7 @@ from sonar.v1.attention.backend import (
     MultipleOf,
 )
 from sonar.v1.attention.backends.fa_utils import (
+    FA4_SM90_FP8_HEAD_SIZES,
     flash_attn_supports_kv_cache_dtype,
     flash_attn_supports_quant_query_input,
     get_flash_attn_version,
@@ -37,6 +38,7 @@ from sonar.v1.attention.backends.fa_utils import (
 from sonar.v1.attention.backends.utils import (
     build_doc_range_segments,
     fill_mm_prefix_query_ranges,
+    find_attention_impl_variant,
     get_dcp_local_seq_lens,
     get_num_attention_heads_from_layers,
 )
@@ -78,6 +80,7 @@ from sonar.v1.kv_cache_interface import (
     AttentionSpec,
     KVCacheSpec,
     KVQuantMode,
+    get_kv_quant_mode,
     is_quantized_kv_cache,
 )
 from sonar.v1.worker.cp_utils import (
@@ -396,10 +399,7 @@ class FlashAttentionBackend(AttentionBackend):
             if sonar_config is None or sonar_config.model_config is None:
                 return None
             head_size = sonar_config.model_config.get_head_size()
-            uses_fp8_kv = sonar_config.cache_config.cache_dtype in (
-                "fp8",
-                "fp8_e4m3",
-            )
+            uses_fp8_kv = get_kv_quant_mode(sonar_config.cache_config.cache_dtype) == KVQuantMode.FP8_PER_TENSOR
         else:
             if not isinstance(kv_cache_spec, AttentionSpec):
                 return None
@@ -570,7 +570,8 @@ class FlashAttentionBackend(AttentionBackend):
                 has_sinks=has_sink,
             )
         ):
-            return "FP8 KV requires FA3 (SM90), equal-d512 FA4 (SM90), or FA4 (SM100)."
+            head_sizes = ", ".join(map(str, FA4_SM90_FP8_HEAD_SIZES))
+            return f"FP8 KV requires FA3 (SM90), FA4 with equal head sizes {head_sizes} or 512 (SM90), or FA4 (SM100)."
         if (
             use_mm_prefix
             and get_flash_attn_version(
@@ -776,17 +777,28 @@ class FlashAttentionMetadataBuilder(AttentionMetadataBuilder[FlashAttentionMetad
         self.block_size = kv_cache_spec.block_size
 
         self.max_num_splits = 0  # No upper bound on the number of splits.
-        head_size_v = getattr(kv_cache_spec, "head_size_v", None)
-        fa_version = get_flash_attn_version(
-            head_size=self.headdim,
-            head_size_v=head_size_v,
-        )
-        self.aot_schedule = fa_version == 3
-
+        # Use the FA versions the layers' impls run: they also account for
+        # softcap and sinks, which can keep a layer on FA3.
         layers = get_layers_from_sonar_config(sonar_config, Attention, layer_names)
+        fa_versions = {
+            impl.sonar_flash_attn_version
+            for layer in layers.values()
+            if (impl := find_attention_impl_variant(layer.impl, FlashAttentionImpl)) is not None
+        }
+        if not fa_versions:  # No registered layers, e.g. in unit tests.
+            fa_versions = {
+                get_flash_attn_version(
+                    head_size=self.headdim,
+                    head_size_v=getattr(kv_cache_spec, "head_size_v", None),
+                    fp8_kv_cache=(kv_cache_spec.kv_quant_mode == KVQuantMode.FP8_PER_TENSOR),
+                )
+            }
+        # FA3 layers need the AOT scheduler metadata under full CUDA graphs.
+        self.aot_schedule = 3 in fa_versions
+
         self.use_doc_segments = any(getattr(layer, "doc_range_segments", False) for layer in layers.values())
 
-        if sonar_config.kernel_config.enable_jit_warmup and fa_version == 4:
+        if sonar_config.kernel_config.enable_jit_warmup and fa_versions == {4}:
             window_sizes = {getattr(layer.impl, "sliding_window", None) for layer in layers.values()}
             if len(window_sizes) == 1:
                 _FA4_DENSE_ATTENTION_KERNEL.register_warmup(
@@ -1147,6 +1159,8 @@ class FlashAttentionImpl(AttentionImpl):
             requires_alibi=alibi_slopes is not None,
             head_size=head_size,
             has_sinks=sinks is not None,
+            requires_softcap=bool(self.logits_soft_cap),
+            fp8_kv_cache=self.kv_quant_mode == KVQuantMode.FP8_PER_TENSOR,
         )
         logger.info_once(
             "Using FlashAttention version %s",
@@ -1176,7 +1190,8 @@ class FlashAttentionImpl(AttentionImpl):
         uses_sm90_fa4_fp8_kv_dequant = (
             self.flash_attn_version == 4
             and current_platform.is_device_capability_family(90)
-            and self.kv_cache_dtype in ("fp8", "fp8_e4m3")
+            and head_size == 512
+            and self.kv_quant_mode == KVQuantMode.FP8_PER_TENSOR
         )
         self.supports_quant_query_input = flash_attn_supports_quant_query_input() and (not uses_sm90_fa4_fp8_kv_dequant)
         if uses_sm90_fa4_fp8_kv_dequant and self.dcp_world_size > 1:
@@ -1200,12 +1215,14 @@ class FlashAttentionImpl(AttentionImpl):
             self._dcp_max_num_tokens = sonar_config.scheduler_config.max_num_batched_tokens
 
     def _descale(self, scale: torch.Tensor, scale_float: float, shape: tuple[int, int]) -> torch.Tensor | None:
-        # FA4 reads a missing descale as 1.0, and it copies every expanded view
-        # into a contiguous tensor: three copy kernels per layer and step. The
-        # scales are fixed once weights are loaded, so a per-tensor scale of 1.0
-        # (FP8 KV cache without calibrated scales) needs none. Per-head scales
-        # keep their tensor: their float mirror holds only the maximum.
-        if self.flash_attn_version == 4 and scale.numel() == 1 and scale_float == 1.0:
+        # FA4 reads a missing descale as 1.0. Except on the SM90 native FP8 path
+        # (FP8 Q), which reads broadcast descales in place, the FA4 wrapper copies
+        # every expanded view into a contiguous tensor: three copy kernels per
+        # layer and step. The scales are fixed once weights are loaded, so a
+        # per-tensor scale of 1.0 (FP8 KV cache without calibrated scales) needs
+        # none. Per-head scales keep their tensor: their float mirror holds only
+        # the maximum.
+        if self.sonar_flash_attn_version == 4 and scale.numel() == 1 and scale_float == 1.0:
             return None
         # A (1, 1) expanded view (one sequence, one KV head per rank) counts
         # as contiguous, so FA4 skips its copy and its CuTe layout check then
