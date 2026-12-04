@@ -2701,7 +2701,7 @@ def _decode_e8m0_scales_triton(encoded_scales):
 
 
 @triton.jit
-def _load_fp8_ds_mla_gfx950_nope_exact_chunk(
+def _load_fp8_ds_mla_nope_exact_chunk(
     token_data_ptr,
     token_scale_ptr,
     valid,
@@ -2735,7 +2735,7 @@ def _load_fp8_ds_mla_gfx950_nope_exact_chunk(
 
 
 @triton.jit
-def _load_fp8_ds_mla_gfx950_tail128(
+def _load_fp8_ds_mla_tail128(
     token_data_ptr,
     token_scale_ptr,
     valid,
@@ -3231,7 +3231,7 @@ def _sparse_attn_decode_partial_kernel(
 
 
 @triton.jit
-def _sparse_attn_decode_gfx950_partial_loaded_tile(
+def _sparse_attn_decode_chunked_partial_loaded_tile(
     q_combined,
     cache_ptr,
     slot,
@@ -3257,7 +3257,7 @@ def _sparse_attn_decode_gfx950_partial_loaded_tile(
     cache_block_ptr = cache_ptr + block_idx.to(tl.int64) * cache_stride0
     token_data_ptr = cache_block_ptr + pos_in_block * 576
     token_scale_ptr = cache_block_ptr + BLOCK_SIZE * 576 + pos_in_block * 8
-    k_nope_0a = _load_fp8_ds_mla_gfx950_nope_exact_chunk(
+    k_nope_0a = _load_fp8_ds_mla_nope_exact_chunk(
         token_data_ptr,
         token_scale_ptr,
         valid,
@@ -3266,7 +3266,7 @@ def _sparse_attn_decode_gfx950_partial_loaded_tile(
         BLOCK_K,
         IS_FNUZ,
     )
-    k_nope_0b = _load_fp8_ds_mla_gfx950_nope_exact_chunk(
+    k_nope_0b = _load_fp8_ds_mla_nope_exact_chunk(
         token_data_ptr,
         token_scale_ptr,
         valid,
@@ -3275,7 +3275,7 @@ def _sparse_attn_decode_gfx950_partial_loaded_tile(
         BLOCK_K,
         IS_FNUZ,
     )
-    k_nope_1 = _load_fp8_ds_mla_gfx950_nope_exact_chunk(
+    k_nope_1 = _load_fp8_ds_mla_nope_exact_chunk(
         token_data_ptr,
         token_scale_ptr,
         valid,
@@ -3284,7 +3284,7 @@ def _sparse_attn_decode_gfx950_partial_loaded_tile(
         BLOCK_K,
         IS_FNUZ,
     )
-    k_tail = _load_fp8_ds_mla_gfx950_tail128(
+    k_tail = _load_fp8_ds_mla_tail128(
         token_data_ptr,
         token_scale_ptr,
         valid,
@@ -3331,7 +3331,7 @@ def _sparse_attn_decode_gfx950_partial_loaded_tile(
 
 
 @triton.jit
-def _sparse_attn_decode_gfx950_partial_kernel(
+def _sparse_attn_decode_chunked_partial_kernel(
     q_ptr,
     main_cache_ptr,
     main_indices_ptr,
@@ -3462,7 +3462,7 @@ def _sparse_attn_decode_gfx950_partial_kernel(
             acc_nope_0b,
             acc_nope_1,
             acc_tail,
-        ) = _sparse_attn_decode_gfx950_partial_loaded_tile(
+        ) = _sparse_attn_decode_chunked_partial_loaded_tile(
             q_combined,
             main_cache_ptr,
             slot,
@@ -3514,7 +3514,7 @@ def _sparse_attn_decode_gfx950_partial_kernel(
                 acc_nope_0b,
                 acc_nope_1,
                 acc_tail,
-            ) = _sparse_attn_decode_gfx950_partial_loaded_tile(
+            ) = _sparse_attn_decode_chunked_partial_loaded_tile(
                 q_combined,
                 extra_cache_ptr,
                 slot_lo,
@@ -3541,7 +3541,7 @@ def _sparse_attn_decode_gfx950_partial_kernel(
                 acc_nope_0b,
                 acc_nope_1,
                 acc_tail,
-            ) = _sparse_attn_decode_gfx950_partial_loaded_tile(
+            ) = _sparse_attn_decode_chunked_partial_loaded_tile(
                 q_combined,
                 extra_cache_ptr,
                 slot_hi,
@@ -3579,7 +3579,7 @@ def _sparse_attn_decode_gfx950_partial_kernel(
                     acc_nope_0b,
                     acc_nope_1,
                     acc_tail,
-                ) = _sparse_attn_decode_gfx950_partial_loaded_tile(
+                ) = _sparse_attn_decode_chunked_partial_loaded_tile(
                     q_combined,
                     extra_cache_ptr,
                     slot,
@@ -4357,7 +4357,6 @@ def _rocm_sparse_attn_decode_ragged_triton(
         extra_indices = torch.empty(0, device=q.device, dtype=torch.int32)
         extra_indptr = torch.zeros(num_queries + 1, device=q.device, dtype=torch.int32)
 
-    block_h = 16
     out_scale = None
     if out_mxfp8 is not None:
         assert out is None, "out and out_mxfp8 are mutually exclusive"
@@ -4381,6 +4380,15 @@ def _rocm_sparse_attn_decode_ragged_triton(
         assert out.shape == q.shape, f"expected out shape {q.shape}, got {out.shape}"
         assert out.device == q.device, f"expected out on device {q.device}, got {out.device}"
         assert out.dtype == torch.bfloat16, f"expected out dtype {torch.bfloat16}, got {out.dtype}"
+    # On gfx942 one workgroup covers 32 heads when the head count allows, so a
+    # KV tile is loaded once, not once per 16 heads.
+    gfx942_packed = _ON_GFX942 and num_heads % 32 == 0
+    if gfx942_packed:
+        block_h = 32
+        block_k = 16
+    else:
+        block_h = 16
+        block_k = 32  # KV tokens walked per split-K iteration. Tuned on gfx950.
     heads_blocks = triton.cdiv(num_heads, block_h)
     nope_block = triton.next_power_of_2(nope_head_dim)
     comb_dim = nope_head_dim + rope_head_dim
@@ -4423,7 +4431,6 @@ def _rocm_sparse_attn_decode_ragged_triton(
         )
         return out
 
-    block_k = 32  # KV tokens walked per split-K iteration. Tuned on gfx950.
     if _ON_GFX950:
         inv_q = 1.0 / max(1, num_queries)
         avg_main_len = main_indices.numel() * inv_q
@@ -4457,8 +4464,8 @@ def _rocm_sparse_attn_decode_ragged_triton(
         device=q.device,
     )
 
-    if _ON_GFX950:
-        _sparse_attn_decode_gfx950_partial_kernel[(num_queries, num_splits, heads_blocks)](
+    if _ON_GFX950 or gfx942_packed:
+        _sparse_attn_decode_chunked_partial_kernel[(num_queries, num_splits, heads_blocks)](
             q,
             main_cache,
             main_indices,
@@ -4491,7 +4498,7 @@ def _rocm_sparse_attn_decode_ragged_triton(
             BLOCK_K=block_k,
             NUM_SPLITS=num_splits,
             NUM_STAGES=1,
-            num_warps=4,
+            num_warps=8 if gfx942_packed else 4,
             waves_per_eu=0,
         )
     else:
