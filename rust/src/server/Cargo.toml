@@ -72,6 +72,7 @@ tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tower.workspace = true
 sonar-engine-core-client = { workspace = true, features = ["test-util"] }
+sonar-remote-llm.workspace = true
 sonar-tokenizer = { workspace = true, features = ["test-utils"] }
 zeromq.workspace = true
 
