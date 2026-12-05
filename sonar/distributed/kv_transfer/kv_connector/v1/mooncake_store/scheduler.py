@@ -156,7 +156,7 @@ class MooncakeStoreScheduler:
         self._boundary_state_group_ids = frozenset(mamba_groups)
         if self.save_decode_cache and mamba_groups and kv_cache_config.prefix_cache_retention_interval == 0:
             # Decode checkpoints become reusable Store boundaries.
-            kv_cache_config.prefix_cache_retention_interval = self._block_size
+            kv_cache_config.prefix_cache_retention_interval = None
 
         # Mirrors MooncakeStoreConnector._capacity_only.
         self._capacity_only = self.kv_role == "kv_consumer" and not self.enable_lookup and not self.save_decode_cache
