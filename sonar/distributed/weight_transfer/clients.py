@@ -22,6 +22,8 @@ from sonar.distributed.weight_transfer.base import (
 if TYPE_CHECKING:
     from ray.actor import ActorHandle
 
+    from sonar import LLM
+
 
 def _json_safe_update_info(update_info: dict[str, Any]) -> dict[str, Any]:
     """Make an update_info dict JSON-serializable for HTTP transport.
@@ -137,3 +139,25 @@ class RaySonarWeightSyncClient:
         ray.get([h.finish_weight_update.remote() for h in self.handles])
         if weight_version is not None:
             ray.get([h.update_weight_version.remote(weight_version) for h in self.handles])
+
+
+class LLMWeightSyncClient:
+    """Drives an `LLM` in this process, as the `inproc` backend needs."""
+
+    def __init__(self, llm: "LLM") -> None:
+        self.llm = llm
+
+    def init_weight_transfer_engine(self, init_info: dict[str, Any]) -> None:
+        self.llm.init_weight_transfer_engine({"init_info": init_info})
+
+    def shutdown_weight_transfer_engine(self) -> None:
+        self.llm.shutdown_weight_transfer_engine()
+
+    def start_weight_update(self) -> None:
+        self.llm.start_weight_update()
+
+    def update_weights(self, update_info: WeightTransferUpdatePayload) -> None:
+        self.llm.update_weights({"update_info": update_info})
+
+    def finish_weight_update(self, weight_version: str | None = None) -> None:
+        self.llm.finish_weight_update(weight_version)

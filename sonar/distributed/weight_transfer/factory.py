@@ -236,6 +236,12 @@ WeightTransferEngineFactory.register_engine(
     "ConnexWeightTransferEngine",
 )
 
+WeightTransferEngineFactory.register_engine(
+    "inproc",
+    "sonar.distributed.weight_transfer.inproc_engine",
+    "InprocWeightTransferEngine",
+)
+
 
 # Trainer-side engines, parallel to the worker registry above.
 WeightTransferTrainerFactory.register_engine(
@@ -278,4 +284,10 @@ WeightTransferTrainerFactory.register_engine(
     "connex",
     "sonar.distributed.weight_transfer.connex_engine",
     "ConnexTrainerWeightTransferEngine",
+)
+
+WeightTransferTrainerFactory.register_engine(
+    "inproc",
+    "sonar.distributed.weight_transfer.inproc_engine",
+    "InprocTrainerWeightTransferEngine",
 )
