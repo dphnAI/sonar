@@ -31,7 +31,6 @@ from sonar.renderers.inputs.preprocess import (
 )
 from sonar.sampling_params import RequestOutputKind
 from sonar.utils.counter import Counter
-from sonar.utils.mistral import is_mistral_tokenizer
 from sonar.utils.tqdm_utils import maybe_tqdm
 from sonar.v1.engine.llm_engine import LLMEngine
 
@@ -181,7 +180,7 @@ class OfflineInferenceMixin:
                     add_generation_prompt=add_generation_prompt,
                     continue_final_message=continue_final_message,
                     tools=tools,
-                    tokenize=(is_mistral_tokenizer(renderer.tokenizer) or self.model_config.enable_prompt_embeds),
+                    tokenize=(renderer.is_mistral_tokenizer or self.model_config.enable_prompt_embeds),
                 ),
             ),
             mm_processor_kwargs=mm_processor_kwargs,

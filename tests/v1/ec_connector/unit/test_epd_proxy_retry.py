@@ -20,10 +20,10 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
-from sonar.entrypoints.generate.base.protocol import validate_request_mm_kwargs
 from sonar.exceptions import SONARValidationError
 from sonar.multimodal.parse import MultiModalDataItems, VideoProcessorItems
 from sonar.multimodal.processing.inputs import ProcessorInputs
+from sonar.renderers.types import MultiModalRequestPolicy
 
 PROXY_REL = "examples/disaggregated/disaggregated_encoder/disagg_epd_proxy.py"
 
@@ -952,16 +952,16 @@ async def test_per_video_kwargs_http_validation(
         "second_per_grid_ts must match video count" if hy4_error else "Per-request mm_processor_kwargs are disabled"
     )
     stream_finished = False
+    mm_request_policy = MultiModalRequestPolicy(trust_request_mm_kwargs=trust)
 
     async def backend(request):
         stage = request.match_info["stage"]
         payload = await request.json()
         seen[stage].append(payload)
         try:
-            validate_request_mm_kwargs(
+            mm_request_policy.validate(
                 mm_processor_kwargs=payload.get("mm_processor_kwargs"),
                 media_io_kwargs=payload.get("media_io_kwargs"),
-                trust_request_mm_kwargs=trust,
             )
         except SONARValidationError as exc:
             return web.json_response({"error": str(exc)}, status=400)

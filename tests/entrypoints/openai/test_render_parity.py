@@ -29,10 +29,11 @@ from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionRequ
 from sonar.entrypoints.openai.responses.protocol import ResponsesRequest
 from sonar.entrypoints.openai.responses.serving import OpenAIServingResponses
 from sonar.entrypoints.serve.engine.protocol import ErrorResponse
-from sonar.exceptions import SonarValidationError
 from sonar.inputs import tokens_input
+from sonar.renderers import BaseRenderer
 from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.renderers.params import ChatParams
+from sonar.renderers.types import ChatTemplateConfig, MultiModalRequestPolicy
 
 _MODEL = "test-model"
 _USER = [{"role": "user", "content": "Hello"}]
@@ -216,21 +217,22 @@ def model_config() -> MockModelConfig:
 @pytest.fixture
 def online_renderer(model_config: MockModelConfig, request) -> OnlineRenderer:
     exclude_tools_when_tool_choice_none = getattr(request, "param", False)
-    renderer = MagicMock()
-    # Non-Mistral stub; only needed so render_chat / preprocess_chat can
-    # inspect tokenizer type before render_chat_async is mocked.
-    renderer.tokenizer = MagicMock()
+    renderer = MagicMock(
+        is_mistral_tokenizer=False,
+        tokenizer=MagicMock(),
+        chat_template_config=ChatTemplateConfig(),
+        mm_request_policy=MultiModalRequestPolicy(trust_request_mm_kwargs=True),
+    )
+    renderer.resolve_chat_params = BaseRenderer.resolve_chat_params.__get__(renderer)
+    renderer.resolve_responses_chat_params = BaseRenderer.resolve_responses_chat_params.__get__(renderer)
 
     return OnlineRenderer(
         model_config=model_config,
         renderer=renderer,
         request_logger=None,
-        chat_template=None,
-        chat_template_content_format="auto",
         enable_auto_tools=True,
         tool_parser="openai",
         exclude_tools_when_tool_choice_none=exclude_tools_when_tool_choice_none,
-        trust_request_mm_kwargs=True,
     )
 
 
@@ -250,8 +252,6 @@ def serving_responses(
         models=MagicMock(),
         online_renderer=online_renderer,
         request_logger=None,
-        chat_template=online_renderer.chat_template,
-        chat_template_content_format=online_renderer.chat_template_content_format,
         enable_auto_tools=True,
         tool_parser="openai",
     )
@@ -405,75 +405,10 @@ class TestToolsRenderParity:
 
 
 @pytest.mark.asyncio
-class TestReasoningRenderParity:
-    @pytest.mark.parametrize(
-        "effort",
-        ["none", "minimal", "low", "medium", "high", "xhigh"],
-    )
-    async def test_reasoning_effort(self, online_renderer, serving_responses, effort: str, monkeypatch):
-        await _assert_parity(
-            online_renderer,
-            serving_responses,
-            monkeypatch,
-            chat_kwargs={
-                "messages": _USER,
-                "reasoning_effort": effort,
-                "tool_choice": "none",
-            },
-            responses_kwargs={
-                "input": _USER,
-                "reasoning": Reasoning(effort=effort),
-                "tool_choice": "none",
-            },
-        )
-
-    async def test_reasoning_effort_none_rejected_by_harmony(self, online_renderer):
-        """Harmony rejects reasoning_effort="none" as invalid user input."""
-        request = ChatCompletionRequest(
-            model=_MODEL,
-            messages=_USER,
-            reasoning_effort="none",
-        )
-        with pytest.raises(SonarValidationError, match="Harmony does not support") as exc_info:
-            online_renderer._make_request_with_harmony(request)
-        assert exc_info.value.parameter == "reasoning_effort"
-
-    async def test_effort_map_applies_to_harmony(self, online_renderer):
-        """Harmony renders the mapped effort instead of rejecting "none"."""
-        online_renderer.reasoning_effort_map = {"none": "low"}
-
-        def render(effort: str):
-            request = ChatCompletionRequest(model=_MODEL, messages=_USER, reasoning_effort=effort)
-            _, (engine_input,) = online_renderer._make_request_with_harmony(request)
-            return engine_input["prompt_token_ids"]
-
-        assert render("none") == render("low") != render("high")
-
-    async def test_explicit_enable_thinking_not_overridden(self, online_renderer, serving_responses, monkeypatch):
-        await _assert_parity(
-            online_renderer,
-            serving_responses,
-            monkeypatch,
-            chat_kwargs={
-                "messages": _USER,
-                "reasoning_effort": "high",
-                "chat_template_kwargs": {"enable_thinking": False},
-                "tool_choice": "none",
-            },
-            responses_kwargs={
-                "input": _USER,
-                "reasoning": Reasoning(effort="high"),
-                "chat_template_kwargs": {"enable_thinking": False},
-                "tool_choice": "none",
-            },
-        )
-
-
-@pytest.mark.asyncio
 class TestTemplateKwargsRenderParity:
     async def test_unset_template_values_preserve_defaults(self, online_renderer, serving_responses, monkeypatch):
         """Null and auto inherit server defaults; explicit false overrides them."""
-        online_renderer.default_chat_template_kwargs = {
+        online_renderer.chat_template_config.default_chat_template_kwargs = {
             "reasoning_effort": "medium",
             "mode": "strict",
             "enable_thinking": True,

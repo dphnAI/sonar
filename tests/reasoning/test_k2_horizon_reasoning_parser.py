@@ -4,6 +4,7 @@
 import string
 from collections.abc import Sequence
 from typing import cast
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -11,6 +12,7 @@ from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionRequ
 from sonar.parser.parser_manager import ParserManager
 from sonar.reasoning import ReasoningParserManager
 from sonar.reasoning.k2_horizon_reasoning_parser import K2HorizonReasoningParser
+from sonar.renderers import BaseRenderer
 from sonar.tokenizers import TokenizerLike
 
 pytestmark = pytest.mark.skip_global_cleanup
@@ -87,9 +89,11 @@ def test_reasoning_effort_precedence_and_default():
         reasoning_effort="medium",
         chat_template_kwargs={"reasoning_effort": "low"},
     )
-    resolved_kwargs = (
-        request.build_chat_params(None, "auto").with_defaults({"reasoning_effort": "high"}).chat_template_kwargs
-    )
+    resolved_kwargs = BaseRenderer.resolve_chat_params(
+        MagicMock(chat_template_config=None),
+        request.build_chat_params(),
+        template_kwargs={"reasoning_effort": "high"},
+    ).chat_template_kwargs
 
     parser = K2HorizonReasoningParser(
         tokenizer,

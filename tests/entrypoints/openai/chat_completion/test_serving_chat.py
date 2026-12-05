@@ -45,9 +45,11 @@ from sonar.logprobs import Logprob
 from sonar.multimodal.inputs import PlaceholderRange
 from sonar.outputs import CompletionOutput, RequestOutput
 from sonar.parser import HarmonyParser
+from sonar.renderers import BaseRenderer
 from sonar.renderers.hf import HfRenderer
 from sonar.renderers.mistral import MistralRenderer
 from sonar.renderers.online_renderer import OnlineRenderer
+from sonar.renderers.types import ChatTemplateConfig
 from sonar.tokenizers import get_tokenizer
 from sonar.tokenizers.mistral import MistralTokenizer
 from sonar.tokenizers.registry import cached_tokenizer_from_config
@@ -571,12 +573,11 @@ def _build_renderer(model_config: MockModelConfig):
 
 
 def _build_online_renderer(engine, model_registry: OpenAIModelRegistry) -> OnlineRenderer:
+    engine.renderer.set_chat_template_config(ChatTemplateConfig(chat_template=CHAT_TEMPLATE))
     return OnlineRenderer(
         model_config=engine.model_config,
         renderer=engine.renderer,
         request_logger=None,
-        chat_template=CHAT_TEMPLATE,
-        chat_template_content_format="auto",
     )
 
 
@@ -607,8 +608,6 @@ def _build_serving_chat(
         models,
         response_role="assistant",
         online_renderer=online_renderer,
-        chat_template=CHAT_TEMPLATE,
-        chat_template_content_format="auto",
         request_logger=None,
         reasoning_parser=reasoning_parser,
         tool_parser=tool_parser,
@@ -922,10 +921,9 @@ async def test_chat_full_generator_gives_each_choice_parser_the_prompt():
     serving = _build_minimal_metrics_serving_chat(enable_per_request_metrics=False)
     serving.parser_cls = RecordingParser
     serving.model_config = None
-    serving.chat_template = None
-    serving.chat_template_content_format = "auto"  # type: ignore[misc]  # Final attr
-    serving.default_chat_template_kwargs = {}
-    serving.online_renderer = MagicMock(reasoning_effort_map={})
+    serving.online_renderer = MagicMock()
+    serving.renderer = MagicMock(chat_template_config=None)
+    serving.renderer.resolve_chat_params = BaseRenderer.resolve_chat_params.__get__(serving.renderer)
     request_output = _make_metrics_request_output()
     request_output.prompt_token_ids = [7, 8]
     request_output.outputs.append(
@@ -1382,6 +1380,7 @@ class MockEngine:
 
 async def _async_serving_chat_init():
     engine = MockEngine()
+    engine.renderer = _build_renderer(engine.model_config)
 
     models = OpenAIServingModels(engine, BASE_MODEL_PATHS)
     online_renderer = _build_online_renderer(engine, models.registry)
@@ -1391,8 +1390,6 @@ async def _async_serving_chat_init():
         models,
         response_role="assistant",
         online_renderer=online_renderer,
-        chat_template=CHAT_TEMPLATE,
-        chat_template_content_format="auto",
         request_logger=None,
     )
     return serving_completion
@@ -1400,7 +1397,7 @@ async def _async_serving_chat_init():
 
 def test_async_serving_chat_init():
     serving_completion = asyncio.run(_async_serving_chat_init())
-    assert serving_completion.chat_template == CHAT_TEMPLATE
+    assert serving_completion.online_renderer.chat_template_config.chat_template == CHAT_TEMPLATE
     assert serving_completion._include_reasoning_tokens_details is False
 
 
@@ -2822,8 +2819,6 @@ async def test_tool_choice_validation_without_parser():
         models,
         response_role="assistant",
         online_renderer=online_renderer,
-        chat_template=CHAT_TEMPLATE,
-        chat_template_content_format="auto",
         request_logger=None,
         enable_auto_tools=False,  # No tool parser
     )
@@ -2901,8 +2896,6 @@ async def test_streaming_n_gt1_independent_tool_parsers(engine_finish_reason: st
         models,
         response_role="assistant",
         online_renderer=online_renderer,
-        chat_template=CHAT_TEMPLATE,
-        chat_template_content_format="auto",
         request_logger=None,
         enable_auto_tools=True,
         tool_parser="hermes",

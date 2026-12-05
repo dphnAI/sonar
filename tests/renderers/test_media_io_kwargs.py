@@ -21,6 +21,7 @@ from sonar.renderers.chat_utils import ChatCompletionMessageParam
 from sonar.renderers.hf import HfRenderer
 from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.renderers.params import ChatParams
+from sonar.renderers.types import MultiModalRequestPolicy
 from sonar.tokenizers.registry import cached_tokenizer_from_config
 
 # Sentinel distinguishing "key absent" from an explicit `None`/`{}`.
@@ -285,13 +286,12 @@ class TestCmplPath:
     def test_online_renderer_forwards_request_media_io_kwargs(self, model_config_with_media_io_defaults):
         model_config = model_config_with_media_io_defaults
         renderer = _StubRenderer(model_config=model_config)
+        renderer.set_chat_template_config(None)
+        renderer.set_mm_request_policy(MultiModalRequestPolicy(trust_request_mm_kwargs=True))
         online_renderer = OnlineRenderer(
             model_config=model_config,
             renderer=renderer,
             request_logger=None,
-            chat_template=None,
-            chat_template_content_format="auto",
-            trust_request_mm_kwargs=True,
         )
         request = CompletionRequest(
             model=model_config.model,
@@ -315,13 +315,12 @@ class TestCmplPath:
             rendered_prompt={"multi_modal_data": {"image": "<img>"}},
             model_config=model_config,
         )
+        renderer.set_chat_template_config(None)
+        renderer.set_mm_request_policy(MultiModalRequestPolicy(trust_request_mm_kwargs=True))
         online_renderer = OnlineRenderer(
             model_config=model_config,
             renderer=renderer,
             request_logger=None,
-            chat_template=None,
-            chat_template_content_format="auto",
-            trust_request_mm_kwargs=True,
         )
         request = ChatCompletionRequest(
             model=model_config.model,
@@ -333,9 +332,6 @@ class TestCmplPath:
             online_renderer.preprocess_chat(
                 request,
                 [{"role": "user", "content": "hello"}],
-                default_template=None,
-                default_template_content_format="auto",
-                default_template_kwargs=None,
                 tok_params=object(),
             )
         )

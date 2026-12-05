@@ -117,6 +117,9 @@ class ChatParams:
     response_format: Any | None = None
     """Request-level response format for renderers that need API metadata."""
 
+    reasoning_effort: str | None = None
+    """Raw request-level reasoning effort, resolved before rendering."""
+
     def with_defaults(
         self,
         default_chat_template_kwargs: dict[str, Any] | None = None,
@@ -126,13 +129,9 @@ class ChatParams:
         if not default_chat_template_kwargs and not default_media_io_kwargs and not default_mm_processor_kwargs:
             return self
 
-        return ChatParams(
-            chat_template=self.chat_template,
-            chat_template_content_format=self.chat_template_content_format,
-            chat_template_kwargs=merge_kwargs(
-                default_chat_template_kwargs,
-                self.chat_template_kwargs,
-            ),
+        return replace(
+            self,
+            chat_template_kwargs=merge_kwargs(default_chat_template_kwargs, self.chat_template_kwargs),
             media_io_kwargs=merge_media_io_kwargs(
                 default_media_io_kwargs,
                 self.media_io_kwargs,
@@ -141,9 +140,6 @@ class ChatParams:
                 default_mm_processor_kwargs,
                 self.mm_processor_kwargs,
             ),
-            tool_choice=self.tool_choice,
-            parallel_tool_calls=self.parallel_tool_calls,
-            response_format=self.response_format,
         )
 
     def get_apply_chat_template_kwargs(self) -> dict[str, Any]:

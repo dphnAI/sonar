@@ -77,14 +77,10 @@ def _build_serving_tokenization(engine: AsyncLLM) -> ServingTokenization:
         model_config=engine.model_config,
         renderer=engine.renderer,
         request_logger=None,
-        chat_template=None,
-        chat_template_content_format="auto",
     )
     return ServingTokenization(
         models,
         online_renderer=online_renderer,
-        chat_template=None,
-        chat_template_content_format="auto",
     )
 
 
@@ -134,10 +130,7 @@ def test_tokenize_chat_forwards_response_format_to_renderer():
         }
     )
 
-    params = request.build_chat_params(
-        default_template=None,
-        default_template_content_format="auto",
-    )
+    params = request.build_chat_params()
 
     assert params.response_format is not None
     assert params.response_format.model_dump(mode="json", by_alias=True, exclude_none=True) == response_format

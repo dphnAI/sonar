@@ -3,30 +3,26 @@
 
 from collections.abc import Sequence
 from concurrent.futures import Executor
-from typing import Any, Final, cast
+from typing import cast
 
-from sonar import (
-    PoolingParams,
-    PoolingRequestOutput,
-)
+from sonar import PoolingParams, PoolingRequestOutput
 from sonar.config import SonarConfig
 from sonar.exceptions import SonarValidationError
 from sonar.lora.request import LoRARequest
-from sonar.renderers import BaseRenderer, merge_kwargs
+from sonar.renderers import BaseRenderer, ChatParams
 from sonar.renderers.chat_utils import ChatTemplateConfig
-from sonar.renderers.chat_utils.chat_template import has_request_chat_template
 from sonar.renderers.chat_utils.item_tracker import (
     MediaRequestBudgets,
     use_media_request_budgets,
 )
-from sonar.renderers.inputs import EncoderDecoderDictPrompt
+from sonar.renderers.hf import resolve_chat_template
 from sonar.renderers.inputs.preprocess import (
     DictPrompt,
+    EncoderDecoderDictPrompt,
     parse_model_prompt,
     prompt_to_seq,
 )
 from sonar.utils.async_utils import make_async
-from sonar.utils.mistral import is_mistral_tokenizer
 
 from ..types import (
     AnyOfflineInputsContext,
@@ -60,29 +56,16 @@ class PoolingIOProcessor:
         self,
         sonar_config: SonarConfig,
         renderer: BaseRenderer,
-        chat_template_config: ChatTemplateConfig,
+        chat_template_config: ChatTemplateConfig | None,
     ):
         self.sonar_config = sonar_config
         self.model_config = sonar_config.model_config
         self.renderer = renderer
-
-        self.chat_template = chat_template_config.chat_template
-        self.chat_template_content_format: Final = chat_template_config.chat_template_content_format
-        self.trust_request_chat_template = chat_template_config.trust_request_chat_template
-
-        self.template_kwargs = chat_template_config.default_chat_template_kwargs
-        self.tool_dicts = None
+        self._chat_template_config_override = chat_template_config
 
         # Shared thread pool executor for preprocessing
         self._executor: Executor = self.renderer._executor
         self.render_async = make_async(self._render_with_media_budgets, executor=self._executor)
-
-    def _render_with_media_budgets(
-        self, render_params: AnyRenderParam, budgets: MediaRequestBudgets
-    ) -> PoolingEngineInput:
-        # Executor threads need the request scope installed explicitly.
-        with use_media_request_budgets(budgets):
-            return self.render(render_params)
 
     #######################################
     # online APIs
@@ -92,29 +75,12 @@ class PoolingIOProcessor:
 
     def get_request_factory_online(self, ctx: PoolingServeContext) -> Sequence[AnyRenderParam]:
         request = ctx.request
-        renderer = self.renderer
         requests: Sequence[AnyRenderParam]
 
         if isinstance(request, PoolingChatLikeRequest):
-            self._validate_chat_template(
-                request_chat_template=request.chat_template,
-                chat_template_kwargs=request.chat_template_kwargs,
-                trust_request_chat_template=self.trust_request_chat_template,
-            )
-
+            chat_params = self._resolve_chat_params(request.build_chat_params())
             num_requests = 1
-            default_template_kwargs = merge_kwargs(
-                self.template_kwargs,
-                dict(
-                    tools=self.tool_dicts,
-                    tokenize=is_mistral_tokenizer(renderer.tokenizer),
-                ),
-            )
-
             chat_tok_params = request.build_tok_params(self.model_config, self.renderer.default_chat_tok_params)
-            chat_params = request.build_chat_params(
-                self.chat_template, self.chat_template_content_format
-            ).with_defaults(default_template_kwargs)
 
             params_seq = self._params_to_seq(ctx.pooling_params, num_requests)
             seq_lora_requests = self._lora_request_to_seq(ctx.lora_request, num_requests)
@@ -278,6 +244,45 @@ class PoolingIOProcessor:
             priorities=render_params["priorities"],
         )
 
+    def _render_with_media_budgets(
+        self, render_params: AnyRenderParam, budgets: MediaRequestBudgets
+    ) -> PoolingEngineInput:
+        # Executor threads need the request scope installed explicitly.
+        with use_media_request_budgets(budgets):
+            return self.render(render_params)
+
+    @property
+    def chat_template_config(self) -> ChatTemplateConfig:
+        return self._chat_template_config_override or self.renderer.chat_template_config or ChatTemplateConfig()
+
+    @property
+    def has_chat_template(self) -> bool:
+        config = self.chat_template_config
+        return (
+            resolve_chat_template(
+                self.renderer.tokenizer,
+                chat_template=config.chat_template,
+                tools=None,
+                model_config=self.model_config,
+            )
+            is not None
+        )
+
+    def _resolve_chat_params(self, chat_params: ChatParams) -> ChatParams:
+        renderer = self.renderer
+        config = self.chat_template_config
+        renderer.validate_chat_template(
+            chat_params.chat_template,
+            chat_params.chat_template_kwargs,
+            template_config=config,
+        )
+        renderer.validate_request_chat_template_kwargs(chat_params.chat_template_kwargs)
+        return renderer.resolve_chat_params(
+            chat_params,
+            template_config=config,
+            template_kwargs={"tokenize": renderer.is_mistral_tokenizer},
+        )
+
     @staticmethod
     def _copy_prompt_for_render(prompt: DictPrompt) -> DictPrompt:
         # Copy top-level and nested dicts to avoid mutating caller arguments.
@@ -291,22 +296,6 @@ class PoolingIOProcessor:
             return copied  # type: ignore[return-value]
 
         return dict(prompt)  # type: ignore[return-value]
-
-    def _validate_chat_template(
-        self,
-        request_chat_template: str | None,
-        chat_template_kwargs: dict[str, Any] | None,
-        trust_request_chat_template: bool,
-    ):
-        if has_request_chat_template(request_chat_template, chat_template_kwargs):
-            if not trust_request_chat_template:
-                raise SONARValidationError(
-                    "Chat template is passed with request, but "
-                    "--trust-request-chat-template is not set. "
-                    "Refused request with untrusted chat template."
-                )
-            self.renderer.validate_request_chat_template()
-        self.renderer.validate_request_chat_template_kwargs(chat_template_kwargs)
 
     def _params_to_seq(
         self,

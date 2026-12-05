@@ -90,7 +90,6 @@ from sonar.entrypoints.serve.engine.protocol import ErrorInfo, ErrorResponse
 from sonar.entrypoints.serve.exception_handling.utils import sanitize_message
 from sonar.entrypoints.serve.utils.request_logger import RequestLogger
 from sonar.parser.abstract_parser import Parser
-from sonar.renderers.chat_utils import ChatTemplateContentFormatOption
 from sonar.renderers.cohere import (
     MESSAGES_CITATIONS_KEY,
     POSITION_TO_SOURCE_KEY,
@@ -243,8 +242,6 @@ class CohereServingChatV2(OpenAIServingChat):
         *,
         online_renderer: OnlineRenderer,
         request_logger: RequestLogger | None,
-        chat_template: str | None,
-        chat_template_content_format: ChatTemplateContentFormatOption,
         return_tokens_as_token_ids: bool = False,
         reasoning_parser: str = "",
         enable_auto_tools: bool = False,
@@ -254,7 +251,6 @@ class CohereServingChatV2(OpenAIServingChat):
         enable_force_include_usage: bool = False,
         enable_log_outputs: bool = False,
         enable_log_deltas: bool = True,
-        default_chat_template_kwargs: dict[str, Any] | None = None,
         is_reasoning_model: bool = True,
     ) -> None:
         super().__init__(
@@ -263,8 +259,6 @@ class CohereServingChatV2(OpenAIServingChat):
             response_role=response_role,
             online_renderer=online_renderer,
             request_logger=request_logger,
-            chat_template=chat_template,
-            chat_template_content_format=chat_template_content_format,
             return_tokens_as_token_ids=return_tokens_as_token_ids,
             reasoning_parser=reasoning_parser,
             enable_auto_tools=enable_auto_tools,
@@ -274,7 +268,6 @@ class CohereServingChatV2(OpenAIServingChat):
             enable_force_include_usage=enable_force_include_usage,
             enable_log_outputs=enable_log_outputs,
             enable_log_deltas=enable_log_deltas,
-            default_chat_template_kwargs=default_chat_template_kwargs,
         )
         # Controls how the assistant's chain-of-thought is surfaced on
         # turns that also contain tool calls.

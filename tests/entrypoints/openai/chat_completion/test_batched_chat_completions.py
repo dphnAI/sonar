@@ -8,6 +8,19 @@ from unittest.mock import MagicMock
 import httpx
 import pytest
 
+from tests.entrypoints.openai.chat_completion.test_serving_chat import (
+    BASE_MODEL_PATHS,
+    CHAT_TEMPLATE,
+    MockHFConfig,
+    MockModelConfig,
+    MockParallelConfig,
+    MockSonarConfig,
+    _build_renderer,
+)
+from tests.entrypoints.openai.chat_completion.test_serving_chat import (
+    MODEL_NAME as MOCK_MODEL_NAME,
+)
+from tests.utils import RemoteOpenAIServer
 from sonar.entrypoints.generate.base.protocol import RequestResponseMetadata
 from sonar.entrypoints.openai.chat_completion.batch_serving import (
     OpenAIServingChatBatch,
@@ -23,7 +36,9 @@ from sonar.entrypoints.serve.utils.request_logger import RequestLogger
 from sonar.exceptions import SonarValidationError
 from sonar.outputs import CompletionOutput, RequestOutput
 from sonar.reasoning import ReasoningParserManager
+from sonar.renderers.hf import HfRenderer
 from sonar.renderers.online_renderer import OnlineRenderer
+from sonar.renderers.types import ChatTemplateConfig
 from sonar.v1.engine.async_llm import AsyncLLM
 from tests.entrypoints.openai.chat_completion.test_serving_chat import (
     BASE_MODEL_PATHS,
@@ -475,8 +490,6 @@ async def test_batched_harmony_response_format_uses_structural_tag() -> None:
         model_config=mock_engine.model_config,
         renderer=mock_engine.renderer,
         request_logger=None,
-        chat_template=None,
-        chat_template_content_format="auto",
         reasoning_parser="openai_gptoss",
     )
     serving = OpenAIServingChatBatch(
@@ -484,8 +497,6 @@ async def test_batched_harmony_response_format_uses_structural_tag() -> None:
         models,
         response_role="assistant",
         online_renderer=online_renderer,
-        chat_template=None,
-        chat_template_content_format="auto",
         request_logger=None,
     )
 
@@ -523,12 +534,11 @@ async def test_batched_chat_logs_outputs_when_enabled() -> None:
     )
 
     models = OpenAIServingModels(mock_engine, BASE_MODEL_PATHS)
+    mock_engine.renderer.set_chat_template_config(ChatTemplateConfig(chat_template=CHAT_TEMPLATE))
     online_renderer = OnlineRenderer(
         model_config=mock_engine.model_config,
         renderer=mock_engine.renderer,
         request_logger=None,
-        chat_template=CHAT_TEMPLATE,
-        chat_template_content_format="auto",
     )
     request_logger = MagicMock(spec=RequestLogger)
     serving = OpenAIServingChatBatch(
@@ -536,8 +546,6 @@ async def test_batched_chat_logs_outputs_when_enabled() -> None:
         models,
         response_role="assistant",
         online_renderer=online_renderer,
-        chat_template=CHAT_TEMPLATE,
-        chat_template_content_format="auto",
         request_logger=request_logger,
         enable_log_outputs=True,
     )
@@ -608,10 +616,11 @@ async def test_batched_parser_receives_each_prompt_prefix() -> None:
     serving.enable_prompt_tokens_details = False
     serving._include_reasoning_tokens_details = False
     serving.enable_log_outputs = False
-    serving.chat_template = None
-    serving.chat_template_content_format = "auto"  # type: ignore[misc]  # Final attr
-    serving.default_chat_template_kwargs = {}
-    serving.online_renderer = MagicMock(reasoning_effort_map={})
+    serving.online_renderer = MagicMock()
+    serving.renderer = HfRenderer(
+        MockSonarConfig(MockModelConfig(), parallel_config=MockParallelConfig()),
+        tokenizer=None,
+    )
 
     request = BatchChatCompletionRequest(
         model="test-model",
@@ -668,12 +677,11 @@ async def test_batched_reasoning_wiring_matches_single_chat() -> None:
         mock_engine.generate.side_effect = lambda *args, **kwargs: _generator(0, "ok")
 
         models = OpenAIServingModels(mock_engine, BASE_MODEL_PATHS)
+        shared_renderer.set_chat_template_config(ChatTemplateConfig(chat_template=CHAT_TEMPLATE))
         online_renderer = OnlineRenderer(
             model_config=mock_model_config,
             renderer=mock_engine.renderer,
             request_logger=None,
-            chat_template=CHAT_TEMPLATE,
-            chat_template_content_format="auto",
             reasoning_parser=REASONING_PARSER,
         )
         return mock_engine, cls(
@@ -681,8 +689,6 @@ async def test_batched_reasoning_wiring_matches_single_chat() -> None:
             models,
             response_role="assistant",
             online_renderer=online_renderer,
-            chat_template=CHAT_TEMPLATE,
-            chat_template_content_format="auto",
             request_logger=None,
             reasoning_parser=REASONING_PARSER,
         )

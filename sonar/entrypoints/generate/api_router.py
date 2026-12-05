@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from fastapi import FastAPI
 
@@ -66,10 +66,8 @@ async def init_generate_state(
     args: "Namespace",
     request_logger: RequestLogger | None,
     supported_tasks: tuple["SupportedTask", ...],
-    default_chat_template_kwargs: dict[str, Any],
 ):
     from sonar.entrypoints.anthropic.serving import AnthropicServingMessages
-    from sonar.renderers.chat_utils import load_chat_template
 
     # The Cohere serving handler depends on the optional `cohere` SDK for
     # its wire-format protocol models, and is additionally gated on the
@@ -101,8 +99,6 @@ async def init_generate_state(
         getattr(args, "fingerprint_value", None),
     )
 
-    resolved_chat_template = load_chat_template(args.chat_template)
-
     # Render endpoints are always backed by OnlineRenderer so that chat,
     # completion, and Responses rendering work on both generate-mode and
     # render-only servers. Created in init_app_state.
@@ -113,8 +109,6 @@ async def init_generate_state(
             state.openai_serving_models,
             state.online_renderer,
             request_logger=request_logger,
-            chat_template=resolved_chat_template,
-            chat_template_content_format=args.chat_template_content_format,
             return_tokens_as_token_ids=args.return_tokens_as_token_ids,
             enable_auto_tools=args.enable_auto_tool_choice,
             tool_parser=args.tool_call_parser,
@@ -125,7 +119,6 @@ async def init_generate_state(
             enable_force_include_usage=args.enable_force_include_usage,
             enable_per_request_metrics=args.enable_per_request_metrics,
             enable_log_outputs=args.enable_log_outputs,
-            default_chat_template_kwargs=default_chat_template_kwargs,
         )
         if "generate" in supported_tasks
         else None
@@ -136,10 +129,6 @@ async def init_generate_state(
         response_role=args.response_role,
         online_renderer=state.online_renderer,
         request_logger=request_logger,
-        chat_template=resolved_chat_template,
-        chat_template_content_format=args.chat_template_content_format,
-        default_chat_template_kwargs=default_chat_template_kwargs,
-        trust_request_chat_template=args.trust_request_chat_template,
         return_tokens_as_token_ids=args.return_tokens_as_token_ids,
         enable_auto_tools=args.enable_auto_tool_choice,
         exclude_tools_when_tool_choice_none=args.exclude_tools_when_tool_choice_none,
@@ -188,8 +177,6 @@ async def init_generate_state(
             args.response_role,
             online_renderer=state.online_renderer,
             request_logger=request_logger,
-            chat_template=resolved_chat_template,
-            chat_template_content_format=args.chat_template_content_format,
             return_tokens_as_token_ids=args.return_tokens_as_token_ids,
             enable_auto_tools=args.enable_auto_tool_choice,
             tool_parser=args.tool_call_parser,
@@ -199,7 +186,6 @@ async def init_generate_state(
             enable_force_include_usage=args.enable_force_include_usage,
             enable_log_outputs=args.enable_log_outputs,
             enable_log_deltas=args.enable_log_deltas,
-            default_chat_template_kwargs=default_chat_template_kwargs,
             disabled_thinking_effort=args.anthropic_disabled_thinking_effort,
             max_tokenize_tokens=args.max_tokenize_tokens,
         )
@@ -213,8 +199,6 @@ async def init_generate_state(
             args.response_role,
             online_renderer=state.online_renderer,
             request_logger=request_logger,
-            chat_template=resolved_chat_template,
-            chat_template_content_format=args.chat_template_content_format,
             return_tokens_as_token_ids=args.return_tokens_as_token_ids,
             enable_auto_tools=args.enable_auto_tool_choice,
             tool_parser=args.tool_call_parser,
@@ -224,7 +208,6 @@ async def init_generate_state(
             enable_force_include_usage=args.enable_force_include_usage,
             enable_log_outputs=args.enable_log_outputs,
             enable_log_deltas=args.enable_log_deltas,
-            default_chat_template_kwargs=default_chat_template_kwargs,
             is_reasoning_model=args.cohere_is_reasoning_model,
         )
         if CohereServingChatV2 is not None and "generate" in supported_tasks

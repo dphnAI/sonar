@@ -58,7 +58,6 @@ from sonar.logprobs import Logprob, PromptLogprobs
 from sonar.outputs import CompletionOutput
 from sonar.parser import Parser, ParserManager
 from sonar.renderers import BaseRenderer
-from sonar.renderers.chat_utils import ChatTemplateContentFormatOption
 from sonar.tokenizers import TokenizerLike
 from sonar.tokenizers.detokenizer_utils import (
     INITIAL_INCREMENTAL_DETOKENIZATION_OFFSET,
@@ -67,7 +66,6 @@ from sonar.tokenizers.detokenizer_utils import (
     get_leading_space_marker,
 )
 from sonar.utils.async_utils import make_async
-from sonar.utils.mistral import is_mistral_tokenizer
 from sonar.v1.engine.detokenizer import check_stop_strings, uses_fast_detokenizer
 
 logger = init_logger(__name__)
@@ -80,17 +78,12 @@ class OnlineDerenderer:
         renderer: BaseRenderer,
         *,
         request_logger: RequestLogger | None,
-        chat_template: str | None,
-        chat_template_content_format: ChatTemplateContentFormatOption,
-        trust_request_chat_template: bool = False,
         response_role: str = "assistant",
         enable_auto_tools: bool = False,
         exclude_tools_when_tool_choice_none: bool = False,
         tool_parser: str | None = None,
         reasoning_parser: str | None = None,
         tool_strict_level: str | None = None,
-        default_chat_template_kwargs: dict[str, Any] | None = None,
-        reasoning_effort_map: dict[str, str] | None = None,
         log_error_stack: bool = False,
         return_tokens_as_token_ids: bool = False,
     ) -> None:
@@ -126,12 +119,6 @@ class OnlineDerenderer:
         # `usage.completion_tokens_details` only when a reasoning parser
         # is configured.
         self.include_reasoning_tokens_details = bool(reasoning_parser)
-
-        self.chat_template = chat_template
-        self.chat_template_content_format: ChatTemplateContentFormatOption = chat_template_content_format
-        self.default_chat_template_kwargs: dict[str, Any] = default_chat_template_kwargs or {}
-        self.reasoning_effort_map: dict[str, str] = reasoning_effort_map or {}
-        self.trust_request_chat_template = trust_request_chat_template
 
         self.log_error_stack = log_error_stack
         self.supports_browsing = False
@@ -292,7 +279,12 @@ class OnlineDerenderer:
         reasoning_tokens = 0
 
         has_parser = self.parser is not None and chat_request is not None
-        skip_special, spaces_between = _decode_params(tokenizer, chat_request, preserve_special=has_parser)
+        skip_special, spaces_between = _decode_params(
+            tokenizer,
+            chat_request,
+            preserve_special=has_parser,
+            is_mistral=self.renderer.is_mistral_tokenizer,
+        )
         seed_ids = prompt_token_ids if prompt_token_ids is not None else generate_response.prompt_token_ids
         # Choices continue the same prompt, so they share one seeded window.
         seed_state = _seed_stream_state(
@@ -515,15 +507,7 @@ class OnlineDerenderer:
     def _resolve_chat_template_kwargs(self, chat_request: ChatCompletionRequest) -> dict[str, Any]:
         if self.use_harmony:
             return {}
-        return (
-            chat_request.build_chat_params(
-                self.chat_template,
-                self.chat_template_content_format,
-                self.reasoning_effort_map,
-            )
-            .with_defaults(self.default_chat_template_kwargs)
-            .chat_template_kwargs
-        )
+        return self.renderer.resolve_chat_params(chat_request.build_chat_params()).chat_template_kwargs
 
     def _parse_and_assemble(
         self,
@@ -878,7 +862,12 @@ class OnlineDerenderer:
         # across both the replay and current chunk phases (via `nonlocal`)
         # so multi-byte characters split across that boundary still decode
         # correctly. Discarded once the call returns.
-        skip_special, spaces_between = _decode_params(tokenizer, chat_request, preserve_special=True)
+        skip_special, spaces_between = _decode_params(
+            tokenizer,
+            chat_request,
+            preserve_special=True,
+            is_mistral=self.renderer.is_mistral_tokenizer,
+        )
         detok_state = _seed_stream_state(tokenizer, prompt_token_ids, skip_special_tokens=skip_special)
 
         def _replay(token_ids: list[int], chunk_lens: list[int]) -> None:
@@ -1268,6 +1257,8 @@ def _decode_params(
     tokenizer: TokenizerLike,
     request: ChatCompletionRequest | CompletionRequest | None,
     preserve_special: bool = False,
+    *,
+    is_mistral: bool = False,
 ) -> tuple[bool, bool]:
     """Derive `(skip_special_tokens, spaces_between_special_tokens)` the way
     the engine does (`IncrementalDetokenizer`).
@@ -1276,14 +1267,12 @@ def _decode_params(
         tokenizer: Picks the engine's fast or slow detokenizer rules.
         request: The original request, if the caller supplied one.
         preserve_special: Keep special tokens so a parser can see markers.
-            The serving side does this via `adjust_request`, except for
-            `MistralTokenizer`, which keeps the parser's markers when skipping.
+        is_mistral: The tokenizer keeps parser markers even when skipping
+            special tokens.
 
     """
     skip_special = (
-        False
-        if preserve_special and not is_mistral_tokenizer(tokenizer)
-        else (request is None or request.skip_special_tokens is not False)
+        False if preserve_special and not is_mistral else (request is None or request.skip_special_tokens is not False)
     )
     spaces_between = request.spaces_between_special_tokens if request is not None else True
     # Only the fast detokenizer forces spaces on when skipping special tokens.

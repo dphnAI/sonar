@@ -1,15 +1,30 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+from collections.abc import Iterator
 from types import SimpleNamespace
+from typing import cast
 
 import pytest
 
+from tests.entrypoints.openai.chat_completion.test_serving_chat import (
+    MockModelConfig,
+    MockParallelConfig,
+    MockSonarConfig,
+)
 from sonar import PoolingParams
 from sonar.entrypoints.pooling.base.io_processor import PoolingIOProcessor
-from sonar.entrypoints.pooling.types import OfflineEncodeInputsContext
-from sonar.exceptions import SonarValidationError
+from sonar.entrypoints.pooling.base.protocol import ChatRequestOptionsMixin
+from sonar.entrypoints.pooling.classify.protocol import ClassificationChatRequest
+from sonar.entrypoints.pooling.types import (
+    EncodeChatRenderParams,
+    OfflineEncodeInputsContext,
+    PoolingServeContext,
+)
+from sonar.exceptions import SONARValidationError
 from sonar.renderers import TokenizeParams
+from sonar.renderers.hf import HfRenderer
+from sonar.renderers.types import ChatTemplateConfig
 
 
 @pytest.fixture
@@ -17,9 +32,23 @@ def processor() -> PoolingIOProcessor:
     return object.__new__(PoolingIOProcessor)
 
 
-def test_rejects_untrusted_request_chat_template(processor: PoolingIOProcessor):
-    with pytest.raises(SonarValidationError) as exc_info:
-        processor._validate_chat_template("template", None, False)
+@pytest.fixture
+def renderer() -> Iterator[HfRenderer]:
+    renderer = HfRenderer(
+        MockSonarConfig(MockModelConfig(), parallel_config=MockParallelConfig()),
+        tokenizer=None,
+    )
+    try:
+        yield renderer
+    finally:
+        renderer.shutdown()
+
+
+def test_rejects_untrusted_request_chat_template(renderer: HfRenderer):
+    processor = PoolingIOProcessor(renderer.config, renderer, None)
+    request = ChatRequestOptionsMixin(chat_template="template")
+    with pytest.raises(SONARValidationError) as exc_info:
+        processor._resolve_chat_params(request.build_chat_params())
 
     assert str(exc_info.value) == (
         "Chat template is passed with request, but "
@@ -28,6 +57,53 @@ def test_rejects_untrusted_request_chat_template(processor: PoolingIOProcessor):
     )
     assert exc_info.value.parameter is None
     assert exc_info.value.value is None
+
+
+def test_pooling_chat_uses_explicit_template_config(renderer: HfRenderer):
+    renderer.set_chat_template_config(ChatTemplateConfig(chat_template="server"))
+    config = ChatTemplateConfig(
+        chat_template="pooling",
+        chat_template_content_format="string",
+        trust_request_chat_template=True,
+        default_chat_template_kwargs={"enable_thinking": False},
+    )
+    processor = PoolingIOProcessor(renderer.config, renderer, config)
+
+    request = ChatRequestOptionsMixin(chat_template="")
+    params = processor._resolve_chat_params(request.build_chat_params())
+
+    assert params.chat_template == "pooling"
+    assert params.chat_template_content_format == "string"
+    assert params.chat_template_kwargs["enable_thinking"] is False
+
+
+def test_pooling_chat_uses_current_renderer_config(renderer: HfRenderer):
+    renderer.set_chat_template_config(ChatTemplateConfig(chat_template="first"))
+    processor = PoolingIOProcessor(renderer.config, renderer, None)
+    request = ClassificationChatRequest(messages=[{"role": "user", "content": "Hi"}])
+    ctx = PoolingServeContext(
+        request=request,
+        model_name="test-model",
+        request_id="test",
+        pooling_params=request.to_pooling_params(),
+        lora_request=None,
+        priorities=None,
+        prompt_extras=None,
+    )
+
+    (first,) = processor.get_request_factory_online(ctx)
+    first = cast(EncodeChatRenderParams, first)
+    assert first["chat_params"].chat_template == "first"
+
+    renderer.set_chat_template_config(ChatTemplateConfig(chat_template="second"))
+    (second,) = processor.get_request_factory_online(ctx)
+    second = cast(EncodeChatRenderParams, second)
+    assert second["chat_params"].chat_template == "second"
+
+    renderer.set_chat_template_config(None)
+    (cleared,) = processor.get_request_factory_online(ctx)
+    cleared = cast(EncodeChatRenderParams, cleared)
+    assert cleared["chat_params"].chat_template is None
 
 
 def test_rejects_mismatched_pooling_params(processor: PoolingIOProcessor):
@@ -78,10 +154,6 @@ def test_qwen3_reranker_warns_without_chat_template(monkeypatch):
         "sonar.model_executor.models.interfaces.supports_score_template",
         lambda *_: False,
     )
-    monkeypatch.setattr(
-        "sonar.entrypoints.pooling.scoring.io_processor.is_mistral_tokenizer",
-        lambda *_: False,
-    )
 
     mock_logger = MagicMock()
     monkeypatch.setattr(
@@ -100,7 +172,7 @@ def test_qwen3_reranker_warns_without_chat_template(monkeypatch):
     sonar_config = MagicMock(model_config=model_config)
     tokenizer = MagicMock()
     tokenizer.pad_token_id = 0
-    renderer = MagicMock()
+    renderer = MagicMock(is_mistral_tokenizer=False)
     renderer.get_tokenizer.return_value = tokenizer
     chat_template_config = MagicMock(chat_template=None)
 
@@ -126,10 +198,6 @@ def test_qwen3_vl_reranker_warns_with_vl_template(monkeypatch):
         "sonar.model_executor.models.interfaces.supports_score_template",
         lambda *_: False,
     )
-    monkeypatch.setattr(
-        "sonar.entrypoints.pooling.scoring.io_processor.is_mistral_tokenizer",
-        lambda *_: False,
-    )
 
     mock_logger = MagicMock()
     monkeypatch.setattr(
@@ -148,7 +216,7 @@ def test_qwen3_vl_reranker_warns_with_vl_template(monkeypatch):
     sonar_config = MagicMock(model_config=model_config)
     tokenizer = MagicMock()
     tokenizer.pad_token_id = 0
-    renderer = MagicMock()
+    renderer = MagicMock(is_mistral_tokenizer=False)
     renderer.get_tokenizer.return_value = tokenizer
     chat_template_config = MagicMock(chat_template=None)
 
@@ -174,10 +242,6 @@ def test_qwen3_reranker_no_warning_when_template_provided(monkeypatch):
         "sonar.model_executor.models.interfaces.supports_score_template",
         lambda *_: False,
     )
-    monkeypatch.setattr(
-        "sonar.entrypoints.pooling.scoring.io_processor.is_mistral_tokenizer",
-        lambda *_: False,
-    )
 
     mock_logger = MagicMock()
     monkeypatch.setattr(
@@ -196,7 +260,7 @@ def test_qwen3_reranker_no_warning_when_template_provided(monkeypatch):
     sonar_config = MagicMock(model_config=model_config)
     tokenizer = MagicMock()
     tokenizer.pad_token_id = 0
-    renderer = MagicMock()
+    renderer = MagicMock(is_mistral_tokenizer=False)
     renderer.get_tokenizer.return_value = tokenizer
     chat_template_config = MagicMock(chat_template="custom template")
 

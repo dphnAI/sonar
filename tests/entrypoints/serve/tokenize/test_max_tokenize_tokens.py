@@ -191,7 +191,7 @@ def _build_harmony_online_renderer() -> OnlineRenderer:
     model_config.max_model_len = 8192
     model_config.max_tokenize_tokens = None
 
-    renderer = MagicMock()
+    renderer = MagicMock(chat_template_config=None)
     renderer.tokenizer = MagicMock()
     renderer.get_tokenizer.return_value = renderer.tokenizer
 
@@ -199,8 +199,6 @@ def _build_harmony_online_renderer() -> OnlineRenderer:
         model_config=model_config,
         renderer=renderer,
         request_logger=None,
-        chat_template=None,
-        chat_template_content_format="auto",
     )
 
 
@@ -213,7 +211,7 @@ def test_harmony_tokenize_and_count_tokens_max_limit():
     model_config.max_model_len = 8192
     model_config.max_tokenize_tokens = None
 
-    renderer = MagicMock()
+    renderer = MagicMock(chat_template_config=None)
     renderer.tokenizer = MagicMock()
     renderer.get_tokenizer.return_value = renderer.tokenizer
 
@@ -221,8 +219,6 @@ def test_harmony_tokenize_and_count_tokens_max_limit():
         model_config=model_config,
         renderer=renderer,
         request_logger=None,
-        chat_template=None,
-        chat_template_content_format="auto",
     )
     assert online_renderer.use_harmony is True
 
@@ -234,8 +230,6 @@ def test_harmony_tokenize_and_count_tokens_max_limit():
     serving_tok = ServingTokenization(
         models=models,
         online_renderer=online_renderer,
-        chat_template=None,
-        chat_template_content_format="auto",
         max_tokenize_tokens=3,
     )
 
@@ -248,8 +242,6 @@ def test_harmony_tokenize_and_count_tokens_max_limit():
         response_role="assistant",
         online_renderer=online_renderer,
         request_logger=None,
-        chat_template=None,
-        chat_template_content_format="auto",
         max_tokenize_tokens=3,
     )
 
