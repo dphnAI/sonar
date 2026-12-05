@@ -3,7 +3,7 @@
 import itertools
 import time
 from collections import defaultdict, deque
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import replace
 from math import lcm
 from typing import Any
@@ -50,7 +50,7 @@ from sonar.v1.core.hybrid_checkpoint.manager import HybridCheckpointManager, che
 from sonar.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager
 from sonar.v1.core.kv_cache_metrics import KVCacheMetricsCollector
 from sonar.v1.core.kv_cache_utils import KVCacheBlock
-from sonar.v1.core.queueguard import QueueGuard
+from sonar.v1.core.sched.dp_prefill_hold import PrefillHold
 from sonar.v1.core.sched.interface import PauseState, SchedulerInterface
 from sonar.v1.core.sched.output import (
     CachedRequestData,
@@ -61,6 +61,7 @@ from sonar.v1.core.sched.output import (
     SchedulerOutput,
 )
 from sonar.v1.core.sched.pp_utils import PPMicrobatchCap
+from sonar.v1.core.sched.prefill_utils import WaitingPrefillEstimator
 from sonar.v1.core.sched.request_queue import (
     RequestQueue,
     SchedulingPolicy,
@@ -385,6 +386,13 @@ class Scheduler(SchedulerInterface):
         # prefill batch fully drained the waiting queue. Prefill throttling
         # is disabled in this case.
         self.prefill_capacity_bound = False
+        # Whether the last release stopped for lack of KV blocks, or preempted.
+        self.prefill_kv_stopped = False
+        # Shared by the scheduling policies that size decisions from the
+        # prefill backlog.
+        self.prefill_estimator = WaitingPrefillEstimator(self.kv_cache_manager, self.prefix_replay_tokens)
+        # Cross-DP prefill hold; replaces `throttle_prefills` when set.
+        self.prefill_hold = PrefillHold(self) if self.scheduler_config.enable_prefill_hold else None
         self.scheduler_reserve_full_isl = self.scheduler_config.scheduler_reserve_full_isl
         # Cache-aware admission needs a prefix cache to consult, and reorders by
         # position, which only a FCFS queue has.
@@ -796,24 +804,16 @@ class Scheduler(SchedulerInterface):
 
         # DP prefill balancing: on a throttled (non-cadence-aligned) step, defer
         # all prefill compute unless saturated.
-        defer_prefills = (throttle_prefills and not self.prefill_capacity_bound) and any(
-            not r.is_prefill_chunk for r in self.running
-        )
+        hold = self.prefill_hold
+        defer_prefills = (
+            hold.hold if hold is not None else throttle_prefills and not self.prefill_capacity_bound
+        ) and any(not r.is_prefill_chunk for r in self.running)
 
         # `long_prefill_token_threshold` exists to stop a long prefill from
         # starving other requests of the token budget. When it is the only
         # request there is nobody to starve, so let it use the whole budget.
         num_running, num_waiting = self.get_request_counts()
-        num_eligible_reqs = num_running + num_waiting
-        long_prefill_token_threshold = (
-            self.scheduler_config.long_prefill_token_threshold
-            if self.scheduler_config.enable_chunked_prefill and num_eligible_reqs > 1
-            else 0
-        )
-        if long_prefill_token_threshold > 0 and self.adaptive_long_prefill_threshold:
-            # Floor the cap at a fair share of the input budget so it never
-            # cuts a request below max_num_batched_tokens / num requests.
-            long_prefill_token_threshold = max(long_prefill_token_threshold, input_budget // num_eligible_reqs)
+        long_prefill_token_threshold = self._effective_long_prefill_threshold(num_running + num_waiting)
 
         # First, schedule the RUNNING requests.
         req_index = 0
@@ -1071,6 +1071,7 @@ class Scheduler(SchedulerInterface):
             assert len(scheduled_loras) <= self.lora_config.max_loras
 
         # Next, schedule the WAITING requests.
+        stopped_on_kv = bool(preempted_reqs)
         if not preempted_reqs and self._pause_state != PauseState.PAUSED_ALL:
             if self.cache_aware_window and not defer_prefills:
                 self._reorder_waiting_by_cached_prefix()
@@ -1490,6 +1491,7 @@ class Scheduler(SchedulerInterface):
                     # manager
                     if request.has_encoder_inputs:
                         self.encoder_cache_manager.free(request)
+                    stopped_on_kv = True
                     break
 
                 # KVTransfer: the connector uses this info to determine
@@ -1635,6 +1637,8 @@ class Scheduler(SchedulerInterface):
             if not defer_prefills:
                 _, num_waiting = self.get_request_counts()
                 self.prefill_capacity_bound = num_waiting > len(self.deferred_waiting)
+        if not defer_prefills:
+            self.prefill_kv_stopped = stopped_on_kv
 
         # Check if the scheduling constraints are satisfied.
         total_num_scheduled_tokens = sum(num_scheduled_tokens.values())
@@ -1780,6 +1784,8 @@ class Scheduler(SchedulerInterface):
         if self.defer_block_free and total_num_scheduled_tokens > 0:
             self.sched_step_seq += 1
 
+        if hold is not None:
+            hold.on_scheduled(scheduler_output, self.requests)
         with record_function_or_nullcontext("schedule: update_after_schedule"):
             self._update_after_schedule(scheduler_output)
         if self.skip_idle_steps and not total_num_scheduled_tokens and not self._has_decode_awaiting_cadence():
@@ -2292,6 +2298,9 @@ class Scheduler(SchedulerInterface):
         cudagraph_stats = model_runner_output.cudagraph_stats
         if self.aux_output_connector is not None:
             self.aux_output_connector.objects_dropped(model_runner_output.aux_dropped_objects)
+
+        if self.prefill_hold is not None:
+            self.prefill_hold.on_step_finished(scheduler_output)
 
         # Every GPU write enqueued by this and earlier steps has completed, so it is
         # safe to return deferred-free blocks to the pool.
@@ -3071,6 +3080,25 @@ class Scheduler(SchedulerInterface):
             if self.ec_connector is not None:
                 self.ec_connector.on_new_request(request)
 
+    def _effective_long_prefill_threshold(self, num_eligible_reqs: int) -> int:
+        scheduler_config = self.scheduler_config
+        if not scheduler_config.enable_chunked_prefill or num_eligible_reqs <= 1:
+            return 0
+        threshold = scheduler_config.long_prefill_token_threshold
+        if threshold <= 0 or not self.adaptive_long_prefill_threshold:
+            return threshold
+        # Floor the cap at a fair share of the input budget so it never
+        # cuts a request below max_num_batched_tokens / num requests.
+        max_num_batched_tokens = scheduler_config.max_num_batched_tokens
+        return max(threshold, max_num_batched_tokens // num_eligible_reqs)
+
+    def collect_dp_state(self) -> Sequence[float] | None:
+        return None if self.prefill_hold is None else self.prefill_hold.local_row()
+
+    def update_dp_state(self, scheduler_states: list[list[float]], all_idle: bool) -> None:
+        if self.prefill_hold is not None:
+            self.prefill_hold.on_dp_sync(scheduler_states, idle=all_idle)
+
     def finish_requests(self, request_ids: str | Iterable[str] | None, finished_status: RequestStatus) -> list[Request]:
         """Handles the finish signal from outside the scheduler.
 
@@ -3645,6 +3673,19 @@ class Scheduler(SchedulerInterface):
         elif request.num_computed_tokens == request.num_tokens:
             request.num_computed_tokens = request.num_tokens - 1
         self.finished_recving_kv_req_ids.remove(request.request_id)
+
+    def _can_start_waiting(self, request: Request) -> bool:
+        """Whether `_handle_blocked_waiting_request` and the stale-output guard
+        would let `request` proceed, without promoting it."""
+        if request.num_stale_output_tokens and not request.drop_stale_output:
+            return False
+        if request.status == RequestStatus.WAITING_FOR_REMOTE_KVS:
+            return request.request_id in self.finished_recving_kv_req_ids
+        if request.status == RequestStatus.WAITING_FOR_STRUCTURED_OUTPUT_GRAMMAR:
+            struct_output_req = request.structured_output_request
+            grammar = struct_output_req.grammar if struct_output_req else None
+            return grammar is not None and not isinstance(grammar, Exception)
+        return request.status != RequestStatus.WAITING_FOR_STREAMING_REQ
 
     def _handle_blocked_waiting_request(self, request: Request) -> bool:
         """Returns True if scheduling of this request should proceed, False if

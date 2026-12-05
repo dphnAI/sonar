@@ -4,7 +4,6 @@ import itertools
 from typing import TYPE_CHECKING
 
 from sonar.utils.math_utils import cdiv
-from sonar.v1.core.sched.prefill_utils import WaitingPrefillEstimator
 from sonar.v1.request import RequestStatus
 
 if TYPE_CHECKING:
@@ -20,7 +19,6 @@ class PPMicrobatchCap:
         self.scheduler = scheduler
         self.pp_size = pp_size
         self.min_tokens = min_tokens
-        self.prefill_estimator = WaitingPrefillEstimator(scheduler.kv_cache_manager)
 
     @classmethod
     def create(cls, scheduler: "Scheduler", pp_size: int) -> "PPMicrobatchCap | None":
@@ -57,7 +55,7 @@ class PPMicrobatchCap:
             for request in scheduler.running
             if request.num_computed_tokens >= request.num_prompt_tokens and not scheduler._needs_no_more_steps(request)
         )
-        num_prefill_tokens = self.prefill_estimator.num_prefill_tokens
+        num_prefill_tokens = scheduler.prefill_estimator.num_prefill_tokens
         for request in itertools.chain(*waiting_queues):
             if prefill >= budget * self.pp_size:
                 break  # cap already at the full budget
