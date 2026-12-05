@@ -1181,15 +1181,18 @@ def launch_core_engines(
             enable_wave_coordination=sonar_config.model_config.is_moe,
             logging_config=sonar_config.logging_config,
         )
-
-        addresses.coordinator_input, addresses.coordinator_output = coordinator.get_engine_socket_addresses()
-        addresses.frontend_stats_publish_address = coordinator.get_stats_publish_address()
-
         logger.info("Started DP Coordinator process (PID: %d)", coordinator.proc.pid)
         if coord_store is not None:
             coordinator._coord_store = coord_store
     else:
         coordinator = None
+
+    def wait_for_coordinator() -> None:
+        # Called after starting the engines, so they overlap coordinator startup.
+        if coordinator is not None:
+            coordinator.wait_for_startup()
+            addresses.coordinator_input, addresses.coordinator_output = coordinator.get_engine_socket_addresses()
+            addresses.frontend_stats_publish_address = coordinator.get_stats_publish_address()
 
     # Hold a coordination TCPStore (alive for this frame) so engines pick DP
     # master ports at bind time; pre-allocated ports can be taken before use.
@@ -1207,6 +1210,7 @@ def launch_core_engines(
 
     if parallel_config.data_parallel_backend == "ray":
         logger.info("Starting ray-based data parallel backend")
+        wait_for_coordinator()
 
         engine_actor_manager = CoreEngineActorManager(
             sonar_config=sonar_config,
@@ -1275,6 +1279,13 @@ def launch_core_engines(
             )
         else:
             local_engine_manager = None
+
+        try:
+            wait_for_coordinator()
+        except BaseException:
+            if local_engine_manager is not None:
+                local_engine_manager.shutdown()
+            raise
 
         if coord_store is not None and coordinator is None and (local_engine_manager is not None):
             local_engine_manager._coord_store = coord_store
