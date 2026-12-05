@@ -971,11 +971,18 @@ class QwenGatedDeltaNetAttention(GatedDeltaNetAttention):
                 self.requires_grid_checkpoint_alignment = True
             elif self.gdn_prefill_backend in ("triton", "aiter_flydsl") and current_platform.is_cuda_alike():
                 self._checkpoint_alignment = FLA_CHUNK_SIZE
+            elif current_platform.is_cpu() and not self.num_spec and not self.cache_config.use_replayssm:
+                # The native kernel saves states on its chunk boundaries.
+                self._checkpoint_alignment = FLA_CHUNK_SIZE
             elif self.gdn_prefill_backend == "sycl":
                 from sonar._xpu_ops import SYCL_GDN_CHECKPOINT_ALIGNMENT
 
                 self._checkpoint_alignment = SYCL_GDN_CHECKPOINT_ALIGNMENT
-        if self._checkpoint_alignment is not None and self.gdn_prefill_backend != "sycl":
+        if (
+            self._checkpoint_alignment is not None
+            and self.gdn_prefill_backend != "sycl"
+            and not current_platform.is_cpu()
+        ):
             self._max_num_batched_tokens = sonar_config.scheduler_config.max_num_batched_tokens
             self._checkpoint_exporter = MambaPrefillCheckpointExporter(state_len=self.conv_kernel_size - 1)
         self.enable_packed_recurrent_decode = envs.SONAR_ENABLE_FLA_PACKED_RECURRENT_DECODE and self.beta_scale == 1.0
