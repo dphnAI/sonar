@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Tests for mamba attention backend selectors."""
 
+from functools import partial
 from types import SimpleNamespace
 
 import pytest
@@ -34,6 +35,7 @@ def test_replayssm_does_not_reserve_speculative_state_blocks(use_replayssm, expe
         is_kv_cache_tp_replicated=False,
         use_flashinfer_replayssm=False,
     )
+    layer.get_kv_cache_spec = partial(MambaBase.get_kv_cache_spec, layer)
     sonar_config = SimpleNamespace(
         cache_config=SimpleNamespace(
             mamba_block_size=1,

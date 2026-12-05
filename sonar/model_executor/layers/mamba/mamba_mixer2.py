@@ -8,7 +8,7 @@ import torch
 from torch import nn
 
 from sonar.compilation.breakable_cudagraph import eager_break_during_capture
-from sonar.config import CacheConfig, ModelConfig, get_current_sonar_config
+from sonar.config import CacheConfig, ModelConfig, SonarConfig, get_current_sonar_config
 from sonar.config.mamba import MambaBackendEnum
 from sonar.distributed import (
     divide,
@@ -30,6 +30,7 @@ from sonar.model_executor.layers.mamba.checkpoint import MambaPrefillCheckpointE
 from sonar.model_executor.layers.mamba.mamba_utils import (
     MambaStateDtypeCalculator,
     MambaStateShapeCalculator,
+    create_conv_temporal_state_spec,
     is_conv_state_dim_first,
 )
 from sonar.model_executor.layers.mamba.ops.causal_conv1d import (
@@ -73,6 +74,7 @@ from sonar.utils.torch_utils import (
 )
 from sonar.v1.attention.backends.mamba2_attn import Mamba2AttentionMetadata
 from sonar.v1.attention.backends.registry import MambaAttentionBackendEnum
+from sonar.v1.kv_cache_interface import MambaSpec
 
 logger = init_logger(__name__)
 
@@ -1161,6 +1163,17 @@ class MambaMixer2(MambaBase, PluggableLayer):
                 num_speculative_tokens=self.num_spec,
             )
         return base_shape
+
+    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> MambaSpec:
+        spec = super().get_kv_cache_spec(sonar_config)
+        if len(spec.shapes) != 2:
+            return spec
+        # The conv state is `x | B | C`, with `x` as long as the
+        # `[heads, head_dim, state]` temporal state's heads.
+        conv, temporal = spec.shapes
+        x = temporal[0] * temporal[1]
+        groups = (conv[0 if is_conv_state_dim_first() else 1] - x) // 2
+        return create_conv_temporal_state_spec(spec, {"x": x, "B": groups, "C": groups})
 
     @property
     def mamba_type(self) -> MambaAttentionBackendEnum:

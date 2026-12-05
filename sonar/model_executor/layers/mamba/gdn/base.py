@@ -14,9 +14,12 @@ from sonar.model_executor.custom_op import PluggableLayer
 from sonar.model_executor.layers.mamba.abstract import MambaBase
 from sonar.model_executor.layers.mamba.mamba_utils import (
     MambaStateDtypeCalculator,
+    create_conv_temporal_state_spec,
+    is_conv_state_dim_first,
 )
 from sonar.model_executor.models.utils import extract_layer_index
 from sonar.v1.attention.backends.registry import MambaAttentionBackendEnum
+from sonar.v1.kv_cache_interface import MambaSpec
 
 
 class GatedDeltaNetAttention(PluggableLayer, MambaBase):
@@ -41,6 +44,17 @@ class GatedDeltaNetAttention(PluggableLayer, MambaBase):
         self.quant_config = sonar_config.quant_config
         self.speculative_config = sonar_config.speculative_config
         self.num_spec = self.speculative_config.num_speculative_tokens if self.speculative_config else 0
+
+    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> MambaSpec:
+        spec = super().get_kv_cache_spec(sonar_config)
+        if len(spec.shapes) != 2:
+            return spec
+        # The conv state is `Q | K | V`, `dim(Q) == dim(K)`, with `V` as long
+        # as the `[v_heads, v_dim, k_dim]` temporal state's heads.
+        conv, temporal = spec.shapes
+        value = temporal[0] * temporal[1]
+        key = (conv[0 if is_conv_state_dim_first() else 1] - value) // 2
+        return create_conv_temporal_state_spec(spec, {"q": key, "k": key, "v": value})
 
     @property
     def mamba_type(self) -> MambaAttentionBackendEnum:
