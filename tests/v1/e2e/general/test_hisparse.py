@@ -7,6 +7,8 @@ import prometheus_client
 import pytest
 import torch
 
+from tests.conftest import SonarRunner, narrow_dummy_fp8_init
+from tests.utils import create_new_process_for_each_test
 from sonar.config import AttentionConfig, HiSparseConfig, KVTransferConfig
 from sonar.distributed.kv_transfer.kv_connector.v1.hisparse.connector import (
     HiSparseConnector,
@@ -38,11 +40,6 @@ HF_OVERRIDES = {
     "num_experts_per_tok": 2,
     "index_topk": 128,
 }
-
-
-# Compares greedy tokens across paths that are not bitwise equivalent (cold vs.
-# restored prefix, batched vs. single, two engines).
-pytestmark = pytest.mark.usefixtures("narrow_dummy_fp8_weights")
 
 
 def _shrink_config(config):
@@ -118,7 +115,7 @@ def _get_hisparse_worker(runner: SonarRunner) -> HiSparseConnectorWorker:
         pytest.param(False, "FLASH_ATTN_MLA_SPARSE_FA4", id="standalone-fa4"),
     ],
 )
-@fork_new_process_for_each_test
+@create_new_process_for_each_test()
 def test_hisparse_spill_and_prefix_restore(
     monkeypatch: pytest.MonkeyPatch,
     sonar_runner: type[SonarRunner],
@@ -136,7 +133,7 @@ def test_hisparse_spill_and_prefix_restore(
     if attention_backend and not current_platform.is_device_capability_family(100):
         pytest.skip("FA4 sparse MLA requires SM 10.x")
 
-    monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
+    narrow_dummy_fp8_init(monkeypatch)
     monkeypatch.setenv("SONAR_DEEP_GEMM_WARMUP", "skip")
 
     target = [1000 + i % 64 for i in range(257)]
@@ -282,7 +279,7 @@ def test_hisparse_spill_and_prefix_restore(
     current_platform.get_hisparse_backend_cls() is None,
     reason="HiSparse is not supported on this platform",
 )
-@fork_new_process_for_each_test
+@create_new_process_for_each_test()
 def test_hisparse_extensible_kv_cache(
     monkeypatch: pytest.MonkeyPatch,
     sonar_runner: type[SonarRunner],
@@ -295,7 +292,7 @@ def test_hisparse_extensible_kv_cache(
     host memory, and the caches passed to connectors match the fixed path's.
     """
     _skip_without_sparse_mla()
-    monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
+    narrow_dummy_fp8_init(monkeypatch)
     monkeypatch.setenv("SONAR_DEEP_GEMM_WARMUP", "skip")
 
     def shrink_config(config):
@@ -356,14 +353,14 @@ def test_hisparse_extensible_kv_cache(
     current_platform.get_hisparse_backend_cls() is None,
     reason="HiSparse is not supported on this platform",
 )
-@fork_new_process_for_each_test
+@create_new_process_for_each_test()
 def test_hisparse_host_exhaustion_defers_requests(
     monkeypatch: pytest.MonkeyPatch,
     sonar_runner: type[SonarRunner],
 ):
     """A full host pool defers requests instead of leaving pages GPU-only."""
     _skip_without_sparse_mla()
-    monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
+    narrow_dummy_fp8_init(monkeypatch)
     monkeypatch.setenv("SONAR_DEEP_GEMM_WARMUP", "skip")
     prompts = [[1000 + request_idx * 64 + i % 64 for i in range(257)] for request_idx in range(3)]
     with sonar_runner(
@@ -428,14 +425,14 @@ def test_hisparse_host_exhaustion_defers_requests(
     current_platform.get_hisparse_backend_cls() is None,
     reason="HiSparse is not supported on this platform",
 )
-@fork_new_process_for_each_test
+@create_new_process_for_each_test()
 def test_hisparse_terminal_prefix_reuse(
     monkeypatch: pytest.MonkeyPatch,
     sonar_runner: type[SonarRunner],
 ):
     """Finished requests publish mirrored host KV after a late acknowledgement."""
     _skip_without_sparse_mla()
-    monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
+    narrow_dummy_fp8_init(monkeypatch)
     monkeypatch.setenv("SONAR_DEEP_GEMM_WARMUP", "skip")
     target = [1000 + i % 64 for i in range(257)]
     sampling = SamplingParams(temperature=0, max_tokens=1, ignore_eos=True)
