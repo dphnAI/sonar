@@ -10,12 +10,18 @@ from sonar.forward_context import get_forward_context
 from sonar.models.hy_v4.nvidia.flashmla_sparse import HYV4FlashMLASparseBackend
 from sonar.triton_utils import tl, triton
 from sonar.utils.math_utils import round_up
-from sonar.v1.attention.backend import AttentionCGSupport
+from sonar.v1.attention.backend import AttentionCGSupport, max_decode_query_len
 from sonar.v1.attention.backends.mla.flashmla_sparse import FlashMLASparseMetadataBuilder
 
 
 class FlashSparseMetadataBuilder(FlashMLASparseMetadataBuilder):
     _cudagraph_support = AttentionCGSupport.UNIFORM_BATCH
+    require_uniform_decodes = False
+
+    @classmethod
+    def get_varlen_cudagraph_max_query_len(cls, sonar_config, kv_cache_spec):
+        # Both BF16 and mixed FP8 kernels use device per-token request indices.
+        return max_decode_query_len(sonar_config)
 
     def __init__(self, kv_cache_spec, layer_names, sonar_config, device):
         super().__init__(kv_cache_spec, layer_names, sonar_config, device)
