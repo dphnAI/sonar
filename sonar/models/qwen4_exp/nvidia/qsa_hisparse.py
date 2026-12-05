@@ -200,6 +200,7 @@ class Qwen4ExpQSAHiSparseMetadataBuilder(Qwen4ExpQSAMetadataBuilder):
                     common_attn_metadata.seq_lens[num_decodes:],
                     block_size,
                     hisparse_staging_block_capacity(seq_lens_cpu[num_decodes:], block_size),
+                    first_request=num_decodes,
                 )
             )
         return Qwen4ExpQSAHiSparseMetadata(
