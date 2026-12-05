@@ -93,7 +93,7 @@ def direct_reload_enabled() -> bool:
         return False
     if envs.SONAR_RELOAD_MODE == "auto":
         config = get_current_sonar_config_or_none()
-        if config is None or config.weight_transfer_config is None:
+        if config is None:
             return False
         reason: str | None
         if config.lora_config is not None:
