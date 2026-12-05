@@ -373,3 +373,37 @@ def test_hf_registry_coverage():
     untested_archs = ModelRegistry.get_supported_archs() - HF_EXAMPLE_MODELS.get_supported_archs()
 
     assert not untested_archs, f"Please add the following architectures to `tests/models/registry.py`: {untested_archs}"
+
+
+def test_structural_pp_model_does_not_require_boundary_layout_attribute():
+    from sonar.model_executor.models.interfaces import supports_pp
+
+    class StructuralPPModel:
+        supports_pp = True
+
+        def make_empty_intermediate_tensors(self, batch_size, dtype, device):
+            raise NotImplementedError
+
+        def forward(self, input_ids, positions, *, intermediate_tensors):
+            return intermediate_tensors
+
+    assert supports_pp(StructuralPPModel)
+    assert supports_pp(StructuralPPModel())
+    assert not hasattr(StructuralPPModel(), "pp_intermediate_tensors_are_sequence_sharded")
+
+
+def test_pp_sequence_shard_layout_is_read_through_wrappers():
+    from torch import nn
+
+    from sonar.model_executor.models.interfaces import pp_tensors_are_sequence_sharded
+
+    class Decoder(nn.Module):
+        pp_intermediate_tensors_are_sequence_sharded = True
+
+    class Wrapper(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.language_model = Decoder()
+
+    assert pp_tensors_are_sequence_sharded(Wrapper())
+    assert not pp_tensors_are_sequence_sharded(nn.Linear(1, 1))
