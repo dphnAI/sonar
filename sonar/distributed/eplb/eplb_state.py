@@ -459,11 +459,22 @@ class EplbState:
         model: MixtureOfExperts,
         expert_buffer: list[torch.Tensor] | None,
         group_coordinator: GroupCoordinator,
+        prev_communicator: EplbCommunicator | None = None,
     ) -> EplbCommunicator:
-        """Create the communicator used by a model's EPLB transfers."""
+        """Create the communicator used by a model's EPLB transfers.
+
+        `prev_communicator` is the one being replaced on a reconfiguration, so a
+        backend can reuse its resources. It is None on the first creation.
+        """
         backend = self.parallel_config.eplb_config.communicator
         assert backend is not None
-        return create_eplb_communicator(group_coordinator, backend, model.expert_weights, expert_buffer)
+        return create_eplb_communicator(
+            group_coordinator,
+            backend,
+            model.expert_weights,
+            expert_buffer,
+            prev_communicator=prev_communicator,
+        )
 
     def create_policy(self) -> AbstractEplbPolicy:
         """Create the policy shared by every model in this EPLB state.
@@ -1281,7 +1292,12 @@ class EplbState:
 
     def create_communicator(self, model_config: ModelConfig, group_coordinator: GroupCoordinator) -> EplbCommunicator:
         model_state = self.model_states[hash_config_cached(model_config)]
-        return self.create_model_communicator(model_state.model, model_state.expert_buffer, group_coordinator)
+        return self.create_model_communicator(
+            model_state.model,
+            model_state.expert_buffer,
+            group_coordinator,
+            prev_communicator=model_state.communicator,
+        )
 
     def update_communicator(
         self,
@@ -1289,6 +1305,7 @@ class EplbState:
         communicator: EplbCommunicator,
     ) -> None:
         self.model_states[hash_config_cached(model_config)].communicator = communicator
+        communicator.on_activated()
 
 
 @dataclass(slots=True)
