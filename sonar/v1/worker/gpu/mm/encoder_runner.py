@@ -129,8 +129,7 @@ class EncoderRunner:
         max_mm_items_per_batch = len(dummy_mm_inputs)
 
         logger.info_once(
-            "Encoder cache will be initialized with a budget of %s tokens, "
-            "and profiled with %s %s items of the maximum feature size.",
+            "Encoder cache will be initialized with a budget of %s tokens, and profiled with %s %s items.",
             encoder_budget,
             max_mm_items_per_batch,
             dummy_modality,
