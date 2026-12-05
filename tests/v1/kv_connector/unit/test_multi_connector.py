@@ -11,6 +11,12 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
+from tests.v1.kv_connector.unit.utils import (
+    create_scheduler,
+    create_sonar_config,
+    maybe_update_block_size,
+    set_mtp_config,
+)
 from sonar import LLM, SamplingParams
 from sonar.config import KVTransferConfig
 from sonar.distributed.kv_transfer.kv_connector.factory import KVConnectorFactory
@@ -1440,6 +1446,37 @@ def test_multi_connector_role_follows_children(top_role, child_roles, consumer, 
     )
     assert config.is_kv_consumer is consumer
     assert config.is_kv_producer is producer
+
+
+@pytest.mark.parametrize("multi", [False, True])
+@pytest.mark.parametrize(
+    ("kv_role", "bidirectional", "expected"),
+    [
+        ("kv_consumer", False, True),
+        ("kv_producer", False, False),
+        ("kv_producer", True, True),
+    ],
+)
+def test_nixl_has_unordered_loads(multi, kv_role, bidirectional, expected):
+    connector = "NixlConnector"
+    extra_config = {"bidirectional_kv_xfer": bidirectional}
+    if multi:
+        child = {
+            "kv_connector": connector,
+            "kv_role": kv_role,
+            "kv_connector_extra_config": extra_config,
+        }
+        connector = "MultiConnector"
+        extra_config = {"connectors": [child]}
+    scheduler = create_scheduler(
+        create_sonar_config(
+            kv_connector=connector,
+            kv_role=kv_role,
+            kv_connector_extra_config=extra_config,
+        )
+    )
+    assert scheduler.connector is not None
+    assert scheduler.connector.has_unordered_loads is expected
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="Requires GPU to instantiate LLM")
