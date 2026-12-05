@@ -43,9 +43,18 @@ else()
   # plus the SM90 paged-MQA metadata kernel compiled once for every batch size
   # (sonar-project/DeepGEMM#63), the SM90 mHC prenorm GEMM WGMMA register
   # reuse fix (sonar-project/DeepGEMM#64), and the SM90 FP8 Mega MoE kernel
-  # with 128x128 block scales (sonar-project/DeepGEMM#57).
+  # with 128x128 block scales (sonar-project/DeepGEMM#57), plus the SM90 Mega
+  # MoE task-group L1 warmup deadlock fix (sonar-project/DeepGEMM#66),
+  # upstream's 26/11/26 release (2.9.4, sonar-project/DeepGEMM#71), the SM90
+  # `__fmul2_rn` and SM120 epilogue `apply_values` build fixes
+  # (sonar-project/DeepGEMM#72, #73), the fork code moved into
+  # `deep_gemm/mega_moe/` (sonar-project/DeepGEMM#78), SM100 Mega MoE relu2,
+  # per-expert post-expert RMSNorm and BF16 shared experts
+  # (sonar-project/DeepGEMM#79), 2 KiB dispatch pulls for SM90 FP8 Mega MoE
+  # (sonar-project/DeepGEMM#70), and the device-only `fast_exp_ftz` fix for
+  # the nvcc AOT host pass (sonar-project/DeepGEMM#82).
   # Targets the PyTorch 2.11 stable ABI (requires PyTorch 2.14+ headers at build time) and CPython 3.10 limited API.
-  set(_DEEPGEMM_UPSTREAM_TAG "44cba7d28066182852005c59052f035ebc18e211")
+  set(_DEEPGEMM_UPSTREAM_TAG "e9ba7349966c8fb96d89a2d3475d36d7b62feb7c")
 
   set(_deepgemm_fc_root "${FETCHCONTENT_BASE_DIR}")
   if(NOT _deepgemm_fc_root)
@@ -190,6 +199,11 @@ if(DEEPGEMM_ARCHS)
 
   install(DIRECTORY "${deepgemm_SOURCE_DIR}/deep_gemm/mega/"
     DESTINATION sonar/third_party/deep_gemm/mega
+    COMPONENT _deep_gemm_C
+    FILES_MATCHING PATTERN "*.py")
+
+  install(DIRECTORY "${deepgemm_SOURCE_DIR}/deep_gemm/mega_moe/"
+    DESTINATION sonar/third_party/deep_gemm/mega_moe
     COMPONENT _deep_gemm_C
     FILES_MATCHING PATTERN "*.py")
 
