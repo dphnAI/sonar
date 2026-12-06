@@ -9,12 +9,13 @@ These tests verify:
 3. Error paths — missing tier_type, unknown tier_type, duplicate registration.
 """
 
+import threading
 from importlib.util import find_spec
 from unittest.mock import MagicMock
 
 import pytest
 
-from sonar.v1.kv_offload.tiering.base import SecondaryTierManager
+from sonar.v1.kv_offload.tiering.base import ParentContext, SecondaryTierManager
 from sonar.v1.kv_offload.tiering.example.manager import ExampleSecondaryTierManager
 from sonar.v1.kv_offload.tiering.factory import SecondaryTierFactory
 from sonar.v1.metrics.cache_hit_source import CacheHitSource
@@ -34,7 +35,10 @@ def restore_registry():
 
 def _make_mock_args():
     """Build common mock args for create_secondary_tier."""
-    return MagicMock(), MagicMock()  # primary_kv_view, offloading_spec
+    # A spec-mock cannot stand in for ParentContext: its fields are instance
+    # attributes, which spec introspection does not see.
+    parent_ctx = ParentContext(threading.Lock(), memoryview(bytearray(16)))
+    return parent_ctx, MagicMock()  # parent_ctx, offloading_spec
 
 
 # ---------------------------------------------------------------------------
@@ -73,10 +77,10 @@ def test_example_tier_registered():
 
 def test_create_tier_from_registry():
     """Registered tier_type creates instance with correct tier_type."""
-    primary_kv_view, offloading_spec = _make_mock_args()
+    parent_ctx, offloading_spec = _make_mock_args()
     tier_config = {"type": "example"}
 
-    tier = SecondaryTierFactory.create_secondary_tier(tier_config, primary_kv_view, offloading_spec)
+    tier = SecondaryTierFactory.create_secondary_tier(tier_config, parent_ctx, offloading_spec)
 
     assert isinstance(tier, SecondaryTierManager)
     assert tier.tier_type == "example"
@@ -84,15 +88,13 @@ def test_create_tier_from_registry():
 
 def test_create_multiple_tiers():
     """Multiple tier configs can be created with correct tier_types."""
-    primary_kv_view, offloading_spec = _make_mock_args()
+    parent_ctx, offloading_spec = _make_mock_args()
     configs = [
         {"type": "example", "custom_param": 1},
         {"type": "example", "custom_param": 2},
     ]
 
-    tiers = [
-        SecondaryTierFactory.create_secondary_tier(cfg.copy(), primary_kv_view, offloading_spec) for cfg in configs
-    ]
+    tiers = [SecondaryTierFactory.create_secondary_tier(cfg.copy(), parent_ctx, offloading_spec) for cfg in configs]
 
     assert len(tiers) == 2
     assert all(tier.tier_type == "example" for tier in tiers)
@@ -113,10 +115,10 @@ def test_register_new_tier_type(tier_type):
         "ExampleSecondaryTierManager",
     )
 
-    primary_kv_view, offloading_spec = _make_mock_args()
+    parent_ctx, offloading_spec = _make_mock_args()
     tier = SecondaryTierFactory.create_secondary_tier(
         {"type": tier_type, "custom_param": 99},
-        primary_kv_view,
+        parent_ctx,
         offloading_spec,
     )
 
@@ -133,23 +135,23 @@ def test_register_new_tier_type(tier_type):
 
 def test_missing_tier_type_raises():
     """tier_config without 'type' → ValueError."""
-    primary_kv_view, offloading_spec = _make_mock_args()
+    parent_ctx, offloading_spec = _make_mock_args()
     tier_config: dict[str, str] = {}
 
     with pytest.raises(ValueError, match="must include 'type'"):
-        SecondaryTierFactory.create_secondary_tier(tier_config, primary_kv_view, offloading_spec)
+        SecondaryTierFactory.create_secondary_tier(tier_config, parent_ctx, offloading_spec)
 
 
 def test_unknown_tier_type_raises():
     """Unrecognized tier_type without module_path → ValueError."""
-    primary_kv_view, offloading_spec = _make_mock_args()
+    parent_ctx, offloading_spec = _make_mock_args()
     tier_config = {"type": "nonexistent_tier"}
 
     with pytest.raises(
         ValueError,
         match=r"Unknown secondary tier type.*also set 'module_path'",
     ):
-        SecondaryTierFactory.create_secondary_tier(tier_config, primary_kv_view, offloading_spec)
+        SecondaryTierFactory.create_secondary_tier(tier_config, parent_ctx, offloading_spec)
 
 
 def test_duplicate_registration_raises():
@@ -167,14 +169,14 @@ def test_create_tier_from_module_path():
     """Full end-to-end: create_secondary_tier with module_path."""
     assert "ExampleSecondaryTierManager" not in SecondaryTierFactory._registry
 
-    primary_kv_view, offloading_spec = _make_mock_args()
+    parent_ctx, offloading_spec = _make_mock_args()
     tier_config = {
         "type": "ExampleSecondaryTierManager",
         "module_path": "sonar.v1.kv_offload.tiering.example.manager",
         "custom_param": 42,
     }
 
-    tier = SecondaryTierFactory.create_secondary_tier(tier_config, primary_kv_view, offloading_spec)
+    tier = SecondaryTierFactory.create_secondary_tier(tier_config, parent_ctx, offloading_spec)
 
     assert isinstance(tier, ExampleSecondaryTierManager)
     assert tier.tier_type == "ExampleSecondaryTierManager"
@@ -182,14 +184,14 @@ def test_create_tier_from_module_path():
 
 def test_module_path_invalid_module_raises():
     """Non-existent module_path → ModuleNotFoundError."""
-    primary_kv_view, offloading_spec = _make_mock_args()
+    parent_ctx, offloading_spec = _make_mock_args()
     tier_config = {
         "type": "SomeTier",
         "module_path": "nonexistent.module.path",
     }
 
     with pytest.raises(ModuleNotFoundError):
-        SecondaryTierFactory.create_secondary_tier(tier_config, primary_kv_view, offloading_spec)
+        SecondaryTierFactory.create_secondary_tier(tier_config, parent_ctx, offloading_spec)
 
 
 def test_module_path_not_subclass_raises():

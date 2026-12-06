@@ -7,6 +7,7 @@ without S3 credentials or a live object store. They verify the manager's
 state machine: job submission, transfer completion polling, and lookup.
 """
 
+import threading
 import time
 import uuid
 from collections.abc import Callable
@@ -34,10 +35,15 @@ from sonar.v1.kv_offload.config import (
     OffloadingModelConfig,
     OffloadingParallelConfig,
 )
-from sonar.v1.kv_offload.tiering.base import JobResult, TransferJob
+from sonar.v1.kv_offload.tiering.base import (
+    JobResult,
+    ParentContext,
+    TransferJob,
+)
 from sonar.v1.kv_offload.tiering.manager import (
     CPUPrimaryTierOffloadingManager,
     TieringOffloadingManager,
+    TieringTransferJob,
 )
 from sonar.v1.kv_offload.tiering.obj.config import ObjStoreConfig
 from sonar.v1.kv_offload.tiering.obj.manager import (
@@ -49,6 +55,10 @@ from sonar.v1.kv_offload.tiering.obj.manager import (
 # ---------------------------------------------------------------------------
 # Shared stubs
 # ---------------------------------------------------------------------------
+
+
+def _parent_ctx(view, lock=None):
+    return ParentContext(lock or threading.Lock(), view)
 
 
 def _make_offloading_config(
@@ -129,7 +139,7 @@ def make_job(
 ) -> TransferJob:
     if chunk_ids is None:
         chunk_ids = list(range(len(keys)))
-    return TransferJob(
+    return TieringTransferJob(
         job_id=job_id,
         keys=keys,
         chunk_ids=np.array(chunk_ids, dtype=np.int32),
@@ -243,6 +253,7 @@ def _make_tier(
     offloading_spec: SimpleNamespace = _OFFLOADING_SPEC,
     primary_kv_view: memoryview | None = None,
     store_config: dict | None = None,
+    lock=None,
     **tier_kwargs,
 ) -> tuple[ObjectStoreSecondaryTierManager, MockNixlAgent]:
     """Create a tier backed by a fresh MockNixlAgent."""
@@ -261,7 +272,7 @@ def _make_tier(
     ):
         tier = ObjectStoreSecondaryTierManager(
             offloading_spec=offloading_spec,
-            primary_kv_view=primary_kv_view,
+            parent_ctx=_parent_ctx(primary_kv_view, lock),
             tier_type="obj",
             store_config=store_config or _STORE_CONFIG,
             prefix=_RUN_PREFIX,
@@ -371,6 +382,24 @@ class TestMockObjTierBasic:
         self.tier.submit_store(make_job(1, [key(1)], [0]))
         drain(self.tier)
         assert lookup_and_wait(self.tier, [key(999)]) == [LookupResult.MISS]
+
+    def test_empty_promotion_completes_without_registering_memory(self):
+        """NIXL register_memory can raise index errors on empty key set."""
+        job = TieringTransferJob(
+            job_id=1,
+            keys=[],
+            req_context=_CTX,
+            is_promotion=True,
+            alloc_fn=lambda keys, ctx: ([], np.empty(0, dtype=np.int32)),
+        )
+        register_memory = MagicMock(wraps=self.agent.register_memory)
+        self.agent.register_memory = register_memory
+
+        self.tier.submit_load(job)
+
+        assert job.is_materialized()
+        register_memory.assert_not_called()
+        assert list(self.tier.get_finished_jobs()) == [JobResult(job_id=1, success=True)]
 
     def test_store_then_load_roundtrip(self):
         """Completed stores and loads report transfer timing without an env override."""
@@ -605,15 +634,19 @@ class TestMockObjTierFailures:
         assert not tier._transfers
         assert list(tier.get_finished_jobs()) == []
 
-    def test_xfer_cleanup_retry_finalizes_parent_job_and_primary_pin(self, monkeypatch):
+    def test_xfer_cleanup_retry_finalizes_parent_job_and_primary_pin(self, monkeypatch, manager_lock):
         num_blocks = 4
         tensor = torch.zeros((num_blocks, _BLOCK_ELEMENTS), dtype=_DTYPE)
         primary_kv_view = memoryview(tensor.numpy())
         mmap_region = MagicMock()
         mmap_region.create_kv_memoryview.return_value = primary_kv_view
         primary_tier = CPUPrimaryTierOffloadingManager(num_chunks=num_blocks, mmap_region=mmap_region)
-        obj_tier, agent = _make_tier(num_blocks=num_blocks, primary_kv_view=primary_kv_view)
-        manager = TieringOffloadingManager(primary_tier=primary_tier, secondary_tiers=[obj_tier])
+        obj_tier, agent = _make_tier(num_blocks=num_blocks, primary_kv_view=primary_kv_view, lock=manager_lock)
+        manager = TieringOffloadingManager(
+            lock=manager_lock,
+            primary_tier=primary_tier,
+            secondary_tiers=[obj_tier],
+        )
 
         keys = [key(1)]
         primary_result = primary_tier.prepare_store(keys, _CTX, trigger=StoreTrigger.ON_COMPUTE)
