@@ -15,18 +15,15 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 
-from sonar.config import SonarConfig, SpeculativeConfig, replace, set_current_sonar_config
+from sonar.config import SpeculativeConfig, SonarConfig, replace, set_current_sonar_config
 from sonar.model_executor.models.interfaces import SupportsEagleBase
 from sonar.platforms import current_platform
 from sonar.v1.worker.gpu.spec_decode.eagle.config import EagleSpeculatorConfig
 
 if TYPE_CHECKING:
     from sonar.config import ModelConfig
-    from sonar.model_executor.model_loader.weight_cache.ipc_backends.base import (
-        StorageRecord,
-        TensorKind,
-    )
-    from sonar.model_executor.model_loader.weight_cache.protocol import WeightCacheKey
+    from sonar.preload.ipc_backends.base import StorageRecord, TensorKind
+    from sonar.preload.protocol import WeightCacheKey
     from sonar.v1.worker.gpu.model_runner import GPUModelRunner
 
 
@@ -124,9 +121,7 @@ def build_weight_cache_key(
     follows the engine's per-worker view. Draft models always use a single
     pipeline stage.
     """
-    from sonar.model_executor.model_loader.weight_cache.protocol import (
-        WeightCacheKey,
-    )
+    from sonar.preload.protocol import WeightCacheKey
 
     parallel_config = sonar_config.parallel_config
     tp_size = parallel_config.tensor_parallel_size

@@ -10,18 +10,11 @@ from sonar.logger import init_logger
 from sonar.model_executor.model_loader.utils import (
     build_model_from_processed_weights,
 )
-from sonar.model_executor.model_loader.weight_cache.protocol import (
-    check_weight_cache_loader_support,
-)
-from sonar.model_executor.model_loader.weight_cache.transport import SeedTransport
-from sonar.model_executor.model_loader.weight_cache.weight_seed.core import (
-    acknowledge_lease,
-    get_mover,
-)
-from sonar.model_executor.model_loader.weight_cache.weight_seed.utils import (
-    WeightsSeedPayload,
-)
 from sonar.platforms import current_platform
+from sonar.preload.protocol import check_weight_cache_loader_support
+from sonar.preload.transport import SeedTransport
+from sonar.preload.weight_seed.core import acknowledge_lease, get_mover
+from sonar.preload.weight_seed.utils import WeightsSeedPayload
 from sonar.tracing import instrument
 
 logger = init_logger(__name__)

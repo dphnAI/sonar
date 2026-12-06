@@ -8,8 +8,8 @@ from dataclasses import asdict
 from typing import TYPE_CHECKING, Any
 
 from sonar.logger import init_logger
-from sonar.model_executor.model_loader.weight_cache.transport import Seedable
-from sonar.model_executor.model_loader.weight_cache.weight_seed.core import (
+from sonar.preload.transport import Seedable
+from sonar.preload.weight_seed.core import (
     MOONCAKE_BACKEND,
     PEER_IPC_BACKEND,
     SeedBackend,
@@ -18,15 +18,10 @@ from sonar.model_executor.model_loader.weight_cache.weight_seed.core import (
     get_mover,
     parse_seed_backend,
 )
-from sonar.model_executor.model_loader.weight_cache.weight_seed.utils import (
-    WeightsSeedPayload,
-    validate_weights_payload,
-)
+from sonar.preload.weight_seed.utils import WeightsSeedPayload, validate_weights_payload
 
 if TYPE_CHECKING:
-    from sonar.model_executor.model_loader.weight_cache.daemon import (
-        WeightCacheDaemon,
-    )
+    from sonar.preload.daemon import WeightCacheDaemon
 
 logger = init_logger(__name__)
 

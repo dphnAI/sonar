@@ -76,7 +76,6 @@ from sonar.model_executor.model_loader.base_loader import (
     get_bound_model_loader,
     unbind_model_loader,
 )
-from sonar.model_executor.model_loader.weight_cache.utils import ExternalWeightCharges
 from sonar.model_executor.model_loader.weight_checksum import (
     compute_tensor_digests,
     zero_weights,
@@ -84,6 +83,7 @@ from sonar.model_executor.model_loader.weight_checksum import (
 from sonar.model_executor.warmup.kernel_warmup import kernel_warmup
 from sonar.multimodal.gpu_ipc_memory import reserve_mm_ipc_gpu_memory
 from sonar.platforms import current_platform
+from sonar.preload.utils import ExternalWeightCharges
 from sonar.profiler.wrapper import (
     create_graph_capture_profiler,
     create_worker_profiler,

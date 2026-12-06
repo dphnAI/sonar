@@ -12,17 +12,6 @@ import torch
 
 from sonar.distributed.parallel_state import get_world_group
 from sonar.logger import init_logger
-from sonar.model_executor.model_loader.weight_cache.artifact_store import (
-    STORE_BACKENDS,
-    ArtifactStore,
-    DiskArtifactStore,
-    artifact_key,
-)
-from sonar.model_executor.model_loader.weight_cache.utils import (
-    build_warmup_runner,
-    is_draft_model_cacheable,
-)
-from sonar.model_executor.model_loader.weight_cache.warmup_cache.base import WarmupCache
 from sonar.model_executor.warmup.flashinfer_autotune_cache import (
     flashinfer_autotune_cache_hash,
     flashinfer_autotune_filename,
@@ -30,15 +19,19 @@ from sonar.model_executor.warmup.flashinfer_autotune_cache import (
     use_flashinfer_autotune_v2,
 )
 from sonar.platforms import current_platform
+from sonar.preload.artifact_store import (
+    STORE_BACKENDS,
+    ArtifactStore,
+    DiskArtifactStore,
+    artifact_key,
+)
+from sonar.preload.utils import build_warmup_runner, is_draft_model_cacheable
+from sonar.preload.warmup_cache.base import WarmupCache
 from sonar.utils.flashinfer import has_flashinfer
 
 if TYPE_CHECKING:
-    from sonar.model_executor.model_loader.weight_cache.daemon import (
-        WeightCacheDaemon,
-    )
-    from sonar.model_executor.model_loader.weight_cache.transport import (
-        SeedTransport,
-    )
+    from sonar.preload.daemon import WeightCacheDaemon
+    from sonar.preload.transport import SeedTransport
     from sonar.v1.worker.gpu.model_runner import GPUModelRunner
 
 logger = init_logger(__name__)

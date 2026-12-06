@@ -7,24 +7,13 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from sonar.model_executor.model_loader.weight_cache.ipc_backends.base import (
-    rebuild_entries,
-    record_bytes,
-)
-from sonar.model_executor.model_loader.weight_cache.ipc_backends.torch_ipc import (
-    TorchIPCBackend,
-)
-from sonar.model_executor.model_loader.weight_cache.weight_seed.core import (
-    PEER_IPC_BACKEND,
-    WeightMover,
-)
 from sonar.platforms import current_platform
+from sonar.preload.ipc_backends.base import rebuild_entries, record_bytes
+from sonar.preload.ipc_backends.torch_ipc import TorchIPCBackend
+from sonar.preload.weight_seed.core import PEER_IPC_BACKEND, WeightMover
 
 if TYPE_CHECKING:
-    from sonar.model_executor.model_loader.weight_cache.ipc_backends.base import (
-        IPCBackendBase,
-        StorageRecord,
-    )
+    from sonar.preload.ipc_backends.base import IPCBackendBase, StorageRecord
 
 
 class PeerIpcMover(WeightMover):

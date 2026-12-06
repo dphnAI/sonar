@@ -28,20 +28,10 @@ import sonar.version
 from sonar.config import CacheConfig, KernelConfig, ModelConfig, SonarConfig
 from sonar.config.utils import normalize_value
 from sonar.model_executor.layers.quantization.base_config import QuantizeMethodBase
-from sonar.model_executor.model_loader.weight_cache.ipc_backends.base import (
-    StorageRecord,
-)
-from sonar.model_executor.model_loader.weight_cache.ipc_backends.serial_utils import (
-    _LEN_STRUCT,
-    _recv_exact,
-)
-from sonar.model_executor.model_loader.weight_cache.utils import (
-    format_socket_role_suffix,
-)
-from sonar.model_executor.model_loader.weight_utils import (
-    filter_duplicate_safetensors_files,
-)
 from sonar.platforms import current_platform
+from sonar.preload.ipc_backends.base import StorageRecord
+from sonar.preload.ipc_backends.serial_utils import _LEN_STRUCT, _recv_exact
+from sonar.preload.utils import format_socket_role_suffix
 from sonar.utils.hashing import safe_hash
 from sonar.utils.network_utils import split_host_port
 
@@ -295,6 +285,10 @@ def hash_checkpoint(model: str) -> str | None:
         return None
     files = glob.glob(os.path.join(model, "*.safetensors"))
     if os.path.isfile(os.path.join(model, SAFE_WEIGHTS_INDEX_NAME)):
+        from sonar.model_executor.model_loader.weight_utils import (
+            filter_duplicate_safetensors_files,
+        )
+
         files = filter_duplicate_safetensors_files(files, model, SAFE_WEIGHTS_INDEX_NAME)
     if not files:
         return None

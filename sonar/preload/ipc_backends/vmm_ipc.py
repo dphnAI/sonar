@@ -11,22 +11,16 @@ from typing import cast
 
 import torch
 
-from sonar.model_executor.model_loader.weight_cache.ipc_backends.base import (
+from sonar.platforms import current_platform
+from sonar.preload.ipc_backends.base import (
     IPCBackendBase,
     StorageEntry,
     StorageRecord,
     storage_bytes,
 )
-from sonar.model_executor.model_loader.weight_cache.ipc_backends.memfd_storage import (
-    materialize_pinned_cpu_storages,
-)
-from sonar.model_executor.model_loader.weight_cache.ipc_backends.serial_utils import (
-    SharedFileDescriptor,
-)
-from sonar.model_executor.model_loader.weight_cache.ipc_backends.torch_ipc import (
-    export_tensor,
-)
-from sonar.platforms import current_platform
+from sonar.preload.ipc_backends.memfd_storage import materialize_pinned_cpu_storages
+from sonar.preload.ipc_backends.serial_utils import SharedFileDescriptor
+from sonar.preload.ipc_backends.torch_ipc import export_tensor
 from sonar.utils.vmm_driver import (
     MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR,
     VmmDriver,

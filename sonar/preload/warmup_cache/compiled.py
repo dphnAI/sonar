@@ -10,21 +10,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from sonar.logger import init_logger
-from sonar.model_executor.model_loader.weight_cache.artifact_store import (
-    STORE_BACKENDS,
-    ArtifactStore,
-    artifact_key,
-)
-from sonar.model_executor.model_loader.weight_cache.warmup_cache.base import WarmupCache
-from sonar.model_executor.model_loader.weight_cache.warmup_cache.common import (
+from sonar.preload.artifact_store import STORE_BACKENDS, ArtifactStore, artifact_key
+from sonar.preload.warmup_cache.base import WarmupCache
+from sonar.preload.warmup_cache.common import (
     BUNDLE_LIMIT,
     _bundle,
     _install,
 )
 
 if TYPE_CHECKING:
-    from sonar.model_executor.model_loader.weight_cache.daemon import WeightCacheDaemon
-    from sonar.model_executor.model_loader.weight_cache.transport import SeedTransport
+    from sonar.preload.daemon import WeightCacheDaemon
+    from sonar.preload.transport import SeedTransport
 
 logger = init_logger(__name__)
 

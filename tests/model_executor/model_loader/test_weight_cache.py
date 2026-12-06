@@ -33,14 +33,9 @@ import torch
 from tests.utils import create_new_process_for_each_test, wait_for_gpu_memory_to_clear
 from sonar import SamplingParams
 from sonar.assets.image import ImageAsset
-from sonar.model_executor.model_loader.weight_cache.artifact_store import (
-    MooncakeArtifactStore,
-    artifact_key,
-)
-from sonar.model_executor.model_loader.weight_cache.warmup_cache.flashinfer_autotune import (  # noqa: E501
-    FlashInferWarmupCache,
-)
 from sonar.platforms import current_platform
+from sonar.preload.artifact_store import MooncakeArtifactStore, artifact_key
+from sonar.preload.warmup_cache.flashinfer_autotune import FlashInferWarmupCache
 from sonar.utils.flashinfer import has_flashinfer
 from sonar.utils.import_utils import has_mooncake
 from sonar.utils.network_utils import get_open_port
@@ -53,17 +48,10 @@ pytestmark = pytest.mark.skipif(
 
 
 def _state_for_model(model, backend_name):
-    from sonar.model_executor.model_loader.weight_cache.ipc_backends import (
-        IPC_BACKENDS,
-    )
-    from sonar.model_executor.model_loader.weight_cache.protocol import WeightCacheState
-    from sonar.model_executor.model_loader.weight_cache.utils import (
-        collect_tensors,
-        export_model_attrs,
-    )
-    from sonar.model_executor.model_loader.weight_cache.weight_seed.utils import (
-        build_manifest,
-    )
+    from sonar.preload.ipc_backends import IPC_BACKENDS
+    from sonar.preload.protocol import WeightCacheState
+    from sonar.preload.utils import collect_tensors, export_model_attrs
+    from sonar.preload.weight_seed.utils import build_manifest
 
     backend = IPC_BACKENDS[backend_name]()
     tensors, kinds, aliases = collect_tensors(model)
@@ -74,7 +62,7 @@ def _state_for_model(model, backend_name):
 
 
 def _export_vmm_test_model(connection):
-    from sonar.model_executor.model_loader.weight_cache.ipc_backends import serial_utils
+    from sonar.preload.ipc_backends import serial_utils
 
     with connection:
         model = torch.nn.Module()
@@ -105,18 +93,11 @@ def _export_vmm_test_model(connection):
 @pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="VMM backend requires CUDA or ROCm")
 def test_vmm_weights_survive_producer_exit_and_preserve_views():
     """Packed FD imports share one owner while logical tensor views stay independent."""
-    from sonar.model_executor.model_loader.weight_cache.ipc_backends import serial_utils
-    from sonar.model_executor.model_loader.weight_cache.ipc_backends.base import (
-        rebuild_entries,
-        record_bytes,
-    )
-    from sonar.model_executor.model_loader.weight_cache.protocol import WeightCacheState
-    from sonar.model_executor.model_loader.weight_cache.utils import (
-        exported_weight_bytes,
-    )
-    from sonar.model_executor.model_loader.weight_cache.weight_seed.utils import (
-        rebuild_tensors,
-    )
+    from sonar.preload.ipc_backends import serial_utils
+    from sonar.preload.ipc_backends.base import rebuild_entries, record_bytes
+    from sonar.preload.protocol import WeightCacheState
+    from sonar.preload.utils import exported_weight_bytes
+    from sonar.preload.weight_seed.utils import rebuild_tensors
 
     client, server = socket.socketpair()
     ctx = multiprocessing.get_context("spawn")
@@ -180,11 +161,9 @@ def test_vmm_weights_survive_producer_exit_and_preserve_views():
 @pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="VMM backend requires CUDA or ROCm")
 def test_vmm_peer_copy_preserves_views_and_current_device():
     """VMM sources can seed a different GPU without redirecting its stream sync."""
-    from sonar.model_executor.model_loader.weight_cache.ipc_backends import serial_utils
-    from sonar.model_executor.model_loader.weight_cache.weight_seed.core import get_mover
-    from sonar.model_executor.model_loader.weight_cache.weight_seed.peer_ipc import (
-        PeerIpcMover,
-    )
+    from sonar.preload.ipc_backends import serial_utils
+    from sonar.preload.weight_seed.core import get_mover
+    from sonar.preload.weight_seed.peer_ipc import PeerIpcMover
 
     model = torch.nn.Module()
     model.register_buffer("weight", torch.arange(48, device="cuda:0").reshape(6, 8))
@@ -1301,7 +1280,7 @@ def _parallel_config(*, tp=1, pp=1, dp=1, dp_local=1, dp_rank=0, nnodes=1, node_
     ],
 )
 def test_daemon_places_tp_and_dp_ranks_on_local_gpus(placement, expected):
-    from sonar.model_executor.model_loader.weight_cache.daemon import plan_local_ranks
+    from sonar.preload.daemon import plan_local_ranks
 
     assert plan_local_ranks(_parallel_config(**placement)) == expected
 
@@ -1315,7 +1294,7 @@ def test_daemon_places_tp_and_dp_ranks_on_local_gpus(placement, expected):
     ],
 )
 def test_daemon_rejects_unmappable_parallelism(placement, message):
-    from sonar.model_executor.model_loader.weight_cache.daemon import plan_local_ranks
+    from sonar.preload.daemon import plan_local_ranks
 
     with pytest.raises(ValueError, match=message):
         plan_local_ranks(_parallel_config(**placement))
@@ -1327,9 +1306,7 @@ def test_daemon_keys_dense_dp_ranks_like_the_engine():
     from types import SimpleNamespace
 
     from sonar.config import ParallelConfig
-    from sonar.model_executor.model_loader.weight_cache.utils import (
-        get_engine_dp_placement,
-    )
+    from sonar.preload.utils import get_engine_dp_placement
 
     def daemon_config(is_moe: bool):
         return SimpleNamespace(
@@ -1350,7 +1327,7 @@ def test_daemon_keys_dense_dp_ranks_like_the_engine():
 def test_daemon_sets_its_rank_like_engine_workers():
     """Each DP replica spans two nodes. Its local DP index starts at zero on each."""
     from sonar.config import ModelConfig, SonarConfig
-    from sonar.model_executor.model_loader.weight_cache.daemon import (
+    from sonar.preload.daemon import (
         WeightCacheDaemon,
         daemon_serves_model,
         plan_local_ranks,
@@ -1372,7 +1349,7 @@ def test_daemon_sets_its_rank_like_engine_workers():
 def test_weight_cache_key_distinguishes_dp_ranks():
     from dataclasses import replace
 
-    from sonar.model_executor.model_loader.weight_cache.protocol import WeightCacheKey
+    from sonar.preload.protocol import WeightCacheKey
 
     key = WeightCacheKey(
         checkpoint="ckpt",
@@ -1409,7 +1386,7 @@ def test_weight_cache_key_distinguishes_nvfp4_activation_override(tmp_path, hf_q
 
     from sonar.config import CacheConfig
     from sonar.config.quantization import QuantizationConfigArgs
-    from sonar.model_executor.model_loader.weight_cache.protocol import WeightCacheKey
+    from sonar.preload.protocol import WeightCacheKey
     from sonar.utils.hashing import safe_hash
 
     model_config = SimpleNamespace(
@@ -1467,11 +1444,9 @@ def test_ipc_rope_matching(tmp_path, monkeypatch, default_sonar_config, fallback
     from transformers import DeepseekV2Config, Qwen3VLConfig
 
     from sonar.config import LoadConfig, ModelConfig
-    from sonar.model_executor.model_loader.weight_cache import daemon, ipc_loader
-    from sonar.model_executor.model_loader.weight_cache.protocol import (
-        CacheConfigMismatchError,
-        WeightCacheKey,
-    )
+    from sonar.model_executor.model_loader import ipc_weight_cache_loader
+    from sonar.preload import daemon
+    from sonar.preload.protocol import CacheConfigMismatchError, WeightCacheKey
 
     rope_type, theta, factor, max_position, rank, mismatch = case
     rope = dict(rope_type="yarn", rope_theta=10000, factor=2)
@@ -1498,10 +1473,10 @@ def test_ipc_rope_matching(tmp_path, monkeypatch, default_sonar_config, fallback
     server.state, server.backend = _state_for_model(server.model, "torch_ipc")
     server.backend_name = "torch_ipc"
     server.role, server.global_rank = "target", 0
-    for module in (daemon, ipc_loader):
+    for module in (daemon, ipc_weight_cache_loader):
         monkeypatch.setattr(module, "get_current_device_uuid", lambda: "test-device")
     monkeypatch.setattr(torch.accelerator, "current_device_index", lambda: 0)
-    loader = ipc_loader.IpcModelLoader(LoadConfig(load_format="ipc_cache"))
+    loader = ipc_weight_cache_loader.IpcWeightCacheLoader(LoadConfig(load_format="ipc_cache"))
     loader.fallback = fallback
     loader.state_timeout_s = 5
     client, connection = socket.socketpair()
@@ -1518,7 +1493,7 @@ def test_ipc_rope_matching(tmp_path, monkeypatch, default_sonar_config, fallback
 
 
 def _serve_one(handler):
-    """Fake `IpcModelLoader._connect`: serve each request on a thread and
+    """Fake `IpcWeightCacheLoader._connect`: serve each request on a thread and
     close the accepted connection afterwards, like `serve_forever`.
 
     Returns the fake and the list of server threads it started.
@@ -1548,7 +1523,8 @@ def test_ipc_loader_detects_daemon_exit(monkeypatch):
     import socket
 
     from sonar.config import LoadConfig
-    from sonar.model_executor.model_loader.weight_cache import daemon, ipc_loader
+    from sonar.model_executor.model_loader import ipc_weight_cache_loader
+    from sonar.preload import daemon
 
     server = object.__new__(daemon.WeightCacheDaemon)
     server._watchers = []
@@ -1557,7 +1533,7 @@ def test_ipc_loader_detects_daemon_exit(monkeypatch):
         load_format="ipc_cache",
         model_loader_extra_config={"socket_path": "/unused/daemon.sock"},
     )
-    loaders = [ipc_loader.IpcModelLoader(load_config) for _ in range(2)]
+    loaders = [ipc_weight_cache_loader.IpcWeightCacheLoader(load_config) for _ in range(2)]
     threads = []
     for loader in loaders:
         monkeypatch.setattr(loader, "_connect", connect)
@@ -1594,10 +1570,8 @@ def test_daemon_capture_releases_registered_model_layers():
     import weakref
 
     from sonar.config import ModelConfig, SonarConfig
-    from sonar.model_executor.model_loader.weight_cache.daemon import WeightCacheDaemon
-    from sonar.model_executor.model_loader.weight_cache.ipc_backends.base import (
-        record_bytes,
-    )
+    from sonar.preload.daemon import WeightCacheDaemon
+    from sonar.preload.ipc_backends.base import record_bytes
 
     config = SonarConfig(model_config=ModelConfig(model=QWEN_CASE.model))
     server = WeightCacheDaemon(config, 0, 0, "tcp://127.0.0.1:0")
@@ -1630,7 +1604,7 @@ def test_daemon_releases_cublas_workspaces():
 
     from sonar.config import ModelConfig, SonarConfig
     from sonar.distributed import init_distributed_environment
-    from sonar.model_executor.model_loader.weight_cache.daemon import WeightCacheDaemon
+    from sonar.preload.daemon import WeightCacheDaemon
 
     os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:2"
     os.environ["TORCH_CUBLAS_WORKSPACE_CACHE"] = "1"
@@ -1657,7 +1631,7 @@ def test_daemon_releases_cublas_workspaces():
 @pytest.mark.parametrize("socket_path,fallback_bytes", [("target.sock", 8), ("draft.sock", 4)])
 def test_external_weight_fallback_preserves_other_socket(socket_path, fallback_bytes):
     """Only the failed socket's charge is reported, at most once."""
-    from sonar.model_executor.model_loader.weight_cache.utils import (
+    from sonar.preload.utils import (
         ExternalWeightCharges,
         record_external_weight_charge,
         record_external_weight_fallback,
@@ -1695,11 +1669,9 @@ def test_ipc_cache_key_tracks_kv_quantization(tmp_path, monkeypatch, cache_dtype
         LoadConfig,
         ParallelConfig,
     )
-    from sonar.model_executor.model_loader.weight_cache import daemon, ipc_loader
-    from sonar.model_executor.model_loader.weight_cache.protocol import (
-        WeightCacheKey,
-        WeightCacheState,
-    )
+    from sonar.model_executor.model_loader import ipc_weight_cache_loader
+    from sonar.preload import daemon
+    from sonar.preload.protocol import WeightCacheKey, WeightCacheState
 
     model_config = SimpleNamespace(
         model=str(tmp_path),
@@ -1723,7 +1695,7 @@ def test_ipc_cache_key_tracks_kv_quantization(tmp_path, monkeypatch, cache_dtype
     )
     server = daemon.WeightCacheDaemon(config, 0, 0, "unused")
     config.cache_config = CacheConfig(cache_dtype=cache_dtype, kv_cache_dtype_skip_layers=skip_layers)
-    loader = ipc_loader.IpcModelLoader(LoadConfig(load_format="ipc_cache"))
+    loader = ipc_weight_cache_loader.IpcWeightCacheLoader(LoadConfig(load_format="ipc_cache"))
     requested_keys: list[WeightCacheKey] = []
 
     def request_state(key):
@@ -1736,7 +1708,11 @@ def test_ipc_cache_key_tracks_kv_quantization(tmp_path, monkeypatch, cache_dtype
         )
 
     monkeypatch.setattr(loader, "_request_state", request_state)
-    monkeypatch.setattr(ipc_loader, "check_weight_cache_loader_support", lambda *a, **k: None)
+    monkeypatch.setattr(
+        ipc_weight_cache_loader,
+        "check_weight_cache_loader_support",
+        lambda *a, **k: None,
+    )
     monkeypatch.setattr(loader, "_build_model", lambda *args: torch.nn.Module())
     monkeypatch.setattr(torch.accelerator, "current_device_index", lambda: 0)
     loader.load_model(config, model_config)
@@ -1776,11 +1752,9 @@ def test_ipc_cache_key_tracks_kernel_backends(tmp_path, monkeypatch, engine_kern
         LoadConfig,
         ParallelConfig,
     )
-    from sonar.model_executor.model_loader.weight_cache import daemon, ipc_loader
-    from sonar.model_executor.model_loader.weight_cache.protocol import (
-        WeightCacheKey,
-        WeightCacheState,
-    )
+    from sonar.model_executor.model_loader import ipc_weight_cache_loader
+    from sonar.preload import daemon
+    from sonar.preload.protocol import WeightCacheKey, WeightCacheState
 
     model_config = SimpleNamespace(
         model=str(tmp_path),
@@ -1804,7 +1778,11 @@ def test_ipc_cache_key_tracks_kernel_backends(tmp_path, monkeypatch, engine_kern
     )
     server = daemon.WeightCacheDaemon(config, 0, 0, "unused")
     config.kernel_config = KernelConfig(**engine_kernel_config)
-    monkeypatch.setattr(ipc_loader, "check_weight_cache_loader_support", lambda *a, **k: None)
+    monkeypatch.setattr(
+        ipc_weight_cache_loader,
+        "check_weight_cache_loader_support",
+        lambda *a, **k: None,
+    )
     monkeypatch.setattr(torch.accelerator, "current_device_index", lambda: 0)
     requested_keys: list[WeightCacheKey] = []
 
@@ -1817,7 +1795,7 @@ def test_ipc_cache_key_tracks_kernel_backends(tmp_path, monkeypatch, engine_kern
             attrs={},
         )
 
-    loader = ipc_loader.IpcModelLoader(LoadConfig(load_format="ipc_cache"))
+    loader = ipc_weight_cache_loader.IpcWeightCacheLoader(LoadConfig(load_format="ipc_cache"))
     monkeypatch.setattr(loader, "_request_state", request_state)
     monkeypatch.setattr(loader, "_build_model", lambda *args: torch.nn.Module())
     loader.load_model(config, model_config)
@@ -1860,7 +1838,7 @@ def test_ipc_cache_key_tracks_skipped_mm_components(tmp_path, daemon_mm_kwargs, 
     from transformers import Qwen3OmniMoeConfig
 
     from sonar.config import CacheConfig, ModelConfig
-    from sonar.model_executor.model_loader.weight_cache.protocol import WeightCacheKey
+    from sonar.preload.protocol import WeightCacheKey
 
     config = Qwen3OmniMoeConfig()
     config.architectures = ["Qwen3OmniMoeForConditionalGeneration"]
@@ -1893,7 +1871,7 @@ def _warmup_cache_request(config_hash: str = "a" * 64, **overrides) -> dict:
 def test_warmup_cache_request_validation_and_miss(tmp_path, monkeypatch):
     """The source validates the wire key before touching the filesystem."""
     monkeypatch.setenv("SONAR_FLASHINFER_AUTOTUNE_CACHE_DIR", str(tmp_path))
-    from sonar.model_executor.model_loader.weight_cache.transport import SeedTransport
+    from sonar.preload.transport import SeedTransport
 
     def handle(request):
         transport = SeedTransport([FlashInferWarmupCache()])
@@ -1942,14 +1920,8 @@ def test_remote_warmup_cache_listener(tmp_path, monkeypatch):
     import socket
 
     monkeypatch.setenv("SONAR_FLASHINFER_AUTOTUNE_CACHE_DIR", str(tmp_path))
-    from sonar.model_executor.model_loader.weight_cache.protocol import (
-        recv_json,
-        send_json,
-    )
-    from sonar.model_executor.model_loader.weight_cache.transport import (
-        SeedConfig,
-        SeedTransport,
-    )
+    from sonar.preload.protocol import recv_json, send_json
+    from sonar.preload.transport import SeedConfig, SeedTransport
 
     config_hash = "b" * 64
     table = {"records": {"op": {"shape": 1}}}
@@ -1989,15 +1961,9 @@ def test_transport_cuts_off_trickling_peer(monkeypatch):
     import socket
     import time
 
-    import sonar.model_executor.model_loader.weight_cache.transport as seed_mod
-    from sonar.model_executor.model_loader.weight_cache.protocol import (
-        recv_json,
-        send_json,
-    )
-    from sonar.model_executor.model_loader.weight_cache.transport import (
-        SeedConfig,
-        SeedTransport,
-    )
+    import sonar.preload.transport as seed_mod
+    from sonar.preload.protocol import recv_json, send_json
+    from sonar.preload.transport import SeedConfig, SeedTransport
 
     monkeypatch.setattr(seed_mod, "_REMOTE_REQUEST_TIMEOUT_S", 0.5)
     transport = SeedTransport([], SeedConfig(listen=("127.0.0.1", 0), token="t"))
@@ -2075,14 +2041,8 @@ def _exercise_lease_shutdown(
     """Graceful source shutdown waits for an active D2D copy acknowledgement."""
     import torch
 
-    from sonar.model_executor.model_loader.weight_cache.transport import (
-        SeedConfig,
-        SeedTransport,
-    )
-    from sonar.model_executor.model_loader.weight_cache.weight_seed.core import (
-        acknowledge_lease,
-        get_mover,
-    )
+    from sonar.preload.transport import SeedConfig, SeedTransport
+    from sonar.preload.weight_seed.core import acknowledge_lease, get_mover
 
     transport = SeedTransport(seed_config=SeedConfig(source=source_address, token=token))
     response = transport.request({"kind": "weights", "seed_backend": backend})
@@ -2259,9 +2219,7 @@ def test_d2d_weight_seeding_cross_host(sonar_runner, monkeypatch):
 
 def _oversized_compile_cache(tmp_path: Path) -> Path:
     """A sparse cubin directory one byte over the compiled-cache bundle limit."""
-    from sonar.model_executor.model_loader.weight_cache.warmup_cache.common import (
-        BUNDLE_LIMIT,
-    )
+    from sonar.preload.warmup_cache.common import BUNDLE_LIMIT
 
     cache_dir = tmp_path / "cubins"
     cache_dir.mkdir()
@@ -2276,10 +2234,7 @@ def _oversized_compile_cache(tmp_path: Path) -> Path:
 def test_preload_survives_oversized_compile_cache(sonar_runner, tmp_path):
     """A source daemon without a shared store never scans its compiled cache,
     so an oversized one cannot stop it from serving weights."""
-    from sonar.model_executor.model_loader.weight_cache.transport import (
-        SeedConfig,
-        SeedTransport,
-    )
+    from sonar.preload.transport import SeedConfig, SeedTransport
 
     seed_port = get_open_port()
     case = ModelCase(
@@ -2325,10 +2280,7 @@ def test_preload_survives_oversized_compile_cache(sonar_runner, tmp_path):
 
 
 def test_compile_cache_bundle_round_trip(tmp_path):
-    from sonar.model_executor.model_loader.weight_cache.warmup_cache.common import (
-        _bundle,
-        _install,
-    )
+    from sonar.preload.warmup_cache.common import _bundle, _install
 
     source = tmp_path / "source"
     target = tmp_path / "target"
@@ -2346,9 +2298,7 @@ def test_compile_cache_bundle_deduplicates_nested_roots(tmp_path):
     import io
     import tarfile
 
-    from sonar.model_executor.model_loader.weight_cache.warmup_cache.common import (
-        _bundle,
-    )
+    from sonar.preload.warmup_cache.common import _bundle
 
     workspace = tmp_path / "workspace"
     cubins = workspace / "cubins"
@@ -2372,21 +2322,15 @@ def test_compile_cache_bundle_deduplicates_nested_roots(tmp_path):
 
 
 def test_compile_cache_rejects_path_traversal():
-    from sonar.model_executor.model_loader.weight_cache.warmup_cache.common import (
-        _safe_path,
-    )
+    from sonar.preload.warmup_cache.common import _safe_path
 
     with pytest.raises(ValueError, match="unsafe cache path"):
         _safe_path("../escape")
 
 
 def test_compile_cache_payload_rejects_oversized_bundle():
-    from sonar.model_executor.model_loader.weight_cache.warmup_cache.common import (
-        BUNDLE_LIMIT,
-    )
-    from sonar.model_executor.model_loader.weight_cache.warmup_cache.compiled import (
-        CompileArtifactWarmupCache,
-    )
+    from sonar.preload.warmup_cache.common import BUNDLE_LIMIT
+    from sonar.preload.warmup_cache.compiled import CompileArtifactWarmupCache
 
     payload = {
         "version": 1,
@@ -2414,12 +2358,8 @@ class _MemoryArtifactStore:
 
 def test_compile_cache_shared_store_round_trip(tmp_path, monkeypatch):
     """A target installs the exact bundle its source published to the store."""
-    from sonar.model_executor.model_loader.weight_cache.artifact_store import (
-        STORE_BACKENDS,
-    )
-    from sonar.model_executor.model_loader.weight_cache.warmup_cache.compiled import (
-        CompileArtifactWarmupCache,
-    )
+    from sonar.preload.artifact_store import STORE_BACKENDS
+    from sonar.preload.warmup_cache.compiled import CompileArtifactWarmupCache
 
     store = _MemoryArtifactStore()
     monkeypatch.setitem(STORE_BACKENDS, store.name, lambda: store)
@@ -2444,9 +2384,7 @@ def test_compile_cache_shared_store_round_trip(tmp_path, monkeypatch):
 def test_compile_cache_resolve_without_stores_is_a_miss(tmp_path, monkeypatch):
     """Without a shared store the source skips the scan, so even an oversized
     cache cannot fail its startup."""
-    from sonar.model_executor.model_loader.weight_cache.warmup_cache.compiled import (
-        CompileArtifactWarmupCache,
-    )
+    from sonar.preload.warmup_cache.compiled import CompileArtifactWarmupCache
 
     monkeypatch.setenv("FLASHINFER_CUBIN_DIR", str(_oversized_compile_cache(tmp_path)))
     source = CompileArtifactWarmupCache()
@@ -2458,13 +2396,8 @@ def test_compile_cache_resolve_without_stores_is_a_miss(tmp_path, monkeypatch):
 def test_compile_cache_publish_failure_is_a_miss(tmp_path, monkeypatch, failure):
     """A bundle the source cannot collect or publish is a miss, not a startup
     error."""
-    from sonar.model_executor.model_loader.weight_cache.artifact_store import (
-        STORE_BACKENDS,
-        DiskArtifactStore,
-    )
-    from sonar.model_executor.model_loader.weight_cache.warmup_cache.compiled import (
-        CompileArtifactWarmupCache,
-    )
+    from sonar.preload.artifact_store import STORE_BACKENDS, DiskArtifactStore
+    from sonar.preload.warmup_cache.compiled import CompileArtifactWarmupCache
 
     store_root = tmp_path / "store"
     if failure == "oversized":
@@ -2485,12 +2418,8 @@ def test_compile_cache_publish_failure_is_a_miss(tmp_path, monkeypatch, failure)
 @pytest.mark.parametrize("failure", ["miss", "digest"])
 def test_compile_cache_store_failures_propagate(tmp_path, monkeypatch, failure):
     """Store misses and corrupt bundles must reach the caller for fallback."""
-    from sonar.model_executor.model_loader.weight_cache.artifact_store import (
-        STORE_BACKENDS,
-    )
-    from sonar.model_executor.model_loader.weight_cache.warmup_cache.compiled import (
-        CompileArtifactWarmupCache,
-    )
+    from sonar.preload.artifact_store import STORE_BACKENDS
+    from sonar.preload.warmup_cache.compiled import CompileArtifactWarmupCache
 
     store = _MemoryArtifactStore()
     monkeypatch.setitem(STORE_BACKENDS, store.name, lambda: store)
@@ -2519,9 +2448,7 @@ def test_compile_cache_store_failures_propagate(tmp_path, monkeypatch, failure):
 
 def _mooncake_peer(key: str, payload: bytes, mode: str) -> None:
     """Second-process body: put/get through a real MooncakeArtifactStore."""
-    from sonar.model_executor.model_loader.weight_cache.artifact_store import (
-        MooncakeArtifactStore,
-    )
+    from sonar.preload.artifact_store import MooncakeArtifactStore
 
     store = MooncakeArtifactStore()
     if mode == "put":
@@ -2648,9 +2575,7 @@ class MooncakeCluster:
 
 def test_mooncake_store_cross_process_e2e(tmp_path, monkeypatch):
     """A real Mooncake cluster shares warmup artifacts across cache instances."""
-    from sonar.model_executor.model_loader.weight_cache.warmup_cache.compiled import (
-        CompileArtifactWarmupCache,
-    )
+    from sonar.preload.warmup_cache.compiled import CompileArtifactWarmupCache
 
     with MooncakeCluster(tmp_path, monkeypatch) as cluster:
         kind = FlashInferWarmupCache(store_names=["mooncake"])

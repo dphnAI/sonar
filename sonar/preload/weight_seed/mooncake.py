@@ -7,17 +7,12 @@ from typing import TYPE_CHECKING
 
 import torch
 
-from sonar.model_executor.model_loader.weight_cache.weight_seed.core import (
-    MOONCAKE_BACKEND,
-    WeightMover,
-)
+from sonar.preload.weight_seed.core import MOONCAKE_BACKEND, WeightMover
 from sonar.utils.import_utils import PlaceholderModule
 from sonar.utils.network_utils import get_ip
 
 if TYPE_CHECKING:
-    from sonar.model_executor.model_loader.weight_cache.ipc_backends.base import (
-        StorageRecord,
-    )
+    from sonar.preload.ipc_backends.base import StorageRecord
 
 try:
     from mooncake.engine import TransferEngine

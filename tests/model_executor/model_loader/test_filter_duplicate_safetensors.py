@@ -1,5 +1,4 @@
 # SPDX-License-Identifier: Apache-2.0
-# SPDX-FileCopyrightText: Copyright contributors to the Aphrodite project
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 import json
@@ -13,11 +12,11 @@ from safetensors.torch import save_file
 
 from sonar.config.load import LoadConfig
 from sonar.model_executor.model_loader import DefaultModelLoader
-from sonar.model_executor.model_loader.weight_cache.protocol import hash_checkpoint
 from sonar.model_executor.model_loader.weight_utils import (
     filter_duplicate_safetensors_files,
     filter_safetensors_files_by_weight_name,
 )
+from sonar.preload.protocol import hash_checkpoint
 
 
 def test_filter_duplicate_safetensors_files_missing_weight():

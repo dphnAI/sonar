@@ -605,17 +605,15 @@ def test_unquantized_flashinfer_trtllm_weights_can_be_reprocessed(monkeypatch, i
 
 
 def _check_flashinfer_ipc_weights(entries, expected, device_index):
+    from sonar.model_executor.model_loader import IpcWeightCacheLoader
     from sonar.model_executor.model_loader.utils import _register_processed_tensors
-    from sonar.model_executor.model_loader.weight_cache.ipc_loader import IpcModelLoader
-    from sonar.model_executor.model_loader.weight_cache.protocol import (
-        WeightCacheState,
-    )
     from sonar.model_executor.utils import weights_already_processed
+    from sonar.preload.protocol import WeightCacheState
 
     torch.accelerator.set_device_index(device_index)
     with pytest.MonkeyPatch.context() as monkeypatch:
         method, layer = _make_unquantized_flashinfer_test_layer(monkeypatch, 192, is_gated=True, device="meta")
-        loader = object.__new__(IpcModelLoader)
+        loader = object.__new__(IpcWeightCacheLoader)
         storages, manifest = entries
         records = [entry.rebuild(device_index) for entry in storages]
         tensors = loader._rebuild_storages(WeightCacheState(manifest, records, {}, {}))
@@ -646,12 +644,8 @@ def test_unquantized_flashinfer_trtllm_cached_weights_need_no_method_state(monke
     from sonar.model_executor.layers.quantization.utils.flashinfer_utils import (
         convert_moe_weights_to_flashinfer_trtllm_block_layout,
     )
-    from sonar.model_executor.model_loader.weight_cache.ipc_backends.torch_ipc import (
-        TensorEntry,
-    )
-    from sonar.model_executor.model_loader.weight_cache.weight_seed.utils import (
-        build_manifest,
-    )
+    from sonar.preload.ipc_backends.torch_ipc import TensorEntry
+    from sonar.preload.weight_seed.utils import build_manifest
 
     method, layer = _make_unquantized_flashinfer_test_layer(monkeypatch, 192, is_gated=True, device="meta")
     packed = convert_moe_weights_to_flashinfer_trtllm_block_layout(

@@ -10,19 +10,14 @@ from typing import Any, TypedDict, cast
 import torch
 from pydantic import TypeAdapter
 
-from sonar.model_executor.model_loader.weight_cache.ipc_backends.base import (
-    TensorKind,
-)
-from sonar.model_executor.model_loader.weight_cache.ipc_backends.serial_utils import (
-    recv_msg,
-    send_msg,
-)
-from sonar.model_executor.model_loader.weight_cache.protocol import (
+from sonar.platforms import current_platform
+from sonar.preload.ipc_backends.base import TensorKind
+from sonar.preload.ipc_backends.serial_utils import recv_msg, send_msg
+from sonar.preload.protocol import (
     WeightCacheKey,
     parse_seed_address,
     verify_socket_owner,
 )
-from sonar.platforms import current_platform
 
 _CONNECT_TIMEOUT_S = 5.0
 

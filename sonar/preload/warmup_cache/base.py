@@ -4,11 +4,11 @@
 
 from typing import TYPE_CHECKING
 
-from sonar.model_executor.model_loader.weight_cache.transport import Seedable
+from sonar.preload.transport import Seedable
 
 if TYPE_CHECKING:
-    from sonar.model_executor.model_loader.weight_cache.daemon import WeightCacheDaemon
-    from sonar.model_executor.model_loader.weight_cache.transport import SeedTransport
+    from sonar.preload.daemon import WeightCacheDaemon
+    from sonar.preload.transport import SeedTransport
 
 
 class WarmupCache(Seedable):

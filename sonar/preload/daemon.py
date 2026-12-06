@@ -117,18 +117,11 @@ from sonar.distributed.device_communicators.flashinfer_all_reduce import (
 from sonar.logger import configure_logging, init_logger
 from sonar.model_executor.model_loader import get_model_loader
 from sonar.model_executor.model_loader.utils import process_weights_after_loading
-from sonar.model_executor.model_loader.weight_cache.ipc_backends.base import (
-    StorageEntry,
-    StorageRecord,
-)
-from sonar.model_executor.model_loader.weight_cache.ipc_backends.memfd_storage import (
-    collect_shared_host_entries,
-)
-from sonar.model_executor.model_loader.weight_cache.ipc_backends.serial_utils import (
-    recv_msg,
-    send_msg,
-)
-from sonar.model_executor.model_loader.weight_cache.protocol import (
+from sonar.platforms import current_platform
+from sonar.preload.ipc_backends.base import StorageEntry, StorageRecord
+from sonar.preload.ipc_backends.memfd_storage import collect_shared_host_entries
+from sonar.preload.ipc_backends.serial_utils import recv_msg, send_msg
+from sonar.preload.protocol import (
     WeightCacheKey,
     WeightCacheState,
     WeightCacheUnavailableError,
@@ -138,11 +131,8 @@ from sonar.model_executor.model_loader.weight_cache.protocol import (
     get_socket_path,
     verify_peer_is_owner,
 )
-from sonar.model_executor.model_loader.weight_cache.transport import (
-    SeedConfig,
-    SeedTransport,
-)
-from sonar.model_executor.model_loader.weight_cache.utils import (
+from sonar.preload.transport import SeedConfig, SeedTransport
+from sonar.preload.utils import (
     DaemonRole,
     build_weight_cache_key,
     collect_tensors,
@@ -151,24 +141,12 @@ from sonar.model_executor.model_loader.weight_cache.utils import (
     format_daemon_role,
     is_draft_model_cacheable,
 )
-from sonar.model_executor.model_loader.weight_cache.warmup_cache.base import WarmupCache
-from sonar.model_executor.model_loader.weight_cache.warmup_cache.compiled import (
-    CompileArtifactWarmupCache,
-)
-from sonar.model_executor.model_loader.weight_cache.warmup_cache.flashinfer_autotune import (  # noqa: E501
-    FlashInferWarmupCache,
-)
-from sonar.model_executor.model_loader.weight_cache.weight_seed.loader import (
-    load_peer_model,
-)
-from sonar.model_executor.model_loader.weight_cache.weight_seed.seed import (
-    WEIGHT_COPY_LEASE_TIMEOUT_S,
-    WeightShardSeed,
-)
-from sonar.model_executor.model_loader.weight_cache.weight_seed.utils import (
-    build_manifest,
-)
-from sonar.platforms import current_platform
+from sonar.preload.warmup_cache.base import WarmupCache
+from sonar.preload.warmup_cache.compiled import CompileArtifactWarmupCache
+from sonar.preload.warmup_cache.flashinfer_autotune import FlashInferWarmupCache
+from sonar.preload.weight_seed.loader import load_peer_model
+from sonar.preload.weight_seed.seed import WEIGHT_COPY_LEASE_TIMEOUT_S, WeightShardSeed
+from sonar.preload.weight_seed.utils import build_manifest
 from sonar.utils.mem_utils import format_gib
 from sonar.utils.torch_utils import set_default_torch_dtype
 from sonar.v1.worker.workspace import init_workspace_manager
@@ -193,9 +171,7 @@ class WeightCacheDaemon:
         warmup_cache_stores: Iterable[str] = (),
         weight_cache_backend: str = "torch_ipc",
     ):
-        from sonar.model_executor.model_loader.weight_cache.ipc_backends import (
-            IPC_BACKENDS,
-        )
+        from sonar.preload.ipc_backends import IPC_BACKENDS
 
         self.backend_name = weight_cache_backend
         self.backend = IPC_BACKENDS[weight_cache_backend]()
@@ -395,7 +371,7 @@ class WeightCacheDaemon:
             )
         loader = get_model_loader(load_config)
         with set_default_torch_dtype(model_config.dtype):
-            with target_device, weight_cache_model_construction():
+            with target_device:
                 model = loader.create_model(sonar_config, model_config)
             check_ipc_quant_support(model)
             loader.load_weights(model, model_config)

@@ -28,11 +28,8 @@ from collections.abc import Iterable
 from typing import Any, NamedTuple, Protocol
 
 from sonar.logger import init_logger
-from sonar.model_executor.model_loader.weight_cache.ipc_backends.serial_utils import (
-    recv_msg,
-    send_msg,
-)
-from sonar.model_executor.model_loader.weight_cache.protocol import (
+from sonar.preload.ipc_backends.serial_utils import recv_msg, send_msg
+from sonar.preload.protocol import (
     WeightCacheUnavailableError,
     recv_json,
     send_json,

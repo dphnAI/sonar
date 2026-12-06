@@ -15,7 +15,7 @@ Engines then load from the daemons with:
     sonar serve /path/to/model --tensor-parallel-size 4 --load-format ipc_cache
 
 Tensor, expert and data parallelism are supported, including across nodes;
-see sonar/model_executor/model_loader/weight_cache/daemon.py for the rank
+see sonar/preload/daemon.py for the rank
 layout and rendezvous details.
 
 A second replica's daemons can instead pull their weights from a loaded
@@ -41,10 +41,8 @@ from sonar.engine.arg_utils import EngineArgs
 from sonar.entrypoints.cli.types import CLISubcommand
 from sonar.entrypoints.common.startup import SONAR_SUBCMD_PARSER_EPILOG
 from sonar.logger import init_logger
-from sonar.model_executor.model_loader.weight_cache.protocol import (
-    check_ipc_platform_support,
-)
-from sonar.model_executor.model_loader.weight_cache.weight_seed.utils import (
+from sonar.preload.protocol import check_ipc_platform_support
+from sonar.preload.weight_seed.utils import (
     SeedAddress,
     mirror_device_indices,
     parse_seed_addresses,
@@ -163,9 +161,7 @@ class PreloadSubcommand(CLISubcommand):
 
     @staticmethod
     def add_cli_args(parser: FlexibleArgumentParser) -> None:
-        from sonar.model_executor.model_loader.weight_cache.ipc_backends import (
-            IPC_BACKENDS,
-        )
+        from sonar.preload.ipc_backends import IPC_BACKENDS
 
         EngineArgs.add_cli_args(parser)
         parser.add_argument(
@@ -273,19 +269,15 @@ class PreloadSubcommand(CLISubcommand):
     @staticmethod
     def cmd(args: argparse.Namespace) -> None:
         # Imported here so `sonar --help` and friends stay free of torch.
-        from sonar.model_executor.model_loader.weight_cache.daemon import (
+        from sonar.preload.daemon import (
             _run_daemon,
             daemon_serves_model,
             get_draft_daemon_config,
             plan_local_ranks,
         )
-        from sonar.model_executor.model_loader.weight_cache.transport import SeedConfig
-        from sonar.model_executor.model_loader.weight_cache.utils import (
-            format_daemon_role,
-        )
-        from sonar.model_executor.model_loader.weight_cache.weight_seed.seed import (
-            WEIGHT_COPY_LEASE_TIMEOUT_S,
-        )
+        from sonar.preload.transport import SeedConfig
+        from sonar.preload.utils import format_daemon_role
+        from sonar.preload.weight_seed.seed import WEIGHT_COPY_LEASE_TIMEOUT_S
 
         engine_args = EngineArgs.from_cli_args(args)
         # Warmup context for flashinfer autotune.

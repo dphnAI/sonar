@@ -25,12 +25,6 @@ from sonar.model_executor.layers.quantization.base_config import (
     QuantizeMethodBase,
 )
 from sonar.model_executor.model_loader.reload import record_metadata_for_reloading
-from sonar.model_executor.model_loader.weight_cache.protocol import (
-    check_ipc_quant_support,
-)
-from sonar.model_executor.model_loader.weight_cache.utils import (
-    is_draft_model_cacheable,
-)
 from sonar.model_executor.model_loader.weight_tying import maybe_retie_word_embeddings
 from sonar.model_executor.model_loader.weight_utils import finalize_model_weights
 from sonar.model_executor.models.interfaces import SupportsQuant
@@ -38,6 +32,8 @@ from sonar.model_executor.utils import (
     is_weights_pre_processed,
     weights_already_processed,
 )
+from sonar.preload.protocol import check_ipc_quant_support
+from sonar.preload.utils import is_draft_model_cacheable
 from sonar.tracing import instrument
 from sonar.utils.mem_utils import release_device_memory_under_pressure
 from sonar.utils.platform_utils import is_pin_memory_available
