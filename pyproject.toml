@@ -152,10 +152,8 @@ extend-exclude = ["tests/models/fixtures/*", "tests/prompts/*", "tests/tokenizer
     "tests/v1/engine/test_fast_incdec_prefix_err.py", ".git/*", "csrc/cpu/sgl-kernels/*",
     "rust/src/text/src/output/decoded.rs",
     "rust/src/tokenizer/src/incremental.rs",
-    # Vendored NVIDIA CUTLASS reference kernel. Keep identifiers aligned with upstream.
-    "sonar/model_executor/kernels/linear/mxfp6/cutedsl_kernel.py",
-    "sonar/model_executor/kernels/linear/mxfp6/cutedsl_grouped_kernel.py",
-    "recipes/models/*"]
+    "recipes/models/*",
+    "csrc/cpu/sve/cpu_erf_data.hpp"]
 ignore-hidden = false
 
 [tool.typos.default]
