@@ -29,8 +29,8 @@ from sonar.distributed.parallel_state import (
     _RetainedHandle,
     single_pp_stage,
 )
+from sonar.distributed.pp_transport import AsyncIntermediateTensors
 from sonar.platforms import current_platform
-from sonar.v1.worker.gpu_worker import AsyncIntermediateTensors
 
 from ..utils import (
     init_test_distributed_environment,

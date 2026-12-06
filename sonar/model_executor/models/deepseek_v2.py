@@ -1353,8 +1353,13 @@ class DeepseekV2Model(nn.Module):
             self.norm = RMSNorm(self.hidden_size, eps=config.rms_norm_eps)
         else:
             self.norm = PPMissingLayer()
+        # With sequence-parallel MoE, PP stages exchange each TP rank's rows of
+        # the hidden states and residual.
+        self.use_sequence_parallel_moe = sonar_config.parallel_config.use_sequence_parallel_moe
         self.make_empty_intermediate_tensors = make_empty_intermediate_tensors_factory(
-            ["hidden_states", "residual"], self.hidden_size
+            ["hidden_states", "residual"],
+            self.hidden_size,
+            sequence_parallel=self.use_sequence_parallel_moe,
         )
 
         self.aux_hidden_state_layers = tuple[int, ...]()
@@ -1401,7 +1406,7 @@ class DeepseekV2Model(nn.Module):
             llama_4_scaling = None
 
         aux_hidden_states = []
-        hidden_states_are_sequence_parallel = False
+        hidden_states_are_sequence_parallel = not get_pp_group().is_first_rank and self.use_sequence_parallel_moe
         for idx, layer in enumerate(
             islice(self.layers, self.start_layer, self.end_layer),
             start=self.start_layer,
@@ -1428,15 +1433,17 @@ class DeepseekV2Model(nn.Module):
             )
             hidden_states_are_sequence_parallel = layer.use_sequence_parallel_moe
 
-        # Both the final norm and PP transport need full-token tensors.
+        if not get_pp_group().is_last_rank:
+            if self.use_sequence_parallel_moe and not hidden_states_are_sequence_parallel:
+                hidden_states = sequence_parallel_chunk(hidden_states)
+                residual = sequence_parallel_chunk(residual)
+            return IntermediateTensors({"hidden_states": hidden_states, "residual": residual})
+
         if hidden_states_are_sequence_parallel:
             combined_states = torch.cat([hidden_states, residual], dim=-1)
             combined_states = tensor_model_parallel_all_gather(combined_states, 0)
             combined_states = combined_states[: positions.shape[0]]
             hidden_states, residual = combined_states.split([self.hidden_size, self.hidden_size], dim=-1)
-
-        if not get_pp_group().is_last_rank:
-            return IntermediateTensors({"hidden_states": hidden_states, "residual": residual})
 
         if self.end_layer in self.aux_hidden_state_layers:
             aux_hidden_states.append(hidden_states + residual)

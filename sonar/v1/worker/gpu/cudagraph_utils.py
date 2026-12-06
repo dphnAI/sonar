@@ -62,7 +62,7 @@ from sonar.v1.worker.workspace import collect_cuda_graph_capture_resources
 if TYPE_CHECKING:
     from sonar.v1.worker.gpu.model_runner import GPUModelRunner
     from sonar.v1.worker.gpu.pcp_manager import PCPManager
-    from sonar.v1.worker.gpu.spec_decode.speculator import BaseSpeculator
+    from sonar.v1.worker.gpu.pp_utils import PPHandler
     from sonar.v1.worker.gpu.ubatch_utils import UBatchRunner
 
 logger = init_logger(__name__)
@@ -649,6 +649,7 @@ class ModelCudaGraphManager(CudaGraphManager):
         use_aux_hidden_state_outputs: bool = False,
         lora_capture_hook: Callable[[int, int, int], None] | None = None,
         progress_bar_desc: str = "Capturing CUDA graphs",
+        pp_handler: "PPHandler | None" = None,
     ) -> None:
         """Capture CUDA graphs for model forward pass."""
         self.use_aux_hidden_state_outputs = use_aux_hidden_state_outputs
@@ -744,8 +745,10 @@ class ModelCudaGraphManager(CudaGraphManager):
                 if not requires_raw_input_tokens(model):
                     model_inputs["input_ids"] = None
                 model_inputs["inputs_embeds"] = None
-                assert intermediate_tensors is not None
-                model_inputs["intermediate_tensors"] = intermediate_tensors[:num_tokens]
+                assert intermediate_tensors is not None and pp_handler is not None
+                model_inputs["intermediate_tensors"] = pp_handler.intermediate_tensor_inputs(
+                    intermediate_tensors, num_tokens
+                )
 
             if desc.num_ubatches > 1:
                 # Prepare and park threads before capture; finish runs inside it.

@@ -1111,17 +1111,21 @@ class KimiLinearModel(nn.Module, EagleModelMixin, SupportsQuant):
         dtype: torch.dtype,
         device: torch.device,
     ) -> IntermediateTensors:
-        residual_shape: tuple[int, ...] = (batch_size, self.config.hidden_size)
+        # With sequence parallelism, each TP rank receives its own rows.
+        rows = batch_size
+        if self.use_sequence_parallel:
+            rows = cdiv(batch_size, get_tensor_model_parallel_world_size())
+        residual_shape: tuple[int, ...] = (rows, self.config.hidden_size)
         if self.use_attn_res:
             assert self.attn_res_block_size is not None
             residual_shape = (
-                batch_size,
+                rows,
                 cdiv(self.start_layer, self.attn_res_block_size),
                 self.config.hidden_size,
             )
         return IntermediateTensors(
             {
-                "hidden_states": torch.zeros((batch_size, self.config.hidden_size), dtype=dtype, device=device),
+                "hidden_states": torch.zeros((rows, self.config.hidden_size), dtype=dtype, device=device),
                 "residual": torch.zeros(residual_shape, dtype=dtype, device=device),
             }
         )
@@ -1211,17 +1215,10 @@ class KimiLinearModel(nn.Module, EagleModelMixin, SupportsQuant):
         if self.use_sequence_parallel:
             if envs.SONAR_MOE_SKIP_PADDING and is_forward_context_available():
                 forward_context = get_forward_context()
-                forward_context.is_padding = sp_padding_mask(forward_context.is_padding, hidden_states)
+                forward_context.is_padding = sp_padding_mask(forward_context.is_padding, positions)
             if get_pp_group().is_first_rank:
                 hidden_states = sp_shard(hidden_states)
                 assert residual is None
-            else:
-                # The previous stage sent this TP rank's rows, which the runner
-                # put at the front of the full-size input buffers.
-                local_num_tokens = cdiv(full_num_tokens, get_tensor_model_parallel_world_size())
-                hidden_states = hidden_states[:local_num_tokens]
-                assert residual is not None
-                residual = residual[:local_num_tokens]
 
         # sharded aux hidden states when sp is enabled
         aux_hidden_states: list[torch.Tensor] = []
@@ -1488,7 +1485,6 @@ class KimiLinearForCausalLM(
         quant_config = sonar_config.quant_config
         self.quant_config = quant_config
         self.model = KimiLinearModel(sonar_config=sonar_config, prefix=maybe_prefix(prefix, "model"))
-        self.pp_intermediate_tensors_are_sequence_sharded = self.model.use_sequence_parallel
         if get_pp_group().is_last_rank:
             self.lm_head = ParallelLMHead(
                 self.config.vocab_size,

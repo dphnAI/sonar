@@ -15,7 +15,6 @@ from sonar.v1.worker.gpu.spec_decode.dflash.config import DFlashSpeculatorConfig
 from sonar.v1.worker.gpu.spec_decode.dspark.config import DSparkSpeculatorConfig
 from sonar.v1.worker.gpu.spec_decode.eagle.config import Eagle3SpeculatorConfig
 from sonar.v1.worker.gpu.spec_decode.eagle.eagle3_utils import (
-    reserve_aux_intermediate_tensor_slots,
     verify_supports_aux_hidden_states_over_pp,
 )
 from sonar.v1.worker.gpu.spec_decode.extract_hidden_states_config import (
@@ -257,7 +256,6 @@ def minimax_pp_stage(monkeypatch):
             model=model,
             make_empty_intermediate_tensors=model.make_empty_intermediate_tensors,
         )
-        reserve_aux_intermediate_tensor_slots(target)
         return model, target
 
     return make_stage
@@ -275,6 +273,8 @@ def _pp_aux_state(value):
 def _pp_handler(target):
     """The runner's aux relay for the stage that was built last."""
     handler = PPHandler.__new__(PPHandler)
+    handler.device = torch.device("cpu")
+    handler.relay_positions = False
     handler.configure_aux_hidden_state_relay(target)
     return handler
 
@@ -284,7 +284,7 @@ def test_minimax_pp2_preserves_ordered_global_aux_taps(minimax_pp_stage, taps):
     first, first_target = minimax_pp_stage(0, 3, taps)
     sent = _pp_handler(first_target).relay_aux_hidden_states(None, first(None, None, None, _pp_aux_state(7)))
     last, target = minimax_pp_stage(3, 6, taps)
-    reserved = target.make_empty_intermediate_tensors(2, torch.float32, "cpu")
+    reserved = _pp_handler(target).allocate_intermediate_tensors(target, torch.float32, 2, 0)
     assert set(sent.tensors) == set(reserved.tensors)
     output, aux = _pp_handler(target).add_upstream_aux_hidden_states(sent, last(None, None, sent))
     torch.testing.assert_close(output, _pp_aux_state(_expected_aux_value(6)))

@@ -62,10 +62,7 @@ from sonar.model_executor.layers.quantization.online.lm_head import (
 from sonar.model_executor.model_loader import get_model_loader
 from sonar.model_executor.model_loader.reload.inplace import reload_weights
 from sonar.model_executor.model_loader.utils import log_layer_backends
-from sonar.model_executor.models.interfaces import (
-    pp_tensors_are_sequence_sharded,
-    requires_raw_input_tokens,
-)
+from sonar.model_executor.models.interfaces import requires_raw_input_tokens
 from sonar.model_executor.offloader import (
     create_offloader,
     get_offloader,
@@ -474,7 +471,6 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         self.model_state = init_model_state(self.sonar_config, self.model, self.encoder_cache, self.device)
         if self.pp_handler is not None:
             self.pp_handler.relay_positions = self.model_state.positions_depend_on_encoder
-            self.pp_handler.sequence_sharded = pp_tensors_are_sequence_sharded(self.model)
 
         self.decode_query_len = self.num_speculative_steps + self.model_state.num_new_sampled_tokens_per_step
 
@@ -587,14 +583,10 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             # for the max capture size so they can be sliced per batch.
             # Save as persistent member so runtime can copy received data
             # into the same addresses that the CUDA graphs captured.
-            self.intermediate_tensors = self.model.make_empty_intermediate_tensors(
-                batch_size=self.max_num_tokens,
-                dtype=self.model_config.dtype,
-                device=self.device,
-            )
             assert self.pp_handler is not None
-            self.pp_handler.add_positions_buffer(
-                self.intermediate_tensors,
+            self.intermediate_tensors = self.pp_handler.allocate_intermediate_tensors(
+                self.model,
+                self.model_config.dtype,
                 self.max_num_tokens,
                 self.model_config.mrope_num_dims,
             )
@@ -1184,6 +1176,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                         pcp_manager=self.pcp_manager,
                         use_aux_hidden_state_outputs=self.use_aux_hidden_state_outputs,
                         lora_capture_hook=create_lora_capture_hook(self.lora_config, self),
+                        pp_handler=self.pp_handler,
                     )
                     self.model_state.capture_inner_cudagraphs(
                         input_buffers,
@@ -2102,28 +2095,15 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                 model_inputs["input_ids"] = None
             model_inputs["inputs_embeds"] = None
 
-            # Prepare the intermediate tensors. CUDA graph padding can differ
-            # between pipeline stages, so copy only the unpadded tokens.
             assert intermediate_tensors is not None
             assert self.intermediate_tensors is not None
-            if not dummy_run:
-                num_tokens = input_batch.num_tokens
-                received = intermediate_tensors.tensors
-                for k, v in self.intermediate_tensors.tensors.items():
-                    t = received[k][:num_tokens]
-                    # Some PP transports receive into the persistent tensors.
-                    if t.data_ptr() != v.data_ptr():
-                        # A sequence-sharded tensor has fewer rows than tokens.
-                        v[: t.shape[0]].copy_(t)
-                assert self.pp_handler is not None
-                self.pp_handler.check_sequence_shard(
-                    intermediate_tensors,
-                    num_tokens,
-                    input_batch.num_tokens_after_padding,
-                )
-                self.pp_handler.receive_positions(intermediate_tensors, model_inputs["positions"], num_tokens)
-            n = input_batch.num_tokens_after_padding
-            model_inputs["intermediate_tensors"] = self.intermediate_tensors[:n]
+            assert self.pp_handler is not None
+            model_inputs["intermediate_tensors"] = self.pp_handler.prepare_intermediate_tensors(
+                self.intermediate_tensors,
+                None if dummy_run else intermediate_tensors,
+                model_inputs["positions"],
+                input_batch,
+            )
             del intermediate_tensors
 
         # Update the EPLB meta.
@@ -2212,8 +2192,10 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         )
 
         if not self.is_last_pp_rank:
-            # Non-last PP rank: return IntermediateTensors for sending. Send only
-            # the unpadded tokens; the next stage pads for its own CUDA graphs.
+            # Non-last PP rank: return IntermediateTensors for sending. The first
+            # num_tokens rows of each tensor hold all its unpadded tokens, also of
+            # a sequence-parallel shard, as PPHandler.copy_received expects; the
+            # next stage pads for its own CUDA graphs.
             assert output_intermediate_tensors is not None
             assert self.pp_handler is not None
             output_intermediate_tensors = self.pp_handler.relay_aux_hidden_states(
