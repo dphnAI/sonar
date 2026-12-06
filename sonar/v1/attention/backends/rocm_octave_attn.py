@@ -57,7 +57,7 @@ def _on_rdna4() -> bool:
 def _kernel_tier() -> str:
     from sonar.platforms.rocm import get_cdna_version, get_rdna_version
 
-    if get_rdna_version() == 3:
+    if 3 <= get_rdna_version() < 4:
         return "wmma"
     if get_cdna_version() == 3:
         return "mfma"
@@ -135,7 +135,7 @@ class RocmOctaveAttentionBackend(AttentionBackend):
         from sonar.platforms.rocm import get_cdna_version, get_rdna_version
 
         # DeviceCapability is unreliable on ROCm; use the gcnArchName.
-        return current_platform.is_rocm() and (get_rdna_version() == 3 or get_cdna_version() == 3 or _on_rdna4())
+        return current_platform.is_rocm() and (3 <= get_rdna_version() < 4 or get_cdna_version() == 3 or _on_rdna4())
 
     @classmethod
     def get_supported_head_sizes(cls) -> list[int]:
