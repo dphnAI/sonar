@@ -3,7 +3,7 @@
 
 # Adapted from
 # https://github.com/huggingface/transformers/blob/v4.28.0/src/transformers/models/llama/modeling_llama.py
-# Copyright 2023 The vLLM team.
+# Copyright 2023 The Sonar team.
 # Copyright 2022 EleutherAI and the HuggingFace Inc. team. All rights reserved.
 #
 # This code is based on EleutherAI's GPT-NeoX library and the GPT-NeoX
@@ -345,10 +345,6 @@ class MiniCPMOProcessingInfo(MiniCPMVProcessingInfo):
 
     def get_max_audio_chunks_with_most_features(self) -> int:
         return 30
-
-    def get_max_audio_tokens(self) -> int:
-        num_chunks = self.get_max_audio_chunks_with_most_features()
-        return self.get_max_audio_tokens_per_chunk() * num_chunks
 
     def get_audio_len_by_num_chunks(self, num_chunks: int) -> int:
         sampling_rate = self.get_default_audio_sampling_rate()

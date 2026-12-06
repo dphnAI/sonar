@@ -12,7 +12,7 @@ import torch.nn as nn
 from transformers import BatchFeature
 from transformers import WhisperConfig as HFWhisperConfig
 
-from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
+from sonar.config import ModelConfig, SpeechToTextConfig, SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.inputs import PromptType, TokensPrompt
@@ -306,8 +306,6 @@ class KimiAudioMultiModalProjector(nn.Module):
         prefix: str = "",
     ):
         super().__init__()
-        self.whisper_dim = whisper_dim
-        self.llm_dim = llm_dim
 
         # VQ-Adaptor layers (exact checkpoint structure)
         # layers.0: Linear[5120 → 3584]

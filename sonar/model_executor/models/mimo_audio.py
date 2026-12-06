@@ -306,7 +306,6 @@ class VectorQuantization(nn.Module):
         self.project_in = nn.Linear(dim, _codebook_dim) if requires_projection else nn.Identity()
         self.project_out = nn.Linear(_codebook_dim, dim) if requires_projection else nn.Identity()
 
-        self.epsilon = epsilon
         self.commitment_weight = commitment_weight
 
         self._codebook = EuclideanCodebook(
@@ -319,10 +318,6 @@ class VectorQuantization(nn.Module):
             threshold_ema_dead_code=threshold_ema_dead_code,
         )
         self.codebook_size = codebook_size
-
-    @property
-    def codebook(self):
-        return self._codebook.embed
 
     def encode(self, x):
         x = self.project_in(x)

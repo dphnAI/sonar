@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 # Copyright 2025 The Zhipu AI team.
-# Copyright 2023 The vLLM team.
+# Copyright 2023 The Sonar team.
 # Copyright 2022 EleutherAI and the HuggingFace Inc. team. All rights reserved.
 #
 # This code is based on EleutherAI's GPT-NeoX library and the GPT-NeoX
@@ -201,11 +201,6 @@ class Glm4DecoderLayer(nn.Module):
         hidden_states = self.post_mlp_layernorm(hidden_states)
 
         return hidden_states, residual
-
-
-ALL_DECODER_LAYER_TYPES = {
-    "attention": Glm4DecoderLayer,
-}
 
 
 @support_torch_compile(

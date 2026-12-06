@@ -18,7 +18,7 @@ from mistral_common.protocol.transcription.request import TranscriptionRequest
 from mistral_common.tokens.tokenizers.audio import Audio
 from transformers import WhisperConfig
 
-from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
+from sonar.config import ModelConfig, SpeechToTextConfig, SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.inputs import MultiModalDataDict, PromptType, TokensPrompt
@@ -283,9 +283,6 @@ class VoxtralMultiModalProcessor(BaseMultiModalProcessor[VoxtralProcessingInfo])
 )
 class VoxtralForConditionalGeneration(nn.Module, SupportsMultiModal, SupportsPP, SupportsLoRA, SupportsTranscription):
     supported_languages = ISO639_1_SUPPORTED_LANGS
-    # transformers' currently has limited support for MistralCommon backend
-    # and cached_get_processor. Let's skip until fixed
-    skip_warmup_audio_preprocessing = True
 
     packed_modules_mapping = {
         "qkv_proj": ["q_proj", "k_proj", "v_proj"],

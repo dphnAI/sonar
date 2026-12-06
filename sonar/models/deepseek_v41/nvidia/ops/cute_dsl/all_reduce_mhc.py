@@ -1119,7 +1119,6 @@ class AllReduceMHC:
         self.capacity = capacity = max_num_tokens
         self.top_k = top_k
         self.quantize_layer_input = quantize_layer_input
-        self.residual_only = residual_only
         tp = dist.get_world_size(group)
         rank = dist.get_rank(group)
         device = torch.device(device)
@@ -1178,7 +1177,7 @@ class AllReduceMHC:
             bt_enabled = capacity >= BT_MIN_ROWS
             self.bt_min_rows = BT_MIN_ROWS if bt_enabled else capacity + 1
             self.bt_min_finalize_rows = BT_MIN_FINALIZE_ROWS if bt_enabled else capacity + 1
-            self._owner_capacity = owner_capacity = math.ceil(capacity / tp)
+            owner_capacity = math.ceil(capacity / tp)
             if bt_enabled:
                 self._compile_bt(hidden, top_k, tp, rank, capacity, owner_capacity)
             # Stand-ins for the MXFP8 outputs of the unquantized variants,

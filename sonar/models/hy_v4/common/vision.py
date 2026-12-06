@@ -196,7 +196,9 @@ class HYV4VisionPatchMerger(nn.Module):
                 nn.Conv2d(dim * merge, hidden, 1),
             )
             self.mlp = nn.Linear(hidden, output)
-            self.image_sep = nn.Parameter(torch.empty(output))
+            self.image_sep = nn.Parameter(  # unref: ignore[unused-attribute]
+                torch.empty(output)
+            )
             newline_size = hidden
         else:
             raise ValueError(f"Unsupported HYV4 projector_type: {config.projector_type}")

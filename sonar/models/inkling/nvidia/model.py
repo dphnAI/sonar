@@ -202,7 +202,7 @@ class InklingDecoderLayer(nn.Module):
         mlp_in, hidden_states = _sconv_add_norm(attn_output, hidden_states, self.attn_sconv, self.mlp_norm, positions)
         mlp_output = self.mlp.forward_partials(mlp_in) if isinstance(self.mlp, InklingMoE) else self.mlp(mlp_in)
         if defer_mlp_add:
-            # The caller folds mlp_output (pre-reduce, pre-sconv) into the next
+            # Caller folds mlp_output (pre-reduce, pre-sconv) into the next
             # fused sconv+add+rmsnorm.
             return hidden_states, (mlp_output, self.mlp_sconv)
         return _sconv_add_norm(mlp_output, hidden_states, self.mlp_sconv, None, positions)[1]
@@ -379,9 +379,6 @@ class _TmlForCausalLMBase(nn.Module, SupportsPP, SupportsLoRA):
     ) -> None:
         quant_config = sonar_config.quant_config
         self.config = text_config
-        # Read by the MRV2 runner to publish per-request short-conv metadata.
-        # Short convolution is intrinsic to Inkling, so this is always set.
-        self.uses_sconv = True
         self.model = InklingModel(
             config=text_config,
             quant_config=quant_config,
@@ -619,7 +616,7 @@ def _load_inkling_weights(
                         weight.shard_id = shard_id
 
             # MoE expert tensors (fused stacked, routed + shared sink): translate
-            # the checkpoint layout to per-expert FusedMoEFactory loads.
+            # the checkpoint layout to per-expert FusedMoE loads.
             moe_match = _MOE_EXPERT_WEIGHT_RE.match(name)
             if moe_match is not None and moe_match.group("mlp") in moe_modules:
                 moe = moe_modules[moe_match.group("mlp")]
@@ -640,6 +637,3 @@ def _load_inkling_weights(
         for rel in moe.finalize_load():
             loaded.add(f"{moe_name}.{rel}")
     return loaded
-
-
-EntryClass = [InklingForCausalLM, InklingForConditionalGeneration]

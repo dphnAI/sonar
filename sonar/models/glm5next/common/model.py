@@ -278,7 +278,6 @@ class Glm5NextMoE(nn.Module):
         self.n_local_physical_experts = self.n_physical_experts // self.ep_size
 
         self.physical_expert_start = self.ep_rank * self.n_local_physical_experts
-        self.physical_expert_end = self.physical_expert_start + self.n_local_physical_experts
 
         swiglu_limit = config.swiglu_limit
         sonar_config = get_current_sonar_config()

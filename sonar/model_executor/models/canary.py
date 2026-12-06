@@ -17,7 +17,7 @@ from transformers import BatchFeature, CanaryConfig, ParakeetFeatureExtractor
 from transformers import ParakeetEncoder as HFParakeetEncoder
 
 from sonar.compilation.decorators import support_torch_compile
-from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
+from sonar.config import ModelConfig, SpeechToTextConfig, SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.inputs import MultiModalDataDict, PromptType, TokensPrompt
@@ -411,7 +411,6 @@ class CanaryForConditionalGeneration(nn.Module, SupportsTranscription, SupportsM
 
     supported_languages = CANARY_SUPPORTED_LANGS
     supports_transcription_only = True
-    skip_warmup_audio_preprocessing = True
     # TODO: canary-1b-v2 handles long-form audio with dynamic chunking in NeMo;
     # confirm the right per-chunk limit for Sonar's chunker.
     max_audio_clip_s: ClassVar[int] = 40

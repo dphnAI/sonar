@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 # adapted from https://github.com/huggingface/transformers/blob/v4.43.2/src/transformers/models/idefics2/modeling_idefics2.py
-# Copyright 2024 The vLLM team.
+# Copyright 2024 The Sonar team.
 # Copyright 2024 the HuggingFace Inc. team. All rights reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -453,7 +453,6 @@ class Idefics2VisionTransformer(nn.Module):
                 f"layers, but you requested {len(self.encoder.layers)} layers."
             )
 
-        self.require_post_norm = require_post_norm
         self.post_layernorm = (
             nn.LayerNorm(
                 embed_dim,

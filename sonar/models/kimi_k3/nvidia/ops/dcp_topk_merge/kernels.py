@@ -540,8 +540,6 @@ class DCPTopkSelectKernel(SonarCuTeDSLJitKernel["DCPTopkSelectKernel.CompileKey"
     - 1))` and release `flags[rank][t] = seq2[t] + 1`. Never waits.
     """
 
-    tb_size = _TB_SIZE
-    radix_bits = _RADIX_BITS
     num_bins = _NUM_BINS
 
     @dataclass(frozen=True)
@@ -1113,8 +1111,6 @@ class DCPTopkRescueKernel(SonarCuTeDSLJitKernel["DCPTopkRescueKernel.CompileKey"
     pushed local top-K lists under the same tie rule, overwrites the row's
     outputs and bumps `seq2[row]`.
     """
-
-    tb_size = _TB_SIZE
 
     @dataclass(frozen=True, slots=True)
     class CompileKey:

@@ -347,9 +347,6 @@ class _TmlForCausalLMBase(nn.Module, SupportsPP, SupportsLoRA):
         # ROCm checkpoints use Quark OCP MXFP4. The global Quark config is
         # passed into each routed MoE and its exclusion list keeps the rest of
         # Inkling in bf16.
-        # Read by the MRV2 runner to publish per-request short-conv metadata.
-        # Short convolution is intrinsic to Inkling, so this is always set.
-        self.uses_sconv = True
         self.model = InklingModel(
             config=text_config,
             quant_config=quant_config,
@@ -592,7 +589,7 @@ def _load_inkling_weights(
                         weight.shard_id = shard_id
 
             # MoE expert tensors (fused stacked, routed + shared sink): translate
-            # the checkpoint layout to per-expert FusedMoEFactory loads.
+            # the checkpoint layout to per-expert MoERunner loads.
             moe_match = _MOE_EXPERT_WEIGHT_RE.match(name)
             if moe_match is not None and moe_match.group("mlp") in moe_modules:
                 moe = moe_modules[moe_match.group("mlp")]
@@ -611,6 +608,3 @@ def _load_inkling_weights(
         for rel in moe.finalize_load():
             loaded.add(f"{moe_name}.{rel}")
     return loaded
-
-
-EntryClass = [InklingForCausalLM, InklingForConditionalGeneration]

@@ -281,7 +281,7 @@ class SpPrefill:
         x_q, x_s, res_out = gemma_fused_add_rmsnorm_mxfp8(rs, res_in, nxt_norm.weight, nxt_norm.variance_epsilon)
         q_all = self._all_gather(x_q.view(torch.uint8))[:s].view(x_q.dtype)
         s_all = self._all_gather(x_s.view(torch.uint8))[:s].view(x_s.dtype)
-        return Mxfp8Carry(q_all, s_all, res_out, s), res_out
+        return Mxfp8Carry(q_all, s_all, res_out), res_out
 
 
 @functools.cache

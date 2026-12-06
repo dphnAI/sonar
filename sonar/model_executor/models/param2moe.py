@@ -590,9 +590,6 @@ class Param2MoEForCausalLM(nn.Module, SupportsPP, SupportsLoRA, Param2MoEMixture
         "lm_head": "output_embeddings",
     }
 
-    # Modules that need vocab-size padding for LoRA.
-    embedding_padding_modules = ["lm_head"]
-
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = "") -> None:
         super().__init__()
 
