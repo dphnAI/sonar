@@ -22,6 +22,7 @@ from transformers import Qwen4ExpTextConfig
 
 from sonar.compilation.decorators import support_torch_compile
 from sonar.config import SonarConfig, replace, set_current_sonar_config
+from sonar.logger import init_logger
 from sonar.model_executor.layers.layernorm import GemmaRMSNorm
 from sonar.model_executor.layers.linear import ColumnParallelLinear
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
@@ -54,6 +55,8 @@ from .model import (
     Qwen4ExpMixtureOfExperts,
     Qwen4ExpSparseMoeBlock,
 )
+
+logger = init_logger(__name__)
 
 
 def _remap_ignored_layers(
@@ -188,6 +191,11 @@ class Qwen4ExpMultiTokenPredictor(nn.Module):
         config: Qwen4ExpTextConfig = model_config.hf_text_config
 
         self.config = config
+        # --monokernel full mode: the drafter's steps as launches (MonoDraft), built
+        # at the first eager forward after load; False once refused
+        kc = getattr(sonar_config, "kernel_config", None)
+        self.mono = None if getattr(kc, "monokernel", False) else False
+        self._sonar_config = sonar_config
         # MoE SP also enables HC SP, while HC SP can be enabled independently.
         self.use_hc_sequence_parallel = is_hc_sequence_parallel_enabled(sonar_config)
         self.vocab_size = config.vocab_size
@@ -457,3 +465,36 @@ class Qwen4ExpMTP(nn.Module, SupportsHCSP, SupportsPP, Qwen4ExpMixtureOfExperts)
 
 
 __all__ = ["Qwen4ExpMTP", "Qwen4ExpMultiTokenPredictor"]
+
+
+_compiled_call = Qwen4ExpMTP.__call__
+
+
+def _mono_call(self, *args, **kwargs):
+    """--monokernel: a planned draft step runs the launches; every other step the
+    (compiled) drafter."""
+    pred = self.model
+    if pred.mono is False:
+        return _compiled_call(self, *args, **kwargs)
+    if pred.mono is None:
+        if torch.cuda.is_current_stream_capturing():
+            return _compiled_call(self, *args, **kwargs)
+        from .specialized_decode import runtime
+
+        pred.mono = False
+        try:
+            pred.mono = runtime.MonoDraft(pred, pred._sonar_config)
+        except ValueError as e:
+            logger.warning("%s; the drafter runs unfused", e)
+        if pred.mono is False:
+            return _compiled_call(self, *args, **kwargs)
+    names = ("input_ids", "positions", "hidden_states", "intermediate_tensors")
+    a = dict(zip(names, args)) | kwargs
+    if a.get("intermediate_tensors") is None and a.get("inputs_embeds") is None:
+        step = pred.mono.plan(a["positions"], a.get("input_ids"), a.get("hidden_states"))
+        if step is not None:
+            return pred.mono.forward(step, a["hidden_states"])
+    return _compiled_call(self, *args, **kwargs)
+
+
+Qwen4ExpMTP.__call__ = _mono_call
