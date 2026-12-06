@@ -305,6 +305,7 @@ class CPUPrimaryTierOffloadingManager(CPUOffloadingManager):
             # write to would go unheld.
             assert chunk is not None and not chunk.is_ready, f"defer_write_release: key {key!r} is not a pending write"
             self._policy.remove(key)
+            self._retention.on_chunk_evicted(key)
             self._deferred_release_chunk_ids.add(chunk.chunk_id)
             chunk_ids.append(chunk.chunk_id)
         if chunk_ids and self.events is not None:
