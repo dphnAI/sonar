@@ -4,17 +4,18 @@
 
 from typing import TYPE_CHECKING
 
+from types import SimpleNamespace
+
 import pytest
 
 pytest.importorskip("lmcache")
 
 from sonar import SamplingParams  # noqa: E402
 from sonar.distributed.kv_transfer.kv_connector.v1.lmcache_mp_connector import (  # noqa: E402
-    _LMCACHE_PACKS_TOKEN_IDS,
     LMCacheMPRequestMetadata,
     LMCacheMPRequestState,
     LMCacheMPRequestTracker,
-    _pack_token_ids,
+    get_dcp_decorated_model_name,
 )
 from sonar.utils.hashing import sha256  # noqa: E402
 from sonar.v1.core.kv_cache_utils import (  # noqa: E402
@@ -22,10 +23,9 @@ from sonar.v1.core.kv_cache_utils import (  # noqa: E402
     init_none_hash,
 )
 from sonar.v1.request import Request  # noqa: E402
-from sonar.v1.token_buffer import TokenBuffer  # noqa: E402
 
 BLOCK_SIZE = 16
-BLOCKS_IN_CHUNK = 2
+TOKENS_PER_CHUNK = 2 * BLOCK_SIZE
 NUM_TOKENS = 4 * BLOCK_SIZE
 
 _adapter = import_lmcache("lmcache.integration.vllm.lmcache_mp_connector")
@@ -59,7 +59,7 @@ def test_retrieve_range_follows_tokens(lookahead):
     tracker.num_lmcache_hit_tokens = NUM_TOKENS
     tracker.state = LMCacheMPRequestState.WAITING_FOR_LOAD
 
-    meta = LMCacheMPRequestMetadata.GetRetrieveMetadata(tracker, BLOCKS_IN_CHUNK * BLOCK_SIZE, [BLOCK_SIZE])
+    meta = LMCacheMPRequestMetadata.GetRetrieveMetadata(tracker, TOKENS_PER_CHUNK, [BLOCK_SIZE])
 
     assert meta is not None
     assert (meta.op.start, meta.op.end) == (0, NUM_TOKENS)
@@ -71,16 +71,28 @@ def test_store_range_follows_tokens(lookahead):
     tracker.increase_num_scheduled_tokens(NUM_TOKENS)
     tracker.update_num_engine_computed_tokens(0, NUM_TOKENS)
 
-    meta = LMCacheMPRequestMetadata.GetStoreMetadata(tracker, BLOCKS_IN_CHUNK * BLOCK_SIZE, [BLOCK_SIZE])
+    meta = LMCacheMPRequestMetadata.GetStoreMetadata(tracker, TOKENS_PER_CHUNK, [BLOCK_SIZE])
 
     assert meta is not None
     assert (meta.op.start, meta.op.end) == (0, NUM_TOKENS)
 
 
-@pytest.mark.skipif(not _LMCACHE_PACKS_TOKEN_IDS, reason="LMCache predates packed token IDs")
-def test_packed_token_ids_match_lmcache_codec():
-    from lmcache.v1.multiprocess.token_codec import pack_token_ids
+def test_dcp_model_name_uses_the_interleave_sonar_resolves():
+    """The name carries the interleave Sonar resolves; its config is restored."""
+    groups = [object()]
+    parallel_config = SimpleNamespace(decode_context_parallel_size=2, cp_kv_cache_interleave_size=1)
 
-    token_ids = [0, 1, 255, 256, 151_643, 2**31 - 1]
-    assert _pack_token_ids(TokenBuffer(token_ids)) == pack_token_ids(token_ids)
-    assert _pack_token_ids(token_ids) == pack_token_ids(token_ids)
+    def adjust(kv_cache_groups):
+        assert kv_cache_groups is groups
+        parallel_config.cp_kv_cache_interleave_size = BLOCK_SIZE
+
+    sonar_config = SimpleNamespace(
+        model_config=SimpleNamespace(model="m"),
+        parallel_config=parallel_config,
+        adjust_dcp_kv_cache_interleave_size=adjust,
+    )
+
+    name = get_dcp_decorated_model_name(sonar_config, SimpleNamespace(kv_cache_groups=groups))
+
+    assert name.endswith(f"d2-interleave{BLOCK_SIZE}")
+    assert parallel_config.cp_kv_cache_interleave_size == 1
