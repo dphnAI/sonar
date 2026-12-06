@@ -1364,6 +1364,9 @@ _MULTIMODAL_EXAMPLE_MODELS = {
     # [Encoder-decoder]
     "CanaryForConditionalGeneration": _HfExamplesInfo("nvidia/canary-1b-v2"),
     "CohereAsrForConditionalGeneration": _HfExamplesInfo("CohereLabs/cohere-transcribe-03-2026"),
+    "HybridAsrForConditionalGeneration": _HfExamplesInfo(
+        "AI71ai/Sirocco-ASR-v1",
+    ),
     "NemotronParseForConditionalGeneration": _HfExamplesInfo(
         "nvidia/NVIDIA-Nemotron-Parse-v1.2",
         extras={"2.0": "nvidia/NVIDIA-Nemotron-Parse-2.0"},
