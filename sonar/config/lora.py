@@ -15,11 +15,12 @@ from sonar.logger import init_logger
 from sonar.platforms import current_platform
 
 if TYPE_CHECKING:
-    from sonar.config import ModelConfig
+    from sonar.config import ModelConfig, ParallelConfig
     from sonar.config.cache import CacheConfig
     from sonar.sampling_params import SamplingParams
 else:
     ModelConfig = Any
+    ParallelConfig = Any
     CacheConfig = Any
 
 logger = init_logger(__name__)
@@ -171,6 +172,14 @@ class LoRAConfig:
                 self.max_lora_rank,
             )
         return self
+
+    def verify_with_parallel_config(self, parallel_config: ParallelConfig) -> None:
+        if parallel_config.enable_eplb:
+            raise ValueError(
+                "EPLB is not supported with LoRA: redundant experts are not "
+                "supported, and LoRA weights are not moved during expert "
+                "rebalancing. Disable --enable-eplb or --enable-lora."
+            )
 
     def verify_with_kernel_config(self, kernel_config: KernelConfig) -> None:
         """Reject MegaMoE backends, which do not support LoRA."""

@@ -1646,6 +1646,7 @@ class SonarConfig:
                     "PD with decode_context_parallel_size > 1 is only supported for MLA models."
                 )
         if self.lora_config is not None:
+            self.lora_config.verify_with_parallel_config(self.parallel_config)
             self.lora_config.verify_with_kernel_config(self.kernel_config)
             self.lora_config.verify_with_model_config(self.model_config)
 
