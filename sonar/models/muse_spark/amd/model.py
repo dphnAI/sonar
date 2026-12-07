@@ -1301,6 +1301,8 @@ def _drop_gate_up_stacking(base: WeightsMapper) -> WeightsMapper:
 # Runs uncompiled under breakable cudagraphs; drop LlamaModel's torch.compile.
 @ignore_torch_compile
 class MuseSparkModel(LlamaModel):
+    # The aux hidden states are taken from the fp32 residual stream.
+    aux_hidden_state_dtype = torch.float32
     hf_to_sonar_mapper = _drop_gate_up_stacking(LlamaModel.hf_to_sonar_mapper)
 
     def __init__(
