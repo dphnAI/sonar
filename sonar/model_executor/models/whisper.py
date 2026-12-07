@@ -18,7 +18,7 @@ from transformers import (
 from transformers.models.whisper.modeling_whisper import sinusoids
 
 from sonar.compilation.decorators import support_torch_compile
-from sonar.config import CacheConfig, ModelConfig, SonarConfig, SpeechToTextConfig
+from sonar.config import CacheConfig, ModelConfig, SpeechToTextConfig, SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.distributed import get_tensor_model_parallel_world_size
@@ -823,6 +823,7 @@ class WhisperForConditionalGeneration(
     supports_transcription_only = True
     supports_segment_timestamp = True
     supports_explicit_language_detection = True
+    supports_temperature_fallback = True
     supported_languages = ISO639_1_SUPPORTED_LANGS
 
     @classmethod
