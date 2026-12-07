@@ -20,6 +20,7 @@ from typing import get_args
 import pytest
 import torch
 
+import sonar.model_executor.layers.quantization.fp8
 import sonar.model_executor.layers.quantization.utils.w8a8_utils
 from sonar.config import (
     CompilationConfig,
