@@ -60,8 +60,6 @@ _contexts: dict[tuple[int, ...], Any] = {}
 def post_load(model, draft: bool) -> None:
     """Attach the kernel to every eligible layer and build the expert-parallel
     context (collectives: same order on every rank, before graph capture)."""
-    from amd_kernels.moe import fused_ep_expert_weights, prepare_expert_parallel
-
     from sonar.distributed import get_ep_group
     from sonar.models.deepseek_v4.amd.mega_moe import DeepseekV4AiterMegaMoEExperts
 
@@ -84,6 +82,8 @@ def post_load(model, draft: bool) -> None:
         if not draft:
             ROUTES.fail("fused_ep8", "no eligible MegaMoE layer")
         return
+    from amd_kernels.moe import fused_ep_expert_weights, prepare_expert_parallel
+
     first = layers[0]
     key = (
         first.hidden_size,
