@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
@@ -191,17 +191,27 @@ def test_encoder_cache_reset_clears_late_interaction_state() -> None:
 
 def test_pooling_runner_rejects_unsupported_selected_task() -> None:
     model = MagicMock()
-    model.pooler.get_supported_tasks.return_value = {"embed", "plugin"}
+    model.pooler.get_supported_tasks.return_value = {"embed", "unsupported_task"}
+    sonar_config = MagicMock()
+    sonar_config.scheduler_config.max_num_seqs = 2
+    sonar_config.model_config.attn_type = "encoder_only"
+    sonar_config.model_config.get_pooling_task.return_value = "unsupported_task"
+
+    with pytest.raises(ValueError, match="selects 'unsupported_task'"):
+        PoolingRunner(model, sonar_config)
+
+
+def test_pooling_runner_supports_plugin_task() -> None:
+    model = MagicMock()
+    model.pooler.get_supported_tasks.return_value = {"plugin"}
     sonar_config = MagicMock()
     sonar_config.scheduler_config.max_num_seqs = 2
     sonar_config.model_config.attn_type = "encoder_only"
     sonar_config.model_config.get_pooling_task.return_value = "plugin"
 
-    with (
-        patch.object(PoolingRunner, "get_supported_tasks", return_value=["embed"]),
-        pytest.raises(ValueError, match="selects 'plugin'"),
-    ):
-        PoolingRunner(model, sonar_config)
+    runner = PoolingRunner(model, sonar_config)
+
+    assert runner.supported_tasks == {"plugin"}
 
 
 def test_pooling_runner_supports_encoder_token_classification() -> None:
