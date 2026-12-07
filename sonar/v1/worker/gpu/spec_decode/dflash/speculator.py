@@ -967,9 +967,10 @@ def _prepare_dflash_inputs_kernel(
             ),
         )
         # Copy sampling state.
+        draft_temp = tl.load(temperature_ptr + req_state_idx)
         tl.store(
             out_temperature_ptr + req_state_idx,
-            tl.load(temperature_ptr + req_state_idx),
+            draft_temp,
         )
         tl.store(out_seeds_ptr + req_state_idx, tl.load(seeds_ptr + req_state_idx))
 

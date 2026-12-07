@@ -70,7 +70,7 @@ def _make_sampler(processor: RecordingProcessor) -> Sampler:
         device=DEVICE,
     )
     return Sampler(
-        sonar_config=SimpleNamespace(reasoning_config=MockReasoningConfig()),
+        sonar_config=SimpleNamespace(reasoning_config=MockReasoningConfig(), speculative_config=None),
         max_num_reqs=4,
         vocab_size=VOCAB_SIZE,
         device=DEVICE,
