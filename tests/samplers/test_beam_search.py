@@ -277,7 +277,7 @@ def test_beam_search_passes_multimodal_data(
             audios=audios,
         )
 
-    with sonar_runner(model, dtype=dtype, **EXTRA_ENGINE_KWARGS) as sonar_model:
+    with sonar_runner(model, dtype=dtype, max_model_len=2048, **EXTRA_ENGINE_KWARGS) as sonar_model:
         sonar_outputs = sonar_model.generate_beam_search(
             prompts,
             beam_width=beam_width,
