@@ -446,11 +446,14 @@ def test_fp32_cache_state(
     ) as sonar_model:
         sonar_outputs = sonar_model.generate_greedy_logprobs(example_prompts, max_tokens, num_logprobs)
 
+    # Tolerate near-ties at the top-k boundary: HF runs with bf16 cache/lm_head
+    # while Sonar uses fp32 cache state, which can reorder tied bf16 candidates.
     check_logprobs_close(
         outputs_0_lst=hf_outputs,
         outputs_1_lst=sonar_outputs,
         name_0="hf",
         name_1="sonar",
+        near_tie_tol=0.1,
     )
 
 
