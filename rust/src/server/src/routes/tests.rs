@@ -3251,7 +3251,7 @@ async fn render_glm_tools_for_none_follow_server_exclusion_setting() {
             files,
             "glm-test".into(),
             sonar_chat::LoadModelBackendsOptions {
-                renderer: sonar_chat::RendererSelection::Glm5Next,
+                renderer: sonar_chat::RendererSelection::Explicit("glm5_next".to_string()),
                 language_model_only: true,
                 ..Default::default()
             },
