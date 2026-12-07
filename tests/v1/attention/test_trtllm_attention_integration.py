@@ -432,7 +432,7 @@ def _run_trtllm_integration(batch_spec, kv_cache_dtype="auto", model_name=MODEL)
             key_sonar,
             value_sonar,
             kv_cache,
-            attn_metadata.slot_mapping,
+            common_attn_metadata.slot_mapping,
         )
 
         # nvfp4 trtllm kernel requires FP8 queries. In the real

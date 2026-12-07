@@ -176,11 +176,13 @@ def _assert_expected_text(outputs) -> None:
         assert got == expected, f"Output mismatch at index {i}:\n  got:      {got!r}\n  expected: {expected!r}"
 
 
-def test_voxtral_realtime_forward(audio_assets, tokenizer, sonar_runner, monkeypatch):
+@pytest.mark.parametrize("attention_backend", [None, "TRITON_ATTN"], ids=["auto", "triton"])
+def test_voxtral_realtime_forward(audio_assets, tokenizer, sonar_runner, monkeypatch, attention_backend):
     monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
 
     sonar_kwargs = {**ENGINE_CONFIG}
     sonar_kwargs["model_name"] = sonar_kwargs.pop("model")
+    sonar_kwargs["attention_config"] = {"backend": attention_backend}
 
     with sonar_runner(**sonar_kwargs) as sonar_model:
         assert_encoder_kv_cache_spec(sonar_model.llm)
