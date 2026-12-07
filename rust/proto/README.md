@@ -29,9 +29,8 @@ sonar-proto = "0.7"
 ```
 
 For example, import `sonar_proto::inference_client::InferenceClient`,
-`sonar_proto::control_client::ControlClient`,
-`sonar_proto::kv_events_client::KvEventsClient`, or
-`sonar_proto::render_client::RenderClient`. The Sonar frontend uses this same crate.
+`sonar_proto::control_client::ControlClient`, or
+`sonar_proto::kv_events_client::KvEventsClient`. The Sonar frontend uses this same crate.
 The package includes the canonical `.proto` files and generates bindings during
 compilation using `protox` and `tonic-prost-build`. Consumers do not need Buf
 credentials, the Sonar checkout, or a separately installed `protoc`.
