@@ -19,8 +19,8 @@ use sonar_engine_core_client::TransportMode;
 use sonar_engine_core_client::protocol::structured_outputs::StructuredOutputBackend;
 use sonar_server::{
     AccessLogConfig, ApiServerOptions, ChatTemplateContentFormatOption, CoordinatorMode,
-    CorsConfig, EngineCoreConfig, HttpListenerMode, LlmSource, ParserSelection, RendererSelection,
-    Server, ServerConfig,
+    CorsConfig, EngineCoreConfig, HttpListenerMode, LlmSource, ModelRegistry, ParserSelection,
+    RendererSelection, Server, ServerConfig,
 };
 use tokio_util::sync::CancellationToken;
 use tracing_subscriber::EnvFilter;
@@ -125,8 +125,10 @@ async fn main() -> Result<()> {
     let shutdown = CancellationToken::new();
     let server_config = config.clone();
     let server_shutdown = shutdown.clone();
+    let mut registry = ModelRegistry::new();
+    registry.register(sonar_chat::register_builtin_models);
     let server_task = tokio::spawn(async move {
-        Server::new(server_config, LlmSource::EngineCore(engine_core))
+        Server::new(server_config, LlmSource::EngineCore(engine_core), registry)
             .serve(server_shutdown)
             .await
     });

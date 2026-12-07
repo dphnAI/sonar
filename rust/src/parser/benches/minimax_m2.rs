@@ -5,8 +5,7 @@ use std::time::Duration;
 
 use criterion::{BatchSize, Criterion, Throughput, black_box, criterion_group, criterion_main};
 use sonar_parser::tool::test_utils::{split_by_chars, test_tools};
-use sonar_parser::tool::{MinimaxM2ToolParser, Tool, ToolParser};
-use tool_parser::parsers::MinimaxM2Parser as ExternalMinimaxM2Parser;
+use sonar_parser::tool::{MinimaxM2ToolParser, Tool, ToolParser, ToolParserContext};
 
 mod utils;
 use utils::{feed_external_parser, feed_parser, openai_tools, test_tokenizer};
@@ -41,8 +40,11 @@ fn long_normal_text_fixture() -> String {
 }
 
 fn native_parser(tools: &[Tool]) -> Box<dyn ToolParser> {
-    MinimaxM2ToolParser::create(tools, test_tokenizer())
-        .expect("MiniMax M2 parser should initialize")
+    MinimaxM2ToolParser::create(ToolParserContext {
+        tools,
+        tokenizer: test_tokenizer(),
+    })
+    .expect("MiniMax M2 parser should initialize")
 }
 
 fn run_stream_group(

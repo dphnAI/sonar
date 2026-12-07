@@ -3,11 +3,12 @@
 
 //! Adapter that combines reasoning and tool parsers.
 
-use sonar_tokenizer::{DecodedText, DynTokenizer};
+use sonar_tokenizer::DecodedText;
 
+use super::{Result, UnifiedParser, UnifiedParserOutput};
 use crate::output_grammar::{self, BuiltOutputGrammar, OutputGrammarContext, ToolStrictLevel};
 use crate::reasoning::ReasoningParser;
-use crate::tool::{Tool, ToolParser, ToolParserOutput};
+use crate::tool::{ToolParser, ToolParserOutput};
 
 use super::{Result, UnifiedParser, UnifiedParserError, UnifiedParserOutput};
 
@@ -62,16 +63,6 @@ impl CombinedParser {
 }
 
 impl UnifiedParser for CombinedParser {
-    fn create(_tools: &[Tool], _tokenizer: DynTokenizer) -> Result<Box<dyn UnifiedParser>>
-    where
-        Self: Sized + 'static,
-    {
-        Err(UnifiedParserError::NoNamedConstructor {
-            parser: "combined",
-            built_from: "split parser instances",
-        })
-    }
-
     fn initialize(&mut self, prompt_token_ids: &[u32]) -> Result<()> {
         if let Some(reasoning) = self.reasoning.as_mut() {
             reasoning.initialize(prompt_token_ids)?;
@@ -186,12 +177,12 @@ mod tests {
         DeepSeekR1ReasoningParser, DeepSeekV3ReasoningParser, Glm45ReasoningParser,
         Glm47ReasoningParser, KimiK2ReasoningParser, MiniMaxM2ReasoningParser,
         NemotronV3ReasoningParser, Qwen3ReasoningParser, ReasoningDelta, ReasoningParser,
-        Step3ReasoningParser,
+        ReasoningParserContext, Step3ReasoningParser,
     };
     use crate::tool::{
         DeepSeekV3ToolParser, DeepSeekV4ToolParser, DeepSeekV31ToolParser, DeepSeekV32ToolParser,
         Glm47MoeToolParser, KimiK2ToolParser, MinimaxM2ToolParser, Qwen3CoderToolParser,
-        Qwen3JsonToolParser, Tool, ToolParser,
+        Qwen3JsonToolParser, Tool, ToolParser, ToolParserContext,
     };
     use crate::unified::{UnifiedParser, UnifiedParserEvent, UnifiedParserOutput};
 
@@ -226,11 +217,13 @@ mod tests {
         output
     }
 
-    fn assert_builder_parity<R, T>(name: &str)
-    where
-        R: ReasoningParser + 'static,
-        T: ToolParser + 'static,
-    {
+    fn assert_builder_parity(
+        name: &str,
+        create_reasoning: fn(
+            ReasoningParserContext,
+        ) -> crate::reasoning::Result<Box<dyn ReasoningParser>>,
+        create_tool: fn(ToolParserContext<'_>) -> crate::tool::Result<Box<dyn ToolParser>>,
+    ) {
         // All builders' reasoning=true forms begin inside a reasoning block.
         // Auto starts outside reasoning and allows a generated reasoning block.
         for (mode, prompt) in [
@@ -253,7 +246,11 @@ mod tests {
                     parallel_tool_calls: true,
                     answer: None,
                 };
-                let tool = T::create(&tools, Arc::new(tokenizer())).unwrap();
+                let tool = create_tool(ToolParserContext {
+                    tools: &tools,
+                    tokenizer: Arc::new(tokenizer()),
+                })
+                .unwrap();
                 let expected = full_format_from_builder_for_test(
                     tool.structural_tag_builder().unwrap(),
                     &ctx,
@@ -261,7 +258,10 @@ mod tests {
                 )
                 .unwrap()
                 .unwrap();
-                let reasoning = R::create(Arc::new(tokenizer()) as DynTokenizer).unwrap();
+                let reasoning = create_reasoning(ReasoningParserContext {
+                    tokenizer: Arc::new(tokenizer()) as DynTokenizer,
+                })
+                .unwrap();
                 let mut parser = CombinedParser::new(Some(reasoning), Some(tool));
                 parser.initialize(prompt).unwrap();
                 let actual = parser.build_output_grammar(&ctx).unwrap().unwrap();
@@ -349,15 +349,6 @@ mod tests {
     struct PreserveReasoningParser;
 
     impl ReasoningParser for PreserveReasoningParser {
-        fn create(
-            _tokenizer: sonar_tokenizer::DynTokenizer,
-        ) -> crate::reasoning::Result<Box<dyn ReasoningParser>>
-        where
-            Self: Sized + 'static,
-        {
-            Ok(Box::new(Self))
-        }
-
         fn preserve_special_tokens(&self) -> bool {
             true
         }
@@ -373,16 +364,6 @@ mod tests {
     struct PreserveToolParser;
 
     impl ToolParser for PreserveToolParser {
-        fn create(
-            _tools: &[Tool],
-            _tokenizer: DynTokenizer,
-        ) -> crate::tool::Result<Box<dyn ToolParser>>
-        where
-            Self: Sized + 'static,
-        {
-            Ok(Box::new(Self))
-        }
-
         fn preserve_special_tokens(&self) -> bool {
             true
         }
@@ -408,16 +389,6 @@ mod tests {
     struct PartialThenErrorToolParser;
 
     impl ToolParser for PartialThenErrorToolParser {
-        fn create(
-            _tools: &[Tool],
-            _tokenizer: DynTokenizer,
-        ) -> crate::tool::Result<Box<dyn ToolParser>>
-        where
-            Self: Sized + 'static,
-        {
-            Ok(Box::new(Self))
-        }
-
         fn parse_into(
             &mut self,
             _chunk: DecodedText,
@@ -441,7 +412,10 @@ mod tests {
     #[test]
     fn combined_parser_emits_reasoning_and_text() {
         let tokenizer = Arc::new(tokenizer());
-        let reasoning = Qwen3ReasoningParser::create(tokenizer.clone()).unwrap();
+        let reasoning = Qwen3ReasoningParser::create(ReasoningParserContext {
+            tokenizer: tokenizer.clone(),
+        })
+        .unwrap();
         let mut parser = CombinedParser::new(Some(reasoning), None);
 
         let output = collect(&mut parser, &["<think>work</think>answer"]);
@@ -460,7 +434,7 @@ mod tests {
     #[test]
     fn combined_parser_reasoning_events_carry_token_attributions() {
         let tokenizer = Arc::new(tokenizer());
-        let reasoning = Qwen3ReasoningParser::create(tokenizer).unwrap();
+        let reasoning = Qwen3ReasoningParser::create(ReasoningParserContext { tokenizer }).unwrap();
         let mut parser = CombinedParser::new(Some(reasoning), None);
 
         let chunk = |token_id: u32, text: &str| DecodedText {
@@ -515,7 +489,11 @@ mod tests {
 
     #[test]
     fn combined_parser_emits_tool_calls_from_visible_content() {
-        let tool = Qwen3JsonToolParser::create(&test_tools(), Arc::new(tokenizer())).unwrap();
+        let tool = Qwen3JsonToolParser::create(ToolParserContext {
+            tools: &test_tools(),
+            tokenizer: Arc::new(tokenizer()),
+        })
+        .unwrap();
         let mut parser = CombinedParser::new(None, Some(tool));
 
         let output = collect(
@@ -567,15 +545,51 @@ mod tests {
 
     #[test]
     fn split_parser_wrappers_match_builder_full_formats() {
-        assert_builder_parity::<Qwen3ReasoningParser, Qwen3JsonToolParser>("qwen3");
-        assert_builder_parity::<Qwen3ReasoningParser, Qwen3CoderToolParser>("qwen3.5");
-        assert_builder_parity::<DeepSeekR1ReasoningParser, DeepSeekV3ToolParser>("deepseek-r1");
-        assert_builder_parity::<DeepSeekV3ReasoningParser, DeepSeekV31ToolParser>("deepseek-v3.1");
-        assert_builder_parity::<DeepSeekV3ReasoningParser, DeepSeekV32ToolParser>("deepseek-v3.2");
-        assert_builder_parity::<DeepSeekV3ReasoningParser, DeepSeekV4ToolParser>("deepseek-v4");
-        assert_builder_parity::<Glm47ReasoningParser, Glm47MoeToolParser>("glm-4.7");
-        assert_builder_parity::<KimiK2ReasoningParser, KimiK2ToolParser>("kimi-k2");
-        assert_builder_parity::<MiniMaxM2ReasoningParser, MinimaxM2ToolParser>("minimax-m2");
+        assert_builder_parity(
+            "qwen3",
+            Qwen3ReasoningParser::create,
+            Qwen3JsonToolParser::create,
+        );
+        assert_builder_parity(
+            "qwen3.5",
+            Qwen3ReasoningParser::create,
+            Qwen3CoderToolParser::create,
+        );
+        assert_builder_parity(
+            "deepseek-r1",
+            DeepSeekR1ReasoningParser::create,
+            DeepSeekV3ToolParser::create,
+        );
+        assert_builder_parity(
+            "deepseek-v3.1",
+            DeepSeekV3ReasoningParser::create,
+            DeepSeekV31ToolParser::create,
+        );
+        assert_builder_parity(
+            "deepseek-v3.2",
+            DeepSeekV3ReasoningParser::create,
+            DeepSeekV32ToolParser::create,
+        );
+        assert_builder_parity(
+            "deepseek-v4",
+            DeepSeekV3ReasoningParser::create,
+            DeepSeekV4ToolParser::create,
+        );
+        assert_builder_parity(
+            "glm-4.7",
+            Glm47ReasoningParser::create,
+            Glm47MoeToolParser::create,
+        );
+        assert_builder_parity(
+            "kimi-k2",
+            KimiK2ReasoningParser::create,
+            KimiK2ToolParser::create,
+        );
+        assert_builder_parity(
+            "minimax-m2",
+            MiniMaxM2ReasoningParser::create,
+            MinimaxM2ToolParser::create,
+        );
     }
 
     #[test]
@@ -589,8 +603,15 @@ mod tests {
             parallel_tool_calls: true,
             answer: None,
         };
-        let reasoning = Qwen3ReasoningParser::create(Arc::new(tokenizer())).unwrap();
-        let tool = Qwen3JsonToolParser::create(&tools, Arc::new(tokenizer())).unwrap();
+        let reasoning = Qwen3ReasoningParser::create(ReasoningParserContext {
+            tokenizer: Arc::new(tokenizer()),
+        })
+        .unwrap();
+        let tool = Qwen3JsonToolParser::create(ToolParserContext {
+            tools: &tools,
+            tokenizer: Arc::new(tokenizer()),
+        })
+        .unwrap();
         let visible = tool.build_visible_format(&ctx).unwrap().unwrap();
         let mut parser = CombinedParser::new(Some(reasoning), Some(tool));
         parser.initialize(&[]).unwrap();
@@ -703,8 +724,15 @@ mod tests {
             answer: None,
         };
         let tokenizer = Arc::new(tokenizer());
-        let reasoning = Qwen3ReasoningParser::create(tokenizer.clone()).unwrap();
-        let tool = Qwen3JsonToolParser::create(&tools, tokenizer.clone()).unwrap();
+        let reasoning = Qwen3ReasoningParser::create(ReasoningParserContext {
+            tokenizer: tokenizer.clone(),
+        })
+        .unwrap();
+        let tool = Qwen3JsonToolParser::create(ToolParserContext {
+            tools: &tools,
+            tokenizer: tokenizer.clone(),
+        })
+        .unwrap();
         let visible = tool.build_visible_format(&ctx).unwrap().unwrap();
         let mut parser = CombinedParser::new(Some(reasoning), Some(tool));
 
@@ -738,7 +766,8 @@ mod tests {
         let answer = Format::json_schema(serde_json::json!({ "type": "object" }));
         let ctx = grammar_ctx(&tools, &auto, Some(&answer));
         let tokenizer = Arc::new(tokenizer());
-        type Create = fn(DynTokenizer) -> crate::reasoning::Result<Box<dyn ReasoningParser>>;
+        type Create =
+            fn(ReasoningParserContext) -> crate::reasoning::Result<Box<dyn ReasoningParser>>;
         let cases: [(&str, Create); 4] = [
             ("</think>\n\n", Qwen3ReasoningParser::create),
             ("</think>", DeepSeekV3ReasoningParser::create),
@@ -746,7 +775,10 @@ mod tests {
             ("</think>\n", NemotronV3ReasoningParser::create),
         ];
         for (prompt, create) in cases {
-            let reasoning = create(tokenizer.clone()).unwrap();
+            let reasoning = create(ReasoningParserContext {
+                tokenizer: tokenizer.clone(),
+            })
+            .unwrap();
             let mut parser = CombinedParser::new(Some(reasoning), None);
             parser.initialize(&tokenizer.encode(prompt, false).unwrap()).unwrap();
             assert_eq!(
@@ -772,9 +804,17 @@ mod tests {
     }
 
     fn qwen3_parser(tools: &[Tool], with_tool: bool) -> CombinedParser {
-        let reasoning = Qwen3ReasoningParser::create(Arc::new(tokenizer())).unwrap();
-        let tool =
-            with_tool.then(|| Qwen3JsonToolParser::create(tools, Arc::new(tokenizer())).unwrap());
+        let reasoning = Qwen3ReasoningParser::create(ReasoningParserContext {
+            tokenizer: Arc::new(tokenizer()),
+        })
+        .unwrap();
+        let tool = with_tool.then(|| {
+            Qwen3JsonToolParser::create(ToolParserContext {
+                tools,
+                tokenizer: Arc::new(tokenizer()),
+            })
+            .unwrap()
+        });
         let mut parser = CombinedParser::new(Some(reasoning), tool);
         parser.initialize(&[]).unwrap();
         parser
@@ -796,11 +836,14 @@ mod tests {
             ])
         };
         let required = ToolChoice::required();
-        let required_calls = Qwen3JsonToolParser::create(&tools, Arc::new(tokenizer()))
-            .unwrap()
-            .build_visible_format(&grammar_ctx(&tools, &required, None))
-            .unwrap()
-            .unwrap();
+        let required_calls = Qwen3JsonToolParser::create(ToolParserContext {
+            tools: &tools,
+            tokenizer: Arc::new(tokenizer()),
+        })
+        .unwrap()
+        .build_visible_format(&grammar_ctx(&tools, &required, None))
+        .unwrap()
+        .unwrap();
 
         // No callable tool: the answer alone, after the reasoning phase.
         for (tool_choice, with_tool) in [(ToolChoice::none(), true), (ToolChoice::auto(), false)] {
@@ -844,7 +887,13 @@ mod tests {
 
         let parser = CombinedParser::new(
             None,
-            Some(Qwen3JsonToolParser::create(&tools, Arc::new(tokenizer())).unwrap()),
+            Some(
+                Qwen3JsonToolParser::create(ToolParserContext {
+                    tools: &tools,
+                    tokenizer: Arc::new(tokenizer()),
+                })
+                .unwrap(),
+            ),
         );
         let ctx = grammar_ctx(&tools, &none, Some(&answer));
         let alone = parser.build_output_grammar(&ctx).unwrap().unwrap();

@@ -28,8 +28,9 @@ use serial_test::file_serial;
 use sonar_chat::{
     AssistantContentBlock, AssistantMessage, AssistantMessageExt as _, AssistantToolCall,
     ChatEvent, ChatMessage, ChatRequest, ChatRole, ChatTool, ChatToolChoice, FinishReason,
-    GenerationPromptMode, LoadModelBackendsOptions, NewChatOutputProcessorOptions, ParserSelection,
-    RendererSelection, ToolStrictLevel, load_model_backends,
+    GenerationPromptMode, LoadModelBackendsOptions, ModelRegistry, NewChatOutputProcessorOptions,
+    ParserSelection, RendererSelection, ToolStrictLevel, load_model_backends,
+    register_builtin_models,
 };
 use sonar_engine_core_client::protocol::structured_outputs::StructuredOutputsParams;
 use sonar_parser::output_grammar::BuiltOutputGrammar;
@@ -709,6 +710,13 @@ roundtrip_tests! {
     mistral_large4 => [reasoning_and_content, tool_call_mix],
 }
 
+/// The registry with the model families built into `sonar-chat`.
+fn builtin_registry() -> ModelRegistry {
+    let mut registry = ModelRegistry::new();
+    registry.register(register_builtin_models);
+    registry
+}
+
 /// Run the fixed reasoning+content fixture for one model/parser case.
 async fn run_roundtrip_reasoning_and_content(
     case: &RoundtripCase,
@@ -939,6 +947,7 @@ async fn load_roundtrip_backends(case: &RoundtripCase) -> Result<sonar_chat::Loa
             language_model_only: true,
             ..Default::default()
         },
+        &builtin_registry(),
     )
     .await
     .with_context(|| format!("failed to load HF model files for {}", case.model_id))

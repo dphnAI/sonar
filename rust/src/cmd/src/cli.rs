@@ -29,6 +29,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use serde_with::{DefaultOnNull, OneOrMany, serde_as};
 use sonar_chat::GenerationConfigMode;
+use sonar_chat::ModelRegistry;
 use sonar_chat::ToolStrictLevel;
 use sonar_chat::multimodal::{MediaAccess, MmLimitPerPrompt};
 use sonar_engine_core_client::TransportMode;
@@ -1088,9 +1089,14 @@ pub struct FrontendConfig {
 }
 
 impl FrontendConfig {
-    /// Build the server that serves this engine-core engine.
-    pub fn into_server(self) -> Server {
-        Server::new(self.server, LlmSource::EngineCore(self.engine_core))
+    /// Build the server that serves this engine-core engine with the model
+    /// families in `registry`.
+    pub fn into_server(self, registry: ModelRegistry) -> Server {
+        Server::new(
+            self.server,
+            LlmSource::EngineCore(self.engine_core),
+            registry,
+        )
     }
 }
 
@@ -1976,10 +1982,12 @@ impl ServeArgs {
         topology: &DataParallelTopology,
         client_handshake_address: Option<String>,
         mm_cache: Option<&MmCacheConfig>,
+        registry: &ModelRegistry,
     ) -> ManagedEngineConfig {
         let reasoning_parser = effective_engine_reasoning_parser(
             &self.runtime.reasoning_parser,
             &self.runtime.model.id,
+            registry,
         );
         let profiler_config = self.runtime.profiler_config_json();
         let hf_overrides = (!self.runtime.hf_overrides.is_empty()).then(|| {
@@ -2046,8 +2054,12 @@ impl ServeArgs {
     }
 }
 
-fn effective_engine_reasoning_parser(selection: &ParserSelection, model: &str) -> Option<String> {
-    selection.resolve_reasoning_name(model).map(str::to_owned)
+fn effective_engine_reasoning_parser(
+    selection: &ParserSelection,
+    model: &str,
+    registry: &ModelRegistry,
+) -> Option<String> {
+    registry.resolve_reasoning_parser(selection, model).map(str::to_owned)
 }
 
 /// Allocate a fresh IPC handshake endpoint for a frontend that serves only its

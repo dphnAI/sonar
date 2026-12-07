@@ -8,7 +8,7 @@ use clap::Parser;
 use futures::StreamExt as _;
 use sonar_chat::{
     AssistantBlockKind, AssistantMessageExt as _, ChatEvent, ChatLlm, ChatMessage, ChatRequest,
-    ChatRole, SamplingParams, load_model_backends,
+    ChatRole, ModelRegistry, SamplingParams, load_model_backends, register_builtin_models,
 };
 use sonar_engine_core_client::{EngineCoreClient, EngineCoreClientConfig, TransportMode};
 use sonar_llm::EngineCoreLlm;
@@ -49,7 +49,9 @@ fn init_tracing() {
 async fn main() -> Result<()> {
     init_tracing();
     let args = Args::parse();
-    let loaded = load_model_backends(&args.model, Default::default())
+    let mut registry = ModelRegistry::new();
+    registry.register(register_builtin_models);
+    let loaded = load_model_backends(&args.model, Default::default(), &registry)
         .await
         .with_context(|| format!("failed to load backends for {}", args.model))?;
     let text_backend = loaded.text_backend;

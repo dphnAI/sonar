@@ -365,16 +365,6 @@ mod tests {
     }
 
     impl sonar_parser::unified::UnifiedParser for ScriptedParser {
-        fn create(
-            _tools: &[sonar_parser::tool::Tool],
-            _tokenizer: sonar_tokenizer::DynTokenizer,
-        ) -> sonar_parser::unified::Result<Box<dyn sonar_parser::unified::UnifiedParser>>
-        where
-            Self: Sized + 'static,
-        {
-            Ok(Box::new(Self::new([])))
-        }
-
         fn parse_into(
             &mut self,
             _delta: DecodedText,
@@ -528,8 +518,14 @@ mod tests {
 
     #[tokio::test]
     async fn unified_stream_parses_formatted_tool_call_without_latch() {
-        let hermes = HermesToolParser::create(&[], Arc::new(TestTokenizer::new())).unwrap();
-        let parser = CombinedParser::new(None, Some(hermes));
+        use sonar_parser::tool::{HermesToolParser, ToolParserContext};
+
+        let hermes = HermesToolParser::create(ToolParserContext {
+            tools: &[],
+            tokenizer: Arc::new(TestTokenizer::new()),
+        })
+        .unwrap();
+        let parser = sonar_parser::unified::CombinedParser::new(None, Some(Box::new(hermes)));
 
         // Regression guard: a formatted call (space before the outer `}`) must not
         // trip the parse-error latch that turns it and every later call into text.
@@ -981,13 +977,17 @@ mod tests {
     /// remains.
     #[tokio::test]
     async fn unified_stream_drops_incomplete_tool_parser_call_at_eos() {
-        use sonar_parser::tool::{Qwen3CoderToolParser, ToolParser as _};
+        use sonar_parser::tool::{Qwen3CoderToolParser, ToolParserContext};
 
         let chunks = ["Checking the weather. ", "<tool_call>", "\n", "<function"];
         let whole = chunks.concat();
         for deltas in [chunks.to_vec(), vec![whole.as_str()]] {
-            let qwen = Qwen3CoderToolParser::create(&[], Arc::new(TestTokenizer::new())).unwrap();
-            let parser = sonar_parser::unified::CombinedParser::new(None, Some(qwen));
+            let qwen = Qwen3CoderToolParser::create(ToolParserContext {
+                tools: &[],
+                tokenizer: Arc::new(TestTokenizer::new()),
+            })
+            .unwrap();
+            let parser = sonar_parser::unified::CombinedParser::new(None, Some(Box::new(qwen)));
             let (last, rest) = deltas.split_last().unwrap();
             let events: Vec<_> = rest
                 .iter()
