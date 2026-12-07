@@ -53,9 +53,9 @@ from tests.kernels.quantization.nvfp4_utils import (
     dequantize_nvfp4_to_dtype,
 )
 
-if not (current_platform.has_device_capability(100) and has_flashinfer_trtllm_fused_moe()):
+if not (current_platform.is_device_capability_family(100) and has_flashinfer_trtllm_fused_moe()):
     pytest.skip(
-        "Requires the FlashInfer TRT-LLM fused MoE (SM100+)",
+        "Requires the FlashInfer TRT-LLM fused MoE (SM10x)",
         allow_module_level=True,
     )
 
