@@ -17,6 +17,8 @@ from tests.models.nemotron_shortcut.utils import (
 from tests.models.utils import check_logprobs_close
 from tests.utils import multi_gpu_marks
 from sonar import SamplingParams
+from sonar.config import set_current_sonar_config
+from sonar.model_executor.model_loader.reload import finish_reload, start_reload
 
 pytestmark = multi_gpu_marks(num_gpus=2)
 
@@ -57,17 +59,27 @@ def save_tiny_checkpoint(path, **text) -> None:
     save_checkpoint_config(path, text, image_token_id=VOCAB - 1)
 
 
-def refit_weight_buckets(model: torch.nn.Module) -> None:
-    """A validated sparse model accepts later buckets without indexer weights."""
-    parameters = dict(model.named_parameters())
-    indexer = next(name for name in parameters if ".indexer." in name)
-    # A replicated norm's local tensor also has the full checkpoint shape at TP2.
-    norm = next(name for name in parameters if name.endswith(".input_layernorm.weight"))
-    for name in (indexer, norm):
-        value = parameters[name].detach().clone()
-        assert name in model.load_weights([(name, value)])
-        torch.testing.assert_close(parameters[name], value, atol=0, rtol=0)
-    assert model.load_weights([]) == set()
+def refit_weight_buckets(worker) -> None:
+    """Dummy-start sessions and later plain refits accept partial buckets."""
+    with set_current_sonar_config(worker.sonar_config):
+        model = worker.get_model()
+        parameters = dict(model.named_parameters())
+        indexer = next(name for name in parameters if ".indexer." in name)
+        # A replicated norm's local tensor also has the full checkpoint shape at TP2.
+        norm = next(name for name in parameters if name.endswith(".input_layernorm.weight"))
+        start_reload(model)
+        for name in (norm, indexer):
+            value = parameters[name].detach().clone()
+            assert name in model.load_weights([(name, value)])
+            torch.testing.assert_close(parameters[name], value, atol=0, rtol=0)
+        assert model.load_weights([]) == set()
+        finish_reload(model, worker.model_config, worker.device)
+        # Outside a session, the indexer validates the model for later buckets.
+        for name in (indexer, norm):
+            value = parameters[name].detach().clone()
+            assert name in model.load_weights([(name, value)])
+            torch.testing.assert_close(parameters[name], value, atol=0, rtol=0)
+        assert model.load_weights([]) == set()
 
 
 def run(path, index_topk, **kwargs) -> tuple[list, dict]:
@@ -92,7 +104,7 @@ def run(path, index_topk, **kwargs) -> tuple[list, dict]:
     ) as sonar:
         sonar.llm.apply_model(realistic_weights)
         if index_topk is not None:
-            sonar.llm.apply_model(refit_weight_buckets)
+            sonar.llm.collective_rpc(refit_weight_buckets)
         if generate is not None:
             return generate(sonar.llm), {m.name: m for m in sonar.llm.get_metrics()}
         params = SamplingParams(temperature=0, max_tokens=256, logprobs=5, prompt_logprobs=0)

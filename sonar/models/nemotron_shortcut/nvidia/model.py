@@ -45,6 +45,7 @@ from sonar.model_executor.layers.vocab_parallel_embedding import (
     ParallelLMHead,
     VocabParallelEmbedding,
 )
+from sonar.model_executor.model_loader.reload import weight_update_active
 from sonar.model_executor.models.interfaces import IsHybrid, SupportsPP
 from sonar.model_executor.models.utils import (
     AutoWeightsLoader,
@@ -538,7 +539,7 @@ class ShortcutMoEGDPLayer(ShortcutMoELayer):
 
 def check_sdsa_indexer_loaded(model: nn.Module, loaded: set[str]) -> None:
     """Refuse to serve SDSA layers whose indexer the checkpoint did not provide."""
-    if getattr(model, "_sdsa_indexer_validated", False):
+    if weight_update_active() or getattr(model, "_sdsa_indexer_validated", False):
         return
     has_sparse = any(isinstance(m, NemotronShortcutSparseAttention) for m in model.modules())
     if has_sparse and not any(".indexer." in name for name in loaded):
