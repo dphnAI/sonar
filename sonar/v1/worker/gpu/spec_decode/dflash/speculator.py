@@ -46,9 +46,30 @@ class DFlashSpeculator(DraftModelSpeculator):
         parallel_config = sonar_config.parallel_config
         speculative_config = sonar_config.speculative_config
         assert speculative_config is not None
+        speculator_config = speculative_config.speculator_config
+        assert isinstance(speculator_config, DFlashSpeculatorConfig)
+        self._replicated_pcp_draft = (
+            parallel_config.prefill_context_parallel_size > 1
+            and speculator_config.base_method == "dflash"
+            and speculator_config.pcp_unsupported_reason(parallel_config) is None
+        )
+        if (
+            self._replicated_pcp_draft
+            and parallel_config.enable_eplb
+            and parallel_config.tensor_parallel_size == 1
+            and parallel_config.data_parallel_size == 1
+        ):
+            draft_uses_eplb = speculative_config.draft_enable_eplb and speculator_config.supports_draft_eplb(
+                speculative_config.draft_model_config
+            )
+            if not draft_uses_eplb:
+                # Apply draft-only settings before validating PCP=1.
+                draft_speculative_config = copy.copy(speculative_config)
+                draft_speculative_config.draft_enable_eplb = False
+                sonar_config = draft_speculative_config.apply_draft_eplb_overrides(sonar_config)
         sonar_config = copy.copy(sonar_config)
         sonar_config.parallel_config = replace(
-            parallel_config,
+            sonar_config.parallel_config,
             prefill_context_parallel_size=1,
             decode_context_parallel_size=speculative_config.draft_decode_context_parallel_size,
         )
@@ -66,8 +87,6 @@ class DFlashSpeculator(DraftModelSpeculator):
 
         # Fill-in: bonus + N mask queries; anchor-first: N queries, the anchor
         # predicting the first draft token. See _prepare_dflash_inputs_kernel.
-        speculator_config = speculative_config.speculator_config
-        assert isinstance(speculator_config, DFlashSpeculatorConfig)
         self.sample_from_anchor = speculator_config.sample_from_anchor
         self.num_query_per_req = speculator_config.num_query_tokens
 
@@ -87,7 +106,12 @@ class DFlashSpeculator(DraftModelSpeculator):
         self._num_rejected: torch.Tensor | None = None
         aux_layers = get_eagle3_aux_layers_from_config(speculative_config)
         cudagraph_mode = sonar_config.compilation_config.cudagraph_mode
-        if aux_layers and cudagraph_mode.decode_mode() == CUDAGraphMode.FULL and not self.context_kv_only:
+        if (
+            aux_layers
+            and cudagraph_mode.decode_mode() == CUDAGraphMode.FULL
+            and not self.context_kv_only
+            and not self._replicated_pcp_draft
+        ):
             self._aux_staging = torch.zeros(
                 self._num_graph_context_tokens(self.max_num_reqs),
                 len(aux_layers) * sonar_config.model_config.get_hidden_size(),
@@ -130,19 +154,11 @@ class DFlashSpeculator(DraftModelSpeculator):
         return config
 
     def init_cudagraph_manager(self, cudagraph_mode: CUDAGraphMode) -> None:
-        from sonar.v1.worker.gpu.spec_decode.dflash.utils import (
-            dflash_needs_dcp_kv_head_replication,
+        wants_full = (
+            cudagraph_mode.decode_mode() == CUDAGraphMode.FULL
+            and not self.context_kv_only
+            and not self._replicated_pcp_draft
         )
-
-        if dflash_needs_dcp_kv_head_replication(self.sonar_config):
-            logger.warning(
-                "%s with DCP-replicated draft KV heads runs the draft eagerly; "
-                "full CUDA graph replay does not support the decoupled cache-head layout.",
-                self._speculator_name,
-            )
-            cudagraph_mode = CUDAGraphMode.NONE
-
-        wants_full = cudagraph_mode.decode_mode() == CUDAGraphMode.FULL and not self.context_kv_only
         supports_full = self.attn_cg_support.min_cg_support.value >= AttentionCGSupport.UNIFORM_BATCH.value
         if wants_full and not supports_full:
             logger.warning(
@@ -446,8 +462,8 @@ class DFlashSpeculator(DraftModelSpeculator):
         inside the FULL graph, so it must not sync with the host."""
 
     def supports_batch_sharded_draft_logits(self) -> bool:
-        # Every draft logits write goes through sample_draft.
-        return True
+        # PCP draft synchronization indexes logits by request slot.
+        return not self._replicated_pcp_draft
 
     @torch.inference_mode()
     def propose(
@@ -520,8 +536,12 @@ class DFlashSpeculator(DraftModelSpeculator):
             )
             return self.draft_tokens[:num_reqs]
 
-        if self.pcp_manager is not None and not dummy_run:
-            self.block_tables.gather_block_tables(input_batch.idx_mapping, num_reqs_padded=num_reqs)
+        if self.pcp_manager is not None:
+            if not dummy_run:
+                self.block_tables.gather_block_tables(input_batch.idx_mapping, num_reqs_padded=num_reqs)
+            elif self._replicated_pcp_draft:
+                # The target's dummy run only initializes PCP-local tables.
+                self.block_tables.get_dummy_block_tables(num_reqs)
 
         # The query slot mapping is written into the shared BlockTables slot_mappings.
         # That buffer's address is what the captured CUDA graph reads from at replay.
