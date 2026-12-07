@@ -870,6 +870,14 @@ class NanoNemotronVLDummyInputsBuilder(BaseDummyInputsBuilder[NanoNemotronVLProc
         return {**dummy_image, **dummy_video, **dummy_audio}
 
 
+def _has_vision_final_layernorm(config: PreTrainedConfig) -> bool:
+    """Whether the vision projector starts with a LayerNorm, as in the HF model:
+    the config enables it, and checkpoints trained with MTP always have it."""
+    return bool(getattr(config, "vision_final_layernorm", False)) or (
+        (getattr(config.text_config, "num_nextn_predict_layers", 0) or 0) > 0
+    )
+
+
 @MULTIMODAL_REGISTRY.register_processor(
     NanoNemotronVLMultiModalProcessor,
     info=NanoNemotronVLProcessingInfo,
@@ -956,13 +964,12 @@ class NemotronH_Nano_VL_V2(
             vision_projection_hidden_size = config.projector_hidden_size
             llm_hidden_size = config.text_config.hidden_size
 
-            # Match the HF vision projector for checkpoints trained with MTP.
             self.vision_final_layernorm = (
                 nn.LayerNorm(
                     vit_hidden_size,
                     eps=getattr(vision_config, "layer_norm_eps", 1e-6),
                 ).to(llm_dtype)
-                if (getattr(config.text_config, "num_nextn_predict_layers", 0) or 0) > 0
+                if _has_vision_final_layernorm(config)
                 else None
             )
 
