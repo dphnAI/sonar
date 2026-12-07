@@ -171,6 +171,7 @@ def _dsv41_flash_experts_quant_config(monkeypatch, moe_spec, a4w4=False, moe=Non
     from sonar.model_executor.layers.fused_moe import RoutedExperts
     from sonar.model_executor.layers.fused_moe.experts.rocm_aiter_moe import (
         AiterMxfp4Experts,
+        AiterMxfp4Mxfp8Experts,
     )
     from sonar.model_executor.layers.fused_moe.oracle import mxfp4 as mxfp4_oracle
     from sonar.model_executor.layers.quantization import mxfp4 as mxfp4_quant
@@ -191,9 +192,15 @@ def _dsv41_flash_experts_quant_config(monkeypatch, moe_spec, a4w4=False, moe=Non
     monkeypatch.setattr(
         mxfp4_quant,
         "select_deepseek_v4_mxfp4_moe_backend",
-        lambda moe: (mxfp4_oracle.Mxfp4MoeBackend.AITER_MXFP4_BF16, AiterMxfp4Experts),
+        lambda moe: (
+            (mxfp4_oracle.Mxfp4MoeBackend.AITER_MXFP4_BF16, AiterMxfp4Experts)
+            if moe.use_mxfp4_w4a4_dsv4
+            else (
+                mxfp4_oracle.Mxfp4MoeBackend.AITER_MXFP4_MXFP8,
+                AiterMxfp4Mxfp8Experts,
+            )
+        ),
     )
-    monkeypatch.setattr(rocm_aiter_ops, "fused_moe_supports_quant_dtype_a", lambda: True)
 
     quant_config = dsv41_quant_config.DeepseekV4FP8Config.from_config(dict(DSV41_FLASH_QUANT_CONFIG))
     # get_quant_method() reads nothing from the layer but its moe_config.
@@ -243,8 +250,7 @@ def test_dsv41_flash_dispatch_dtype(aiter_moe_env, monkeypatch, moe_spec, dispat
     ],
 )
 def test_dsv41_flash_no_prequantized_input_without_mori_epv1(aiter_moe_env, monkeypatch, make_moe, moe_spec):
-    """Only a MoRI EPv1 dispatch hands the experts MXFP8; elsewhere they get
-    BF16 and quantize it themselves, so they are not told to expect MXFP8."""
+    """Without MoRI EPv1, the fixed MXFP8 backend quantizes BF16 itself."""
     from sonar.model_executor.layers.fused_moe.experts.rocm_aiter_moe import (
         mxfp4_w4a16_extra_kwargs,
     )
@@ -254,7 +260,7 @@ def test_dsv41_flash_no_prequantized_input_without_mori_epv1(aiter_moe_env, monk
     quant_config = _dsv41_flash_experts_quant_config(monkeypatch, moe_spec, moe=moe)
 
     assert quant_config.deferred_activation_key is None
-    assert "q_dtype_a" not in mxfp4_w4a16_extra_kwargs(quant_config, moe)
+    assert mxfp4_w4a16_extra_kwargs(quant_config, moe, use_mxfp8=True)["q_dtype_a"] == kMxfp8Dynamic.dtype
 
 
 @requires_aiter_on_gfx950
@@ -295,7 +301,8 @@ def test_dsv41_flash_a4w4_dispatch_stays_bf16(aiter_moe_env, monkeypatch, moe_sp
 def test_dsv41_flash_rejects_unrunnable_user_activation(aiter_moe_env, monkeypatch, moe_spec, a4w4):
     """A user activation the experts cannot run raises instead of being
     ignored."""
-    with pytest.raises(ValueError, match="cannot run on AITER_MXFP4_BF16"):
+    backend = "AITER_MXFP4_BF16" if a4w4 else "AITER_MXFP4_MXFP8"
+    with pytest.raises(ValueError, match=f"cannot run on {backend}"):
         _dsv41_flash_experts_quant_config(monkeypatch, moe_spec, a4w4=a4w4)
 
 
