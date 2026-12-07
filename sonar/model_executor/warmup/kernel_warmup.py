@@ -359,6 +359,10 @@ def kernel_warmup(worker: "Worker", *, process_local_only: bool = False):
             from sonar.models.muse_spark.amd import ulysses_sp
 
             ulysses_sp.warmup(worker)
+        if "sonar.models.deepseek_v41.amd.akr_hooks" in sys.modules:
+            from sonar.models.deepseek_v41.amd import akr_warmup
+
+            akr_warmup.prefill_warmup(worker)
 
     flashinfer_sparse_mla_decode_autotune_warmup(worker)
     deepseek_v4_sparse_mla_attention_warmup(worker)
