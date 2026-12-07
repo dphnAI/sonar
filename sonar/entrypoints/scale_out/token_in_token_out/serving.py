@@ -78,7 +78,11 @@ from sonar.outputs import RequestOutput
 from sonar.renderers.chat_utils import AsyncMultiModalItemTracker
 from sonar.renderers.online_derenderer import OnlineDerenderer
 from sonar.renderers.online_renderer import OnlineRenderer
-from sonar.sampling_params import RequestOutputKind, SamplingParams
+from sonar.sampling_params import (
+    STOP_STRINGS_REQUIRE_TOKENIZER_ERROR,
+    RequestOutputKind,
+    SamplingParams,
+)
 from sonar.tokenizers import TokenizerLike
 from sonar.utils.collection_utils import as_list
 from sonar.utils.serial_utils import numpy2base64
@@ -328,12 +332,7 @@ class ServingTokens(GenerateBaseServing):
         if sampling_params.stop and not self.has_tokenizer:
             # Without a tokenizer (or with detokenization forced off) stop
             # strings would silently never be applied.
-            return self.create_error_response(
-                "stop strings require a tokenizer and detokenization, but "
-                "this server does not load one (--tokens-only or "
-                "--skip-tokenizer-init). Check stop strings on the "
-                "coordinator, or use stop_token_ids."
-            )
+            return self.create_error_response(STOP_STRINGS_REQUIRE_TOKENIZER_ERROR)
         if sampling_params.bad_words and not self.has_tokenizer:
             # bad_words are tokenized in the input processor, which skips
             # them without a tokenizer, so they would silently never apply.
