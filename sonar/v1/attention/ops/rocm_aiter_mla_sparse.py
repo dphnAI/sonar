@@ -5,6 +5,7 @@ import importlib
 import inspect
 import math
 from collections.abc import Callable
+from dataclasses import dataclass
 from importlib.util import find_spec
 
 import torch
@@ -17,6 +18,7 @@ from sonar.distributed import get_tp_group
 from sonar.distributed.parallel_state import get_pcp_group
 from sonar.forward_context import get_forward_context
 from sonar.logger import init_logger
+from sonar.model_executor.warmup.jit_warmup import SonarJitKernel
 from sonar.platforms import current_platform
 from sonar.triton_utils import tl, triton
 from sonar.utils.torch_utils import (
@@ -1322,6 +1324,70 @@ def _max_decode_logits_rows(num_batched_tokens: int) -> int:
     speculative_config = getattr(sonar_config, "speculative_config", None)
     num_spec = getattr(speculative_config, "num_speculative_tokens", 0) or 0
     return min(num_batched_tokens, max_num_seqs * (1 + num_spec))
+
+
+class Gfx942FlyDslDecodeTopKKernel(SonarJitKernel["Gfx942FlyDslDecodeTopKKernel.CompileKey"]):
+    """Warm the FlyDSL decode top-k that MI300X/MI325X run for DSA decode.
+
+    Full decode graphs build it during capture. Any other decode step picks it
+    from the batch's context length, so without warmup the first one at 16K+
+    context builds it mid-step. AITER builds one module for few rows and one
+    for many, so one row and the most decode rows cover every batch.
+    """
+
+    @dataclass(frozen=True)
+    class CompileKey:
+        topk_tokens: int
+        width: int
+        num_rows: int
+
+    def get_warmup_keys(  # type: ignore[override]
+        self,
+        *,
+        topk_tokens: int,
+        compress_ratio: int,
+        width: int,
+        max_rows: int,
+    ) -> list[CompileKey]:
+        from sonar._aiter_ops import (
+            _GFX942_DSA_FLYDSL_MAX_DECODE_ROWS,
+            rocm_aiter_ops,
+        )
+
+        if not rocm_aiter_ops.is_gfx942_dsa_decode_top_k_enabled():
+            return []
+        max_rows = min(max_rows, _GFX942_DSA_FLYDSL_MAX_DECODE_ROWS)
+        return [
+            self.CompileKey(topk_tokens, width, num_rows)
+            for num_rows in sorted({1, max_rows})
+            if rocm_aiter_ops.is_indexer_top_k_supported(
+                is_prefill=False,
+                compress_ratio=compress_ratio,
+                num_rows=num_rows,
+                max_valid_seq_len=width,
+                topk_tokens=topk_tokens,
+            )
+        ]
+
+    def compile(self, compile_key: CompileKey) -> None:
+        from sonar._aiter_ops import rocm_aiter_ops
+
+        num_rows, width = compile_key.num_rows, compile_key.width
+        # Profiling reserved the decode logits buffer at this bound already.
+        logits = _decode_logits_workspace(num_rows, width).normal_()
+        seq_lens = torch.full((num_rows,), width, dtype=torch.int32, device=logits.device)
+        indices = torch.empty(
+            (num_rows, compile_key.topk_tokens),
+            dtype=torch.int32,
+            device=logits.device,
+        )
+        # FlyDSL compiles on first launch; AITER has no compile-only entry for it.
+        rocm_aiter_ops.indexer_top_k_decode(logits, 1, seq_lens, indices, compile_key.topk_tokens)
+        torch.accelerator.synchronize()
+        self._compiled_cache[compile_key] = True
+
+
+_GFX942_FLYDSL_DECODE_TOP_K_KERNEL = Gfx942FlyDslDecodeTopKKernel()
 
 
 def _gathers_shardq_topk(k_cache_prefix: str) -> bool:
