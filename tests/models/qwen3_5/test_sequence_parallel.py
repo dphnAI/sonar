@@ -49,6 +49,7 @@ def test_tp_sp_generation(sonar_runner, monkeypatch, num_gpus_available):
     outputs = []
     for min_tokens in ("0", "1"):
         monkeypatch.setenv("SONAR_RESIDUAL_SP_MIN_TOKENS", min_tokens)
+        monkeypatch.setenv("SONAR_ALLOW_INSECURE_SERIALIZATION", "1")
         with sonar_runner(
             MODEL_ID,
             dtype="bfloat16",
