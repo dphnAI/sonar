@@ -53,6 +53,7 @@ from sonar.utils.argparse_utils import FlexibleArgumentParser
 from sonar.utils.mem_constants import GB_bytes
 from sonar.utils.network_utils import get_open_port
 from sonar.utils.torch_utils import (
+    available_cpu_count,
     set_random_seed,  # noqa: F401 - re-exported for use in test files
 )
 from sonar.v1.engine.utils import get_engine_process_shutdown_timeout
@@ -1836,6 +1837,8 @@ def _format_subprocess_exit(returncode: int) -> str:
 # child resolves `module.qualname` back to its own decorated form, instead of
 # launching another subprocess.
 _SPAWN_CHILD_ENV = "SONAR_TEST_SPAWN_CHILD"
+# Tells the spawn child to drop the `OMP_NUM_THREADS` the wrapper set for it.
+_SPAWN_CHILD_OMP_ENV = "SONAR_TEST_SPAWN_CHILD_OMP"
 
 
 def spawn_new_process_for_each_test(f: Callable[_P, None]) -> Callable[_P, None]:
@@ -1880,7 +1883,7 @@ def spawn_new_process_for_each_test(f: Callable[_P, None]) -> Callable[_P, None]
             )
 
             child_script = (
-                "import sys, importlib, cloudpickle, traceback, json\n"
+                "import os, sys, importlib, cloudpickle, traceback, json\n"
                 "try:\n"
                 "    from _pytest.outcomes import Skipped\n"
                 "except ImportError:\n"
@@ -1890,6 +1893,10 @@ def spawn_new_process_for_each_test(f: Callable[_P, None]) -> Callable[_P, None]
                 "target = mod\n"
                 "for name in data['qualname'].split('.'):\n"
                 "    target = getattr(target, name)\n"
+                f"if os.environ.pop({_SPAWN_CHILD_OMP_ENV!r}, None):\n"
+                "    import torch\n"
+                "    torch.get_num_threads()\n"
+                "    os.environ.pop('OMP_NUM_THREADS', None)\n"
                 "try:\n"
                 "    target(*data['args'], **data['kwargs'])\n"
                 "except Skipped as exc:\n"
@@ -1906,6 +1913,13 @@ def spawn_new_process_for_each_test(f: Callable[_P, None]) -> Callable[_P, None]
             env = os.environ.copy()
             env["PYTHONPATH"] = repo_root + os.pathsep + env.get("PYTHONPATH", "")
             env[_SPAWN_CHILD_ENV] = "1"
+            # Size the child's torch CPU thread pool to the CPU quota (see conftest.py).
+            if (
+                sys.platform == "linux"
+                and "OMP_NUM_THREADS" not in env
+                and (cpus := available_cpu_count()) < len(os.sched_getaffinity(0))
+            ):
+                env["OMP_NUM_THREADS"] = env[_SPAWN_CHILD_OMP_ENV] = str(cpus)
 
             result = subprocess.run(
                 [sys.executable, "-c", child_script],
