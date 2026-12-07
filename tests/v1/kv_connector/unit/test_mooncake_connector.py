@@ -26,6 +26,9 @@ from tests.v1.attention.utils import dense_kv_cache_views
 from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
 from sonar import envs
 from sonar.config import KVTransferConfig, set_current_sonar_config
+from sonar.distributed.kv_transfer.kv_connector.utils import (
+    kv_connector_may_load_foreign_kv,
+)
 from sonar.distributed.kv_transfer.kv_connector.v1.mooncake import (
     mooncake_connector,
     mooncake_utils,
@@ -606,6 +609,25 @@ def test_basic_interface():
         scheduler.kv_cache_manager.coordinator.single_type_managers[0].req_to_blocks[request_id],
     ):
         assert block_id == block.block_id
+
+
+@pytest.mark.parametrize(
+    ("extra_config", "may_load_foreign_kv"),
+    [
+        (None, True),
+        ({"canonical_kv": True}, False),
+        # Only a JSON true opts in; a string is not parsed.
+        ({"canonical_kv": "false"}, True),
+    ],
+)
+def test_canonical_kv_is_opt_in(extra_config, may_load_foreign_kv):
+    """Backends keep foreign-KV-unsafe fast paths only when the operator opts in."""
+    sonar_config = create_sonar_config(
+        kv_connector="MooncakeConnector",
+        kv_role="kv_consumer",
+        kv_connector_extra_config=extra_config,
+    )
+    assert kv_connector_may_load_foreign_kv(sonar_config) is may_load_foreign_kv
 
 
 def test_prompt_less_than_block_size():
