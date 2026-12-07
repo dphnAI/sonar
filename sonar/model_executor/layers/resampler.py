@@ -7,7 +7,7 @@
 # https://github.com/facebookresearch/mae/blob/efb2a8062c206524e35e47d04501ed4f544c0ae8/util/pos_embed.py#L20
 #
 # Copyright 2023 The Qwen team.
-# Copyright 2023 The vLLM team.
+# Copyright 2023 The Sonar team.
 # Copyright 2022 EleutherAI and the HuggingFace Inc. team. All rights reserved.
 #
 # This code is based on EleutherAI's GPT-NeoX library and the GPT-NeoX
@@ -182,7 +182,7 @@ class BaseResampler(nn.Module):
             )
         else:
             # Maintain the same return value with ReplicatedLinear.forward
-            self.kv_proj = lambda *args, **kwargs: (  # type: ignore # noqa
+            self.kv_proj = lambda *args, **kwargs: (  # noqa
                 nn.Identity()(*args, **kwargs),
                 None,
             )

@@ -17,7 +17,7 @@ from sonar.transformers_utils.processor import (
 from sonar.transformers_utils.repo_utils import _snapshot_non_weight_files
 
 
-class _FakeProcessorKwargs(ProcessingKwargs, total=False):  # type: ignore
+class _FakeProcessorKwargs(ProcessingKwargs, total=False):
     pass
 
 

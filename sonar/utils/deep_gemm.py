@@ -94,10 +94,10 @@ class DeepGemmQuantScaleFMT(Enum):
 
         use_e8m0 = envs.SONAR_USE_DEEP_GEMM_E8M0 and is_deep_gemm_supported() and (_fp8_gemm_nt_impl is not None)
         if not use_e8m0:
-            cls._oracle_cache = cls.FLOAT32  # type: ignore
+            cls._oracle_cache = cls.FLOAT32
             return
 
-        cls._oracle_cache = (  # type: ignore
+        cls._oracle_cache = (
             cls.UE8M0
             if (current_platform.is_device_capability_family(100) or current_platform.is_device_capability_family(120))
             else cls.FLOAT32_CEIL_UE8M0

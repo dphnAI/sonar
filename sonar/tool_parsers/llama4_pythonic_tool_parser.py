@@ -90,10 +90,7 @@ class Llama4PythonicToolParser(ToolParser):
             if isinstance(parsed, ast.List) and all(isinstance(e, ast.Call) for e in parsed.elts):
                 return ExtractedToolCallInformation(
                     tools_called=True,
-                    tool_calls=[
-                        handle_single_tool(e)  # type: ignore
-                        for e in parsed.elts
-                    ],
+                    tool_calls=[handle_single_tool(e) for e in parsed.elts],
                     content=None,
                 )
             else:
@@ -131,10 +128,7 @@ class Llama4PythonicToolParser(ToolParser):
             parsed = getattr(module.body[0], "value", None)
             if not isinstance(parsed, ast.List) or not all(isinstance(e, ast.Call) for e in parsed.elts):
                 raise UnexpectedAstError("Tool output must be a list of function calls")
-            tool_calls = [
-                handle_single_tool(e)  # type: ignore
-                for e in parsed.elts
-            ]
+            tool_calls = [handle_single_tool(e) for e in parsed.elts]
 
             tool_deltas = []
             for index, new_call in enumerate(tool_calls):

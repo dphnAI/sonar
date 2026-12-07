@@ -236,10 +236,7 @@ class xLAMToolParser(ToolParser):
 
             # Check for test-specific state setup (current_tools_sent)
             # This handles the case where tests manually set current_tools_sent
-            if (
-                hasattr(self, "current_tools_sent")  # type: ignore
-                and len(self.current_tools_sent) > 0
-            ):
+            if hasattr(self, "current_tools_sent") and len(self.current_tools_sent) > 0:
                 # If current_tools_sent is set to [False], it means the test wants us to send the name
                 if len(self.current_tools_sent) == 1 and self.current_tools_sent[0] is False:
                     # Extract the function name using regex
@@ -256,7 +253,7 @@ class xLAMToolParser(ToolParser):
                                     index=0,
                                     type="function",
                                     id=tool_id,
-                                    function=DeltaFunctionCall(name=function_name).model_dump(exclude_none=True),  # type: ignore
+                                    function=DeltaFunctionCall(name=function_name).model_dump(exclude_none=True),
                                 )
                             ]
                         )
@@ -350,7 +347,7 @@ class xLAMToolParser(ToolParser):
                                 index=current_idx,
                                 type="function",
                                 id=tool_id,
-                                function=DeltaFunctionCall(name=tool_name).model_dump(exclude_none=True),  # type: ignore
+                                function=DeltaFunctionCall(name=tool_name).model_dump(exclude_none=True),
                             )
                         ]
                     )
@@ -391,7 +388,7 @@ class xLAMToolParser(ToolParser):
                                     tool_calls=[
                                         DeltaToolCall(
                                             index=current_idx,
-                                            function=DeltaFunctionCall(arguments="{}").model_dump(exclude_none=True),  # type: ignore
+                                            function=DeltaFunctionCall(arguments="{}").model_dump(exclude_none=True),
                                         )
                                     ]
                                 )
@@ -447,7 +444,7 @@ class xLAMToolParser(ToolParser):
                             tool_calls=[
                                 DeltaToolCall(
                                     index=current_idx,
-                                    function=DeltaFunctionCall(arguments="{").model_dump(exclude_none=True),  # type: ignore
+                                    function=DeltaFunctionCall(arguments="{").model_dump(exclude_none=True),
                                 )
                             ]
                         )
@@ -471,7 +468,7 @@ class xLAMToolParser(ToolParser):
                                 tool_calls=[
                                     DeltaToolCall(
                                         index=current_idx,
-                                        function=DeltaFunctionCall(arguments=args_diff).model_dump(exclude_none=True),  # type: ignore
+                                        function=DeltaFunctionCall(arguments=args_diff).model_dump(exclude_none=True),
                                     )
                                 ]
                             )

@@ -145,9 +145,7 @@ class CPUWorker(Worker):
                 StandaloneCPUModelRunner,
             )
 
-            self.model_runner: CPUModelRunner = StandaloneCPUModelRunner(  # type: ignore
-                self.sonar_config, self.device
-            )
+            self.model_runner: CPUModelRunner = StandaloneCPUModelRunner(self.sonar_config, self.device)
         else:
             self.model_runner = CPUModelRunner(self.sonar_config, self.device)
 

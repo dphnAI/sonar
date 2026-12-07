@@ -109,7 +109,7 @@ class TraceTensor(torch.Tensor):
         return cls(name, shape, dtype, sink, torch.empty(shape, dtype=dtype, device="meta"))
 
     @classmethod
-    def __torch_function__(cls, func, types, args=(), kwargs=None):
+    def __torch_function__(cls, func, types, args: tuple = (), kwargs=None):
         kwargs = kwargs or {}
         if func is torch.Tensor.copy_:
             src = args[1] if len(args) > 1 else kwargs.get("src")

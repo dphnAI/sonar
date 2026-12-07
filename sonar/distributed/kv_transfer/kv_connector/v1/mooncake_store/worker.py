@@ -1578,7 +1578,7 @@ class MooncakeStoreWorker:
         # Resolve before connecting so a missing build identity fails fast.
         cache_prefix = _resolve_cache_prefix(sonar_config)
         try:
-            from mooncake.store import (  # type: ignore
+            from mooncake.store import (
                 MooncakeDistributedStore,
                 ReplicateConfig,
             )

@@ -206,10 +206,7 @@ class Lfm2ToolParser(ToolParser):
             # An empty block ([]) must not report tools_called=True with zero
             # calls, so require at least one element.
             if isinstance(parsed, ast.List) and parsed.elts and all(isinstance(e, ast.Call) for e in parsed.elts):
-                tool_calls = [
-                    handle_single_tool(e)  # type: ignore
-                    for e in parsed.elts
-                ]
+                tool_calls = [handle_single_tool(e) for e in parsed.elts]
                 if kw_renamed:
                     tool_calls = [self._restore_reserved(tc) for tc in tool_calls]
                 return ExtractedToolCallInformation(
@@ -345,10 +342,7 @@ class Lfm2ToolParser(ToolParser):
             parsed = getattr(module.body[0], "value", None)
             if not isinstance(parsed, ast.List) or not all(isinstance(e, ast.Call) for e in parsed.elts):
                 raise UnexpectedAstError("Tool output must be a list of function calls")
-            tool_calls = [
-                handle_single_tool(e)  # type: ignore
-                for e in parsed.elts
-            ]
+            tool_calls = [handle_single_tool(e) for e in parsed.elts]
             if kw_renamed:
                 tool_calls = [self._restore_reserved(tc) for tc in tool_calls]
 

@@ -22,8 +22,8 @@ import torch
 import torch.distributed as dist
 import zmq
 from torch.distributed import ProcessGroup
-from zmq import (  # type: ignore
-    IPV6,  # type: ignore
+from zmq import (
+    IPV6,
     PUB,
     SUB,
     SUBSCRIBE,
@@ -74,6 +74,7 @@ SHM_READER_RECHECK_INTERVAL_MS = 5000
 # but libzmq still queues an internal command per notification until the socket
 # is polled, so a reader that never goes idle would grow without bound.
 SHM_NOTIFY_POLL_INTERVAL_S = 2.0
+
 
 from_bytes_big = functools.partial(int.from_bytes, byteorder="big")
 
@@ -174,7 +175,7 @@ class SpinCondition:
             self.poller.register(self.local_notify_socket, zmq.POLLIN)
         else:
             # Writer side publishes write notifications
-            self.local_notify_socket: zmq.Socket = context.socket(PUB)  # type: ignore
+            self.local_notify_socket: zmq.Socket = context.socket(PUB)
             # Set high water mark to 1 - we don't need to send a massive amount of
             # pings during busy operation. PUB sockets will silently drop subsequent
             # messages after the high water mark is reached.
@@ -541,12 +542,12 @@ class MessageQueue:
             local_notify_addr = get_open_zmq_ipc_path()
             self._spin_condition = SpinCondition(is_reader=False, context=context, notify_address=local_notify_addr)
         else:
-            self.buffer = None  # type: ignore
+            self.buffer = None
             local_subscribe_addr = None
             self.local_socket = None
             self.current_idx = -1
             local_notify_addr = None
-            self._spin_condition = None  # type: ignore
+            self._spin_condition = None
 
         remote_addr_ipv6 = False
         if n_remote_reader > 0:
@@ -647,7 +648,7 @@ class MessageQueue:
                 is_reader=True, context=context, notify_address=handle.local_notify_addr
             )
         else:
-            self.buffer = None  # type: ignore
+            self.buffer = None
             self.current_idx = -1
             self.local_reader_rank = -1
             self._is_local_reader = False
@@ -662,7 +663,7 @@ class MessageQueue:
             socket_addr = handle.remote_subscribe_addr
             logger.debug("Connecting to %s", socket_addr)
             self.remote_socket.connect(socket_addr)
-            self._spin_condition = None  # type: ignore
+            self._spin_condition = None
 
         self.shutting_down = False
         self._pending_overflow = False
@@ -1167,7 +1168,7 @@ class MessageQueue:
             if isinstance(pg, ProcessGroup):
                 recv = [None]
                 dist.broadcast_object_list(recv, src=global_ranks[writer_rank], group=pg)
-                handle = recv[0]  # type: ignore
+                handle = recv[0]
             else:
                 handle = pg.broadcast_obj(None, writer_rank)
             buffer_io = MessageQueue.create_from_handle(handle, group_rank)
