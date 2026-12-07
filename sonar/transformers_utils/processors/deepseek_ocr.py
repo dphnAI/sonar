@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-# adapted from https://github.com/deepseek-ai/DeepSeek-OCR/blob/main/DeepSeek-OCR-master/DeepSeek-OCR-aphrodite/process/image_process.py
-# and https://github.com/deepseek-ai/DeepSeek-OCR-2/blob/main/DeepSeek-OCR2-master/DeepSeek-OCR2-aphrodite/process/image_process.py
+# adapted from https://github.com/deepseek-ai/DeepSeek-OCR/blob/main/DeepSeek-OCR-master/DeepSeek-OCR-vllm/process/image_process.py
+# and https://github.com/deepseek-ai/DeepSeek-OCR-2/blob/main/DeepSeek-OCR2-master/DeepSeek-OCR2-vllm/process/image_process.py
 import math
 from collections.abc import Iterator
 from typing import Literal
@@ -19,7 +19,7 @@ from sonar.transformers_utils.processors.image_budget import (
 )
 
 # TODO(Isotr0py): change modes for variants
-# see: https://github.com/deepseek-ai/DeepSeek-OCR/blob/8cf003d38821fa1b19c73da3bd1b0dc262ea8136/DeepSeek-OCR-master/DeepSeek-OCR-aphrodite/config.py#L1-L6
+# see: https://github.com/deepseek-ai/DeepSeek-OCR/blob/8cf003d38821fa1b19c73da3bd1b0dc262ea8136/DeepSeek-OCR-master/DeepSeek-OCR-vllm/config.py#L1-L6
 # Tiny: base_size = 512, image_size = 512, crop_mode = False
 # Small: base_size = 640, image_size = 640, crop_mode = False
 # Base: base_size = 1024, image_size = 1024, crop_mode = False
@@ -205,6 +205,7 @@ class DeepseekOCRProcessor(ProcessorMixin):
         prompt: str,
         images: list[Image.Image],
         crop_mode: bool = CROP_MODE,
+        do_normalize: bool = True,
     ):
         """Args:
             prompt (str): the formatted prompt;
@@ -239,6 +240,7 @@ class DeepseekOCRProcessor(ProcessorMixin):
             bos=True,
             eos=True,
             cropping=crop_mode,
+            do_normalize=do_normalize,
         )
 
         prepare = BatchFeature(
@@ -260,12 +262,17 @@ class DeepseekOCRProcessor(ProcessorMixin):
         prompt: str,
         images: list[Image.Image],
         crop_mode: bool = CROP_MODE,
+        do_rescale: bool = True,
+        do_normalize: bool = True,
         **kwargs,
     ):
+        if do_rescale != do_normalize:
+            raise ValueError("DeepSeek-OCR requires do_rescale and do_normalize to have the same value")
         prepare = self.process_one(
             prompt=prompt,
             images=images,
             crop_mode=crop_mode,
+            do_normalize=do_normalize,
         )
 
         return prepare
@@ -293,8 +300,10 @@ class DeepseekOCRProcessor(ProcessorMixin):
         bos: bool = True,
         eos: bool = True,
         cropping: bool = True,
+        do_normalize: bool = True,
     ):
         """Tokenize text with <image> tags."""
+        image_transform = self.image_transform if do_normalize else T.PILToTensor()
         num_image_tags = conversation.count(self.image_token)
         if num_image_tags != len(images):
             raise ValueError(
@@ -326,7 +335,7 @@ class DeepseekOCRProcessor(ProcessorMixin):
 
             image_shapes.append(image.size)
 
-            page_tensor = self.image_transform(self._prepare_global_view(image, cropping))
+            page_tensor = image_transform(self._prepare_global_view(image, cropping))
             if pixel_values is None:
                 pixel_values = page_tensor.new_empty((len(images), *page_tensor.shape))
             pixel_values[page_index].view_as(page_tensor).copy_(page_tensor)
@@ -335,7 +344,7 @@ class DeepseekOCRProcessor(ProcessorMixin):
             num_width_tiles, num_height_tiles = crop_grids[page_index]
             if crop_counts[page_index]:
                 for tile in _iter_crops(image, self.image_size, num_width_tiles, num_height_tiles):
-                    tile_tensor = self.image_transform(tile)
+                    tile_tensor = image_transform(tile)
                     if images_crop is None:
                         images_crop = tile_tensor.new_empty((num_crops, *tile_tensor.shape))
                     images_crop[crop_index].view_as(tile_tensor).copy_(tile_tensor)
@@ -411,7 +420,7 @@ class DeepseekOCRProcessor(ProcessorMixin):
         if pixel_values is None:
             pixel_values = torch.zeros((0, 3, self.base_size, self.base_size))
         if images_crop is None:
-            images_crop = torch.zeros((0, 3, self.image_size, self.image_size))
+            images_crop = pixel_values.new_zeros((0, 3, self.image_size, self.image_size))
         images_spatial_crop = torch.tensor(crop_grids, dtype=torch.long).reshape(-1, 2)
 
         input_ids = input_ids.unsqueeze(0)

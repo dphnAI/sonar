@@ -13,6 +13,10 @@ from transformers import BatchFeature, CLIPVisionConfig
 from sonar.config import SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.inputs import MultiModalDataDict
+from sonar.model_executor.layers.fusion.mm_input_norm import (
+    FusedMMInputNorm,
+    IdentityInputNorm,
+)
 from sonar.model_executor.models.interfaces import (
     MultiModalEmbeddings,
     SupportsEncoderCudaGraph,
@@ -246,6 +250,8 @@ class DeepseekOCRMultiModalProcessor(BaseMultiModalProcessor[DeepseekOCRProcessi
     dummy_inputs=DeepseekOCRDummyInputsBuilder,
 )
 class DeepseekOCRForCausalLM(nn.Module, SupportsMultiModal, SupportsPP, SupportsLoRA, SupportsEncoderCudaGraph):
+    supports_mm_device_do_normalize = True
+
     hf_to_sonar_mapper = WeightsMapper(
         orig_to_new_prefix={
             # map prefix for language backbone
@@ -271,6 +277,7 @@ class DeepseekOCRForCausalLM(nn.Module, SupportsMultiModal, SupportsPP, Supports
         config: DeepseekVLV2Config = sonar_config.model_config.hf_config
         quant_config = sonar_config.quant_config
         multimodal_config = sonar_config.model_config.multimodal_config
+        assert multimodal_config is not None
 
         self.config = config
         self.model_config = sonar_config.model_config
@@ -285,6 +292,16 @@ class DeepseekOCRForCausalLM(nn.Module, SupportsMultiModal, SupportsPP, Supports
         self.image_token_id = tokenizer.vocab[_IMAGE_TOKEN]
 
         with self._mark_tower_model(sonar_config, "image"):
+            self.input_norm = (
+                FusedMMInputNorm(
+                    image_mean=[0.5] * 3,
+                    image_std=[0.5] * 3,
+                    rescale_factor=1 / 255,
+                    layout="bchw",
+                )
+                if multimodal_config.mm_device_do_normalize
+                else IdentityInputNorm()
+            )
             self.sam_model = build_sam_vit_b()
             clip_vision_config = CLIPVisionConfig(
                 hidden_size=1024,
@@ -355,6 +372,7 @@ class DeepseekOCRForCausalLM(nn.Module, SupportsMultiModal, SupportsPP, Supports
         )
 
     def _encode_global_features(self, image_tensor: torch.Tensor) -> torch.Tensor:
+        image_tensor = self.input_norm(image_tensor, self.model_config.dtype)
         global_features_1 = self.sam_model(image_tensor)
         global_features_2 = self.vision_model(image_tensor, global_features_1)
         features = torch.cat(
@@ -378,6 +396,7 @@ class DeepseekOCRForCausalLM(nn.Module, SupportsMultiModal, SupportsPP, Supports
         if patches.numel() == 0:
             return None
 
+        patches = self.input_norm(patches, self.model_config.dtype)
         local_features_1 = self.sam_model(patches)
         local_features_2 = self.vision_model(patches, local_features_1)
         features = torch.cat(
@@ -650,24 +669,24 @@ class DeepseekOCRForCausalLM(nn.Module, SupportsMultiModal, SupportsPP, Supports
         if path == "global":
             max_num_images = token_budget // self.global_image_output_token
             max_batch_size = min(max_batch_size, max_num_images)
-            dummy_pixel_values = torch.randn(
+            dummy_pixel_values = torch.zeros(
                 max_batch_size,
                 3,
                 BASE_SIZE,
                 BASE_SIZE,
                 device=device,
-                dtype=dtype,
+                dtype=self.input_norm.input_dtype or dtype,
             )
             values = {"pixel_values": dummy_pixel_values}
         else:
             max_num_patches = token_budget // self.single_patch_output_token
-            dummy_images_crop = torch.randn(
+            dummy_images_crop = torch.zeros(
                 max_num_patches,
                 3,
                 IMAGE_SIZE,
                 IMAGE_SIZE,
                 device=device,
-                dtype=dtype,
+                dtype=self.input_norm.input_dtype or dtype,
             )
             values = {"images_crop": dummy_images_crop}
 
@@ -697,6 +716,7 @@ class DeepseekOCRForCausalLM(nn.Module, SupportsMultiModal, SupportsPP, Supports
         Output shape: `[B * 272, n_embed]`.
         """
         bsz = pixel_values.shape[0]
+        pixel_values = self.input_norm(pixel_values, self.model_config.dtype)
         global_features_1 = self.sam_model(pixel_values)
         global_features_2 = self.vision_model(pixel_values, global_features_1)
         features = torch.cat(
@@ -722,6 +742,7 @@ class DeepseekOCRForCausalLM(nn.Module, SupportsMultiModal, SupportsPP, Supports
         in `postprocess_encoder_output` via `_assemble_patch_grid`).
         Output shape: `[P * 100, n_embed]`.
         """
+        images_crop = self.input_norm(images_crop, self.model_config.dtype)
         features_1 = self.sam_model(images_crop)
         features_2 = self.vision_model(images_crop, features_1)
         features = torch.cat(
