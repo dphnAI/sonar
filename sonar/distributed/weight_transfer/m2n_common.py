@@ -427,10 +427,10 @@ class M2NWireParam:
             raise ValueError(f"parameter '{self.name}' has an empty wire dtype name")
         if not shape or any(not isinstance(dim, int) or isinstance(dim, bool) or dim <= 0 for dim in shape):
             raise ValueError(f"parameter '{self.name}' shape must contain positive integers")
-        M2NMesh(cast(tuple[int, int], dims), 0)
+        M2NMesh(dims, 0)
         if placements is not None:
             check_placements(
-                cast(Placements, placements),
+                placements,
                 f"parameter '{self.name}' source placements",
             )
 

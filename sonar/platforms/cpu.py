@@ -164,7 +164,7 @@ class CpuPlatform(Platform):
             amx_available = cls.get_cpu_architecture() == CpuArchEnum.X86 and torch.cpu._is_amx_tile_supported()
             if amx_available and selected_backend != AttentionBackendEnum.CPU_MLA:
                 # Prefer AMX when available, unless CPU_MLA was explicitly requested.
-                if selected_backend and selected_backend != AttentionBackendEnum.AMX_MLA:
+                if selected_backend is not None and selected_backend != AttentionBackendEnum.AMX_MLA:
                     logger.info("Cannot use %s backend on CPU.", selected_backend)
                 logger.debug_once("Using %s backend.", AttentionBackendEnum.AMX_MLA.name)
                 return AttentionBackendEnum.AMX_MLA.get_path()
@@ -173,14 +173,14 @@ class CpuPlatform(Platform):
             # (`mla_decode_kvcache`) and an SDPA-based prefill together with
             # the shared MLA scaffolding so that DeepSeek-style models can
             # execute on CPU.
-            if selected_backend and selected_backend not in (
+            if selected_backend is not None and selected_backend not in (
                 AttentionBackendEnum.CPU_MLA,
                 AttentionBackendEnum.AMX_MLA,
             ):
                 logger.info("Cannot use %s backend on CPU.", selected_backend)
             logger.debug_once("Using %s backend.", AttentionBackendEnum.CPU_MLA.name)
             return AttentionBackendEnum.CPU_MLA.get_path()
-        if selected_backend and selected_backend != AttentionBackendEnum.CPU_ATTN:
+        if selected_backend is not None and selected_backend != AttentionBackendEnum.CPU_ATTN:
             logger.info("Cannot use %s backend on CPU.", selected_backend)
         if not AttentionBackendEnum.CPU_ATTN.get_class().supports_kv_cache_dtype(kv_cache_dtype):
             raise ValueError(

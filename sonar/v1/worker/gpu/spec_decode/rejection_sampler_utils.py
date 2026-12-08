@@ -994,7 +994,7 @@ def _resample_kernel(
             != 0
         )
 
-    skip_watermarking = False
+    skip_watermarking = tl.full((), False, tl.int1)
     if DEDUPLICATE_CONTEXTS:
         skip_watermarking = (
             (tl.load(watermarking_skip_mask_ptr + resample_token_idx) != 0) & is_watermarked & (temp != 0.0)

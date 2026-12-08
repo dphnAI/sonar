@@ -449,14 +449,12 @@ def _build_dummy_layer(
     return layer
 
 
+@pytest.mark.skipif(not on_gfx1x(), reason="Hybrid path is gfx11/gfx12 only")
 @pytest.mark.parametrize("group_size", SUPPORTED_GROUP_SIZES)
 @pytest.mark.parametrize("layout", ["ct", "gptq"])
 @pytest.mark.parametrize("strided", [False, True])
 def test_rdna_hybrid_w4a16_process_weights_symmetric_repack(group_size, layout, strided, dist_init):
     """Repack both layouts and strided views without mutating checkpoint data."""
-    if not torch.cuda.is_available():
-        pytest.skip("CUDA/HIP device not available")
-
     from sonar.model_executor.kernels.linear.mixed_precision.MPLinearKernel import (
         MPLinearLayerConfig,
     )
@@ -517,13 +515,11 @@ def test_rdna_hybrid_w4a16_process_weights_symmetric_repack(group_size, layout, 
     torch.testing.assert_close(layer.weight_scale, expected_scales)
 
 
+@pytest.mark.skipif(not on_gfx1x(), reason="Hybrid path is gfx11/gfx12 only")
 @pytest.mark.parametrize("group_size", SUPPORTED_GROUP_SIZES)
 @pytest.mark.parametrize("layout", ["ct", "gptq"])
 def test_rdna_hybrid_w4a16_process_weights_asymmetric_repack(group_size, layout, dist_init):
     """Repacking preserves explicit zero points and scales in both layouts."""
-    if not torch.cuda.is_available():
-        pytest.skip("CUDA/HIP device not available")
-
     from sonar.model_executor.kernels.linear.mixed_precision.MPLinearKernel import (
         MPLinearLayerConfig,
     )
@@ -716,13 +712,11 @@ def test_rdna_hybrid_w4a16_prefill_dequant_mode_normalized(value, expected):
         assert config.rdna_hybrid_w4a16_prefill_dequant == expected
 
 
+@pytest.mark.skipif(not on_gfx1x(), reason="Hybrid path is gfx11/gfx12 only")
 @pytest.mark.parametrize("has_zp", [False, True])
 @pytest.mark.parametrize("mode", ["disable", "enable"])
 def test_rdna_hybrid_w4a16_prefill_dequant_cached(mode, has_zp, dist_init):
     """Enabling caches the dense copy; disabled caches nothing."""
-    if not torch.cuda.is_available():
-        pytest.skip("CUDA/HIP device not available")
-
     from sonar.config import set_current_sonar_config
 
     set_random_seed(0)

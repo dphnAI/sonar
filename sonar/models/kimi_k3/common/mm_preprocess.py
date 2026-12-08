@@ -4,12 +4,12 @@
 
 import math
 from collections.abc import Mapping, Sequence
-from typing import Any, cast
+from typing import Any
 
 import torch
 from transformers import BatchFeature
 
-from sonar.config.multimodal import ImageDummyOptions, MultiModalDummyOptions
+from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.inputs import MultiModalDataDict, MultiModalInput
 from sonar.logger import init_logger
 from sonar.multimodal.inputs import (
@@ -298,10 +298,7 @@ class KimiK3DummyInputsBuilder(BaseDummyInputsBuilder[KimiK3ProcessingInfo]):
             media_proc_cfg["patch_limit_on_one_side"],
             media_proc_cfg["fixed_output_tokens"],
         )
-        image_overrides = cast(
-            ImageDummyOptions | None,
-            mm_options.get("image") if mm_options else None,
-        )
+        image_overrides = mm_options.get("image") if mm_options else None
         return {
             "image": self._get_dummy_images(
                 width=max_size.width,

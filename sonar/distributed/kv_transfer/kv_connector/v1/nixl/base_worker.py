@@ -568,7 +568,7 @@ class NixlBaseConnectorWorker:
             and not issubclass(group.manager_cls, CircularBufferManager)
         ]
         self.block_size = (
-            math.lcm(*transfer_block_sizes) if transfer_block_sizes else cast(int, sonar_config.cache_config.block_size)
+            math.lcm(*transfer_block_sizes) if transfer_block_sizes else sonar_config.cache_config.block_size
         )
         self._layer_specs: dict[str, KVCacheSpec] = {
             name: spec for group in kv_cache_config.transfer_groups for name, spec in group.kv_cache_specs.items()

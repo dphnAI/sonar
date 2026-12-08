@@ -1890,7 +1890,7 @@ def test_kv_connector_stats(default_sonar_config, dist_init):
             break
         time.sleep(0.1)  # Small delay to allow background handshake to complete
     else:
-        assert "Transfer did not complete within expected iterations"
+        raise AssertionError("Transfer did not complete within expected iterations")
 
     # Now check that stats were recorded
     stats_after_transfer = connector.get_kv_connector_stats()

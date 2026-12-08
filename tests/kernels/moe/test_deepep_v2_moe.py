@@ -9,6 +9,7 @@ kernels, which skip padding rows at tile granularity.
 """
 
 import dataclasses
+import os
 
 import pytest
 import torch.distributed
@@ -333,7 +334,8 @@ def _deep_ep_v2_moe(
     )
 
     with set_current_sonar_config(sonar_cfg):
-        temp_file = tempfile.mktemp()
+        fd, temp_file = tempfile.mkstemp()
+        os.close(fd)
         init_distributed_environment(
             world_size=pgi.world_size,
             rank=pgi.rank,
