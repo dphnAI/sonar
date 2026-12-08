@@ -45,6 +45,7 @@ from .ops.hc import (
     hc_combine_norm,
     hc_down_silu_sm100,
     hc_down_silu_sm100_supported,
+    hc_down_silu_triton,
     hc_gate_mix,
     hc_silu,
     hc_up_gate_mix_small_m_supported,
@@ -123,6 +124,15 @@ class GatedResidual(nn.Module):
             self._use_hc_down_silu_sm100 = not envs.SONAR_BATCH_INVARIANT and hc_down_silu_sm100_supported(
                 weight, self.hc_lowrank, self.hc_count
             )
+            self._use_hc_down_silu_triton = (
+                not envs.SONAR_BATCH_INVARIANT
+                and current_platform.is_device_capability_family(80)
+                and weight.shape[1] % 1024 == 0  # BLOCK_K 128 x split-K 8
+            )
+            # Measured on A100, A10, L40S, L4 and RTX 3080: the Triton path is
+            # never slower than Linear + hc_silu up to these M, and cuBLAS wins
+            # at most M above them on the datacenter GPUs.
+            self._hc_down_triton_max_m = 32 if weight.shape[1] > 8192 else 64
         else:
             self._use_hc_down_silu_sm100 = False
             self.input_mix_weight_down = ReplicatedLinear(
@@ -185,6 +195,13 @@ class GatedResidual(nn.Module):
         cutedsl_max_m = self._sm100_down_min_m - 1 if use_sm100 else MAX_FUSED_M
         if self._use_hc_down_silu and not envs.SONAR_BATCH_INVARIANT and 1 <= num_tokens <= cutedsl_max_m:
             return hc_down_silu(
+                xn,
+                self.input_mix_weight_down_block_inject.weight,
+                self.hc_lowrank,
+                self.hc_count,
+            )
+        if self._use_hc_down_silu_triton and 1 <= num_tokens <= self._hc_down_triton_max_m:
+            return hc_down_silu_triton(
                 xn,
                 self.input_mix_weight_down_block_inject.weight,
                 self.hc_lowrank,
