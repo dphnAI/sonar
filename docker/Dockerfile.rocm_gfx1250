@@ -712,10 +712,6 @@ COPY --from=export_sonar /benchmarks ${COMMON_WORKDIR}/sonar/benchmarks
 COPY --from=export_sonar /examples ${COMMON_WORKDIR}/sonar/examples
 COPY --from=export_sonar /docker ${COMMON_WORKDIR}/sonar/docker
 
-# Use legacy IPC mode for HSA to avoid GPU memory pinning issues with UCX rocm_ipc
-# See: https://github.com/ROCm/rocm-libraries/issues/6266
-ENV HSA_ENABLE_IPC_MODE_LEGACY=1
-
 ENV TOKENIZERS_PARALLELISM=false
 
 # ENV that can improve safe tensor loading, and end-to-end time
