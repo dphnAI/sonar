@@ -221,6 +221,10 @@ class FlashInferMLASparseSM120Backend(_FlashInferMLASparseBackendBase):
 
         return FlashInferMLASparseSM120Impl
 
+    @staticmethod
+    def get_builder_cls() -> type["FlashInferMLASparseSM120MetadataBuilder"]:
+        return FlashInferMLASparseSM120MetadataBuilder
+
     @classmethod
     def supports_compute_capability(cls, capability: DeviceCapability) -> bool:
         return capability.major == 12
@@ -302,6 +306,21 @@ class FlashInferMLASparseMetadataBuilder(SparseMLACommonMetadataBuilder[FlashInf
                     sonar_config.scheduler_config.max_num_batched_tokens,
                 ),
             )
+
+
+class FlashInferMLASparseSM120MetadataBuilder(FlashInferMLASparseMetadataBuilder):
+    """Metadata builder for the SM120 sparse MLA kernel."""
+
+    @classmethod
+    def get_varlen_cudagraph_max_query_len(
+        cls,
+        sonar_config: SonarConfig,
+        kv_cache_spec: KVCacheSpec,
+    ) -> int | None:
+        # The SM120 impl runs each query token as its own one-token request, and
+        # its per-token request ids come from the device query_start_loc, so
+        # variable query lengths per request are graph-safe.
+        return max_decode_query_len(sonar_config)
 
 
 class FlashInferMLASparseTRTLLMMetadataBuilder(FlashInferMLASparseMetadataBuilder):
