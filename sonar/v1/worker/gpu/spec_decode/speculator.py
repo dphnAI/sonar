@@ -531,7 +531,11 @@ class DraftModelSpeculator(BaseSpeculator):
             max_query_len=max_query_len,
             seq_lens=self.input_buffers.seq_lens[:num_reqs_padded],
             dcp_local_seq_lens=(None if dcp_local_seq_lens is None else dcp_local_seq_lens[:num_reqs_padded]),
-            max_seq_len=min(self.draft_max_seq_len, self.max_model_len),
+            # A FULL replay runs kernels captured with max_model_len (see
+            # capture), so its metadata must be built for the same length.
+            max_seq_len=self.max_model_len
+            if batch_desc.cg_mode == CUDAGraphMode.FULL
+            else min(self.draft_max_seq_len, self.max_model_len),
             block_tables=block_tables,
             slot_mappings=slot_mappings,
             kv_cache_config=self.kv_cache_config,
