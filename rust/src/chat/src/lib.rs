@@ -55,6 +55,7 @@ pub use sonar_text::GenerationConfigMode;
 pub use stream::{ChatEventStream, ChatEventStreamTrait, CollectedAssistantMessage};
 
 mod backend;
+mod beam_search;
 mod error;
 mod event;
 pub mod multimodal;
