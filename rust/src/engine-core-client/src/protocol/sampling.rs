@@ -36,12 +36,12 @@ fn default_max_tokens() -> u32 {
 ///
 /// Mirrors Python's `RepetitionDetectionParams`:
 /// <https://github.com/vllm-project/vllm/blob/f22d6e026798a74e6542a52ef776c054f2de572a/vllm/sampling_params.py#L109-L144>
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RepetitionDetectionParams {
     /// Maximum N-gram size to check. 0 disables detection.
     pub max_pattern_size: u32,
     /// Minimum N-gram size to check. Defaults to 1 when zero.
-    #[serde(default)]
     pub min_pattern_size: u32,
     /// Minimum number of repetitions to trigger detection (must be >= 2).
     pub min_count: u32,
