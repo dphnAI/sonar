@@ -82,6 +82,9 @@ from sonar.model_executor.kernels.linear.mxfp4.aiter import (
 from sonar.model_executor.kernels.linear.mxfp4.b12x import (
     B12xMxFp4LinearKernel,
 )
+from sonar.model_executor.kernels.linear.mxfp4.cpu import (
+    CPUMxFp4LinearKernel,
+)
 from sonar.model_executor.kernels.linear.mxfp4.emulation import (
     EmulationMxfp4LinearKernel,
 )
@@ -213,6 +216,7 @@ from sonar.model_executor.kernels.linear.scaled_mm.b12x import (
 )
 from sonar.model_executor.kernels.linear.scaled_mm.cpu import (
     CPUFp8BlockScaledMMKernel,
+    CPUFp8BlockScaledMMLinearKernel,
     CPUFp8ChannelWiseScaledMMLinearKernel,
     CPUFp8PerTensorScaledMMLinearKernel,
     CPUFp8W8A8BlockScaledMMKernel,
@@ -562,7 +566,8 @@ _POSSIBLE_WFP8A16_KERNELS: dict[PlatformEnum, list[type[FP8ScaledMMLinearKernel]
         # To be added
     ],
     PlatformEnum.CPU: [
-        # To be added
+        CPUFp8BlockScaledMMLinearKernel,
+        CPUFp8ChannelWiseScaledMMLinearKernel,
     ],
     PlatformEnum.XPU: [
         XPUW8A16FP8LinearKernel,
@@ -673,6 +678,9 @@ _POSSIBLE_MXFP4_KERNELS: dict[PlatformEnum, list[type[MxFp4LinearKernel]]] = {
         Rdna3W4A8MxFp4LinearKernel,
         AiterMxfp4LinearKernel,
         EmulationMxfp4LinearKernel,
+    ],
+    PlatformEnum.CPU: [
+        CPUMxFp4LinearKernel,
     ],
     PlatformEnum.XPU: [
         XPUMxFp4LinearKernel,
