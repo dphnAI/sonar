@@ -269,7 +269,8 @@ def hopper_model_config(tmp_path):
     "mode",
     ["auto", "stock", "eager", "unsupported_policy", "other_attention", "bf16_ssm"],
 )
-def test_hopper_default_dispatch(hopper_model_config, mode):
+@pytest.mark.parametrize("tp", [4, 8])
+def test_hopper_default_dispatch(hopper_model_config, mode, tp):
     """Enable the Hopper stages with stock KV and retain stage-specific fallbacks."""
     from sonar.engine.arg_utils import EngineArgs
     from sonar.models.glm5next.nvidia.specialized_decode.policy import Policy
@@ -286,7 +287,7 @@ def test_hopper_default_dispatch(hopper_model_config, mode):
     config = EngineArgs(
         model=hopper_model_config,
         skip_tokenizer_init=True,
-        tensor_parallel_size=4,
+        tensor_parallel_size=tp,
         distributed_executor_backend="mp",
         dtype="bfloat16",
         max_model_len=128,

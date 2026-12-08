@@ -77,6 +77,7 @@ def _unsupported_deployment(sonar_config) -> list[str]:
     import torch
 
     from sonar.config import CompilationMode, CUDAGraphMode
+    from sonar.platforms import current_platform
     from sonar.utils.import_utils import has_cutedsl
 
     parallel, spec = sonar_config.parallel_config, sonar_config.speculative_config
@@ -90,6 +91,7 @@ def _unsupported_deployment(sonar_config) -> list[str]:
     ]
     compilation = sonar_config.compilation_config
     graphs = compilation.cudagraph_mode
+    tp_sizes = (4, 8) if current_platform.is_device_capability_family(90) else (4,)
     checks = (
         (not has_cutedsl(), "missing CuTe DSL"),
         (model.dtype != torch.bfloat16, "activation dtypes other than BF16"),
@@ -102,7 +104,7 @@ def _unsupported_deployment(sonar_config) -> list[str]:
         ),
         (bool(geometry), "this model geometry: " + ", ".join(geometry)),
         (not getattr(text, "mhc", False), "checkpoints without mHC"),
-        (parallel.tensor_parallel_size != 4, "TP other than 4"),
+        (parallel.tensor_parallel_size not in tp_sizes, f"TP outside {tp_sizes}"),
         (parallel.pipeline_parallel_size != 1, "pipeline parallelism"),
         (parallel.data_parallel_size != 1, "data parallelism"),
         (parallel.enable_expert_parallel, "expert parallelism"),
