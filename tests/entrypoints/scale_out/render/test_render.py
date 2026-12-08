@@ -42,7 +42,7 @@ from sonar.renderers import BaseRenderer
 from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.renderers.types import ChatTemplateConfig
 from sonar.sampling_params import SamplingParams
-from tests.utils import RemoteLaunchRenderServer
+from sonar.tokenizers import get_tokenizer
 
 MODEL_NAME = "sonar/tiny-random-LlamaForCausalLM"
 GPT_OSS_MODEL_NAME = "openai/gpt-oss-20b"
@@ -1028,9 +1028,12 @@ async def test_completion_render_truncated_token_offsets(client):
     assert len(offsets) == len(token_ids)
 
     # Equal length is not enough: truncating from the left keeps the *last*
-    # tokens, so the surviving offsets must cover the end of the prompt.
+    # tokens, so the surviving offsets must cover the end of the prompt. The
+    # BOS token is kept as well, and it spans no characters of the prompt.
     assert offsets[-1][1] == len(prompt)
-    assert offsets[0][0] > 0
+    assert token_ids[0] == get_tokenizer(MODEL_NAME).bos_token_id
+    assert offsets[0] == [0, 0]
+    assert offsets[1][0] > 0
 
 
 @pytest.mark.asyncio
