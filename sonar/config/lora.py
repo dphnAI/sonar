@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from sonar.config import ModelConfig, ParallelConfig
     from sonar.config.cache import CacheConfig
     from sonar.config.compilation import CompilationConfig
+    from sonar.config.scheduler import SchedulerConfig
+    from sonar.config.speculative import SpeculativeConfig
     from sonar.sampling_params import SamplingParams
 else:
     ModelConfig = Any
@@ -183,6 +185,19 @@ class LoRAConfig:
                 "rebalancing. Disable --enable-eplb or --enable-lora."
             )
 
+        if not parallel_config.enable_batch_sharded_sampling:
+            return
+        lm_head_enabled = (
+            any("lm_head" in name for name in self.target_modules)
+            if self.target_modules is not None
+            else self.enable_embedding_modules
+        )
+        if lm_head_enabled:
+            raise ValueError(
+                "`--enable-batch-sharded-sampling` is incompatible with lm_head LoRA "
+                "because it skips the TP logits gather required by the LoRA delta."
+            )
+
     def verify_with_kernel_config(self, kernel_config: KernelConfig) -> None:
         """Reject MegaMoE backends, which do not support LoRA."""
         moe_backend = kernel_config.moe_backend
@@ -198,6 +213,20 @@ class LoRAConfig:
                 "`enable_tower_connector_lora` is incompatible with "
                 "`cudagraph_mm_encoder=True`. Please disable one of them."
             )
+
+    def verify_with_speculative_config(
+        self,
+        speculative_config: "SpeculativeConfig",
+        scheduler_config: "SchedulerConfig",
+    ) -> None:
+        if scheduler_config.max_num_batched_tokens < (
+            scheduler_config.max_num_seqs * (speculative_config.num_speculative_tokens + 1)
+        ):
+            raise ValueError("Consider increasing max_num_batched_tokens or decreasing num_speculative_tokens")
+        if speculative_config.enable_adaptive_verification:
+            # The per-token LoRA mapping is built from CPU placeholder boundaries,
+            # while the trimmed batch's true boundaries are decided on the GPU.
+            raise ValueError("Adaptive verification is not currently compatible with LoRA")
 
     def verify_with_model_config(self, model_config: ModelConfig):
         # Speculative decoding drafters don't run LoRA adapters.

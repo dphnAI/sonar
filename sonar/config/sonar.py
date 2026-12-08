@@ -1669,6 +1669,8 @@ class SonarConfig:
             self.lora_config.verify_with_compilation_config(self.compilation_config)
             if self.model_config is not None:
                 self.lora_config.verify_with_model_config(self.model_config)
+            if self.speculative_config is not None:
+                self.lora_config.verify_with_speculative_config(self.speculative_config, self.scheduler_config)
 
         if self.mamba_config.enable_stochastic_rounding and self.cache_config.mamba_ssm_cache_dtype != "float16":
             raise ValueError(
@@ -3258,11 +3260,6 @@ class SonarConfig:
         if not spec_config or not spec_config.enable_adaptive_verification:
             return
 
-        if self.lora_config is not None:
-            # The per-token LoRA mapping is built from CPU placeholder boundaries,
-            # while the trimmed batch's true boundaries are decided on the GPU.
-            raise ValueError("Adaptive verification is not currently compatible with LoRA")
-
         if not self.compilation_config.cudagraph_mode.has_full_cudagraphs():
             raise ValueError(
                 "Adaptive verification requires full CUDA graphs. Use cudagraph "
@@ -3320,23 +3317,6 @@ class SonarConfig:
         if self.model_config is not None and self.model_config.return_sampling_mask:
             # gather_sampler_output() drops SamplingMaskTensors: masks come back None.
             blockers.append("return_sampling_mask is set and the batch-sharded gather does not forward sampling masks")
-
-        if self.lora_config is not None:
-            target_modules = self.lora_config.target_modules
-            # Default targets include lm_head. Explicit targets may name it
-            # directly or with a module prefix (e.g. language_model.lm_head).
-            targets_lm_head = target_modules is None or any(
-                target == "lm_head" or target.endswith(".lm_head") for target in target_modules
-            )
-            if targets_lm_head:
-                # compute_logits_local() skips the TP logits gather, and the
-                # lm_head LoRA delta can only be applied after that gather
-                # (LogitsProcessorWithLoRA raises on skip_gather).
-                blockers.append(
-                    "it does not yet work with LoRA when the lm_head is targeted, "
-                    "whose delta requires the TP logits gather that batch-sharded "
-                    "sampling skips"
-                )
 
         if blockers:
             raise ValueError(
