@@ -83,6 +83,7 @@ from sonar.models.common.ops.sequence_parallel import (
 )
 from sonar.platforms import current_platform
 from sonar.sequence import IntermediateTensors
+from sonar.utils.math_utils import cdiv
 from sonar.v1.attention.backend import AttentionBackend, AttentionType
 
 from ..common.config import (
@@ -705,13 +706,13 @@ def _step5_use_sequence_parallel(sonar_config: SonarConfig) -> bool:
     )
 
 
-def _step5_sp_padding(hidden_states: torch.Tensor) -> torch.Tensor:
+def _step5_sp_padding(positions: torch.Tensor) -> torch.Tensor:
     padding = None
     if envs.SONAR_MOE_SKIP_PADDING and is_forward_context_available():
         padding = get_forward_context().is_padding
         if padding is not None:
-            padding = padding[: hidden_states.shape[0]]
-    return sp_padding_mask(padding, hidden_states)
+            padding = padding[: positions.shape[0]]
+    return sp_padding_mask(padding, positions)
 
 
 class Step5MLP(nn.Module):
@@ -1959,8 +1960,12 @@ class Step5Model(nn.Module):
         # The residual stream stays FP32 across pipeline stages.
         if self.fp32_residual_connection:
             dtype = torch.float32
+        # With sequence parallelism, each TP rank receives its own rows.
+        rows = batch_size
+        if self.use_sequence_parallel:
+            rows = cdiv(batch_size, get_tensor_model_parallel_world_size())
         return IntermediateTensors(
-            {"hidden_states": torch.zeros((batch_size, self.config.hidden_size), dtype=dtype, device=device)}
+            {"hidden_states": torch.zeros((rows, self.config.hidden_size), dtype=dtype, device=device)}
         )
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
@@ -1989,16 +1994,16 @@ class Step5Model(nn.Module):
         hidden_states = self._cast_for_residual(hidden_states)
         padding = None
         if self.use_sequence_parallel:
-            padding = _step5_sp_padding(hidden_states)
-            hidden_states = sp_shard(hidden_states)
+            padding = _step5_sp_padding(positions)
+            # Later stages receive this TP rank's rows.
+            if get_pp_group().is_first_rank:
+                hidden_states = sp_shard(hidden_states)
         residual = None
         for i in range(self.start_layer, self.end_layer):
             layer = self.layers[i]
             hidden_states, residual = layer(positions, hidden_states, residual, padding=padding)
         if residual is not None:
             hidden_states = layer._add_for_residual(hidden_states, residual)
-        if self.use_sequence_parallel:
-            hidden_states = sp_all_gather(hidden_states)[: positions.shape[0]]
 
         if not get_pp_group().is_last_rank:
             return IntermediateTensors(
@@ -2006,6 +2011,9 @@ class Step5Model(nn.Module):
                     "hidden_states": hidden_states,
                 }
             )
+
+        if self.use_sequence_parallel:
+            hidden_states = sp_all_gather(hidden_states)[: positions.shape[0]]
 
         return hidden_states
 

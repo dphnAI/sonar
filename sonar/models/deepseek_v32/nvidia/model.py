@@ -243,7 +243,10 @@ class DeepseekV32Model(torch.nn.Module):
             self.norm = PPMissingLayer()
         self.pp_buffers = pp_topk_buffers(config, self.topk_indices_buffer, range(config.num_hidden_layers))
         self.make_empty_intermediate_tensors = make_empty_intermediate_tensors_factory(
-            ["hidden_states"], config.hidden_size, self.pp_buffers
+            ["hidden_states"],
+            config.hidden_size,
+            self.pp_buffers,
+            sequence_parallel=self.use_sequence_parallel,
         )
 
         self.aux_hidden_state_layers = tuple[int, ...]()
@@ -286,16 +289,18 @@ class DeepseekV32Model(torch.nn.Module):
             assert intermediate_tensors is not None
             hidden_states = intermediate_tensors["hidden_states"]
             copy_pp_buffers(intermediate_tensors, self.pp_buffers)
-        # Later PP stages receive the TP-reduced residual stream, like an embedding.
+        # Later PP stages receive the TP-reduced residual stream, like an embedding;
+        # with sequence-parallel MoE, each TP rank receives its own rows.
         residual = None
 
         if use_sequence_parallel:
             if self.use_sequence_parallel and envs.SONAR_MOE_SKIP_PADDING and is_forward_context_available():
                 forward_context = get_forward_context()
-                forward_context.is_padding = sp_padding_mask(forward_context.is_padding, hidden_states)
-            hidden_states = sp_shard(hidden_states)
-            if attn_in is not None:
-                attn_in = sp_shard(attn_in)
+                forward_context.is_padding = sp_padding_mask(forward_context.is_padding, positions)
+            if get_pp_group().is_first_rank:
+                hidden_states = sp_shard(hidden_states)
+                if attn_in is not None:
+                    attn_in = sp_shard(attn_in)
 
         aux_hidden_states = []
         for idx, layer in enumerate(
@@ -308,10 +313,8 @@ class DeepseekV32Model(torch.nn.Module):
             attn_in = None
 
         if not get_pp_group().is_last_rank:
-            # PP send/recv needs full-token, TP-replicated tensors.
             if self.use_sequence_parallel:
-                hidden_states = sp_all_gather(hidden_states + residual)
-                hidden_states = hidden_states[:full_num_tokens]
+                hidden_states = hidden_states + residual
             else:
                 hidden_states = residual + tensor_model_parallel_all_reduce(hidden_states)
             return IntermediateTensors(
