@@ -14,6 +14,9 @@ from sonar.distributed.parallel_state import get_tp_group
 from sonar.forward_context import get_forward_context
 from sonar.model_executor.layers.attention import MLAAttention
 from sonar.model_executor.layers.attention.attention import get_attention_context
+from sonar.model_executor.layers.attention.kv_transfer_utils import (
+    maybe_transfer_kv_layer,
+)
 from sonar.model_executor.layers.layernorm import LayerNorm, RMSNorm
 from sonar.model_executor.layers.linear import (
     ColumnParallelLinear,
@@ -529,10 +532,12 @@ class DeepseekV32Attention(MLAAttention):
             ql_nope,
             mqa_q,
             output,
+            self.layer_name,
         )
         return self.o_proj(output)[0]
 
     @eager_break_during_capture
+    @maybe_transfer_kv_layer
     def _sparse_indexer_and_attn(
         self,
         positions: torch.Tensor,
@@ -547,6 +552,7 @@ class DeepseekV32Attention(MLAAttention):
         ql_nope: torch.Tensor,
         mqa_q: torch.Tensor,
         output: torch.Tensor,
+        layer_name: str,
     ) -> None:
         attn_metadata, _, kv_cache, layer_slot_mapping = get_attention_context(self.layer_name)
         shardq = getattr(attn_metadata, "shardq", None)
@@ -584,7 +590,7 @@ class DeepseekV32Attention(MLAAttention):
             )
         self.impl.record_logical_topk_ready()  # type: ignore[attr-defined]
 
-        attn_metadata, _, kv_cache, layer_slot_mapping = get_attention_context(self.layer_name)
+        attn_metadata, _, kv_cache, layer_slot_mapping = get_attention_context(layer_name)
         if attn_metadata is None:
             output.zero_()
             return
