@@ -11,6 +11,8 @@ from PIL import Image
 from sonar.multimodal.utils import encode_image_url
 from tests.entrypoints.multimodal.conftest import TEST_IMAGE_ASSETS
 from tests.utils import RemoteOpenAIServer
+from sonar import envs
+from sonar.multimodal.utils import encode_image_url
 
 # Use a small vision model for testing
 MODEL_NAME = "Qwen/Qwen2.5-VL-3B-Instruct"
@@ -35,7 +37,9 @@ def image_server(default_image_server_args):
     with RemoteOpenAIServer(
         MODEL_NAME,
         default_image_server_args,
-        env_dict={"SONAR_ENABLE_RESPONSES_API_STORE": "1"},
+        # The Rust frontend serves the stateless Responses API only and fails startup
+        # when the response store is enabled; these tests do not use the store.
+        env_dict=({} if envs.SONAR_USE_RUST_FRONTEND else {"SONAR_ENABLE_RESPONSES_API_STORE": "1"}),
     ) as remote_server:
         yield remote_server
 
