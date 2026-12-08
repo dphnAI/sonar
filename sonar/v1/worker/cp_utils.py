@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any, cast
 
 import torch
 
-from sonar.config import SonarConfig, get_layers_from_sonar_config
+from sonar.config import CUDAGraphMode, SonarConfig, get_layers_from_sonar_config
 from sonar.v1.attention.backend import CommonAttentionMetadata
 from sonar.v1.attention.backends.utils import split_decodes_prefills_and_extends
 
@@ -23,6 +23,8 @@ def check_attention_cp_compatibility(
     dcp_size = sonar_config.parallel_config.decode_context_parallel_size
     interleave_size = sonar_config.parallel_config.cp_kv_cache_interleave_size
     if pcp_size * dcp_size > 1:
+        compilation_config = getattr(sonar_config, "compilation_config", None)
+        cudagraph_mode = getattr(compilation_config, "cudagraph_mode", CUDAGraphMode.NONE)
         layer_type = cast(type[Any], AttentionLayerBase)
         layers = get_layers_from_sonar_config(sonar_config, layer_type)
         for layer_name, layer in layers.items():
@@ -33,6 +35,18 @@ def check_attention_cp_compatibility(
                 assert backend.supports_pcp(), (
                     f"PCP requires attention backend support, but {backend.get_name()} does not support PCP."
                 )
+                if (
+                    dcp_size == 1
+                    and cudagraph_mode not in (None, CUDAGraphMode.NONE)
+                    and backend.is_mla()
+                    and backend.is_sparse()
+                    and not getattr(layer, "supports_sparse_pcp_cudagraph", False)
+                ):
+                    raise NotImplementedError(
+                        "Sparse MLA PCP does not yet support CUDA graphs for "
+                        f"{type(layer).__name__} ({layer_name}). "
+                        "Set -cc.cudagraph_mode=NONE."
+                    )
             layer_impl = getattr(layer, "impl", None)
             if layer_impl is None:
                 continue

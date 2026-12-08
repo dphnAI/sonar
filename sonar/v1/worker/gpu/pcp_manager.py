@@ -202,16 +202,6 @@ class PCPManager:
             # Dense MLA prefill sizes its DCP KV gather from each rank's own
             # chunk rows, so the ranks' collectives diverge (#53573).
             raise NotImplementedError("MRV2 PCP + DCP supports sparse MLA models only.")
-        if (
-            is_sparse_mla
-            and parallel_config.decode_context_parallel_size == 1
-            and cudagraph_mode != CUDAGraphMode.NONE
-            and getattr(model_config.hf_text_config, "model_type", None) not in ("deepseek_v32", "glm_moe_dsa")
-        ):
-            raise NotImplementedError(
-                "MRV2 sparse MLA PCP supports CUDA graphs only for DeepSeek-V3.2 "
-                "and GLM-5.2/5.3. Set -cc.cudagraph_mode=NONE."
-            )
         if cudagraph_mode.has_full_cudagraphs() and not cudagraph_mode.separate_routine():
             raise NotImplementedError(
                 "MRV2 PCP supports full CUDA graphs for decode-only routines. "
