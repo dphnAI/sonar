@@ -51,6 +51,7 @@ class AttentionBackendEnum(Enum, metaclass=_AttentionBackendEnumMeta):
     ROCM_AITER_FA = "sonar.v1.attention.backends.rocm_aiter_fa.AiterFlashAttentionBackend"
     ROCM_AITER_MLA_SPARSE = "sonar.v1.attention.backends.mla.rocm_aiter_mla_sparse.ROCMAiterMLASparseBackend"
     XPU_MLA_SPARSE = "sonar.v1.attention.backends.mla.xpu_mla_sparse.XPUMLASparseBackend"
+    XPU_ATTN = "sonar.v1.attention.backends.xpu_attn.XpuAttentionBackend"
     TORCH_SDPA = ""  # this tag is only used for ViT
     FLASHINFER = "sonar.v1.attention.backends.flashinfer.FlashInferBackend"
     FLASHINFER_TS = "sonar.v1.attention.backends.flashinfer_ts.FlashInferTSBackend"
