@@ -362,7 +362,7 @@ VLM_TEST_SETTINGS = {
         # TP=2 regression test for the vision tower QKV split in dots_ocr.
         # The HF reference side cannot run: dots.ocr's remote code targets
         # transformers 4.51 and breaks in generate() under the pinned Sonar
-        # environment (transformers >= 5.16.1).
+        # environment (Transformers v5).
         tensor_parallel_size=2,
         marks=[
             pytest.mark.skip(reason="Custom model code is not compatible with Transformers v5"),

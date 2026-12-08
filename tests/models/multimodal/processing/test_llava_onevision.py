@@ -7,8 +7,6 @@ from functools import partial
 import numpy as np
 import pytest
 import torch
-import transformers
-from packaging.version import Version
 from PIL import Image
 from pqdm.threads import pqdm
 
@@ -264,10 +262,5 @@ def test_video_budget_rejects_frames_before_sampling(monkeypatch: pytest.MonkeyP
         raise AssertionError("Frames were sampled before the budget check.")
 
     monkeypatch.setattr(type(hf_processor.video_processor), "sample_frames", fail_sampling)
-    # Before 5.18, Transformers samples 14 frames for 13 of 15.
-    old_sampler = Version(transformers.__version__) < Version("5.18.0.dev0")
-    sampled = 14 if old_sampler else 13
-    budget = (sampled - 1) * frame_bytes
-    monkeypatch.setattr(envs, "SONAR_MAX_MEDIA_PREPROCESSING_BYTES", budget)
     with pytest.raises(SONARValidationError, match="SONAR_MAX_MEDIA_PREPROCESSING_BYTES"):
         process(13)

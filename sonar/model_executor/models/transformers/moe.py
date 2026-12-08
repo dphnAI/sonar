@@ -242,9 +242,7 @@ class MoEMixin(MixtureOfExperts, Base):
 
     def __init__(self, *, sonar_config: "SonarConfig", prefix: str = ""):
         model_type = sonar_config.model_config.hf_config.model_type
-        if model_type == "aria":
-            self.check_version("5.18.0", "Aria")
-        elif model_type == "axk1":
+        if model_type == "axk1":
             self.check_version("5.23.0", "A.X-K1")
         elif model_type == "param2moe":
             self.check_version("5.25.0", "Param2MoE")
@@ -443,7 +441,7 @@ class MoEMixin(MixtureOfExperts, Base):
                     fuser = MoEBlockFuser.match(moe_block, experts_name, routed_scaling_factor)
                     if fuser is not None:
                         # MoE block forward is fully replaced.
-                        # gate/router and shared expert (if any) runs in MoERunner.
+                        # gate/router and shared expert (if any) runs in FusedMoEFactory.
                         shared_experts = None
                         fse_kwargs = self._fused_shared_expert_kwargs(
                             fuser,

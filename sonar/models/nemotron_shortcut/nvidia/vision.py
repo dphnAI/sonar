@@ -8,7 +8,6 @@ spatial merger, in front of the Nemotron Shortcut language model.
 """
 
 import bisect
-import copy
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from functools import cached_property, partial
@@ -40,11 +39,7 @@ from sonar.model_executor.models.mistral3 import (
     Mistral3MultiModalProjector,
 )
 from sonar.model_executor.models.module_mapping import MultiModelKeys
-from sonar.model_executor.models.pixtral import (
-    TRANSFORMERS_WITH_AXIAL_ROPE,
-    PixtralHFVisionModel,
-    pack_image_patches,
-)
+from sonar.model_executor.models.pixtral import PixtralHFVisionModel, pack_image_patches
 from sonar.model_executor.models.utils import (
     AutoWeightsLoader,
     WeightsMapper,
@@ -909,9 +904,6 @@ class NemotronShortcutVisionModel(PixtralHFVisionModel):
         positions = torch.cat(
             [torch.cartesian_prod(torch.arange(rows), torch.arange(cols)) for rows, cols in grid_sizes]
         ).to(self.device)
-        if not TRANSFORMERS_WITH_AXIAL_ROPE:
-            max_width = self.config.image_size // self.config.patch_size
-            positions = positions[:, 0] * max_width + positions[:, 1]
         embed_sizes = [rows * cols for rows, cols in grid_sizes]
         out = self.transformer(
             patch_embeds,
@@ -983,14 +975,8 @@ class NemotronShortcutForConditionalGeneration(
         )
         self.video_temporal_patch_size = get_video_temporal_patch_size(config)
         with self._mark_tower_model(sonar_config, {"image", "video"}):
-            vision_config = config.vision_config
-            rope = dict(vision_config.rope_parameters or {})
-            if rope.get("rope_type") == "axial" and not TRANSFORMERS_WITH_AXIAL_ROPE:
-                # Before 5.17, Pixtral's default RoPE computes the same 2D angles.
-                vision_config = copy.deepcopy(vision_config)
-                vision_config.rope_parameters = {**rope, "rope_type": "default"}
             self.vision_tower = NemotronShortcutVisionModel(
-                vision_config,
+                config.vision_config,
                 self.video_temporal_patch_size,
                 quant_config=sonar_config.quant_config,
                 prefix=maybe_prefix(prefix, "vision_tower"),
