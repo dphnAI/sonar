@@ -406,7 +406,7 @@ _TEXT_GENERATION_EXAMPLE_MODELS = {
         },
         trust_remote_code=True,
     ),
-    "MiniCPM5MoEForCausalLM": _HfExamplesInfo("openbmb/MiniCPM5-15B-A2.5B", is_available_online=False),
+    "MiniCPM5MoEForCausalLM": _HfExamplesInfo("openbmb/MiniCPM5-15B-A2.5B", max_model_len=4096),
     "MiniMaxM2ForCausalLM": _HfExamplesInfo("MiniMaxAI/MiniMax-M2"),
     "MiniMaxM3SparseForCausalLM": _HfExamplesInfo(
         "MiniMaxAI/MiniMax-M3",
