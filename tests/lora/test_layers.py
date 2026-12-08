@@ -497,7 +497,7 @@ def test_embeddings(default_sonar_config, dist_init, num_loras, device, vocab_si
             vocab_size,
         )
 
-        lora_result = lora_embedding(torch.cat(inputs))
+        input_ids = torch.cat(inputs)
 
         expected_results: list[torch.Tensor] = []
         for input_, lora_id in zip(inputs, prompt_mapping):
@@ -512,8 +512,13 @@ def test_embeddings(default_sonar_config, dist_init, num_loras, device, vocab_si
             expected_results.append(result)
         expected_result = torch.cat(expected_results)
 
-        rtol, atol = TOLERANCES[lora_result.dtype]
-        torch.testing.assert_close(lora_result, expected_result, rtol=rtol, atol=atol)
+        for input_, expected in (
+            (input_ids, expected_result),
+            (input_ids.unsqueeze(0), expected_result.unsqueeze(0)),
+        ):
+            lora_result = lora_embedding(input_)
+            rtol, atol = TOLERANCES[lora_result.dtype]
+            torch.testing.assert_close(lora_result, expected, rtol=rtol, atol=atol)
 
         # Check that resetting the lora weights succeeds
 
@@ -535,11 +540,16 @@ def test_embeddings(default_sonar_config, dist_init, num_loras, device, vocab_si
             vocab_size,
         )
 
-        lora_result = lora_embedding(torch.cat(inputs))
-        expected_result = embedding(torch.cat(inputs))
+        input_ids = torch.cat(inputs)
+        expected_result = embedding(input_ids)
 
-        rtol, atol = TOLERANCES[lora_result.dtype]
-        torch.testing.assert_close(lora_result, expected_result, rtol=rtol, atol=atol)
+        for input_, expected in (
+            (input_ids, expected_result),
+            (input_ids.unsqueeze(0), expected_result.unsqueeze(0)),
+        ):
+            lora_result = lora_embedding(input_)
+            rtol, atol = TOLERANCES[lora_result.dtype]
+            torch.testing.assert_close(lora_result, expected, rtol=rtol, atol=atol)
 
 
 @torch.inference_mode()
