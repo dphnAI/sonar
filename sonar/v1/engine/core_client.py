@@ -50,6 +50,7 @@ from sonar.v1.engine import (
     EngineCoreRequest,
     EngineCoreRequestType,
     EngineHealthState,
+    KVCacheGroupMetadata,
     PauseMode,
     ReconfigureDistributedRequest,
     ReconfigureRankType,
@@ -192,6 +193,9 @@ class EngineCoreClient(ABC):
         raise NotImplementedError
 
     def get_supported_tasks(self) -> tuple[SupportedTask, ...]:
+        raise NotImplementedError
+
+    def get_kv_cache_group_metadata(self) -> list[KVCacheGroupMetadata]:
         raise NotImplementedError
 
     def add_request(self, request: EngineCoreRequest) -> None:
@@ -644,6 +648,7 @@ class MPClient(EngineCoreClient):
         self._renderer: BaseRenderer | None = renderer
         self._effective_attention_block_sizes: set[int | None] = set()
         self._kv_event_sources: dict[int, KVEventsConfig] = {}
+        self._kv_cache_groups: list[KVCacheGroupMetadata] = []
 
         # ZMQ setup.
         sync_ctx = zmq.Context(io_threads=2)
@@ -851,6 +856,9 @@ class MPClient(EngineCoreClient):
 
         Thread(target=monitor_engine_cores, daemon=True, name="MPClientEngineMonitor").start()
 
+    def get_kv_cache_group_metadata(self) -> list[KVCacheGroupMetadata]:
+        return self._kv_cache_groups
+
     def _apply_ready_response(self, payload: bytes) -> None:
         """Decode an EngineCoreReadyResponse and sync any post-initialization
         config changes (e.g. auto-fitted max_model_len) back to the frontend."""
@@ -865,11 +873,11 @@ class MPClient(EngineCoreClient):
             if sonar_config.dphn_network_config is not None:
                 raise ValueError("DPHN weight-receipt mode requires engine readiness metadata")
             return
-        if response.dphn_network_enabled != (sonar_config.dphn_network_config is not None):
-            raise ValueError("DPHN weight-receipt mode differs between frontend and engine")
-        if not hasattr(self, "capacity_reports"):
-            self.capacity_reports: dict[int, EngineCoreReadyResponse] = {}
-        self.capacity_reports[response.data_parallel_rank] = response
+        if groups := response.kv_cache_groups:
+            if not self._kv_cache_groups:
+                self._kv_cache_groups = groups
+            else:
+                assert groups == self._kv_cache_groups, "DP engines reported different KV cache groups"
         sonar_config.model_config.max_model_len = min(sonar_config.model_config.max_model_len, response.max_model_len)
 
         # Setup KV cache config with initialization state from

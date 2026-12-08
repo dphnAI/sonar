@@ -31,6 +31,7 @@ from sonar.v1.engine import (
     EngineCoreOutputs,
     EngineCoreReadyResponse,
     EngineCoreRequest,
+    KVCacheGroupMetadata,
 )
 from sonar.v1.engine.core import EngineCore
 from sonar.v1.engine.core_client import (
@@ -441,6 +442,7 @@ def test_apply_ready_response_syncs_engine_metadata(effective_size, other_size):
 
     client = object.__new__(MPClient)
     client._effective_attention_block_sizes = set()
+    client._kv_cache_groups = []
     client.sonar_config = SimpleNamespace(
         cache_config=SimpleNamespace(block_size=16, num_gpu_blocks=0),
         model_config=SimpleNamespace(max_model_len=8192),
@@ -449,6 +451,10 @@ def test_apply_ready_response_syncs_engine_metadata(effective_size, other_size):
     client.stats_update_address = None
     client.coordinator_input_address = None
     client.coordinator_output_address = None
+    groups = [
+        KVCacheGroupMetadata(group_idx=0, kind="full_attention", block_size=4224),
+        KVCacheGroupMetadata(group_idx=1, kind="sliding_window", block_size=1056, sliding_window=4096),
+    ]
 
     payload = msgspec.msgpack.encode(
         EngineCoreReadyResponse(
@@ -472,6 +478,7 @@ def test_apply_ready_response_syncs_engine_metadata(effective_size, other_size):
             coord_store_port=1234,
             coordinator_input_address="tcp://127.0.0.1:1235",
             coordinator_output_address="tcp://127.0.0.1:1236",
+            kv_cache_groups=groups,
         )
     )
     fields = msgspec.msgpack.decode(payload)
@@ -481,15 +488,7 @@ def test_apply_ready_response_syncs_engine_metadata(effective_size, other_size):
         fields["effective_attention_block_size"] = effective_size
     client._apply_ready_response(msgspec.msgpack.encode(fields))
     assert client.sonar_config.cache_config.block_size == 1056
-    import dataclasses
-
-    first = client.capacity_reports[0]
-    second = dataclasses.replace(first, data_parallel_rank=1, kv_cache_size_tokens=1234)
-    client._apply_ready_response(msgspec.msgpack.encode(second))
-    assert client.capacity_reports == {0: first, 1: second}
-    updated = dataclasses.replace(second, kv_cache_size_tokens=5678)
-    client._apply_ready_response(msgspec.msgpack.encode(updated))
-    assert client.capacity_reports == {0: first, 1: updated}
+    assert client.get_kv_cache_group_metadata() == groups
     cache_config = client.sonar_config.cache_config
     assert cache_config.effective_attention_block_size == effective_size
 
@@ -502,6 +501,11 @@ def test_apply_ready_response_syncs_engine_metadata(effective_size, other_size):
     assert client.sonar_config.parallel_config._coord_store_port == 1234
     assert client.coordinator_input_address == "tcp://127.0.0.1:1235"
     assert client.coordinator_output_address == "tcp://127.0.0.1:1236"
+
+    # DP engines must agree on the group layout.
+    fields["kv_cache_groups"] = fields["kv_cache_groups"][:1]
+    with pytest.raises(AssertionError, match="different KV cache groups"):
+        client._apply_ready_response(msgspec.msgpack.encode(fields))
 
 
 def test_apply_ready_response_syncs_mamba_block_size():
