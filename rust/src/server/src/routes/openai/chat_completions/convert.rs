@@ -25,7 +25,7 @@ use crate::routes::openai::utils::{
 };
 use crate::utils::{
     ResolvedRequestContext, convert_logit_bias, merge_ec_transfer_params, merge_kv_transfer_params,
-    resolve_session_id,
+    resolve_session_id, strip_system_billing_headers,
 };
 
 /// Lowered chat request plus the public response metadata carried by every SSE
@@ -312,7 +312,9 @@ fn extract_last_assistant_content(messages: &[ChatMessage]) -> Option<String> {
 pub(crate) fn convert_message(message: ChatMessage) -> Result<SonarChatMessage, ApiError> {
     match message {
         ChatMessage::System { content, .. } => {
-            Ok(SonarChatMessage::system(convert_content(content)?))
+            let mut content = convert_content(content)?;
+            strip_system_billing_headers(&mut content);
+            Ok(SonarChatMessage::system(content))
         }
         ChatMessage::User { content, .. } => Ok(SonarChatMessage::user(convert_content(content)?)),
         ChatMessage::Assistant {
