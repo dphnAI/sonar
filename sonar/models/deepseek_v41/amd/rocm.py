@@ -500,6 +500,8 @@ class DeepseekV41ROCMAiterSparseSWAMetadataBuilder(DeepseekV41SparseSWAMetadataB
         # Each row's ragged entry count, between swa_decode_meta's launches.
         self.decode_swa_ragged_counts_buffer = torch.empty(max_tokens, dtype=torch.int32, device=self.device)
         self._use_aiter_sparse_mla = _aiter_sparse_mla_enabled(kv_connector_may_load_foreign_kv(self.sonar_config))
+        # Set while this step's causal decode SWA metadata is already written.
+        self.decode_meta_prelaunched = False
 
     def build(
         self,
