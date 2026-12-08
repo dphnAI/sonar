@@ -40,6 +40,9 @@ from sonar.config.sonar import SonarConfig
 from sonar.forward_context import set_forward_context
 from sonar.model_executor.kernels import linear as linear_kernels
 from sonar.model_executor.kernels.linear import LinearKernelOracle
+from sonar.model_executor.kernels.linear.fp8 import (
+    MarlinFp8LinearKernel,
+)
 from sonar.model_executor.kernels.linear.mxfp8.emulation import (
     EmulationMxfp8LinearKernel,
 )
@@ -50,9 +53,6 @@ from sonar.model_executor.kernels.linear.mxfp8.marlin import (
 from sonar.model_executor.kernels.linear.requantization_source import (
     FakeFp8LinearKernel,
     FakeMxFp8LinearKernel,
-)
-from sonar.model_executor.kernels.linear.scaled_mm import (
-    MarlinFP8ScaledMMLinearKernel,
 )
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.fused_moe import FusedMoEFactory, RoutedExperts
@@ -2418,10 +2418,10 @@ def test_online_quantization(
     elif current_platform.is_cuda() or current_platform.is_xpu():
         if current_platform.supports_fp8() and not force_marlin:
             assert o_proj.weight.dtype == torch.float8_e4m3fn
-            assert not isinstance(o_proj.quant_method.fp8_linear, MarlinFP8ScaledMMLinearKernel)
+            assert not isinstance(o_proj.quant_method.fp8_linear, MarlinFp8LinearKernel)
         else:
             assert o_proj.weight.dtype == torch.int32
-            assert isinstance(o_proj.quant_method.fp8_linear, MarlinFP8ScaledMMLinearKernel)
+            assert isinstance(o_proj.quant_method.fp8_linear, MarlinFp8LinearKernel)
     elif current_platform.is_rocm():
         assert o_proj.weight.dtype == current_platform.fp8_dtype()
     else:

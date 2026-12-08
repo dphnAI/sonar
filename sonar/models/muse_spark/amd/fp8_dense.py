@@ -18,8 +18,8 @@ import torch
 from sonar import envs
 from sonar.config import get_current_sonar_config
 from sonar.model_executor.kernels.linear import (
-    AiterPerTokenFp8ScaledMMLinearKernel,
-    RowWiseTorchFP8ScaledMMLinearKernel,
+    AiterPerTokenFp8LinearKernel,
+    RowWiseTorchFp8LinearKernel,
 )
 from sonar.model_executor.layers.fusion.quant_activation import (
     QuantizedActivation,
@@ -42,8 +42,8 @@ from sonar.platforms import current_platform
 _UNSUPPORTED_QUICK_REDUCE = ("INT4", "INT3")
 # Kernels that keep the `[N, K]` FP8 weight bytes the Ulysses prefill gathers.
 _PLAIN_LAYOUT_KERNELS = (
-    AiterPerTokenFp8ScaledMMLinearKernel,
-    RowWiseTorchFP8ScaledMMLinearKernel,
+    AiterPerTokenFp8LinearKernel,
+    RowWiseTorchFp8LinearKernel,
 )
 
 

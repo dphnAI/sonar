@@ -20,10 +20,10 @@ from sonar.config import SonarConfig, set_current_sonar_config
 from sonar.config.kernel import KernelConfig
 from sonar.forward_context import set_forward_context
 from sonar.model_executor.kernels.linear import (
-    Fp8BlockScaledMMLinearKernel,
+    Fp8BlockLinearKernel,
 )
-from sonar.model_executor.kernels.linear.scaled_mm import (
-    MarlinFP8ScaledMMLinearKernel,
+from sonar.model_executor.kernels.linear.fp8 import (
+    MarlinFp8LinearKernel,
 )
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.attention.attention import set_default_quant_scales
@@ -556,11 +556,11 @@ def test_compressed_tensors_fp8_block_enabled(linear_backend, dist_init, workspa
     assert isinstance(qkv_proj.quant_method, CompressedTensorsLinearMethod)
     assert isinstance(qkv_proj.scheme, CompressedTensorsW8A8Fp8)
     if linear_backend == "marlin":
-        assert isinstance(qkv_proj.scheme.fp8_linear, MarlinFP8ScaledMMLinearKernel)
+        assert isinstance(qkv_proj.scheme.fp8_linear, MarlinFp8LinearKernel)
         assert qkv_proj.weight.dtype is torch.int32
         assert qkv_proj.weight_scale.dtype is qkv_proj.orig_dtype
     else:
-        assert isinstance(qkv_proj.scheme.fp8_linear, Fp8BlockScaledMMLinearKernel)
+        assert isinstance(qkv_proj.scheme.fp8_linear, Fp8BlockLinearKernel)
         assert qkv_proj.weight.dtype is fp8_dtype
         assert qkv_proj.weight_scale.dtype is torch.float32
     assert len(qkv_proj.weight.shape) == 2

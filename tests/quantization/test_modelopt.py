@@ -367,8 +367,8 @@ def test_modelopt_fp8_pc_pt_scheme_and_preprocessed_weights(default_sonar_config
     """
     from sonar.config import KernelConfig
     from sonar.config.quantization import QuantSpec
-    from sonar.model_executor.kernels.linear.scaled_mm import (
-        CutlassFP8ScaledMMLinearKernel,
+    from sonar.model_executor.kernels.linear.fp8 import (
+        CutlassFp8LinearKernel,
     )
     from sonar.model_executor.layers.quantization import modelopt as m
     from sonar.model_executor.layers.quantization.utils.quant_utils import (
@@ -400,7 +400,7 @@ def test_modelopt_fp8_pc_pt_scheme_and_preprocessed_weights(default_sonar_config
         ctx=ctx,
     )
 
-    assert isinstance(method.kernel, CutlassFP8ScaledMMLinearKernel)
+    assert isinstance(method.kernel, CutlassFp8LinearKernel)
     assert method.supports_pre_processed_weights is True
     with weights_already_processed():
         method.process_weights_after_loading(layer)

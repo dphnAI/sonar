@@ -20,11 +20,11 @@ from sonar.utils.b12x import (
 )
 from sonar.utils.torch_utils import current_stream
 
-from .BlockScaledMMLinearKernel import (
-    Fp8BlockScaledMMLinearKernel,
-    FP8ScaledMMLinearLayerConfig,
+from .base import Fp8LinearKernel
+from .block_base import (
+    Fp8BlockLinearKernel,
+    Fp8LinearLayerConfig,
 )
-from .ScaledMMLinearKernel import FP8ScaledMMLinearKernel
 
 
 def _run_b12x_fp8_block_scaled_mm(
@@ -46,7 +46,7 @@ def _run_b12x_fp8_block_scaled_mm(
     )
 
 
-class B12xFp8BlockScaledMMKernel(Fp8BlockScaledMMLinearKernel):
+class B12xFp8BlockLinearKernel(Fp8BlockLinearKernel):
     """K128 block-FP8 linear through the native B12X SM120 dense GEMM."""
 
     @classmethod
@@ -61,7 +61,7 @@ class B12xFp8BlockScaledMMKernel(Fp8BlockScaledMMLinearKernel):
             return False, "B12X FP8 kernels require a Blackwell 12x device"
         blockscaled = _import_b12x_blockscaled()
         if blockscaled is None:
-            return False, "The b12x backend requires flashinfer-python>=0.7.2 from the Sonar wheel index"
+            return False, "The b12x backend requires flashinfer-python>=0.7.2"
         if not blockscaled.is_supported():
             return False, "B12X regular block-FP8 GEMM is not supported"
         return True, None
@@ -69,7 +69,7 @@ class B12xFp8BlockScaledMMKernel(Fp8BlockScaledMMLinearKernel):
     @classmethod
     def can_implement(
         cls,
-        config: FP8ScaledMMLinearLayerConfig,
+        config: Fp8LinearLayerConfig,
     ) -> tuple[bool, str | None]:
         can_implement_base, reason = super().can_implement(config)
         if not can_implement_base:
@@ -193,7 +193,7 @@ def _apply_b12x_tensor_fp8_packed_linear(
     return output.view(*output_shape)
 
 
-class B12xTensorFP8ScaledMMLinearKernel(FP8ScaledMMLinearKernel):
+class B12xTensorFp8LinearKernel(Fp8LinearKernel):
     """Static per-tensor FP8 linear through the B12X SM12x dense GEMM."""
 
     @classmethod
@@ -208,7 +208,7 @@ class B12xTensorFP8ScaledMMLinearKernel(FP8ScaledMMLinearKernel):
             return False, "b12x tensor FP8 kernels require a Blackwell 12x device"
         tensor_fp8 = _import_b12x_tensor_fp8()
         if tensor_fp8 is None:
-            return False, "The b12x backend requires flashinfer-python>=0.7.2 from the Sonar wheel index"
+            return False, "The b12x backend requires flashinfer-python>=0.7.2"
         if not tensor_fp8.is_supported():
             return False, "b12x.gemm.tensor_fp8_linear is not supported"
         return True, None
@@ -216,7 +216,7 @@ class B12xTensorFP8ScaledMMLinearKernel(FP8ScaledMMLinearKernel):
     @classmethod
     def can_implement(
         cls,
-        config: FP8ScaledMMLinearLayerConfig,
+        config: Fp8LinearLayerConfig,
     ) -> tuple[bool, str | None]:
         activation_scale = config.activation_quant_key.scale
         weight_scale = config.weight_quant_key.scale
@@ -327,6 +327,6 @@ class B12xTensorFP8ScaledMMLinearKernel(FP8ScaledMMLinearKernel):
 
 
 __all__ = [
-    "B12xFp8BlockScaledMMKernel",
-    "B12xTensorFP8ScaledMMLinearKernel",
+    "B12xFp8BlockLinearKernel",
+    "B12xTensorFp8LinearKernel",
 ]

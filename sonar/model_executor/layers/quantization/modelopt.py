@@ -20,14 +20,14 @@ from sonar.model_executor.kernels.linear import (
     init_mxfp8_linear_kernel,
     init_nvfp4_linear_kernel,
 )
+from sonar.model_executor.kernels.linear.fp8 import (
+    CutlassFp8LinearKernel,
+)
+from sonar.model_executor.kernels.linear.fp8.cutlass import (
+    CutlassFp8BlockLinearKernel,
+)
 from sonar.model_executor.kernels.linear.mixed_precision.marlin import (
     MarlinLinearKernel,
-)
-from sonar.model_executor.kernels.linear.scaled_mm import (
-    CutlassFP8ScaledMMLinearKernel,
-)
-from sonar.model_executor.kernels.linear.scaled_mm.cutlass import (
-    CutlassFp8BlockScaledMMKernel,
 )
 from sonar.model_executor.layers.attention import Attention, MLAAttention
 from sonar.model_executor.layers.fused_moe import (
@@ -3093,12 +3093,12 @@ class ModelOptLinearMethod(LinearMethodBase):
             w.dtype == FP4_DTYPE
             or (
                 w in (kFp8StaticTensorSym, kFp8StaticChannelSym)
-                and isinstance(self.kernel, CutlassFP8ScaledMMLinearKernel)
+                and isinstance(self.kernel, CutlassFp8LinearKernel)
                 and type(self.fmt) is FormatScheme
             )
             or (
                 w == kFp8Static128BlockSym
-                and isinstance(self.kernel, CutlassFp8BlockScaledMMKernel)
+                and isinstance(self.kernel, CutlassFp8BlockLinearKernel)
                 and type(self.fmt) is _Fp8PbWoPartialBlock
             )
             or (w == kMxfp8Static and self.kernel is not None and self.kernel.supports_pre_processed_weights)

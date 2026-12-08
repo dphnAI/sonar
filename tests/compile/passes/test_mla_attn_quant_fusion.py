@@ -27,14 +27,14 @@ from sonar.config import (
     set_current_sonar_config,
 )
 from sonar.forward_context import get_forward_context, set_forward_context
-from sonar.model_executor.kernels.linear.scaled_mm.aiter import (
-    AiterFp8BlockScaledMMKernel,
+from sonar.model_executor.kernels.linear.fp8.aiter import (
+    AiterFp8BlockLinearKernel,
 )
-from sonar.model_executor.kernels.linear.scaled_mm.cutlass import (
-    CutlassFp8BlockScaledMMKernel,
+from sonar.model_executor.kernels.linear.fp8.cutlass import (
+    CutlassFp8BlockLinearKernel,
 )
-from sonar.model_executor.kernels.linear.scaled_mm.triton import (
-    TritonFp8BlockScaledMMKernel,
+from sonar.model_executor.kernels.linear.fp8.triton import (
+    TritonFp8BlockLinearKernel,
 )
 from sonar.model_executor.layers.attention import MLAAttention
 from sonar.model_executor.layers.linear import ColumnParallelLinear
@@ -288,7 +288,7 @@ class TestMLAAttentionFp8GroupQuantPatternModel(MLAAttentionQuantPatternModel):
     )
     # Use a kernel that quantizes through per_token_group_fp8_quant
     # (not the deepgemm packed variant).
-    force_kernel: type = TritonFp8BlockScaledMMKernel if current_platform.is_rocm() else CutlassFp8BlockScaledMMKernel
+    force_kernel: type = TritonFp8BlockLinearKernel if current_platform.is_rocm() else CutlassFp8BlockLinearKernel
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -340,7 +340,7 @@ class TestMLAAttentionFp8GroupQuantPatternModel(MLAAttentionQuantPatternModel):
 
 class TestMLAAttentionAiterFp8GroupQuantPatternModel(TestMLAAttentionFp8GroupQuantPatternModel):
     aiter_quant = True
-    force_kernel = AiterFp8BlockScaledMMKernel
+    force_kernel = AiterFp8BlockLinearKernel
 
 
 def is_nvfp4_supported():

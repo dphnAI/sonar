@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Tests for ScaledMM kernel selection logic (CPU-only).
+"""Tests for FP8 and INT8 linear kernel selection logic (CPU-only).
 
 Run `pytest tests/kernels/quantization/test_scaled_mm_kernel_selection.py`.
 """
@@ -18,19 +18,19 @@ from sonar.config import KernelConfig, SonarConfig, set_current_sonar_config
 from sonar.model_executor.kernels.linear import (
     _POSSIBLE_KERNELS,
     _POSSIBLE_NVFP4_KERNELS,
-    AiterInt8ScaledMMLinearKernel,
-    CPUInt8ScaledMMLinearKernel,
-    Fp8BlockScaledMMLinearKernel,
-    FP8ScaledMMLinearLayerConfig,
-    HummingFP8ScaledMMLinearKernel,
-    Int8ScaledMMLinearKernel,
-    Int8ScaledMMLinearLayerConfig,
-    ScaledMMLinearKernel,
-    TritonInt8ScaledMMLinearKernel,
-    XPUFp8BlockScaledMMKernel,
-    XPUFp8W8A16BlockScaledMMKernel,
-    XPUW8A8FP8LinearKernel,
-    XPUW8A16FP8LinearKernel,
+    AiterInt8LinearKernel,
+    CPUInt8LinearKernel,
+    Fp8BlockLinearKernel,
+    Fp8LinearKernel,
+    Fp8LinearLayerConfig,
+    HummingFp8LinearKernel,
+    Int8LinearKernel,
+    Int8LinearLayerConfig,
+    TritonInt8LinearKernel,
+    XPUFp8BlockLinearKernel,
+    XPUFp8W8A16BlockLinearKernel,
+    XPUW8A8Fp8LinearKernel,
+    XPUW8A16Fp8LinearKernel,
     _get_linear_backend,
     _resolve_backend_kernels,
     init_fp8_linear_kernel,
@@ -86,7 +86,7 @@ def test_linear_backend_override_is_quantization_specific():
 
 
 @pytest.mark.parametrize("strict", [False, True])
-@patch.object(HummingFP8ScaledMMLinearKernel, "is_supported", return_value=(True, None))
+@patch.object(HummingFp8LinearKernel, "is_supported", return_value=(True, None))
 @patch("sonar.model_executor.kernels.linear.current_platform")
 def test_fp8_linear_backend_override(platform_mock, _, monkeypatch, strict):
     """Humming FP8 linear is weight-only, so it runs W8A8 layers as W8A16
@@ -114,44 +114,41 @@ def test_fp8_linear_backend_override(platform_mock, _, monkeypatch, strict):
             with pytest.raises(ValueError, match="SONAR_STRICT_QUANT_SCHEME"):
                 init_kernel()
         else:
-            assert type(init_kernel()) is HummingFP8ScaledMMLinearKernel
+            assert type(init_kernel()) is HummingFp8LinearKernel
 
 
 def test_is_supported_is_abstract():
     """Test that is_supported() is properly defined as abstract."""
-    assert issubclass(ScaledMMLinearKernel, ABC)
-    assert hasattr(ScaledMMLinearKernel, "is_supported")
+    for kernel_cls in (Fp8LinearKernel, Int8LinearKernel):
+        assert issubclass(kernel_cls, ABC)
+        assert "is_supported" in kernel_cls.__abstractmethods__
 
 
 def test_cpu_kernel_implements_is_supported():
-    """Test that CPUInt8ScaledMMLinearKernel implements is_supported() method."""
-    assert hasattr(CPUInt8ScaledMMLinearKernel, "is_supported"), (
-        "CPUInt8ScaledMMLinearKernel missing is_supported() method"
-    )
+    """Test that CPUInt8LinearKernel implements is_supported() method."""
+    assert hasattr(CPUInt8LinearKernel, "is_supported"), "CPUInt8LinearKernel missing is_supported() method"
     # Verify it's a classmethod by checking if it can be called with the class
     # and by checking the method type
-    assert inspect.ismethod(CPUInt8ScaledMMLinearKernel.is_supported) or inspect.isfunction(
-        CPUInt8ScaledMMLinearKernel.is_supported
-    ), "CPUInt8ScaledMMLinearKernel.is_supported() should be a classmethod"
+    assert inspect.ismethod(CPUInt8LinearKernel.is_supported) or inspect.isfunction(CPUInt8LinearKernel.is_supported), (
+        "CPUInt8LinearKernel.is_supported() should be a classmethod"
+    )
     # Verify it can be called as a classmethod
-    result, reason = CPUInt8ScaledMMLinearKernel.is_supported()
+    result, reason = CPUInt8LinearKernel.is_supported()
     assert isinstance(result, bool), "is_supported() should return a bool"
     assert reason is None or isinstance(reason, str), "reason should be str or None"
 
 
 def test_aiter_kernel_implements_is_supported():
-    """Test that AiterInt8ScaledMMLinearKernel implements is_supported() method."""
-    assert hasattr(AiterInt8ScaledMMLinearKernel, "is_supported"), (
-        "AiterInt8ScaledMMLinearKernel missing is_supported() method"
-    )
+    """Test that AiterInt8LinearKernel implements is_supported() method."""
+    assert hasattr(AiterInt8LinearKernel, "is_supported"), "AiterInt8LinearKernel missing is_supported() method"
     # Verify it's a classmethod by checking if it can be called with the class
     # and by checking the method type
-    assert inspect.ismethod(AiterInt8ScaledMMLinearKernel.is_supported) or inspect.isfunction(
-        AiterInt8ScaledMMLinearKernel.is_supported
-    ), "AiterInt8ScaledMMLinearKernel.is_supported() should be a classmethod"
+    assert inspect.ismethod(AiterInt8LinearKernel.is_supported) or inspect.isfunction(
+        AiterInt8LinearKernel.is_supported
+    ), "AiterInt8LinearKernel.is_supported() should be a classmethod"
     # Verify it can be called as a classmethod
     # (will return False on CPU, which is expected)
-    result, reason = AiterInt8ScaledMMLinearKernel.is_supported()
+    result, reason = AiterInt8LinearKernel.is_supported()
     assert isinstance(result, bool), "is_supported() should return a bool"
     assert reason is None or isinstance(reason, str), "reason should be str or None"
     # On CPU, it should return False with a reason about requiring ROCm
@@ -178,13 +175,13 @@ def test_aiter_kernel_implements_is_supported():
 def test_aiter_int8_kernel_can_implement_scale_layouts(
     is_static_input_scheme, is_channelwise, is_fused_module, expected
 ):
-    config = Int8ScaledMMLinearLayerConfig(
+    config = Int8LinearLayerConfig(
         is_static_input_scheme=is_static_input_scheme,
         is_channelwise=is_channelwise,
         input_symmetric=True,
         is_fused_module=is_fused_module,
     )
-    can_impl, _ = AiterInt8ScaledMMLinearKernel.can_implement(config)
+    can_impl, _ = AiterInt8LinearKernel.can_implement(config)
     assert can_impl is expected
 
 
@@ -223,8 +220,8 @@ def _make_quark_per_tensor_int8_scheme():
     ids=["compressed_tensors", "quark"],
 )
 @pytest.mark.parametrize("output_partition_sizes", [[16, 32], [48]], ids=str)
-@patch.object(TritonInt8ScaledMMLinearKernel, "is_supported", return_value=(True, None))
-@patch.object(AiterInt8ScaledMMLinearKernel, "is_supported", return_value=(True, None))
+@patch.object(TritonInt8LinearKernel, "is_supported", return_value=(True, None))
+@patch.object(AiterInt8LinearKernel, "is_supported", return_value=(True, None))
 @patch("sonar.model_executor.parameter.get_tensor_model_parallel_world_size", return_value=1)
 @patch("sonar.model_executor.parameter.get_tensor_model_parallel_rank", return_value=0)
 @patch("sonar.model_executor.kernels.linear.current_platform")
@@ -253,7 +250,7 @@ def test_aiter_int8_per_tensor_weight_selection_and_loading(
     )
 
     is_fused = len(output_partition_sizes) > 1
-    expected_kernel = AiterInt8ScaledMMLinearKernel if is_fused else TritonInt8ScaledMMLinearKernel
+    expected_kernel = AiterInt8LinearKernel if is_fused else TritonInt8LinearKernel
     assert type(scheme.kernel) is expected_kernel
     if not is_fused:
         return
@@ -264,7 +261,7 @@ def test_aiter_int8_per_tensor_weight_selection_and_loading(
     layer.weight_scale.data.copy_(shard_scales)
     scheme.process_weights_after_loading(layer)
 
-    # AiterInt8ScaledMMLinearKernel.apply_weights expects [K, N] weights and
+    # AiterInt8LinearKernel.apply_weights expects [K, N] weights and
     # one scale per output channel.
     assert layer.weight.shape == (32, n)
     assert layer.weight_scale.numel() == layer.weight.shape[1]
@@ -284,9 +281,9 @@ def test_aiter_int8_per_tensor_weight_selection_and_loading(
 @pytest.mark.parametrize(
     "target_kernel_name",
     [
-        "AiterHipbMMPerTokenFp8ScaledMMLinearKernel",
-        "AiterPreshuffledPerTokenFp8ScaledMMLinearKernel",
-        "AiterPerTokenFp8ScaledMMLinearKernel",
+        "AiterHipbMMPerTokenFp8LinearKernel",
+        "AiterPreshuffledPerTokenFp8LinearKernel",
+        "AiterPerTokenFp8LinearKernel",
     ],
     ids=["hipb_mm", "preshuffled", "per_token"],
 )
@@ -305,7 +302,7 @@ def test_fbgemm_and_modelopt_fp8_select_aiter_ptpc_kernels_and_canonicalize_scal
     from sonar._aiter_ops import rocm_aiter_ops
     from sonar.config import ModelConfig
     from sonar.config.quantization import QuantizationConfigArgs
-    from sonar.model_executor.kernels.linear.scaled_mm import aiter as aiter_mod
+    from sonar.model_executor.kernels.linear.fp8 import aiter as aiter_mod
     from sonar.model_executor.layers.fusion.quant_activation import get_input_quant_key
     from sonar.model_executor.layers.linear import ReplicatedLinear
     from sonar.model_executor.layers.quantization import fbgemm_fp8 as fbgemm_mod
@@ -326,7 +323,7 @@ def test_fbgemm_and_modelopt_fp8_select_aiter_ptpc_kernels_and_canonicalize_scal
     from sonar.utils.torch_utils import set_default_torch_dtype
 
     target_kernel = getattr(aiter_mod, target_kernel_name)
-    is_hipb_mm = target_kernel is aiter_mod.AiterHipbMMPerTokenFp8ScaledMMLinearKernel
+    is_hipb_mm = target_kernel is aiter_mod.AiterHipbMMPerTokenFp8LinearKernel
     device = torch.device("cuda")
     n_out, k_in = 128, 128
 
@@ -339,12 +336,12 @@ def test_fbgemm_and_modelopt_fp8_select_aiter_ptpc_kernels_and_canonicalize_scal
             monkeypatch.setattr(
                 rocm_aiter_ops,
                 "is_shuffled_per_token_w8a8_gemm_tuned",
-                lambda n, k, dt: target_kernel is aiter_mod.AiterPreshuffledPerTokenFp8ScaledMMLinearKernel,
+                lambda n, k, dt: target_kernel is aiter_mod.AiterPreshuffledPerTokenFp8LinearKernel,
             )
             monkeypatch.setattr(
                 rocm_aiter_ops,
                 "is_per_token_w8a8_gemm_tuned",
-                lambda n, k, dt: target_kernel is aiter_mod.AiterPerTokenFp8ScaledMMLinearKernel,
+                lambda n, k, dt: target_kernel is aiter_mod.AiterPerTokenFp8LinearKernel,
             )
 
         default_sonar_config.model_config = ModelConfig(dtype="bfloat16")
@@ -477,14 +474,14 @@ def test_fbgemm_and_modelopt_fp8_select_aiter_ptpc_kernels_and_canonicalize_scal
 
 
 def test_cpu_kernel_accepts_all_configs():
-    """Test that CPUInt8ScaledMMLinearKernel accepts all config combinations."""
+    """Test that CPUInt8LinearKernel accepts all config combinations."""
     configs = [
-        Int8ScaledMMLinearLayerConfig(
+        Int8LinearLayerConfig(
             is_channelwise=False,
             is_static_input_scheme=True,
             input_symmetric=True,
         ),
-        Int8ScaledMMLinearLayerConfig(
+        Int8LinearLayerConfig(
             is_channelwise=True,
             is_static_input_scheme=False,
             input_symmetric=False,
@@ -492,8 +489,8 @@ def test_cpu_kernel_accepts_all_configs():
     ]
 
     for config in configs:
-        can_impl, reason = CPUInt8ScaledMMLinearKernel.can_implement(config)
-        assert can_impl, f"CPUInt8ScaledMMLinearKernel should accept config {config}: {reason}"
+        can_impl, reason = CPUInt8LinearKernel.can_implement(config)
+        assert can_impl, f"CPUInt8LinearKernel should accept config {config}: {reason}"
 
 
 @pytest.mark.skipif(
@@ -507,12 +504,12 @@ def test_cpu_sgl_int8_linear_accepts_3d_input():
     layer.weight = torch.nn.Parameter(torch.randint(-127, 128, (N, K), dtype=torch.int8), requires_grad=False)
     layer.weight_scale = torch.nn.Parameter(torch.rand(N, 1) * 0.01 + 1e-3, requires_grad=False)
     layer.bias = torch.nn.Parameter(torch.randn(N, dtype=torch.bfloat16), requires_grad=False)
-    config = Int8ScaledMMLinearLayerConfig(
+    config = Int8LinearLayerConfig(
         is_channelwise=True,
         is_static_input_scheme=False,
         input_symmetric=True,
     )
-    kernel = CPUInt8ScaledMMLinearKernel(
+    kernel = CPUInt8LinearKernel(
         config,
         ("weight", "weight_scale", "input_scale", "input_zero_point", "azp_adj"),
     )
@@ -527,13 +524,13 @@ def test_cpu_sgl_int8_linear_accepts_3d_input():
     torch.testing.assert_close(out, ref.reshape(2, 3, N), rtol=0, atol=0)
 
 
-class OOTInt8ScaledMMLinearKernel(Int8ScaledMMLinearKernel):
+class OOTInt8LinearKernel(Int8LinearKernel):
     @classmethod
     def is_supported(cls, compute_capability: int | None = None) -> tuple[bool, str | None]:
         return True, None
 
     @classmethod
-    def can_implement(cls, c: Int8ScaledMMLinearLayerConfig) -> tuple[bool, str | None]:
+    def can_implement(cls, c: Int8LinearLayerConfig) -> tuple[bool, str | None]:
         return True, None
 
     def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
@@ -552,22 +549,22 @@ class OOTInt8ScaledMMLinearKernel(Int8ScaledMMLinearKernel):
 def test_register_oot_linear_kernel(platform_mock):
     """Test that the linear kernel registration works correctly."""
     platform_mock._enum = PlatformEnum.OOT
-    register_linear_kernel(OOTInt8ScaledMMLinearKernel, PlatformEnum.OOT, "int8")
+    register_linear_kernel(OOTInt8LinearKernel, PlatformEnum.OOT, "int8")
 
     kernel = init_int8_linear_kernel(True, True, True, "module")
 
-    assert isinstance(kernel, OOTInt8ScaledMMLinearKernel), (
+    assert isinstance(kernel, OOTInt8LinearKernel), (
         "init_int8_linear_kernel should return an instance of the registered kernel"
     )
 
 
-class OOTFp8BlockScaledMMLinearKernel(Fp8BlockScaledMMLinearKernel):
+class OOTFp8BlockLinearKernel(Fp8BlockLinearKernel):
     @classmethod
     def is_supported(cls, compute_capability: int | None = None) -> tuple[bool, str | None]:
         return True, None
 
     @classmethod
-    def can_implement(cls, c: FP8ScaledMMLinearLayerConfig) -> tuple[bool, str | None]:
+    def can_implement(cls, c: Fp8LinearLayerConfig) -> tuple[bool, str | None]:
         return True, None
 
     def apply_block_scaled_mm(
@@ -584,7 +581,7 @@ class OOTFp8BlockScaledMMLinearKernel(Fp8BlockScaledMMLinearKernel):
 def test_register_oot_fp8_block_linear_kernel(platform_mock, default_sonar_config):
     """Test that block-scaled FP8 kernel registration works correctly."""
     platform_mock._enum = PlatformEnum.OOT
-    register_linear_kernel(OOTFp8BlockScaledMMLinearKernel, PlatformEnum.OOT, "fp8_block")
+    register_linear_kernel(OOTFp8BlockLinearKernel, PlatformEnum.OOT, "fp8_block")
 
     kernel = init_fp8_linear_kernel(
         activation_quant_key=kFp8Dynamic128Sym,
@@ -594,7 +591,7 @@ def test_register_oot_fp8_block_linear_kernel(platform_mock, default_sonar_confi
         weight_shape=(128, 128),
     )
 
-    assert isinstance(kernel, OOTFp8BlockScaledMMLinearKernel), (
+    assert isinstance(kernel, OOTFp8BlockLinearKernel), (
         "init_fp8_linear_kernel should return an instance of the registered kernel"
     )
 
@@ -632,7 +629,7 @@ def _stub_xpu_ops(monkeypatch, native_fp8: bool) -> None:
 @pytest.mark.parametrize("backend", ["auto", "xpu", "xpu_woq"])
 @pytest.mark.parametrize("native_fp8", [False, True])
 @pytest.mark.parametrize("block", [False, True])
-@patch("sonar.model_executor.kernels.linear.scaled_mm.xpu.current_platform")
+@patch("sonar.model_executor.kernels.linear.fp8.xpu.current_platform")
 @patch("sonar.model_executor.kernels.linear.current_platform")
 def test_xpu_fp8_kernel_preference(platform_mock, xpu_platform_mock, monkeypatch, block, native_fp8, backend):
     """Xe3p (native FP8) uses W8A8; other XPUs use weight-only W8A16 by default
@@ -664,9 +661,9 @@ def test_xpu_fp8_kernel_preference(platform_mock, xpu_platform_mock, monkeypatch
 
     use_w8a8 = native_fp8 or backend == "xpu"
     if block:
-        expected = XPUFp8BlockScaledMMKernel if use_w8a8 else XPUFp8W8A16BlockScaledMMKernel
+        expected = XPUFp8BlockLinearKernel if use_w8a8 else XPUFp8W8A16BlockLinearKernel
     else:
-        expected = XPUW8A8FP8LinearKernel if use_w8a8 else XPUW8A16FP8LinearKernel
+        expected = XPUW8A8Fp8LinearKernel if use_w8a8 else XPUW8A16Fp8LinearKernel
     assert type(kernel) is expected
 
 
@@ -675,7 +672,7 @@ def test_xpu_fp8_kernel_preference(platform_mock, xpu_platform_mock, monkeypatch
     reason="XPU FP8 linear kernels require float8_e4m3fn QuantKeys",
 )
 @pytest.mark.parametrize("block", [False, True])
-@patch("sonar.model_executor.kernels.linear.scaled_mm.xpu.current_platform")
+@patch("sonar.model_executor.kernels.linear.fp8.xpu.current_platform")
 @patch("sonar.model_executor.kernels.linear.current_platform")
 def test_xpu_fp8_fallback_to_w8a8(platform_mock, xpu_platform_mock, monkeypatch, block):
     """Non-Xe3p falls back to W8A8 when W8A16 cannot run (strict mode or fp32)."""
@@ -683,7 +680,7 @@ def test_xpu_fp8_fallback_to_w8a8(platform_mock, xpu_platform_mock, monkeypatch,
         mock_p._enum = PlatformEnum.XPU
         mock_p.is_xpu.return_value = True
     act_key, w_key = (kFp8Dynamic128Sym, kFp8Static128BlockSym) if block else (kFp8StaticTensorSym, kFp8StaticTensorSym)
-    expected = XPUFp8BlockScaledMMKernel if block else XPUW8A8FP8LinearKernel
+    expected = XPUFp8BlockLinearKernel if block else XPUW8A8Fp8LinearKernel
 
     config = SonarConfig(kernel_config=KernelConfig(linear_backend="auto"))
     _stub_xpu_ops(monkeypatch, False)
@@ -707,7 +704,7 @@ def test_xpu_fp8_fallback_to_w8a8(platform_mock, xpu_platform_mock, monkeypatch,
                 out_dtype=torch.float32,
                 weight_shape=(128, 128),
             )
-            assert type(kernel) is XPUFp8BlockScaledMMKernel
+            assert type(kernel) is XPUFp8BlockLinearKernel
 
 
 @pytest.mark.parametrize(

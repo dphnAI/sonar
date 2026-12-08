@@ -25,18 +25,18 @@ from sonar.utils.flashinfer import (
 )
 from sonar.utils.torch_utils import direct_register_custom_op, eager_bypass_custom_op
 
-from .BlockScaledMMLinearKernel import (
-    Fp8BlockScaledDynamicMMLinearKernel,
-    Fp8BlockScaledMMLinearKernel,
+from .base import (
+    Fp8LinearKernel,
+    Fp8LinearLayerConfig,
 )
-from .deep_gemm import DeepGemmFp8BlockScaledMMKernel, fp8_gemm_nt
-from .ScaledMMLinearKernel import (
-    FP8ScaledMMLinearKernel,
-    FP8ScaledMMLinearLayerConfig,
+from .block_base import (
+    Fp8BlockDynamicLinearKernel,
+    Fp8BlockLinearKernel,
 )
+from .deep_gemm import DeepGemmFp8BlockLinearKernel, fp8_gemm_nt
 
 
-class FlashInferFP8ScaledMMLinearKernel(FP8ScaledMMLinearKernel):
+class FlashInferFp8LinearKernel(Fp8LinearKernel):
     @classmethod
     def is_supported(cls, compute_capability: int | None = None) -> tuple[bool, str | None]:
         if not current_platform.is_cuda():
@@ -48,16 +48,10 @@ class FlashInferFP8ScaledMMLinearKernel(FP8ScaledMMLinearKernel):
         if compute_capability is not None and compute_capability < 100:
             return False, "requires compute capability 100 and above."
 
-        # FlashInfer ships fp8 GEMM cubins/JIT for SM100a and SM120a but not for
-        # SM110a (Thor / Jetson Blackwell); on SM110 it silently produces wrong
-        # results. Fall back to the Cutlass fp8 kernel there (verified correct).
-        if compute_capability == 110:
-            return False, "FlashInfer fp8 GEMM is not supported on SM110 (Thor)."
-
         return True, None
 
     @classmethod
-    def can_implement(cls, c: FP8ScaledMMLinearLayerConfig) -> tuple[bool, str | None]:
+    def can_implement(cls, c: Fp8LinearLayerConfig) -> tuple[bool, str | None]:
         per_tensor_activation_scales = c.activation_quant_key.scale.group_shape.is_per_tensor()
         per_tensor_weight_scales = c.weight_quant_key.scale.group_shape.is_per_tensor()
 
@@ -85,15 +79,15 @@ class FlashInferFP8ScaledMMLinearKernel(FP8ScaledMMLinearKernel):
         return flashinfer_scaled_fp8_mm(A, B, out_dtype=out_dtype, scale_a=As, scale_b=Bs, bias=bias)
 
 
-class FlashInferFp8BlockScaledMMKernel(Fp8BlockScaledMMLinearKernel):
+class FlashInferFp8BlockLinearKernel(Fp8BlockLinearKernel):
     # FlashInfer accepts BF16 input and handles FP8 conversion internally.
     apply_input_quant: ClassVar[bool] = False
 
-    def __init__(self, config: FP8ScaledMMLinearLayerConfig) -> None:
+    def __init__(self, config: Fp8LinearLayerConfig) -> None:
         super().__init__(config)
 
     @classmethod
-    def can_implement(cls, config: FP8ScaledMMLinearLayerConfig):
+    def can_implement(cls, config: Fp8LinearLayerConfig):
         can_implement_base, reason = super().can_implement(config)
         if not can_implement_base:
             return can_implement_base, reason
@@ -145,7 +139,7 @@ class FlashInferFp8BlockScaledMMKernel(Fp8BlockScaledMMLinearKernel):
         )
 
 
-class FlashInferFp8DeepGEMMDynamicBlockScaledKernel(Fp8BlockScaledDynamicMMLinearKernel):
+class FlashInferFp8DeepGemmDynamicBlockLinearKernel(Fp8BlockDynamicLinearKernel):
     """Conditional FlashInfer / DeepGEMM FP8 block-scaled GEMM.
 
     Dispatches between two kernels based on input batch size:
@@ -159,14 +153,14 @@ class FlashInferFp8DeepGEMMDynamicBlockScaledKernel(Fp8BlockScaledDynamicMMLinea
     BF16 tensor operand list passed by torch.cond.
     """
 
-    base_type: ClassVar[type[FlashInferFp8BlockScaledMMKernel]] = FlashInferFp8BlockScaledMMKernel
-    fallback_type: ClassVar[type[DeepGemmFp8BlockScaledMMKernel]] = DeepGemmFp8BlockScaledMMKernel
+    base_type: ClassVar[type[FlashInferFp8BlockLinearKernel]] = FlashInferFp8BlockLinearKernel
+    fallback_type: ClassVar[type[DeepGemmFp8BlockLinearKernel]] = DeepGemmFp8BlockLinearKernel
     apply_input_quant: ClassVar[bool] = False
 
-    def __init__(self, config: FP8ScaledMMLinearLayerConfig):
+    def __init__(self, config: Fp8LinearLayerConfig):
         super().__init__(config)
-        self.base: FlashInferFp8BlockScaledMMKernel
-        self.fallback: DeepGemmFp8BlockScaledMMKernel
+        self.base: FlashInferFp8BlockLinearKernel
+        self.fallback: DeepGemmFp8BlockLinearKernel
 
     def process_weights_after_loading(self, layer: torch.nn.Module):
         # DeepGEMM need post-processing; both kernels share the same
