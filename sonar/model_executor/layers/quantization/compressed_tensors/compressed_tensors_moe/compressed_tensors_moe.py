@@ -106,16 +106,14 @@ class CompressedTensorsMoEMethod(FusedMoEMethodBase):
             if current_platform.is_rocm():
                 from sonar.platforms.rocm import on_gfx950
 
-                sonar_config = get_current_sonar_config()
-                is_lora_disabled = sonar_config.lora_config is None
-                moe_backend = sonar_config.kernel_config.moe_backend
+                moe_backend = get_current_sonar_config().kernel_config.moe_backend
                 group_size = weight_quant.group_size or -1
                 if (
                     weight_quant.strategy == QuantizationStrategy.GROUP
                     and weight_quant.type == QuantizationType.INT
                     and group_size == 32
                     and weight_quant.num_bits == 4
-                    and is_lora_disabled
+                    and not layer.moe_config.is_lora_enabled
                     and on_gfx950()
                     and moe_backend == "flydsl"
                 ):
