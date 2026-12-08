@@ -472,7 +472,9 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         if self.pp_handler is not None:
             self.pp_handler.relay_positions = self.model_state.positions_depend_on_encoder
 
-        self.decode_query_len = self.num_speculative_steps + self.model_state.num_new_sampled_tokens_per_step
+        self.decode_query_len = (
+            self.sonar_config.num_spec_tokens_for_verification + self.model_state.num_new_sampled_tokens_per_step
+        )
 
         draft_logits = self.speculator.draft_logits if isinstance(self.speculator, DraftModelSpeculator) else None
         if self.parallel_config.enable_batch_sharded_sampling:

@@ -124,7 +124,7 @@ def get_mamba_num_speculative_blocks(sonar_config: SonarConfig) -> int:
     # writes the baseline's per-draft-token state slots.
     if sonar_config.cache_config.use_replayssm:
         return 0
-    return sonar_config.num_speculative_tokens
+    return sonar_config.num_spec_tokens_for_verification
 
 
 def _get_mamba_checkpoint_alignment_info(

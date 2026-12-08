@@ -58,7 +58,7 @@ class StandaloneARSpeculator(AutoRegressiveSpeculator):
             self.sonar_config,
             self.device,
             cudagraph_mode,
-            self.sonar_config.get_decode_cudagraph_query_lens(self.num_speculative_steps + 2),
+            self.sonar_config.get_decode_cudagraph_query_lens(self.sonar_config.uniform_decode_query_len + 1),
             varlen_decode=self.enable_adaptive_verification,
         )
         super().init_cudagraph_manager(cudagraph_mode)

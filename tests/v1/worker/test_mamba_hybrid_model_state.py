@@ -145,6 +145,7 @@ def test_prepare_attn_binds_mrv2_inputs_per_mamba2_group(
 
     state = object.__new__(MambaHybridModelState)
     state.sonar_config = config
+    state.num_speculative_tokens = config.num_spec_tokens_for_verification
     state.prefix_caching = True
     state._use_replayssm_trackers = False
     state.recoverssm = None
@@ -249,7 +250,7 @@ def test_mrv2_graph_inputs_keep_state_staging_for_replayssm() -> None:
 
 def test_prepare_attn_forwards_positions(monkeypatch: pytest.MonkeyPatch) -> None:
     state = object.__new__(MambaHybridModelState)
-    state.sonar_config = SimpleNamespace(num_speculative_tokens=0)
+    state.num_speculative_tokens = 0
     state.model_config = SimpleNamespace(max_model_len=8192)
     state.prefix_caching = False
     state._use_replayssm_trackers = False
@@ -318,10 +319,7 @@ def test_padded_prompt_tail_builds_as_spec_decode(
     """
     k = 3
     state = object.__new__(MambaHybridModelState)
-    state.sonar_config = SimpleNamespace(
-        num_speculative_tokens=k,
-        speculative_config=SimpleNamespace(num_speculative_tokens=k),
-    )
+    state.num_speculative_tokens = k
     state.model_config = SimpleNamespace(max_model_len=8192)
     state.prefix_caching = False
     state._use_replayssm_trackers = False
@@ -388,10 +386,7 @@ def test_padded_prompt_tail_builds_as_spec_decode(
 
 def _mamba_hybrid_state(num_speculative_tokens: int) -> MambaHybridModelState:
     state = object.__new__(MambaHybridModelState)
-    state.sonar_config = SimpleNamespace(
-        num_speculative_tokens=num_speculative_tokens,
-        speculative_config=SimpleNamespace(num_speculative_tokens=num_speculative_tokens),
-    )
+    state.num_speculative_tokens = num_speculative_tokens
     state.model_config = SimpleNamespace(max_model_len=8192)
     state.prefix_caching = False
     state._use_replayssm_trackers = False

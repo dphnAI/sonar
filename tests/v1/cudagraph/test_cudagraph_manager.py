@@ -286,6 +286,7 @@ def test_speculator_capture_preserves_decode_query_bounds(
     manager.sonar_config = SimpleNamespace(
         parallel_config=SimpleNamespace(data_parallel_size=1),
         num_speculative_tokens=3,
+        num_spec_tokens_for_verification=3,
     )
     buffers = InputBuffers(num_reqs, num_tokens, torch.device("cpu"))
     block_tables = MagicMock()
@@ -547,6 +548,7 @@ def _create_decode_sonar_config(
     sonar_config.parallel_config = ParallelConfig()
     sonar_config.cache_config = SimpleNamespace(use_kda_recoverssm=use_kda_recoverssm)
     sonar_config.num_speculative_tokens = num_speculative_tokens
+    sonar_config.num_spec_tokens_for_verification = num_speculative_tokens
     if dynamic_spec_schedule is None:
         sonar_config.speculative_config = None
     else:

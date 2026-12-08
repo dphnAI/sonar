@@ -110,7 +110,7 @@ class MultiModuleMTPSpeculator(DraftModelSpeculator):
             self.sonar_config,
             self.device,
             cudagraph_mode,
-            self.sonar_config.get_decode_cudagraph_query_lens(self.num_speculative_steps + 1),
+            self.sonar_config.get_decode_cudagraph_query_lens(self.sonar_config.uniform_decode_query_len),
         )
 
     def capture(self) -> None:
