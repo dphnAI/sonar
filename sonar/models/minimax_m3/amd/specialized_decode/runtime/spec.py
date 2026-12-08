@@ -7,6 +7,7 @@ from __future__ import annotations
 from dataclasses import dataclass, replace
 
 from sonar.config import CompilationMode, SonarConfig
+from sonar.models.minimax_m3.common.sparse_attention import SPARSE_LAYER_TYPES
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,7 +86,7 @@ class DecodeConfig:
             reasons.append("requires --moe-backend aiter")
         layers = text_config.num_hidden_layers
         sparse_layers = [
-            i for i, layer_type in enumerate(text_config.layer_types[:layers]) if layer_type == "minimax_m3_sparse"
+            i for i, layer_type in enumerate(text_config.layer_types[:layers]) if layer_type in SPARSE_LAYER_TYPES
         ]
         if (
             self.last_layer != layers - 1
