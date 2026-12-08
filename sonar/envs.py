@@ -291,6 +291,7 @@ if TYPE_CHECKING:
     SONAR_ROCM_QUICK_REDUCE_MAX_SIZE_BYTES_MB: int | None = None
     SONAR_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB: int | None = None
     SONAR_ROCM_QUICK_REDUCE_QUANTIZATION_MIN_SIZE_KB: int | None = None
+    SONAR_ROCM_VIT_FP8_PAD_HEAD_DIM: int = 16
     SONAR_MOONCAKE_ABORT_REQUEST_TIMEOUT: int = 480
     SONAR_MOONCAKE_CONNECTOR_TIMEOUT: float = 30.0
     SONAR_ENABLE_CUDAGRAPH_GC: bool = False
@@ -1393,6 +1394,18 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # mono decode) bypass this path. Requires an image containing this kernel;
     # select the recipe's parallel_topk feature or set this variable explicitly.
     "SONAR_ROCM_PARALLEL_INDEX_TOPK": lambda: os.getenv("SONAR_ROCM_PARALLEL_INDEX_TOPK", "0") == "1",
+    # FP8 ViT attention on ROCm with the AITER backend
+    # (--mm-encoder-attn-dtype fp8). 128 zero-pads Q/K/V head_dims below 128
+    # to 128 and runs AITER's asm FP8 head_dim-128 kernel instead of its CK-tile
+    # kernel (validated on gfx950 with head_dim 80 only; gfx942 is unmeasured).
+    # 16 (default; empty or 0 also mean 16) pads only to a multiple of 16.
+    # Other values are rejected.
+    # Opt-in: it only pays off for large images (break-even about 5k patches
+    # per single-image pass; 768x1024 is 0.86x vs BF16 on MI350X, 2048x1600
+    # 1.72x). Remove it once AITER has a native head_dim-80 asm FP8 kernel.
+    "SONAR_ROCM_VIT_FP8_PAD_HEAD_DIM": lambda: (
+        int(env_with_choices("SONAR_ROCM_VIT_FP8_PAD_HEAD_DIM", "16", ["", "0", "16", "128"])() or 16) or 16
+    ),
     # If set, enable multiprocessing in LLM for the V1 code path.
     "SONAR_ENABLE_V1_MULTIPROCESSING": lambda: bool(int(os.getenv("SONAR_ENABLE_V1_MULTIPROCESSING", "1"))),
     "SONAR_LOG_BATCHSIZE_INTERVAL": lambda: float(os.getenv("SONAR_LOG_BATCHSIZE_INTERVAL", "-1")),
