@@ -19,11 +19,34 @@ use sonar_text::backend::hf::{HfToken, ModelSource};
 use sonar_tracing::{LogFormatter, LogLevel};
 
 use super::{
-    BenchCommand, Cli, Command, DtypeArg, FrontendConfig, LogStatsInterval, ServeArgs,
-    SharedRuntimeArgs, parse_int_flag, parse_runtime_args_json,
+    ArgsJsonError, BenchCommand, Cli, Command, DtypeArg, FrontendConfig, LogStatsInterval,
+    ServeArgs, SharedRuntimeArgs, parse_int_flag, parse_runtime_args_json,
 };
 
 use super::MmProcessorCacheType;
+
+/// Read `--args-json` as the frontend does, with the error as it prints.
+fn read_args_json(value: &str) -> Result<SharedRuntimeArgs, String> {
+    parse_runtime_args_json(value).map_err(|error| error.to_string())
+}
+
+impl Cli {
+    /// Read the `--args-json` of `sonar-rs frontend`.
+    fn read_args_json(self) -> Result<SharedRuntimeArgs, ArgsJsonError> {
+        let Command::Frontend(args) = self.command else {
+            panic!("expected frontend args");
+        };
+        args.read_args_json()
+    }
+
+    /// Convert `sonar-rs frontend`'s arguments into its config.
+    fn frontend_config(self) -> Result<FrontendConfig, ArgsJsonError> {
+        let Command::Frontend(args) = self.command else {
+            panic!("expected frontend args");
+        };
+        args.into_config()
+    }
+}
 
 impl FrontendConfig {
     /// Validate both halves, as the server does before starting.
@@ -301,6 +324,10 @@ fn serve_args_forward_python_flags_with_separator() {
                     uds: None,
                     grpc_port: None,
                     remote_generation_url: None,
+                    logging: LoggingArgs {
+                        log_level: None,
+                        logging_config: None,
+                    },
                     runtime: SharedRuntimeArgs {
                         model: ModelArgs {
                             id: "Qwen/Qwen3-0.6B",
@@ -415,8 +442,6 @@ fn serve_args_forward_python_flags_with_separator() {
                         },
                         root_path: None,
                         profiler_config: None,
-                        log_level: None,
-                        logging_config: None,
                     },
                     managed_engine: ManagedEngineArgs {
                         python: "../sonar/.venv/bin/python",
@@ -731,7 +756,7 @@ fn skip_tokenizer_init_reaches_backends_and_managed_engine() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    assert!(args.into_config().server.skip_tokenizer_init);
+    assert!(args.into_config().unwrap().server.skip_tokenizer_init);
 }
 
 #[test]
@@ -934,10 +959,11 @@ fn serve_logging_config_formatter() {
 }
 
 /// The Python supervisor sends the resolved level and formatter as
-/// `logging_config`.
+/// `--logging-config`, outside `--args-json`, so they apply before the frontend
+/// arguments are read.
 #[test]
-fn frontend_args_json_resolves_logging_config() {
-    let parse = |args_json: &str| {
+fn frontend_takes_logging_config_flag() {
+    let parse = |logging_config: &str| {
         Cli::try_parse_from([
             "sonar-rs",
             "frontend",
@@ -947,36 +973,33 @@ fn frontend_args_json_resolves_logging_config() {
             "999999",
             "--output-listener-fd",
             "999998",
+            "--logging-config",
+            logging_config,
             "--args-json",
-            args_json,
+            r#"{"model_tag":"Qwen/Qwen3-0.6B"}"#,
         ])
     };
 
-    let cli = parse(
-        r#"{"model_tag":"Qwen/Qwen3-0.6B","logging_config":{"log_level":"DEBUG","formatter":"text"}}"#,
-    )
-    .unwrap();
+    let cli = parse(r#"{"log_level":"DEBUG","formatter":"text"}"#).unwrap();
     assert_eq!(cli.log_level(), LogLevel::Debug);
+    assert_eq!(cli.log_formatter(), LogFormatter::Text);
 
     // Python-only fields are accepted, not rejected.
     parse(
-        r#"{"model_tag":"Qwen/Qwen3-0.6B","logging_config":{"log_level":"DEBUG","formatter":"text","configure_logging":false,"pylogging_config_file":"/tmp/logging.json"}}"#,
+        r#"{"log_level":"DEBUG","formatter":"text","configure_logging":false,"pylogging_config_file":"/tmp/logging.json"}"#,
     )
     .unwrap();
 
-    let cli = parse(
-        r#"{"model_tag":"Qwen/Qwen3-0.6B","logging_config":{"log_level":"DEBUG","formatter":"json"}}"#,
-    )
-    .unwrap();
+    let cli = parse(r#"{"log_level":"DEBUG","formatter":"json"}"#).unwrap();
     assert_eq!(cli.log_formatter(), LogFormatter::Json);
 
-    let error = parse(
-        r#"{"model_tag":"Qwen/Qwen3-0.6B","logging_config":{"log_level":"DEBUG","formatter":"xml"}}"#,
-    )
-    .unwrap_err();
+    let error = parse(r#"{"log_level":"DEBUG","formatter":"xml"}"#).unwrap_err();
     expect![[r#"
-        error: invalid JSON arguments: logging_config.formatter: unknown variant `xml`, expected `text` or `json` at line 1 column 86
-    "#]].assert_eq(&error.to_string());
+        error: invalid value '{"log_level":"DEBUG","formatter":"xml"}' for '--logging-config <JSON>': invalid JSON object: formatter: unknown variant `xml`, expected `text` or `json` at line 1 column 38
+
+        For more information, try '--help'.
+    "#]]
+    .assert_eq(&error.to_string());
 }
 
 #[test]
@@ -1135,7 +1158,7 @@ fn frontend_args_json_reads_python_structured_outputs_config() {
             panic!("expected frontend args");
         };
         assert_eq!(
-            args.into_config().server.structured_outputs_backend,
+            args.into_config().unwrap().server.structured_outputs_backend,
             expected
         );
     }
@@ -1298,7 +1321,7 @@ fn queue_limits_reach_frontend_config() {
         panic!("expected frontend args");
     };
     assert_eq!(
-        args.into_config().engine_core.admission_limits,
+        args.into_config().unwrap().engine_core.admission_limits,
         AdmissionLimits {
             max_num_queued_reqs: None,
             max_num_queued_tokens: Some(8192),
@@ -1320,11 +1343,12 @@ fn decisions_read_strategy_reaches_frontend_config() {
             "999998",
             "--args-json",
             args_json,
-        ])?;
+        ])
+        .unwrap();
         let Command::Frontend(args) = cli.command else {
             panic!("expected frontend args");
         };
-        Ok::<_, clap::Error>(args.into_config().server.decisions_read_strategy)
+        Ok::<_, ArgsJsonError>(args.into_config()?.server.decisions_read_strategy)
     };
     assert_eq!(
         parse(r#"{"model_tag":"Qwen/Qwen3-0.6B","decisions_read_strategy":"NextTokenStrategy"}"#)
@@ -1338,9 +1362,9 @@ fn decisions_read_strategy_reaches_frontend_config() {
     let error =
         parse(r#"{"model_tag":"Qwen/Qwen3-0.6B","decisions_read_strategy":"SlotLMStrategy"}"#)
             .unwrap_err();
-    expect![[r#"
-        error: invalid JSON arguments: decisions_read_strategy: unknown variant `SlotLMStrategy`, expected `NextTokenStrategy` at line 1 column 73
-    "#]]
+    expect![
+        "--decisions-read-strategy: unknown variant `SlotLMStrategy`, expected `NextTokenStrategy`"
+    ]
     .assert_eq(&error.to_string());
 }
 
@@ -1451,9 +1475,8 @@ fn serve_args_forward_env_only_settings_to_frontend_config() {
 /// passes them in `--args-json`.
 #[test]
 fn args_json_reads_env_only_settings() {
-    let parse = |fields: &str| {
-        parse_runtime_args_json(&format!(r#"{{"model_tag":"Qwen/Qwen3-0.6B"{fields}}}"#))
-    };
+    let parse =
+        |fields: &str| read_args_json(&format!(r#"{{"model_tag":"Qwen/Qwen3-0.6B"{fields}}}"#));
 
     let args = parse("").unwrap();
     assert_eq!(args.log_stats_interval(), Some(Duration::from_secs(10)));
@@ -1496,10 +1519,10 @@ fn args_json_reads_env_only_settings() {
     let args = parse(r#","log_stats_interval":1.7976931348623157e308"#).unwrap();
     assert_eq!(args.log_stats_interval(), None);
 
-    expect!["invalid JSON arguments: http_max_request_body_size (SONAR_HTTP_MAX_REQUEST_BODY_SIZE): invalid value: integer `-1`, expected usize at line 1 column 62"]
+    expect!["SONAR_HTTP_MAX_REQUEST_BODY_SIZE: invalid value: integer `-1`, expected usize"]
         .assert_eq(&parse(r#","http_max_request_body_size":-1"#).unwrap_err());
     // Inside a flattened group such as `ModelArgs`, the field is named too.
-    expect!["invalid JSON arguments: hf_token: hf_token=false is not supported"]
+    expect!["--hf-token: hf_token=false is not supported"]
         .assert_eq(&parse(r#","hf_token":false"#).unwrap_err());
 }
 
@@ -1842,7 +1865,7 @@ fn default_mm_loras_reach_config_and_managed_engine() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    let config = args.into_config();
+    let config = args.into_config().unwrap();
     assert_eq!(
         config.engine_core.default_mm_loras.get(&MmModality::Image).map(String::as_str),
         Some("org/vision-lora")
@@ -1959,10 +1982,9 @@ fn request_body_log_level_other_than_debug_fails_under_enable_log_requests() {
     config(&["--request-body-log-level", "OFF"]).validate().unwrap();
 
     // Python passes the upper-cased name in `--args-json`.
-    let args = parse_runtime_args_json(
-        r#"{"model_tag":"Qwen/Qwen3-0.6B","request_body_log_level":"WARNING"}"#,
-    )
-    .unwrap();
+    let args =
+        read_args_json(r#"{"model_tag":"Qwen/Qwen3-0.6B","request_body_log_level":"WARNING"}"#)
+            .unwrap();
     assert_eq!(
         args.api_server_options().request_body_log_level,
         Some(LogLevel::Warning)
@@ -2013,7 +2035,7 @@ fn frontend_args_json_passes_output_logging_into_config() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    let config = args.into_config();
+    let config = args.into_config().unwrap();
     assert_eq!(
         config.server.api_server_options.log_outputs,
         OutputLogConfig {
@@ -2050,7 +2072,7 @@ fn fingerprint_flags_select_system_fingerprint_mode() {
         let Command::Frontend(args) = cli.command else {
             panic!("expected frontend args");
         };
-        args.into_config().server.fingerprint_mode
+        args.into_config().unwrap().server.fingerprint_mode
     };
 
     assert_eq!(serve(&[]), FingerprintMode::Full);
@@ -2108,7 +2130,7 @@ fn frontend_args_json_passes_access_log_flags_into_config() {
         let Command::Frontend(args) = cli.command else {
             panic!("expected frontend args");
         };
-        args.into_config().server.access_log
+        args.into_config().unwrap().server.access_log
     };
 
     expect![[r#"
@@ -2255,7 +2277,7 @@ fn frontend_args_json_passes_tls_into_config() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    let config = args.into_config();
+    let config = args.into_config().unwrap();
     let tls = config.server.tls.expect("tls configured");
     assert_eq!(tls.cert_file.as_deref(), Some("/tmp/cert.pem"));
     assert_eq!(tls.key_file.as_deref(), Some("/tmp/key.pem"));
@@ -2281,7 +2303,7 @@ fn frontend_args_json_rejects_out_of_range_cert_reqs() {
         panic!("expected frontend args");
     };
     // The JSON path bypasses clap's range check, so validate() is the only guard.
-    let config = args.into_config();
+    let config = args.into_config().unwrap();
     let err = config.validate().unwrap_err().to_string();
     assert!(err.contains("--ssl-cert-reqs"), "{err}");
 }
@@ -2305,7 +2327,7 @@ fn frontend_args_json_passes_enable_request_id_headers_into_config() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    let config = args.into_config();
+    let config = args.into_config().unwrap();
     assert!(config.server.api_server_options.enable_request_id_headers);
 }
 
@@ -2394,7 +2416,7 @@ fn frontend_args_json_passes_lora_modules_into_config() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    let config = args.into_config();
+    let config = args.into_config().unwrap();
     assert_eq!(
         config.engine_core.lora_modules,
         vec![LoraModulePath {
@@ -2426,7 +2448,7 @@ fn frontend_args_json_passes_reasoning_effort_map_into_config() {
         panic!("expected frontend args");
     };
     assert_eq!(
-        args.into_config().server.reasoning_effort_map,
+        args.into_config().unwrap().server.reasoning_effort_map,
         [
             (ReasoningEffort::Medium, "low".to_string()),
             (ReasoningEffort::XHigh, "max".to_string()),
@@ -2491,7 +2513,7 @@ fn frontend_args_json_accepts_api_key_string() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    let config = args.into_config();
+    let config = args.into_config().unwrap();
     assert_eq!(config.server.api_keys, vec!["secret"]);
 }
 
@@ -2514,7 +2536,7 @@ fn frontend_args_json_accepts_api_key_list() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    let config = args.into_config();
+    let config = args.into_config().unwrap();
     assert_eq!(config.server.api_keys, vec!["secret-a", "secret-b"]);
 }
 
@@ -2645,120 +2667,7 @@ fn frontend_args_accept_json() {
                     engine_start_index: 0,
                     engine_count: 1,
                     data_parallel_size: None,
-                    runtime: SharedRuntimeArgs {
-                        model: ModelArgs {
-                            id: "Qwen/Qwen3-0.6B",
-                            revision: None,
-                            tokenizer: None,
-                            tokenizer_revision: None,
-                            hf_config_path: None,
-                            skip_tokenizer_init: false,
-                            hf_token: None,
-                            use_modelscope: None,
-                        },
-                        hf_overrides: HfOverrides(
-                            {},
-                        ),
-                        generation_config: Auto,
-                        override_generation_config: {},
-                        engine_ready_timeout_secs: 600,
-                        tool_call_parser: None,
-                        reasoning_parser: None,
-                        tool_strict_level: None,
-                        enforce_strict_tool_calling: None,
-                        structured_outputs_config: None,
-                        renderer: Auto,
-                        language_model_only: false,
-                        max_logprobs: None,
-                        logprobs_mode: RawLogprobs,
-                        diffusion_config: None,
-                        stream_interval: 1,
-                        max_num_queued_reqs: None,
-                        max_num_queued_tokens: None,
-                        shutdown_timeout: 0,
-                        http_timeout_keep_alive: None,
-                        chat_template: None,
-                        default_chat_template_kwargs: None,
-                        reasoning_effort_map: None,
-                        trust_request_chat_template: false,
-                        exclude_tools_when_tool_choice_none: false,
-                        limit_mm_per_prompt: {},
-                        mm_processor_cache_type: None,
-                        mm_processor_cache_gb: 4.0,
-                        mm_shm_cache_max_object_size_mb: 128,
-                        mm_processor_kwargs: {},
-                        media: MediaArgs {
-                            media_cache: None,
-                            media_fetch_max_retries: None,
-                            media_url_allow_redirects: None,
-                            max_media_preprocessing_bytes: None,
-                            max_image_pixels: None,
-                            max_audio_decode_duration_s: None,
-                            max_audio_decode_bytes: None,
-                            video_loader_backend: None,
-                            media_connector: None,
-                        },
-                        lora_modules: [],
-                        default_mm_loras: {},
-                        chat_template_content_format: Auto,
-                        return_tokens_as_token_ids: false,
-                        enable_log_requests: false,
-                        request_body_log_level: None,
-                        enable_log_outputs: false,
-                        enable_log_deltas: true,
-                        max_log_len: None,
-                        enable_prompt_tokens_details: false,
-                        enable_per_request_metrics: false,
-                        enable_force_include_usage: false,
-                        enable_request_id_headers: false,
-                        log_error_stack: None,
-                        enable_scale_out: None,
-                        tokens_only: false,
-                        sse_keep_alive_interval: 0,
-                        fingerprint_mode: Full,
-                        fingerprint_value: None,
-                        disable_log_stats: false,
-                        custom_histogram_buckets: CustomHistogramBuckets(
-                            {},
-                        ),
-                        log_stats_interval: None,
-                        disable_request_id_randomization: false,
-                        keep_alive_on_engine_death: false,
-                        http_max_request_body_size: None,
-                        skip_model_name_validation: false,
-                        server_dev_mode: false,
-                        allow_runtime_lora_updating: false,
-                        enable_cohere_api: None,
-                        enable_responses_api_store: None,
-                        max_n_sequences: None,
-                        max_completion_prompts: None,
-                        decisions_read_strategy: None,
-                        served_model_name: [],
-                        allowed_origins: JsonStringList(
-                            [],
-                        ),
-                        allowed_methods: JsonStringList(
-                            [
-                                "*",
-                            ],
-                        ),
-                        allowed_headers: JsonStringList(
-                            [
-                                "*",
-                            ],
-                        ),
-                        allow_credentials: false,
-                        disable_access_log: false,
-                        disable_access_log_for_endpoints: None,
-                        ssl: SslArgs {
-                            ssl_keyfile: None,
-                            ssl_certfile: None,
-                            ssl_ca_certs: None,
-                            ssl_cert_reqs: 0,
-                            ssl_ciphers: None,
-                        },
-                        root_path: None,
-                        profiler_config: None,
+                    logging: LoggingArgs {
                         log_level: None,
                         logging_config: None,
                     },
@@ -2790,16 +2699,17 @@ fn frontend_args_json_applies_defaults() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    assert_eq!(args.runtime.model.id, "Qwen/Qwen3-0.6B");
-    assert_eq!(args.runtime.generation_config, GenerationConfigMode::Auto);
-    assert_eq!(args.runtime.engine_ready_timeout_secs, 600);
-    assert_eq!(args.runtime.tool_call_parser, ParserSelection::None);
-    assert_eq!(args.runtime.reasoning_parser, ParserSelection::None);
-    assert_eq!(args.runtime.renderer, RendererSelection::Auto);
-    assert_eq!(args.runtime.max_logprobs, None);
-    assert_eq!(args.runtime.shutdown_timeout, 0);
+    let runtime = args.read_args_json().unwrap();
+    assert_eq!(runtime.model.id, "Qwen/Qwen3-0.6B");
+    assert_eq!(runtime.generation_config, GenerationConfigMode::Auto);
+    assert_eq!(runtime.engine_ready_timeout_secs, 600);
+    assert_eq!(runtime.tool_call_parser, ParserSelection::None);
+    assert_eq!(runtime.reasoning_parser, ParserSelection::None);
+    assert_eq!(runtime.renderer, RendererSelection::Auto);
+    assert_eq!(runtime.max_logprobs, None);
+    assert_eq!(runtime.shutdown_timeout, 0);
     assert_eq!(
-        args.into_config().engine_core.transport_mode.data_parallel_size(),
+        args.into_config().unwrap().engine_core.transport_mode.data_parallel_size(),
         4
     );
 }
@@ -2823,7 +2733,7 @@ fn frontend_args_json_ignores_engine_owned_max_model_len() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    assert_eq!(args.runtime.model.id, "Qwen/Qwen3-0.6B");
+    assert_eq!(args.read_args_json().unwrap().model.id, "Qwen/Qwen3-0.6B");
 }
 
 #[test]
@@ -2903,7 +2813,7 @@ fn frontend_args_json_resolve_tokenizer_revision_against_model() {
         panic!("expected frontend args");
     };
 
-    let config = args.into_config();
+    let config = args.into_config().unwrap();
     expect![[r#"
         (
             Some(
@@ -2970,7 +2880,7 @@ fn hf_token_reaches_model_files_and_managed_engine() {
 
     let frontend = |hf_token: &str| {
         let payload = format!(r#"{{"model_tag":"org/model","hf_token":{hf_token}}}"#);
-        Cli::try_parse_from([
+        let cli = Cli::try_parse_from([
             "sonar-rs",
             "frontend",
             "--listen-fd",
@@ -2982,12 +2892,11 @@ fn hf_token_reaches_model_files_and_managed_engine() {
             "--args-json",
             &payload,
         ])
-        .map(|cli| {
-            let Command::Frontend(args) = cli.command else {
-                panic!("expected frontend args");
-            };
-            args.into_config().server.hf_token
-        })
+        .unwrap();
+        let Command::Frontend(args) = cli.command else {
+            panic!("expected frontend args");
+        };
+        args.into_config().map(|config| config.server.hf_token)
     };
     // Python sends `True` for a bare flag and the string otherwise.
     assert_eq!(frontend("true").unwrap(), None);
@@ -3046,7 +2955,7 @@ fn hf_overrides_preserve_merge_patch_in_cli_and_python_bootstrap() {
         panic!("expected frontend args")
     };
     assert_eq!(
-        serde_json::to_value(args.into_config().server.hf_overrides).unwrap(),
+        serde_json::to_value(args.into_config().unwrap().server.hf_overrides).unwrap(),
         expected
     );
 }
@@ -3120,7 +3029,7 @@ fn override_generation_config_reaches_frontend_and_engine() {
         panic!("expected frontend args")
     };
     assert_eq!(
-        serde_json::Value::Object(args.into_config().server.override_generation_config),
+        serde_json::Value::Object(args.into_config().unwrap().server.override_generation_config),
         expected
     );
 }
@@ -3144,24 +3053,25 @@ fn frontend_args_json_accepts_supported_non_default_fields() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    assert_eq!(args.runtime.engine_ready_timeout_secs, 42);
-    assert_eq!(args.runtime.model.revision.as_deref(), Some("release"));
-    assert_eq!(args.runtime.generation_config, GenerationConfigMode::Sonar);
+    let runtime = args.read_args_json().unwrap();
+    assert_eq!(runtime.engine_ready_timeout_secs, 42);
+    assert_eq!(runtime.model.revision.as_deref(), Some("release"));
+    assert_eq!(runtime.generation_config, GenerationConfigMode::Sonar);
     assert_eq!(
-        args.runtime.tool_call_parser,
+        runtime.tool_call_parser,
         ParserSelection::Explicit("hermes".to_string())
     );
     assert_eq!(
-        args.runtime.reasoning_parser,
+        runtime.reasoning_parser,
         ParserSelection::Explicit("qwen3_thinking".to_string())
     );
     assert_eq!(
-        args.runtime.renderer,
+        runtime.renderer,
         RendererSelection::Explicit("deepseek_v32".to_string())
     );
-    assert!(args.runtime.language_model_only);
-    assert_eq!(args.runtime.max_logprobs, Some(-1));
-    assert_eq!(args.runtime.shutdown_timeout, 3);
+    assert!(runtime.language_model_only);
+    assert_eq!(runtime.max_logprobs, Some(-1));
+    assert_eq!(runtime.shutdown_timeout, 3);
 }
 
 #[test]
@@ -3230,7 +3140,7 @@ fn frontend_args_json_ignores_unknown_fields() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    assert_eq!(args.runtime.model.id, "Qwen/Qwen3-0.6B");
+    assert_eq!(args.read_args_json().unwrap().model.id, "Qwen/Qwen3-0.6B");
 }
 
 #[test]
@@ -3252,8 +3162,9 @@ fn frontend_args_json_sets_prompt_tokens_details_flag() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    assert_eq!(args.runtime.model.id, "Qwen/Qwen3-0.6B");
-    assert!(args.runtime.enable_prompt_tokens_details);
+    let runtime = args.read_args_json().unwrap();
+    assert_eq!(runtime.model.id, "Qwen/Qwen3-0.6B");
+    assert!(runtime.enable_prompt_tokens_details);
 }
 
 #[test]
@@ -3275,7 +3186,7 @@ fn frontend_args_json_sets_force_include_usage_flag() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    assert!(args.runtime.enable_force_include_usage);
+    assert!(args.read_args_json().unwrap().enable_force_include_usage);
 }
 
 #[test]
@@ -3337,10 +3248,11 @@ fn frontend_args_json_parses_cors_fields() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    assert_eq!(args.runtime.allowed_origins.0, ["http://a.com"]);
-    assert!(args.runtime.allow_credentials);
+    let runtime = args.read_args_json().unwrap();
+    assert_eq!(runtime.allowed_origins.0, ["http://a.com"]);
+    assert!(runtime.allow_credentials);
     // Unspecified lists fall back to the permissive default via serde.
-    assert_eq!(args.runtime.allowed_methods.0, ["*"]);
+    assert_eq!(runtime.allowed_methods.0, ["*"]);
 }
 
 #[test]
@@ -3357,33 +3269,31 @@ fn frontend_args_json_rejects_unsupported_fields() {
         "--args-json",
         r#"{"model_tag":"Qwen/Qwen3-0.6B","tool_server":"demo"}"#,
     ])
+    .unwrap()
+    .read_args_json()
     .unwrap_err();
+    assert!(matches!(error, ArgsJsonError::Rejected(_)), "{error:?}");
 
-    expect![[r#"
-        error: invalid JSON arguments: tool_server: argument is not implemented in Rust frontend yet
-    "#]]
-    .assert_eq(&error.to_string());
+    expect!["--tool-server: argument is not implemented in Rust frontend yet"]
+        .assert_eq(&error.to_string());
 
     // With several failing fields in different flattened groups, the error
     // names the first key with its own error, though serde fails on
     // `ModelArgs`' `hf_token` first.
-    expect!["invalid JSON arguments: enable_prompt_embeds: argument is not implemented in Rust frontend yet"]
-        .assert_eq(
-            &parse_runtime_args_json(
-                r#"{"enable_prompt_embeds":true,"hf_token":false,"model_tag":"Qwen/Qwen3-0.6B"}"#,
-            )
-            .unwrap_err(),
-        );
+    expect!["--enable-prompt-embeds: argument is not implemented in Rust frontend yet"].assert_eq(
+        &read_args_json(
+            r#"{"enable_prompt_embeds":true,"hf_token":false,"model_tag":"Qwen/Qwen3-0.6B"}"#,
+        )
+        .unwrap_err(),
+    );
 }
 
 #[test]
 fn frontend_args_json_marks_prompt_token_ids_unsupported() {
-    expect!["invalid JSON arguments: enable_prompt_token_ids: argument is not implemented in Rust frontend yet"]
+    expect!["--enable-prompt-token-ids: argument is not implemented in Rust frontend yet"]
         .assert_eq(
-            &parse_runtime_args_json(
-                r#"{"model_tag":"Qwen/Qwen3-0.6B","enable_prompt_token_ids":true}"#,
-            )
-            .unwrap_err(),
+            &read_args_json(r#"{"model_tag":"Qwen/Qwen3-0.6B","enable_prompt_token_ids":true}"#)
+                .unwrap_err(),
         );
 }
 
@@ -3455,7 +3365,7 @@ fn custom_histogram_buckets_reach_frontend_config() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    let frontend_config = args.into_config();
+    let frontend_config = args.into_config().unwrap();
 
     assert_eq!(
         serve_config.custom_histogram_buckets,
@@ -3524,10 +3434,13 @@ fn unsupported_args_fail_startup() {
             "--args-json",
             &args_json,
         ])
+        .unwrap()
+        .read_args_json()
         .unwrap_err()
         .to_string();
+        // Named as the flag the user passed to `sonar serve`.
         assert!(
-            error.contains(&format!("{key}: argument is not implemented")),
+            error.starts_with(&format!("{flag}: argument is not implemented")),
             "{key}: {error}"
         );
     }
@@ -3564,16 +3477,18 @@ fn unsupported_env_settings_fail_startup() {
         assert!(error.contains(flag), "{flag}: {error}");
     }
 
-    expect!["invalid JSON arguments: max_tokenize_tokens (SONAR_MAX_TOKENIZE_TOKENS): argument is not implemented in Rust frontend yet"].assert_eq(
-        &parse_runtime_args_json(r#"{"model_tag":"Qwen/Qwen3-0.6B","max_tokenize_tokens":4096}"#)
+    expect!["--max-tokenize-tokens / SONAR_MAX_TOKENIZE_TOKENS: argument is not implemented in Rust frontend yet"]
+        .assert_eq(
+            &read_args_json(r#"{"model_tag":"Qwen/Qwen3-0.6B","max_tokenize_tokens":4096}"#)
+                .unwrap_err(),
+        );
+    expect!["SONAR_LORA_RESOLVER_CACHE_DIR: argument is not implemented in Rust frontend yet"]
+        .assert_eq(
+            &read_args_json(
+                r#"{"model_tag":"Qwen/Qwen3-0.6B","lora_resolver_cache_dir":"/loras"}"#,
+            )
             .unwrap_err(),
-    );
-    expect!["invalid JSON arguments: lora_resolver_cache_dir (SONAR_LORA_RESOLVER_CACHE_DIR): argument is not implemented in Rust frontend yet"].assert_eq(
-        &parse_runtime_args_json(
-            r#"{"model_tag":"Qwen/Qwen3-0.6B","lora_resolver_cache_dir":"/loras"}"#,
-        )
-        .unwrap_err(),
-    );
+        );
 }
 
 /// Python switches that the Rust frontend implements only when off, such as
@@ -3587,7 +3502,7 @@ fn env_switches_accept_only_the_implemented_position() {
             .map_err(|error| error.to_string())
     };
     let json = |key: &str, value: bool| {
-        parse_runtime_args_json(
+        read_args_json(
             &serde_json::json!({ "model_tag": "Qwen/Qwen3-0.6B", key: value }).to_string(),
         )
         .map(drop)
@@ -3603,8 +3518,10 @@ fn env_switches_accept_only_the_implemented_position() {
         for value in ["1", "2", "true"] {
             serve(flag, value).unwrap_err();
         }
+        // The error names the variable Python reads the switch from.
         let error = json(key, true).unwrap_err();
-        assert!(error.contains(key), "{key}: {error}");
+        let env = format!("SONAR_{}", key.to_uppercase());
+        assert!(error.starts_with(&env), "{key}: {error}");
     }
 
     expect![[r#"
@@ -3612,7 +3529,8 @@ fn env_switches_accept_only_the_implemented_position() {
 
         For more information, try '--help'.
     "#]].assert_eq(&serve("--enable-cohere-api", "1").unwrap_err());
-    expect!["invalid JSON arguments: enable_cohere_api (SONAR_ENABLE_COHERE_API): only off is implemented in Rust frontend, not on at line 1 column 56"].assert_eq(&json("enable_cohere_api", true).unwrap_err());
+    expect!["SONAR_ENABLE_COHERE_API: only off is implemented in Rust frontend, not on"]
+        .assert_eq(&json("enable_cohere_api", true).unwrap_err());
 
     // Python parses `SONAR_USE_MODELSCOPE` as
     // `value.strip().lower() in ("1", "true")`, and `sonar-rs render` loads
@@ -3632,7 +3550,8 @@ fn env_switches_accept_only_the_implemented_position() {
     ])
     .unwrap_err();
     json("use_modelscope", false).unwrap();
-    expect!["invalid JSON arguments: use_modelscope (SONAR_USE_MODELSCOPE): only off is implemented in Rust frontend, not on"].assert_eq(&json("use_modelscope", true).unwrap_err());
+    expect!["SONAR_USE_MODELSCOPE: only off is implemented in Rust frontend, not on"]
+        .assert_eq(&json("use_modelscope", true).unwrap_err());
 }
 
 /// The Rust frontend always constrains tool calls, so turning off
@@ -3672,7 +3591,7 @@ fn strict_tool_calling_cannot_be_turned_off() {
     render("0").unwrap_err();
 
     let json = |value: bool| {
-        parse_runtime_args_json(
+        read_args_json(
             &serde_json::json!({
                 "model_tag": "Qwen/Qwen3-0.6B",
                 "enforce_strict_tool_calling": value,
@@ -3682,7 +3601,8 @@ fn strict_tool_calling_cannot_be_turned_off() {
         .map(drop)
     };
     json(true).unwrap();
-    expect!["invalid JSON arguments: enforce_strict_tool_calling (SONAR_ENFORCE_STRICT_TOOL_CALLING): only on is implemented in Rust frontend, not off at line 1 column 67"].assert_eq(&json(false).unwrap_err());
+    expect!["SONAR_ENFORCE_STRICT_TOOL_CALLING: only on is implemented in Rust frontend, not off"]
+        .assert_eq(&json(false).unwrap_err());
 }
 
 /// The Rust frontend fetches and decodes media with its own settings, so a
@@ -3730,7 +3650,7 @@ fn media_settings_fail_startup_unless_rust_matches_them() {
     let json = |fields: serde_json::Value| {
         let mut args = serde_json::json!({ "model_tag": "Qwen/Qwen3-0.6B" });
         args.as_object_mut().unwrap().extend(fields.as_object().unwrap().clone());
-        parse_runtime_args_json(&args.to_string()).map(drop)
+        read_args_json(&args.to_string()).map(drop)
     };
     json(serde_json::json!({
         "media_fetch_max_retries": 1,
@@ -3740,13 +3660,14 @@ fn media_settings_fail_startup_unless_rust_matches_them() {
         "media_cache": "/tmp/media",
     }))
     .unwrap();
-    expect!["invalid JSON arguments: media_fetch_max_retries (SONAR_MEDIA_FETCH_MAX_RETRIES): only values up to 1 are implemented in Rust frontend, not 3"]
-        .assert_eq(&json(serde_json::json!({ "media_fetch_max_retries": 3 })).unwrap_err());
     expect![
-        "invalid JSON arguments: video_loader_backend (SONAR_VIDEO_LOADER_BACKEND): unknown variant `identity`, expected `opencv`"
+        "SONAR_MEDIA_FETCH_MAX_RETRIES: only values up to 1 are implemented in Rust frontend, not 3"
     ]
-    .assert_eq(&json(serde_json::json!({ "video_loader_backend": "identity" })).unwrap_err());
-    expect!["invalid JSON arguments: max_image_pixels (SONAR_MAX_IMAGE_PIXELS): argument is not implemented in Rust frontend yet"].assert_eq(&json(serde_json::json!({ "max_image_pixels": 1 })).unwrap_err());
+    .assert_eq(&json(serde_json::json!({ "media_fetch_max_retries": 3 })).unwrap_err());
+    expect!["SONAR_VIDEO_LOADER_BACKEND: unknown variant `identity`, expected `opencv`"]
+        .assert_eq(&json(serde_json::json!({ "video_loader_backend": "identity" })).unwrap_err());
+    expect!["SONAR_MAX_IMAGE_PIXELS: argument is not implemented in Rust frontend yet"]
+        .assert_eq(&json(serde_json::json!({ "max_image_pixels": 1 })).unwrap_err());
 
     // The render server fetches media too, and reads the same variables.
     let render = |flags: &[&str]| {
@@ -3775,12 +3696,87 @@ fn frontend_args_json_rejects_malformed_json() {
         "--args-json",
         r#"{"model_tag":"Qwen/Qwen3-0.6B""#,
     ])
+    .unwrap()
+    .read_args_json()
     .unwrap_err();
+    assert!(matches!(error, ArgsJsonError::Malformed(_)), "{error:?}");
 
-    expect![[r#"
-        error: invalid JSON arguments: EOF while parsing an object at line 1 column 30
-    "#]]
+    expect!["the Python launcher passed `--args-json` the Rust frontend cannot read, which is a Sonar bug: invalid JSON: EOF while parsing an object at line 1 column 30"]
     .assert_eq(&error.to_string());
+}
+
+/// A payload that breaks the Python/Rust contract is a Sonar bug, not a
+/// configuration the user can change, and its error says so.
+#[test]
+fn args_json_tells_malformed_from_rejected() {
+    let kind = |args_json: &str| match parse_runtime_args_json(args_json) {
+        Ok(_) => "ok",
+        Err(ArgsJsonError::Rejected(_)) => "rejected",
+        Err(ArgsJsonError::Malformed(_)) => "malformed",
+    };
+    for (args_json, expected) in [
+        (r#"{"model_tag":"Qwen/Qwen3-0.6B"}"#, "ok"),
+        // A known argument with a value the frontend does not accept.
+        (r#"{"model_tag":"m","tool_server":"demo"}"#, "rejected"),
+        (r#"{"model_tag":"m","enable_cohere_api":true}"#, "rejected"),
+        (
+            r#"{"model_tag":"m","media_fetch_max_retries":3}"#,
+            "rejected",
+        ),
+        (
+            r#"{"model_tag":"m","video_loader_backend":"identity"}"#,
+            "rejected",
+        ),
+        (
+            r#"{"model_tag":"m","http_max_request_body_size":-1}"#,
+            "rejected",
+        ),
+        // Keys Python should never send this way still name the argument; the
+        // launcher tests and the forced Rust frontend CI catch them.
+        (r#"{"tool_call_parser":"hermes"}"#, "rejected"),
+        (r#"{"model_tag":"m","max_logprobs":"5"}"#, "rejected"),
+        (r#"{"model_tag":"m","enable_log_requests":1}"#, "rejected"),
+        // Not a JSON object: the contract itself is broken.
+        (r#"{"model_tag":"m""#, "malformed"),
+        (r#"{"model_tag":"m"} {}"#, "malformed"),
+        (r#"[]"#, "malformed"),
+        (r#""m""#, "malformed"),
+    ] {
+        assert_eq!(kind(args_json), expected, "{args_json}");
+    }
+
+    expect![[r#"--max-logprobs: invalid type: string "5", expected i32"#]]
+        .assert_eq(&read_args_json(r#"{"model_tag":"m","max_logprobs":"5"}"#).unwrap_err());
+    expect!["the Python launcher passed `--args-json` the Rust frontend cannot read, which is a Sonar bug: expected a JSON object, got `[]`"]
+    .assert_eq(&read_args_json("[]").unwrap_err());
+}
+
+/// An `--args-json` rejection names the argument and the part of its value
+/// serde can name, up to an enum map key serde loses track of, and names an
+/// argument bound to an environment variable by both when it is also a flag.
+#[test]
+fn args_json_rejection_names_argument_path() {
+    let reject =
+        |field: &str| read_args_json(&format!(r#"{{"model_tag":"m",{field}}}"#)).unwrap_err();
+    expect!["--limit-mm-per-prompt: unknown variant `mm_embeds`, expected one of `image`, `audio`, `video`"].assert_eq(&reject(r#""limit_mm_per_prompt":{"mm_embeds":1}"#));
+    expect!["--reasoning-effort-map: unknown variant `extreme`, expected one of `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`"].assert_eq(&reject(r#""reasoning_effort_map":{"extreme":"x"}"#));
+    expect![
+        "--default-mm-loras: unknown variant `smell`, expected one of `image`, `audio`, `video`"
+    ]
+    .assert_eq(&reject(r#""default_mm_loras":{"smell":"x"}"#));
+    expect![[r#"--custom-histogram-buckets: invalid type: string "x", expected f64"#]].assert_eq(
+        &reject(r#""custom_histogram_buckets":{"time_to_first_token":["x"]}"#),
+    );
+    expect![
+        "--structured-outputs-config.backend: invalid type: integer `1`, expected string or map"
+    ]
+    .assert_eq(&reject(r#""structured_outputs_config":{"backend":1}"#));
+    expect!["--max-tokenize-tokens / SONAR_MAX_TOKENIZE_TOKENS: argument is not implemented in Rust frontend yet"].assert_eq(&reject(r#""max_tokenize_tokens":4096"#));
+    expect![[r#"
+        --api-key / SONAR_API_KEY: OneOrMany could not deserialize any variant:
+          One: invalid type: integer `1`, expected a string
+          Many: invalid type: integer `1`, expected a sequence"#]]
+    .assert_eq(&reject(r#""api_key":1"#));
 }
 
 #[test]
@@ -4051,11 +4047,11 @@ fn frontend_args_json_rejects_mm_processor_cache_type() {
         "--args-json",
         r#"{"model_tag":"Qwen/Qwen3-0.6B","mm_processor_cache_type":"shm"}"#,
     ])
+    .unwrap()
+    .frontend_config()
     .unwrap_err();
 
-    expect![[r#"
-        error: `mm_processor_cache_type` is only supported by managed `sonar-rs serve` mode; the Python-supervised frontend cannot create the shm object-storage buffer
-    "#]]
+    expect!["`--mm-processor-cache-type` is only supported by managed `sonar-rs serve` mode; the Python-supervised frontend cannot create the shm object-storage buffer"]
     .assert_eq(&error.to_string());
 }
 
@@ -4082,6 +4078,8 @@ fn frontend_args_json_validates_mm_processor_cache_options() {
             "--args-json",
             &args_json,
         ])
+        .unwrap()
+        .frontend_config()
         .unwrap_err();
 
         assert!(error.to_string().contains(expected), "{args_json}: {error}");
@@ -4267,6 +4265,10 @@ fn serve_args_accept_handshake_aliases() {
                     uds: None,
                     grpc_port: None,
                     remote_generation_url: None,
+                    logging: LoggingArgs {
+                        log_level: None,
+                        logging_config: None,
+                    },
                     runtime: SharedRuntimeArgs {
                         model: ModelArgs {
                             id: "Qwen/Qwen3-0.6B",
@@ -4381,8 +4383,6 @@ fn serve_args_accept_handshake_aliases() {
                         },
                         root_path: None,
                         profiler_config: None,
-                        log_level: None,
-                        logging_config: None,
                     },
                     managed_engine: ManagedEngineArgs {
                         python: "python3",
@@ -4944,7 +4944,7 @@ fn frontend_config_trusts_request_chat_template_from_args_json() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    assert!(args.into_config().server.trust_request_chat_template);
+    assert!(args.into_config().unwrap().server.trust_request_chat_template);
 }
 
 #[test]
@@ -4979,7 +4979,10 @@ fn root_path_reaches_config_from_serve_args_and_args_json() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    assert_eq!(args.into_config().server.root_path.as_deref(), Some("/llm"));
+    assert_eq!(
+        args.into_config().unwrap().server.root_path.as_deref(),
+        Some("/llm")
+    );
 }
 
 #[test]
@@ -5001,7 +5004,7 @@ fn frontend_config_excludes_tools_when_tool_choice_none_from_args_json() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    assert!(args.into_config().server.exclude_tools_when_tool_choice_none);
+    assert!(args.into_config().unwrap().server.exclude_tools_when_tool_choice_none);
 }
 
 #[test]
@@ -5031,7 +5034,7 @@ fn frontend_config_uses_external_coordinator_when_coordinator_address_is_present
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    let config = args.into_config();
+    let config = args.into_config().unwrap();
 
     expect![[r#"
         FrontendConfig {
@@ -5232,7 +5235,7 @@ fn frontend_config_adopts_inherited_grpc_listener() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    let config = args.into_config();
+    let config = args.into_config().unwrap();
 
     assert_eq!(
         config.server.grpc_listener_mode,
@@ -5259,8 +5262,11 @@ fn frontend_args_json_enables_profiling_when_profiler_config_set() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    assert_eq!(args.runtime.profiler().as_deref(), Some("torch"));
-    let config = args.into_config();
+    assert_eq!(
+        args.read_args_json().unwrap().profiler().as_deref(),
+        Some("torch")
+    );
+    let config = args.into_config().unwrap();
     assert_eq!(config.engine_core.profiler.as_deref(), Some("torch"));
 }
 
@@ -5283,8 +5289,8 @@ fn frontend_args_json_disables_profiling_when_profiler_config_absent() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    assert_eq!(args.runtime.profiler(), None);
-    let config = args.into_config();
+    assert_eq!(args.read_args_json().unwrap().profiler(), None);
+    let config = args.into_config().unwrap();
     assert_eq!(config.engine_core.profiler, None);
 }
 
@@ -5307,8 +5313,8 @@ fn frontend_args_json_disables_profiling_when_profiler_type_is_null() {
     let Command::Frontend(args) = cli.command else {
         panic!("expected frontend args");
     };
-    assert_eq!(args.runtime.profiler(), None);
-    let config = args.into_config();
+    assert_eq!(args.read_args_json().unwrap().profiler(), None);
+    let config = args.into_config().unwrap();
     assert_eq!(config.engine_core.profiler, None);
 }
 
@@ -5409,7 +5415,7 @@ fn frontend_dphn_capability_requires_enabled_runtime() {
     let Command::Frontend(args) = cli.command else {
         panic!("frontend");
     };
-    let config = args.into_config();
+    let config = args.into_config().unwrap();
     assert!(config.server.api_server_options.enable_scale_out);
     assert!(config.server.skip_tokenizer_init);
 }
