@@ -16,12 +16,17 @@ from sonar.inputs import MultiModalDataDict
 from sonar.model_executor.layers.activation import get_act_fn
 from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from sonar.model_executor.layers.layernorm import RMSNorm
-from sonar.model_executor.layers.linear import ColumnParallelLinear, RowParallelLinear
+from sonar.model_executor.layers.linear import (
+    ColumnParallelLinear,
+    ReplicatedLinear,
+    RowParallelLinear,
+)
 from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.model_executor.models.module_mapping import MultiModelKeys
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import (
     MultiModalFieldConfig,
+    MultiModalKwargsItem,
     MultiModalKwargsItems,
 )
 from sonar.multimodal.parse import (
@@ -103,10 +108,11 @@ class Mistral3PatchMerger(nn.Module):
         self.vision_hidden_size = vision_hidden_size
         self.spatial_merge_size = spatial_merge_size
         self.patch_size = patch_size
-        self.merging_layer = nn.Linear(
+        self.merging_layer = ReplicatedLinear(
             vision_hidden_size * self.spatial_merge_size**2,
             vision_hidden_size,
             bias=False,
+            return_bias=False,
         )
 
     def forward(self, image_features: torch.Tensor, image_sizes: torch.Tensor) -> torch.Tensor:
@@ -421,6 +427,7 @@ class Mistral3ForConditionalGeneration(
     PixtralEncoderCudaGraphMixin,
 ):
     supports_mm_device_do_normalize = True
+    supports_tower_connector_lora = True
 
     packed_modules_mapping = {
         "qkv_proj": ["q_proj", "k_proj", "v_proj"],
@@ -632,3 +639,12 @@ class Mistral3ForConditionalGeneration(
             connector="multi_modal_projector",
             tower_model="vision_tower",
         )
+
+    def get_mm_lora_token_counts(
+        self,
+        *,
+        modality: str,
+        mm_kwargs: MultiModalKwargsItem | None,
+        num_mm_embeds: int,
+    ) -> tuple[int, int]:
+        return num_mm_embeds * self.config.spatial_merge_size**2, num_mm_embeds
