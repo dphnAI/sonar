@@ -450,7 +450,7 @@ class _ScaledVocabParallelEmbedding(VocabParallelEmbedding):
 @pytest.mark.parametrize("stage", STAGES)
 @pytest.mark.parametrize(
     "vocab_size, embed_scale, packed",
-    [(vocab_size, embed_scale, False) for vocab_size in (512, 32000, 64000, 128000) for embed_scale in (None, 16.0)]
+    [(vocab_size, embed_scale, False) for vocab_size in (2, 512, 32000, 64000, 128000) for embed_scale in (None, 16.0)]
     + (
         [pytest.param(512, None, True, id="packed_int4")]
         if current_platform.is_cuda_alike() or current_platform.is_xpu()
@@ -516,7 +516,7 @@ def test_embeddings(
         lora_dict, _ = populate_loras(
             id_to_index,
             layer=lora_embedding,
-            layer_weights=embedding.weight.T,
+            layer_weights=embedding.weight[:vocab_size].T,
         )
 
         inputs, index_mapping, prompt_mapping = create_random_inputs(
@@ -527,12 +527,8 @@ def test_embeddings(
             device=device,
         )
         lora_mapping = LoRAMapping(index_mapping, prompt_mapping, is_prefill=stage)
-        punica_wrapper.update_metadata(
-            lora_mapping,
-            id_to_index,
-            max_loras,
-            vocab_size,
-        )
+        # Embeddings may be smaller than the model's vocab (e.g. token types)
+        punica_wrapper.update_metadata(lora_mapping, id_to_index, max_loras, 128000)
 
         input_ids = torch.cat(inputs)
 
@@ -570,12 +566,7 @@ def test_embeddings(
             device=device,
         )
         lora_mapping = LoRAMapping(index_mapping, prompt_mapping, is_prefill=stage)
-        punica_wrapper.update_metadata(
-            lora_mapping,
-            id_to_index,
-            max_loras,
-            vocab_size,
-        )
+        punica_wrapper.update_metadata(lora_mapping, id_to_index, max_loras, 128000)
 
         input_ids = torch.cat(inputs)
         expected_result = embedding(input_ids)
