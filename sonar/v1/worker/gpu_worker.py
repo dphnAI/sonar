@@ -106,7 +106,11 @@ from sonar.utils.mem_utils import (
     format_gib,
     memory_profiling,
 )
-from sonar.utils.torch_utils import set_random_seed, set_torch_threads_for_runtime
+from sonar.utils.torch_utils import (
+    current_stream,
+    set_random_seed,
+    set_torch_threads_for_runtime,
+)
 from sonar.utils.vmm_driver import vmm_unavailable_reason
 from sonar.v1.attention.backends.utils import record_kv_cache_layout
 from sonar.v1.core.sched.output import GrammarOutput, SchedulerOutput
@@ -496,6 +500,9 @@ class Worker(WorkerBase):
             visible_device_index = current_platform.logical_device_id_to_visible_device_id(self.local_rank)
             self.device = torch.device(f"cuda:{visible_device_index}")
             torch.accelerator.set_device_index(self.device)
+            # Move to the dedicated per-process stream before any work, so streams
+            # cached later (e.g. main_stream) are the one the model runs on.
+            current_stream()
 
             current_platform.check_if_supports_dtype(self.model_config.dtype)
 
