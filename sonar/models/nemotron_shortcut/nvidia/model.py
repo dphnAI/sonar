@@ -63,9 +63,12 @@ from .moe import NemotronShortcutMoE
 from .sdsa import (
     SdsaAttention,
     SdsaBuffers,
-    SdsaKVCacheGrouping,
     allocate_sdsa_buffers,
     get_sdsa_config,
+)
+from .sdsa.sdsa_cache import (
+    SDSA_LAYER_TYPES,
+    packed_sdsa_block_size,
 )
 
 logger = init_logger(__name__)
@@ -608,6 +611,12 @@ def check_supported(sonar_config: SonarConfig) -> None:
     reasons = []
     if sonar_config.cache_config.use_replayssm:
         reasons.append("ReplaySSM is not supported: the GDP verify kernel writes one state slot per draft token")
+    if sonar_config.attention_config.hisparse_config is not None:
+        reasons.append("HiSparse is not supported yet")
+    if sonar_config.parallel_config.pipeline_parallel_size > 1:
+        # `packed_sdsa_block_size` sizes the block for the whole model's row;
+        # a stage's row holds only its own layers.
+        reasons.append("Pipeline parallelism is not supported yet")
     if reasons:
         raise ValueError("Nemotron Shortcut cannot run this configuration: " + "; ".join(reasons))
 
@@ -651,7 +660,7 @@ class NemotronShortcutTextModel(nn.Module):
                 sonar_config.quant_config,
                 sonar_config.parallel_config,
             )
-            if layer_type in ("full_attention", "shortcut_moe_attn"):
+            if layer_type in SDSA_LAYER_TYPES:
                 return ALL_LAYER_TYPES[layer_type](*args, prefix=prefix, sdsa_buffers=self.sdsa_buffers)
             return ALL_LAYER_TYPES[layer_type](*args, prefix=prefix)
 
@@ -704,7 +713,7 @@ class NemotronShortcutTextModel(nn.Module):
         return self.norm(hidden_states)
 
 
-class NemotronShortcutForCausalLM(nn.Module, SupportsPP, IsHybrid, SdsaKVCacheGrouping):
+class NemotronShortcutForCausalLM(nn.Module, SupportsPP, IsHybrid):
     hf_to_sonar_mapper = WeightsMapper(
         orig_to_new_prefix={
             "model.language_model.mtp.": None,  # consumed by NemotronShortcutMTP
@@ -792,6 +801,17 @@ class NemotronShortcutForCausalLM(nn.Module, SupportsPP, IsHybrid, SdsaKVCacheGr
     @classmethod
     def get_mamba_state_copy_func(cls) -> tuple[MambaStateCopyFunc, MambaStateCopyFunc]:
         return MambaStateCopyFuncCalculator.gated_delta_net_state_copy_func()
+
+    @classmethod
+    def get_packed_hybrid_block_size(
+        cls,
+        sonar_config: SonarConfig,
+        attn_page_size_1_token: int,
+        mamba_page_size: int,
+        alignment: int,
+    ) -> int | None:
+        # Block-outer rows of SDSA pages hold several GDP states each.
+        return packed_sdsa_block_size(sonar_config, attn_page_size_1_token, mamba_page_size, alignment)
 
     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
         return load_nemotron_shortcut_weights(
