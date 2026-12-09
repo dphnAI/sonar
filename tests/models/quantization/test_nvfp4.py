@@ -109,6 +109,8 @@ SM_100_NVFP4_BACKENDS = [
     "cutlass",
 ]
 
+SM_10X_ONLY_NVFP4_BACKENDS = ["flashinfer_cutedsl", "flashinfer_trtllm", "torch"]
+
 
 @pytest.mark.parametrize("model", ["nvidia/Llama-3.1-8B-Instruct-NVFP4"])
 @pytest.mark.parametrize("eager", EAGER)
@@ -125,8 +127,8 @@ SM_100_NVFP4_BACKENDS = [
     ],
 )
 def test_nvfp4(sonar_runner, model, eager, backend):
-    if backend == "flashinfer_cutedsl" and not (current_platform.is_device_capability_family(100)):
-        pytest.skip("The flashinfer_cutedsl backend is only supported on SM10x")
+    if backend in SM_10X_ONLY_NVFP4_BACKENDS and not (current_platform.is_device_capability_family(100)):
+        pytest.skip(f"The {backend} backend is only supported on SM10x")
 
     if not current_platform.has_device_capability(100) and backend in SM_100_NVFP4_BACKENDS:
         pytest.skip(f"The backend {backend} is not supported with current_platform.has_device_capability(100) == False")
