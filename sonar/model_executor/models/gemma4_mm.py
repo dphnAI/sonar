@@ -780,6 +780,8 @@ class Gemma4MultiModalProcessor(BaseMultiModalProcessor[Gemma4ProcessingInfo]):
                 validate_video_preprocessing_budget(video_tensor_bytes + 2 * estimated_bytes)
 
                 # Convert frames to PIL images
+                if isinstance(video_array, torch.Tensor):
+                    video_array = video_array.cpu().numpy()
                 if isinstance(video_array, np.ndarray):
                     frames = [PILImage.fromarray(video_array[i]) for i in range(video_array.shape[0])]
                 else:
