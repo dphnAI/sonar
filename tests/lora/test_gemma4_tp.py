@@ -55,7 +55,6 @@ def test_gemma4_lora(sonar_runner, gemma4_vision_lora_files):
     with sonar_runner(
         MODEL_PATH,
         max_model_len=1024,
-        enable_lora=True,
         enforce_eager=True,
         max_loras=4,
         limit_mm_per_prompt={"image": 1},
