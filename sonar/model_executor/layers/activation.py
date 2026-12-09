@@ -124,10 +124,7 @@ class SiluAndMul(CustomOp):
     # --8<-- [end:silu_and_mul]
 
     def __init__(self, *, compile_native: bool = True, enforce_enable: bool = False):
-        super().__init__(
-            enforce_enable=enforce_enable,
-            compile_native=compile_native,
-        )
+        super().__init__(enforce_enable=enforce_enable, compile_native=compile_native)
         if (
             current_platform.is_cuda_alike()
             or current_platform.is_xpu()
