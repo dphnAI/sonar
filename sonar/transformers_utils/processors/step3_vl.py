@@ -8,7 +8,13 @@ import torch
 from PIL import Image
 from torchvision import transforms
 from torchvision.transforms.functional import InterpolationMode
-from transformers import BatchFeature, ImageProcessingMixin, ProcessorMixin, TensorType
+from transformers import (
+    BatchFeature,
+    ImageProcessingMixin,
+    ProcessorMixin,
+    TensorType,
+)
+from transformers.image_transforms import to_pil_image
 
 from sonar.tokenizers import TokenizerLike
 
@@ -257,6 +263,7 @@ class Step3VLImageProcessor(ImageProcessingMixin):
     ) -> BatchFeature:
         if not isinstance(images, list):
             images = [images]
+        images = [to_pil_image(img) for img in images]
 
         split_images_data = self._split_images(images)
         pixel_values_lst = []
