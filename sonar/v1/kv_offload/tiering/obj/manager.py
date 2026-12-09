@@ -34,6 +34,7 @@ from sonar.v1.kv_offload.tiering.base import (
 from sonar.v1.kv_offload.tiering.deferred_setup import DeferredPrimaryRegionSetup
 from sonar.v1.kv_offload.tiering.obj.config import (
     AzureBlobStoreConfig,
+    InfiniaStoreConfig,
     ObjStoreConfig,
 )
 
@@ -62,9 +63,10 @@ _PROBE_DEV_ID: int = 0
 _CUOBJ_MAX_MEMORY_REG_SIZE_BYTES = 4 * 1024 * 1024 * 1024 - 64 * 1024
 
 # Object store client -> store_config schema.
-_CLIENTS: dict[str, type[ObjStoreConfig] | type[AzureBlobStoreConfig]] = {
+_CLIENTS: dict[str, type[ObjStoreConfig] | type[AzureBlobStoreConfig] | type[InfiniaStoreConfig]] = {
     "nixl-obj": ObjStoreConfig,
     "nixl-azure-blob": AzureBlobStoreConfig,
+    "nixl-infinia": InfiniaStoreConfig,
 }
 
 
@@ -131,7 +133,7 @@ class ObjAsyncLookupManager(AsyncLookupManager):
 
 
 class ObjectStoreSecondaryTierManager(DeferredPrimaryRegionSetup):
-    """Secondary tier for S3-compatible or Azure Blob storage.
+    """Secondary tier for S3-compatible, Azure Blob, or Infinia storage.
 
     Handles CPU DRAM <-> object storage transfers. GPU <-> CPU is managed by the
     primary tier. Object keys are formed as `{prefix}/{hash_shard}/{hash}.bin`.
@@ -169,7 +171,8 @@ class ObjectStoreSecondaryTierManager(DeferredPrimaryRegionSetup):
         access_mode: `read` serves loads but never writes blocks, `write`
             writes blocks but never serves loads, and `readwrite` (default)
             does both.
-        client: Object store client, either nixl-obj or nixl-azure-blob.
+        client: Object store client: nixl-obj, nixl-azure-blob, or
+            nixl-infinia.
 
         """
         super().__init__(
