@@ -48,6 +48,7 @@ from sonar.model_executor.layers.fused_moe.oracle.int_wna16 import (
 from sonar.model_executor.layers.fused_moe.oracle.mxfp4 import (
     TRITON_BACKENDS,
     Mxfp4MoeBackend,
+    _user_moe_activation_override,
     backend_to_kernel_cls,
     convert_gpt_oss_weight_to_mxfp4_moe_kernel_format,
     convert_weight_to_mxfp4_moe_kernel_format,
@@ -269,9 +270,11 @@ class QuarkMoEMethod(FusedMoEMethodBase):
         elif method_cls is QuarkW8A8Fp8MoEMethod:
             return QuarkW8A8Fp8MoEMethod(module.moe_config, weight_quant_key, activation_quant_key)
         elif method_cls is QuarkOCP_MX_MoEMethod:
-            # All OCP MX schemes (W4A16, W4A8, etc.) handled by QuarkOCP_MX_MoEMethod
-            # Backend selection happens inside via oracle
-            return QuarkOCP_MX_MoEMethod(module.moe_config, weight_quant_key, activation_quant_key)
+            return QuarkOCP_MX_MoEMethod(
+                module.moe_config,
+                weight_quant_key,
+                activation_quant_key,
+            )
         elif method_cls is QuarkW8A8Mxfp8MoEMethod:
             return QuarkW8A8Mxfp8MoEMethod(module.moe_config, weight_quant_key, activation_quant_key)
         elif method_cls is QuarkW8A8Int8MoEMethod:
@@ -1477,6 +1480,7 @@ class QuarkOCP_MX_MoEMethod(QuarkMoEMethod):
         activation_quant_key: QuantKey | None,
     ):
         super().__init__(moe, weight_quant_key, activation_quant_key)
+        self.moe_activation_override = _user_moe_activation_override()
         self.weight_dtype = next(
             dtype for dtype, quant_key in _WEIGHT_QUANT_KEY_MAP.items() if quant_key == weight_quant_key
         )
@@ -1698,6 +1702,7 @@ class QuarkOCP_MX_MoEMethod(QuarkMoEMethod):
                 w13_input_scale=layer.w13_input_scale,
                 w2_input_scale=layer.w2_input_scale,
                 activation=self.moe.activation,
+                activation_quant_key=self.moe_activation_override,
             )
         else:
             converted_weights = convert_weight_to_mxfp4_moe_kernel_format(
@@ -1710,6 +1715,7 @@ class QuarkOCP_MX_MoEMethod(QuarkMoEMethod):
                 w13_bias=w13_bias,
                 w2_bias=w2_bias,
                 activation=self.moe.activation,
+                activation_quant_key=self.moe_activation_override,
             )
         w13, w2, w13_scale, w2_scale, w13_bias, w2_bias = converted_weights
 

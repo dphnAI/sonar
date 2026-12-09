@@ -534,6 +534,57 @@ def test_deepseek_v4_flashinfer_cutlass_falls_through_to_w4a8(
     assert experts_cls is FlashInferExperts
 
 
+@pytest.mark.parametrize("backend", mxfp4_oracle.B12X_BACKENDS)
+def test_compressed_tensors_mxfp4_preserves_checkpoint_packing(backend) -> None:
+    """The shared b12x converter preserves packed CT and INC checkpoint bytes."""
+    generator = torch.Generator().manual_seed(0)
+    tensors = [
+        torch.randint(0, 256, shape, dtype=torch.uint8, generator=generator)
+        for shape in ((2, 64, 32), (2, 64, 16), (2, 64, 2), (2, 64, 1))
+    ]
+    w13, w2, s13, s2 = tensors
+    converted = mxfp4_oracle.convert_weight_to_mxfp4_moe_kernel_format(
+        mxfp4_backend=backend,
+        layer=torch.nn.Module(),
+        w13_weight=w13,
+        w2_weight=w2,
+        w13_weight_scale=s13,
+        w2_weight_scale=s2,
+    )
+    for actual, expected in zip(converted[:4], tensors):
+        assert actual.data_ptr() == expected.data_ptr()
+        assert torch.equal(actual, expected)
+
+
+@pytest.mark.parametrize(
+    "activation,strict,force_a16,expected",
+    [
+        ("default", False, False, list(mxfp4_oracle.B12X_BACKENDS)),
+        ("default", False, True, [Mxfp4MoeBackend.B12X_MXFP4_BF16]),
+        (None, False, False, [Mxfp4MoeBackend.B12X_MXFP4_BF16]),
+        ("mxfp8", True, False, [Mxfp4MoeBackend.B12X_MXFP4_MXFP8]),
+        ("mxfp4", True, False, []),
+    ],
+)
+def test_b12x_packed_mxfp4_precision_policy(
+    default_sonar_config,
+    monkeypatch,
+    activation,
+    strict,
+    force_a16,
+    expected,
+):
+    """b12x keeps its default precision while honoring explicit overrides."""
+    from sonar.config.quantization import QuantSpec, layer_target_spec_scope
+
+    monkeypatch.setitem(vars(mxfp4_oracle.envs), "SONAR_STRICT_QUANT_SCHEME", strict)
+    monkeypatch.setitem(vars(mxfp4_oracle.envs), "SONAR_B12X_MOE_FP4_FORCE_A16", force_a16)
+    spec = None if activation == "default" else QuantSpec(activation=activation)
+    with layer_target_spec_scope(spec):
+        key = mxfp4_oracle._resolve_activation_key(mxfp4_oracle.kMxfp4Dynamic)
+        assert mxfp4_oracle._get_requested_backends("b12x", key) == expected
+
+
 def test_b12x_mxfp4_falls_back_to_a16(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
