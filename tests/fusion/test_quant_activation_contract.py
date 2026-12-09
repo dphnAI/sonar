@@ -29,6 +29,7 @@ from sonar.model_executor.kernels.linear.fp8.cutlass import (
 )
 from sonar.model_executor.kernels.linear.fp8.flashinfer import (
     FlashInferFp8LinearKernel,
+    FlashInferTrtllmFp8BlockLinearKernel,
 )
 from sonar.model_executor.kernels.linear.fp8.pytorch import (
     PerTensorTorchFp8LinearKernel,
@@ -80,6 +81,7 @@ from sonar.platforms import current_platform
 SUPPORTING = {
     CutlassFp8LinearKernel,
     CutlassFp8BlockLinearKernel,
+    FlashInferTrtllmFp8BlockLinearKernel,
     FlashInferFp8LinearKernel,
     FlashInferCuteDslNvFp4LinearKernel,
     FlashInferCutlassNvFp4LinearKernel,

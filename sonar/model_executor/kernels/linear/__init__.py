@@ -52,6 +52,7 @@ from sonar.model_executor.kernels.linear.fp8.deep_gemm import (
 from sonar.model_executor.kernels.linear.fp8.flashinfer import (
     FlashInferFp8DeepGemmDynamicBlockLinearKernel,
     FlashInferFp8LinearKernel,
+    FlashInferTrtllmFp8BlockLinearKernel,
 )
 from sonar.model_executor.kernels.linear.fp8.humming import (
     HummingFp8LinearKernel,
@@ -347,6 +348,7 @@ _LINEAR_BACKEND_KERNEL_MAP: dict[str, set[type[LinearKernel]]] = {
         FlashInferCutedslMxfp8LinearKernel,
     },
     "flashinfer_trtllm": {
+        FlashInferTrtllmFp8BlockLinearKernel,
         FlashInferTrtllmMxfp8LinearKernel,
         FlashInferTrtllmNvFp4LinearKernel,
     },
@@ -538,6 +540,7 @@ _POSSIBLE_FP8_BLOCK_KERNELS: dict[PlatformEnum, list[type[Fp8BlockLinearKernel |
     PlatformEnum.CUDA: [
         FlashInferFp8DeepGemmDynamicBlockLinearKernel,
         DeepGemmFp8BlockLinearKernel,
+        FlashInferTrtllmFp8BlockLinearKernel,
         CutlassFp8BlockLinearKernel,
         B12xFp8BlockLinearKernel,
         MarlinFp8LinearKernel,
@@ -1555,6 +1558,7 @@ __all__ = [
     "_KernelT",
     "DeepGemmFp8BlockLinearKernel",
     "FlashInferFp8DeepGemmDynamicBlockLinearKernel",
+    "FlashInferTrtllmFp8BlockLinearKernel",
     "B12xFp8BlockLinearKernel",
     "B12xTensorFp8LinearKernel",
 ]
