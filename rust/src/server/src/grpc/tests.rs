@@ -39,7 +39,9 @@ use sonar_engine_core_client::mock_engine::{
 };
 use sonar_engine_core_client::protocol::decode_value;
 use sonar_engine_core_client::protocol::dtype::TensorDtype;
-use sonar_engine_core_client::protocol::handshake::{EngineCoreReadyResponse, KvEventsConfig};
+use sonar_engine_core_client::protocol::handshake::{
+    EngineCoreReadyResponse, KvEventsConfig, PrefixHashConfig,
+};
 use sonar_engine_core_client::protocol::kv_events::{
     BlockRemoved, BlockStored, ExternalBlockHash, ExtraKeyValue, KvCacheEvent, KvEventBatch,
 };
@@ -50,7 +52,7 @@ use sonar_engine_core_client::protocol::output::{
     EngineCoreFinishReason, EngineCoreOutput, EngineCoreOutputs, RequestBatchOutputs, StopReason,
     UtilityCallOutput,
 };
-use sonar_engine_core_client::protocol::request::EngineCoreRequest;
+use sonar_engine_core_client::protocol::request::{BlockHash, EngineCoreRequest};
 use sonar_engine_core_client::protocol::tensor::WireTensor;
 use sonar_engine_core_client::protocol::utility::{UtilityOutput, UtilityResultEnvelope};
 use sonar_engine_core_client::test_utils::{
@@ -2906,7 +2908,13 @@ async fn control_abort_resolves_external_id_and_empty_is_noop() {
 async fn control_reports_server_and_model_info() {
     let mut ready = default_ready_response();
     ready.effective_attention_block_size = Some(64);
-    let (inference_service, control_service, engine_health, _engine_task) =
+    ready.prefix_hash_config = Some(PrefixHashConfig {
+        hash_algo: "sha256".to_string(),
+        hash_block_size: DEFAULT_MOCK_BLOCK_SIZE,
+        none_hash: BlockHash(vec![0; 32]),
+        num_lookahead_tokens: 1,
+    });
+    let (generate_service, control_service, engine_health, _engine_task) =
         setup_grpc_service_with_engine_script(
             b"engine-grpc-info".to_vec(),
             ready,
@@ -2931,6 +2939,7 @@ async fn control_reports_server_and_model_info() {
         .into_inner();
     assert_eq!(server.engine_version, "test-sonar-version");
     assert_eq!(server.effective_attention_block_size, Some(64));
+    assert_eq!(server.num_hash_lookahead_tokens, Some(1));
     assert_eq!(server.api_version, "sonar");
     assert_eq!(server.proto_version, pb::VERSION);
     assert_eq!(server.instance_id, "test-instance");
@@ -3251,6 +3260,12 @@ async fn control_aggregates_multi_engine_capacity() {
         ready_0.enable_sleep_mode = true;
         ready_0.supports_draft_weight_updates = true;
         ready_0.effective_attention_block_size = Some(64);
+        ready_0.prefix_hash_config = Some(PrefixHashConfig {
+            hash_algo: "sha256".to_string(),
+            hash_block_size: DEFAULT_MOCK_BLOCK_SIZE,
+            none_hash: BlockHash(vec![0; 32]),
+            num_lookahead_tokens: 1,
+        });
 
         let mut ready_1 = default_ready_response();
         ready_1.max_model_len = 4_096;
@@ -3260,6 +3275,11 @@ async fn control_aggregates_multi_engine_capacity() {
         ready_1.pipeline_parallel_size = 3;
         ready_1.world_size = 12;
         ready_1.data_parallel_rank = start_rank + 1;
+        // Both engines hash blocks, but with different lookaheads.
+        ready_1.prefix_hash_config = Some(PrefixHashConfig {
+            num_lookahead_tokens: 2,
+            ..ready_0.prefix_hash_config.clone().expect("prefix hash config")
+        });
 
         let listener_fd = |address: &str| {
             let path = address.strip_prefix("ipc://").expect("IPC test endpoint");
@@ -3318,6 +3338,7 @@ async fn control_aggregates_multi_engine_capacity() {
         assert_eq!(server.max_model_len, 4_096);
         assert_eq!(server.total_kv_blocks, 30);
         assert!(server.effective_attention_block_size.is_none());
+        assert!(server.num_hash_lookahead_tokens.is_none());
         let rl = server.rl_capabilities.expect("RL capabilities");
         assert!(!rl.weight_transfer_enabled);
         assert!(rl.weight_transfer_backend.is_empty());
