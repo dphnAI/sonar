@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
-# Copyright 2024 The vLLM team.
+# Copyright 2024 The Sonar team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -58,6 +58,8 @@ class EmbeddingMixin(SonarModelForPooling, Base):
         assert pooler_config is not None
 
         self.pooler = DispatchPooler.for_embedding(pooler_config)
+        # Some base model checkpoints also ship a task head (gte-multilingual-base)
+        self.ignore_unexpected_prefixes.append("classifier.")
 
 
 class SequenceClassificationMixin(SupportsCrossEncoding, SonarModelForPooling, Base):
