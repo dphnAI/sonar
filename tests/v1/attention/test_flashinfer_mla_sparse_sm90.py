@@ -210,13 +210,13 @@ def test_builder_plans_only_rows_dispatched_to_mqa(monkeypatch, route, num_decod
 
 
 @pytest.mark.parametrize(
-    "num_decodes,num_tokens,resident",
+    "num_decodes,num_tokens,on_device",
     [(4, 4, False), (0, 4, True), (0, 4, False), (1, 4, False), (1, 4, True)],
-    ids=["decode", "resident_prefill", "staged_prefill", "mixed", "resident_mixed"],
+    ids=["decode", "device_prefill", "staged_prefill", "mixed", "device_mixed"],
 )
-def test_hisparse_forward_reads_physical_caches(monkeypatch, num_decodes, num_tokens, resident):
+def test_hisparse_forward_reads_physical_caches(monkeypatch, num_decodes, num_tokens, on_device):
     """With HiSparse the layer's paged KV holds stale rows for offloaded
-    pages: decode and resident-prefill rows must read the hot cache through
+    pages: decode and device-prefill rows must read the hot cache through
     HiSparse's physical indices, staged prefill rows the staging workspace,
     each through the state planned for those rows."""
     impl, _ = make_impl(0, "auto")
@@ -234,7 +234,7 @@ def test_hisparse_forward_reads_physical_caches(monkeypatch, num_decodes, num_to
             )
         ),
         "physical_kv_cache": MagicMock(return_value=hot),
-        "cache": MagicMock(return_value=SimpleNamespace(all_context_pages_resident=resident)),
+        "cache": MagicMock(return_value=SimpleNamespace(all_context_pages_on_device=on_device)),
         "stage_prefill_rows": MagicMock(
             return_value=(
                 staged,
@@ -269,7 +269,7 @@ def test_hisparse_forward_reads_physical_caches(monkeypatch, num_decodes, num_to
         expected_runs.append((state, hot, 7, num_decodes))
     if num_prefill:
         prefill_runs_on = prefill_state if num_decodes else state
-        if resident:
+        if on_device:
             expected_runs.append((prefill_runs_on, hot, 7, num_prefill))
         else:
             expected_runs.append((prefill_runs_on, staged, 2 * BLOCK_SIZE + 3, num_prefill))
@@ -282,7 +282,7 @@ def test_hisparse_forward_reads_physical_caches(monkeypatch, num_decodes, num_to
         assert ckv.untyped_storage().data_ptr() == cache.untyped_storage().data_ptr()
         assert fake.kv_indices[:rows].tolist() == [slot] * rows
     if num_prefill:
-        assert mocks["stage_prefill_rows"].called == (not resident)
+        assert mocks["stage_prefill_rows"].called == (not on_device)
 
 
 @pytest.mark.parametrize(

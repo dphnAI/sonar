@@ -1065,7 +1065,7 @@ class SparseMLACommonImpl(MLACommonBaseImpl[T], SharedTopkIndicesBuffer, Generic
         assert self.dcp_world_size == 1
         layer_index = self.index_group_index
         hot_cache = index_group.physical_kv_cache(layer_index).view(kv_c_and_k_pe_cache.dtype)
-        if num_decode_tokens >= num_tokens or index_group.cache(layer_index).all_context_pages_resident:
+        if num_decode_tokens >= num_tokens or index_group.cache(layer_index).all_context_pages_on_device:
             physical_topk, valid_counts = index_group.convert_logical_to_physical_topk(
                 layer_index,
                 topk,

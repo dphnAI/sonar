@@ -747,7 +747,7 @@ class FlashInferMLASparseSM90Impl(SparseMLACommonImpl[FlashInferMLASparseSM90Met
             num_decode_tokens = attn_metadata.num_decode_tokens
             hot_cache = index_group.physical_kv_cache(self.index_group_index)
             prefill_cache = hot_cache
-            if num_decode_tokens == num_tokens or index_group.cache(self.index_group_index).all_context_pages_resident:
+            if num_decode_tokens == num_tokens or index_group.cache(self.index_group_index).all_context_pages_on_device:
                 topk_slots, _ = index_group.convert_logical_to_physical_topk(
                     self.index_group_index,
                     topk_indices,

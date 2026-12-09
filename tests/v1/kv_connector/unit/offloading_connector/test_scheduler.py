@@ -97,7 +97,7 @@ from sonar.v1.core.sched.output import (
 )
 from sonar.v1.core.single_type_kv_cache_manager import (
     ChunkedLocalAttentionManager,
-    HiSparseSourceManager,
+    HiSparseHostManager,
     SlidingWindowManager,
 )
 from sonar.v1.hisparse.coordinator import get_hisparse_coordinator
@@ -4862,7 +4862,7 @@ def test_hisparse_host_block_id_does_not_flush_gpu_store(async_scheduling):
             make_kv_cache_group(
                 ["host"],
                 spec,
-                manager_config=HiSparseSourceManager.config(),
+                manager_config=HiSparseHostManager.config(),
                 host_resident=True,
             ),
             make_kv_cache_group(["indexer"], spec, role=KVCacheGroupRole.HISPARSE_INDEXER),
