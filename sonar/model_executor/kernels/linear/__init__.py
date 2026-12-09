@@ -65,6 +65,7 @@ from sonar.model_executor.kernels.linear.fp8.pytorch import (
     ChannelWiseTorchFp8LinearKernel,
     PerTensorTorchFp8LinearKernel,
     RowWiseTorchFp8LinearKernel,
+    TorchW8A16Fp8LinearKernel,
 )
 from sonar.model_executor.kernels.linear.fp8.rocm import (
     ROCmFp8LinearKernel,
@@ -388,6 +389,7 @@ _LINEAR_BACKEND_KERNEL_MAP: dict[str, set[type[LinearKernel]]] = {
         ChannelWiseTorchFp8LinearKernel,
         RowWiseTorchFp8LinearKernel,
         BlockWiseTorchFp8LinearKernel,
+        TorchW8A16Fp8LinearKernel,
         TorchMxFp4LinearKernel,
         TorchMxFp8LinearKernel,
         TorchNvFp4LinearKernel,
@@ -570,11 +572,12 @@ _POSSIBLE_WFP8A16_KERNELS: dict[PlatformEnum, list[type[Fp8LinearKernel]]] = {
         MarlinFp8LinearKernel,
     ],
     PlatformEnum.ROCM: [
-        # To be added
+        TorchW8A16Fp8LinearKernel,
     ],
     PlatformEnum.CPU: [
         CPUFp8W8A16BlockLinearKernel,
         CPUFp8ChannelWiseLinearKernel,
+        TorchW8A16Fp8LinearKernel,
     ],
     PlatformEnum.XPU: [
         XPUW8A16Fp8LinearKernel,
@@ -1495,6 +1498,7 @@ __all__ = [
     "CutlassInt8LinearKernel",
     "FlashInferFp8LinearKernel",
     "ChannelWiseTorchFp8LinearKernel",
+    "TorchW8A16Fp8LinearKernel",
     "PerTensorTorchFp8LinearKernel",
     "RowWiseTorchFp8LinearKernel",
     "ROCmFp8LinearKernel",

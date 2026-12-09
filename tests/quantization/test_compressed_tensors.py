@@ -21,6 +21,7 @@ from sonar.config.kernel import KernelConfig
 from sonar.forward_context import set_forward_context
 from sonar.model_executor.kernels.linear import (
     Fp8BlockLinearKernel,
+    TorchW8A16Fp8LinearKernel,
 )
 from sonar.model_executor.kernels.linear.fp8 import (
     MarlinFp8LinearKernel,
@@ -65,6 +66,7 @@ from sonar.model_executor.models.utils import WeightsMapper
 from sonar.platforms import current_platform
 from sonar.scalar_type import scalar_types
 from sonar.utils.import_utils import has_humming
+from sonar.utils.torch_utils import set_random_seed
 from sonar.v1.attention.backends.fa_utils import get_flash_attn_version
 from tests.models.utils import check_logprobs_close
 from tests.quantization.utils import load_model_without_sonar_runner
@@ -337,6 +339,60 @@ def test_compressed_tensors_fp8(monkeypatch, dist_init, workspace_init):
         hidden_states = model(input_ids, positions, None)
         logits = model.compute_logits(hidden_states)
     assert torch.isfinite(logits).all()
+
+
+@pytest.mark.skipif(
+    not current_platform.is_rocm(),
+    reason="TorchW8A16Fp8LinearKernel serves FP8 weight-only on ROCm",
+)
+@pytest.mark.parametrize("strategy", ["channel", "tensor"])
+@pytest.mark.parametrize("widths,k", [([768, 768], 1536), ([512, 256], 1024), ([1024], 384)])
+@override_parallel_groups(SingleRankGroup())
+def test_compressed_tensors_w8a16_fp8_torch_kernel(default_sonar_config, strategy, widths, k):
+    """FP8 weight-only checkpoints dequantize the (K, N) weight the scheme
+    hands over, scaling each output channel. The square fused layer catches a
+    scale applied along K, which a shape check would miss."""
+    default_sonar_config.model_config = ModelConfig(dtype="bfloat16")
+    n = sum(widths)
+    weights = QuantizationArgs(num_bits=8, type="float", strategy=strategy, symmetric=True)
+    config = CompressedTensorsConfig.from_config({"format": "float-quantized", "config_groups": {}})
+    scheme = config._get_scheme_from_parts(weights, None)
+    assert isinstance(scheme, CompressedTensorsW8A16Fp8)
+
+    set_random_seed(0)
+    layer = torch.nn.Module()
+    with torch.device(current_platform.device_type):
+        scheme.create_weights(
+            layer,
+            input_size_per_partition=k,
+            output_partition_sizes=widths,
+            input_size=k,
+            output_size=n,
+            params_dtype=torch.bfloat16,
+            weight_loader=None,
+        )
+        if strategy == "channel":
+            layer.weight_scale.copy_(torch.rand(n, 1) * 1e-2 + 1e-3)
+            channel_scale = layer.weight_scale.view(-1)
+        else:
+            shard_scales = torch.rand(len(widths)) * 1e-2 + 1e-3
+            layer.weight_scale.copy_(shard_scales)
+            channel_scale = shard_scales.repeat_interleave(torch.tensor(widths))
+        layer.weight.copy_(torch.randn(n, k).to(torch.float8_e4m3fn))
+        x = torch.randn(16, k, dtype=torch.bfloat16)
+    assert isinstance(scheme.linear_kernel, TorchW8A16Fp8LinearKernel)
+    ref_weight = layer.weight.float() * channel_scale[:, None]
+
+    scheme.process_weights_after_loading(layer)
+
+    assert layer.weight.shape == (n, k)
+    assert torch.equal(layer.weight, ref_weight.to(torch.bfloat16))
+    torch.testing.assert_close(
+        scheme.apply_weights(layer, x).float(),
+        x.float() @ ref_weight.t(),
+        atol=2e-2,
+        rtol=2e-2,
+    )
 
 
 def test_compressed_tensors_w8a8_fp8_moe_forwards_swiglu_params():
