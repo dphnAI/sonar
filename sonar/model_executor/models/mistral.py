@@ -24,7 +24,7 @@ from sonar.model_executor.models.llama import (
     LlamaModel,
 )
 from sonar.sequence import IntermediateTensors
-from sonar.v1.attention.backend import AttentionType
+from sonar.v1.attention.backend import AttentionBackend, AttentionType
 
 from .utils import AutoWeightsLoader
 
@@ -86,6 +86,7 @@ class MistralAttention(LlamaAttention):
         cache_config: CacheConfig | None = None,
         prefix: str = "",
         attn_type: str = AttentionType.DECODER,
+        attn_backend: type[AttentionBackend] | None = None,
     ) -> None:
         super().__init__(
             config=config,
@@ -99,6 +100,7 @@ class MistralAttention(LlamaAttention):
             cache_config=cache_config,
             prefix=prefix,
             attn_type=attn_type,
+            attn_backend=attn_backend,
         )
 
         llama_4_scaling_config: dict[str, int | float | str] | None = getattr(config, "llama_4_scaling", None)
