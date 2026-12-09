@@ -56,6 +56,10 @@ except ImportError as e:
 
 try:
     import sonar._C  # noqa: F401
+except ModuleNotFoundError:
+    # sonar._C only holds the Octave KV cache kernels on ROCm and is not built
+    # unless gfx942 or gfx1100 is targeted.
+    pass
 except ImportError as e:
     log_extension_import_failure("sonar._C", e, target_logger=logger)
 
@@ -671,9 +675,11 @@ class RocmPlatform(Platform):
     @classmethod
     def import_kernels(cls) -> None:
         """Import ROCm-specific kernels."""
-        super().import_kernels()
-
         import contextlib
+
+        # sonar._C is imported at module load, where its absence is expected.
+        with contextlib.suppress(ImportError):
+            import sonar._moe_C_stable_libtorch  # noqa: F401
 
         # Import ROCm-specific extension
         with contextlib.suppress(ImportError):

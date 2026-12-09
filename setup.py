@@ -1536,7 +1536,8 @@ if _build_custom_ops():
         # MLX/nanobind paged-attention Metal kernel (sonar/metal/metal/_paged_ops).
         ext_modules.append(CMakeExtension(name="sonar.metal.metal._paged_ops", py_limited_api=False))
     if _is_hip():
-        ext_modules.append(CMakeExtension(name="sonar._C"))
+        # Only built when an Octave KV cache arch is targeted.
+        ext_modules.append(CMakeExtension(name="sonar._C", optional=True))
     if _is_cuda() or _is_hip():
         ext_modules.append(CMakeExtension(name="sonar._C_stable_libtorch"))
         ext_modules.append(CMakeExtension(name="sonar._moe_C_stable_libtorch"))
