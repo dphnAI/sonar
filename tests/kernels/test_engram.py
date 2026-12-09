@@ -30,6 +30,7 @@ from sonar.models.deepseek_v41.common.engram import (
 from sonar.models.deepseek_v41.quant_config import DeepseekV4FP8Config
 from sonar.platforms import current_platform
 from sonar.transformers_utils.configs.deepseek_v41 import DeepseekV41Config
+from sonar.utils import host_memory
 from sonar.utils.torch_utils import set_default_torch_dtype
 
 
@@ -986,7 +987,7 @@ def test_engram_use_thp_lookup_and_fallback(monkeypatch, register_fails, use_thp
     monkeypatch.setattr(engram_ops, "get_tensor_model_parallel_world_size", lambda: 1)
     monkeypatch.setattr(engram_ops, "get_tensor_model_parallel_rank", lambda: 0)
     if register_fails:
-        monkeypatch.setattr(torch.cuda.cudart(), "cudaHostRegister", lambda *_: SimpleNamespace(value=1))
+        monkeypatch.setattr(host_memory._cudart(), "cudaHostRegister", lambda *_: 1)
     rows, dim = 32769, 64
     with torch.device("cuda"):
         layer = ParallelEngramEmbedding(rows, dim, (rows,), cpu_offload=True, use_thp=use_thp)

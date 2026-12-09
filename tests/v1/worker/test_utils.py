@@ -30,6 +30,7 @@ from sonar.model_executor.layers.attention.sparse_mla_attention import (
 )
 from sonar.model_executor.layers.mamba.mamba_mixer2 import MambaMixer2
 from sonar.platforms import current_platform
+from sonar.utils import host_memory
 from sonar.utils.mem_constants import GiB_bytes
 from sonar.utils.mem_utils import MemorySnapshot
 from sonar.v1.core.kv_cache_planning import get_kv_cache_config_from_groups
@@ -431,9 +432,10 @@ def test_shared_host_pool_tracks_successful_registrations(monkeypatch, fail_regi
         lambda *args: ((0, page), (page, 3 * page)),
     )
     cudart = MagicMock()
-    cudart.cudaHostRegister.side_effect = [SimpleNamespace(value=int(fail_registration == i)) for i in (1, 2)]
-    cudart.cudaHostUnregister.return_value = SimpleNamespace(value=0)
-    monkeypatch.setattr(torch.cuda, "cudart", lambda: cudart)
+    cudart.cudaHostRegister.side_effect = [int(fail_registration == i) for i in (1, 2)]
+    cudart.cudaHostUnregister.return_value = 0
+    cudart.cudaGetErrorString.return_value = "invalid argument"
+    monkeypatch.setattr(host_memory, "_cudart", lambda: cudart)
     config = SimpleNamespace(
         instance_id="test",
         parallel_config=SimpleNamespace(data_parallel_index=0, local_world_size=1),

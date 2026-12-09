@@ -16,7 +16,12 @@ import torch
 
 from sonar.logger import init_logger
 from sonar.platforms import current_platform
-from sonar.utils.host_memory import exclude_from_core_dump, pin_tensor
+from sonar.utils.host_memory import (
+    exclude_from_core_dump,
+    host_error_text,
+    pin_tensor,
+    unregister_host_range,
+)
 from sonar.utils.math_utils import round_up
 from sonar.utils.numa_utils import get_libnuma
 from sonar.utils.torch_utils import get_accelerator_view_from_cpu_tensor
@@ -112,9 +117,8 @@ def _check_pages(address: int, num_bytes: int, node: int | None, huge: bool) -> 
 
 def _unregister(mapping: mmap.mmap, pointer: int) -> None:
     # Keeps the mapping alive until CUDA has released the registration.
-    cudart = torch.cuda.cudart()
-    if (result := cudart.cudaHostUnregister(pointer)).value != 0:
-        logger.warning("Engram pool cudaHostUnregister failed: %s", result)
+    if (err := unregister_host_range(pointer)) != 0:
+        logger.warning("Engram pool cudaHostUnregister failed: %s", host_error_text(err))
 
 
 # Not in Python's mmap module yet (Linux 6.1+).

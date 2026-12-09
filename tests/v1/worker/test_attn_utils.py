@@ -33,6 +33,7 @@ from sonar.config import ModelConfig, SonarConfig
 from sonar.config.attention import HiSparseConfig
 from sonar.config.compilation import CompilationConfig, CUDAGraphMode
 from sonar.models.kimi_k3.common.dsa_cache import SelfAddressedMLASpec
+from sonar.utils import host_memory
 from sonar.v1.attention.backend import AttentionBackend, AttentionCGSupport, MultipleOf
 from sonar.v1.core.kv_cache_planning import get_kv_cache_groups
 from sonar.v1.core.kv_cache_utils import KVCacheBlockCopy
@@ -720,9 +721,9 @@ def test_init_hisparse_rolls_back_host_pool(monkeypatch, failure_phase, shared):
     region = _FakeSharedHostRegion()
     registered = torch.empty(4096, dtype=torch.int8)
     cudart = MagicMock()
-    cudart.cudaHostUnregister.return_value.value = 0
+    cudart.cudaHostUnregister.return_value = 0
     monkeypatch.setattr(torch.accelerator, "synchronize", lambda: None)
-    monkeypatch.setattr(torch.cuda, "cudart", lambda: cudart)
+    monkeypatch.setattr(host_memory, "_cudart", lambda: cudart)
     sonar_config = SimpleNamespace(
         cache_config=SimpleNamespace(get_resolved_kv_cache_layout=lambda: KVCacheLayout.BLHNC),
         scheduler_config=SimpleNamespace(max_num_seqs=1),
