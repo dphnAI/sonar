@@ -121,7 +121,7 @@ class WorkerSentinel:
         groups = [get_dp_group(), get_tp_group(), get_pp_group()]
         if parallel_config.enable_expert_parallel:
             groups.append(get_ep_group())
-        if parallel_config.enable_eplb:
+        if parallel_config.enable_eplb and parallel_config.eplb_config.rebalance:
             groups.append(get_eplb_group())
         for group in groups:
             if group.world_size > 1:
@@ -166,7 +166,11 @@ class WorkerSentinel:
             for ep_rank in compute_dead_ep_ranks(params["dead_dp_ranks"], tp_size, pcp_size):
                 all2all_manager.update_mask(ep_rank, masked=True)
 
-            if self.worker.parallel_config.enable_eplb and not self.worker.model_runner.eep_eplb_suppressed:
+            if (
+                self.worker.parallel_config.enable_eplb
+                and self.worker.parallel_config.eplb_config.rebalance
+                and not self.worker.model_runner.eep_eplb_suppressed
+            ):
                 self._reinit_eplb_groups(store, round_key)
         if self.worker.parallel_config.tensor_parallel_size > 1:
             # The per-step TP barrier (dp_utils) leaves the group in a

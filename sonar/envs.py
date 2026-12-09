@@ -234,6 +234,7 @@ if TYPE_CHECKING:
     ] = "relax"
     SONAR_USE_FUSED_MOE_GROUPED_TOPK: bool = True
     SONAR_MOE_SKIP_PADDING: bool = True
+    SONAR_DSV41_EXPERT_COUNTS: str = ""
     SONAR_STEP5_SHARD_SP_SHARED_EXPERT: bool = False
     SONAR_KIMI_K3_SHARD_SP_SHARED_EXPERT: bool = False
     SONAR_KIMI_K3_HYBRID_EP_MOE: bool = False
@@ -1569,6 +1570,12 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Under DP, TRT-LLM block-FP8/MXFP8 monolithic MoE then takes Sonar's
     # routing instead of routing from logits; 0 restores the kernel's routing.
     "SONAR_MOE_SKIP_PADDING": lambda: bool(int(os.getenv("SONAR_MOE_SKIP_PADDING", "1"))),
+    # DeepSeek-V4.1 on ROCm with the AITER MegaMoE experts: a directory to write
+    # each DP rank's routed-expert load into (`expert_counts_dp<rank>.npz`,
+    # rewritten every 60 s and at exit), the input of the expert placement
+    # planner `python -m sonar.models.deepseek_v41.amd.expert_placement_plan`.
+    # Empty: nothing is counted.
+    "SONAR_DSV41_EXPERT_COUNTS": lambda: os.getenv("SONAR_DSV41_EXPERT_COUNTS", ""),
     # Step5 SP dense/shared MLPs: opt into TP-sharded weights with AG/RS
     # instead of replicated weights and local-token computation.
     "SONAR_STEP5_SHARD_SP_SHARED_EXPERT": lambda: bool(int(os.getenv("SONAR_STEP5_SHARD_SP_SHARED_EXPERT", "0"))),
@@ -2230,6 +2237,9 @@ def compile_factors() -> dict[str, object]:
         "SONAR_USE_MODELSCOPE",
         "SONAR_RINGBUFFER_WARNING_INTERVAL",
         "SONAR_DEBUG_DUMP_PATH",
+        # Expert-load dump directory; the counting runs in eager or CUDA graph
+        # regions only (DeepSeek-V4.1 on ROCm is not torch.compiled).
+        "SONAR_DSV41_EXPERT_COUNTS",
         "SONAR_PORT",
         "SONAR_CACHE_ROOT",
         # Runtime memory-plan persistence; does not affect compiled graphs.
