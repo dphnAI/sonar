@@ -21,7 +21,7 @@ use crate::{EngineLabels, U64Counter, U64Gauge};
 /// fixed-size array keys check each metric's label count when decoding.
 ///
 /// Original Python definition: `SimpleCPUOffloadStats` in
-/// `sonar/v1/simple_kv_offload/metrics.py`.
+/// `vllm/v1/simple_kv_offload/metrics.py`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct SimpleCpuOffloadStats {
     pub data: SimpleCpuOffloadData,
@@ -181,7 +181,7 @@ mod tests {
     #[test]
     fn simple_cpu_offload_stats_are_recorded_into_simple_kv_offload_metrics() {
         let metrics = Metrics::new();
-        let handles = metrics.scheduler.resolve_handles("model", 0);
+        let handles = metrics.scheduler.resolve_handles("model", 0, Default::default());
         // Series of one family render in hash order, so sort them.
         let simple_kv_offload_series = || {
             metrics

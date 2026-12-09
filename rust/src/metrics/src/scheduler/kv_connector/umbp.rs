@@ -31,7 +31,7 @@ pub struct UmbpOperationCounts {
 /// decoding as UMBP.
 ///
 /// Original Python definition: `UMBPStoreConnectorStats` in
-/// `sonar/distributed/kv_transfer/kv_connector/v1/umbp/stats.py`.
+/// `vllm/distributed/kv_transfer/kv_connector/v1/umbp/stats.py`.
 ///
 /// [`MooncakeStats`]: super::MooncakeStats
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -124,7 +124,7 @@ mod tests {
     #[test]
     fn umbp_stats_are_recorded_into_umbp_transfer_metrics() {
         let metrics = Metrics::new();
-        let handles = metrics.scheduler.resolve_handles("model", 0);
+        let handles = metrics.scheduler.resolve_handles("model", 0, Default::default());
         // Series of one family render in hash order, so sort them.
         let umbp_series = || {
             metrics
