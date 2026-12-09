@@ -20,6 +20,7 @@ from sonar.model_executor.layers.quantization.utils.w8a8_utils import (
     CUTLASS_BLOCK_FP8_SUPPORTED,
     cutlass_fp8_supported,
 )
+from sonar.platforms import current_platform
 
 from .base import (
     Fp8LinearKernel,
@@ -175,6 +176,9 @@ class CutlassFp8BlockLinearKernel(Fp8BlockLinearKernel):
                 False,
                 ("Supports only dynamic per token group activation quantization with group_shape=(1,128)."),
             )
+        n, k = config.weight_shape
+        if current_platform.is_device_capability_family(120) and (n % 128 != 0 or k % 128 != 0):
+            return False, f"SM12x needs N and K divisible by 128, got N={n}, K={k}."
         return True, None
 
     def apply_block_scaled_mm(
