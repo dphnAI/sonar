@@ -615,7 +615,7 @@ async fn collect_output_rejects_partial_sampling_mask() {
         spec_decode_metrics: None,
         weight_versions: WeightVersions::new(None, 2),
         routed_experts: Default::default(),
-        pooling_output: None,
+        aux_objects: None,
         timestamps: Default::default(),
     };
 

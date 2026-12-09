@@ -7,7 +7,7 @@ use llm_multimodal::MediaContentPart;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use serde_with::DefaultOnNull;
-use sonar_engine_core_client::protocol::output::StopReason;
+use sonar_engine_core_client::protocol::output::{AuxObject, StopReason};
 use sonar_engine_core_client::protocol::request::ReasoningParserKwargs;
 use sonar_llm::WeightVersionSpan;
 use sonar_text::SamplingParams;
@@ -136,6 +136,9 @@ pub(super) struct GenerateResponseChoice {
     pub routed_experts: Option<String>,
     pub sampling_mask: Option<Vec<Vec<u32>>>,
     pub weight_versions: Option<Vec<WeightVersionSpan>>,
+    /// Listing of the auxiliary outputs in the object store, set when the
+    /// engine writes them there.
+    pub aux_objects: Option<Vec<AuxObject>>,
 }
 
 /// Mirrors the Python Sonar `GenerateResponseStreamChoice` class.
@@ -155,6 +158,9 @@ pub(super) struct GenerateResponseStreamChoice {
     pub sampling_mask: Option<Vec<Vec<u32>>>,
     /// Set on the final chunk only; covers the whole output.
     pub weight_versions: Option<Vec<WeightVersionSpan>>,
+    /// Listing of the auxiliary outputs in the object store, set on the final
+    /// chunk when the engine writes them there.
+    pub aux_objects: Option<Vec<AuxObject>>,
 }
 
 /// Mirrors the Python Sonar `GenerateStreamResponse` class.

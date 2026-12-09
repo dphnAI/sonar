@@ -2084,6 +2084,10 @@ class EngineCoreProc(EngineCore):
             is_kv_consumer=(
                 self.sonar_config.kv_transfer_config is not None and self.sonar_config.kv_transfer_config.is_kv_consumer
             ),
+            writes_aux_objects=(
+                self.sonar_config.aux_output_config.enabled
+                and self.sonar_config.aux_output_config.object_key_prefix is not None
+            ),
             max_mm_embeds_per_request=getattr(self.scheduler, "max_mm_embeds_per_request", None),
             device_type=self.sonar_config.device_config.device_type,
             kv_connectors=(
