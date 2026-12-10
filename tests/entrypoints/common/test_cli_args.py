@@ -198,6 +198,13 @@ def test_rust_grpc_port_accepts_frontend_launch(sonar_parser, monkeypatch, port,
     assert args.grpc_port == port
 
 
+def test_rust_grpc_port_accepts_auto(sonar_parser, monkeypatch):
+    """`auto` is resolved after these checks, to Rust for `--grpc-port`."""
+    monkeypatch.setenv("SONAR_USE_RUST_FRONTEND", "auto")
+    args = sonar_parser.parse_args(["serve", "--grpc-port", "50051"])
+    validate_parsed_serve_args(args)
+
+
 @pytest.mark.parametrize(
     "rust_enabled, extra_args, port",
     [

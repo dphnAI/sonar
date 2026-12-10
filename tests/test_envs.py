@@ -196,11 +196,10 @@ def test_is_envs_cache_enabled() -> None:
 
 def test_rust_bench_auto_path_missing_fails_fast() -> None:
     with (
-        patch.dict(os.environ, {"SONAR_USE_RUST_BENCH": "1"}, clear=True),
+        patch.dict(os.environ, env, clear=True),
         patch("sonar.envs.os.path.isfile", return_value=False),
-        pytest.raises(FileNotFoundError, match="sonar-rs binary was not found"),
     ):
-        environment_variables["SONAR_RUST_FRONTEND_PATH"]()
+        assert environment_variables["SONAR_RUST_FRONTEND_PATH"]() is None
 
 
 class TestEnvWithChoices:

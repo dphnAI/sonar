@@ -331,6 +331,67 @@ def _decisions_read_strategy(model_config: "ModelConfig | None") -> str | None:
     return strategy.__name__
 
 
+def rust_frontend_args(args: argparse.Namespace, model_config: "ModelConfig | None") -> dict[str, Any]:
+    """The `--args-json` object for `sonar-rs frontend`: the non-default
+    arguments and the settings Python resolves for it."""
+    from sonar.entrypoints.common.startup import jsonify_non_default_args
+
+    args_dict = jsonify_non_default_args(
+        args,
+        exclude={
+            "api_server_count",
+            # Python passes the bootstrapped engine range explicitly.
+            "data_parallel_rank",
+            "data_parallel_external_lb",
+            "data_parallel_hybrid_lb",
+        },
+    )
+
+    # `model_tag` is the positional `sonar serve` model argument. When the
+    # model is supplied only through `--config`, argparse populates `model`
+    # while leaving `model_tag` unset. The Rust frontend requires
+    # `model_tag` in its JSON bootstrap payload, so use the resolved model
+    # as a fallback.
+    model_tag = getattr(args, "model_tag", None) or getattr(args, "model", None)
+    if model_tag is not None:
+        args_dict["model_tag"] = model_tag
+
+    if (strategy := _decisions_read_strategy(model_config)) is not None:
+        args_dict["decisions_read_strategy"] = strategy
+
+    # Object storage models (s3://, gs://, az://) have their config and
+    # tokenizer pulled into a local directory, which the Rust frontend can
+    # read; it can't read the object storage URI. Keep serving the URI as
+    # the model name, like the Python frontend.
+    if model_config is not None and model_config.model_weights:
+        args_dict["model_tag"] = model_config.model
+        args_dict.setdefault("served_model_name", [model_config.served_model_name])
+
+    # The Rust `frontend` subcommand parses --args-json via serde_json,
+    # which bypasses clap and therefore ignores any `#[arg(env = ...)]`
+    # declarations on SharedRuntimeArgs fields. Forward the env-driven
+    # values explicitly so SONAR_ENGINE_READY_TIMEOUT_S and
+    # SONAR_HTTP_TIMEOUT_KEEP_ALIVE behave the same on both Python and Rust
+    # frontends.
+    args_dict["engine_ready_timeout_secs"] = envs.SONAR_ENGINE_READY_TIMEOUT_S
+    args_dict["http_timeout_keep_alive"] = envs.SONAR_HTTP_TIMEOUT_KEEP_ALIVE
+    for key, name in _RUST_FRONTEND_ENV_ARGS.items():
+        if key in args_dict or not envs.is_set(name):
+            continue
+        value = getattr(envs, name)
+        # An unset value is left out. Every other value is passed as is,
+        # off values included: the Rust frontend's argument types decide
+        # which values it implements.
+        if value is None or value == "":
+            continue
+        # JSON has no infinity; Rust reads a too long interval as never.
+        if value == math.inf:
+            value = sys.float_info.max
+        args_dict[key] = value
+
+    return args_dict
+
+
 class RustFrontendProcessManager:
     """Manages a single Rust frontend subprocess.
 
@@ -386,78 +447,6 @@ class RustFrontendProcessManager:
             inherited_fds.append(grpc_fd)
         if stats_update_address is not None:
             cmd.extend(["--coordinator-address", stats_update_address])
-        from sonar.entrypoints.common.startup import jsonify_non_default_args
-
-        args_dict = jsonify_non_default_args(
-            args,
-            exclude={
-                "api_server_count",
-                # Python passes the bootstrapped engine range explicitly.
-                "data_parallel_rank",
-                "data_parallel_external_lb",
-                "data_parallel_hybrid_lb",
-            },
-        )
-
-        # Export only the public, resolved receipt configuration. Opt-in is
-        # explicit; environment defaults must not enable the frontend by accident.
-        from dataclasses import asdict
-
-        from sonar.config.dphn import DphnNetworkConfig
-
-        dphn_enabled = bool(getattr(args, "dphn_network", False))
-        dphn_config = DphnNetworkConfig.resolve(dphn_enabled, getattr(args, "dphn_network_config", None))
-        if dphn_config is not None:
-            args_dict["dphn_network"] = True
-            args_dict["dphn_network_config"] = asdict(dphn_config)
-            # A frontend binary without receipt support would ignore the JSON
-            # keys; the explicit flag makes it fail closed instead.
-            cmd.append("--require-dphn-network")
-        else:
-            args_dict.pop("dphn_network_config", None)
-
-        # `model_tag` is the positional `sonar serve` model argument. When the
-        # model is supplied only through `--config`, argparse populates `model`
-        # while leaving `model_tag` unset. The Rust frontend requires
-        # `model_tag` in its JSON bootstrap payload, so use the resolved model
-        # as a fallback.
-        model_tag = getattr(args, "model_tag", None) or getattr(args, "model", None)
-        if model_tag is not None:
-            args_dict["model_tag"] = model_tag
-
-        if (strategy := _decisions_read_strategy(model_config)) is not None:
-            args_dict["decisions_read_strategy"] = strategy
-
-        # Object storage models (s3://, gs://, az://) have their config and
-        # tokenizer pulled into a local directory, which the Rust frontend can
-        # read; it can't read the object storage URI. Keep serving the URI as
-        # the model name, like the Python frontend.
-        if model_config is not None and model_config.model_weights:
-            args_dict["model_tag"] = model_config.model
-            args_dict.setdefault("served_model_name", [model_config.served_model_name])
-
-        # The Rust `frontend` subcommand parses --args-json via serde_json,
-        # which bypasses clap and therefore ignores any `#[arg(env = ...)]`
-        # declarations on SharedRuntimeArgs fields. Forward the env-driven
-        # values explicitly so SONAR_ENGINE_READY_TIMEOUT_S and
-        # SONAR_HTTP_TIMEOUT_KEEP_ALIVE behave the same on both Python and Rust
-        # frontends.
-        args_dict["engine_ready_timeout_secs"] = envs.SONAR_ENGINE_READY_TIMEOUT_S
-        args_dict["http_timeout_keep_alive"] = envs.SONAR_HTTP_TIMEOUT_KEEP_ALIVE
-        for key, name in _RUST_FRONTEND_ENV_ARGS.items():
-            if key in args_dict or not envs.is_set(name):
-                continue
-            value = getattr(envs, name)
-            # An unset value is left out. Every other value is passed as is,
-            # off values included: the Rust frontend's argument types decide
-            # which values it implements.
-            if value is None or value == "":
-                continue
-            # JSON has no infinity; Rust reads a too long interval as never.
-            if value == math.inf:
-                value = sys.float_info.max
-            args_dict[key] = value
-
         # `--log-level` and `--logging-config` default to
         # argparse.SUPPRESS, so get_non_default_args() never sees them;
         # cli/main.py has already merged them into `args.logging_config`.
@@ -476,6 +465,7 @@ class RustFrontendProcessManager:
                     "Python logging only, not to the Rust frontend's logs."
                 )
 
+        args_dict = rust_frontend_args(args, model_config)
         args_json = json.dumps(args_dict, sort_keys=True)
         cmd.extend(["--args-json", args_json])
 

@@ -19,6 +19,7 @@ from sonar.entrypoints.common.stale_rust_frontend import warn_if_rust_frontend_s
 from sonar.entrypoints.common.startup import SONAR_SUBCMD_PARSER_EPILOG
 from sonar.entrypoints.launchers.api_server.entry import run_server, setup_server
 from sonar.entrypoints.launchers.dp_supervisor import run_dp_supervisor
+from sonar.entrypoints.launchers.frontend_selection import select_frontend
 from sonar.entrypoints.launchers.launcher import create_server_socket
 from sonar.logger import init_logger
 from sonar.reasoning import ReasoningParserManager
@@ -44,6 +45,17 @@ Search by using: `--help=<ConfigGroup>` to explore options by section (e.g.,
 --help=ModelConfig, --help=Frontend)
   Use `--help=all` to show all available flags at once.
 """
+
+
+def starts_headless(args: argparse.Namespace) -> bool:
+    """Whether `sonar serve` runs `run_headless`, which launches no frontend.
+
+    `ServeSubcommand.cmd` routes with it, after filling in the default
+    `--api-server-count` (at least 1), and `validate` hands it to the frontend
+    selection before that."""
+    if getattr(args, "grpc", False) or args.data_parallel_multi_port_external_lb:
+        return False
+    return args.headless or (args.api_server_count is not None and args.api_server_count < 1)
 
 
 class ServeSubcommand(CLISubcommand):
@@ -138,7 +150,7 @@ class ServeSubcommand(CLISubcommand):
 
         if is_multi_port:
             run_dp_supervisor(args)
-        elif args.api_server_count < 1:
+        elif starts_headless(args):
             run_headless(args)
         elif args.api_server_count > 1 or rust_frontend_path:
             run_multi_api_server(args)
@@ -148,7 +160,11 @@ class ServeSubcommand(CLISubcommand):
             uvloop.run(run_server(args))
 
     def validate(self, args: argparse.Namespace) -> None:
+        # The checks read `SONAR_USE_RUST_FRONTEND` only to refuse a forced `0`,
+        # so they can run before `auto` is resolved; everything after reads the
+        # resolved value.
         validate_parsed_serve_args(args)
+        select_frontend(args, headless=starts_headless(args))
 
     def subparser_init(self, subparsers: argparse._SubParsersAction) -> FlexibleArgumentParser:
         serve_parser = subparsers.add_parser(
