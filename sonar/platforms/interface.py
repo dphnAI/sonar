@@ -1248,6 +1248,14 @@ class Platform:
         return "sonar.distributed.device_communicators.base_device_communicator.DeviceCommunicatorBase"  # noqa
 
     @classmethod
+    def kv_cache_transient_reserve_bytes(cls, sonar_config: "SonarConfig") -> int:
+        """Bytes of torch memory growth to keep free for serving transients
+        when sizing the KV cache from the profile run (without the extensible
+        KV cache), at least. The sizing keeps the larger of this and the
+        profiled peak. 0: the profiled peak alone."""
+        return 0
+
+    @classmethod
     def supports_eplb(cls) -> bool:
         """Whether this platform can run expert parallel load balancing."""
         return cls._enum in (PlatformEnum.CUDA, PlatformEnum.ROCM, PlatformEnum.XPU)
