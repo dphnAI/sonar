@@ -987,8 +987,8 @@ def test_flashinfer_xqa_bmm1_scale_matches_decode_q_dtype():
     impl.scale = 0.5
     impl.kv_cache_dtype = "fp8"
 
-    assert impl.get_xqa_bmm1_scale(MockLayer, torch.bfloat16) == 1.5
-    assert impl.get_xqa_bmm1_scale(MockLayer, torch.float8_e4m3fn) == 3.0
+    assert impl.get_bmm1_scale(MockLayer, torch.bfloat16) == 1.5
+    assert impl.get_bmm1_scale(MockLayer, torch.float8_e4m3fn) == 3.0
 
 
 @pytest.mark.skipif(
