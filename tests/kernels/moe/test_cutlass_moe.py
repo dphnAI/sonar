@@ -505,7 +505,7 @@ def test_cutlass_mxfp4_oracle_matches_direct_kernel(monkeypatch, workspace_init)
         assert backend == mxfp4_oracle.Mxfp4MoeBackend.CUTLASS_MXFP4_MXFP4
 
         w13, w2, w13_scale, w2_scale, _, _ = mxfp4_oracle.convert_weight_to_mxfp4_moe_kernel_format(
-            backend, torch.nn.Module(), w1, w2, w1_scale, w2_scale
+            backend, experts_cls, torch.nn.Module(), w1, w2, w1_scale, w2_scale
         )
         kernel = mxfp4_oracle.make_mxfp4_moe_kernel(
             mxfp4_oracle.make_mxfp4_moe_quant_config(backend, w13_scale, w2_scale),
