@@ -11,6 +11,10 @@ from sonar.model_executor.kernels.linear import (
     TritonInt8LinearKernel,
     init_int8_linear_kernel,
 )
+from sonar.model_executor.layers.fusion.quant_activation import (
+    QuantizedActivation,
+    expose_input_quant_key,
+)
 from sonar.model_executor.layers.quantization.compressed_tensors.schemes import (
     CompressedTensorsScheme,
 )
@@ -65,6 +69,8 @@ class CompressedTensorsW8A8Int8(CompressedTensorsScheme):
             module_name=self.__class__.__name__,
             is_fused_module=len(output_partition_sizes) > 1,
         )
+        if hasattr(self.kernel, "input_quant_key"):
+            expose_input_quant_key(layer, self.kernel)
 
         # WEIGHT
         weight = ModelWeightParameter(
@@ -119,5 +125,10 @@ class CompressedTensorsW8A8Int8(CompressedTensorsScheme):
 
         self.kernel.process_weights_after_loading(layer)
 
-    def apply_weights(self, layer: torch.nn.Module, x: torch.Tensor, bias: torch.Tensor | None) -> torch.Tensor:
+    def apply_weights(
+        self,
+        layer: torch.nn.Module,
+        x: torch.Tensor | QuantizedActivation,
+        bias: torch.Tensor | None,
+    ) -> torch.Tensor:
         return self.kernel.apply_weights(layer, x, bias)
