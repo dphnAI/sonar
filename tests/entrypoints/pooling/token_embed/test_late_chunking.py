@@ -7,9 +7,9 @@ from types import SimpleNamespace
 from unittest import mock
 from unittest.mock import Mock
 
+import meteorjson
 import pytest
 import torch
-from fastapi.responses import ORJSONResponse
 from transformers import BertConfig, BertTokenizerFast
 
 from sonar import PoolingParams
@@ -436,8 +436,11 @@ def test_token_embedding_response_preserves_ndarray_and_optional_ranges(
     body = json.loads(response.body)
     TokenEmbeddingResponse.model_validate(body)
     item = body["data"][0]
-    expected = ORJSONResponse({"embedding": encode_pooling_output_float_or_ndarray(output)})
-    assert item["embedding"] == json.loads(expected.body)["embedding"]
+    expected = meteorjson.dumps(
+        encode_pooling_output_float_or_ndarray(output),
+        option=meteorjson.OPT_SERIALIZE_NUMPY,
+    )
+    assert item["embedding"] == json.loads(expected)
     torch.testing.assert_close(torch.tensor(item["embedding"], dtype=dtype), data)
     if chunk_size is None:
         assert "late_chunking" not in item

@@ -9,8 +9,8 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
+import meteorjson
 import numpy as np
-import orjson
 import pytest
 import pytest_asyncio
 from fastapi.responses import JSONResponse
@@ -51,7 +51,7 @@ DEEPSEEK_V41_MODEL_NAME = "deepseek-ai/DeepSeek-V4.1-Flash"
 
 @pytest.mark.parametrize("multiple", [False, True])
 @pytest.mark.skip_global_cleanup
-def test_render_response_serializes_multimodal_data_with_orjson(monkeypatch, multiple):
+def test_render_response_serializes_multimodal_data_with_meteorjson(monkeypatch, multiple):
     request = GenerateRequest(
         token_ids=[1, 2, 3],
         token_offsets=[(0, 1), (1, 2), (2, 3)],
@@ -67,8 +67,8 @@ def test_render_response_serializes_multimodal_data_with_orjson(monkeypatch, mul
     content = [request.model_dump(), request.model_dump()] if multiple else request.model_dump()
 
     expected = json.loads(JSONResponse(content=content).body)
-    encode_json = MagicMock(wraps=orjson.dumps)
-    monkeypatch.setattr(orjson, "dumps", encode_json)
+    encode_json = MagicMock(wraps=meteorjson.dumps)
+    monkeypatch.setattr(meteorjson, "dumps", encode_json)
     response = create_json_response(result)
 
     encode_json.assert_called_once()
