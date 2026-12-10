@@ -42,7 +42,6 @@ from sonar.model_executor.models.interfaces import (
     SupportsReplaySSM,
 )
 from sonar.model_executor.models.module_mapping import MultiModelKeys
-from sonar.model_executor.models.nemotron_h import NemotronHForCausalLM
 from sonar.model_executor.models.parakeet import ParakeetExtractor, ProjectedParakeet
 from sonar.model_executor.models.radio import (
     RadioModel,
@@ -54,6 +53,7 @@ from sonar.model_executor.models.utils import (
     init_sonar_registered_model,
     maybe_prefix,
 )
+from sonar.models.nemotron_h import NemotronHForCausalLM
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import (
     AudioItem,

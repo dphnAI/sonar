@@ -7,7 +7,7 @@ import torch
 
 
 def test_nemotron_h_lm_head_receives_quant_config():
-    from sonar.model_executor.models.nemotron_h import NemotronHForCausalLM
+    from sonar.models.nemotron_h.common.model import NemotronHForCausalLM
 
     mock_quant_config = Mock()
 
@@ -25,11 +25,11 @@ def test_nemotron_h_lm_head_receives_quant_config():
     mock_pp_group.is_last_rank = True
 
     with (
-        patch("sonar.model_executor.models.nemotron_h.NemotronHModel") as MockModel,
-        patch("sonar.model_executor.models.nemotron_h.ParallelLMHead") as MockLMHead,
-        patch("sonar.model_executor.models.nemotron_h.LogitsProcessor"),
+        patch("sonar.models.nemotron_h.common.model.NemotronHModel") as MockModel,
+        patch("sonar.models.nemotron_h.common.model.ParallelLMHead") as MockLMHead,
+        patch("sonar.models.nemotron_h.common.model.LogitsProcessor"),
         patch(
-            "sonar.model_executor.models.nemotron_h.get_pp_group",
+            "sonar.models.nemotron_h.common.model.get_pp_group",
             return_value=mock_pp_group,
         ),
     ):
@@ -44,7 +44,7 @@ def test_nemotron_h_lm_head_receives_quant_config():
 
 
 def test_relu2_fp8_fusion_uses_registry():
-    from sonar.model_executor.models.nemotron_h import NemotronHMLP
+    from sonar.models.nemotron_h.common.model import NemotronHMLP
 
     projected = torch.empty((1, 1), dtype=torch.bfloat16)
     fused = Mock()
@@ -58,7 +58,7 @@ def test_relu2_fp8_fusion_uses_registry():
     mlp.act_fn = act_fn
 
     with patch(
-        "sonar.model_executor.models.nemotron_h.maybe_fused_act_quant",
+        "sonar.models.nemotron_h.common.model.maybe_fused_act_quant",
         return_value=fused,
     ) as maybe_fused:
         result = mlp(Mock())

@@ -277,7 +277,7 @@ def test_m3_weight_transfer_updates_embedding_ownership(monkeypatch, make_m3_dra
 
 @pytest.fixture
 def nemotron_draft(monkeypatch, default_sonar_config):
-    from sonar.model_executor.models import nemotron_h_mtp as mtp
+    from sonar.models.nemotron_h.common import mtp
 
     hf_config = SimpleNamespace(
         vocab_size=VOCAB,

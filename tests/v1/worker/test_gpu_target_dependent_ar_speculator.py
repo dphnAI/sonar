@@ -17,7 +17,7 @@ from sonar.model_executor.models.mistral_eagle import EagleMistralForCausalLM
 from sonar.model_executor.models.mistral_large_3_eagle import (
     EagleMistralLarge3ForCausalLM,
 )
-from sonar.model_executor.models.nemotron_h_mtp import NemotronHMTP
+from sonar.models.nemotron_h.common.mtp import NemotronHMTP
 from sonar.v1.attention.backends import flash_attn as flash_attn_module
 from sonar.v1.attention.backends.flash_attn import FlashAttentionMetadata
 from sonar.v1.attention.backends.utils import split_decodes_and_prefills
