@@ -62,7 +62,7 @@ class FlashInferWarmupCache(WarmupCache):
         sonar_config = daemon.sonar_config
         # Mirrors the gate in the engine's kernel warmup.
         if (
-            sonar_config.kernel_config.enable_flashinfer_autotune is False
+            not sonar_config.kernel_config.enable_flashinfer_autotune
             or not has_flashinfer()
             or not current_platform.has_device_capability(90)
             or is_draft_model_cacheable(sonar_config.speculative_config)

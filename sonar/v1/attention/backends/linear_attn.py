@@ -243,8 +243,7 @@ class BailingLinearAttentionMetadataBuilder(LinearAttentionMetadataBuilder):
             num_accepted_tokens = None
 
         legacy_state_indices_tensor = state_indices_tensor[:, 0]
-        cudagraph_mode = self.compilation_config.cudagraph_mode
-        use_full_cudagraph = cudagraph_mode is not None and cudagraph_mode.has_full_cudagraphs()
+        use_full_cudagraph = self.compilation_config.cudagraph_mode.has_full_cudagraphs()
         if num_prefills == 0 and num_decodes <= self.decode_cudagraph_max_bs and use_full_cudagraph:
             padded_bs = num_reqs
             is_padded_decode = seq_lens[:num_decodes] == 0

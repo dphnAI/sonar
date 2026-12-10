@@ -1,13 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import contextlib
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import asdict, fields
 from typing import TYPE_CHECKING, Any, Final, Literal, get_args
 
 from pydantic import Field, field_validator
 
-from sonar.config.utils import CompileFactors, config, get_compile_factors
+from sonar.config.utils import (
+    CompileFactors,
+    RuntimeDefault,
+    config,
+    get_compile_factors,
+)
 from sonar.logger import init_logger
 
 if TYPE_CHECKING:
@@ -378,7 +383,7 @@ class KernelConfig:
     v0.34.0. Kernels will be selected by the platform, as for other custom ops.
     """
 
-    enable_flashinfer_autotune: bool = None  # type: ignore[assignment]
+    enable_flashinfer_autotune: bool = RuntimeDefault()
     """Benchmark FlashInfer kernel implementations during warmup and use the
     fastest. Enabled by default except at `-O0`; disable for faster startup."""
 
@@ -641,19 +646,6 @@ class KernelConfig:
         factors = get_compile_factors(self, ignored_factors | {"ir_op_priority"})
         factors["ir_op_priority"] = get_compile_factors(self.ir_op_priority, set())
         return factors
-
-    @field_validator(
-        "enable_flashinfer_autotune",
-        "enable_cutedsl_warmup",
-        "enable_jit_warmup",
-        mode="wrap",
-    )
-    @classmethod
-    def _skip_none_validation(cls, value: Any, handler: Callable) -> Any:
-        """Skip validation if the value is `None` when initialization is delayed."""
-        if value is None:
-            return value
-        return handler(value)
 
     def set_platform_defaults(self, sonar_config: "SonarConfig") -> None:
         """Set platform-specific defaults for the kernel config."""

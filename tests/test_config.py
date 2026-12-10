@@ -54,7 +54,7 @@ from sonar.config.mamba import MambaBackendEnum
 from sonar.config.profiler import ProfilerConfig
 from sonar.config.quantization import QuantizationConfigArgs
 from sonar.config.speculative import _validate_qwen3_omni_dspark
-from sonar.config.utils import get_field, hash_config
+from sonar.config.utils import get_field, hash_config, is_runtime_default
 from sonar.config.sonar import OPTIMIZATION_LEVEL_TO_CONFIG, OptimizationLevel
 from sonar.platforms import CpuArchEnum, current_platform
 from sonar.platforms.interface import DeviceCapability
@@ -1371,7 +1371,7 @@ def test_breakable_cudagraph_resolution_is_per_config(monkeypatch):
         qwen25_vl = _breakable_resolution_stub("Qwen2_5_VLForConditionalGeneration")
         assert SonarConfig._maybe_enable_breakable_cudagraph(qwen25_vl) is False
         assert qwen25_vl.compilation_config.use_breakable_cudagraph is False
-        assert qwen25_vl.compilation_config.mode is None
+        assert is_runtime_default(qwen25_vl.compilation_config.mode)
     finally:
         default_breakable_cudagraph_architectures.cache_clear()
 
@@ -4611,8 +4611,8 @@ def test_enable_custom_op_by_default_is_idempotent(custom_ops: list[str], expect
     assert config.custom_ops == expected
 
 
-def test_sonar_config_defaults_are_none():
-    """Verify that optimization-level defaults are None when not set by user."""
+def test_sonar_config_defaults_are_unset():
+    """Verify that optimization-level defaults are unset when not set by user."""
     # Test all optimization levels to ensure defaults work correctly
     for opt_level in OptimizationLevel:
         config = object.__new__(SonarConfig)
@@ -4626,14 +4626,14 @@ def test_sonar_config_defaults_are_none():
         compilation_defaults = default_config["compilation_config"]
         assert isinstance(compilation_defaults, dict)
 
-        # Verify that all pass_config values are None before defaults are applied
+        # Verify that all pass_config values are unset before defaults are applied
         for pass_k in compilation_defaults["pass_config"]:
-            assert getattr(config.compilation_config.pass_config, pass_k) is None
+            assert is_runtime_default(getattr(config.compilation_config.pass_config, pass_k))
 
-        # Verify that other config values are None before defaults are applied
+        # Verify that other config values are unset before defaults are applied
         for k in compilation_defaults:
             if k != "pass_config":
-                assert getattr(config.compilation_config, k) is None
+                assert is_runtime_default(getattr(config.compilation_config, k))
 
 
 def test_validate_mamba_align_subblock_prefill():

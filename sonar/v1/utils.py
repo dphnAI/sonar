@@ -778,7 +778,7 @@ def report_usage_stats(sonar_config, usage_context: UsageContext = UsageContext.
     attention_backend = attention_config.backend.name if attention_config.backend is not None else None
 
     # CompilationMode is an IntEnum; report the name for readability in dashboards.
-    compilation_mode = compilation_config.mode.name if compilation_config.mode is not None else None
+    compilation_mode = compilation_config.mode.name
 
     # Speculative decoding fields default to None when spec decode is disabled.
     spec_decode_method = speculative_config.method if speculative_config is not None else None

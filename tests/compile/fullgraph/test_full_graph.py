@@ -16,6 +16,7 @@ from sonar.config import (
     CUDAGraphMode,
     PassConfig,
 )
+from sonar.config.utils import is_runtime_default
 from sonar.platforms import current_platform
 
 from ...utils import create_new_process_for_each_test, wait_for_memory_to_settle
@@ -164,7 +165,7 @@ def run_model(compile_config: CompilationMode | CompilationConfig, model: str, *
     model_kwargs = {"disable_custom_all_reduce": True, **model_kwargs}
 
     # No cudagraphs by default
-    if compilation_config.cudagraph_mode is None:
+    if is_runtime_default(compilation_config.cudagraph_mode):
         compilation_config.cudagraph_mode = CUDAGraphMode.NONE
 
     # V1 startup requires free_memory >= total * gpu_memory_utilization, so a

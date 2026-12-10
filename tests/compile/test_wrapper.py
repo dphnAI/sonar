@@ -100,19 +100,6 @@ def test_torch_compile_wrapper(use_bytecode_hook, monkeypatch):
         expected2 = torch.tensor([100, 200, 300])
         assert torch.allclose(result2, expected2), f"Expected {expected2}, got {result2}"
 
-    # NO_COMPILATION level not supported.
-    sonar_config.compilation_config.mode = None
-    torch._dynamo.reset()
-    with set_current_sonar_config(sonar_config):
-        torch._dynamo.reset()
-        mod = MyMod()
-
-        try:
-            wrapper = MyWrapper(mod)
-        except Exception:
-            return
-        raise AssertionError("expected an exception to be raised")
-
 
 def _args_only_decorator(fn):
     @functools.wraps(fn)

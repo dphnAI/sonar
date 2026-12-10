@@ -67,8 +67,10 @@ from .structured_outputs import StructuredOutputsConfig
 from .utils import (
     CompileFactors,
     SupportsCompileFactors,
+    assert_runtime_defaults_resolved,
     config,
     get_field,
+    is_runtime_default,
     replace,
 )
 from .watchdog_config import WatchdogConfig
@@ -1088,7 +1090,7 @@ class SonarConfig:
             value: Default value (static or callable).
 
         """
-        if getattr(config_obj, key) is None:
+        if is_runtime_default(getattr(config_obj, key)):
             # Some config values are known before initialization and are
             # hard coded.
             # Other values depend on the user given configuration, so they are
@@ -1861,7 +1863,7 @@ class SonarConfig:
         if not breakable_cudagraph_enabled and (
             self.compilation_config.backend == "eager"
             or (
-                self.compilation_config.mode is not None
+                not is_runtime_default(self.compilation_config.mode)
                 and self.compilation_config.mode != CompilationMode.SONAR_COMPILE
             )
         ):
@@ -1888,14 +1890,14 @@ class SonarConfig:
 
         current_platform.apply_config_platform_defaults(self)
 
-        if self.compilation_config.mode is None:
+        if is_runtime_default(self.compilation_config.mode):
             if self.optimization_level > OptimizationLevel.O0:
                 self.compilation_config.mode = CompilationMode.SONAR_COMPILE
             else:
                 self.compilation_config.mode = CompilationMode.NONE
 
         # By default, enable torch wrapping only when using custom Inductor lowering
-        if self.compilation_config.ir_enable_torch_wrap is None:
+        if is_runtime_default(self.compilation_config.ir_enable_torch_wrap):
             self.compilation_config.ir_enable_torch_wrap = (
                 self.compilation_config.mode == CompilationMode.SONAR_COMPILE
                 and self.compilation_config.backend == "inductor"
@@ -1925,10 +1927,6 @@ class SonarConfig:
             # CompilationConfig only covers an explicit flag; this covers the
             # optimization-level default.
             cc.custom_ops.append("+rotary_embedding")
-        if self.kernel_config.enable_flashinfer_autotune is None:
-            raise ValueError(
-                "KernelConfig.enable_flashinfer_autotune must be set after applying optimization level defaults."
-            )
 
         self._maybe_disable_dynamic_sd_for_data_parallel()
 
@@ -2355,6 +2353,8 @@ class SonarConfig:
         # Log the custom passes that are enabled
         self.compilation_config.pass_config.log_enabled_passes()
         self.num_hash_lookahead_tokens = self._resolve_num_hash_lookahead_tokens()
+        # Must stay last, after every RuntimeDefault field has been resolved.
+        assert_runtime_defaults_resolved(self)
 
     def _set_max_num_scheduled_tokens(self):
         """In most cases, the scheduler may schedule a batch with as many tokens as the

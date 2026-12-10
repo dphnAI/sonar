@@ -8,6 +8,7 @@ import regex as re
 
 from sonar import SamplingParams
 from sonar.config import CompilationConfig, CompilationMode, CUDAGraphMode
+from sonar.config.utils import is_runtime_default
 
 from .common import FUSION_LOG_PATTERNS, AttentionBackendCase, Matches
 
@@ -35,7 +36,7 @@ def run_model(
     model_kwargs = {"disable_custom_all_reduce": True, **model_kwargs}
 
     # No cudagraphs by default
-    if compilation_config.cudagraph_mode is None:
+    if is_runtime_default(compilation_config.cudagraph_mode):
         compilation_config.cudagraph_mode = CUDAGraphMode.NONE
 
     # trust_remote_code/enable_chunked_prefill/block_size/kernel_config are

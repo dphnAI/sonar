@@ -108,9 +108,6 @@ class TorchCompileWithNoGuardsWrapper:
         self.sonar_config = sonar_config
         mode = sonar_config.compilation_config.mode
         self.layerwise_nvtx_tracing_enabled = sonar_config.observability_config.enable_layerwise_nvtx_tracing
-        if mode is None:
-            raise RuntimeError("Compilation mode cannot be NO_COMPILATION")
-
         backend = sonar_config.compilation_config.init_backend(
             sonar_config,
             prefix=compile_prefix,
