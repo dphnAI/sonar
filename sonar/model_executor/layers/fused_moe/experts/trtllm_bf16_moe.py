@@ -61,11 +61,13 @@ class TrtLlmBf16ExpertsBase:
             activation_key,
             activation_format,
         )
-        if not supported or moe_config.num_experts <= 2048:
+        num_experts = moe_config.num_logical_experts if cls.is_monolithic() else moe_config.num_experts
+        if not supported or num_experts <= 2048:
             return supported, reason
-        return False, (f"FlashInfer TRTLLM routing supports at most 2048 experts, but got {moe_config.num_experts}")
+        return False, (f"FlashInfer TRTLLM routing supports at most 2048 experts, but got {num_experts}")
 
-    def supports_routing_replay_capture(self) -> bool:
+    @staticmethod
+    def supports_routing_replay_capture() -> bool:
         return True
 
     def __init__(
@@ -267,6 +269,10 @@ class TrtLlmBf16ExpertsMonolithic(TrtLlmBf16ExpertsBase, mk.FusedMoEExpertsMonol
     """BF16 unquantized TRTLLM-Gen MoE kernels. Supports monolithic interface."""
 
     def supports_routing_replay_capture(self) -> bool:
+        return True
+
+    @staticmethod
+    def supports_partial_expert_execution(moe_config: FusedMoEConfig) -> bool:
         return True
 
     @staticmethod

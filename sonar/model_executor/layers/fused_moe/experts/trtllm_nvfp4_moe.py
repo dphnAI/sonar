@@ -481,7 +481,12 @@ class TrtLlmNvFp4ExpertsModular(TrtLlmNvFp4ExpertsBase, mk.FusedMoEExpertsModula
 class TrtLlmNvFp4ExpertsMonolithic(TrtLlmNvFp4ExpertsBase, mk.FusedMoEExpertsMonolithic):
     """Monolithic version of the kernel (router + experts)."""
 
-    def supports_routing_replay_capture(self) -> bool:
+    @staticmethod
+    def supports_partial_expert_execution(moe_config: FusedMoEConfig) -> bool:
+        return True
+
+    @staticmethod
+    def supports_routing_replay_capture() -> bool:
         return True
 
     @staticmethod
