@@ -227,7 +227,7 @@ def _make_compressed_kv_cache_config() -> KVCacheConfig:
 
 def _make_packed_mla_kv_cache_config(num_blocks: int, *, num_groups: int = 1) -> KVCacheConfig:
     spec = MLAAttentionSpec(
-        block_size=16,
+        block_size=maybe_update_block_size(16),
         num_kv_heads=1,
         head_size=64,
         dtype=torch.uint8,
