@@ -2,7 +2,7 @@
 set -xe
 
 # Parse command line arguments
-KV_BUFFER_DEVICE="cuda"  # Default to cuda
+KV_BUFFER_DEVICE="${KV_BUFFER_DEVICE:-}"
 ATTENTION_BACKEND=""  # Default to empty (use sonar default)
 CROSS_LAYERS_BLOCKS="False"
 
@@ -22,11 +22,22 @@ while [[ $# -gt 0 ]]; do
       ;;
     *)
       echo "Unknown option $1"
-      echo "Usage: $0 [--kv_buffer_device <cuda|cpu>] [--attention-backend <backend>]"
+      echo "Usage: $0 [--kv_buffer_device <cuda|xpu|cpu>] [--attention-backend <backend>]"
       exit 1
       ;;
   esac
 done
+
+SMI_BIN=$(command -v nvidia-smi || command -v rocm-smi || command -v amd-smi || command -v xpu-smi || echo "")
+if [[ "$SMI_BIN" == *xpu-smi ]]; then
+  GPU_DEVICE_VAR="ZE_AFFINITY_MASK"
+  # Per-instance ZE_AFFINITY_MASK is incompatible with ze_ipc (see nixl_connector_usage.md).
+  export UCX_TLS="${UCX_TLS:-^ze_ipc}"
+  KV_BUFFER_DEVICE="${KV_BUFFER_DEVICE:-xpu}"
+else
+  GPU_DEVICE_VAR="CUDA_VISIBLE_DEVICES"
+  KV_BUFFER_DEVICE="${KV_BUFFER_DEVICE:-cuda}"
+fi
 
 echo "Running accuracy tests with kv_buffer_device=$KV_BUFFER_DEVICE"
 if [[ -n "$ATTENTION_BACKEND" ]]; then
@@ -105,8 +116,6 @@ INTERNAL_PORT_STRIDE=${INTERNAL_PORT_STRIDE:-100}
 SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
 GIT_ROOT="${GIT_ROOT:-$(cd -- "${SCRIPT_DIR}/../../../.." && pwd -P)}"
 
-SMI_BIN=$(command -v nvidia-smi || command -v rocm-smi || command -v amd-smi || echo "")
-
 # Trap the SIGINT signal (triggered by Ctrl+C)
 trap 'kill $(jobs -pr) 2>/dev/null || true' SIGINT SIGTERM EXIT
 
@@ -136,7 +145,7 @@ list_sonar_processes() {
   ps -o pid=,ppid=,etime=,args= -p "$pids" || true
 }
 
-# Returns 1 if Sonar processes are still running after $1 seconds.
+# Returns 1 if vLLM processes are still running after $1 seconds.
 wait_for_sonar_exit() {
   local deadline=$((SECONDS + $1))
   while pgrep -f -- "$SONAR_PROCESS_PATTERN" > /dev/null; do
@@ -161,7 +170,7 @@ wait_for_gpu_memory_release() {
         return 0
       fi
       if (( SECONDS >= deadline )); then
-        echo "ERROR: GPU memory still in use ${RELEASE_TIMEOUT_S}s after the Sonar processes exited (index, used MiB, total MiB):"
+        echo "ERROR: GPU memory still in use ${RELEASE_TIMEOUT_S}s after the vLLM processes exited (index, used MiB, total MiB):"
         echo "$usage"
         $SMI_BIN || true
         exit 1
@@ -176,11 +185,11 @@ cleanup_instances() {
   pkill -f "toy_proxy_server.py" || true
   pkill -TERM -f "sonar serve" || true
   if ! wait_for_sonar_exit "$SHUTDOWN_TIMEOUT_S"; then
-    echo "WARNING: Sonar processes still running ${SHUTDOWN_TIMEOUT_S}s after SIGTERM, killing them:"
+    echo "WARNING: vLLM processes still running ${SHUTDOWN_TIMEOUT_S}s after SIGTERM, killing them:"
     list_sonar_processes
     pkill -9 -f -- "$SONAR_PROCESS_PATTERN" || true
     if ! wait_for_sonar_exit "$RELEASE_TIMEOUT_S"; then
-      echo "ERROR: Sonar processes still running ${RELEASE_TIMEOUT_S}s after SIGKILL:"
+      echo "ERROR: vLLM processes still running ${RELEASE_TIMEOUT_S}s after SIGKILL:"
       list_sonar_processes
       exit 1
     fi
@@ -193,6 +202,7 @@ get_num_gpus() {
     nvidia-smi) $SMI_BIN --query-gpu=name --format=csv,noheader | wc -l ;;
     rocm-smi)   $SMI_BIN -l | grep -c GPU ;;
     amd-smi)    $SMI_BIN list | grep -c "^GPU" ;;
+    xpu-smi)    $SMI_BIN discovery | grep -c "Device Name:" ;;
     # works for non-cuda platforms,
     # assuming at least 1 device and
     # let system to decide which card to use
@@ -236,7 +246,7 @@ run_tests_for_model() {
     echo "Starting prefill instance $i on GPU $GPU_ID, port $PORT"
 
     # Build the command with or without model-specific args
-    BASE_CMD="CUDA_VISIBLE_DEVICES=$GPU_ID \
+    BASE_CMD="${GPU_DEVICE_VAR}=$GPU_ID \
     ${PREFILLER_KV_LAYOUT:+SONAR_KV_CACHE_LAYOUT=$PREFILLER_KV_LAYOUT} \
     SONAR_PORT=$INTERNAL_PORT \
     UCX_NET_DEVICES=all \
@@ -319,7 +329,7 @@ run_tests_for_model() {
     echo "Starting decode instance $i on GPU $GPU_ID, port $PORT"
 
     # Build the command with or without model-specific args
-    BASE_CMD="CUDA_VISIBLE_DEVICES=$GPU_ID \
+    BASE_CMD="${GPU_DEVICE_VAR}=$GPU_ID \
     ${DECODER_KV_LAYOUT:+SONAR_KV_CACHE_LAYOUT=$DECODER_KV_LAYOUT} \
     $DECODER_INTERNAL_PORT_ENV \
     $DECODER_CUDAGRAPH_ENV \
