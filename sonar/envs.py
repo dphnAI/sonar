@@ -1620,8 +1620,8 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_KIMI_K3_GEMM_AR": lambda: bool(int(os.getenv("SONAR_KIMI_K3_GEMM_AR", "1"))),
     # Fuse eligible sequence-parallel row-parallel projections with their TP
     # reduce-scatter using the SM100 BF16/MXFP8 GEMM-RS kernel (Kimi-K3
-    # attention/shared-expert projections, DeepSeek-V4.1 ``wo_b``). All TP
-    # ranks must belong to one NVLink domain.
+    # attention/shared-expert projections, DeepSeek-V4.1 ``wo_b``, Ergo
+    # attention ``wo``). All TP ranks must belong to one NVLink domain.
     "SONAR_ENABLE_GEMM_RS": lambda: bool(int(os.getenv("SONAR_ENABLE_GEMM_RS", "0"))),
     # Allow use of FlashInfer FP8 block-scale GEMM for linear layers.
     # This uses TensorRT-LLM kernels and requires SM90+ (Hopper).
