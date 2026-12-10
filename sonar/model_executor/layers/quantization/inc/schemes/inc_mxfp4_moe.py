@@ -15,5 +15,9 @@ class INCMxfp4MoEMethod(PackedMxfp4MoEMethod):
             raise ValueError(
                 f"moe_backend={moe.moe_backend!r} is not supported for AutoRound (INC) MXFP4 MoE checkpoints"
             )
-        activation_key = kMxfp4Dynamic if act_bits < 16 else None
+        if act_bits != 4 and act_bits < 16:
+            raise ValueError(
+                f"AutoRound MXFP4 MoE supports act_bits=4 (MXFP4) or >=16 (unquantized), got act_bits={act_bits}"
+            )
+        activation_key = kMxfp4Dynamic if act_bits == 4 else None
         super().__init__(moe, activation_key=activation_key)

@@ -637,11 +637,17 @@ def _aiter_deferred_activation_key(
     return None
 
 
-def _humming_lacks_mxfp4_activations(activation_key: QuantKey | None) -> bool:
+def _humming_lacks_activation(activation_key: QuantKey | None, activation_override_is_set: bool) -> bool:
+    """MXFP4 activations need SM100. Hopper's WGMMA kernels need FP32 input
+    scales, so they run only a checkpoint's MXFP8, as block FP8."""
+    if envs.SONAR_HUMMING_INPUT_QUANT_CONFIG:
+        return False
+    if activation_key == kMxfp4Dynamic:
+        return not current_platform.has_device_capability(100)
     return (
-        activation_key == kMxfp4Dynamic
-        and not envs.SONAR_HUMMING_INPUT_QUANT_CONFIG
-        and not current_platform.has_device_capability(100)
+        activation_key == kMxfp8Dynamic
+        and activation_override_is_set
+        and current_platform.is_device_capability_family(90)
     )
 
 
@@ -651,9 +657,11 @@ def _resolve_humming_activation_key(
     activation_override_is_set: bool,
 ) -> QuantKey | None:
     """Resolve Humming's default activation format before weight conversion."""
-    if _humming_lacks_mxfp4_activations(activation_key):
+    if _humming_lacks_activation(activation_key, activation_override_is_set):
         if activation_override_is_set or envs.SONAR_STRICT_QUANT_SCHEME:
-            raise ValueError("Humming requires SM100 or newer for MXFP4 activations.")
+            raise ValueError(
+                f"moe_backend='humming' does not support activation={activation_key} on {current_platform.device_name}."
+            )
         _log_bf16_fallback(Mxfp4MoeBackend.HUMMING, kMxfp4Dynamic)
         return None
     if (
@@ -770,10 +778,11 @@ def _filter_by_activation(
     forbids it; without one, prefer BF16 if the list has any, else keep explicit
     non-BF16 picks (e.g. the `_afp8` aliases). An explicit BF16 override rules
     out quantized-only backends."""
+    override_is_set = _user_moe_activation_override_is_set()
     if (
         Mxfp4MoeBackend.HUMMING in backends
-        and _humming_lacks_mxfp4_activations(requested_activation_key)
-        and (envs.SONAR_STRICT_QUANT_SCHEME or _user_moe_activation_override_is_set())
+        and (envs.SONAR_STRICT_QUANT_SCHEME or override_is_set)
+        and _humming_lacks_activation(requested_activation_key, override_is_set)
     ):
         backends = [b for b in backends if b != Mxfp4MoeBackend.HUMMING]
     bf16 = [b for b in backends if _backend_activation_key(b) is None]
@@ -788,7 +797,7 @@ def _filter_by_activation(
         return matching + [b for b in bf16 if b not in matching]
     if bf16:
         return bf16
-    if _user_moe_activation_override_is_set() and _user_moe_activation_override() is None:
+    if override_is_set and _user_moe_activation_override() is None:
         return []
     return backends
 
