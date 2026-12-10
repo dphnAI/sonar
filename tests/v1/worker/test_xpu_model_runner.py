@@ -8,13 +8,10 @@ import torch
 from torch._dynamo.variables.torch import TorchInGraphFunctionVariable
 
 from tests.utils import fork_new_process_for_each_test
+from sonar.platforms import current_platform
 from sonar.v1.worker.xpu_model_runner import _torch_cuda_wrapper
 
-# XPU-only: needs distinct torch.cuda vs torch.xpu current_stream symbols.
-pytestmark = pytest.mark.skipif(
-    not hasattr(torch, "xpu") or not hasattr(torch.xpu, "current_stream"),
-    reason="torch.xpu.current_stream is required",
-)
+pytestmark = pytest.mark.skipif(not current_platform.is_xpu(), reason="skip for non xpu platform")
 
 
 # Child process: patched torch.cuda must not leak to other tests in the session.
@@ -47,30 +44,19 @@ def test_torch_cuda_wrapper_allows_dynamo_handler_registration() -> None:
     TorchInGraphFunctionVariable._get_handlers()
 
 
-@pytest.mark.forked
-def test_torch_cuda_wrapper_drops_event_blocking_kwarg(monkeypatch) -> None:
-    event_calls: list[dict[str, object]] = []
-
-    class FakeXPUEvent:
-        def __init__(self, *args, **kwargs) -> None:
-            event_calls.append({"args": args, "kwargs": kwargs})
-
-    monkeypatch.setattr(torch.xpu, "Event", FakeXPUEvent)
-
+@fork_new_process_for_each_test
+def test_torch_cuda_wrapper_event_is_a_class() -> None:
+    """`torch.cuda.Event | None` annotations must evaluate under the shim."""
     with _torch_cuda_wrapper():
-        event = torch.cuda.Event(
-            enable_timing=True,
-            blocking=True,
-            interprocess=False,
-        )
 
-    assert isinstance(event, FakeXPUEvent)
-    assert event_calls == [
-        {
-            "args": (),
-            "kwargs": {
-                "enable_timing": True,
-                "interprocess": False,
-            },
-        }
-    ]
+        class Prefetcher:  # same annotation as engram.py's `_prefetch_done`
+            _prefetch_done: torch.cuda.Event | None = None
+
+        assert isinstance(torch.cuda.Event, type)
+        assert Prefetcher.__annotations__["_prefetch_done"] == torch.cuda.Event | None
+
+        event = torch.cuda.Event(blocking=True, external=False)
+        assert isinstance(event, torch.xpu.Event)
+        event.record()
+        event.synchronize()
+        assert event.query()
