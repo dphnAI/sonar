@@ -240,7 +240,7 @@ class OnComputeStoreHandler(StoreTriggerHandler):
             self._advance_stored_idx(req_status, num_offloadable_tokens)
             return _OfferResult(True, dropped)
 
-        store_output = sink.prepare_store(new_offload_keys, req_status.req_context, drain=drain)
+        store_output = sink.prepare_store(new_offload_keys, req_status.make_req_context(), drain=drain)
         if store_output is None:
             if not drain:
                 # A drain is offered again next step; only a live request's
