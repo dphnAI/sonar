@@ -28,7 +28,7 @@ from sonar.utils.math_utils import cdiv
 
 from .attention import AttentionConfig, HiSparseConfig
 from .aux_output import AuxOutputConfig
-from .cache import CacheConfig
+from .cache import QUANTIZED_MAMBA_SSM_DTYPES, CacheConfig
 from .compilation import (
     CompilationConfig,
     CompilationMode,
@@ -49,7 +49,12 @@ from .kv_transfer import KVCacheAccess, KVTransferConfig, hisparse_host_pool_gib
 from .load import LoadConfig
 from .logging import LoggingConfig
 from .lora import LoRAConfig
-from .mamba import MambaBackendEnum, MambaConfig
+from .mamba import (
+    MambaBackendEnum,
+    MambaConfig,
+    decode_backend_ssm_dtypes,
+    prefill_backend_ssm_dtypes,
+)
 from .model import ModelConfig
 from .observability import ObservabilityConfig
 from .offload import OffloadConfig
@@ -1676,11 +1681,13 @@ class SonarConfig:
             if self.speculative_config is not None:
                 self.lora_config.verify_with_speculative_config(self.speculative_config, self.scheduler_config)
 
-        if self.mamba_config.enable_stochastic_rounding and self.cache_config.mamba_ssm_cache_dtype != "float16":
+        if self.mamba_config.enable_stochastic_rounding and (
+            self.cache_config.mamba_ssm_cache_dtype not in ("float16", *QUANTIZED_MAMBA_SSM_DTYPES)
+        ):
             raise ValueError(
                 "Stochastic rounding for Mamba cache requires "
-                "the SSM cache to be float16. Please set it explicitly, "
-                "by specifying `--mamba-ssm-cache-dtype float16`, or disable "
+                "the SSM cache to be float16, int8 or fp8. Please set it "
+                "explicitly, e.g. `--mamba-ssm-cache-dtype float16`, or disable "
                 "stochastic rounding by not specifying "
                 "`--enable-mamba-cache-stochastic-rounding`."
             )
@@ -3617,6 +3624,39 @@ class SonarConfig:
         )
         if mamba_block_size_is_set and not self.cache_config.enable_prefix_caching:
             raise ValueError("--mamba-block-size can only be set with --enable-prefix-caching")
+        return self
+
+    @model_validator(mode="after")
+    def validate_mamba_ssm_cache_dtype(self) -> "SonarConfig":
+        """Check the SSM state dtype against what the Mamba backends declare."""
+        ssm_dtype = self.cache_config.mamba_ssm_cache_dtype
+        if ssm_dtype not in QUANTIZED_MAMBA_SSM_DTYPES:
+            return self
+        use_replayssm = self.cache_config.use_replayssm
+        for kind, backend, supported in (
+            (
+                "decode",
+                self.mamba_config.backend,
+                decode_backend_ssm_dtypes(self.mamba_config.backend, use_replayssm),
+            ),
+            (
+                "prefill",
+                self.mamba_config.prefill_backend,
+                prefill_backend_ssm_dtypes(self.mamba_config.prefill_backend),
+            ),
+        ):
+            if ssm_dtype not in supported:
+                name = backend.value + (" ReplaySSM" if kind == "decode" and use_replayssm else "")
+                raise ValueError(
+                    f"--mamba-ssm-cache-dtype {ssm_dtype} is not supported by "
+                    f"the {name} Mamba {kind} backend (supported: "
+                    f"{', '.join(supported)})"
+                )
+        # Limits of the FlashInfer ReplaySSM scaled-state kernel.
+        if self.mamba_config.ssu_algorithm not in (None, "auto"):
+            raise ValueError(f"--mamba-ssm-cache-dtype {ssm_dtype} requires the automatic SSU algorithm")
+        if self.model_config is not None and self.model_config.dtype != torch.bfloat16:
+            raise ValueError(f"--mamba-ssm-cache-dtype {ssm_dtype} requires BF16 activations")
         return self
 
     @model_validator(mode="after")

@@ -609,7 +609,7 @@ class GraniteMoeHybridForCausalLM(
     def get_mamba_state_shape_from_config(
         cls,
         sonar_config: "SonarConfig",
-    ) -> tuple[tuple[int, int], tuple[int, int, int]]:
+    ) -> tuple[tuple[int, ...], ...]:
         """Calculate shapes for Mamba's convolutional and state caches.
 
         Args:
@@ -634,6 +634,7 @@ class GraniteMoeHybridForCausalLM(
             state_size=hf_config.mamba_d_state,
             conv_kernel=hf_config.mamba_d_conv,
             num_spec=sonar_config.num_speculative_tokens,
+            mamba_ssm_cache_dtype=sonar_config.cache_config.mamba_ssm_cache_dtype,
         )
 
     @classmethod

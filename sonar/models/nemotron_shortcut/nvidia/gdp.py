@@ -16,7 +16,7 @@ from torch import nn
 from transformers import PreTrainedConfig
 
 from sonar.config import CacheConfig, ModelConfig, get_current_sonar_config
-from sonar.config.cache import MambaDType
+from sonar.config.cache import MambaDType, MambaSSMDType
 from sonar.config.model import ModelDType
 from sonar.distributed import (
     get_tensor_model_parallel_rank,
@@ -45,7 +45,7 @@ from sonar.v1.attention.backends.utils import NULL_BLOCK_ID
 def gdp_state_dtype(
     model_dtype: ModelDType | torch.dtype,
     mamba_cache_dtype: MambaDType,
-    mamba_ssm_cache_dtype: MambaDType = "auto",
+    mamba_ssm_cache_dtype: MambaSSMDType = "auto",
 ) -> tuple[torch.dtype, torch.dtype]:
     """The GDP kernels read and write the recurrent state in float32."""
     conv_state_dtype = get_kv_cache_torch_dtype(mamba_cache_dtype, model_dtype)
