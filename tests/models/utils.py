@@ -541,6 +541,8 @@ class GenerateModelInfo(ModelInfo):
     image_token_id: int | None = None
     # Prompt tokens left out of the PPL besides the image token.
     ignore_token_ids: list[int] | None = None
+    # Build the prompt with the tokenizer, using this image placeholder.
+    image_placeholder: str | None = None
 
 
 def get_sonar_extra_kwargs(model_info: ModelInfo, sonar_extra_kwargs):

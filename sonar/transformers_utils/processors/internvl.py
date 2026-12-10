@@ -24,13 +24,17 @@ IMAGENET_STD = (0.229, 0.224, 0.225)
 
 
 # adapted from https://huggingface.co/OpenGVLab/InternVL2-1B
-def build_transform(input_size: int, do_normalize: bool = True):
-    MEAN, STD = IMAGENET_MEAN, IMAGENET_STD
+def build_transform(
+    input_size: int,
+    do_normalize: bool = True,
+    image_mean: tuple[float, float, float] = IMAGENET_MEAN,
+    image_std: tuple[float, float, float] = IMAGENET_STD,
+):
     return T.Compose(
         [
             T.Lambda(lambda img: convert_image_mode(img, "RGB")),
             T.Resize((input_size, input_size), interpolation=T.InterpolationMode.BICUBIC),
-            *([T.ToTensor(), T.Normalize(mean=MEAN, std=STD)] if do_normalize else [T.PILToTensor()]),
+            *([T.ToTensor(), T.Normalize(mean=image_mean, std=image_std)] if do_normalize else [T.PILToTensor()]),
         ]
     )
 
@@ -171,10 +175,17 @@ def image_to_pixel_values_internvl(
     max_num: int,
     use_thumbnail: bool,
     do_normalize: bool = True,
+    image_mean: tuple[float, float, float] = IMAGENET_MEAN,
+    image_std: tuple[float, float, float] = IMAGENET_STD,
 ) -> torch.Tensor:
     target_ratios = get_internvl_target_ratios(min_num, max_num)
 
-    transform = build_transform(input_size=input_size, do_normalize=do_normalize)
+    transform = build_transform(
+        input_size=input_size,
+        do_normalize=do_normalize,
+        image_mean=image_mean,
+        image_std=image_std,
+    )
     images = dynamic_preprocess_internvl(
         image,
         target_ratios=target_ratios,
@@ -226,6 +237,8 @@ class InternVLChatImageProcessor(ImageProcessingMixin):
         use_thumbnail: bool,
         do_rescale: bool = True,
         do_normalize: bool = True,
+        image_mean: tuple[float, float, float] = IMAGENET_MEAN,
+        image_std: tuple[float, float, float] = IMAGENET_STD,
     ) -> None:
         if do_rescale != do_normalize:
             raise ValueError("InternVL requires do_rescale and do_normalize to have the same value")
@@ -235,6 +248,8 @@ class InternVLChatImageProcessor(ImageProcessingMixin):
         self.dynamic_image_size = dynamic_image_size
         self.use_thumbnail = use_thumbnail
         self.do_normalize = do_normalize
+        self.image_mean = image_mean
+        self.image_std = image_std
 
     def resolve_min_max_num(
         self,
@@ -289,6 +304,8 @@ class InternVLChatImageProcessor(ImageProcessingMixin):
                 max_num=max_num,
                 use_thumbnail=self.use_thumbnail,
                 do_normalize=self.do_normalize,
+                image_mean=self.image_mean,
+                image_std=self.image_std,
             )
             for image in images
         ]

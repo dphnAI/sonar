@@ -11,6 +11,7 @@ import torch.nn as nn
 from transformers import PreTrainedConfig
 
 from sonar.config import SonarConfig
+from sonar.model_executor.layers.fusion.mm_input_norm import FusedMMInputNorm
 from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.model_executor.models.module_mapping import MultiModelKeys
 from sonar.model_executor.models.siglip import SiglipVisionModel
@@ -20,6 +21,7 @@ from sonar.transformers_utils.processors.internvl import (
     InternVLChatImageProcessor,
     InternVLChatProcessor,
 )
+from sonar.transformers_utils.processors.nemotron_vl import SIGLIP_MEAN, SIGLIP_STD
 from sonar.utils.tensor_schema import TensorSchema, TensorShape
 
 from .interfaces import (
@@ -77,6 +79,8 @@ class Eagle2_5_VLProcessingInfo(BaseInternVLProcessingInfo):
         kwargs.setdefault("max_dynamic_patch", config.max_dynamic_patch)
         kwargs.setdefault("dynamic_image_size", config.dynamic_image_size)
         kwargs.setdefault("use_thumbnail", config.use_thumbnail)
+        kwargs.setdefault("image_mean", SIGLIP_MEAN)
+        kwargs.setdefault("image_std", SIGLIP_STD)
 
         return InternVLChatImageProcessor(**kwargs)
 
@@ -124,6 +128,7 @@ class Eagle2_5_VLForConditionalGeneration(nn.Module, SupportsMultiModal, Support
     """
 
     supports_encoder_tp_data = True
+    supports_mm_device_do_normalize = True
 
     @classmethod
     def get_placeholder_str(cls, modality: str, i: int) -> str | None:
@@ -200,6 +205,16 @@ class Eagle2_5_VLForConditionalGeneration(nn.Module, SupportsMultiModal, Support
             quant_config=quant_config,
             num_hidden_layers_override=num_hidden_layers,
             prefix=prefix,
+            input_norm=(
+                FusedMMInputNorm(
+                    image_mean=list(SIGLIP_MEAN),
+                    image_std=list(SIGLIP_STD),
+                    rescale_factor=1 / 255,
+                    layout="bchw",
+                )
+                if self.multimodal_config.mm_device_do_normalize
+                else None
+            ),
         )
 
     def _init_mlp1(self, config: PreTrainedConfig) -> nn.Module:

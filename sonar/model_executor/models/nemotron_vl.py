@@ -70,6 +70,8 @@ class NemotronVLProcessingInfo(BaseInternVLProcessingInfo):
             max_dynamic_patch=orig_processor.max_num_tiles,
             dynamic_image_size=True,
             use_thumbnail=orig_processor.use_thumbnail,
+            do_rescale=kwargs.get("do_rescale", True),
+            do_normalize=kwargs.get("do_normalize", True),
         )
 
     def get_hf_processor(self, **kwargs: object) -> LlamaNemotronNanoVLProcessor:
@@ -95,6 +97,8 @@ class NemotronVLProcessingInfo(BaseInternVLProcessingInfo):
     dummy_inputs=BaseInternVLDummyInputsBuilder[NemotronVLProcessingInfo],
 )
 class LlamaNemotronVLChatModel(nn.Module, SupportsMultiModal, SupportsPP, SupportsLoRA, SupportsEncoderCudaGraph):
+    supports_mm_device_do_normalize = True
+
     # Ignore registered buffers, see
     # https://huggingface.co/nvidia/C-RADIOv2-H/blob/main/input_conditioner.py#L28
     hf_to_sonar_mapper = WeightsMapper(orig_to_new_substr={"norm_mean": None, "norm_std": None})
@@ -241,7 +245,7 @@ class LlamaNemotronVLChatModel(nn.Module, SupportsMultiModal, SupportsPP, Suppor
 
         config = sonar_config.model_config.hf_config
         quant_config = sonar_config.quant_config
-        multimodal_config = sonar_config.model_config.multimodal_config
+        multimodal_config = sonar_config.model_config.get_multimodal_config()
 
         self.config = config
         self.model_config = sonar_config.model_config
@@ -256,6 +260,16 @@ class LlamaNemotronVLChatModel(nn.Module, SupportsMultiModal, SupportsPP, Suppor
         self.ps_version = config.ps_version
 
         with self._mark_tower_model(sonar_config, "image"):
+            self.input_norm = (
+                FusedMMInputNorm(
+                    image_mean=[0.0, 0.0, 0.0],
+                    image_std=[1.0, 1.0, 1.0],
+                    rescale_factor=1 / 255,
+                    layout="bchw",
+                )
+                if multimodal_config.mm_device_do_normalize
+                else IdentityInputNorm()
+            )
             self.vision_model = self._init_vision_model(
                 config,
                 quant_config=quant_config,
@@ -343,6 +357,7 @@ class LlamaNemotronVLChatModel(nn.Module, SupportsMultiModal, SupportsPP, Suppor
         Override this method in subclasses to handle different vision model
         interfaces (e.g., SigLIP vs C-RADIO).
         """
+        pixel_values = self.input_norm(pixel_values, self.vision_model.dtype)
         vit_embeds = self.vision_model(x=pixel_values).features
         return vit_embeds.to(dtype=torch.bfloat16)
 
