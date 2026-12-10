@@ -294,6 +294,7 @@ class DiffusionGemmaForConditionalGeneration(
         self.model = Gemma4Model(
             sonar_config=sonar_config,
             prefix=maybe_prefix(prefix, "model"),
+            full_attention_mm_prefix=True,
         )
 
         self.lm_head = ParallelLMHead(

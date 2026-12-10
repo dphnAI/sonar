@@ -2510,9 +2510,11 @@ class FlashInferImpl(AttentionImpl):
             prefill_query = query[num_decode_tokens:]
             assert prefill_query.shape[0] == num_prefill_tokens
 
-            # Chosen at forward time: Gemma4 clears the ranges for its
-            # full-attention groups after the metadata is built.
-            mm_wrapper = attn_metadata.mm_wrapper if attn_metadata.mm_prefix_query_range_tensor is not None else None
+            mm_wrapper = (
+                attn_metadata.mm_wrapper
+                if attn_metadata.mm_prefix_query_range_tensor is not None and layer.use_mm_prefix
+                else None
+            )
             if mm_wrapper is None:
                 # Convert query to the expected dtype for prefill if needed.
                 prefill_query = self.maybe_quant_query(
