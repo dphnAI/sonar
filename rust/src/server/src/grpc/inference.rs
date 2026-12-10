@@ -13,13 +13,13 @@ use sonar_text::{
 };
 use thiserror_ext::AsReport as _;
 use tonic::{Request, Response, Status};
-use tracing::{Span, info, info_span, warn};
-use tracing_futures::Instrument as _;
+use tracing::{Instrument as _, Span, info, info_span, warn};
 use uuid::Uuid;
 
 use super::convert::{self, ResponseOpts};
 use super::{InferenceServer, pb};
 use crate::state::AppState;
+use crate::utils::InstrumentStreamExt as _;
 
 pub(crate) type InferenceGrpcService = InferenceServer<InferenceServiceImpl>;
 
@@ -280,7 +280,7 @@ impl pb::inference_server::Inference for InferenceServiceImpl {
             request_span.clone(),
             started_at,
         )
-        .instrument(request_span);
+        .instrument_stream(request_span);
         Ok(Response::new(Box::pin(response_stream)))
     }
 }

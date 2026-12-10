@@ -17,6 +17,8 @@ use axum::response::{IntoResponse, Response};
 use futures::future::Either;
 use futures::{StreamExt as _, future, pin_mut};
 use serde_json::Value;
+use thiserror_ext::AsReport as _;
+use tracing::{Instrument as _, debug, error, info};
 use sonar_engine_core_client::protocol::output::StopReason;
 use sonar_llm::WeightVersionSpan;
 use sonar_text::tokenizer::{DynTokenizer, Tokenizer};
@@ -57,8 +59,8 @@ use crate::routes::output_log::LoggedOutput;
 use crate::state::AppState;
 use crate::utils::npy_base64;
 use crate::utils::{
-    ResolvedRequestContext, openai_sse_stream, resolve_request_context, sse_response,
-    unix_timestamp,
+    InstrumentStreamExt as _, ResolvedRequestContext, openai_sse_stream, resolve_request_context,
+    sse_response, unix_timestamp,
 };
 
 /// Lower a completions request into one text request per prompt for
@@ -207,7 +209,7 @@ pub async fn completions(
             })
             .collect();
         let sse_stream = openai_sse_stream(merge_batch_choice_chunk_streams(chunk_streams))
-            .instrument(request_span);
+            .instrument_stream(request_span);
 
         Ok(sse_response(
             sse_stream,
