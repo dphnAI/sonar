@@ -620,7 +620,7 @@ def _resolve_humming_activation_key(
         and not envs.SONAR_HUMMING_INPUT_QUANT_CONFIG
         and current_platform.is_device_capability_family(90)
     ):
-        logger.info_once("Running checkpoint MXFP8 MoE activations as block FP8 (group 128) on Hopper.")
+        logger.info_once("Running MXFP8 MoE activations as block FP8 (group 128) on Hopper.")
         return kFp8Dynamic128Sym
     return activation_key
 
