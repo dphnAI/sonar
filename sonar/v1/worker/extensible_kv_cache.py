@@ -583,7 +583,12 @@ def extend_kv_cache(runner: "GPUModelRunner", kv_cache_config: KVCacheConfig, nu
             attn_groups,
         )
         runner.kv_caches = [cache for cache in runner.kv_caches_by_layer.values() if cache.device == runner.device]
-    runner.kv_connector = get_kv_connector(runner.sonar_config, runner.kv_caches_by_layer)
+    runner.kv_connector = get_kv_connector(
+        runner.sonar_config,
+        runner.kv_cache_config,
+        runner.kv_caches_by_layer,
+        runner.output_copy_stream,
+    )
 
 
 def measure_kv_cache_bytes(

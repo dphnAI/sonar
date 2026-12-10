@@ -3483,7 +3483,7 @@ def pp_stage_layouts(tmp_path, monkeypatch):
         """One attention group holds the stage's layers. The draft model's
         layers run on the last stage, in that group."""
         monkeypatch.setattr(_FakeModelConfig, "get_total_num_hidden_layers", lambda _: num_layers)
-        monkeypatch.setattr(worker, "_draft_layer_names", lambda _: frozenset(draft_layers))
+        monkeypatch.setattr(worker, "draft_layer_names", lambda _: frozenset(draft_layers))
         stage = range(*worker.get_pp_indices(num_layers, rank, pp_size))
         stage_groups = [make_kv_cache_group([f"model.layers.{i}.self_attn.attn" for i in stage], _PP_ATTENTION)]
         if rank == pp_size - 1:

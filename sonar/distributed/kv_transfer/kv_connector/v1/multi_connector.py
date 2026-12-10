@@ -224,11 +224,16 @@ class MultiConnector(KVConnectorBase_V1, SupportsHMA):
                 return False
         return True
 
+    @staticmethod
+    def _build_child_config(parent: "KVTransferConfig", child: dict[str, Any]) -> "KVTransferConfig":
+        cfg: dict[str, Any] = {"engine_id": parent.engine_id, **child}
+        return KVTransferConfig(**cfg)
+
     @classmethod
     def kv_cache_access(cls, kv_transfer_config: "KVTransferConfig") -> KVCacheAccess:
         access = KVCacheAccess.IN_PROCESS
         for conn_config in kv_transfer_config.kv_connector_extra_config.get("connectors", []):
-            child_config = KVTransferConfig(**{"engine_id": kv_transfer_config.engine_id, **conn_config})
+            child_config = cls._build_child_config(kv_transfer_config, conn_config)
             access |= KVConnectorFactory.kv_cache_access(child_config)
         return access
 
@@ -243,7 +248,7 @@ class MultiConnector(KVConnectorBase_V1, SupportsHMA):
     @classmethod
     def supports_sleep_mode(cls, kv_transfer_config: "KVTransferConfig") -> bool:
         children = [
-            KVTransferConfig(**{"engine_id": kv_transfer_config.engine_id, **c})
+            cls._build_child_config(kv_transfer_config, c)
             for c in kv_transfer_config.kv_connector_extra_config.get("connectors", [])
         ]
         return bool(children) and all(
@@ -253,7 +258,7 @@ class MultiConnector(KVConnectorBase_V1, SupportsHMA):
     @classmethod
     def only_restores_canonical_kv(cls, kv_transfer_config: "KVTransferConfig") -> bool:
         children = [
-            KVTransferConfig(**{"engine_id": kv_transfer_config.engine_id, **c})
+            cls._build_child_config(kv_transfer_config, c)
             for c in kv_transfer_config.kv_connector_extra_config.get("connectors", [])
         ]
         return bool(children) and all(
@@ -263,7 +268,7 @@ class MultiConnector(KVConnectorBase_V1, SupportsHMA):
     @classmethod
     def requests_sliding_window_replay(cls, kv_transfer_config: "KVTransferConfig") -> bool:
         children = [
-            KVTransferConfig(**{"engine_id": kv_transfer_config.engine_id, **c})
+            cls._build_child_config(kv_transfer_config, c)
             for c in kv_transfer_config.kv_connector_extra_config.get("connectors", [])
         ]
         return bool(children) and all(
@@ -280,9 +285,7 @@ class MultiConnector(KVConnectorBase_V1, SupportsHMA):
         ret: list[tuple[type[KVConnectorBaseType], SonarConfig]] = []
         for ktc in ktcs:
             temp_config = copy.copy(sonar_config)
-            temp_config.kv_transfer_config = KVTransferConfig(
-                **{"engine_id": sonar_config.kv_transfer_config.engine_id, **ktc}
-            )
+            temp_config.kv_transfer_config = cls._build_child_config(sonar_config.kv_transfer_config, ktc)
             ret.append(
                 (
                     KVConnectorFactory.get_connector_class(temp_config.kv_transfer_config),
@@ -412,6 +415,7 @@ class MultiConnector(KVConnectorBase_V1, SupportsHMA):
             child_results = connector.get_transfer_results(finished_req_ids)
             results.finished_recving.update(child_results.finished_recving)
             results.failed_recving.update(child_results.failed_recving)
+            results.kv_checksums.update(child_results.kv_checksums)
             for req_id in child_results.finished_sending:
                 extra_pending = self._extra_async_saves.get(req_id)
                 if extra_pending is None:

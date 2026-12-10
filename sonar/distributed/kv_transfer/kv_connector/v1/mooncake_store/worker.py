@@ -29,7 +29,7 @@ import torch
 import zmq
 
 import sonar.envs as envs
-from sonar.config import ModelConfig, SonarConfig, get_layers_from_sonar_config
+from sonar.config import ModelConfig, SonarConfig
 from sonar.config.utils import hash_config, hash_factors
 from sonar.distributed import (
     get_dcp_group,
@@ -40,7 +40,10 @@ from sonar.distributed import (
     get_tp_group,
 )
 from sonar.distributed.kv_events import BlockStored
-from sonar.distributed.kv_transfer.kv_connector.utils import CircuitBreaker
+from sonar.distributed.kv_transfer.kv_connector.utils import (
+    CircuitBreaker,
+    draft_layer_names,
+)
 from sonar.distributed.kv_transfer.kv_connector.v1.base import (
     KVConnectorTransferResults,
 )
@@ -97,7 +100,6 @@ from sonar.distributed.kv_transfer.kv_connector.v1.mooncake_store.store_service 
 from sonar.distributed.mooncake_store import MooncakeStoreConfig, setup_mooncake_store
 from sonar.distributed.utils import get_default_pp_partition, get_pp_indices
 from sonar.logger import init_logger
-from sonar.model_executor.layers.attention_layer_base import AttentionLayerBase
 from sonar.model_executor.models.utils import extract_layer_index
 from sonar.utils.math_utils import cdiv
 from sonar.utils.network_utils import get_ip, make_zmq_socket
@@ -153,17 +155,6 @@ def _store_spec_family(spec: KVCacheSpec) -> Literal["attention", "mamba"] | Non
 
 def _group_layer_specs(group: KVCacheGroup) -> tuple[KVCacheSpec, ...]:
     return tuple(group.kv_cache_specs[name] for name in group.layer_names)
-
-
-def _draft_layer_names(sonar_config: SonarConfig) -> frozenset[str]:
-    """Layers of the speculative decoding draft model."""
-    if sonar_config.speculative_config is None:
-        return frozenset()
-    layers = get_layers_from_sonar_config(
-        sonar_config,
-        AttentionLayerBase,  # type: ignore[type-abstract]
-    )
-    return frozenset(name for name, layer in layers.items() if layer.is_draft_layer)
 
 
 def _decoder_layer_index(layer_name: str) -> int:
@@ -1762,7 +1753,7 @@ class MooncakeStoreWorker:
             metadata,
             store_group_plans,
             store_layer_ranges,
-            _draft_layer_names(sonar_config),
+            draft_layer_names(sonar_config),
         )
         if store_layer_ranges is not None:
             # Every object costs a Store operation per save, load and lookup.

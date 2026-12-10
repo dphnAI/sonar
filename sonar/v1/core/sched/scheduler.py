@@ -23,6 +23,7 @@ from sonar.distributed.ec_transfer.ec_connector.metrics import ECConnectorStats
 from sonar.distributed.ec_transfer.ec_connector.utils import PlaceholderMetadataResolver
 from sonar.distributed.ec_transfer.ec_events import ECCacheEvent, ECEventBatch
 from sonar.distributed.kv_events import EventPublisherFactory, KVEventBatch
+from sonar.distributed.kv_transfer.kv_checksum.scheduler import KVChecksumScheduler
 from sonar.distributed.kv_transfer.kv_connector.factory import KVConnectorFactory
 from sonar.distributed.kv_transfer.kv_connector.utils import MROPE_POSITION_DELTA_KEY
 from sonar.distributed.kv_transfer.kv_connector.v1 import (
@@ -372,6 +373,7 @@ class Scheduler(SchedulerInterface):
         # Bind after construction so connectors can access the cache manager.
         if self.connector is not None:
             self.connector.bind_kv_cache_manager(self.kv_cache_manager)
+        self.kv_checksum = KVChecksumScheduler.create(self.sonar_config, self.kv_cache_manager, self.connector)
 
         self.use_pp = self.parallel_config.pipeline_parallel_size > 1
         # PP, not with DP, whose busy loop runs a dummy batch on idle steps.
@@ -1532,6 +1534,8 @@ class Scheduler(SchedulerInterface):
                 # This information is used to determine if a load is
                 # needed for this request.
                 if self.connector is not None:
+                    if load_kv_async and self.kv_checksum is not None:
+                        self.kv_checksum.add_recv(request, num_computed_tokens, num_external_computed_tokens)
                     defer_load = (
                         load_kv_async and self.defer_async_loads and self.sched_step_seq > self.processed_step_seq
                     )
@@ -1813,6 +1817,8 @@ class Scheduler(SchedulerInterface):
         # 2. Wrap up all the KV cache load / save ops into an opaque object
         # 3. Clear the internal states of the connector
         if self.connector is not None:
+            if self.kv_checksum is not None:
+                self.kv_checksum.on_scheduled(scheduler_output, self.requests)
             meta = self._build_kv_connector_meta(self.connector, scheduler_output)
             scheduler_output.kv_connector_metadata = meta
 
@@ -1834,6 +1840,7 @@ class Scheduler(SchedulerInterface):
 
         # Connector-only block state must not be dispatched to workers.
         scheduler_output.kv_connector_block_state = None
+        scheduler_output.kv_checksums_to_send = None
 
         # Advance the fence only for non-empty steps (those that actually
         # write KV and have their output processed later in update_from_output).
@@ -2435,6 +2442,9 @@ class Scheduler(SchedulerInterface):
         spec_decoding_stats: SpecDecodingStats | None = None
 
         failed_kv_load_req_ids: set[str] = set()
+        if kv_connector_output and self.kv_checksum is not None:
+            # Adds the loads that fail verification to failed_recving.
+            self.kv_checksum.update_from_output(kv_connector_output)
         if kv_connector_output and kv_connector_output.failed_recving:
             failed_kv_load_req_ids.update(self._handle_failed_recving(kv_connector_output.failed_recving))
         if kv_connector_output and kv_connector_output.invalid_block_ids:
@@ -3659,6 +3669,8 @@ class Scheduler(SchedulerInterface):
                 **kv_xfer_params,
                 MROPE_POSITION_DELTA_KEY: request.mrope_position_delta,
             }
+        if self.kv_checksum is not None:
+            self.kv_checksum.request_finished(request, kv_xfer_params)
         return delay_free or partial_tail_delay, kv_xfer_params
 
     def _request_remaining_blocks(self, request: Request) -> int:

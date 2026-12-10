@@ -1250,6 +1250,7 @@ def test_connector_finish_registers_partial_tail_before_cleanup():
     scheduler = object.__new__(Scheduler)
     connector = _Connector()
     scheduler.connector = connector
+    scheduler.kv_checksum = None
     scheduler.sonar_config = SimpleNamespace(kv_transfer_config=SimpleNamespace(is_kv_producer=True))
     scheduler.kv_cache_manager = MagicMock()
     scheduler.kv_cache_manager.finalize_partial_tail_offloads.return_value = [(1, 9, 12)]
