@@ -214,6 +214,10 @@ def unsupported(sonar_config: SonarConfig) -> list[str]:
         "no torch.compile of the model": (compilation.mode != CompilationMode.STOCK_TORCH_COMPILE),
         # Kernel stages may bind weight addresses at build.
         "no sleep mode": not sonar_config.model_config.enable_sleep_mode,
+        # The eager run before each capture compiles the stock stages' kernels.
+        "an eager warm-up before every CUDA graph capture (SONAR_CUDAGRAPH_WARMUP_ONCE_PER_REGIME unset)": (
+            not envs.SONAR_CUDAGRAPH_WARMUP_ONCE_PER_REGIME
+        ),
         "no LoRA or batch invariance, and no KV transfer other than "
         + " or ".join(STEP_LEVEL_KV_CONNECTORS)
         + " (CPU KV offload)": (

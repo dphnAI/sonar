@@ -201,6 +201,7 @@ if TYPE_CHECKING:
     SONAR_DP_RANK_LOCAL: int = -1
     SONAR_DP_SIZE: int = 1
     SONAR_USE_STANDALONE_COMPILE: bool = True
+    SONAR_CUDAGRAPH_WARMUP_ONCE_PER_REGIME: bool = False
     SONAR_USE_BREAKABLE_CUDAGRAPH: bool = False
     SONAR_DP_MASTER_IP: str = "127.0.0.1"
     SONAR_DP_MASTER_PORT: int = 0
@@ -770,6 +771,11 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_ROCM_SLEEP_MEM_CHUNK_SIZE": lambda: int(os.environ.get("SONAR_ROCM_SLEEP_MEM_CHUNK_SIZE", "256")),
     # Feature flag to enable/disable Inductor standalone compile.
     "SONAR_USE_STANDALONE_COMPILE": lambda: os.environ.get("SONAR_USE_STANDALONE_COMPILE", "1") == "1",
+    # Experimental: set to 1 to warm up only the largest MRV2 CUDA graph
+    # in each capture regime. Defaults to warming up every capture size.
+    "SONAR_CUDAGRAPH_WARMUP_ONCE_PER_REGIME": lambda: (
+        os.environ.get("SONAR_CUDAGRAPH_WARMUP_ONCE_PER_REGIME", "0") == "1"
+    ),
     # Experimental: breakable cudagraph does not rely on torch.compile
     "SONAR_USE_BREAKABLE_CUDAGRAPH": lambda: os.environ.get("SONAR_USE_BREAKABLE_CUDAGRAPH", "0") == "1",
     # Debug pattern matching inside custom passes.
@@ -2233,6 +2239,8 @@ def compile_factors() -> dict[str, object]:
         "MAX_JOBS",
         "SONAR_PP_TRANSPORT",
         "SONAR_TRITON_JIT_WARMUP_NUM_THREADS",
+        # Capture warmup frequency does not change the compiled model.
+        "SONAR_CUDAGRAPH_WARMUP_ONCE_PER_REGIME",
         "SONAR_RPC_BASE_PATH",
         "SONAR_USE_MODELSCOPE",
         "SONAR_RINGBUFFER_WARNING_INTERVAL",
