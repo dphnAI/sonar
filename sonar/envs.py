@@ -297,7 +297,6 @@ if TYPE_CHECKING:
     SONAR_MOONCAKE_ABORT_REQUEST_TIMEOUT: int = 480
     SONAR_MOONCAKE_CONNECTOR_TIMEOUT: float = 30.0
     SONAR_ENABLE_CUDAGRAPH_GC: bool = False
-    SONAR_LOOPBACK_IP: str = ""
     SONAR_ALLOW_CHUNKED_LOCAL_ATTN_WITH_HYBRID_KV_CACHE: bool = True
     SONAR_ENABLE_RESPONSES_API_STORE: bool = False
     SONAR_ENABLE_COHERE_API: bool = False
@@ -1838,8 +1837,6 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # If set to 0 (default), enables GC freezing to speed up capture time.
     # If set to 1, allows GC to run during capture.
     "SONAR_ENABLE_CUDAGRAPH_GC": lambda: bool(int(os.getenv("SONAR_ENABLE_CUDAGRAPH_GC", "0"))),
-    # Used to force set up loopback IP
-    "SONAR_LOOPBACK_IP": lambda: os.getenv("SONAR_LOOPBACK_IP", ""),
     # Used to set the process name prefix for Sonar processes.
     # This is useful for debugging and monitoring purposes.
     # The default value is "SONAR".
