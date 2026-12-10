@@ -1272,6 +1272,7 @@ class TieringOffloadingManager(OffloadingManager):
         req_context: ReqContext,
         *,
         trigger: StoreTrigger,
+        drain: bool = False,
     ) -> PrepareStoreOutput | None:
         """Prepare chunks to be stored from GPU to primary tier.
 
@@ -1286,6 +1287,7 @@ class TieringOffloadingManager(OffloadingManager):
             keys: Chunks to prepare for storing.
             req_context: Per-request context.
             trigger: Why the connector asks for the store.
+            drain: Whether the store continues a finished request's tail.
 
         Returns:
             PrepareStoreOutput describing where to store chunks and what was
@@ -1313,7 +1315,7 @@ class TieringOffloadingManager(OffloadingManager):
         # Cascading of these newly-stored chunks to participating tiers
         # happens later in complete_store(), after the GPU→Primary transfer
         # completes.
-        primary_result = self.primary_tier.prepare_store(keys, req_context, trigger=trigger)
+        primary_result = self.primary_tier.prepare_store(keys, req_context, trigger=trigger, drain=drain)
 
         if primary_result is None:
             return None

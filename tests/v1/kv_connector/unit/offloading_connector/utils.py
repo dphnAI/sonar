@@ -609,11 +609,13 @@ class RequestRunner:
             # Strict-always-False frees the request immediately on EOS, but
             # the worker may still have a deferred store queued. In production
             # the next request's step drains it; in single-request tests we
-            # must keep stepping until the scheduler sees no in-flight jobs
-            # and no pending finished_req_ids awaiting build_connector_meta.
+            # must keep stepping until the scheduler sees no in-flight jobs,
+            # no pending finished_req_ids awaiting build_connector_meta, and no
+            # drain that another idle step can advance.
             if (
                 not self.scheduler.requests
                 and not self.connector_scheduler._job_statuses
+                and not self.connector_scheduler._retry_drains
                 and not self.scheduler.finished_req_ids
             ):
                 break
@@ -685,11 +687,14 @@ class RequestRunner:
                     engine_outputs = self.scheduler.update_from_output(prev_scheduler_output, prev_model_runner_output)
                     self._record_kv_connector_stats(engine_outputs)
                     prev_model_runner_output = None
-                    if self.scheduler.finished_req_ids:
-                        continue
-                if complete_transfers and not self.scheduler.requests and self.connector_scheduler._job_statuses:
-                    continue
-                break
+                if self.scheduler.requests:
+                    # Request still running, just exhausted decoded_tokens.
+                    break
+                if not self.scheduler.finished_req_ids and (
+                    not complete_transfers
+                    or not (self.connector_scheduler._job_statuses or self.connector_scheduler._retry_drains)
+                ):
+                    break
 
         self._parse_transfers()
 
