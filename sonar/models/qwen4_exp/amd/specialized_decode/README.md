@@ -17,7 +17,7 @@ Sonar's own modules run eagerly inside the same FULL graph for:
   attention);
 - the final mixer.
 
-Prefill, mixed, wider and PIECEWISE steps run the stock compiled forward.
+Prefill, mixed, wider and PIECEWISE steps run the stock forward.
 
 The kernel (`mono/`) is built for this model's geometry, Sonar's caches and the BF16 checkpoint:
 

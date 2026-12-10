@@ -17,7 +17,9 @@ Typical usage inside a transformer decoder layer::
 
     hidden_states, block_input, injection = self.attn_hc.mix(hidden_states)
     attention_output = attention(block_input)
-    hidden_states, block_input, injection = self.mlp_hc.combine_and_mix(hidden_states, attention_output, injection)
+    hidden_states, block_input, injection = self.mlp_hc.combine_and_mix(
+        hidden_states, attention_output, injection
+    )
 """
 
 import torch
@@ -33,16 +35,12 @@ from sonar.model_executor.layers.linear import (
 )
 from sonar.model_executor.layers.utils import rocm_unquantized_gemm_impl
 from sonar.model_executor.models.utils import maybe_prefix
-from sonar.utils.torch_utils import direct_register_custom_op
 
 from ..common.hyperconnection import (
     GroupedGemmaRMSNorm,
     HyperConnectionConfig,
 )
 from .ops.hc import (
-    _hc_combine_norm,
-    _hc_gate_mix,
-    _hc_silu,
     grouped_gemma_rmsnorm,
     hc_combine,
     hc_combine_norm,
@@ -66,8 +64,6 @@ def _hc_two_stage_combine_and_mix(
     hc_lowrank: int,
     max_tokens: int,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    # The graph is compiled for a symbolic token count, so the choice between
-    # the skinny decode kernels and the Triton chain has to be made here.
     if 1 <= residual.shape[0] <= max_tokens:
         return rocm_aiter_ops.hc_two_stage_combine_and_mix(
             residual=residual,
@@ -81,43 +77,12 @@ def _hc_two_stage_combine_and_mix(
             eps=eps,
         )
 
-    out, xn = _hc_combine_norm(residual, block_output, injection, norm_weight, eps, hc_count)
+    out, xn = hc_combine_norm(residual, block_output, injection, norm_weight, eps, hc_count)
     down = rocm_unquantized_gemm_impl(xn, w_down_inject)
-    lowrank = _hc_silu(down[:, :hc_lowrank], hc_count)
+    lowrank = hc_silu(down[:, :hc_lowrank], hc_count)
     gate = rocm_unquantized_gemm_impl(lowrank, w_up)
-    block_input = _hc_gate_mix(xn, gate, hc_count)
+    block_input = hc_gate_mix(xn, gate, hc_count)
     return out, block_input, down[:, hc_lowrank : hc_lowrank + hc_count]
-
-
-def _hc_two_stage_combine_and_mix_fake(
-    residual: torch.Tensor,
-    block_output: torch.Tensor,
-    injection: torch.Tensor,
-    norm_weight: torch.Tensor,
-    w_down_inject: torch.Tensor,
-    w_down_inject_folded: torch.Tensor,
-    w_up: torch.Tensor,
-    eps: float,
-    hc_count: int,
-    hc_lowrank: int,
-    max_tokens: int,
-) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-    # Both paths return the injection as a column slice of the down output,
-    # and Inductor checks the real strides against these.
-    n, dim = residual.shape
-    down = residual.new_empty((n, w_down_inject.shape[0]))
-    return (
-        residual.new_empty(residual.shape),
-        residual.new_empty((n, dim // hc_count)),
-        down[:, hc_lowrank : hc_lowrank + hc_count],
-    )
-
-
-direct_register_custom_op(
-    op_name="qwen4_exp_hc_two_stage_combine_and_mix",
-    op_func=_hc_two_stage_combine_and_mix,
-    fake_impl=_hc_two_stage_combine_and_mix_fake,
-)
 
 
 # ---------------------------------------------------------------------------
@@ -291,7 +256,7 @@ class GatedResidual(nn.Module):
             and isinstance(self.input_mix_weight_up, ReplicatedLinear)
             and isinstance(self.input_mix_weight_down_block_inject, MergedColumnParallelLinear)
         ):
-            return torch.ops.sonar.qwen4_exp_hc_two_stage_combine_and_mix(
+            return _hc_two_stage_combine_and_mix(
                 hidden_states,
                 prev_block_output,
                 prev_injection,

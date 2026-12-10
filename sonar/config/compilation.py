@@ -950,11 +950,6 @@ class CompilationConfig:
         "sonar::mamba_mixer2",
         "sonar::short_conv",
         "sonar::zaya_cca",
-        # Qwen4Exp's AMD backend still uses these splitting ops.
-        "sonar::qwen4_exp_ple_short_conv",
-        "sonar::qwen4_exp_qsa_with_output",
-        # The fused prepare calls this op instead of the one above.
-        "sonar::qwen4_exp_qsa_prepare_with_output",
         "sonar::linear_attention",
         "sonar::qwen_gdn_attention_core",
         "sonar::qwen_gdn_attention_core_fused_norm_packed",
