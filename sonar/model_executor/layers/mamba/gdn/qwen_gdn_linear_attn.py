@@ -1002,7 +1002,12 @@ class QwenGatedDeltaNetAttention(GatedDeltaNetAttention):
                 self.requires_grid_checkpoint_alignment = True
             elif self.gdn_prefill_backend in ("triton", "aiter_flydsl") and current_platform.is_cuda_alike():
                 self._checkpoint_alignment = FLA_CHUNK_SIZE
-            elif current_platform.is_cpu() and not self.num_spec and not self.cache_config.use_replayssm:
+            elif (
+                current_platform.is_cpu()
+                and sonar_config.model_config.dtype == torch.bfloat16
+                and not self.num_spec
+                and not self.cache_config.use_replayssm
+            ):
                 # The native kernel saves states on its chunk boundaries.
                 self._checkpoint_alignment = FLA_CHUNK_SIZE
             elif self.gdn_prefill_backend == "sycl":
