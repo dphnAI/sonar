@@ -731,7 +731,6 @@ def test_host_resident_weights_take_sorted_path(
     the sorted path instead, with the same output."""
     from sonar.platforms import current_platform
     from sonar.utils.platform_utils import is_uva_available
-    from sonar.utils.torch_utils import get_accelerator_view_from_cpu_tensor
 
     if host_resident and not is_uva_available():
         pytest.skip("needs UVA")
@@ -743,8 +742,8 @@ def test_host_resident_weights_take_sorted_path(
     w2 = torch.randn((e, k, n), dtype=dtype) / 8
     score = torch.randn((m, e), device="cuda", dtype=dtype)
     if host_resident:
-        w1_dev = get_accelerator_view_from_cpu_tensor(w1.pin_memory())
-        w2_dev = get_accelerator_view_from_cpu_tensor(w2.pin_memory())
+        w1_dev = current_platform.get_accelerator_view_from_cpu_tensor(w1.pin_memory())
+        w2_dev = current_platform.get_accelerator_view_from_cpu_tensor(w2.pin_memory())
         w1_dev._sonar_is_uva_offloaded = True
         w2_dev._sonar_is_uva_offloaded = True
     else:

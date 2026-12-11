@@ -32,13 +32,13 @@ from sonar.model_executor.utils import (
     is_weights_pre_processed,
     weights_already_processed,
 )
+from sonar.platforms import current_platform
 from sonar.preload.protocol import check_ipc_quant_support
 from sonar.preload.utils import is_draft_model_cacheable
 from sonar.tracing import instrument
 from sonar.utils.mem_utils import release_device_memory_under_pressure
 from sonar.utils.platform_utils import is_pin_memory_available
 from sonar.utils.torch_utils import (
-    get_accelerator_view_from_cpu_tensor,
     set_default_torch_dtype,
 )
 
@@ -234,7 +234,7 @@ def device_loading_context(module: torch.nn.Module, target_device: torch.device 
             # re-offload it to CPU using UVA
             if name in uva_offloaded_parameters and not getattr(p, "_sonar_is_uva_offloaded", False):
                 cpu_data = torch.empty_like(p.data, device="cpu", pin_memory=use_pin_memory).copy_(p.data)
-                p.data = get_accelerator_view_from_cpu_tensor(cpu_data)
+                p.data = current_platform.get_accelerator_view_from_cpu_tensor(cpu_data)
                 p._sonar_is_uva_offloaded = True
 
 

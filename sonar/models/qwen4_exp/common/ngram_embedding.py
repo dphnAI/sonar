@@ -62,7 +62,6 @@ from sonar.models.deepseek_v41.common.engram import DPSharedEngramStorage
 from sonar.platforms import current_platform
 from sonar.triton_utils import tl, triton
 from sonar.utils.platform_utils import is_uva_available
-from sonar.utils.torch_utils import get_accelerator_view_from_cpu_tensor
 
 from .ple import PLEVocabParallelEmbedding
 
@@ -298,7 +297,7 @@ class Qwen4ExpPLEEmbeddingMethod(QuantizeMethodBase):
         if isinstance(layer, Qwen4ExpPLEPinnedHostEmbedding) and is_weights_pre_processed():
             if layer.weight.numel() and not layer.weight.is_pinned():
                 raise ValueError("A cached host PLE table must be pinned for UVA lookup.")
-            layer._uva_weight = get_accelerator_view_from_cpu_tensor(layer.weight)
+            layer._uva_weight = current_platform.get_accelerator_view_from_cpu_tensor(layer.weight)
         if isinstance(layer, Qwen4ExpPLEEmbedding):
             layer.bind_file_shards()
 
@@ -468,7 +467,7 @@ class Qwen4ExpPLENvFp4EmbeddingMethod(Qwen4ExpPLEEmbeddingMethod):
         )
         layer.register_parameter("weight_scale_2", weight_scale_2)
         if layer.weight_scale.is_pinned():
-            self._uva_weight_scale = get_accelerator_view_from_cpu_tensor(layer.weight_scale)
+            self._uva_weight_scale = current_platform.get_accelerator_view_from_cpu_tensor(layer.weight_scale)
 
     def process_weights_after_loading(self, layer: nn.Module) -> None:
         """Reject NVFP4 PLE checkpoints without a global scale."""
@@ -478,7 +477,7 @@ class Qwen4ExpPLENvFp4EmbeddingMethod(Qwen4ExpPLEEmbeddingMethod):
         if isinstance(layer, Qwen4ExpPLEPinnedHostEmbedding) and is_weights_pre_processed():
             if layer.weight_scale.numel() and not layer.weight_scale.is_pinned():
                 raise ValueError("A cached host PLE weight scale must be pinned for UVA lookup.")
-            self._uva_weight_scale = get_accelerator_view_from_cpu_tensor(layer.weight_scale)
+            self._uva_weight_scale = current_platform.get_accelerator_view_from_cpu_tensor(layer.weight_scale)
         super().process_weights_after_loading(layer)
 
     def lookup_dtype(self, layer: nn.Module) -> torch.dtype:
@@ -747,7 +746,7 @@ class Qwen4ExpPLEPinnedHostEmbedding(Qwen4ExpPLEEmbedding):
             reduce_results=reduce_results,
         )
         if not self.weight.is_meta:
-            self._uva_weight = get_accelerator_view_from_cpu_tensor(self.weight)
+            self._uva_weight = current_platform.get_accelerator_view_from_cpu_tensor(self.weight)
         self._prefetch_stream: torch.cuda.Stream | None = None
         self._prefetch_buffer: torch.Tensor | None = None
         self._prefetch_alloc_lock = threading.Lock()
