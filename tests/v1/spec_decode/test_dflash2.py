@@ -132,7 +132,7 @@ def test_grouped_conv_triton_matches_reference(
 def test_beam_fused_context_kv(rows, heads):
     """All layer pointers and strided cache pages match the staged context path."""
     from sonar import _custom_ops as ops
-    from sonar.models.beam.nvidia.dflash2_context_ops import store_context_kv
+    from sonar.models.common.ops.draft_context_kv import store_context_kv
 
     torch.manual_seed(42)
     layers, dim, page = 5, 128, 16
@@ -175,7 +175,7 @@ def test_beam_fused_context_kv(rows, heads):
 def test_beam_fp8_context_cache_matches_backend_and_replays(rows, cache_dtype):
     """Quantize rounded context K/V with each layer's live scales and slot mask."""
     from sonar import _custom_ops as ops
-    from sonar.models.beam.nvidia.dflash2_context_ops import store_context_kv
+    from sonar.models.common.ops.draft_context_kv import store_context_kv
 
     torch.manual_seed(42)
     layers, heads, dim, page = 3, 2, 128, 16
