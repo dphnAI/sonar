@@ -411,6 +411,10 @@ class XPUPlatformBase(Platform):
                     "SONAR_BATCH_INVARIANT."
                 )
 
+        cache_config = sonar_config.cache_config
+        if cache_config.enable_extensible_kv_cache is None:
+            cache_config.enable_extensible_kv_cache = False
+
         compilation_config = sonar_config.compilation_config
         if compilation_config.compile_sizes is None:
             compilation_config.compile_sizes = []
