@@ -9,12 +9,11 @@ import pytest
 from sonar import LLM, SamplingParams
 from sonar.inputs import TextPrompt
 from sonar.outputs import RequestOutput
-from sonar.renderers.chat_utils import ChatCompletionMessageParam
+from sonar.renderers.chat_utils import ChatCompletionMessageParam, ChatTemplateConfig
 
 
 def _make_mock_llm() -> LLM:
     llm = object.__new__(LLM)
-    llm.chat_template = None
     llm.model_config = SimpleNamespace(runner_type="generate", enable_prompt_embeds=False)
     return llm
 
@@ -254,7 +253,7 @@ def test_preprocess_chat_applies_mm_processor_kwargs_to_renderer() -> None:
     mm_processor_kwargs = {"num_crops": 8}
     messages: list[list[ChatCompletionMessageParam]] = [[{"role": "user", "content": "Describe this image."}]]
 
-    renderer = Mock()
+    renderer = Mock(chat_template_config=ChatTemplateConfig())
     renderer.tokenizer = object()
     renderer.default_chat_tok_params = Mock()
     renderer.default_chat_tok_params.with_kwargs.return_value = "tok-params"
@@ -278,7 +277,7 @@ def test_preprocess_chat_omits_mm_processor_kwargs_when_no_override() -> None:
     llm = _make_mock_llm()
     messages: list[list[ChatCompletionMessageParam]] = [[{"role": "user", "content": "Describe this image."}]]
 
-    renderer = Mock()
+    renderer = Mock(chat_template_config=ChatTemplateConfig())
     renderer.tokenizer = object()
     renderer.default_chat_tok_params = Mock()
     renderer.default_chat_tok_params.with_kwargs.return_value = "tok-params"
@@ -300,7 +299,7 @@ def test_preprocess_chat_defaults_add_special_tokens_to_false() -> None:
     llm = _make_mock_llm()
     messages: list[list[ChatCompletionMessageParam]] = [[{"role": "user", "content": "hi"}]]
 
-    renderer = Mock()
+    renderer = Mock(chat_template_config=ChatTemplateConfig())
     renderer.tokenizer = object()
     renderer.default_chat_tok_params = Mock()
     renderer.default_chat_tok_params.with_kwargs.return_value = "tok-params"
@@ -316,7 +315,7 @@ def test_preprocess_chat_tokenization_kwargs_override_add_special_tokens() -> No
     llm = _make_mock_llm()
     messages: list[list[ChatCompletionMessageParam]] = [[{"role": "user", "content": "hi"}]]
 
-    renderer = Mock()
+    renderer = Mock(chat_template_config=ChatTemplateConfig())
     renderer.tokenizer = object()
     renderer.default_chat_tok_params = Mock()
     renderer.default_chat_tok_params.with_kwargs.return_value = "tok-params"
