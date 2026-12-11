@@ -33,7 +33,6 @@ def test_engine_applies_max_pixels(sonar_runner) -> None:
         hf_overrides=partial(dummy_hf_overrides, model_arch=arch),
     ) as runner:
         llm = runner.llm
-        assert not llm.model_config.multimodal_config.mm_device_do_normalize
         image_token_id = llm.get_tokenizer().convert_tokens_to_ids("<|media_placeholder|>")
         outputs = llm.generate(
             {

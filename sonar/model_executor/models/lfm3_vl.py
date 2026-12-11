@@ -15,6 +15,10 @@ from sonar.config import SonarConfig
 from sonar.distributed import divide, get_tensor_model_parallel_world_size
 from sonar.model_executor.layers.activation import get_act_fn
 from sonar.model_executor.layers.attention import MMEncoderAttention
+from sonar.model_executor.layers.fusion.mm_input_norm import (
+    IdentityInputNorm,
+    build_mm_input_norm,
+)
 from sonar.model_executor.layers.layernorm import RMSNorm
 from sonar.model_executor.layers.linear import (
     ColumnParallelLinear,
@@ -429,9 +433,11 @@ class Lfm3VlVisionModel(nn.Module):
         self,
         config: Lfm3VlVisionConfig,
         quant_config: QuantizationConfig | None = None,
+        input_norm: nn.Module | None = None,
         prefix: str = "",
     ) -> None:
         super().__init__()
+        self.input_norm = input_norm if input_norm is not None else IdentityInputNorm()
         self.hidden_size = config.hidden_size
         self.spatial_merge_size = config.spatial_merge_size
         self.conv_kernel_size = config.conv_kernel_size
@@ -668,7 +674,7 @@ class Lfm3VlVisionModel(nn.Module):
         *,
         encoder_metadata: Mapping[str, torch.Tensor | None] | None = None,
     ) -> torch.Tensor:
-        hidden_states, _ = self.patchifier(pixel_values.to(self.device, self.dtype))
+        hidden_states, _ = self.patchifier(self.input_norm(pixel_values.to(self.device), self.dtype))
         hidden_states = self.embedding_norm(hidden_states)
         if encoder_metadata is not None:
             cos = encoder_metadata["rotary_pos_emb_cos"]
@@ -788,6 +794,7 @@ class Lfm3VlForConditionalGeneration(
 ):
     packed_modules_mapping = Lfm3ForCausalLM.packed_modules_mapping
     embedding_modules = Lfm3ForCausalLM.embedding_modules
+    supports_mm_device_do_normalize = True
 
     hf_to_sonar_mapper = WeightsMapper(
         # Only language projections use short_conv in Sonar.
@@ -835,6 +842,7 @@ class Lfm3VlForConditionalGeneration(
             self.vision_tower = Lfm3VlVisionModel(
                 config.vision_config,
                 quant_config=sonar_config.quant_config,
+                input_norm=build_mm_input_norm(sonar_config.model_config),
                 prefix=maybe_prefix(prefix, "vision_tower"),
             )
             self.multi_modal_projector = Lfm3VlMultiModalProjector(
@@ -1007,7 +1015,7 @@ class Lfm3VlForConditionalGeneration(
             num_patches,
             self.vision_tower.patchifier.input_size,
             device=device,
-            dtype=dtype,
+            dtype=self.vision_tower.input_norm.input_dtype or dtype,
         )
         metadata = self.vision_tower.prepare_capture_metadata(
             num_patches=num_patches,

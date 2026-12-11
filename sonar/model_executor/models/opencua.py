@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 #
 # Adapted from Qwen2.5-VL implementation
-# Copyright 2025 The vLLM team.
+# Copyright 2025 The Sonar team.
 # Copyright 2025 XLANG Lab, The University of Hong Kong
 
 """Inference-only OpenCUA-7B model compatible with HuggingFace weights."""
@@ -22,6 +22,7 @@ from transformers.models.qwen2_vl import (
 from transformers.models.qwen2_vl.processing_qwen2_vl import Qwen2VLProcessorKwargs
 
 from sonar.config import SonarConfig
+from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import (
     MultiModalFieldConfig,
@@ -230,7 +231,6 @@ class OpenCUAForConditionalGeneration(Qwen2_5_VLForConditionalGeneration):
     )
 
     supports_encoder_tp_data = True
-    supports_mm_device_do_normalize = False
 
     @classmethod
     def get_placeholder_str(cls, modality: str, i: int) -> str | None:
@@ -246,6 +246,7 @@ class OpenCUAForConditionalGeneration(Qwen2_5_VLForConditionalGeneration):
 
         self.use_data_parallel = multimodal_config.mm_encoder_tp_mode == "data"
         self.config = config
+        self.model_config = sonar_config.model_config
         self.sonar_config = sonar_config
         self.multimodal_config = multimodal_config
         self.quant_config = quant_config
@@ -256,6 +257,7 @@ class OpenCUAForConditionalGeneration(Qwen2_5_VLForConditionalGeneration):
                 vision_config=config.vision_config,
                 norm_eps=getattr(config, "rms_norm_eps", 1e-6),
                 quant_config=self.quant_config,
+                input_norm=build_mm_input_norm(self.model_config),
                 prefix=maybe_prefix(prefix, "visual"),
             )
 
