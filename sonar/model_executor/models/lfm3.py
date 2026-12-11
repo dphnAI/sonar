@@ -13,6 +13,7 @@ from sonar.config import CacheConfig, ModelConfig, SonarConfig
 from sonar.distributed import get_pp_group, get_tensor_model_parallel_world_size
 from sonar.model_executor.layers.activation import SiluAndMul
 from sonar.model_executor.layers.attention import Attention
+from sonar.model_executor.layers.fusion.fused_act_quant import maybe_fused_act_quant
 from sonar.model_executor.layers.layernorm import RMSNorm
 from sonar.model_executor.layers.linear import (
     ColumnParallelLinear,
@@ -104,7 +105,7 @@ class Lfm3MLP(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         gate_up, _ = self.w13(x)
-        x = self.act_fn(gate_up)
+        x = maybe_fused_act_quant(self.act_fn, gate_up, self.w2)
         x, _ = self.w2(x)
         return x
 
