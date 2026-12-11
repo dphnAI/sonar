@@ -3,6 +3,7 @@
 """Implementation of Shared Memory Cache (see docs/configuration/optimization.md)."""
 
 from collections.abc import Sequence
+from dataclasses import replace
 from multiprocessing.synchronize import Lock as LockType
 from typing import TYPE_CHECKING, TypeAlias
 
@@ -280,6 +281,13 @@ class ShmObjectStoreReceiverCache(BaseMultiModalReceiverCache):
         # a stripped uncached payload and has no SHM reference to acknowledge.
         features_with_data = [feature for feature in mm_features if feature.data is not None]
         super().get_and_update_features(features_with_data)
+        for input_id, feature in enumerate(mm_features):
+            source_id = feature.shm_encoder_input_source
+            if source_id is None:
+                continue
+            source = mm_features[source_id]
+            assert source.data is not None
+            mm_features[input_id] = replace(feature, data=source.data, is_metadata_only=False)
         return mm_features
 
     @override
