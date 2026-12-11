@@ -1799,7 +1799,15 @@ def test_deep_gemm_mega_moe_relu2_post_expert_norm_matches_reference(dist_init, 
         scheduler_config=SimpleNamespace(max_num_batched_tokens=NUM_TOKENS),
         compilation_config=SimpleNamespace(static_forward_context={}),
     )
-    shared_kwargs = {"shared_intermediate_size": shared_inter, "prequantized": True} if fuse_shared else {}
+    shared_kwargs = (
+        {
+            "shared_intermediate_size": shared_inter,
+            "shared_spec": MEGA_MOE_BF16.routed,
+            "prequantized": True,
+        }
+        if fuse_shared
+        else {}
+    )
     with torch.device(device):
         experts = (ErgoMegaMoEExperts if fuse_shared else DeepGemmMegaMoEExperts)(
             sonar_config,
