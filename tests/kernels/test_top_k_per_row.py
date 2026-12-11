@@ -1825,7 +1825,7 @@ def test_cooperative_topk_candidate_overflow(seq_len: int, top_k: int) -> None:
 
 
 @pytest.mark.skipif(not _has_device_capability(90), reason="This test requires SM90+")
-@pytest.mark.parametrize("num_rows", [9, 34, 64])
+@pytest.mark.parametrize("num_rows", [33, 34, 64])
 @pytest.mark.parametrize("seq_len", [65535, 65536, 65537])
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 @torch.inference_mode()
@@ -1886,7 +1886,7 @@ def _negative_halfway_threshold() -> tuple[float, torch.Tensor]:
 @pytest.mark.parametrize("top_k", [512, 1024, 2048])
 @pytest.mark.parametrize(
     "num_rows,seq_len",
-    [(1, 262144), (6, 131072), (16, 65536), (34, 131072), (64, 65536)],
+    [(1, 262144), (6, 131072), (33, 65536), (34, 131072), (64, 65536)],
 )
 @torch.inference_mode()
 def test_cooperative_topk_overflow_negative_halfway(num_rows: int, seq_len: int, top_k: int) -> None:
@@ -1935,7 +1935,7 @@ def test_cooperative_topk_negative_inf_ties(num_ties: int, num_needed: int, top_
 
 @pytest.mark.skipif(not _has_device_capability(90), reason="This test requires SM90+")
 @pytest.mark.parametrize("top_k", [512, 2048])
-@pytest.mark.parametrize("num_rows,seq_len", [(9, 262144), (34, 131072), (64, 262144)])
+@pytest.mark.parametrize("num_rows,seq_len", [(33, 262144), (34, 131072), (64, 262144)])
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 @torch.inference_mode()
 def test_cooperative_topk_streaming_overflow(num_rows: int, seq_len: int, top_k: int, dtype: torch.dtype) -> None:
@@ -2021,7 +2021,7 @@ def test_cooperative_topk_overflow_special_bins(kind: str, num_rows: int, top_k:
 @pytest.mark.skipif(not current_platform.is_cuda(), reason="This test requires CUDA")
 @pytest.mark.parametrize("backend", WORKSPACE_TOPK_BACKENDS)
 @pytest.mark.parametrize("top_k", [512, 2048])
-@pytest.mark.parametrize("num_rows", [9, 64])
+@pytest.mark.parametrize("num_rows", [33, 64])
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 @torch.inference_mode()
 def test_cooperative_topk_overflow_mixed_lengths(num_rows: int, top_k: int, backend: str, dtype: torch.dtype) -> None:
@@ -2048,7 +2048,7 @@ def test_cooperative_topk_overflow_mixed_lengths(num_rows: int, top_k: int, back
 
 
 @pytest.mark.skipif(not _has_cooperative_topk(), reason="This test requires cooperative_topk")
-@pytest.mark.parametrize("num_rows", [1, 9, 64])
+@pytest.mark.parametrize("num_rows", [1, 33, 64])
 @pytest.mark.parametrize("seq_len", [65536, 262144, 1048576])
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 @torch.inference_mode()
@@ -2083,7 +2083,7 @@ NAN_ORDERING_CASES = [
     ),
     pytest.param(
         "cooperative_topk",
-        9,
+        33,
         torch.float32,
         marks=pytest.mark.skipif(not _has_cooperative_topk(), reason="needs SM90+"),
     ),
