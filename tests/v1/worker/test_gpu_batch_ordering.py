@@ -88,7 +88,7 @@ def test_spec_decode_batch_is_uniform_decode():
 def test_adaptive_verification_sizes_only_batches_with_drafts():
     decodes = {"d0": (16, 16), "d1": (16, 16)}
     runner = _make_runner(decodes, decode_query_len=8)
-    manager = SimpleNamespace(get_num_tokens=lambda _num_tokens_per_req, _draft_tokens: 12)
+    manager = SimpleNamespace(get_num_tokens=lambda scheduled, drafts, slots: int((scheduled - drafts).sum()))
     runner.adaptive_verification = manager
     scheduler_output = SimpleNamespace(
         num_scheduled_tokens={req_id: 8 for req_id in decodes},

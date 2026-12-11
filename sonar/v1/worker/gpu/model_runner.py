@@ -1427,7 +1427,9 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             num_drafts_iter = (len(draft_tokens.get(req_id, ())) for req_id in req_ids)
             num_draft_tokens_np = np.fromiter(num_drafts_iter, dtype=np.int32, count=num_reqs)
             if self.adaptive_verification is not None:
-                num_toks = self.adaptive_verification.get_num_tokens(num_tokens_per_req, draft_tokens)
+                num_toks = self.adaptive_verification.get_num_tokens(
+                    num_scheduled_tokens, num_draft_tokens_np, idx_mapping_np
+                )
 
         prefill_runs_as_decode_np = None
         decode_graph_eligible = not has_prefill
@@ -1538,7 +1540,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                 query_start_loc,
                 total_num_draft_tokens,
                 num_admitted_draft_tokens,
-            ) = adaptive_verification.reallocate_drafts(req_ids, idx_mapping)
+            ) = adaptive_verification.reallocate_drafts(idx_mapping)
             total_num_logits = num_reqs * num_bonus_tokens + total_num_draft_tokens
         if num_draft_tokens_per_req is not None:
             expanded_idx_mapping, expanded_local_pos = expand_idx_mapping(
