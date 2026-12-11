@@ -51,6 +51,7 @@ from sonar.model_executor.layers.fused_moe import (
 from sonar.model_executor.layers.fused_moe.router.base_router import (
     get_moe_padding_mask,
 )
+from sonar.model_executor.layers.fusion.fused_act_quant import maybe_fused_act_quant
 from sonar.model_executor.layers.layernorm import RMSNorm
 from sonar.model_executor.layers.linear import (
     ColumnParallelLinear,
@@ -168,7 +169,7 @@ def _gemma4_routing_kernel(
     packed = (sk64 << 32) | offs_e.to(tl.int64)
     sorted_p = tl.sort(packed, descending=False)
 
-    # Vectorized extraction of ALL sorted elements — no K-loop, no cross-lane reductions
+    # Vectorized extraction of ALL sorted elements - no K-loop, no cross-lane reductions
     all_keys = ((sorted_p >> 32) & 0x00000000FFFFFFFF).to(tl.int32)
     all_ids = (sorted_p & 0x00000000FFFFFFFF).to(tl.int32)
 
@@ -177,10 +178,10 @@ def _gemma4_routing_kernel(
     all_bits = tl.where(sign_k < 0, all_keys ^ -1, all_keys ^ MIN32)
     all_logits = all_bits.to(tl.float32, bitcast=True)
 
-    # Compute raw_exp for ALL BLOCK_E elements — vectorized, ~2 VALU clocks
+    # Compute raw_exp for ALL BLOCK_E elements - vectorized, ~2 VALU clocks
     all_raw_exp = tl.math.exp2((all_logits - max_l) * 1.4426950408889634)
 
-    # Sum only top-K for renorm — ONE masked reduction
+    # Sum only top-K for renorm - ONE masked reduction
     top_mask = offs_e < K
     renorm_raw = tl.sum(tl.where(top_mask, all_raw_exp, 0.0), axis=0)
     renorm_raw = tl.where(renorm_raw > 0.0, renorm_raw, 1.0)
@@ -203,7 +204,7 @@ def _gemma4_routing_kernel(
         all_ids = tl.where(is_pad, -1, all_ids)
         all_weights = tl.where(is_pad, 0.0, all_weights)
 
-    # Write results with TWO masked stores — replaces K × 2 serial scalar stores
+    # Write results with TWO masked stores - replaces K × 2 serial scalar stores
     base_off = pid * K + offs_e
     tl.store(topk_ids_ptr + base_off, all_ids, mask=top_mask)
     tl.store(topk_weights_ptr + base_off, all_weights, mask=top_mask)
@@ -326,7 +327,7 @@ class Gemma4MLP(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         gate_up, _ = self.gate_up_proj(x)
-        x = self.act_fn(gate_up)
+        x = maybe_fused_act_quant(self.act_fn, gate_up, self.down_proj)
         x, _ = self.down_proj(x)
         return x
 
@@ -351,7 +352,7 @@ class Gemma4Router(nn.Module):
         super().__init__()
         self.hidden_size = config.hidden_size
 
-        # RMSNorm without learned weight — pure normalization only
+        # RMSNorm without learned weight - pure normalization only
         self.norm = RMSNorm(self.hidden_size, eps=config.rms_norm_eps, has_weight=False)
         # Per-dimension learned scale, applied after norm + root_size
         self.scale = nn.Parameter(torch.ones(self.hidden_size))
@@ -499,7 +500,7 @@ class Gemma4Attention(nn.Module):
         else:
             # QKVParallelLinear handles GQA correctly for all layer types.
             # k_eq_v layers load K weights into both K and V slots via
-            # hf_to_sonar_mapper — no structural difference needed.
+            # hf_to_sonar_mapper - no structural difference needed.
             self.qkv_proj = QKVParallelLinear(
                 hidden_size,
                 self.head_dim,
@@ -535,8 +536,8 @@ class Gemma4Attention(nn.Module):
             # rope_parameters already contains the correct
             # partial_rotary_factor per layer type (1.0 for full
             # attention, 1.0 for sliding). Do NOT override with
-            # global_partial_rotary_factor — that config key is
-            # not needed for Gemma4 — config uses per-layer rope_parameters.
+            # global_partial_rotary_factor - that config key is
+            # not needed for Gemma4 - config uses per-layer rope_parameters.
             rope_parameters = dict(config.rope_parameters[layer_type])
         else:
             # Legacy config format fallback.
@@ -723,7 +724,7 @@ class Gemma4DecoderLayer(nn.Module):
         self.pre_feedforward_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.post_feedforward_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
 
-        # MoE (Mixture of Experts) — router + expert block parallel to MLP
+        # MoE (Mixture of Experts) - router + expert block parallel to MLP
         self.enable_moe_block = getattr(config, "num_experts", None) is not None
         self.router: Gemma4Router | None
         self.experts: MoERunner | None
@@ -761,7 +762,7 @@ class Gemma4DecoderLayer(nn.Module):
             self.post_feedforward_layernorm_2 = None
             self.pre_feedforward_layernorm_2 = None
 
-        # Per-Layer Embedding (PLE) components — present in each decoder layer
+        # Per-Layer Embedding (PLE) components - present in each decoder layer
         self.per_layer_input_gate: ReplicatedLinear | None
         self.per_layer_projection: ReplicatedLinear | None
         self.post_per_layer_input_norm: RMSNorm | None
@@ -791,7 +792,7 @@ class Gemma4DecoderLayer(nn.Module):
             self.per_layer_projection = None
             self.post_per_layer_input_norm = None
 
-        # Layer scalar (loaded from checkpoint) — applies to ALL text layers
+        # Layer scalar (loaded from checkpoint) - applies to ALL text layers
         self.register_buffer("layer_scalar", torch.ones(1))
 
     def forward(
@@ -916,7 +917,7 @@ class Gemma4SelfDecoderLayers(nn.Module):
         self.hidden_size_per_layer_input = getattr(config, "hidden_size_per_layer_input", 0)
         self.vocab_size_per_layer_input = getattr(config, "vocab_size_per_layer_input", config.vocab_size)
 
-        # Shared references to modules owned by Gemma4Model — must be
+        # Shared references to modules owned by Gemma4Model - must be
         # inside this nn.Module so torch.compile captures them.
         self.embed_tokens = embed_tokens
         self.embed_tokens_per_layer = embed_tokens_per_layer
@@ -1113,7 +1114,7 @@ class Gemma4Model(nn.Module, EagleModelMixin, SupportsQuant):
         self.quant_config = quant_config
         self.hf_to_sonar_mapper = _gemma4_layer_weights_mapper(config)
 
-        # PLE config values (default to 0 if not present — disables PLE)
+        # PLE config values (default to 0 if not present - disables PLE)
         self.hidden_size_per_layer_input = getattr(config, "hidden_size_per_layer_input", 0)
         self.vocab_size_per_layer_input = getattr(config, "vocab_size_per_layer_input", config.vocab_size)
 
