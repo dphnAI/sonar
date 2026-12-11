@@ -5,6 +5,8 @@ expert GEMMs (`triton_bmm`) with the activations quantized to MXFP8 into it,
 and the top-k combine.
 """
 
+import math
+
 import torch
 
 from sonar.triton_utils import tl, tldevice, triton
@@ -411,6 +413,7 @@ def _fused_route_kernel(
     TAIL: tl.constexpr,
     BM: tl.constexpr,
     BN: tl.constexpr,
+    QUANTIZE: tl.constexpr,
 ):
     # Programs [0, ROUTERS) compute the router K-group partials. Program
     # ROUTERS + t quantizes token t meanwhile, waits for them, selects the
@@ -446,7 +449,9 @@ def _fused_route_kernel(
         padding = None
         if Padding is not None:
             padding = tl.load(Padding + tokens)
-        quantized = _quantize_x(X, token.to(tl.int64), H, HEAD, TAIL)
+        quantized = None
+        if QUANTIZE:
+            quantized = _quantize_x(X, token.to(tl.int64), H, HEAD, TAIL)
         _spin_until(Counters + _ROUTERS_DONE, ROUTERS)
         logits, keys, top = _top_keys(Partials, bias, tokens, T, E, E_POW2, GROUPS, TOPK)
         ids = E - (top & 0xFFFF).to(tl.int32)
@@ -486,7 +491,8 @@ def _fused_route_kernel(
         if T > 1:
             tl.debug_barrier()
             last = tl.atomic_add(Counters + _TOKENS_DONE, 1, sem="relaxed") == 2 * T - 1
-        _store_x(QValues, QScales, quantized, dst, H, HEAD, TAIL, TILE, True)
+        if QUANTIZE:
+            _store_x(QValues, QScales, quantized, dst, H, HEAD, TAIL, TILE, True)
         if last:
             if T > 1:
                 tl.store(Masks + experts, 0, experts < NUM_LOCAL)
@@ -563,11 +569,13 @@ def _scatter_kernel(
     HEAD: tl.constexpr,
     TAIL: tl.constexpr,
     BROADCAST: tl.constexpr,
+    QUANTIZE: tl.constexpr,
 ):
     token = tl.program_id(0).to(tl.int64)
-    quantized = _quantize_x(X, token, H, HEAD, TAIL)
     dst = _place_rows(Starts, Ids, Ranks, Weights, Src2Dst, Gammas, Rows, token, TOPK, LOCAL_POW2)
-    _store_x(QValues, QScales, quantized, dst, H, HEAD, TAIL, TILE, BROADCAST)
+    if QUANTIZE:
+        quantized = _quantize_x(X, token, H, HEAD, TAIL)
+        _store_x(QValues, QScales, quantized, dst, H, HEAD, TAIL, TILE, BROADCAST)
 
 
 def route(
@@ -581,9 +589,10 @@ def route(
     expert_bounds: torch.Tensor,
     plan: ExpertPlan,
     is_padding: torch.Tensor | None = None,
+    quantize: bool = True,
 ) -> tuple[
     tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor],
-    tuple[torch.Tensor, torch.Tensor],
+    tuple[torch.Tensor, torch.Tensor] | None,
 ]:
     """Router, top-k and the tile-padded layout of the rows of the local
     experts `expert_bounds`, with `x` quantized to MXFP8 into it.
@@ -595,7 +604,9 @@ def route(
     the quantized rows and their block scales. `counters` (`NUM_COUNTERS`)
     and `counts` (one per local expert) are zeroed int32s that the kernels
     reset. Tokens marked in the bool `is_padding` have no local rows on any
-    rank: their `src2dst` is -1, so they combine to 0.
+    rank: their `src2dst` is -1, so they combine to 0. Without `quantize`
+    (NVFP4 experts, `nvfp4_bmm`), `x` is not quantized and the second output
+    is None.
     """
     tokens, hidden = x.shape
     assert is_padding is None or (is_padding.shape == (tokens,) and is_padding.dtype == torch.bool)
@@ -612,10 +623,13 @@ def route(
     ids = torch.empty(n, dtype=torch.int32, device=device)
     ranks = torch.empty(n, dtype=torch.int32, device=device)
     weights = torch.empty(n, dtype=torch.float32, device=device)
-    quantized = (
-        torch.empty((rows, hidden), dtype=torch.float8_e4m3fn, device=device),
-        torch.empty((rows, hidden // 32), dtype=torch.uint8, device=device),
-    )
+    quantized = None
+    if quantize:
+        quantized = (
+            torch.empty((rows, hidden), dtype=torch.float8_e4m3fn, device=device),
+            torch.empty((rows, hidden // 32), dtype=torch.uint8, device=device),
+        )
+    q_args = quantized if quantized is not None else (None, None)
     outputs = (src2dst, gammas, routed, tiles)
     # Rows are quantized in a power-of-two head and tail.
     head = 1 << (hidden.bit_length() - 1)
@@ -638,7 +652,7 @@ def route(
             counters,
             counts,
             *outputs,
-            *quantized,
+            *q_args,
             tokens,
             route_scale,
             H=hidden,
@@ -654,6 +668,7 @@ def route(
             LOCAL_POW2=triton.next_power_of_2(num_local),
             TILE=plan.tile,
             max_ctas=plan.max_ctas,
+            QUANTIZE=quantize,
             num_warps=4,
             num_stages=4,
             enable_fp_fusion=False,
@@ -700,7 +715,7 @@ def route(
         src2dst,
         gammas,
         routed,
-        *quantized,
+        *q_args,
         H=hidden,
         TOPK=topk,
         LOCAL_POW2=local_pow2,
@@ -708,6 +723,7 @@ def route(
         HEAD=head,
         TAIL=tail,
         BROADCAST=tokens < 512,
+        QUANTIZE=quantize,
         num_warps=2,
         enable_fp_fusion=False,
     )
@@ -734,8 +750,10 @@ def combine(
     """Sum each token's rows of `down` (rows -1 count 0)."""
     tokens = src2dst.numel() // topk
     hidden = down.shape[1]
-    block = 512
-    assert hidden % block == 0
+    # The largest power of two up to 512 that divides the hidden size (256 for
+    # Inkling 2 Mini's 2304).
+    block = math.gcd(hidden, 512)
+    assert block >= 64
     out = torch.empty((tokens, hidden), dtype=out_dtype, device=down.device)
     _combine_kernel[(tokens, hidden // block)](down, src2dst, out, hidden, topk, block, num_warps=2)
     return out
