@@ -481,6 +481,7 @@ def test_process_input_sockets_waits_for_dp_coordinator_ready():
     )
 
     proc = object.__new__(EngineCoreProc)
+    proc.sonar_config = SimpleNamespace(model_config=SimpleNamespace(enable_prompt_embeds=False))
     proc.tensor_ipc_receiver = None
     proc._make_ready_response = lambda: expected_ready
 
