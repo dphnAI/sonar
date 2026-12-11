@@ -54,10 +54,11 @@ else()
   # (sonar-project/DeepGEMM#70), the device-only `fast_exp_ftz` fix for
   # the nvcc AOT host pass (sonar-project/DeepGEMM#82), TRT-LLM MXFP4
   # ReLU² weights for the SM100 FP8/FP4 Mega MoE extension
-  # (sonar-project/DeepGEMM#84), and the SM100 Mega MoE BLOCK_M hint
-  # `num_tokens_for_block_m` (sonar-project/DeepGEMM#83).
+  # (sonar-project/DeepGEMM#84), the SM100 Mega MoE BLOCK_M hint
+  # `num_tokens_for_block_m` (sonar-project/DeepGEMM#83), and FP8 shared
+  # experts with TRT-LLM routed weights (sonar-project/DeepGEMM#85).
   # Targets the PyTorch 2.11 stable ABI (requires PyTorch 2.14+ headers at build time) and CPython 3.10 limited API.
-  set(_DEEPGEMM_UPSTREAM_TAG "b8c3cd61236fc50e2e4718a3ece2ec88235395ab")
+  set(_DEEPGEMM_UPSTREAM_TAG "462baad06ad20b42a4b59d2f79959e5b11a08aa3")
 
   set(_deepgemm_fc_root "${FETCHCONTENT_BASE_DIR}")
   if(NOT _deepgemm_fc_root)

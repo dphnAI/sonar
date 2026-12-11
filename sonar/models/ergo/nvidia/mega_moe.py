@@ -1,9 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Ergo's MoE on one DeepGEMM MegaMoE launch (`--moe-backend
-deep_gemm_mega_moe`): the routed ReLU² experts, the BF16 shared expert and
-every per-expert output RMSNorm. MXFP4 at TEP4/TEP8 runs small replicated
-steps on TRT-LLM over the same weights."""
+deep_gemm_mega_moe`): the routed ReLU² experts, the shared expert (BF16 or
+online MXFP8) and every per-expert output RMSNorm. MXFP4 at TEP4/TEP8 runs
+small replicated steps on TRT-LLM over the same weights."""
 
 from collections.abc import Iterable
 
@@ -47,6 +47,7 @@ from sonar.model_executor.layers.fused_moe.router.fused_topk_bias_router import 
     fused_topk_bias,
 )
 from sonar.model_executor.layers.fused_moe.router.gate_linear import GateLinear
+from sonar.model_executor.layers.linear import ColumnParallelLinear, RowParallelLinear
 from sonar.model_executor.layers.quantization.modelopt import ModelOptMxFp8Config
 from sonar.model_executor.layers.quantization.mxfp4 import Mxfp4Config
 from sonar.model_executor.layers.quantization.online.base import (
@@ -89,6 +90,44 @@ def trtllm_max_tokens(sonar_config: SonarConfig) -> int:
     return 0
 
 
+def _online_config(sonar_config: SonarConfig) -> OnlineQuantizationConfig | None:
+    quant_config = sonar_config.quant_config
+    if isinstance(quant_config, OnlineQuantizationConfig):
+        return quant_config
+    return getattr(quant_config, "online_quantization_config", None)
+
+
+def _shared_expert_spec(sonar_config: SonarConfig, prefix: str) -> MegaMoEWeightSpec:
+    """The fused shared expert's MegaMoE precision: MXFP8 when online
+    quantization selects MXFP8 for the shared expert at `prefix`, else BF16.
+
+    Raises:
+        NotImplementedError: If online quantization selects another scheme,
+            or only one of the shared expert's linears.
+
+    """
+    online_config = _online_config(sonar_config)
+    if online_config is None:
+        return MEGA_MOE_BF16.routed
+    linears = {
+        f"{prefix}.up_proj": ColumnParallelLinear,
+        f"{prefix}.down_proj": RowParallelLinear,
+    }
+    resolved = {name: online_config.resolve_quant_method_cls(cls, name) for name, cls in linears.items()}
+    if all(r is None for r in resolved.values()):
+        return MEGA_MOE_BF16.routed
+    if not all(r is not None and r[3].weight == kMxfp8Static for r in resolved.values()):
+        raise NotImplementedError(
+            f"Ergo MegaMoE fuses the shared expert {prefix} in BF16 or MXFP8; "
+            "online quantization must select MXFP8 for both up_proj and "
+            "down_proj, or neither."
+        )
+    for name, r in resolved.items():
+        assert r is not None
+        online_config.quantized_layers[name] = (r[0].value, r[1], r[2])
+    return MEGA_MOE_MXFP8.routed
+
+
 def _check_online_mxfp8(sonar_config: SonarConfig, prefix: str) -> None:
     """MegaMoE quantizes BF16 checkpoint experts to MXFP8 as they load;
     require the online config that asks for it on the FusedMoE path.
@@ -98,12 +137,7 @@ def _check_online_mxfp8(sonar_config: SonarConfig, prefix: str) -> None:
             MXFP8.
 
     """
-    quant_config = sonar_config.quant_config
-    online_config = (
-        quant_config
-        if isinstance(quant_config, OnlineQuantizationConfig)
-        else getattr(quant_config, "online_quantization_config", None)
-    )
+    online_config = _online_config(sonar_config)
     if (
         online_config is None
         or (resolved := online_config.resolve_quant_method_cls(RoutedExperts, prefix)) is None
@@ -124,7 +158,7 @@ def _check_online_mxfp8(sonar_config: SonarConfig, prefix: str) -> None:
 
 def _weight_format(sonar_config: SonarConfig, config: ErgoConfig, prefix: str) -> MegaMoEWeightFormat:
     """The routed experts' MegaMoE format: MXFP4 or MXFP8 under EP, fused with
-    the BF16 shared expert these checkpoints keep.
+    the shared expert.
 
     Raises:
         NotImplementedError: If MegaMoE cannot run this configuration.
@@ -149,7 +183,7 @@ def _weight_format(sonar_config: SonarConfig, config: ErgoConfig, prefix: str) -
 
 class ErgoMegaMoEExperts(DeepGemmMegaMoEExperts):
     """MegaMoE experts loaded from an Ergo checkpoint, fusing its BF16 shared
-    expert, whose unsharded weights they own.
+    expert, whose unsharded weights they own, as BF16 or online MXFP8.
 
     Pre-quantized experts are stored `[E, out, in]` with `<name>_scale`
     scales. BF16 experts are stored `[E, in, out]` and quantized to MXFP8 as
@@ -161,26 +195,33 @@ class ErgoMegaMoEExperts(DeepGemmMegaMoEExperts):
         sonar_config: SonarConfig,
         *,
         shared_intermediate_size: int,
+        shared_spec: MegaMoEWeightSpec,
         prequantized: bool,
         **kwargs,
     ):
         self._shared_intermediate_size = shared_intermediate_size
+        self._shared_spec = shared_spec
         self._prequantized = prequantized
         super().__init__(sonar_config, **kwargs)
 
     def _fusable_shared_experts(self, shared_experts: nn.Module | None) -> tuple[int, MegaMoEWeightSpec | None]:
-        """Ergo's BF16 shared expert, fused unconditionally."""
+        """Ergo's shared expert, fused unconditionally."""
         return (
             self._shared_intermediate_size // self.intermediate_size,
-            MEGA_MOE_BF16.routed,
+            self._shared_spec,
         )
 
     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> Iterable[str]:
         """Load the stacked `up_proj` / `down_proj` experts and their scales,
-        and `shared_experts.*` tensors."""
+        and the BF16 `shared_experts.*` tensors, quantized to MXFP8 if fused
+        so."""
         for name, weight in weights:
             leaf = name.removesuffix("_scale")
-            if leaf not in ("up_proj", "down_proj"):
+            if name.startswith("shared_experts.") and self._shared_spec.scale_group_k:
+                weight = weight.to(self.shared_l1_weight.device, torch.bfloat16)
+                values, scales = mxfp8_e4m3_quantize(weight.contiguous())
+                yield from super().load_weights([(name, values), (f"{name}_scale", scales)])
+            elif leaf not in ("up_proj", "down_proj"):
                 yield from super().load_weights([(name, weight)])
             elif self._prequantized:
                 suffix = "weight_scale" if leaf != name else "weight"
@@ -227,7 +268,8 @@ class ErgoHybridMoEExperts(ErgoMegaMoEExperts):
             self.register_parameter(f"{name}_weight_scale", nn.Parameter(scale, requires_grad=False))
 
     def _load_weight(self, dst: torch.Tensor, src: torch.Tensor, shard_id: str, is_scale: bool) -> None:
-        if is_scale:
+        # TRT-LLM's routed scales; a fused MXFP8 shared expert's are native.
+        if is_scale and dst.dtype == torch.uint8:
             dst.copy_(src.view(torch.uint8))
         else:
             super()._load_weight(dst, src, shard_id, is_scale)
@@ -371,6 +413,7 @@ class ErgoMegaMoE(nn.Module):
         self.experts = experts_cls(
             sonar_config,
             shared_intermediate_size=config.shared_intermediate_size,
+            shared_spec=_shared_expert_spec(sonar_config, f"{prefix}.shared_expert"),
             prequantized=weight_format == MEGA_MOE_MXFP4 or isinstance(sonar_config.quant_config, ModelOptMxFp8Config),
             num_experts=self.n_physical_experts,
             num_local_experts=self.n_local_physical_experts,
