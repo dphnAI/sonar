@@ -9,7 +9,7 @@ import pytest
 from openai.types.shared import Reasoning
 from transformers import GPT2Config
 
-from tests.entrypoints.openai import test_render_parity as render_parity
+from tests.entrypoints.unit_tests.openai import test_render_parity as render_parity
 from sonar.config import ModelConfig, SonarConfig
 from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
 from sonar.entrypoints.openai.responses.protocol import ResponsesRequest
