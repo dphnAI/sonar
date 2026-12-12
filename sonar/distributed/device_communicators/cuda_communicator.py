@@ -557,12 +557,16 @@ class CudaCommunicator(DeviceCommunicatorBase):
         chunk_size = input_tensor.shape[0] // world_size
         output_shape = (chunk_size,) + input_tensor.shape[1:]
 
-        if envs.SONAR_BATCH_INVARIANT and current_platform.is_rocm() and input_.is_floating_point():
+        if envs.SONAR_BATCH_INVARIANT and current_platform.is_cuda_alike() and input_.is_floating_point():
             from sonar.model_executor.determinism.batch_invariant import (
                 reduce_scatter_batch_invariant,
             )
 
-            output = reduce_scatter_batch_invariant(input_tensor, self.device_group)
+            output = reduce_scatter_batch_invariant(
+                input_tensor,
+                self.device_group,
+                pynccl_comm=pynccl_comm if current_platform.is_cuda() else None,
+            )
         elif should_nccl_symm_mem_ag_rs():
             output = self._reduce_scatter_symm_mem(input_tensor)
         else:
