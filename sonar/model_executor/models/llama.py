@@ -75,8 +75,6 @@ from .utils import (
     make_empty_intermediate_tensors_factory,
     make_layers,
     maybe_prefix,
-    model_should_use_tied_lm_head,
-    spec_decode_needs_target_embed,
 )
 
 
@@ -364,11 +362,7 @@ class LlamaModel(nn.Module, EagleModelMixin):
 
         self.vocab_size = config.vocab_size
 
-        if (
-            get_pp_group().is_first_rank
-            or (config.tie_word_embeddings and get_pp_group().is_last_rank)
-            or spec_decode_needs_target_embed(sonar_config)
-        ):
+        if get_pp_group().is_first_rank or (config.tie_word_embeddings and get_pp_group().is_last_rank):
             self.embed_tokens = VocabParallelEmbedding(
                 self.vocab_size,
                 config.hidden_size,

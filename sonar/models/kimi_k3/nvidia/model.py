@@ -90,7 +90,6 @@ from sonar.model_executor.models.utils import (
     is_pp_missing_parameter,
     make_layers,
     maybe_prefix,
-    spec_decode_needs_target_embed,
 )
 from sonar.model_executor.models.vision import is_vit_use_data_parallel
 from sonar.models.common.ops.sequence_parallel import (
@@ -1056,7 +1055,7 @@ class KimiLinearModel(nn.Module, EagleModelMixin, SupportsQuant):
         # TP ranks to belong to one NVLink domain.
         self.run_gemm_rs_ar = maybe_init_gemm_rs_ar(sonar_config, self.use_sequence_parallel)
 
-        if get_pp_group().is_first_rank or spec_decode_needs_target_embed(sonar_config):
+        if get_pp_group().is_first_rank:
             self.embed_tokens = VocabParallelEmbedding(
                 config.vocab_size,
                 config.hidden_size,

@@ -88,7 +88,6 @@ from .utils import (
     make_layers,
     maybe_fuse_shared_experts,
     maybe_prefix,
-    spec_decode_needs_target_embed,
 )
 
 
@@ -581,7 +580,9 @@ class Qwen3NextDecoderLayer(nn.Module):
 
         if self.use_attn_reduce_scatter_for_moe:
             tp_world_size = get_tensor_model_parallel_world_size()
+            # small trick using minus, eg. -17 % 8 = 7
             sp_pad = (-hidden_states.shape[0]) % tp_world_size
+            # pad if not divisible by world size
             hidden_states = torch.nn.functional.pad(hidden_states, (0, 0, 0, sp_pad))
             hidden_states = tensor_model_parallel_reduce_scatter(hidden_states, 0)
 
@@ -635,7 +636,7 @@ class Qwen3NextModel(nn.Module, EagleModelMixin):
 
         self.vocab_size = config.vocab_size
 
-        if get_pp_group().is_first_rank or spec_decode_needs_target_embed(sonar_config):
+        if get_pp_group().is_first_rank:
             self.embed_tokens = VocabParallelEmbedding(
                 self.vocab_size,
                 config.hidden_size,

@@ -107,7 +107,6 @@ from sonar.model_executor.models.utils import (
     make_layers,
     maybe_prefix,
     pp_splits_layer_sharing,
-    spec_decode_needs_target_embed,
 )
 from sonar.model_executor.models.vision import run_dp_sharded_mrope_vision_model
 from sonar.models.minimax_m3.amd.glue import M3Glue
@@ -1580,7 +1579,7 @@ class MiniMaxM3Model(nn.Module, EagleModelMixin):
 
         self.vocab_size = config.vocab_size
 
-        if get_pp_group().is_first_rank or spec_decode_needs_target_embed(sonar_config):
+        if get_pp_group().is_first_rank:
             self.embed_tokens = VocabParallelEmbedding(
                 config.vocab_size,
                 config.hidden_size,

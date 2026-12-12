@@ -86,6 +86,7 @@ def initialize_model(
     from sonar.model_executor.models.expert_substitution import (
         as_expert_substitution_model,
     )
+    from sonar.model_executor.models.utils import build_target_embed_for_drafter
 
     model_class = as_expert_substitution_model(model_class, model_config)
 
@@ -98,6 +99,7 @@ def initialize_model(
         # new-style model class
         with set_current_sonar_config(sonar_config, check_compile=True, prefix=prefix):
             model = model_class(sonar_config=sonar_config, prefix=prefix)
+            build_target_embed_for_drafter(model, sonar_config, prefix)
             record_metadata_for_reloading(model)
             return model
 

@@ -66,7 +66,6 @@ from sonar.model_executor.models.utils import (
     is_pp_missing_parameter,
     make_layers,
     maybe_prefix,
-    spec_decode_needs_target_embed,
 )
 from sonar.models.common.ops.sequence_parallel import (
     sp_all_gather,
@@ -866,7 +865,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
                 current_platform.device_type,
             )
 
-        if get_pp_group().is_first_rank or spec_decode_needs_target_embed(sonar_config):
+        if get_pp_group().is_first_rank:
             self.embed_tokens = VocabParallelEmbedding(
                 config.vocab_size,
                 config.hidden_size,

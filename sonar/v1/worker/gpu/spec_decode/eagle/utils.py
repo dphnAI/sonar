@@ -6,7 +6,6 @@ import torch
 import torch.nn as nn
 
 from sonar.config import SonarConfig, replace
-from sonar.distributed.parallel_state import in_single_pp_stage
 from sonar.lora.layers.base import BaseLayerWithLoRA
 from sonar.model_executor.layers.quantization.online.lm_head import (
     quantized_lm_head_copy,
@@ -87,9 +86,6 @@ def maybe_share_target_embed(draft_model: nn.Module, draft_inner: nn.Module, tar
     if isinstance(target_embed, BaseLayerWithLoRA):
         target_embed = target_embed.base_layer
     draft_embed = getattr(draft_inner, "embed_tokens", None)
-
-    if in_single_pp_stage() and not hasattr(draft_model, "has_own_embed_tokens"):
-        return
 
     if target_embed is None:
         if hasattr(draft_inner, "embed_tokens") and not getattr(draft_model, "has_own_embed_tokens", False):

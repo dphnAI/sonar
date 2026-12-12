@@ -69,7 +69,6 @@ from .utils import (
     make_empty_intermediate_tensors_factory,
     make_layers,
     maybe_prefix,
-    spec_decode_needs_target_embed,
 )
 
 _GPT_OSS_STREAMED_EXPERT_SUFFIX_TO_SHARD = {
@@ -461,7 +460,7 @@ class GptOssModel(nn.Module, EagleModelMixin):
         self.config = sonar_config.model_config.hf_config
         self.quant_config = sonar_config.quant_config
         self.parallel_config = sonar_config.parallel_config
-        if get_pp_group().is_first_rank or spec_decode_needs_target_embed(sonar_config):
+        if get_pp_group().is_first_rank:
             self.embedding = VocabParallelEmbedding(
                 self.config.vocab_size,
                 self.config.hidden_size,
