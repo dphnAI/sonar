@@ -6,15 +6,35 @@ from typing import Any
 
 from torch import nn
 
+from sonar.config import SonarConfig
 from sonar.forward_context import get_forward_context
-from sonar.models.hy_v4.nvidia.flashmla_sparse import HYV4FlashMLASparseBackend
+from sonar.models.hy_v4.nvidia.flashmla_sparse import (
+    HYV4FlashMLASparseBackend,
+    HYV4FlashMLASparseImpl,
+)
 from sonar.triton_utils import tl, triton
 from sonar.utils.math_utils import round_up
 from sonar.v1.attention.backend import AttentionCGSupport, max_decode_query_len
 from sonar.v1.attention.backends.mla.flashmla_sparse import FlashMLASparseMetadataBuilder
 
 
+class FlashSparseImpl(HYV4FlashMLASparseImpl):
+    def _compute_fp8_mixed_batch(self, num_heads: int, sonar_config: SonarConfig, sliding_window: int | None) -> bool:
+        # Only host-backed KV needs the separate prefill/decode route; SWA
+        # and non-HiSparse layers use the mixed-batch kernel.
+        if sliding_window is not None or sonar_config.attention_config.hisparse_config is None:
+            return True
+        return super()._compute_fp8_mixed_batch(num_heads, sonar_config, sliding_window)
+
+
 class FlashSparseMetadataBuilder(FlashMLASparseMetadataBuilder):
+    """Builder for HY4 Flash's sparse MLA layers.
+
+    With a host-backed fp8 cache the full-attention layers take the separate
+    prefill/decode route, which gathers evicted pages; the mixed-batch kernel
+    reads the cache directly and cannot.
+    """
+
     _cudagraph_support = AttentionCGSupport.UNIFORM_BATCH
     require_uniform_decodes = False
 
@@ -24,16 +44,31 @@ class FlashSparseMetadataBuilder(FlashMLASparseMetadataBuilder):
         return max_decode_query_len(sonar_config)
 
     def __init__(self, kv_cache_spec, layer_names, sonar_config, device):
-        super().__init__(kv_cache_spec, layer_names, sonar_config, device)
         layer = sonar_config.compilation_config.static_forward_context[layer_names[0]]
+        # HiSparse keeps the reorder threshold at one token; a spec config
+        # raises it and can produce decodes of different lengths. The fp8
+        # host gather needs one query length per decode.
+        if (
+            sonar_config.attention_config.hisparse_config is not None
+            and sonar_config.num_speculative_tokens > 0
+            and layer.impl.kv_cache_dtype == "fp8_ds_mla"
+            and not layer.impl.fp8_use_mixed_batch
+        ):
+            raise NotImplementedError(
+                "HiSparse with fp8_ds_mla does not support speculative "
+                "decoding; run without speculative decoding or use bf16 KV."
+            )
+        super().__init__(kv_cache_spec, layer_names, sonar_config, device)
         assert layer.topk_buffer_width is not None
         self.topk_tokens = layer.topk_buffer_width
         self.topk_tokens_tensor.fill_(self.topk_tokens)
-        # The direct paged kernel never gathers evicted SWA history.
-        self.fp8_use_mixed_batch = True
 
 
 class FlashSparseBackend(HYV4FlashMLASparseBackend):
+    @staticmethod
+    def get_impl_cls():
+        return FlashSparseImpl
+
     @staticmethod
     def get_builder_cls():
         return FlashSparseMetadataBuilder

@@ -108,6 +108,7 @@ from sonar.v1.attention.backends.mla.flashmla_sparse import (
     FlashMLASparseMetadataBuilder,
     _localize_prefill_chunks,
     triton_convert_req_index_to_global_index,
+    use_fp8_mixed_batch,
 )
 from sonar.v1.attention.backends.mla.index_group import (
     HiSparseMLAIndexGroup,
@@ -1161,7 +1162,10 @@ def test_sparse_backend_decode_correctness(
     )
     sonar_config.compilation_config.static_forward_context["placeholder"] = SimpleNamespace(
         prefill_backend=prefill_backend,
-        impl=SimpleNamespace(masked_mha_available=True),
+        impl=SimpleNamespace(
+            masked_mha_available=True,
+            fp8_use_mixed_batch=use_fp8_mixed_batch(num_heads, False, False),
+        ),
         get_attn_backend=lambda: backend_cls,
     )
 
@@ -2245,7 +2249,10 @@ def test_sparse_backend_prefill_correctness(
     )
     sonar_config.compilation_config.static_forward_context["placeholder"] = SimpleNamespace(
         prefill_backend=prefill_backend,
-        impl=SimpleNamespace(masked_mha_available=True),
+        impl=SimpleNamespace(
+            masked_mha_available=True,
+            fp8_use_mixed_batch=use_fp8_mixed_batch(num_heads, False, False),
+        ),
         get_attn_backend=lambda: backend_cls,
     )
 
@@ -4018,7 +4025,10 @@ def test_hisparse_mixed_batch_bf16_row_split(default_sonar_config, dist_init, wo
     )
     sonar_config.compilation_config.static_forward_context["placeholder"] = SimpleNamespace(
         prefill_backend=prefill_backend,
-        impl=SimpleNamespace(masked_mha_available=True),
+        impl=SimpleNamespace(
+            masked_mha_available=True,
+            fp8_use_mixed_batch=use_fp8_mixed_batch(num_heads, False, False),
+        ),
         get_attn_backend=lambda: FlashMLASparseBackend,
     )
 
@@ -5324,6 +5334,7 @@ def _build_sparse_dcp_sonar_config(
     dcp_world_size: int,
     comm_backend: str = "ag_rs",
     cache_dtype: str = "fp8_ds_mla",
+    fp8_use_mixed_batch: bool | None = None,
 ):
     """Minimal sparse-MLA SonarConfig for the FlashMLASparse DCP builder tests.
     TP is simulated by mocking `get_num_attention_heads` to return the
@@ -5377,7 +5388,13 @@ def _build_sparse_dcp_sonar_config(
     # The base builder clones the layer's dense-MHA prefill backend from
     # static_forward_context; the guard tests never run prefill.
     sonar_config.compilation_config.static_forward_context["placeholder"] = SimpleNamespace(
-        prefill_backend=None, get_attn_backend=lambda: FlashMLASparseBackend
+        prefill_backend=None,
+        impl=SimpleNamespace(
+            fp8_use_mixed_batch=use_fp8_mixed_batch(local_heads, False, False)
+            if fp8_use_mixed_batch is None
+            else fp8_use_mixed_batch
+        ),
+        get_attn_backend=lambda: FlashMLASparseBackend,
     )
     return sonar_config
 
@@ -5411,6 +5428,24 @@ def test_fp8_dcp_gathered_head_limit(monkeypatch, local_heads, dcp_world_size, s
     else:
         builder = builder_cls(kv_cache_spec, ["placeholder"], sonar_config, device)
         assert builder.fp8_use_mixed_batch
+
+
+@pytest.mark.skipif(
+    current_platform.is_cuda() and torch.cuda.get_device_capability() < (9, 0),
+    reason="FlashMLASparseBackend requires CUDA 9.0 or higher",
+)
+def test_builder_takes_fp8_route_from_impl(monkeypatch):
+    """The impl reserves its workspace for one fp8 route; the builder must
+    pick the same one, including when a model overrides the impl's choice.
+    At 16 heads the base rule alone would pick the mixed-batch route."""
+    sonar_config = _build_sparse_dcp_sonar_config(monkeypatch, 16, 1, fp8_use_mixed_batch=False)
+    builder = FlashMLASparseBackend.get_builder_cls()(
+        create_standard_kv_cache_spec(sonar_config),
+        ["placeholder"],
+        sonar_config,
+        torch.device(DEVICE_TYPE),
+    )
+    assert builder.fp8_use_mixed_batch is False
 
 
 @pytest.mark.skipif(
@@ -5764,7 +5799,7 @@ def test_hisparse_prefill_staging_plan_without_dense_prefill_backend(
     # The layer dropped its dense-MHA prefill path (as fp8_ds_mla NoPE does).
     sonar_config.compilation_config.static_forward_context["placeholder"] = SimpleNamespace(
         prefill_backend=None,
-        impl=SimpleNamespace(masked_mha_available=False),
+        impl=SimpleNamespace(masked_mha_available=False, fp8_use_mixed_batch=False),
         get_attn_backend=lambda: FlashMLASparseBackend,
     )
 
