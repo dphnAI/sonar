@@ -555,7 +555,7 @@ def _get_num_sampled_and_rejected_kernel(
     prefill_len = tl.load(prefill_len_ptr + req_state_idx)
     is_chunked_prefilling = seq_len < prefill_len
 
-    num_sampled = tl.load(num_sampled_ptr + batch_idx)
+    num_sampled = 1 if IS_SINGLE_TOKEN else tl.load(num_sampled_ptr + batch_idx)
     num_sampled = tl.where(is_chunked_prefilling, 0, num_sampled)
 
     logits_start = tl.load(cu_num_logits_ptr + batch_idx)
