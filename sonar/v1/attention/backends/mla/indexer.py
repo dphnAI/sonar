@@ -29,6 +29,7 @@ from sonar.platforms import current_platform
 from sonar.transformers_utils.deepseek_v4_utils import get_compress_ratios
 from sonar.triton_utils import tl, triton
 from sonar.utils.deep_gemm import (
+    get_num_sms,
     get_paged_mqa_logits_metadata,
     get_paged_mqa_page_sizes,
     has_deep_gemm,
@@ -1059,16 +1060,6 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
             self.indexer_uses_fp4,
         )
 
-        sm_count = num_compute_units(self.device.index)
-        self.num_sms = sm_count
-        self.use_sm89_dsa = use_sm89_dsa()
-        if self.use_sm89_dsa:
-            # The sm89 paged-logits kernel runs a fixed persistent-CTA grid
-            # (2 CTAs/SM x 128 SMs) and derives its partition count P from the
-            # (P+1, 2) scheduler table, so size the buffer for P=256 instead of
-            # the SM count.
-            self.num_sms = 256
-
         self.offsets_buffer = torch.arange(next_n, device=self.device, dtype=torch.int32)
         self.decode_lens_buffer = torch.zeros(
             (scheduler_config.max_num_batched_tokens,),
@@ -1124,7 +1115,11 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
 
         # See: DeepGMM/csrc/apis/attention.hpp. Sized for one slot per SM;
         # build() narrows it to whatever the kernel actually schedules.
-        self.scheduler_metadata_buffer = torch.empty((self.num_sms + 1, 2), dtype=torch.int32, device=self.device)
+        self.scheduler_metadata_buffer = torch.empty(
+            (num_compute_units(self.device.index) + 1, 2),
+            dtype=torch.int32,
+            device=self.device,
+        )
 
         # Each compressed state must live on a single rank, so the DCP
         # interleave has to cover whole states.
@@ -1976,7 +1971,7 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
                 metadata = get_paged_mqa_logits_metadata(
                     seq_lens,
                     self.kv_cache_spec.num_states,
-                    self.num_sms,
+                    get_num_sms(),
                     indices=decode_indices,
                 )
                 schedule_metadata = self.scheduler_metadata_buffer[: metadata.shape[0]]
@@ -2056,15 +2051,12 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
             decode.seq_lens.view(-1).copy_(metadata.seq_lens)
         decode.decode_lens.fill_(1)
 
-        if (
-            current_platform.is_cuda()
-            and has_deep_gemm()
-            and not (use_sm120_dsa_indexer(self.kv_cache_spec.num_states) or use_sm89_dsa())
-        ):
+        if current_platform.is_cuda() and has_deep_gemm():
+            # One slot per SM: drafts decode one token, so no KV multicast.
             schedule_metadata = get_paged_mqa_logits_metadata(
                 decode.seq_lens,
                 self.kv_cache_spec.num_states,
-                self.num_sms,
+                decode.schedule_metadata.shape[0] - 1,
                 indices=decode.indices,
             )
             assert schedule_metadata.shape == decode.schedule_metadata.shape
