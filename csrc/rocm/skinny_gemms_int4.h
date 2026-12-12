@@ -14,28 +14,30 @@
 
 #pragma once
 
-#include <torch/all.h>
+#include <torch/csrc/stable/tensor.h>
 
 #include <cstdint>
 #include <optional>
 
-#define SONAR_SKINNY_INT4_SIG                                                 \
-  const at::Tensor &in_a, const at::Tensor &in_b, const at::Tensor &in_scale, \
-      const std::optional<at::Tensor>&in_zero_points,                         \
-      const std::optional<at::Tensor>&in_bias, const int64_t CuCount,         \
-      const int64_t group_size
+#define SONAR_SKINNY_INT4_SIG                                            \
+  const torch::stable::Tensor &in_a, const torch::stable::Tensor &in_b, \
+      const torch::stable::Tensor &in_scale,                            \
+      const std::optional<torch::stable::Tensor>&in_zero_points,        \
+      const std::optional<torch::stable::Tensor>&in_bias,               \
+      const int64_t CuCount, const int64_t group_size
 
 // One instantiation per supported N_in; EXT is `extern` to name an
 // instantiation that another unit provides, and empty in the unit that
 // provides it.
-#define SONAR_SKINNY_INT4_DECLARE(EXT, N) \
-  EXT template torch::Tensor wvSplitK_int4_g_impl<N>(SONAR_SKINNY_INT4_SIG)
+#define SONAR_SKINNY_INT4_DECLARE(EXT, N)                      \
+  EXT template torch::stable::Tensor wvSplitK_int4_g_impl<N>( \
+      SONAR_SKINNY_INT4_SIG)
 
 #define SONAR_SKINNY_INT4_EXTERN(N) SONAR_SKINNY_INT4_DECLARE(extern, N);
 #define SONAR_SKINNY_INT4_INSTANTIATE(N) SONAR_SKINNY_INT4_DECLARE(, N);
 
 template <int N>
-torch::Tensor wvSplitK_int4_g_impl(SONAR_SKINNY_INT4_SIG);
+torch::stable::Tensor wvSplitK_int4_g_impl(SONAR_SKINNY_INT4_SIG);
 
 SONAR_SKINNY_INT4_EXTERN(1)
 SONAR_SKINNY_INT4_EXTERN(2)
