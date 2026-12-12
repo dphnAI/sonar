@@ -1169,7 +1169,7 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # List of quantization kernels that should be disabled, used for testing
     # and performance comparisons. Currently only affects MPLinearKernel
     # selection
-    # (kernels: MacheteLinearKernel, MarlinLinearKernel, ExllamaLinearKernel)
+    # (kernels: MacheteLinearKernel, MarlinLinearKernel, HummingLinearKernel)
     "SONAR_DISABLED_KERNELS": lambda: (
         [] if "SONAR_DISABLED_KERNELS" not in os.environ else os.environ["SONAR_DISABLED_KERNELS"].split(",")
     ),
