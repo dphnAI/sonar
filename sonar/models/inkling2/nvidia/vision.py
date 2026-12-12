@@ -36,10 +36,7 @@ _PROCESSOR_CLIP_STD = (0.26862954, 0.2613026, 0.2757771)
 class _SM120Linear(nn.Linear):
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         # Keep the accumulation order independent of encoder graph padding.
-        out = linear_k_groups(x, self.weight)
-        if self.bias is not None:
-            out = out + self.bias.float()
-        return out.to(x.dtype)
+        return linear_k_groups(x, self.weight, x.dtype, self.bias)
 
 
 def _linear(in_features: int, out_features: int, bias: bool = True) -> nn.Linear:
@@ -86,7 +83,7 @@ class Inkling2VisionAttention(nn.Module):
 
             out, _ = fa4(q, k, v, **kwargs)
         else:
-            from sonar.sonar_flash_attn import flash_attn_varlen_func
+            from sonar.vllm_flash_attn import flash_attn_varlen_func
 
             version = 3 if current_platform.is_device_capability_family(90) else 2
             out = flash_attn_varlen_func(q, k, v, fa_version=version, **kwargs)
