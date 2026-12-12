@@ -30,7 +30,11 @@ from sonar.model_executor.layers.vocab_parallel_embedding import (
     VocabParallelEmbedding,
 )
 from sonar.model_executor.model_loader.utils import configure_quant_config
-from sonar.model_executor.models.interfaces import SupportsHCSP, SupportsPP
+from sonar.model_executor.models.interfaces import (
+    SupportsHCSP,
+    SupportsPP,
+    SupportsReplaySSM,
+)
 from sonar.model_executor.models.qwen3_5 import Qwen3_5Model
 from sonar.model_executor.models.utils import (
     AutoWeightsLoader,
@@ -368,7 +372,16 @@ class Qwen4ExpMultiTokenPredictor(nn.Module):
         return loader.load_weights(weights, mapper=mapper)
 
 
-class Qwen4ExpMTP(nn.Module, SupportsHCSP, SupportsPP, Qwen4ExpMixtureOfExperts):
+class Qwen4ExpMTP(
+    nn.Module,
+    SupportsHCSP,
+    SupportsPP,
+    SupportsReplaySSM,
+    Qwen4ExpMixtureOfExperts,
+):
+    # The MTP layer has no recurrent state; ReplaySSM applies to the target
+    # model, whose config the draft config re-validates.
+
     # Declared so the target keeps its input embedding on the last PP rank,
     # where the draft runs (see `spec_decode_needs_target_embed`).
     has_own_embed_tokens = False

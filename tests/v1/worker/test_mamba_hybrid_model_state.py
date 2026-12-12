@@ -21,6 +21,7 @@ from tests.v1.attention.utils import (
 from sonar.config import SpeculativeConfig
 from sonar.config.compilation import CUDAGraphMode
 from sonar.config.mamba import MambaBackendEnum
+from sonar.model_executor.layers.mamba.mamba_mixer2 import MambaMixer2
 from sonar.platforms import current_platform
 from sonar.v1.attention.backends.gdn_attn import GDNAttentionBackend
 from sonar.v1.attention.backends.mamba2_attn import (
@@ -41,6 +42,7 @@ from sonar.v1.worker.gpu.model_states.mamba_hybrid import (
 )
 from sonar.v1.worker.gpu.model_states.recoverssm import RecoverSSMState
 from sonar.v1.worker.mamba_utils import MambaSpecDecodeGPUContext
+from sonar.v1.worker.replayssm_utils import ReplaySSMModelContext
 from sonar.v1.worker.utils import AttentionGroup
 from tests.v1.attention.test_gdn_metadata_builder import (
     BLOCK_SIZE,
@@ -472,6 +474,14 @@ def test_replayssm_uses_built_mamba_decode_split(query_lens, seq_lens, prefillin
     state_config.cache_config.enable_prefix_caching = False
     state_config.mamba_config.backend = MambaBackendEnum.FLASHINFER
     state = MambaHybridModelState(state_config, torch.nn.Module(), None, DEVICE)
+    # FlashInfer ReplaySSM trackers cover the Mamba2 layer, whose metadata
+    # decides which rows prefilled.
+    mixer = MambaMixer2.__new__(MambaMixer2)
+    torch.nn.Module.__init__(mixer)
+    mixer.prefix = "mamba"
+    replayssm = object.__new__(ReplaySSMModelContext)
+    replayssm.mixers = [mixer]
+    state._mamba_ctx = Mock(replayssm=replayssm)
     # The groups use these backend types without instantiating them.
     groups = [
         AttentionGroup(
