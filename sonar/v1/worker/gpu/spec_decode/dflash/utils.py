@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+import copy
+
+import torch
 import torch.nn as nn
 
 from sonar.config import SonarConfig, replace
-from sonar.config.speculative import resolve_draft_kv_cache_dtype
-from sonar.logger import init_logger
+from sonar.model_executor.layers.logits_processor import LogitsProcessor
 from sonar.model_executor.model_loader import get_model
 from sonar.model_executor.model_loader.utils import get_draft_load_config
 from sonar.v1.worker.gpu.spec_decode.eagle.utils import (
@@ -92,6 +94,20 @@ def resolve_dflash_cache_dtype(sonar_config: SonarConfig):
     )
 
 
+def with_draft_dtype(sonar_config: SonarConfig, dtype: torch.dtype) -> SonarConfig:
+    """A shallow copy of `sonar_config` whose model_config reports `dtype`.
+
+    The draft also reads target facts (layer count, vocab size) from this
+    model_config, so only its dtype is swapped."""
+    if sonar_config.model_config.dtype == dtype:
+        return sonar_config
+    model_config = copy.copy(sonar_config.model_config)
+    model_config.dtype = dtype
+    sonar_config = copy.copy(sonar_config)
+    sonar_config.model_config = model_config
+    return sonar_config
+
+
 def load_dflash_model(target_model: nn.Module, sonar_config: SonarConfig) -> nn.Module:
     from sonar.compilation.backends import set_model_tag
     from sonar.model_executor.models.qwen3_dflash import (
@@ -117,6 +133,10 @@ def load_dflash_model(target_model: nn.Module, sonar_config: SonarConfig) -> nn.
         load_config=get_draft_load_config(sonar_config),
     )
     draft_sonar_config = speculative_config.apply_draft_eplb_overrides(draft_sonar_config)
+    # Build the draft's weights and KV cache in its own dtype (see
+    # DFlashSpeculatorConfig.resolve_draft_dtype); a no-op when it matches the
+    # target's.
+    draft_sonar_config = with_draft_dtype(draft_sonar_config, draft_model_config.dtype)
     with set_model_tag("dflash_head"):
         dflash_model = get_model(sonar_config=draft_sonar_config, model_config=draft_model_config)
 
@@ -141,5 +161,10 @@ def load_dflash_model(target_model: nn.Module, sonar_config: SonarConfig) -> nn.
         if draft_lm_head is not None:
             del dflash_model.lm_head
         dflash_model.lm_head = target_lm_head
+        # The shared head keeps the target's head dtype when the draft runs in
+        # its own dtype; DFlashSpeculator.to_head_dtype casts its input.
+        for module in dflash_model.modules():
+            if isinstance(module, LogitsProcessor):
+                module.head_dtype = sonar_config.model_config.head_dtype
 
     return dflash_model

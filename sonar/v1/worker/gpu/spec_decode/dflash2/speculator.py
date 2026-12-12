@@ -241,7 +241,7 @@ class DFlash2Speculator(DFlashSpeculator):
     def _prepare_candidates(self, model_output, num_reqs):
         num_sample = num_reqs * self.num_speculative_steps
         hidden_states = model_output[self.sample_indices[:num_sample]].view(num_reqs, self.num_speculative_steps, -1)
-        candidate_ids, unary_logits = self.model.compute_candidates(hidden_states.flatten(0, 1))
+        candidate_ids, unary_logits = self.model.compute_candidates(self.to_head_dtype(hidden_states.flatten(0, 1)))
         candidate_ids = candidate_ids.view(num_reqs, self.num_speculative_steps, self.top_k)
         scores = self._score_candidates(candidate_ids, unary_logits.view_as(candidate_ids), hidden_states)
         return candidate_ids, scores

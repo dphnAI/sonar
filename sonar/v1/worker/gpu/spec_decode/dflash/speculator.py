@@ -27,7 +27,10 @@ from sonar.v1.worker.gpu.input_batch import InputBatch, InputBuffers
 from sonar.v1.worker.gpu.model_states.interface import ModelState
 from sonar.v1.worker.gpu.spec_decode.dflash.config import DFlashSpeculatorConfig
 from sonar.v1.worker.gpu.spec_decode.dflash.cudagraph import DFlashCudaGraphManager
-from sonar.v1.worker.gpu.spec_decode.dflash.utils import load_dflash_model
+from sonar.v1.worker.gpu.spec_decode.dflash.utils import (
+    load_dflash_model,
+    with_draft_dtype,
+)
 from sonar.v1.worker.gpu.spec_decode.eagle.eagle3_utils import (
     get_eagle3_aux_layers_from_config,
 )
@@ -39,6 +42,10 @@ logger = init_logger(__name__)
 
 
 class DFlashSpeculator(DraftModelSpeculator):
+    # The target's dtype when the draft shares the target's LM head but runs in
+    # another dtype (DFlashSpeculatorConfig.resolve_draft_dtype); set by
+    # load_draft_model.
+    shared_head_dtype: torch.dtype | None = None
     _speculator_name = "DFlash"  # For logging, so we can share methods with subclasses
 
     def __init__(self, sonar_config: SonarConfig, device: torch.device):
@@ -73,6 +80,9 @@ class DFlashSpeculator(DraftModelSpeculator):
             decode_context_parallel_size=speculative_config.draft_decode_context_parallel_size,
         )
         super().__init__(sonar_config, device)
+        # The draft may run in its own dtype (see
+        # DFlashSpeculatorConfig.resolve_draft_dtype).
+        self.dtype = self.draft_model_config.dtype
 
         # See SpeculativeConfig.prefill_context_kv_only.
         self.context_kv_only = speculative_config.prefill_context_kv_only
@@ -114,7 +124,9 @@ class DFlashSpeculator(DraftModelSpeculator):
             self._aux_staging = torch.zeros(
                 self._num_graph_context_tokens(self.max_num_reqs),
                 len(aux_layers) * sonar_config.model_config.get_hidden_size(),
-                dtype=self.dtype,
+                # Holds the target's hidden states, so it takes the target's
+                # dtype; combine_hidden_states casts them to the draft's.
+                dtype=sonar_config.model_config.dtype,
                 device=device,
             )
 
@@ -150,7 +162,8 @@ class DFlashSpeculator(DraftModelSpeculator):
             # backend the base config resolved so the KV cache layout matches.
             backend=resolve_dflash_attention_backend(self.sonar_config) or config.attention_config.backend,
         )
-        return config
+        # Its KV cache is in the draft's dtype, as in load_dflash_model.
+        return with_draft_dtype(config, self.dtype)
 
     def init_cudagraph_manager(self, cudagraph_mode: CUDAGraphMode) -> None:
         wants_full = (
@@ -204,7 +217,9 @@ class DFlashSpeculator(DraftModelSpeculator):
         states, publish the context anchor and store the context K/V."""
         num_context = self._num_graph_context_tokens(num_reqs)
         if self._aux_staging is not None:
-            self.hidden_states[:num_context].copy_(self.model.combine_hidden_states(self._aux_staging[:num_context]))
+            self.hidden_states[:num_context].copy_(
+                self.model.combine_hidden_states(self._aux_staging[:num_context].to(self.dtype))
+            )
         self.prepare_context_anchor(num_reqs, self.target_input_buffers.query_start_loc, self._num_rejected)
         self._precompute_context_kv(0, num_context)
         # Recorded in the FULL graph so replays skip the eager metadata build.
@@ -243,7 +258,15 @@ class DFlashSpeculator(DraftModelSpeculator):
         target_model: nn.Module,
         target_attn_layer_names: set[str],
     ) -> nn.Module:
-        return load_dflash_model(target_model, self.sonar_config)
+        model = load_dflash_model(target_model, self.sonar_config)
+        speculative_config = self.sonar_config.speculative_config
+        assert speculative_config is not None
+        draft_dtype = speculative_config.draft_model_config.dtype
+        target_dtype = self.sonar_config.model_config.dtype
+        lm_head = getattr(model, "lm_head", None)
+        if target_dtype != draft_dtype and lm_head is not None and any(m is lm_head for m in target_model.modules()):
+            self.shared_head_dtype = target_dtype
+        return model
 
     def set_num_cached_tokens(self, num_cached_tokens: torch.Tensor) -> None:
         """Register cache-restored token counts indexed by request-state slot."""
@@ -433,7 +456,7 @@ class DFlashSpeculator(DraftModelSpeculator):
             return
         if aux_hidden_states:
             hidden_states = self.model.combine_hidden_states(
-                torch.cat([h[start:num_tokens] for h in aux_hidden_states], dim=-1)
+                torch.cat([h[start:num_tokens] for h in aux_hidden_states], dim=-1).to(self.dtype)
             )
         else:
             hidden_states = last_hidden_states[start:num_tokens]
@@ -447,6 +470,19 @@ class DFlashSpeculator(DraftModelSpeculator):
     ) -> None:
         """Publish context features required by a draft's candidate head. Runs
         inside the FULL graph, so it must not sync with the host."""
+
+    def to_head_dtype(self, hidden_states: torch.Tensor) -> torch.Tensor:
+        """Cast draft hidden states for the LM head, which a head shared with
+        the target takes in the target's dtype."""
+        if self.shared_head_dtype is None:
+            return hidden_states
+        return hidden_states.to(self.shared_head_dtype)
+
+    def compute_draft_logits(self, hidden_states: torch.Tensor, spec_step_idx: int) -> torch.Tensor:
+        return super().compute_draft_logits(self.to_head_dtype(hidden_states), spec_step_idx)
+
+    def get_draft_top_tokens(self, hidden_states: torch.Tensor, spec_step_idx: int) -> torch.Tensor:
+        return super().get_draft_top_tokens(self.to_head_dtype(hidden_states), spec_step_idx)
 
     def supports_batch_sharded_draft_logits(self) -> bool:
         # PCP draft synchronization indexes logits by request slot.
