@@ -479,7 +479,7 @@ RUN --mount=type=cache,target=/opt/uv/cache \
         && export SONAR_DOCKER_BUILD_CONTEXT=1 \
         && export DEEPGEMM_PYTHON_INTERPRETERS=$(cat /tmp/dg_pythons.txt) \
         && sccache --show-stats \
-        && python3 setup.py bdist_wheel --dist-dir=dist --py-limited-api=cp38 \
+        && python3 setup.py bdist_wheel --dist-dir=dist --py-limited-api=cp311 \
         && sccache --show-stats; \
     fi
 
@@ -496,7 +496,7 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
         export SONAR_PRECOMPILED_WHEEL_COMMIT="${SONAR_MERGE_BASE_COMMIT}" && \
         export SONAR_DOCKER_BUILD_CONTEXT=1 && \
         export DEEPGEMM_PYTHON_INTERPRETERS=$(cat /tmp/dg_pythons.txt) && \
-        python3 setup.py bdist_wheel --dist-dir=dist --py-limited-api=cp38; \
+        python3 setup.py bdist_wheel --dist-dir=dist --py-limited-api=cp311; \
     fi
 
 #################### CSRC BUILD IMAGE ####################
@@ -629,15 +629,34 @@ RUN --mount=type=cache,id=sonar-wheel-uv,target=/opt/uv/cache \
     --mount=type=cache,id=sonar-wheel-ccache-v2,target=/root/.cache/ccache,sharing=locked \
     --mount=type=cache,id=sonar-wheel-deps-v2,target=/workspace/.deps,sharing=locked \
     --mount=type=bind,source=.git,target=.git \
-    --mount=type=secret,id=aws-credentials,target=/root/.aws/credentials,required=false \
-    if [ "$USE_SCCACHE" = "1" ]; then \
-        if [ -n "${SCCACHE_ENDPOINT}" ]; then export SCCACHE_ENDPOINT="${SCCACHE_ENDPOINT}"; fi; \
-        export RUSTC_WRAPPER=sccache; \
-        sccache --show-stats; \
-    fi \
-    && python3 setup.py bdist_wheel --dist-dir=dist --py-limited-api=${python_abi_tag} \
-    && if [ "$USE_SCCACHE" = "1" ]; then \
-        sccache --show-stats; \
+    if [ "${sonar_target_device}" = "cuda" ]; then \
+        export SONAR_USE_PRECOMPILED=1; \
+        export SONAR_PRECOMPILED_WHEEL_LOCATION=$(ls /precompiled-wheels/*.whl); \
+    fi && \
+    python3 setup.py bdist_wheel --dist-dir=dist --py-limited-api=cp311
+
+# Record the wheel checksum so downstream stages can bust their layer cache
+# when the wheel changes, without copying the wheel itself into the image.
+RUN sha256sum dist/*.whl > dist/wheel.sha256
+
+# Copy extension wheels from extensions-build stage for later use
+COPY --from=extensions-build /tmp/ep_kernels_workspace/dist /tmp/ep_kernels_workspace/dist
+
+# Record the EP kernels wheel checksum for the same cache-busting purpose.
+RUN sha256sum /tmp/ep_kernels_workspace/dist/*.whl \
+    > /tmp/ep_kernels_workspace/dist/wheels.sha256
+
+# Check the size of the CUDA 13 wheel uploaded to PyPI
+COPY .buildkite/check-wheel-size.py check-wheel-size.py
+# sync the default value with .buildkite/check-wheel-size.py
+ARG SONAR_MAX_SIZE_MB=500
+ENV SONAR_MAX_SIZE_MB=$SONAR_MAX_SIZE_MB
+ARG RUN_WHEEL_CHECK=true
+RUN if [ "$RUN_WHEEL_CHECK" = "true" ] && \
+        [ "${CUDA_VERSION%%.*}" = "13" ]; then \
+        python3 check-wheel-size.py dist; \
+    else \
+        echo "Skipping wheel size check."; \
     fi
 
 RUN python3 .github/scripts/verify_cuda_wheel_artifacts.py \
