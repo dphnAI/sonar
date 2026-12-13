@@ -110,6 +110,10 @@ class MambaBase(AttentionLayerBase):
         """
         return None
 
+    def get_prefill_chunk_alignment(self) -> int:
+        """Token alignment every non-final prefill chunk must end on."""
+        return 1
+
     def get_kv_cache_spec(self, sonar_config: SonarConfig) -> MambaSpec:
         """The spec of the layer's page: its states back to back. A layer
         whose states are sharded across TP returns a spec that names them as
@@ -139,6 +143,7 @@ class MambaBase(AttentionLayerBase):
             num_speculative_blocks=get_mamba_num_speculative_blocks(sonar_config),
             num_prefill_checkpoint_blocks=int(checkpoint_alignment is not None),
             prefill_checkpoint_alignment=checkpoint_alignment,
+            prefill_chunk_alignment=self.get_prefill_chunk_alignment(),
         )
 
     def get_attn_backend(self) -> type[AttentionBackend]:
