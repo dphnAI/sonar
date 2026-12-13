@@ -15,6 +15,7 @@ import torch
 from sonar import _custom_ops as ops
 from sonar.distributed.device_communicators.cuda_wrapper import CudaRTLibrary
 from sonar.logger import init_logger
+from sonar.platforms import current_platform
 from sonar.triton_utils import HAS_TRITON, tl, triton
 from sonar.v1.kv_offload.cpu.engines.base import CopyEngine
 from sonar.v1.kv_offload.cpu.engines.factory import CopyEngineFactory
@@ -200,6 +201,10 @@ class CudaRuntime(DeviceRuntime):
                 device_module=torch.cuda,
                 copy_fn=self._select_copy_fn(device_to_cpu, host_memory_is_pinned, page_sizes),
                 clear_error=_clear_pending_device_error,
+                # Event timing fails under NVIDIA Confidential Computing
+                # (Sonar replaces torch.Event there) and is not reliable, so
+                # transfers are not timed.
+                enable_timing=not current_platform.is_confidential_compute(),
             ),
             device_to_cpu=device_to_cpu,
         )
