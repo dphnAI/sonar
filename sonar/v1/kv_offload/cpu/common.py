@@ -18,6 +18,7 @@ class CPUOffloadingMetrics:
     CPU_CACHE_RETAINED_PERC = "sonar:kv_offload_cpu_cache_retained_perc"
     CPU_CACHE_RESIDENT_PERC = "sonar:kv_offload_cpu_cache_resident_perc"
     HINT_ACTIONS = "sonar:kv_offload_hint_actions"
+    HINT_KEYS = "sonar:kv_offload_hint_keys"
     CPU_CHUNK_IDLE_BEFORE_EVICT = "sonar:kv_offload_cpu_chunk_idle_before_evict_seconds"
     CPU_CHUNK_LIFETIME = "sonar:kv_offload_cpu_chunk_lifetime_seconds"
     CPU_CHUNK_EVICTIONS = "sonar:kv_offload_cpu_chunk_evictions"
