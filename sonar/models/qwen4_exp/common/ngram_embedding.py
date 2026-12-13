@@ -681,7 +681,7 @@ def _registered_host_table(num_embeddings: int, embedding_dim: int, dtype: torch
     the UVA view, are gone.
     """
     num_bytes = num_embeddings * embedding_dim * dtype.itemsize
-    if num_bytes == 0 or not current_platform.is_cuda():
+    if num_bytes == 0 or not current_platform.is_cuda_alike():
         return None
     try:
         cudart = CudaRTLibrary()
