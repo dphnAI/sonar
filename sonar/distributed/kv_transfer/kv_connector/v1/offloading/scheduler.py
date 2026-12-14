@@ -1661,6 +1661,8 @@ class OffloadingConnectorScheduler:
             job_status = self._job_statuses[job_id]
             if job_id in meta.failed_jobs:
                 job_status.failed = True
+            if job_id in meta.fatal_jobs:
+                job_status.fatal = True
             job_status.pending_count -= count
             if job_status.pending_count > 0:
                 continue
@@ -1682,6 +1684,7 @@ class OffloadingConnectorScheduler:
                         req_context=req_status.make_req_context(),
                         trigger=job_status.trigger,
                         success=not job_status.failed,
+                        fatal=job_status.fatal,
                     )
                 )
             else:
@@ -1698,6 +1701,7 @@ class OffloadingConnectorScheduler:
                         req_context=req_status.make_req_context(),
                         trigger=None,
                         success=not job_status.failed,
+                        fatal=job_status.fatal,
                     )
                 )
                 if self._chunks_being_loaded:
