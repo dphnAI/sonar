@@ -249,6 +249,11 @@ KVConnectorFactory.register_connector(
     "MooncakeConnector",
 )
 KVConnectorFactory.register_connector(
+    "MooncakePullConnector",
+    "sonar.distributed.kv_transfer.kv_connector.v1.mooncake.mooncake_pull_connector",
+    "MooncakePullConnector",
+)
+KVConnectorFactory.register_connector(
     "MooncakeStoreConnector",
     "sonar.distributed.kv_transfer.kv_connector.v1.mooncake_store.connector",
     "MooncakeStoreConnector",
