@@ -122,7 +122,20 @@ class VideoMediaIO(MediaIO[MediaWithBytes[tuple[DecodedFrames, dict[str, Any]]]]
         #   --media-io-kwargs '{"video": {"video_backend": "torchcodec"}}'
         video_loader_backend = kwargs.pop("video_backend", None) or envs.SONAR_VIDEO_LOADER_BACKEND
         self.kwargs = kwargs
+        self.video_loader_backend = video_loader_backend
         self.video_loader = VIDEO_LOADER_REGISTRY.load(video_loader_backend)
+
+    def _io_config(self, image_io_config: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Decode settings that altered the result relative to the source bytes."""
+        config: dict[str, Any] = {
+            "video_backend": self.video_loader_backend,
+            "num_frames": self.num_frames,
+        }
+        if self.kwargs:
+            config["video_kwargs"] = dict(self.kwargs)
+        if image_io_config is not None:
+            config["image_io"] = image_io_config
+        return config
 
     def load_bytes(self, data: bytes) -> MediaWithBytes[tuple[DecodedFrames, dict[str, Any]]]:
         budget = getattr(self.image_io, "decoded_budget", None)
@@ -140,7 +153,7 @@ class VideoMediaIO(MediaIO[MediaWithBytes[tuple[DecodedFrames, dict[str, Any]]]]
             # Charge what the decoder did not charge up front, e.g. a custom
             # loader or frames a loader duplicated after decoding.
             frames_charge(max(0, decoded_bytes - frames_charge.charged_bytes))
-        return MediaWithBytes(video, data)
+        return MediaWithBytes(video, data, self._io_config())
 
     def load_base64(self, media_type: str, data: str) -> MediaWithBytes[tuple[DecodedFrames, dict[str, Any]]]:
         if media_type.lower() == "video/jpeg":
@@ -207,7 +220,18 @@ class VideoMediaIO(MediaIO[MediaWithBytes[tuple[DecodedFrames, dict[str, Any]]]]
                 "frames_indices": frames_indices,
                 "do_sample_frames": self.kwargs.get("do_sample_frames", False),
             }
-            return MediaWithBytes((frames, metadata), data.encode())
+            image_io = self.image_io
+            return MediaWithBytes(
+                (frames, metadata),
+                data.encode(),
+                self._io_config(
+                    {
+                        "image_mode": getattr(image_io, "image_mode", None),
+                        "image_backend": getattr(image_io, "image_backend", None),
+                        "rgba_background_color": getattr(image_io, "rgba_background_color", None),
+                    }
+                ),
+            )
 
         return self.load_bytes(pybase64.b64decode(data, validate=True))
 
