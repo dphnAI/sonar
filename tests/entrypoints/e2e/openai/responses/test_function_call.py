@@ -608,7 +608,6 @@ def _tool_search_history(call) -> list:
     ]
 
 
-@rust_frontend_skip
 @pytest.mark.asyncio
 @pytest.mark.parametrize("declared", [True, False], ids=["declared", "undeclared"])
 async def test_client_tool_search_round_trip(client: openai.AsyncOpenAI, declared: bool):
@@ -641,7 +640,6 @@ async def test_client_tool_search_round_trip(client: openai.AsyncOpenAI, declare
     assert json.loads(tool_call.arguments)["jql"]
 
 
-@rust_frontend_skip
 @pytest.mark.asyncio
 async def test_client_tool_search_streaming(client: openai.AsyncOpenAI):
     stream = await client.responses.create(
