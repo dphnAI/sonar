@@ -67,6 +67,9 @@ use self::tracker::{AsyncMultiModalTracker, RawMediaInput, TrackedRawMedia};
 /// SHM sender with the prompt replacement owned by each cached media entry.
 pub type MmProcessorCache = MmProcessorShmCache<MmCacheItem>;
 
+/// One request's pins on the [`MmProcessorCache`] items its media uses.
+pub type MmCachePins = sonar_mm_cache::MmCachePins<MmCacheItem>;
+
 /// One prepared media item as the SHM processor cache takes and returns it.
 ///
 /// The item goes to SHM, and the engine receives an address item in its
@@ -1048,7 +1051,7 @@ pub(crate) async fn finalize_rendered_prompt(
     info: Option<&MultimodalModelInfo>,
     model_dtype: ModelDtype,
     max_model_len: Option<usize>,
-    mm_cache: Option<&MmProcessorCache>,
+    mm_cache: Option<&MmCachePins>,
 ) -> Result<(Prompt, Option<MmFeatures>)> {
     let media_parts = extract_media_parts(request, rendered.media_order.as_deref())?;
     if media_parts.is_empty() {
@@ -1302,7 +1305,7 @@ impl MultimodalModelInfo {
         prompt_token_ids: &mut Vec<u32>,
         model_dtype: ModelDtype,
         max_model_len: Option<usize>,
-        mm_cache: Option<&MmProcessorCache>,
+        mm_cache: Option<&MmCachePins>,
     ) -> Result<()> {
         let start = features
             .iter()
@@ -1370,7 +1373,7 @@ impl MultimodalModelInfo {
         prompt_token_ids: &mut Vec<u32>,
         model_dtype: ModelDtype,
         max_model_len: Option<usize>,
-        mm_cache: Option<&MmProcessorCache>,
+        mm_cache: Option<&MmCachePins>,
     ) -> Result<MmFeatures> {
         if media_parts.is_empty() {
             return Ok(Vec::new());
@@ -1399,7 +1402,7 @@ impl MultimodalModelInfo {
         prompt_token_ids: &mut Vec<u32>,
         model_dtype: ModelDtype,
         max_model_len: Option<usize>,
-        mm_cache: Option<&MmProcessorCache>,
+        mm_cache: Option<&MmCachePins>,
     ) -> Result<MmFeatures> {
         let media_parts_len = media_parts.len();
         self.validate_mm_limits(&media_parts)?;
@@ -1489,7 +1492,7 @@ impl MultimodalModelInfo {
     async fn fetch_raw_media(
         &self,
         mut media_parts: Vec<MediaContentPart>,
-        mm_cache: Option<&MmProcessorCache>,
+        mm_cache: Option<&MmCachePins>,
     ) -> Result<TrackedRawMedia> {
         // Python's image loader composites transparent pixels over white
         // (`rgba_background_color`), except for a processor that handles the
@@ -2197,7 +2200,7 @@ mod tests {
         /// placeholder length and patch count.
         async fn prepare(
             info: &MultimodalModelInfo,
-            cache: &MmProcessorCache,
+            cache: &Arc<MmProcessorCache>,
             max_model_len: Option<usize>,
         ) -> (usize, usize) {
             let mut tokens = vec![11; 100];
@@ -2208,7 +2211,7 @@ mod tests {
                     &mut tokens,
                     ModelDtype::Float32,
                     max_model_len,
-                    Some(cache),
+                    Some(&cache.pins()),
                 )
                 .await
                 .unwrap();

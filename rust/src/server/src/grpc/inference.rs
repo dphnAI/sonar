@@ -35,6 +35,8 @@ struct PreparedGrpcRequest {
     /// `PromptInfo.media`, taken before the features move into the engine
     /// request.
     prompt_media: Vec<pb::MediaItem>,
+    /// Keeps the shm cache items of `text_request`'s media until it is submitted.
+    mm_cache: Option<MmCachePins>,
     request_span: Span,
     started_at: Instant,
 }
@@ -76,6 +78,7 @@ impl InferenceServiceImpl {
         );
         info!(parent: &request_span, "gRPC inference request received");
 
+        let mm_cache = self.state.chat.mm_cache_pins();
         let result = async {
             let media = std::mem::take(&mut proto_request.media);
             let media_io_kwargs = proto_request.media_io_kwargs.take();
@@ -106,7 +109,7 @@ impl InferenceServiceImpl {
                 let mm_features = self
                     .state
                     .chat
-                    .prepare_media(media, &mut token_ids)
+                    .prepare_media(media, &mut token_ids, mm_cache.as_ref())
                     .await
                     .map_err(chat_error_to_status)?;
                 text_request.prompt = Prompt::TokenIds(token_ids);
@@ -141,6 +144,7 @@ impl InferenceServiceImpl {
         Ok(PreparedGrpcRequest {
             text_request,
             prompt_media,
+            mm_cache,
             request_span,
             started_at,
         })
@@ -177,6 +181,7 @@ impl pb::inference_server::Inference for InferenceServiceImpl {
         let PreparedGrpcRequest {
             text_request,
             prompt_media,
+            mm_cache,
             request_span,
             started_at,
         } = self
@@ -197,6 +202,7 @@ impl pb::inference_server::Inference for InferenceServiceImpl {
             .instrument(request_span.clone())
             .await
             .map_err(|error| log_text_error(&request_span, started_at, "submission", error))?;
+        drop(mm_cache);
 
         let collected = stream
             .collect_output()
@@ -252,6 +258,7 @@ impl pb::inference_server::Inference for InferenceServiceImpl {
         let PreparedGrpcRequest {
             text_request,
             prompt_media,
+            mm_cache,
             request_span,
             started_at,
         } = self
@@ -272,6 +279,7 @@ impl pb::inference_server::Inference for InferenceServiceImpl {
             .instrument(request_span.clone())
             .await
             .map_err(|error| log_text_error(&request_span, started_at, "submission", error))?;
+        drop(mm_cache);
 
         let response_stream = generate_stream_responses(
             stream,

@@ -22,6 +22,7 @@ tracing.workspace = true
 uuid.workspace = true
 sonar-engine-core-client.workspace = true
 sonar-metrics.workspace = true
+sonar-mm-cache.workspace = true
 
 [dev-dependencies]
 anyhow.workspace = true

@@ -16,11 +16,11 @@
 //!   `vllm/distributed/device_communicators/shm_object_storage.py`
 //! - `ShmObjectStoreSenderCache` from `vllm/multimodal/cache/shm.py`
 //!
-//! [`MmKwargsItem`]: vllm_engine_core_client::protocol::multimodal::MmKwargsItem
+//! [`MmKwargsItem`]: sonar_engine_core_client::protocol::multimodal::MmKwargsItem
 
 mod error;
 mod sender;
 mod serde;
 
 pub use error::{Error, Result};
-pub use sender::{MmCacheConfig, MmCacheEntry, MmProcessorShmCache};
+pub use sender::{MmCacheConfig, MmCacheEntry, MmCachePins, MmHandouts, MmProcessorShmCache};
