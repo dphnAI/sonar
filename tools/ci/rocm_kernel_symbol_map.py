@@ -200,9 +200,20 @@ def load_provenance(path: Path | None, source_root: Path) -> dict[Path, Path]:
     return result
 
 
-def source_path(path: Path, source_root: Path, build_dirs: list[Path], provenance: dict[Path, Path]) -> str:
+def source_path(
+    path: Path,
+    source_root: Path,
+    build_dirs: list[Path],
+    provenance: dict[Path, Path],
+    generated: dict[Path, set[Path]] | None = None,
+) -> str:
     if path in provenance:
         return relative(provenance[path], source_root)
+    if generated and path in generated:
+        inputs = expand_dependencies(path, generated)
+        if len(inputs) != 1:
+            raise ValueError(f"generated source needs exactly one input: {path}")
+        return source_path(inputs.pop(), source_root, build_dirs, provenance)
     if any(path.is_relative_to(build) for build in build_dirs):
         raise ValueError(f"generated source/header has no provenance: {path}")
     if not path.is_relative_to(source_root):
@@ -555,7 +566,7 @@ def build_map(
                     if path.stat().st_mtime_ns > obj.stat().st_mtime_ns:
                         raise ValueError(f"source/header is newer than object: {path}")
                 mapped_deps = sorted({source_path(p, source_root, build_dirs, provenance) for p in original_deps})
-                mapped_source = source_path(source, source_root, build_dirs, provenance)
+                mapped_source = source_path(source, source_root, build_dirs, provenance, generated)
                 target = TARGET.search(obj.as_posix())
                 result["objects"].append(
                     {
