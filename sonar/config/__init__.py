@@ -30,6 +30,7 @@ from sonar.config.model import (
     str_dtype_to_torch_dtype,
     try_match_architecture_defaults,
 )
+from sonar.config.model_share import ModelShareConfig
 from sonar.config.multimodal import MultiModalConfig
 from sonar.config.observability import ObservabilityConfig
 from sonar.config.offload import (
@@ -114,6 +115,8 @@ __all__ = [
     "iter_architecture_defaults",
     "str_dtype_to_torch_dtype",
     "try_match_architecture_defaults",
+    # From sonar.config.model_share
+    "ModelShareConfig",
     # From sonar.config.multimodal
     "MultiModalConfig",
     # From sonar.config.observability

@@ -55,6 +55,7 @@ from sonar.config import (
     LoRAConfig,
     MambaConfig,
     ModelConfig,
+    ModelShareConfig,
     MultiModalConfig,
     ObservabilityConfig,
     OffloadConfig,
@@ -785,6 +786,11 @@ class EngineArgs:
 
     watchdog_config: WatchdogConfig = get_field(SonarConfig, "watchdog_config")
 
+    model_share_config: ModelShareConfig | None = get_field(
+        SonarConfig,
+        "model_share_config",
+    )
+
     weight_transfer_config: WeightTransferConfig | None = get_field(
         SonarConfig,
         "weight_transfer_config",
@@ -824,6 +830,8 @@ class EngineArgs:
             self.eplb_config = EPLBConfig(**self.eplb_config)
         if isinstance(self.weight_transfer_config, dict):
             self.weight_transfer_config = WeightTransferConfig(**self.weight_transfer_config)
+        if isinstance(self.model_share_config, dict):
+            self.model_share_config = ModelShareConfig(**self.model_share_config)
         if isinstance(self.fault_tolerance_config, dict):
             if not self.enable_fault_tolerance:
                 logger.warning("--fault-tolerance-config was passed. Fault tolerance is being automatically enabled.")
@@ -1699,6 +1707,7 @@ class EngineArgs:
         sonar_group.add_argument("--watchdog-config", **sonar_kwargs["watchdog_config"])
         sonar_group.add_argument("--optimization-level", **sonar_kwargs["optimization_level"])
         sonar_group.add_argument("--performance-mode", **sonar_kwargs["performance_mode"])
+        sonar_group.add_argument("--model-share-config", **sonar_kwargs["model_share_config"])
         sonar_group.add_argument("--weight-transfer-config", **sonar_kwargs["weight_transfer_config"])
 
         # Other arguments
@@ -2621,6 +2630,7 @@ class EngineArgs:
             additional_config=self.additional_config,
             optimization_level=self.optimization_level,
             performance_mode=self.performance_mode,
+            model_share_config=self.model_share_config,
             weight_transfer_config=self.weight_transfer_config,
             watchdog_config=self.watchdog_config,
             shutdown_timeout=self.shutdown_timeout,

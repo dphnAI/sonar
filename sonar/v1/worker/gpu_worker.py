@@ -86,6 +86,7 @@ from sonar.model_executor.model_loader.weight_utils import (
 from sonar.model_executor.warmup.kernel_warmup import kernel_warmup
 from sonar.multimodal.gpu_ipc_memory import reserve_mm_ipc_gpu_memory
 from sonar.platforms import current_platform
+from sonar.preload.model_share import ModelShareEngine
 from sonar.preload.utils import ExternalWeightCharges
 from sonar.profiler.wrapper import (
     create_graph_capture_profiler,
@@ -269,6 +270,7 @@ class Worker(WorkerBase):
 
         # Set on the worker that times engine iterations.
         self.iteration_timer = make_iteration_timer(sonar_config, rank)
+        self.model_share_engine: ModelShareEngine | None = None
 
     def _validate_triton(self) -> None:
         """Validate Triton availability for the runner used by this worker."""
@@ -664,6 +666,14 @@ class Worker(WorkerBase):
                 self.device,
                 self.model_runner.get_model(),
             )
+
+        if (
+            not load_dummy_weights
+            and self.sonar_config.model_share_config is not None
+            and self.sonar_config.model_share_config.export
+        ):
+            self.model_share_engine = ModelShareEngine.from_config(self.sonar_config, export=True)
+            self.model_share_engine.share(self.model_runner.get_model())
 
         # Preserve parallel weight loading, then use serving's thread count
         # for profiling and compilation so Dynamo's global-state guards remain
@@ -1784,6 +1794,10 @@ class Worker(WorkerBase):
 
         if weight_transfer_engine := getattr(self, "weight_transfer_engine", None):
             weight_transfer_engine.shutdown()
+
+        if model_share_engine := getattr(self, "model_share_engine", None):
+            model_share_engine.shutdown()
+            self.model_share_engine = None
 
         self.elastic_ep_executor.shutdown()
 
