@@ -12,7 +12,8 @@ from sonar.v1.kv_offload.base import (
     DevicePointers,
 )
 from sonar.v1.kv_offload.cpu.common import CPULoadStoreSpec
-from sonar.v1.kv_offload.cpu.worker import CopyPlanner, TensorRows
+from sonar.v1.kv_offload.cpu.rows import TensorRows
+from sonar.v1.kv_offload.cpu.worker import CopyPlanner
 
 PAGE = 0x100
 
