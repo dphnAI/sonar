@@ -1818,6 +1818,11 @@ class Worker(WorkerBase):
             except Exception:
                 logger.exception("Could not retire the PCIe pull workspace; retaining it until process exit")
 
+        # Finish communicator retirement before distributed shutdown. Release
+        # model-runner graphs first because live graphs can block NCCL abort.
+        if (worker_sentinel := getattr(self, "worker_sentinel", None)) is not None:
+            worker_sentinel.shutdown()
+
         # Release kept-alive cumem pools while the pluggable allocator wrappers
         # and callbacks are still alive, so MemPool teardown is not deferred to
         # interpreter finalization (pytorch/pytorch#145168).

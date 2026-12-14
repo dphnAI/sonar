@@ -11,6 +11,7 @@ import torch.distributed
 
 import sonar.envs as envs
 from sonar.distributed.communication_op import tensor_model_parallel_all_reduce  # noqa
+from sonar.distributed.device_communicators.cuda_communicator import CudaCommunicator
 from sonar.distributed.device_communicators.pynccl import PyNcclCommunicator
 from sonar.distributed.device_communicators.pynccl_wrapper import NCCLLibrary
 from sonar.distributed.parallel_state import (
@@ -19,6 +20,7 @@ from sonar.distributed.parallel_state import (
     get_world_group,
     graph_capture,
     init_distributed_environment,
+    init_model_parallel_group,
 )
 from sonar.utils.system_utils import update_environment_variables
 from tests.utils import ensure_current_sonar_config
@@ -75,6 +77,65 @@ def worker_fn():
 @pytest.mark.skipif(torch.accelerator.device_count() < 2, reason="Need at least 2 GPUs to run the test.")
 def test_pynccl():
     distributed_run(worker_fn, 2)
+
+
+def test_retired_communicator_preserves_checkpoint_and_sleep_hooks():
+    group = torch.distributed.ProcessGroup(0, 1)
+    original = CudaCommunicator(
+        group,
+        device=torch.device("cpu"),
+        device_group=group,
+        unique_name="dp:test",
+        global_ranks=[0],
+        global_world_size=1,
+    )
+    communicator = original.retire_device_collectives()
+    try:
+        communicator.checkpoint_prepare()
+        communicator.checkpoint_restore()
+        communicator.suspend()
+        communicator.resume()
+
+        with pytest.raises(RuntimeError, match="Device collectives.*retired"):
+            communicator.all_reduce(torch.ones(1))
+    finally:
+        communicator.destroy()
+        original.destroy()
+
+
+@worker_fn_wrapper
+def retire_faulted_nccl_worker_fn():
+    world = get_world_group()
+    group = init_model_parallel_group([world.ranks], world.local_rank, "nccl", group_name="dp")
+    try:
+        original_device_group = group.device_group
+        assert torch.distributed.get_group_rank(original_device_group, world.rank) == group.rank_in_group
+        tensor = torch.ones(1, device=world.device)
+        torch.distributed.all_reduce(tensor, group=original_device_group)
+        torch.accelerator.synchronize()
+        torch.distributed.barrier(group=group.cpu_group)
+        cleanup = group.retire_device_collectives()
+        assert cleanup is not None
+        with pytest.raises(RuntimeError, match="Device collectives.*retired"):
+            group.all_reduce(tensor)
+        with pytest.raises(RuntimeError, match="Device collectives.*retired"):
+            group.broadcast(tensor)
+        assert group.retire_device_collectives() is None
+        cleanup()
+        with pytest.raises(ValueError, match="is not registered"):
+            torch.distributed.get_group_rank(original_device_group, world.rank)
+        torch.distributed.barrier(group=group.cpu_group)
+        tensor = torch.ones(1, device="cpu")
+        group.cpu_all_reduce_(tensor)
+        assert tensor.item() == world.world_size
+    finally:
+        group.destroy()
+
+
+@pytest.mark.skipif(torch.accelerator.device_count() < 2, reason="Need at least 2 GPUs to run the test.")
+def test_retire_faulted_nccl_rejects_device_collectives_and_preserves_cpu_group():
+    """Release the original NCCL group while preserving CPU collectives."""
+    distributed_run(retire_faulted_nccl_worker_fn, 2)
 
 
 @worker_fn_wrapper
