@@ -33,6 +33,7 @@ from sonar.distributed import get_tp_group
 from sonar.logger import init_logger
 from sonar.model_executor.layers.linear import LinearBase, UnquantizedLinearMethod
 from sonar.model_executor.warmup.jit_warmup import SonarJitKernel
+from sonar.models.nemotron_shortcut.nvidia.mixed_fast import inplace_gatherv
 from sonar.triton_utils import tl, triton
 from sonar.utils.math_utils import cdiv, round_up
 from sonar.utils.torch_utils import async_tensor_h2d
@@ -984,11 +985,14 @@ class SdsaPrefillPlan:
             unions, queries = (
                 slice(sum(sizes[:rank]), sum(sizes[: rank + 1])) for sizes in (self.rank_unions, self.rank_queries)
             )
-            mine = [self.unions[unions, :width].contiguous(), valid_counts[unions]]
-            gathered = tp.all_gatherv(mine, sizes=self.rank_unions)
-            self.unions[: len(gathered[1]), :width] = gathered[0]
-            valid_counts[: len(gathered[1])] = gathered[1]
-            if self.core == "union":
+            # In place where the rows allow it (inplace_gatherv: the same bytes).
+            selections = (self.unions[:, :width], valid_counts)
+            if not inplace_gatherv(tp, selections, self.rank_unions):
+                mine = [self.unions[unions, :width].contiguous(), valid_counts[unions]]
+                gathered = tp.all_gatherv(mine, sizes=self.rank_unions)
+                self.unions[: len(gathered[1]), :width] = gathered[0]
+                valid_counts[: len(gathered[1])] = gathered[1]
+            if self.core == "union" and not inplace_gatherv(tp, (mask[:, :words],), self.rank_queries):
                 mine = mask[queries, :words].contiguous()
                 gathered = tp.all_gatherv(mine, sizes=self.rank_queries)
                 mask[: len(gathered), :words] = gathered
