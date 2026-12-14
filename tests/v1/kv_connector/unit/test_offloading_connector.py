@@ -539,6 +539,29 @@ def test_cpu_offloading_metrics(caplog_sonar) -> None:
         del llm
 
 
+def test_cpu_offloading_rejects_unknown_extra_config(monkeypatch, sonar_runner) -> None:
+    monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
+    with (
+        pytest.raises(ValueError, match="CPUOffloadingSpec: unknown_option"),
+        sonar_runner(
+            "facebook/opt-125m",
+            max_model_len=128,
+            gpu_memory_utilization=0.2,
+            enforce_eager=True,
+            enable_prefix_caching=True,
+            kv_transfer_config=KVTransferConfig(
+                kv_connector="OffloadingConnector",
+                kv_role="kv_both",
+                kv_connector_extra_config={
+                    "cpu_bytes_to_use": 16 << 20,
+                    "unknown_option": True,
+                },
+            ),
+        ),
+    ):
+        pass
+
+
 def test_fs_offloading_rejects_canonical_layout(monkeypatch, sonar_runner, tmp_path) -> None:
     """Direct storage writes each rank's local pages into files shared by all
     ranks under canonical_layout, so the engine must refuse it at startup."""
