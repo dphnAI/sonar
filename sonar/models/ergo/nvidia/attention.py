@@ -8,7 +8,6 @@ from torch import nn
 
 from sonar import _custom_ops as ops
 from sonar.config import CacheConfig, get_current_sonar_config
-from sonar.distributed import tensor_model_parallel_all_reduce
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.attention.attention import get_attention_context
 from sonar.model_executor.layers.layernorm import RMSNorm
@@ -34,14 +33,12 @@ class ErgoAttention(nn.Module):
         cache_config: CacheConfig | None,
         quant_config: QuantizationConfig | None,
         prefix: str,
-        sequence_parallel: bool = False,
         gemm_rs: bool = False,
     ) -> None:
         """With `gemm_rs`, `wo` runs fused with the sequence-parallel
         reduce-scatter when the GEMM-RS kernel can run it."""
         super().__init__()
         self.head_dim = config.head_dim
-        self.sequence_parallel = sequence_parallel
         self.eps = config.rms_norm_eps
         is_local = config.is_local_layer(layer_id)
         self.wqkv = QKVParallelLinear(
@@ -57,7 +54,8 @@ class ErgoAttention(nn.Module):
             config.num_attention_heads * config.head_dim,
             config.hidden_size,
             bias=False,
-            reduce_results=not sequence_parallel,
+            # Reduced at the block boundary, or reduce-scattered.
+            reduce_results=False,
             quant_config=quant_config,
             prefix=f"{prefix}.wo",
         )
@@ -120,7 +118,8 @@ class ErgoAttention(nn.Module):
         self.fp8_query = self.fuse_kv_insert and query_quant is not None and query_quant.group_shape.is_per_tensor()
 
     def forward(self, positions: torch.Tensor, x: torch.Tensor, sequence_parallel: bool) -> torch.Tensor:
-        """Under sequence parallelism `x` and the output are token shards."""
+        """Under sequence parallelism `x` and the output are token shards;
+        otherwise the output is TP-partial."""
         if sequence_parallel:
             x = sp_all_gather(x)[: positions.shape[0]]
         qkv, _ = self.wqkv(x)
@@ -152,10 +151,7 @@ class ErgoAttention(nn.Module):
         ):
             return self.gemm_rs.apply(output, self.wo)
         output, _ = self.wo(output)
-        if sequence_parallel:
-            return sp_reduce_scatter(output)
-        # `wo` leaves the reduction to us when sequence parallelism may run.
-        return tensor_model_parallel_all_reduce(output) if self.sequence_parallel else output
+        return sp_reduce_scatter(output) if sequence_parallel else output
 
     def _qk_norm_rope_kv_insert(self, qkv: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
         """Norm and rotate q/k in place, write k/v to the cache, and return the

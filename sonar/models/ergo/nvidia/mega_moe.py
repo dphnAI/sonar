@@ -15,7 +15,6 @@ from sonar.config import SonarConfig
 from sonar.distributed import (
     get_ep_group,
     get_tensor_model_parallel_world_size,
-    tensor_model_parallel_all_reduce,
 )
 from sonar.model_executor.layers.fused_moe import RoutedExperts
 from sonar.model_executor.layers.fused_moe.activation import MoEActivation
@@ -47,6 +46,7 @@ from sonar.model_executor.layers.fused_moe.router.fused_topk_bias_router import 
     fused_topk_bias,
 )
 from sonar.model_executor.layers.fused_moe.router.gate_linear import GateLinear
+from sonar.model_executor.layers.fusion.quant_activation import QuantizedActivation
 from sonar.model_executor.layers.linear import ColumnParallelLinear, RowParallelLinear
 from sonar.model_executor.layers.quantization.modelopt import ModelOptMxFp8Config
 from sonar.model_executor.layers.quantization.mxfp4 import Mxfp4Config
@@ -59,7 +59,10 @@ from sonar.model_executor.layers.quantization.utils.flashinfer_utils import (
 from sonar.model_executor.layers.quantization.utils.mxfp8_utils import (
     mxfp8_e4m3_quantize,
 )
-from sonar.model_executor.layers.quantization.utils.quant_utils import kMxfp8Static
+from sonar.model_executor.layers.quantization.utils.quant_utils import (
+    kMxfp8Dynamic,
+    kMxfp8Static,
+)
 from sonar.model_executor.model_loader.weight_utils import default_weight_loader
 from sonar.utils.math_utils import cdiv
 from sonar.utils.multi_stream_utils import maybe_execute_in_parallel
@@ -67,6 +70,7 @@ from sonar.utils.torch_utils import aux_stream
 
 from ..configs import ErgoConfig
 from .moe import ErgoSharedExpert
+from .ops.allreduce_norm import Mxfp8Input
 
 # Total tokens of a step up to which TRT-LLM beats MegaMoE: on B300 at TEP4 and
 # TEP8 with DSpark k=8, TRT-LLM wins at 32 requests (288 tokens) and MegaMoE at
@@ -299,6 +303,7 @@ class ErgoHybridMoEExperts(ErgoMegaMoEExperts):
         hidden_states: torch.Tensor,
         topk_weights: torch.Tensor,
         topk_ids: torch.Tensor,
+        hidden_states_mxfp8: Mxfp8Input | None = None,
     ) -> torch.Tensor:
         """This rank's experts' share of the routed output of replicated
         tokens, unreduced."""
@@ -306,7 +311,10 @@ class ErgoHybridMoEExperts(ErgoMegaMoEExperts):
 
         num_tokens = hidden_states.shape[0]
         topk_ids = topk_ids.to(torch.int32)
-        x, x_scale = mxfp8_e4m3_quantize(hidden_states, False, 256)
+        if hidden_states_mxfp8 is None:
+            x, x_scale = mxfp8_e4m3_quantize(hidden_states, False, 256)
+        else:
+            x, x_scale, _ = hidden_states_mxfp8
         raw = trtllm_fp4_block_scale_routed_moe(
             topk_ids=(topk_ids, topk_weights),
             routing_bias=None,
@@ -442,6 +450,10 @@ class ErgoMegaMoE(nn.Module):
                 prefix=f"{prefix}.shared_expert",
                 reduce_results=False,
             )
+            kernel = getattr(self.shared_expert.up_proj.quant_method, "kernel", None)
+            # Whether the shared expert takes an MXFP8 input with FlashInfer's
+            # swizzled scales.
+            self.mxfp8_shared_expert = kernel is not None and kernel.input_quant_key() == kMxfp8Dynamic
             self._aux_stream = None if envs.SONAR_DISABLE_SHARED_EXPERTS_STREAM else aux_stream()
             self._events = (torch.cuda.Event(), torch.cuda.Event())
 
@@ -465,22 +477,34 @@ class ErgoMegaMoE(nn.Module):
             loaded.add(name)
         return loaded
 
-    def forward(self, x: torch.Tensor, sequence_parallel: bool = True) -> tuple[torch.Tensor, torch.Tensor | None]:
+    def forward(
+        self,
+        x: torch.Tensor,
+        sequence_parallel: bool = True,
+        x_mxfp8: Mxfp8Input | None = None,
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
         """MegaMoE: the routed plus normed shared output. TRT-LLM (hybrid,
-        small replicated batches): the routed output and the shared expert's
-        before its norm."""
+        small replicated batches, optionally with `x` also quantized): the
+        TP-partial routed output and shared expert's before its norm, which
+        the block boundary reduces."""
         experts = self.experts
         if not sequence_parallel and isinstance(experts, ErgoHybridMoEExperts):
             overlap = x.shape[0] <= envs.SONAR_SHARED_EXPERTS_STREAM_TOKEN_THRESHOLD
-            routed, shared = maybe_execute_in_parallel(
-                lambda: experts.forward_trtllm(x, *self._route(x)),
-                lambda: self.shared_expert(x),
+            shared_x: torch.Tensor | QuantizedActivation = x
+            if x_mxfp8 is not None and x_mxfp8.scale_swizzled is not None:
+                shared_x = QuantizedActivation(
+                    x_mxfp8.data,
+                    x_mxfp8.scale_swizzled,
+                    x.dtype,
+                    x.shape,
+                    kMxfp8Dynamic,
+                )
+            return maybe_execute_in_parallel(
+                lambda: experts.forward_trtllm(x, *self._route(x), x_mxfp8),
+                lambda: self.shared_expert(shared_x),
                 *self._events,
                 self._aux_stream if overlap else None,
             )
-            # One 2-D all-reduce sums both partial outputs.
-            routed, shared = tensor_model_parallel_all_reduce(torch.cat((routed, shared))).chunk(2)
-            return routed, shared
         return experts(x, *self._route(x)), None
 
     def _route(self, x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
