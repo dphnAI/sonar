@@ -199,7 +199,9 @@ class AuxOutputWorkerConnector(ABC):
     ) -> None:
         max_num_batched_tokens = sonar_config.scheduler_config.max_num_batched_tokens
         capturer = RoutedExpertsCapturer(max_num_batched_tokens=max_num_batched_tokens, sonar_config=sonar_config)
-        bind_routed_experts_capturer(model, capturer)
+        layer_ids = bind_routed_experts_capturer(model, capturer)
+        if sonar_config.aux_output_config.compact_layers:
+            capturer.set_capture_layers(layer_ids)
         self._capturer = capturer
         self._sonar_config = sonar_config
         self._generation = 0
