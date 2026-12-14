@@ -16,6 +16,7 @@ from sonar.model_executor.offloader import (
 )
 from sonar.v1.worker.gpu.model_runner import GPUModelRunner
 
+from ...models.utils import check_logprobs_close
 from ...utils import compare_two_settings
 
 
@@ -34,7 +35,7 @@ def test_cpu_offload(disable_pin_memory, disable_uva):
         args.append("--enforce-eager")
 
     compare_two_settings(
-        model="sonar/tiny-random-LlamaForCausalLM",
+        model="vllm/tiny-random-LlamaForCausalLM",
         arg1=[],
         arg2=args,
         env1=None,
@@ -85,7 +86,7 @@ def test_mrv2_weight_offloading(sonar_runner, monkeypatch, offload_kwargs, offlo
 
     try:
         with sonar_runner(
-            "sonar/tiny-random-LlamaForCausalLM",
+            "vllm/tiny-random-LlamaForCausalLM",
             enforce_eager=True,
             gpu_memory_utilization=0.03,
             max_model_len=128,
@@ -175,7 +176,58 @@ def test_tower_weight_offloading(sonar_runner, monkeypatch, model, model_impl, t
         envs.disable_envs_cache()
 
 
-@pytest.mark.parametrize("model", ["sonar/tiny-random-LlamaForCausalLM", "TitanML/tiny-mixtral"])
+@pytest.mark.parametrize(
+    ("model", "tied"),
+    [("vllm/tiny-random-LlamaForCausalLM", False), ("Qwen/Qwen3.5-0.8B", True)],
+)
+def test_embedding_weight_offloading(sonar_runner, monkeypatch, model, tied):
+    """`cpu_offload_params` segments must reach token embeddings built outside
+    make_layers. A tied output head shares the offloaded table; an untied one
+    stays resident.
+    """
+    monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
+    envs.disable_envs_cache()
+    original_offloader = get_offloader()
+    prompts = ["The capital of France is"]
+    kwargs = dict(
+        enforce_eager=True,
+        gpu_memory_utilization=0.3,
+        max_model_len=128,
+        max_num_seqs=1,
+        enable_prefix_caching=False,
+    )
+
+    try:
+        with sonar_runner(model, **kwargs) as sonar_model:
+            expected = sonar_model.generate_greedy_logprobs(prompts, max_tokens=8, num_logprobs=5)
+
+        with sonar_runner(model, cpu_offload_gb=1, cpu_offload_params={"embed_tokens"}, **kwargs) as sonar_model:
+            engine_core = sonar_model.llm.llm_engine.engine_core.engine_core
+            model_runner = engine_core.model_executor.driver_worker.worker.model_runner
+            params = dict(model_runner.get_model().named_parameters(remove_duplicate=False))
+            embed = next(p for n, p in params.items() if n.endswith("embed_tokens.weight"))
+            head = next(p for n, p in params.items() if n.endswith("lm_head.weight"))
+            offloaded = {n for n, p in params.items() if _is_offloaded(p)}
+            assert _is_offloaded(embed)
+            assert (head is embed) == tied
+            assert _is_offloaded(head) == tied
+            assert all(params[n] is embed for n in offloaded)
+            offloader = get_offloader()
+            assert isinstance(offloader, UVAOffloader)
+            assert offloader.cpu_offload_bytes == embed.nbytes
+
+            check_logprobs_close(
+                outputs_0_lst=expected,
+                outputs_1_lst=sonar_model.generate_greedy_logprobs(prompts, max_tokens=8, num_logprobs=5),
+                name_0="resident",
+                name_1="offloaded",
+            )
+    finally:
+        set_offloader(original_offloader)
+        envs.disable_envs_cache()
+
+
+@pytest.mark.parametrize("model", ["vllm/tiny-random-LlamaForCausalLM", "TitanML/tiny-mixtral"])
 def test_transformers_backend_weight_offloading(sonar_runner, monkeypatch, model):
     """Transformers backend decoder layers (including MoE experts) are offloaded as
     each one is built."""
@@ -265,7 +317,7 @@ PREFETCH_ARGS = [
 def test_transformers_backend_cpu_offload_outputs(offload_args, env):
     """The Transformers backend gives the same outputs with weights offloaded."""
     compare_two_settings(
-        model="sonar/tiny-random-LlamaForCausalLM",
+        model="vllm/tiny-random-LlamaForCausalLM",
         arg1=["--model-impl", "transformers"],
         arg2=["--model-impl", "transformers", *offload_args],
         env1=None,

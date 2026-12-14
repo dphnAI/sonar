@@ -36,7 +36,7 @@ from sonar.platforms import current_platform
 from sonar.preload.protocol import check_ipc_quant_support
 from sonar.preload.utils import is_draft_model_cacheable
 from sonar.tracing import instrument
-from sonar.utils.mem_utils import release_device_memory_under_pressure
+from sonar.utils.mem_utils import format_gib, release_device_memory_under_pressure
 from sonar.utils.platform_utils import is_pin_memory_available
 from sonar.utils.torch_utils import (
     set_default_torch_dtype,
@@ -103,6 +103,7 @@ def initialize_model(
         with set_current_sonar_config(sonar_config, check_compile=True, prefix=prefix):
             model = model_class(sonar_config=sonar_config, prefix=prefix)
             build_target_embed_for_drafter(model, sonar_config, prefix)
+            maybe_offload_embeddings(model, prefix)
             record_metadata_for_reloading(model)
             return model
 
@@ -135,9 +136,66 @@ def initialize_model(
         kwargs["scheduler_config"] = sonar_config.scheduler_config
     with set_current_sonar_config(sonar_config, check_compile=True, prefix=prefix):
         model = model_class(**kwargs)
+        maybe_offload_embeddings(model, prefix)
         record_metadata_for_reloading(model)
 
     return model
+
+
+def maybe_offload_embeddings(model: nn.Module, prefix: str) -> None:
+    """Offload the input embeddings `cpu_offload_params` selects through UVA.
+
+    Models build their embeddings directly, so `make_layers` never routes them
+    through the offloader. Output heads are never offloaded; a selected table
+    a registered head also reads (tied embeddings) is offloaded with a warning.
+    """
+    from sonar.model_executor.layers.vocab_parallel_embedding import (
+        ParallelLMHead,
+        VocabParallelEmbedding,
+    )
+    from sonar.model_executor.offloader import UVAOffloader, get_offloader
+
+    offloader = get_offloader()
+    # The non-UVA fallback only onloads inside the module's own forward, which
+    # a tied head bypasses.
+    if not (isinstance(offloader, UVAOffloader) and offloader.uva_offloading and offloader.cpu_offload_params):
+        return
+
+    def is_head(name: str, module: nn.Module) -> bool:
+        return isinstance(module, ParallelLMHead) or name.rpartition(".")[2] == "lm_head"
+
+    # Keep aliases: some models assign `lm_head = embed_tokens`.
+    modules = list(model.named_modules(prefix=prefix, remove_duplicate=False))
+    head_params = {p for n, m in modules if is_head(n, m) for p in m.parameters()}
+    for name, module in modules:
+        if not isinstance(module, VocabParallelEmbedding) or is_head(name, module):
+            continue
+        params = [
+            p
+            for n, p in module.named_parameters()
+            if offloader.targets(f"{name}.{n}")
+            and p.device.type not in ("cpu", "meta")
+            and not getattr(p, "_sonar_is_uva_offloaded", False)
+        ]
+        if not params:
+            continue
+        size = sum(p.nbytes for p in params)
+        remaining = offloader.cpu_offload_max_bytes - offloader.cpu_offload_bytes
+        if size > remaining:
+            # A table can be several GiB: never overshoot the budget with it.
+            logger.warning(
+                "Not offloading %s (%s): %s left in the CPU offload budget.",
+                name,
+                format_gib(size),
+                format_gib(max(remaining, 0)),
+            )
+            continue
+        offloader.wrap_modules((m for m in [module]), prefix=name)
+        if any(p in head_params and getattr(p, "_sonar_is_uva_offloaded", False) for p in params):
+            logger.warning(
+                "Offloaded %s is shared with the output head, which now reads it from CPU memory on every decode step.",
+                name,
+            )
 
 
 def process_weights_after_loading(model: nn.Module, model_config: ModelConfig, target_device: torch.device) -> None:
