@@ -61,7 +61,10 @@ from sonar.model_executor.layers.quantization.online.lm_head import (
 )
 from sonar.model_executor.model_loader import get_model_loader
 from sonar.model_executor.model_loader.reload.inplace import reload_weights
-from sonar.model_executor.model_loader.utils import log_layer_backends
+from sonar.model_executor.model_loader.utils import (
+    get_draft_load_config,
+    log_layer_backends,
+)
 from sonar.model_executor.models.interfaces import requires_raw_input_tokens
 from sonar.model_executor.offloader import (
     create_offloader,
@@ -660,6 +663,30 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         """Reload weights in place."""
         sonar_config = self.sonar_config
         model = self.get_model()
+        spec = sonar_config.speculative_config
+        draft_config = spec.draft_model_config if spec is not None else None
+        # Reload an in-checkpoint draft (e.g. MTP) before the target so the
+        # target wins on shared tensors, matching cold start.
+        if (
+            weights_iterator is None
+            and (draft_model := self.get_draft_model()) is not None
+            and spec is not None
+            and not spec.prefill_context_kv_only
+            and draft_config is not None
+            and draft_config is not sonar_config.model_config
+            and draft_config.model == sonar_config.model_config.model
+        ):
+            draft_sonar_config = spec.apply_draft_overrides(sonar_config)
+            with self.draft_context(), set_current_sonar_config(draft_sonar_config):
+                reload_weights(
+                    draft_sonar_config,
+                    draft_model,
+                    None,
+                    weights_path,
+                    is_checkpoint_format,
+                    model_config=draft_config,
+                    load_config=get_draft_load_config(draft_sonar_config),
+                )
         reload_weights(sonar_config, model, weights_iterator, weights_path, is_checkpoint_format)
         self.on_target_weights_replaced()
         self.reset_encoder_cache()

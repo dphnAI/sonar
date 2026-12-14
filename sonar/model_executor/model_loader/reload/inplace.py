@@ -6,7 +6,7 @@ from collections.abc import Iterable
 import torch
 import torch.nn as nn
 
-from sonar.config import SonarConfig
+from sonar.config import ModelConfig, SonarConfig
 from sonar.config.load import LoadConfig
 from sonar.logger import init_logger
 from sonar.model_executor.model_loader import get_model_loader, get_model_loader_cls
@@ -46,6 +46,9 @@ def reload_weights(
     weights_iterator: Iterable[tuple[str, torch.Tensor]] | None,
     weights_path: str | None,
     is_checkpoint_format: bool,
+    *,
+    model_config: ModelConfig | None = None,
+    load_config: LoadConfig | None = None,
 ) -> None:
     """Reload a model's weights in place from a weights iterator, or else
     through the model loader's `reload_model`.
@@ -63,6 +66,8 @@ def reload_weights(
             provided. Use path of original model if neither is provided.
         is_checkpoint_format: set to False if weights have already been
             processed into kernel format (repacking, renaming, etc.)
+        model_config: optional override for `sonar_config.model_config`.
+        load_config: optional override for `sonar_config.load_config`.
 
     """
     for module in model.modules():
@@ -71,7 +76,14 @@ def reload_weights(
 
     # TODO(@kylesayrs): generalize to all runners and loaders
     if weights_iterator is not None:
-        reload_weights_from_iterator(sonar_config, model, weights_iterator, is_checkpoint_format)
+        reload_weights_from_iterator(
+            sonar_config,
+            model,
+            weights_iterator,
+            is_checkpoint_format,
+            model_config=model_config,
+            load_config=load_config,
+        )
         return
 
     if not is_checkpoint_format:
@@ -81,7 +93,7 @@ def reload_weights(
             "to avoid weight reloading errors"
         )
 
-    model_config = sonar_config.model_config
+    model_config = model_config or sonar_config.model_config
     if weights_path is not None:
         # The revision and any object-storage `model_weights` source
         # belong to the model we are reloading away from, so they must
@@ -90,7 +102,7 @@ def reload_weights(
         model_config.model_weights = ""
         model_config.revision = None
 
-    model_loader = _get_reload_loader(model, sonar_config.load_config)
+    model_loader = _get_reload_loader(model, load_config or sonar_config.load_config)
     model_loader.reload_model(sonar_config, model_config, model, is_checkpoint_format=is_checkpoint_format)
 
 
@@ -113,10 +125,13 @@ def reload_weights_from_iterator(
     model: nn.Module,
     weights_iterator: Iterable[tuple[str, torch.Tensor]],
     is_checkpoint_format: bool,
+    *,
+    model_config: ModelConfig | None = None,
+    load_config: LoadConfig | None = None,
 ) -> None:
     """Reload a model's weights in place from `(name, tensor)` pairs."""
-    model_config = sonar_config.model_config
-    load_config = sonar_config.load_config
+    model_config = model_config or sonar_config.model_config
+    load_config = load_config or sonar_config.load_config
     weights_to_load = {
         name.replace(".base_layer.", ".") if sonar_config.lora_config else name for name, _ in model.named_parameters()
     }
