@@ -5826,6 +5826,7 @@ dependencies = [
  "vllm-engine-core-client",
  "vllm-llm",
  "vllm-managed-engine",
+ "vllm-mm-cache",
  "vllm-text",
  "vllm-tracing",
 ]
