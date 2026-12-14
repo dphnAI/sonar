@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
-# Adapted from https://github.com/vllm-project/vllm/blob/94d8ec8d2bcb4ec55e33022b313c7e978edf05e1/sonar/model_executor/models/bamba.py
+# Adapted from https://github.com/vllm-project/vllm/blob/94d8ec8d2bcb4ec55e33022b313c7e978edf05e1/vllm/model_executor/models/bamba.py
 # Copyright 2024 HuggingFace Inc. team. All rights reserved.
 # Copyright (c) 2025, NVIDIA CORPORATION. All rights reserved.
 #
@@ -54,7 +54,10 @@ from sonar.model_executor.layers.linear import (
     UnquantizedLinearMethod,
 )
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
-from sonar.model_executor.layers.mamba.mamba_mixer2 import MambaMixer2
+from sonar.model_executor.layers.mamba.mamba_mixer2 import (
+    MambaMixer2,
+    mamba2_in_proj_stacked_mapping,
+)
 from sonar.model_executor.layers.mamba.mamba_utils import (
     MambaStateCopyFunc,
     MambaStateCopyFuncCalculator,
@@ -819,6 +822,11 @@ class NemotronHForCausalLM(
         self.config = config
         self.scheduler_config = scheduler_config
         self.model = NemotronHModel(sonar_config=sonar_config, prefix=maybe_prefix(prefix, "model"))
+        # Load per-slice in_proj tensors when TP divides n_groups.
+        if config.n_groups % get_tensor_model_parallel_world_size() == 0:
+            stacked = mamba2_in_proj_stacked_mapping(self.model, self.quant_config)
+            assert self.hf_to_sonar_mapper is not None
+            self.hf_to_sonar_mapper = self.hf_to_sonar_mapper | WeightsMapper(orig_to_new_stacked=stacked)
 
         if get_pp_group().is_last_rank:
             self.lm_head = ParallelLMHead(
