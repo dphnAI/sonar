@@ -10,7 +10,7 @@ import pytest
 import torch
 
 from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
-from tests.v1.kv_connector.unit.utils import create_sonar_config
+from tests.v1.kv_connector.unit.utils import as_single_stage, create_sonar_config
 from sonar import SamplingParams
 from sonar.config import KVEventsConfig, KVTransferConfig
 from sonar.distributed.kv_events import (
@@ -1497,7 +1497,7 @@ def test_tiering_accepts_self_describing_kv_events():
         ],
     )
 
-    spec = TieringOffloadingSpec(build_offloading_config(sonar_config, kv_cache_config))
+    spec = TieringOffloadingSpec(build_offloading_config(sonar_config, as_single_stage(kv_cache_config)))
     tracker = OffloadingEventsTracker(spec.kv_events_config)
 
     assert spec.kv_events_config.enable_kv_cache_events
@@ -1538,7 +1538,7 @@ def _build_tiering_spec(secondary_tiers, *, top_level_backpressure=None):
             )
         ],
     )
-    return TieringOffloadingSpec(build_offloading_config(sonar_config, kv_cache_config))
+    return TieringOffloadingSpec(build_offloading_config(sonar_config, as_single_stage(kv_cache_config)))
 
 
 def test_partial_tier_backpressure_inherits_top_level_defaults():

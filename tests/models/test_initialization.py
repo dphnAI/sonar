@@ -18,9 +18,8 @@ from sonar.utils.mem_constants import GiB_bytes
 from sonar.v1.attention.backends.utils import resolve_kv_cache_layout
 from sonar.v1.core.kv_cache_planning import (
     get_global_kv_cache_groups,
-    get_kv_cache_configs,
+    plan_kv_cache,
 )
-from sonar.v1.core.kv_cache_utils import generate_scheduler_kv_cache_config
 from sonar.v1.engine.core import EngineCore as V1EngineCore
 
 from ..utils import (
@@ -132,13 +131,12 @@ def can_initialize(model_arch: str, monkeypatch: pytest.MonkeyPatch, EXAMPLE_MOD
         global_kv_cache_groups = get_global_kv_cache_groups(sonar_config, layer_configs)
         sonar_config.adjust_dcp_kv_cache_interleave_size(global_kv_cache_groups)
         self.model_executor.set_kv_cache_layout(layout.name, sonar_config.parallel_config.cp_kv_cache_interleave_size)
-        kv_cache_configs = get_kv_cache_configs(
+        scheduler_kv_cache_config, _ = plan_kv_cache(
             sonar_config,
             layer_configs,
             [10 * GiB_bytes],
             global_kv_cache_groups,
         )
-        scheduler_kv_cache_config = generate_scheduler_kv_cache_config(kv_cache_configs)
         sonar_config.cache_config.num_gpu_blocks = scheduler_kv_cache_config.num_blocks
         kv_cache_groups = scheduler_kv_cache_config.kv_cache_groups
         if kv_cache_groups:

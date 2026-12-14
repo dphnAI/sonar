@@ -603,7 +603,7 @@ def test_hisparse_indexer_offload_is_capped_by_missing_host_prefix():
 def test_connector_completes_partial_prefix_without_importing_missing_host_kv(
     nested, available_tokens, imported_tokens, host_blocks
 ):
-    from tests.v1.kv_connector.unit.utils import create_sonar_config
+    from tests.v1.kv_connector.unit.utils import as_single_stage, create_sonar_config
     from sonar.distributed.kv_transfer.kv_connector.factory import KVConnectorFactory
     from sonar.v1.kv_offload.base import (
         CompletedTransfer,
@@ -638,7 +638,9 @@ def test_connector_completes_partial_prefix_without_importing_missing_host_kv(
                 kv_connector_extra_config={"connectors": [options]},
             )
     config = create_sonar_config(block_size=HISPARSE_BLOCK_SIZE, **options)
-    connector = KVConnectorFactory.create_connector(config, KVConnectorRole.SCHEDULER, manager.kv_cache_config)
+    connector = KVConnectorFactory.create_connector(
+        config, KVConnectorRole.SCHEDULER, as_single_stage(manager.kv_cache_config)
+    )
     connector.bind_kv_cache_manager(manager)
     scheduler = SimpleNamespace(connector=connector, kv_cache_manager=manager)
     resumed = make_request("resumed", tokens, HISPARSE_BLOCK_SIZE, sha256)

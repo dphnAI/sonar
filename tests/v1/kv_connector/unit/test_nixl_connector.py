@@ -106,6 +106,7 @@ from tests.v1.attention.utils import dense_kv_cache_views
 from tests.v1.spec_decode.utils import fake_speculative_config
 
 from .utils import (
+    as_single_stage,
     create_model_runner_output,
     create_request,
     create_scheduler,
@@ -478,7 +479,7 @@ def test_kv_transfer_handshake(dist_init):
             )
         ]
         kv_cache_config = KVCacheConfig(num_blocks=2, kv_cache_tensors=[], kv_cache_groups=kv_cache_groups)
-        prefill_connector = NixlConnector(sonar_config, KVConnectorRole.WORKER, kv_cache_config)
+        prefill_connector = NixlConnector(sonar_config, KVConnectorRole.WORKER, as_single_stage(kv_cache_config))
         kv_cache_spec = cast(AttentionSpec, uniform_spec(kv_cache_config.kv_cache_groups[0]))
         raw = torch.zeros(
             kv_cache_spec.page_size_bytes * kv_cache_config.num_blocks * 3,
@@ -529,7 +530,7 @@ def test_kv_transfer_handshake(dist_init):
         assert kv_connector_metadata["transfer_mode"] == "pull"
 
         # Decode connector will be able to create handshake with the prefill connector.
-        decode_connector = NixlConnector(sonar_config, KVConnectorRole.WORKER, kv_cache_config)
+        decode_connector = NixlConnector(sonar_config, KVConnectorRole.WORKER, as_single_stage(kv_cache_config))
         decode_connector.register_kv_caches(kv_caches)
 
         # Here we are testing the retrieval of NIXLAgentMetadata.
@@ -570,7 +571,7 @@ class FakeNixlConnectorWorker(NixlConnectorWorker):
     ):
         if kv_cache_config is None:
             kv_cache_config = make_kv_cache_config(block_size=sonar_config.cache_config.block_size)
-        super().__init__(sonar_config, engine_id, kv_cache_config)
+        super().__init__(sonar_config, engine_id, as_single_stage(kv_cache_config))
         self._hand_shake_latency = hand_shake_latency
         self.kv_cache_layout = kv_cache_layout
         # Mock register_kv_caches attributes needed for tests that do not call it.
@@ -2711,7 +2712,7 @@ def test_register_kv_caches(
             kv_cache_groups=[KVCacheGroupSpec(["layer0", "layer1", "layer2", "layer3"], kv_cache_spec)],
         )
         # Create connector
-        connector = NixlConnector(sonar_config, KVConnectorRole.WORKER, kv_cache_config)
+        connector = NixlConnector(sonar_config, KVConnectorRole.WORKER, as_single_stage(kv_cache_config))
         connector.connector_worker = FakeNixlConnectorWorker(
             sonar_config,
             connector.engine_id,
@@ -2880,7 +2881,7 @@ def test_register_block_outermost_dsv4_mla_cache_one_region_per_layer(default_so
         sonar_config = create_sonar_config(attention_backend="TRITON_ATTN")
         sonar_config.cache_config.block_size = 256
         sonar_config.cache_config.kv_cache_layout = "BLHNC"
-        connector = NixlConnector(sonar_config, KVConnectorRole.WORKER, kv_cache_config)
+        connector = NixlConnector(sonar_config, KVConnectorRole.WORKER, as_single_stage(kv_cache_config))
         connector.connector_worker = FakeNixlConnectorWorker(
             sonar_config,
             connector.engine_id,
@@ -3076,7 +3077,7 @@ def test_sleep_unregisters_and_restores_kv_caches(dist_init):
     raw = torch.zeros(spec.page_size_bytes * 2, dtype=torch.int8)
     (cache,) = dense_kv_cache_views(raw, spec, 2, num_layers=1, layout=KVCacheLayout.BLHNC)
     with set_current_sonar_config(sonar_config):
-        connector = NixlConnector(sonar_config, KVConnectorRole.WORKER, kv_cache_config)
+        connector = NixlConnector(sonar_config, KVConnectorRole.WORKER, as_single_stage(kv_cache_config))
         connector.register_kv_caches({"layer0": cache})
     worker = connector.connector_worker
     assert worker is not None
@@ -3123,7 +3124,7 @@ def test_checkpoint_restore_creates_the_agent_under_a_new_engine_id(dist_init, p
     raw = torch.zeros(spec.page_size_bytes * 2, dtype=torch.int8)
     (cache,) = dense_kv_cache_views(raw, spec, 2, num_layers=1, layout=KVCacheLayout.BLHNC)
     with set_current_sonar_config(sonar_config):
-        connector = NixlConnector(sonar_config, KVConnectorRole.WORKER, kv_cache_config)
+        connector = NixlConnector(sonar_config, KVConnectorRole.WORKER, as_single_stage(kv_cache_config))
         connector.register_kv_caches({"layer0": cache})
     worker = connector.connector_worker
     assert worker is not None
@@ -5092,7 +5093,7 @@ def test_mla_broadcast_notif_uses_remote_request_id(default_sonar_config, dist_i
     with contextlib.ExitStack() as cleanup:
         if current_platform.is_cpu() and sys.platform == "linux":
             cleanup.callback(os.sched_setaffinity, 0, os.sched_getaffinity(0))
-        worker = NixlConnectorWorker(sonar_config, "decode_engine", kv_cache_config)
+        worker = NixlConnectorWorker(sonar_config, "decode_engine", as_single_stage(kv_cache_config))
         cleanup.callback(worker.shutdown)
         shape = compute_layer_kv_cache_shape_bytes(spec, kv_cache_config.num_blocks)
         cache = torch.zeros(*shape, dtype=torch.int8, device=current_platform.device_type).view(spec.dtype)
@@ -5307,10 +5308,12 @@ def test_pp_rejects_ssm_only_stage(default_sonar_config, dist_init, connector_cl
     config = create_sonar_config(kv_role="kv_producer", block_size=block_size)
     config.parallel_config.pipeline_parallel_size = 2
     cache = make_kv_cache_config(block_size=block_size)
-    cache = KVCacheConfig(
-        num_blocks=cache.num_blocks,
-        kv_cache_tensors=cache.kv_cache_tensors,
-        kv_cache_groups=[_mamba_group(block_size)],
+    cache = as_single_stage(
+        KVCacheConfig(
+            num_blocks=cache.num_blocks,
+            kv_cache_tensors=cache.kv_cache_tensors,
+            kv_cache_groups=[_mamba_group(block_size)],
+        )
     )
 
     with pytest.raises(NotImplementedError, match="NIXL connectors.*attention layer"):
