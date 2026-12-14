@@ -232,6 +232,11 @@ class ECTieringScheduler(ECCPUScheduler):
         secondary_pending = self._tiering_manager is not None and self._tiering_manager.has_pending()
         return secondary_pending or super().has_pending_push_work()
 
+    def reset(self) -> None:
+        if self._tiering_manager is not None:
+            self._tiering_manager.reset()
+        super().reset()
+
     def shutdown(self) -> None:
         try:
             if self._tiering_manager is not None:
