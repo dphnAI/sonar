@@ -307,6 +307,7 @@ def test_swa_offload_window_covers_unaligned_hit(boundary, left_state, window, e
         tokens_per_hash=8,
         blocks_per_chunk=4,
         offload_prompt_only=True,
+        store_triggers=(StoreTrigger.ON_COMPUTE,),
         async_init=False,
         extra_config={},
         access_mode=OffloadAccessMode.READWRITE,
