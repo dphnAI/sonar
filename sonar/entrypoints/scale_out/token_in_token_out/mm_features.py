@@ -132,6 +132,8 @@ def mm_kwargs_from_features(
             kwargs_item if ref is not None else merge_mm_kwargs_items(kwargs_item, metadata_item)
             for ref, kwargs_item, metadata_item in zip(refs, kwargs_items, metadata_items, strict=True)
         ]
+        if any(item is not None and "self" in item for item in mm_kwargs[modality]):
+            raise ValueError("Multimodal features must not contain reserved key 'self'")
     return mm_kwargs
 
 
