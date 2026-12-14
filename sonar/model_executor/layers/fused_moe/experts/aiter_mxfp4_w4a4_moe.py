@@ -422,6 +422,10 @@ class AiterW4A4ExpertsMonolithic(mk.FusedMoEExpertsMonolithic):
         return mk.FusedMoEActivationFormat.Standard
 
     @staticmethod
+    def _supports_expert_bias() -> bool:
+        return True
+
+    @staticmethod
     def _supports_hash_routing() -> bool:
         return True
 
@@ -567,6 +571,10 @@ class AiterW4A4Experts(mk.FusedMoEExpertsModular):
     @staticmethod
     def activation_format() -> mk.FusedMoEActivationFormat:
         return mk.FusedMoEActivationFormat.Standard
+
+    @staticmethod
+    def _supports_expert_bias() -> bool:
+        return True
 
     @staticmethod
     def _supports_current_device() -> bool:

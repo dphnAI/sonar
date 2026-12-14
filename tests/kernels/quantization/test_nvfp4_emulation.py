@@ -197,7 +197,7 @@ class Nvfp4QuantizationEmulationTritonExpertsReference(TritonExperts):
 @pytest.mark.parametrize(
     ("config_kwargs", "expected_reason"),
     [
-        ({"has_bias": True}, "kernel does not support bias"),
+        ({"has_bias": True}, "kernel does not support expert bias"),
         ({"is_lora_enabled": True}, "kernel does not support LoRA"),
     ],
 )
@@ -517,7 +517,7 @@ def _load_nvfp4_moe_weights(
     expert_prefix = cfg["expert_prefix"]
     idx_pos = cast(int, cfg["expert_idx_pos"])
 
-    # Collect all tensors across shards into a flat dict — an expert's
+    # Collect all tensors across shards into a flat dict - an expert's
     # tensors may be split across multiple shard files.
     all_tensors: dict[str, torch.Tensor] = {}
     for shard_name in shards:

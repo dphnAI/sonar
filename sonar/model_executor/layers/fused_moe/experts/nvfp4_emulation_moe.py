@@ -422,6 +422,10 @@ class Nvfp4QuantizationEmulationTritonExperts(TritonExperts):
         return False
 
     @staticmethod
+    def _supports_expert_bias() -> bool:
+        return False
+
+    @staticmethod
     def is_supported_config(
         cls: type[mk.FusedMoEExperts],
         moe_config: FusedMoEConfig,
@@ -431,9 +435,6 @@ class Nvfp4QuantizationEmulationTritonExperts(TritonExperts):
     ) -> tuple[bool, str | None]:
         if moe_config.is_lora_enabled:
             return False, "kernel does not support LoRA"
-        if moe_config.has_bias:
-            return False, "kernel does not support bias"
-
         return TritonExperts.is_supported_config(
             cls,
             moe_config,

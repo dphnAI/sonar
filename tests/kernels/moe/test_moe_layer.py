@@ -25,7 +25,6 @@ import sonar.model_executor.layers.quantization.utils.w8a8_utils
 from sonar.config import (
     CompilationConfig,
     EPLBConfig,
-    KernelConfig,
     ParallelConfig,
     SchedulerConfig,
     SonarConfig,
@@ -2187,12 +2186,7 @@ def _biased_moe_tp_worker(rank: int, tp_size: int, port: int, result_path: str):
         device = torch.device(current_platform.device_type, rank)
         torch.accelerator.set_device_index(device)
     torch.set_default_device(device)
-    # Unquantized FlashInfer CUTLASS drops expert biases, so pin a bias-aware
-    # kernel on GPU; CPU only has its own backend.
-    sonar_config = SonarConfig(
-        parallel_config=ParallelConfig(tensor_parallel_size=tp_size),
-        kernel_config=KernelConfig(moe_backend="auto" if current_platform.is_cpu() else "triton"),
-    )
+    sonar_config = SonarConfig(parallel_config=ParallelConfig(tensor_parallel_size=tp_size))
     with set_current_sonar_config(sonar_config):
         init_distributed_environment(
             world_size=tp_size,

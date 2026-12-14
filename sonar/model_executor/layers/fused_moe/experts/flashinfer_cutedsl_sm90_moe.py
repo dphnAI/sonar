@@ -81,8 +81,6 @@ class FlashInferCuteDSLSm90Experts(mk.FusedMoEExpertsModular):
             return False, reason
         if moe_config.in_dtype not in (torch.bfloat16, torch.float16):
             return False, f"kernel does not support {moe_config.in_dtype} activations"
-        if moe_config.has_bias:
-            return False, "kernel does not support expert biases"
         sonar_config = get_current_sonar_config_or_none()
         if (
             moe_config.moe_parallel_config.use_ep
