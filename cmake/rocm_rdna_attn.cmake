@@ -42,6 +42,6 @@ static const bool kRegistered =
   target_include_directories(${TARGET} PRIVATE ${CMAKE_SOURCE_DIR}/csrc/rocm)
   # -O3 regardless of build type. Some builds leave values unused.
   target_compile_options(${TARGET} PRIVATE
-    $<$<COMPILE_LANGUAGE:${SONAR_GPU_LANG}>:${SONAR_ROCM_EXT_FLAGS}>
+    $<$<COMPILE_LANGUAGE:${SONAR_GPU_LANG}>:${SONAR_GPU_FLAGS}>
     -O3 -g0 -Wno-unused-variable)
 endfunction()
