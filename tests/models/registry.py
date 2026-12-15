@@ -599,6 +599,7 @@ _EMBEDDING_EXAMPLE_MODELS = {
     ),
     "LlamaNemotronVLModel": _HfExamplesInfo("nvidia/llama-nemotron-embed-vl-1b-v2", trust_remote_code=True),
     "LlavaNextForConditionalGeneration": _HfExamplesInfo("sonar/e5-v"),
+    "MistralContrastiveModel": _HfExamplesInfo("mistralai/Mistral-Multimodal-Embed-1B", dtype="bfloat16"),
     "Phi3VForCausalLM": _HfExamplesInfo("TIGER-Lab/VLM2Vec-Full", trust_remote_code=True),
     "Qwen2VLForConditionalGeneration": _HfExamplesInfo("sonar/dse-qwen2-2b-mrl-v1"),
     "SiglipModel": _HfExamplesInfo("google/siglip-base-patch16-224"),
