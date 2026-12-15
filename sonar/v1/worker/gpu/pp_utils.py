@@ -15,7 +15,7 @@ from sonar.distributed.pp_transport import BroadcastSpec, NcclBroadcast, PPBroad
 from sonar.platforms import current_platform
 from sonar.sequence import IntermediateTensors
 from sonar.utils.math_utils import cdiv
-from sonar.utils.torch_utils import async_tensor_h2d
+from sonar.utils.torch_utils import async_tensor_h2d, current_stream
 from sonar.v1.worker.gpu.input_batch import InputBatch
 
 PP_POSITIONS_KEY = "pp_positions"
@@ -94,7 +94,7 @@ class PPHandler:
         self.max_sample_len = num_speculative_steps + 1
         self.num_speculative_steps = num_speculative_steps
         self.device = device
-        self.main_stream = torch.cuda.current_stream(device)
+        self.main_stream = current_stream()
         self.broadcast_stream = torch.cuda.Stream(device)
 
         # On non-last ranks, a FIFO with one entry per in-flight step: the entry

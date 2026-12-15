@@ -83,7 +83,11 @@ from sonar.tasks import SupportedTask
 from sonar.utils.gc_utils import freeze_gc_for_cudagraph_capture
 from sonar.utils.math_utils import cdiv
 from sonar.utils.mem_utils import DeviceMemoryProfiler, format_gib
-from sonar.utils.torch_utils import STR_DTYPE_TO_TORCH_DTYPE, async_tensor_h2d
+from sonar.utils.torch_utils import (
+    STR_DTYPE_TO_TORCH_DTYPE,
+    async_tensor_h2d,
+    current_stream,
+)
 from sonar.v1.conf_compute_utils import install as install_conf_compute_copy_patches
 from sonar.v1.core.sched.output import GrammarOutput, SchedulerOutput
 from sonar.v1.kv_cache_interface import KVCacheConfig, MambaSpec
@@ -699,8 +703,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
 
     @functools.cached_property
     def main_stream(self) -> torch.cuda.Stream:
-        # Cache the current CUDA stream to avoid lookup overhead.
-        return torch.cuda.current_stream(self.device)
+        return current_stream()
 
     def get_encoder_timing_stats(self) -> dict[str, dict[str, float | int]]:
         encoder_runner = getattr(self.model_state, "encoder_runner", None)
