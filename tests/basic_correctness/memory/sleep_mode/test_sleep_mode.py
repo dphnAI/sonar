@@ -11,6 +11,7 @@ import torch
 import sonar.device_allocator.cumem as cumem
 import sonar.envs as envs
 from sonar import LLM, AsyncEngineArgs, AsyncLLMEngine, SamplingParams
+from sonar.device_allocator import get_mem_allocator_instance
 from sonar.model_executor.model_loader import get_model_loader
 from sonar.platforms import current_platform
 from sonar.utils.mem_constants import GiB_bytes
@@ -134,7 +135,7 @@ def _embed_tokens(worker) -> torch.Tensor:
 
 
 def _allocator_tag_for_tensor(tensor: torch.Tensor) -> str | None:
-    allocator = cumem.CuMemAllocator.get_instance()
+    allocator = get_mem_allocator_instance()
     ptr = tensor.untyped_storage().data_ptr()
     for base, data in allocator.pointer_to_data.items():
         if base <= ptr < base + data.handle[1]:
