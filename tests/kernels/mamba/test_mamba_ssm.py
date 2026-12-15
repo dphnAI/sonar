@@ -7,6 +7,7 @@ from einops import repeat
 
 from sonar import _custom_ops as ops  # noqa: F401
 from sonar.model_executor.layers.mamba.ops.mamba_ssm import (
+    CONVERT_RS_LAUNCH_KWARGS,
     convert_rs_fp16x2,
     selective_state_update,
 )
@@ -127,7 +128,7 @@ def test_stochastic_rounding_is_unbiased():
     set_random_seed(0)
     x = torch.randn(num_values, device=DEVICE) * 4
     out = torch.empty(num_draws, num_values, dtype=torch.float16, device=DEVICE)
-    _stochastic_round_kernel[(num_draws,)](x, out, 1234, num_values, BLOCK=1024)
+    _stochastic_round_kernel[(num_draws,)](x, out, 1234, num_values, BLOCK=1024, **CONVERT_RS_LAUNCH_KWARGS)
 
     ulp = torch.ldexp(torch.ones_like(x), torch.frexp(x).exponent - 11).clamp(2**-24)
     err = (out.float() - x) / ulp
