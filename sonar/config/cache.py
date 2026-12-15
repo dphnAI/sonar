@@ -64,6 +64,10 @@ CacheDType = Literal[
     "nvfp4",
     "nvfp4_4over6",
     "mxfp4_mla",
+    # Recipes expanded by `CacheConfig` into per-attention-type dtypes; see
+    # `KV_CACHE_DTYPE_RECIPES`.
+    "nvfp4_swa_fp8",
+    "nvfp4_4over6_swa_fp8",
 ]
 
 # Mutable mirror of the CacheDType Literal. Custom dtypes registered by
@@ -171,6 +175,15 @@ def is_known_kv_cache_dtype(name: str) -> bool:
     return name in KV_CACHE_DTYPES
 
 
+# `--kv-cache-dtype` recipes: name -> (full-attention dtype, sliding-window
+# dtype). The full-attention dtype must be the more compressed one, since
+# sliding-window pages are padded up to the full-attention page.
+KV_CACHE_DTYPE_RECIPES: dict[str, tuple[CacheDType, CacheDType]] = {
+    "nvfp4_swa_fp8": ("nvfp4", "fp8"),
+    "nvfp4_4over6_swa_fp8": ("nvfp4_4over6", "fp8"),
+}
+
+
 MambaDType = Literal["auto", "float32", "float16", "bfloat16"]
 MambaSSMDType = Literal["auto", "float32", "float16", "bfloat16", "int8", "fp8"]
 QUANTIZED_MAMBA_SSM_DTYPES: tuple[str, ...] = ("int8", "fp8")
@@ -259,6 +272,8 @@ class CacheConfig:
     to fp8.
     "nvfp4_4over6" uses the NVFP4 layout and selects between max/6 and max/4
     scales per 16 values by minimizing squared reconstruction error.
+    "nvfp4_swa_fp8" and "nvfp4_4over6_swa_fp8" store full-attention layers in
+    "nvfp4" / "nvfp4_4over6" and sliding-window layers in "fp8".
     """
     is_attention_free: bool = False
     """Whether the model is attention-free. This is primarily set in
@@ -298,14 +313,18 @@ class CacheConfig:
     kv_cache_dtype_skip_layers: list[str] = field(default_factory=list)
     """Layer patterns to skip KV cache quantization. Accepts layer indices
     (e.g., '0', '2', '4') or attention type names (e.g., 'sliding_window')."""
+    sliding_window_cache_dtype: CacheDType | None = field(default=None, init=False)
+    """KV cache dtype of sliding-window layers; `None` follows `cache_dtype`.
+    Set only by the `KV_CACHE_DTYPE_RECIPES` recipes. Layers in
+    `kv_cache_dtype_skip_layers` keep the model dtype regardless."""
     mamba_page_size_padded: int | None = None
     """ Optional override for mamba page size; used by hybrid mamba/attention
     models to ensure exact alignment with attention page size."""
     skip_page_size_padded: int | None = None
     """Optional override for the page size of layers skipped from KV cache
-    quantization (`--kv-cache-dtype-skip-layers`); set during block-size
-    alignment so unquantized skip layers pad up to the quantized primary's
-    page."""
+    quantization (`--kv-cache-dtype-skip-layers`) and of sliding-window layers
+    under a `KV_CACHE_DTYPE_RECIPES` recipe; set during block-size alignment so
+    these higher-precision layers pad up to the quantized primary's page."""
     mamba_block_size: int | None = Field(default=None, gt=0)
     """Size of a contiguous cache block in number of tokens for mamba cache.
     Can be set only when prefix caching is enabled."""

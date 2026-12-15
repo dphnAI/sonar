@@ -332,6 +332,7 @@ class WeightCacheKey:
     repacked), so weights processed for one backend are wrong for another."""
     linear_backend: str = "auto"
     linear_backend_per_quant: tuple[tuple[str, str], ...] = ()
+    sliding_window_cache_dtype: str | None = None
     language_model_only: bool = False
     mm_encoder_only: bool = False
     mm_disabled_modalities: tuple[str, ...] = ()
@@ -398,6 +399,7 @@ class WeightCacheKey:
             rope_parameters_hash=hash_rope_parameters(model_config),
             kv_cache_dtype=cache_config.cache_dtype,
             kv_cache_dtype_skip_layers=tuple(sorted(set(cache_config.kv_cache_dtype_skip_layers))),
+            sliding_window_cache_dtype=cache_config.sliding_window_cache_dtype,
             revision=model_config.revision,
             sonar_version=sonar.version.__version__,
             is_draft=is_draft,

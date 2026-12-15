@@ -213,7 +213,12 @@ def test_alignment_rejected_by_a_sibling_backend_raises(monkeypatch, cpu):
         sonar_config.cache_config.block_size = 32
 
     monkeypatch.setattr(Platform, "_align_hybrid_block_size", classmethod(bump))
-    cache_config = SimpleNamespace(block_size=16, user_specified_block_size=True, kv_cache_dtype_skip_layers=None)
+    cache_config = SimpleNamespace(
+        block_size=16,
+        user_specified_block_size=True,
+        kv_cache_dtype_skip_layers=None,
+        sliding_window_cache_dtype=None,
+    )
     sonar_config = SimpleNamespace(cache_config=cache_config, model_config=SimpleNamespace(is_hybrid=True))
     from sonar.platforms.cpu import CpuPlatform  # overrides the method; must check too
 
@@ -404,6 +409,7 @@ def test_xpu_gdn_rounding_rejected_by_a_sibling_backend_raises(monkeypatch):
         mamba_page_size_padded=None,
         user_specified_block_size=True,
         kv_cache_dtype_skip_layers=None,
+        sliding_window_cache_dtype=None,
     )
     sonar_config = SimpleNamespace(cache_config=cache_config, model_config=SimpleNamespace(is_hybrid=True))
     with pytest.raises(ValueError, match="MOCK_EXACT"):
