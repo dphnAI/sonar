@@ -2,13 +2,11 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """FlashInfer autotune warmup cache."""
 
-import gc
 import json
 from collections.abc import Iterable
 from typing import TYPE_CHECKING, Any
 
 import regex as re
-import torch
 
 from sonar.distributed.parallel_state import get_world_group
 from sonar.logger import init_logger
@@ -25,7 +23,7 @@ from sonar.preload.artifact_store import (
     DiskArtifactStore,
     artifact_key,
 )
-from sonar.preload.utils import build_warmup_runner, is_draft_model_cacheable
+from sonar.preload.utils import is_draft_model_cacheable, warmup_runner
 from sonar.preload.warmup_cache.base import WarmupCache
 from sonar.utils.flashinfer import has_flashinfer
 
@@ -70,16 +68,7 @@ class FlashInferWarmupCache(WarmupCache):
             return
         from sonar.model_executor.warmup.kernel_warmup import flashinfer_autotune
 
-        try:
-            current_platform.update_block_size_for_backend(sonar_config)
-            runner = build_warmup_runner(
-                sonar_config,
-                daemon.device_index,
-                is_draft=daemon.is_draft,
-                model_config=daemon.model_config,
-            )
-            assert daemon.model is not None, "warmup ran before load_model"
-            runner.load_model(model=daemon.model)
+        with warmup_runner(daemon) as runner:
             # Shared stores come before D2D: they are built for read fan-out.
             if not self._adopt_from_stores(runner):
                 transport.adopt(self, runner)
@@ -91,10 +80,6 @@ class FlashInferWarmupCache(WarmupCache):
                 daemon.global_rank,
             )
             self._publish_autotune_table(runner)
-        finally:
-            # Free the runner and activations; the daemon's weights are untouched.
-            gc.collect()
-            torch.accelerator.empty_cache()
 
     def request_params(self, runner: "GPUModelRunner") -> dict[str, Any]:
         return {
@@ -152,9 +137,9 @@ class FlashInferWarmupCache(WarmupCache):
         key, _ = self._runner_key(runner)
         if (data := self.store_sources[0].get(key)) is None:
             return
-        for store in self.store_sources:
-            store.put(key, data)
-        logger.info("Published the FlashInfer autotune table: %s", key)
+        wrote = [store.put(key, data) for store in self.store_sources]
+        if all(wrote):
+            logger.info("Published the FlashInfer autotune table: %s", key)
 
     def validate_payload(self, payload: Any) -> dict[str, Any]:
         if not isinstance(payload, dict) or len(payload) != 1:

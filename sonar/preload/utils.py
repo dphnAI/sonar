@@ -7,6 +7,7 @@ draft is cached, or how a daemon group is named, do not have to import the
 wire format.
 """
 
+import gc
 from collections.abc import Generator, Iterable
 from contextlib import contextmanager
 from contextvars import ContextVar
@@ -22,6 +23,7 @@ from sonar.v1.worker.gpu.spec_decode.eagle.config import EagleSpeculatorConfig
 
 if TYPE_CHECKING:
     from sonar.config import ModelConfig
+    from sonar.preload.daemon import WeightCacheDaemon
     from sonar.preload.ipc_backends.base import StorageRecord, TensorKind
     from sonar.preload.protocol import WeightCacheKey
     from sonar.v1.worker.gpu.model_runner import GPUModelRunner
@@ -163,6 +165,29 @@ def build_warmup_runner(
         from sonar.v1.worker.gpu.model_runner import GPUModelRunner
 
         return GPUModelRunner(sonar_config, device)
+
+
+@contextmanager
+def warmup_runner(
+    daemon: "WeightCacheDaemon",
+) -> Generator["GPUModelRunner", None, None]:
+    """A model runner over the daemon's weights for warmup dummy runs."""
+    sonar_config = daemon.sonar_config
+    try:
+        current_platform.update_block_size_for_backend(sonar_config)
+        runner = build_warmup_runner(
+            sonar_config,
+            daemon.device_index,
+            is_draft=daemon.is_draft,
+            model_config=daemon.model_config,
+        )
+        assert daemon.model is not None, "warmup ran before load_model"
+        runner.load_model(model=daemon.model)
+        yield runner
+    finally:
+        # Free the runner and activations; the daemon's weights are untouched.
+        gc.collect()
+        torch.accelerator.empty_cache()
 
 
 def collect_tensors(
