@@ -21,7 +21,10 @@ from sonar.model_executor.layers.quantization.compressed_tensors.schemes.compres
 from sonar.model_executor.layers.quantization.compressed_tensors.utils import (
     should_ignore_layer,
 )
-from sonar.model_executor.layers.quantization.utils.quant_utils import kMxfp4Dynamic
+from sonar.model_executor.layers.quantization.utils.quant_utils import (
+    kMxfp4Dynamic,
+    kMxfp8Dynamic,
+)
 from sonar.platforms import current_platform
 
 logger = init_logger(__name__)
@@ -105,6 +108,18 @@ class CompressedTensorsMoEMethod(FusedMoEMethodBase):
             )
 
             return CompressedTensorsW4A4Mxfp4MoEMethod(layer.moe_config, activation_key=kMxfp4Dynamic)
+
+        if quant_config._is_mxfp6(weight_quant):
+            from .compressed_tensors_moe_w6a8_mxfp6 import (
+                CompressedTensorsW6A8Mxfp6MoEMethod,
+            )
+
+            if input_quant is not None and not (quant_config._is_mxfp8(input_quant) and input_quant.dynamic):
+                raise ValueError(f"MXFP6 MoE weights require 16-bit or dynamic MXFP8 activations, got {input_quant}")
+            return CompressedTensorsW6A8Mxfp6MoEMethod(
+                layer.moe_config,
+                activation_key=None if input_quant is None else kMxfp8Dynamic,
+            )
 
         if quant_config._is_mxfp8(weight_quant):
             from .compressed_tensors_moe_w8a8_mxfp8 import (
