@@ -397,84 +397,6 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
     WITH_SOABI)
 endif()
 
-#
-# Legacy _C extension (ROCm only — CUDA ops migrated to _C_stable_libtorch)
-#
-
-if(SONAR_GPU_LANG STREQUAL "HIP")
-  set(SONAR_EXT_SRC)
-  # Octave KV cache (store, decode, rotation, prefill): only built for the
-  # validated architectures, gfx1100 (RDNA3), gfx1151 (RDNA3.5) and gfx942 (MI300).
-  set(SONAR_OCTAVE_KV OFF)
-  if(SONAR_GPU_ARCHES MATCHES "gfx942|gfx1100|gfx1151")
-    set(SONAR_OCTAVE_KV ON)
-    list(APPEND SONAR_EXT_SRC
-      "csrc/attention/octave_torch_bindings.cpp"
-      "csrc/attention/octave_attn.cu"
-      "csrc/attention/octave_decode_wmma_rdna3.cu"
-      "csrc/attention/octave_prefill_rdna3.cu"
-      "csrc/attention/octave_prefill_cdna.cu"
-      "csrc/attention/octave_decode_mfma_cdna.cu"
-    )
-  endif()
-
-  set(SONAR_OCTAVE_RDNA4_ARCHES)
-  foreach(_arch IN LISTS SONAR_GPU_ARCHES)
-    if(_arch STREQUAL "gfx1200" OR _arch STREQUAL "gfx1201")
-      list(APPEND SONAR_OCTAVE_RDNA4_ARCHES ${_arch})
-    endif()
-  endforeach()
-
-  if(SONAR_OCTAVE_KV OR SONAR_OCTAVE_RDNA4_ARCHES)
-    message(STATUS "Enabling C extension.")
-    define_extension_target(
-      _C
-      DESTINATION sonar
-      LANGUAGE ${SONAR_GPU_LANG}
-      SOURCES ${SONAR_EXT_SRC}
-      COMPILE_FLAGS ${SONAR_GPU_FLAGS}
-      ARCHITECTURES ${SONAR_GPU_ARCHES}
-      USE_SABI 3
-      WITH_SOABI)
-    if(SONAR_OCTAVE_KV)
-      # MFMA accumulators in VGPRs: in AGPRs every online-softmax rescale of
-      # the output copies it through 64 extra VGPRs and halves the occupancy.
-      set_source_files_properties(
-        "${CMAKE_CURRENT_BINARY_DIR}/csrc/attention/octave_decode_mfma_cdna.hip"
-        PROPERTIES COMPILE_FLAGS "-mllvm -amdgpu-mfma-vgpr-form")
-    endif()
-  else()
-    # _C holds only the Octave KV and RDNA4 Octave ops. setup.py still requests
-    # the target on ROCm, so keep an empty one when neither is built.
-    add_custom_target(_C)
-  endif()
-
-  if(SONAR_OCTAVE_RDNA4_ARCHES)
-    # Compile the native HIP kernels only for RDNA4 in multi-arch builds.
-    add_library(octave_rdna4 OBJECT
-      "csrc/attention/octave_rdna4/geometry.hip"
-      "csrc/attention/octave_rdna4/decode.hip"
-      "csrc/attention/octave_rdna4/prefill.hip"
-      "csrc/attention/octave_rdna4/prefix.hip")
-    set_target_properties(octave_rdna4 PROPERTIES
-      HIP_STANDARD 20
-      HIP_STANDARD_REQUIRED ON
-      HIP_ARCHITECTURES "${SONAR_OCTAVE_RDNA4_ARCHES}"
-      POSITION_INDEPENDENT_CODE ON)
-    target_sources(_C PRIVATE "csrc/attention/octave_rdna4/torch_bindings.cpp")
-    if(NOT SONAR_OCTAVE_KV)
-      # octave_torch_bindings.cpp defines PyInit__C when it is built, and a
-      # second definition fails to link.
-      set_source_files_properties(
-        "csrc/attention/octave_rdna4/torch_bindings.cpp"
-        PROPERTIES COMPILE_DEFINITIONS SONAR_OCTAVE_RDNA4_REGISTER_EXTENSION)
-    endif()
-    target_link_libraries(_C PRIVATE octave_rdna4)
-    message(STATUS
-      "Building RDNA4 Octave ops for ${SONAR_OCTAVE_RDNA4_ARCHES}")
-  endif()
-endif() # _C HIP endif
-
 # TORCH_TARGET_VERSION of _C_stable_libtorch, _moe_C_stable_libtorch and the
 # object libraries linked into them (currently 2.11). Objects linked into one
 # library must be built against the same version.
@@ -1059,6 +981,35 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
         "Building fused KDA chunk for HIP archs: ${FUSED_KDA_CHUNK_HIP_ARCHS}")
     endif()
 
+    # Octave KV cache (store, decode, rotation, prefill): only built for the
+    # validated architectures, gfx1100 (RDNA3), gfx1151 (RDNA3.5) and gfx942
+    # (MI300).
+    set(SONAR_OCTAVE_KV OFF)
+    if(SONAR_GPU_ARCHES MATCHES "gfx942|gfx1100|gfx1151")
+      set(SONAR_OCTAVE_KV ON)
+      list(APPEND SONAR_STABLE_EXT_SRC
+        "csrc/attention/octave_torch_bindings.cpp"
+        "csrc/attention/octave_attn.cu"
+        "csrc/attention/octave_decode_wmma_rdna3.cu"
+        "csrc/attention/octave_prefill_rdna3.cu"
+        "csrc/attention/octave_prefill_cdna.cu"
+        "csrc/attention/octave_decode_mfma_cdna.cu"
+      )
+    endif()
+
+    # RDNA4 Octave ops: bindings here, kernels in the octave_rdna4 object
+    # library below.
+    set(SONAR_OCTAVE_RDNA4_ARCHES)
+    foreach(_arch IN LISTS SONAR_GPU_ARCHES)
+      if(_arch STREQUAL "gfx1200" OR _arch STREQUAL "gfx1201")
+        list(APPEND SONAR_OCTAVE_RDNA4_ARCHES ${_arch})
+      endif()
+    endforeach()
+    if(SONAR_OCTAVE_RDNA4_ARCHES)
+      list(APPEND SONAR_STABLE_EXT_SRC
+        "csrc/attention/octave_rdna4/torch_bindings.cpp")
+    endif()
+
     # The paged attention instantiations are split over one generated translation
     # unit per (dtype, kv-cache dtype, head size, block size); compiling them in a
     # single file serialized ~10 min of device code generation onto one core. The
@@ -1168,6 +1119,29 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
     INCLUDE_DIRECTORIES ${CUTLASS_INCLUDE_DIR} ${CUTLASS_TOOLS_UTIL_INCLUDE_DIR}
     USE_SABI 3
     WITH_SOABI)
+  if(SONAR_OCTAVE_KV)
+    # MFMA accumulators in VGPRs: in AGPRs every online-softmax rescale of the
+    # output copies it through 64 extra VGPRs and halves the occupancy.
+    set_source_files_properties(
+      "${CMAKE_CURRENT_BINARY_DIR}/csrc/attention/octave_decode_mfma_cdna.hip"
+      PROPERTIES COMPILE_FLAGS "-mllvm -amdgpu-mfma-vgpr-form")
+  endif()
+  if(SONAR_OCTAVE_RDNA4_ARCHES)
+    # Compile the native HIP kernels only for RDNA4 in multi-arch builds.
+    add_library(octave_rdna4 OBJECT
+      "csrc/attention/octave_rdna4/geometry.hip"
+      "csrc/attention/octave_rdna4/decode.hip"
+      "csrc/attention/octave_rdna4/prefill.hip"
+      "csrc/attention/octave_rdna4/prefix.hip")
+    set_target_properties(octave_rdna4 PROPERTIES
+      HIP_STANDARD 20
+      HIP_STANDARD_REQUIRED ON
+      HIP_ARCHITECTURES "${SONAR_OCTAVE_RDNA4_ARCHES}"
+      POSITION_INDEPENDENT_CODE ON)
+    target_link_libraries(_C_stable_libtorch PRIVATE octave_rdna4)
+    message(STATUS
+      "Building RDNA4 Octave ops for ${SONAR_OCTAVE_RDNA4_ARCHES}")
+  endif()
 
   # Set TORCH_TARGET_VERSION for stable ABI compatibility.
   # This ensures we only use C-shim APIs available in PyTorch 2.11.

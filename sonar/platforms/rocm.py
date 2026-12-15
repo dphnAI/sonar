@@ -54,15 +54,6 @@ try:
 except ImportError as e:
     logger.warning_once("Failed to import from amdsmi with %r", e)
 
-try:
-    import sonar._C  # noqa: F401
-except ModuleNotFoundError:
-    # sonar._C only holds the Octave KV cache kernels on ROCm and is not built
-    # unless gfx942 or gfx1100 is targeted.
-    pass
-except ImportError as e:
-    log_extension_import_failure("sonar._C", e, target_logger=logger)
-
 # import custom ops, trigger op registration
 try:
     import sonar._C_stable_libtorch  # noqa: F401
@@ -685,7 +676,7 @@ class RocmPlatform(Platform):
         """Import ROCm-specific kernels."""
         import contextlib
 
-        # sonar._C is imported at module load, where its absence is expected.
+        # Not super().import_kernels(): sonar._C isn't built on ROCm.
         with contextlib.suppress(ImportError):
             import sonar._moe_C_stable_libtorch  # noqa: F401
 
