@@ -600,18 +600,19 @@ class FusedRemap:
 
     def __call__(
         self, layer_index, logical, req_ids, block_table, block_size, *,
-        block_stride_rows, return_valid_counts,
+        block_stride_rows, return_valid_counts, topk_start=0,
     ):  # fmt: skip
         pending, self.stage.pending = self.stage.pending, None
         kwargs = dict(
             block_stride_rows=block_stride_rows,
             return_valid_counts=return_valid_counts,
+            topk_start=topk_start,
         )
         if pending is None:
             return self.stock(layer_index, logical, req_ids, block_table, block_size, **kwargs)
         group = self.group
         rows = logical.shape[0]
-        if layer_index != 0 or not return_valid_counts or rows > group.physical_topk_indices.shape[0]:
+        if layer_index != 0 or topk_start or not return_valid_counts or rows > group.physical_topk_indices.shape[0]:
             self.stage.materialize(pending, logical)
             return self.stock(layer_index, logical, req_ids, block_table, block_size, **kwargs)
         out = group.physical_topk_indices[:rows]
