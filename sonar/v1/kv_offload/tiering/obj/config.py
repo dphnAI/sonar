@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any, ClassVar
 
+from sonar.v1.kv_offload.tiering.nixl_params import to_nixl_param
+
 _RESERVED_BACKEND_PARAM_KEYS = frozenset(
     {
         "bucket",
@@ -21,14 +23,6 @@ _RESERVED_BACKEND_PARAM_KEYS = frozenset(
 )
 
 _INFINIA_RESERVED_BACKEND_PARAM_KEYS = frozenset({"cluster", "tenant", "subtenant", "dataset", "num_threads"})
-
-
-def _to_nixl_param(value: Any) -> str:
-    if isinstance(value, bool):
-        return str(value).lower()
-    if isinstance(value, str) and value.lower() in ("true", "false"):
-        return value.lower()
-    return str(value)
 
 
 @dataclass(slots=True)
@@ -74,13 +68,7 @@ class ObjStoreConfig:
         # AWS SDK can fall back to its default credential provider chain
         # (IAM roles, env vars, credential files, etc.).
         # https://github.com/ai-dynamo/nixl/blob/main/src/plugins/obj/README.md
-        for key in (
-            "access_key",
-            "secret_key",
-            "session_token",
-            "region",
-            "ca_bundle",
-        ):
+        for key in ("access_key", "secret_key", "session_token", "region", "ca_bundle"):
             value = getattr(self, key)
             if value:
                 params[key] = value
@@ -91,7 +79,7 @@ class ObjStoreConfig:
                 f"backend_params cannot override reserved object store parameters: {sorted(duplicate_keys)}"
             )
 
-        params.update({key: _to_nixl_param(value) for key, value in self.backend_params.items()})
+        params.update({key: to_nixl_param(value) for key, value in self.backend_params.items()})
         return params
 
 
@@ -170,5 +158,5 @@ class InfiniaStoreConfig:
                 f"backend_params cannot override reserved object store parameters: {sorted(duplicate_keys)}"
             )
 
-        params.update({key: _to_nixl_param(value) for key, value in self.backend_params.items()})
+        params.update({key: to_nixl_param(value) for key, value in self.backend_params.items()})
         return params

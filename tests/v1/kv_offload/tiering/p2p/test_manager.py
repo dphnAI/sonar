@@ -1761,6 +1761,7 @@ class _FakeData:
         self.base_addr = 0x1000
         self.num_blocks = 16
         self.config_fingerprint = ""
+        self.connect_compat_fields = {}
         self._remote_peers: dict[str, dict] = {}
         self._inflight_done: list[int] = []
         self._next_id = 0
@@ -2258,6 +2259,7 @@ class TestAcceptNewPeers:
             base_addr = 0x1000
             num_blocks = 16
             config_fingerprint = ""
+            connect_compat_fields = {}
 
             def get_agent_metadata(self):
                 return b"meta"
@@ -2715,7 +2717,7 @@ class TestBindHostPortDefaults:
         monkeypatch.setattr(
             manager_module,
             "NixlTransport",
-            lambda agent_name, *a, **k: recorded.update(nixl_name=agent_name) or SimpleNamespace(),
+            lambda agent_name, *a, **k: recorded.update(nixl_name=agent_name, nixl_kwargs=k) or SimpleNamespace(),
         )
         monkeypatch.setattr(
             manager_module,
@@ -2781,6 +2783,17 @@ class TestBindHostPortDefaults:
         assert nixl_name != mgr._local_id
         assert uuid.UUID(nixl_name).version == 4
 
+    def test_ucx_backend_params_forwarded_to_transport(self, monkeypatch):
+        # A tier config's ucx_backend_params must reach the data transport;
+        # the transport tests cannot see this link.
+        calls: dict = {}
+        self._construct(
+            monkeypatch,
+            calls=calls,
+            ucx_backend_params={"ucx_error_handling_mode": "none"},
+        )
+        assert calls["nixl_kwargs"]["ucx_backend_params"] == {"ucx_error_handling_mode": "none"}
+
     def test_same_host_port_gets_distinct_nixl_names(self, monkeypatch):
         # The original collision: two peers sharing a host:port must still get
         # distinct NIXL agent names so add_remote_agent doesn't reject a remote
@@ -2818,6 +2831,7 @@ class TestSessionCapLimit:
             base_addr = 0x1000
             num_blocks = 16
             config_fingerprint = ""
+            connect_compat_fields = {}
 
             def get_agent_metadata(self):
                 return b"meta"
@@ -2937,6 +2951,7 @@ class TestGetOrCreateSessionErrorBoundary:
             base_addr = 0x1000
             num_blocks = 16
             config_fingerprint = ""
+            connect_compat_fields = {}
 
             def get_agent_metadata(self):
                 return b"meta"
