@@ -252,7 +252,7 @@ class DraftModelSpeculator(BaseSpeculator):
 
         self.draft_watermarker: DraftWatermarker | None = None
         watermark_config = getattr(sonar_config, "watermark_config", None)
-        if watermark_config is not None:
+        if watermark_config is not None and self.use_draft_logits:
             watermarker = create_watermarker(watermark_config)
             self.draft_watermarker = create_speculative_draft_watermarker(
                 watermarker,
