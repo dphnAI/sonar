@@ -75,7 +75,7 @@ def vqa_ppl_test(
             },
         ]
 
-        prompt = processor.apply_chat_template(conversation, add_generation_prompt=True, tokenize=False)
+        prompt = processor.apply_chat_template(conversation, add_generation_prompt=False, tokenize=False)
         prompts.append(prompt)
 
     with sonar_runner(
