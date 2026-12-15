@@ -541,8 +541,11 @@ def validate_parsed_serve_args(args: argparse.Namespace):
     if hasattr(args, "subparser") and args.subparser not in ("serve", "launch"):
         return
 
-    if getattr(args, "dphn_network", False) and getattr(args, "grpc", False):
-        raise ValueError("--grpc is incompatible with --dphn-network; weight receipts require the HTTP APIs")
+    # The engine config later resolves a model's default parser into
+    # `args.structured_outputs_config`. The render fingerprint records the
+    # parser as the operator set it, so keep that value here.
+    if not hasattr(args, "_configured_reasoning_parser"):
+        args._configured_reasoning_parser = args.reasoning_parser or args.structured_outputs_config.reasoning_parser
 
     # Ensure that the chat template is valid; raises if it likely isn't
     validate_chat_template(args.chat_template)

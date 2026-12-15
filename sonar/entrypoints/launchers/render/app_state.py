@@ -10,11 +10,15 @@ from sonar.entrypoints.mcp.tool_server import init_tool_server
 from sonar.entrypoints.openai.models.protocol import BaseModelPath
 from sonar.entrypoints.openai.models.serving import OpenAIModelRegistry
 from sonar.entrypoints.scale_out.factories import init_render_state
+from sonar.entrypoints.scale_out.render.fingerprint import (
+    render_fingerprint_settings,
+)
 from sonar.entrypoints.serve.tokenize.serving import ServingTokenization
 from sonar.entrypoints.serve.utils.request_logger import RequestLogger
 from sonar.plugins.endpoint_plugins.interface import init_endpoint_plugins_state
 from sonar.renderers import renderer_from_config
 from sonar.renderers.chat_utils import ChatTemplateConfig, load_chat_template
+from sonar.renderers.fingerprint import raw_chat_template
 from sonar.renderers.online_derenderer import OnlineDerenderer
 from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.renderers.types import MultiModalRequestPolicy
@@ -64,6 +68,7 @@ async def init_render_app_state(
     renderer.set_chat_template_config(
         ChatTemplateConfig(
             chat_template=resolved_chat_template,
+            raw_chat_template=raw_chat_template(args.chat_template),
             chat_template_content_format=args.chat_template_content_format,
             trust_request_chat_template=args.trust_request_chat_template,
             default_chat_template_kwargs=default_chat_template_kwargs,
@@ -99,6 +104,10 @@ async def init_render_app_state(
         log_error_stack=args.log_error_stack,
         return_tokens_as_token_ids=args.return_tokens_as_token_ids,
     )
+
+    fingerprint_settings = await render_fingerprint_settings(args, state.online_renderer)
+    if fingerprint_settings is not None:
+        renderer.set_fingerprint_settings(fingerprint_settings)
 
     state.openai_serving_models = model_registry
     state.serving_tokenization = ServingTokenization(

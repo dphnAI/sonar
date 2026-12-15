@@ -16,6 +16,7 @@ from sonar.entrypoints.serve.utils.api_utils import process_lora_modules
 from sonar.entrypoints.serve.utils.request_logger import RequestLogger
 from sonar.plugins.endpoint_plugins.interface import init_endpoint_plugins_state
 from sonar.renderers.chat_utils import ChatTemplateConfig, load_chat_template
+from sonar.renderers.fingerprint import raw_chat_template
 from sonar.renderers.online_derenderer import OnlineDerenderer
 from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.renderers.types import MultiModalRequestPolicy
@@ -84,6 +85,7 @@ async def init_app_state(
     engine_client.renderer.set_chat_template_config(
         ChatTemplateConfig(
             chat_template=resolved_chat_template,
+            raw_chat_template=raw_chat_template(args.chat_template),
             chat_template_content_format=args.chat_template_content_format,
             trust_request_chat_template=args.trust_request_chat_template,
             default_chat_template_kwargs=default_chat_template_kwargs,
@@ -143,6 +145,15 @@ async def init_app_state(
         from sonar.entrypoints.scale_out.factories import init_scale_out_state
 
         init_scale_out_state(state, args, engine_client, request_logger)
+
+        if args.enable_scale_out:
+            from sonar.entrypoints.scale_out.render.fingerprint import (
+                render_fingerprint_settings,
+            )
+
+            fingerprint_settings = await render_fingerprint_settings(args, state.online_renderer)
+            if fingerprint_settings is not None:
+                engine_client.renderer.set_fingerprint_settings(fingerprint_settings)
 
     if "transcription" in supported_tasks or "realtime" in supported_tasks:
         from sonar.entrypoints.speech_to_text.factories import init_speech_to_text_state
