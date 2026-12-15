@@ -36,6 +36,7 @@ from sonar.distributed.ec_transfer.ec_connector.cpu.common import (
 )
 from sonar.distributed.ec_transfer.ec_connector.cpu.connector import ECCPUConnector
 from sonar.distributed.ec_transfer.ec_connector.example_connector import (
+    ECExampleConnector,
     ECExampleConnectorMetadata,
 )
 from sonar.distributed.ec_transfer.ec_connector.metrics import ECConnectorStats
@@ -6880,6 +6881,16 @@ def test_ec_connector_allocate_encoder_tokens_with_external_load(use_kv_connecto
     )
 
 
+def _save_example_encoder_caches(config: ECTransferConfig, *identifiers: str) -> None:
+    producer_config = dataclasses.replace(config, ec_role="ec_both")
+    producer = ECExampleConnector(
+        SonarConfig(ec_transfer_config=producer_config),
+        ECConnectorRole.WORKER,
+    )
+    for identifier in identifiers:
+        producer.save_caches({identifier: torch.zeros(1)}, identifier)
+
+
 @pytest.mark.parametrize("case", ["waiting-kv", "running-kv", "full-prefill"])
 def test_deferred_external_hit_preserves_encoder_cache(tmp_path, case):
     running = case == "running-kv"
@@ -6922,10 +6933,7 @@ def test_deferred_external_hit_preserves_encoder_cache(tmp_path, case):
         manager.free(warm)
         manager.take_events()
 
-        # A file is enough for the real connector's scheduler-side hit check.
-        external_dir = tmp_path / "external"
-        external_dir.mkdir()
-        (external_dir / "encoder_cache.safetensors").touch()
+        _save_example_encoder_caches(ec_config, "external")
         scheduler.add_request(cold)
         scheduler.add_request(external)
         if running:
@@ -6977,10 +6985,7 @@ def test_same_step_preemption_preserves_needed_encoder_loads(tmp_path, case):
         manager.allocate(warm, 0)
         manager.free(warm)
         manager.take_events()
-        for identifier in ("external", "later"):
-            folder = tmp_path / identifier
-            folder.mkdir()
-            (folder / "encoder_cache.safetensors").touch()
+        _save_example_encoder_caches(ec_config, "external", "later")
 
         scheduler.add_request(cold)
         scheduler.add_request(victim)
