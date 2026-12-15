@@ -879,12 +879,6 @@ def build_ml4_monokernel(
             """Packed bf16 pair word -> (f32 low, f32 high)."""
             return (w << 16).bitcast(fx.Float32), (w & fx.Int32(-65536)).bitcast(fx.Float32)
 
-        def _qptr(addr):
-            return fx.inttoptr(
-                fx.PointerType.get(fx.Int64.ir_type, fx.AddressSpace.Global, 8),
-                fx.Int64(addr),
-            )
-
         def poll(specs, scope="agent", batch=POLL_MAX):
             """Batched poll of mailbox pairs: `specs` = [(base_addr, pair index, npairs in {1, 2})].
 
