@@ -233,10 +233,10 @@ def _trtllm_bf16_lora_supported(moe_config: FusedMoEConfig) -> bool:
     )
     if not supported:
         return False
-    # FlashInfer's TRT-LLM fused-MoE kernel requires the per-partition
+    # The flashinfer trtllm fused-MoE kernel requires the per-partition
     # intermediate size to be a multiple of 128. Plain TP shards the MoE
-    # intermediate dim (for example, 768 -> 192 at tp=4), which would crash
-    # the kernel at runtime; fall back to Triton in that case.
+    # intermediate dim (e.g. 768 -> 192 at tp=4), which would crash the kernel
+    # at runtime; fall back to Triton in that case.
     return moe_config.intermediate_size_per_partition % 128 == 0
 
 
@@ -334,9 +334,7 @@ def select_unquantized_moe_backend(
             aiter_moe_unsupported_arch = on_gfx1250()
 
         skip_aiter_moe = (
-            not envs.SONAR_ROCM_USE_AITER
-            or not envs.SONAR_ROCM_USE_AITER_MOE
-            or rocm_aiter_ops.is_rdna_aiter_enabled()
+            not rocm_aiter_ops.is_fused_moe_enabled()
             # aiter has no unquantized (bf16/fp16) MoE kernel on gfx1250; use triton
             or aiter_moe_unsupported_arch
         )
