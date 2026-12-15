@@ -188,7 +188,7 @@ if TYPE_CHECKING:
     SONAR_DISABLE_COMPILE_CACHE: bool = False
     SONAR_REPLICATE_EMBED: bool = False
     SONAR_USE_LAYERNAME: bool = True
-    SONAR_USE_RUST_FRONTEND: bool | None = False
+    SONAR_USE_RUST_FRONTEND: bool | None = None
     SONAR_USE_RUST_BENCH: bool = False
     SONAR_RUST_FRONTEND_PATH: str | None = "auto"
     SONAR_SERVER_DEV_MODE: bool = False
@@ -592,7 +592,7 @@ logger = logging.getLogger(__name__)
 
 def _use_rust_frontend() -> bool | None:
     """SONAR_USE_RUST_FRONTEND: True or False when forced, None for "auto"."""
-    value = os.getenv("SONAR_USE_RUST_FRONTEND", "0")
+    value = os.getenv("SONAR_USE_RUST_FRONTEND", "auto")
     if value.strip().lower() == "auto":
         return None
     return bool(int(value))
@@ -1429,9 +1429,9 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # parameters in custom ops.
     "SONAR_USE_LAYERNAME": lambda: bool(int(os.getenv("SONAR_USE_LAYERNAME", "1"))),
     # Which frontend `sonar serve` runs: "1" the Rust frontend binary, "0" the
-    # Python API server process(es), and "auto" the Rust frontend when it can
-    # serve the configuration and the Python frontend otherwise, with the choice
-    # and its reason logged.
+    # Python API server process(es), and "auto" (the default) the Rust frontend
+    # when it can serve the configuration and the Python frontend otherwise,
+    # with the choice and its reason logged.
     "SONAR_USE_RUST_FRONTEND": _use_rust_frontend,
     # If set, use the packaged Rust client for `sonar bench serve`.
     "SONAR_USE_RUST_BENCH": lambda: bool(int(os.getenv("SONAR_USE_RUST_BENCH", "0"))),
