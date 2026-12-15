@@ -57,6 +57,8 @@ from sonar.multimodal.processing import (
 from sonar.utils.torch_utils import async_tensor_h2d
 from sonar.v1.attention.backends.registry import AttentionBackendEnum
 
+from .modelopt_dequant import BF16TargetDequantizer
+
 
 class Glm5NextVisionPatchEmbed(nn.Module):
     def __init__(
@@ -360,8 +362,13 @@ class Glm5NextVisionTransformer(nn.Module):
         quant_config: QuantizationConfig | None = None,
         input_norm: nn.Module | None = None,
         prefix: str = "",
+        dequantize_quantized_weights: bool = False,
     ) -> None:
         super().__init__()
+        # The tower is built in BF16; a ModelOpt mixed-precision checkpoint
+        # quantizes it (MXFP8 attention, W4A16_NVFP4 MLP and merger), so those
+        # weights are dequantized to BF16 on load.
+        self.modelopt_dequantizer = BF16TargetDequantizer() if dequantize_quantized_weights else None
         use_data_parallel = is_vit_use_data_parallel()
         self.tp_size = 1 if use_data_parallel else get_tensor_model_parallel_world_size()
 
@@ -583,8 +590,14 @@ class Glm5NextVisionTransformer(nn.Module):
         return x
 
     def load_weights(self, weights) -> set[str]:
+        if self.modelopt_dequantizer is not None:
+            weights = self.modelopt_dequantizer(weights, lambda _module: True)
         loader = AutoWeightsLoader(self)
         return loader.load_weights(weights, mapper=self.hf_to_sonar_mapper)
+
+    def process_weights_after_loading(self) -> None:
+        if self.modelopt_dequantizer is not None:
+            self.modelopt_dequantizer.finish()
 
 
 class Glm5NextProcessingInfo(Glm4vProcessingInfo):
