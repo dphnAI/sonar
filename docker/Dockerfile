@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.27@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
 # The Sonar Dockerfile is used to construct Sonar image that can be directly used
 # to run the OpenAI compatible server.
 
@@ -597,7 +598,11 @@ RUN --mount=type=cache,target=/opt/uv/cache \
 
 WORKDIR /workspace
 
-COPY . .
+# Copy pre-built csrc wheel directly
+COPY --from=csrc-build /workspace/dist /precompiled-wheels
+# Exclude .git (~362 MB) so it is not exported in the mode=max cache
+# layer on every commit; the RUNs below bind-mount .git when needed.
+COPY --exclude=.git . .
 
 # setup.py packages these separately built Rust artifacts as-is.
 RUN rm -f sonar/sonar-rs sonar/_rust_*.so
@@ -806,8 +811,21 @@ RUN CUDA_VERSION_DASH=$(echo $CUDA_VERSION | cut -d. -f1,2 | tr '.' '-') && \
         libcurand-dev-${CUDA_VERSION_DASH} \
         libcublas-${CUDA_VERSION_DASH} \
         # Required by fastsafetensors (fixes #20384)
-        libnuma-dev && \
-    rm -rf /var/lib/apt/lists/*
+        libnuma-dev \
+        # numactl CLI for NUMA binding at runtime
+        numactl && \
+    rm -rf /var/lib/apt/lists/* && \
+    # Drop six large CUDA static archives (~1.2 GB) that Sonar and FlashInfer
+    # runtime JIT do not link (they link the shared CUDA libraries instead).
+    # Exact filenames, NOT a *_static.a wildcard: nvcc links libcudart_static.a
+    # by default and -rdc device linking needs libcudadevrt.a, so both stay.
+    # CUDA packages vary by version, so some archives may be absent.
+    rm -f /usr/local/cuda/lib64/libcublas_static.a \
+          /usr/local/cuda/lib64/libcublasLt_static.a \
+          /usr/local/cuda/lib64/libcurand_static.a \
+          /usr/local/cuda/lib64/libnvrtc_static.a \
+          /usr/local/cuda/lib64/libnvrtc-builtins_static.a \
+          /usr/local/cuda/lib64/libnvptxcompiler_static.a
 
 # Ensures nvcc/ptxas (installed above, needed at runtime for FlashInfer/
 # DeepGEMM/EP kernel JIT compilation) are reachable on PATH. Harmless no-op
@@ -1168,7 +1186,10 @@ RUN --mount=type=bind,from=build,src=/tmp/ep_kernels_workspace/dist,target=/sona
 # See the matching comment in the sonar-base stage.
 ENV LD_LIBRARY_PATH=/usr/local/nvidia/lib64:${LD_LIBRARY_PATH}
 
-ADD . /sonar-workspace/
+# Exclude .git (~362 MB) so it never enters the test image or mode=max cache.
+# The one thing tests read from it, the merge base with main, is recorded in
+# .ci-merge-base from a read-only bind mount below.
+COPY --exclude=.git . /sonar-workspace/
 
 # install development dependencies (for testing)
 RUN --mount=type=cache,target=/opt/uv/cache \
@@ -1188,6 +1209,15 @@ ENV HF_HUB_DOWNLOAD_TIMEOUT 60
 
 # Copy in the v1 package for testing (it isn't distributed yet)
 COPY sonar/v1 /usr/local/lib/python${PYTHON_VERSION}/dist-packages/sonar/v1
+
+# Source code is used in the `python_only_compile.sh` test
+# We hide it inside `src/` so that this source code
+# will not be imported by other tests
+# A checkout without origin/main has no recorded merge base. Leave the Git
+# diagnostic in the log and remove any stale value copied from the context.
+RUN --mount=type=bind,source=.git,target=/git \
+    mkdir src && mv sonar src/sonar \
+    && { git -c safe.directory='*' --git-dir=/git merge-base HEAD origin/main > .ci-merge-base || rm -f .ci-merge-base; }
 #################### TEST IMAGE ####################
 
 #################### OPENAI API SERVER ####################
