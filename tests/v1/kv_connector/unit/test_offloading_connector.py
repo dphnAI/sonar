@@ -64,7 +64,7 @@ MODEL_PARAMS: list[tuple[str, str | None, int | None, bool]] = [
 if current_platform.is_cuda_alike():
     MODEL_PARAMS += [
         ("google/gemma-3-1b-it", None, CPU_BLOCK_SIZES, True),
-        ("sonar/mamba2-130m-hf", None, CPU_BLOCK_SIZES, True),
+        ("vllm/mamba2-130m-hf", None, CPU_BLOCK_SIZES, True),
         # Falcon-H1: parallel hybrid (every layer has both attention and SSM).
         # The mamba and attention groups end up with different GPU block sizes
         # after page-size unification, so we leave cpu_block_size=None
@@ -806,7 +806,7 @@ def test_fs_tiering_offloading(tmp_path, reserve_ports) -> None:
         # ("Qwen/Qwen3.6-35B-A3B", 1056, 2),
         # The chunk size must be a multiple of the GPU block size, which
         # defaults to 64 tokens.
-        ("sonar/mamba2-1.3b-hf", 64, 1),
+        ("vllm/mamba2-1.3b-hf", 64, 1),
     ],
 )
 def test_mamba_cpu_offload_boundary(model: str, block_size: int, tp_size: int):
@@ -891,6 +891,95 @@ def test_mamba_cpu_offload_boundary(model: str, block_size: int, tp_size: int):
 
     finally:
         del llm
+
+
+@pytest.mark.skipif(
+    not current_platform.is_cuda_alike(),
+    reason="Qwen GDN CPU offload test requires CUDA or ROCm",
+)
+@pytest.mark.parametrize("async_scheduling", [False, True], ids=["sync", "async"])
+def test_gdn_cpu_offload_decode_checkpoint(sonar_runner, monkeypatch, async_scheduling):
+    """A finished decode checkpoint resumes identically from CPU and GPU."""
+    monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
+    transfer = KVTransferConfig(
+        kv_connector="OffloadingConnector",
+        kv_role="kv_both",
+        kv_connector_extra_config={
+            "cpu_bytes_to_use": 64 << 20,
+            "offload_prompt_only": False,
+        },
+    )
+    with sonar_runner(
+        "vllm-project/Qwen3.5-0.8B-text-only",
+        max_model_len=2048,
+        max_num_batched_tokens=1024,
+        kv_cache_memory_bytes=512 << 20,
+        enable_prefix_caching=True,
+        prefix_cache_retention_interval=0,
+        enable_chunked_prefill=True,
+        async_scheduling=async_scheduling,
+        enforce_eager=True,
+        disable_log_stats=False,
+        enable_flashinfer_autotune=False,
+        gdn_prefill_backend="triton",
+        kv_transfer_config=transfer,
+    ) as runner:
+        llm = runner.llm
+        engine = llm.llm_engine
+        engine_core = engine.engine_core.engine_core
+        block = engine.sonar_config.cache_config.mamba_block_size
+        assert block is not None
+        tokenizer = llm.get_tokenizer()
+        text = "Write a list of numbers, one per line, starting at 1. Continue until instructed to stop.\n"
+        prompt_ids = tokenizer.encode(text * (block // 10 + 1))[: block + 4]
+        suffix = tokenizer.encode("\nContinue the sequence.\n")
+
+        def generate(ids, max_tokens):
+            [output] = llm.generate(
+                [TokensPrompt(prompt_token_ids=ids)],
+                SamplingParams(max_tokens=max_tokens, temperature=0, ignore_eos=True),
+                use_tqdm=False,
+            )
+            return output
+
+        def drain_stores():
+            deadline = time.monotonic() + _RESET_CACHE_TIMEOUT
+            while engine_core.scheduler.has_requests() or engine_core.batch_queue:
+                assert time.monotonic() < deadline, "CPU offload did not drain"
+                engine.step()
+
+        def counter(name):
+            return sum(
+                metric.value
+                for metric in llm.get_metrics()
+                if isinstance(metric, Counter) and metric.name.removesuffix("_total") == name
+            )
+
+        before_store = counter("sonar:kv_offload_store_bytes")
+        producer = generate(prompt_ids, block + 8)
+        drain_stores()
+        store_bytes = counter("sonar:kv_offload_store_bytes") - before_store
+        assert llm.reset_prefix_cache(reset_connector=False)
+        followup = [*prompt_ids, *producer.outputs[0].token_ids, *suffix]
+        before_hits = counter("sonar:external_prefix_cache_hits")
+        cpu = generate(followup, 8)
+        external = counter("sonar:external_prefix_cache_hits") - before_hits
+        print(
+            f"block={block} external={external} store_bytes={store_bytes} "
+            f"tokens={cpu.outputs[0].token_ids} text={cpu.outputs[0].text!r}"
+        )
+        assert cpu.num_cached_tokens == external == 2 * block
+
+        drain_stores()
+        assert llm.reset_prefix_cache(reset_connector=True)
+        repeat_producer = generate(prompt_ids, block + 8)
+        assert repeat_producer.outputs[0].token_ids == producer.outputs[0].token_ids
+        drain_stores()
+        before_hits = counter("sonar:external_prefix_cache_hits")
+        gpu = generate(followup, 8)
+        assert gpu.num_cached_tokens == 2 * block
+        assert counter("sonar:external_prefix_cache_hits") == before_hits
+        assert cpu.outputs[0].token_ids == gpu.outputs[0].token_ids
 
 
 def _poll_until(condition, timeout_s: float, what: str) -> None:
