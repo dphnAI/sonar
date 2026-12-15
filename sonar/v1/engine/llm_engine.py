@@ -22,6 +22,7 @@ from sonar.engine.arg_utils import EngineArgs
 from sonar.exceptions import ProfilerAlreadyActiveError, SONARValidationError
 from sonar.inputs import EngineInput, PromptType
 from sonar.logger import configure_logging_if_needed, init_logger
+from sonar.lora.dp_manager import resolve_dp_lora_mode
 from sonar.lora.request import LoRARequest
 from sonar.multimodal import MULTIMODAL_REGISTRY, MultiModalRegistry
 from sonar.outputs import PoolingRequestOutput, RequestOutput
@@ -68,6 +69,8 @@ class LLMEngine:
         if not multiprocess_mode and sonar_config.model_config.checkpoint_prepare_on_startup:
             # Only an engine core in its own process prepares at startup.
             raise ValueError("checkpoint_prepare_on_startup requires SONAR_ENABLE_V1_MULTIPROCESSING=1")
+        if resolve_dp_lora_mode(sonar_config.lora_config, sonar_config.parallel_config):
+            raise ValueError("Data-parallel LoRA for MoE models requires AsyncLLM or sonar serve.")
         configure_logging_if_needed(sonar_config.logging_config)
         self.sonar_config = sonar_config
         self.model_config = sonar_config.model_config

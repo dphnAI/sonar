@@ -108,6 +108,7 @@ def _mock_async_llm_dependencies(monkeypatch: pytest.MonkeyPatch):
 
 def _mock_sonar_config() -> MagicMock:
     sonar_config = MagicMock()
+    sonar_config.lora_config = None
     sonar_config.logging_config = LoggingConfig()
     sonar_config.observability_config.otlp_traces_endpoint = None
     sonar_config.scheduler_config.stream_interval = 1

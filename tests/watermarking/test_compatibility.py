@@ -11,6 +11,7 @@ import pytest
 from sonar import SamplingParams
 from sonar import logger as sonar_logger
 from sonar.config import SonarConfig, WatermarkConfig
+from sonar.lora.dp_manager import DPLoRAManager
 from sonar.renderers import BaseRenderer
 from sonar.sampling_params import BeamSearchParams
 from sonar.v1.engine import EngineCoreRequest
@@ -232,6 +233,7 @@ def test_direct_async_engine_trace_replay_warns_and_disables(caplog_sonar, monke
         shutdown=lambda **kwargs: None,
         add_request_async=AsyncMock(),
     )
+    engine._dp_lora_manager = DPLoRAManager(engine.engine_core)
     engine.output_handler = None
     engine.input_processor = _input_processor()
     engine.sonar_config = engine.input_processor.sonar_config
@@ -265,6 +267,7 @@ def test_direct_async_engine_greedy_request_warns_and_disables_watermarking(
         shutdown=lambda **kwargs: None,
         add_request_async=AsyncMock(),
     )
+    engine._dp_lora_manager = DPLoRAManager(engine.engine_core)
     engine.output_handler = None
     engine.input_processor = _input_processor()
     engine.sonar_config = engine.input_processor.sonar_config
