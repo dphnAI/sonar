@@ -8,9 +8,42 @@ quantization. Static, per-tensor, and asymmetric activation quantization
 are not supported.
 """
 
-from sonar.model_executor.layers.quantization.compressed_tensors.schemes.compressed_tensors_wNa8 import (  # noqa: E501
-    CompressedTensorsWNA8Int,
+import math
+from collections.abc import Callable
+from fractions import Fraction
+
+import torch
+from compressed_tensors.quantization import (
+    QuantizationArgs,
+    QuantizationStrategy,
 )
+
+from sonar.logger import init_logger
+from sonar.model_executor.kernels.linear import (
+    MPLinearLayerConfig,
+    TritonW4A16LinearKernel,
+    choose_mp_linear_kernel,
+)
+from sonar.model_executor.layers.quantization.compressed_tensors.schemes import (
+    CompressedTensorsScheme,
+)
+from sonar.model_executor.layers.quantization.compressed_tensors.schemes.compressed_tensors_wNa16 import (  # noqa: E501
+    WNA16_SUPPORTED_TYPES_MAP,
+    WNA16_ZP_SUPPORTED_TYPES_MAP,
+)
+from sonar.model_executor.layers.quantization.utils.marlin_utils import (
+    marlin_repeat_scales_on_all_ranks,
+)
+from sonar.model_executor.parameter import (
+    BaseSonarParameter,
+    ChannelQuantScaleParameter,
+    GroupQuantScaleParameter,
+    PackedColumnParameter,
+    PackedSonarParameter,
+)
+from sonar.platforms import current_platform
+
+logger = init_logger(__name__)
 
 __all__ = ["CompressedTensorsWNA4Int"]
 
@@ -70,6 +103,11 @@ class CompressedTensorsWNA4Int(CompressedTensorsWNA8Int):
         )
 
         kernel_type = choose_mp_linear_kernel(mp_config)
+        if current_platform.is_xpu() and kernel_type is TritonW4A16LinearKernel:
+            raise ValueError(
+                f"WNA4Int with {self.quant_type} weights is not supported on XPU: "
+                "TritonW4A16LinearKernel does not quantize activations."
+            )
         if kernel_type.__name__ not in self._kernel_backends_being_used:
             logger.debug("Using %s for CompressedTensorsWNA4Int", kernel_type.__name__)
             self._kernel_backends_being_used.add(kernel_type.__name__)
