@@ -49,6 +49,7 @@ class AttentionBackendEnum(Enum, metaclass=_AttentionBackendEnumMeta):
     ROCM_AITER_MLA = "sonar.v1.attention.backends.mla.rocm_aiter_mla.AiterMLABackend"
     ROCM_AITER_TRITON_MLA = "sonar.v1.attention.backends.mla.aiter_triton_mla.AiterTritonMLABackend"
     ROCM_AITER_FA = "sonar.v1.attention.backends.rocm_aiter_fa.AiterFlashAttentionBackend"
+    ROCM_AITER_FA_GLUON = "sonar.v1.attention.backends.rocm_aiter_fa_gluon.AiterFlashAttentionGluonBackend"
     ROCM_AITER_MLA_SPARSE = "sonar.v1.attention.backends.mla.rocm_aiter_mla_sparse.ROCMAiterMLASparseBackend"
     XPU_MLA_SPARSE = "sonar.v1.attention.backends.mla.xpu_mla_sparse.XPUMLASparseBackend"
     XPU_ATTN = "sonar.v1.attention.backends.xpu_attn.XpuAttentionBackend"
