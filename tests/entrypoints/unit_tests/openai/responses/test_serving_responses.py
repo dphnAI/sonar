@@ -92,7 +92,6 @@ pytestmark = pytest.mark.skip_global_cleanup
 def _mock_responses_renderer(*, chat_template_config: ChatTemplateConfig | None = None, **kwargs) -> MagicMock:
     renderer = MagicMock(chat_template_config=chat_template_config, **kwargs)
     renderer.resolve_chat_params = BaseRenderer.resolve_chat_params.__get__(renderer)
-    renderer.resolve_responses_chat_params = BaseRenderer.resolve_responses_chat_params.__get__(renderer)
     return renderer
 
 

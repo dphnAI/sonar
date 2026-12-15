@@ -189,7 +189,7 @@ class OpenAIServingResponses(GenerateBaseServing):
         self.tool_server = tool_server
 
     def _effective_chat_template_kwargs(self, request: ResponsesRequest) -> dict[str, Any]:
-        return self.renderer.resolve_responses_chat_params(request.build_chat_params()).chat_template_kwargs
+        return self.renderer.resolve_chat_params(request.build_chat_params()).chat_template_kwargs
 
     def _make_response_parser(
         self,
