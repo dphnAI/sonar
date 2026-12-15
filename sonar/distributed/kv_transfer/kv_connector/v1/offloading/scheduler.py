@@ -163,6 +163,10 @@ class _StoreJobSink:
             return manager.prepare_store(keys, req_context, trigger=self._trigger, drain=True)
         return manager.prepare_store(keys, req_context, trigger=self._trigger)
 
+    @property
+    def transfers_completed(self) -> bool:
+        return self._scheduler._retry_drains
+
     def record_allocation_failure(self) -> None:
         self._scheduler._connector_stats.increase_counter(_ConnectorMetricName.ALLOCATION_FAILURE)
 
@@ -319,8 +323,9 @@ class OffloadingConnectorScheduler:
             handler_cls.trigger: handler_cls(self.config, self._events_tracker) for handler_cls in handler_classes
         }
 
-    # Read by has_pending_push_work(). Declared on the class so an instance
-    # built without __init__ still reads False rather than raising.
+    # Read by has_pending_push_work() and the store sinks. Declared on the
+    # class so an instance built without __init__ still reads False rather
+    # than raising.
     _retry_drains = False
 
     # Holds the manager lock for the current schedule(), or None between steps.
