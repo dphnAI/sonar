@@ -404,11 +404,15 @@ def _prefill_logits(
     # slice from pre-allocated workspace
     logits = logits_workspace[: num_queries * logits_width].view(num_queries, logits_width)
 
-    # tuned on GB300
-    if k_cache.dtype == torch.float8_e4m3fn:
-        TILE_R, STAGES, num_warps = 32, 2, 8
+    if current_platform.is_device_capability_family(100):
+        # tuned on GB300
+        if k_cache.dtype == torch.float8_e4m3fn:
+            TILE_R, STAGES, num_warps = 32, 2, 8
+        else:
+            TILE_R, STAGES, num_warps = 64, 2, 4
     else:
-        TILE_R, STAGES, num_warps = 64, 2, 4
+        # safe default for non-SM100 GPUs (fits in 99 KiB smem without spills)
+        TILE_R, STAGES, num_warps = 32, 2, 8
     BLOCK_N = 64
     K_TILES = 16
     grid = (
