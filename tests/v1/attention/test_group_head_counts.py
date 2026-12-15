@@ -53,7 +53,12 @@ def _build(
     sonar_config.model_config.dtype = torch.bfloat16
     sonar_config.model_config.get_num_attention_heads.return_value = MODEL_WIDE_NUM_HEADS
     sonar_config.cache_config.cache_dtype = cache_dtype
-    kv_cache_spec = SimpleNamespace(num_kv_heads=num_kv_heads, head_size=head_size, block_size=block_size)
+    kv_cache_spec = SimpleNamespace(
+        num_kv_heads=num_kv_heads,
+        head_size=head_size,
+        head_size_v=head_size,
+        block_size=block_size,
+    )
 
     with (
         patch(

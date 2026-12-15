@@ -234,6 +234,11 @@ class CpuPlatform(Platform):
         if cls.get_cpu_architecture() == CpuArchEnum.X86 and not HAS_TRITON:
             raise RuntimeError("Sonar on x86 CPUs requires Triton (triton-cpu).")
 
+        # Models that choose their own attention backend (e.g. MiMo-V2's DiffKV
+        # gate) honor the requested one, so request CPU_ATTN explicitly.
+        if model_config is not None and not model_config.use_mla and sonar_config.attention_config.backend is None:
+            sonar_config.attention_config.backend = AttentionBackendEnum.CPU_ATTN
+
         cache_config = sonar_config.cache_config
 
         is_deepseek_v4 = (
