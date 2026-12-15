@@ -43,7 +43,6 @@ from sonar.distributed.kv_transfer.kv_connector.v1.metrics import (
 from sonar.distributed.mooncake_store import MooncakeStoreConfig
 from sonar.forward_context import ForwardContext
 from sonar.v1.attention.backend import AttentionMetadata
-from sonar.v1.core.block_pool import BlockPool
 from sonar.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager
 from sonar.v1.core.sched.output import SchedulerOutput
 from sonar.v1.kv_cache_interface import KVCacheConfig
@@ -268,20 +267,8 @@ class MooncakeStoreConnector(KVConnectorBase_V1, SupportsHMA):
         return self.connector_scheduler.update_state_after_alloc(request, blocks, num_external_tokens)
 
     def bind_kv_cache_manager(self, kv_cache_manager: KVCacheManager) -> None:
-        super().bind_kv_cache_manager(kv_cache_manager)
         assert self.connector_scheduler is not None
-        self.connector_scheduler.kv_cache_manager = kv_cache_manager
-
-    def get_loaded_kv_cache_group_ids(self, request: Request) -> tuple[int, ...]:
-        assert self.connector_scheduler is not None
-        spec = self.connector_scheduler.load_specs.get(request.request_id)
-        if spec is not None and spec.frontier is not None:
-            return tuple(sorted({group for group, _, _ in spec.frontier.blocks}))
-        return super().get_loaded_kv_cache_group_ids(request)
-
-    def bind_gpu_block_pool(self, gpu_block_pool: BlockPool) -> None:
-        assert self.connector_scheduler is not None
-        self.connector_scheduler.bind_gpu_block_pool(gpu_block_pool)
+        self.connector_scheduler.bind_kv_cache_manager(kv_cache_manager)
 
     def has_pending_push_work(self) -> bool:
         assert self.connector_scheduler is not None

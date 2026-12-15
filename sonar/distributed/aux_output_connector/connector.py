@@ -29,6 +29,7 @@ from sonar.v1.core.kv_cache_utils import (
     maybe_convert_block_hash,
     resolve_kv_cache_block_sizes,
 )
+from sonar.v1.core.single_type_kv_cache_manager import FullAttentionManager
 from sonar.v1.engine import EngineCoreOutput, EngineCoreOutputs, FinishReason
 from sonar.v1.request import RequestStatus
 
@@ -38,7 +39,7 @@ if TYPE_CHECKING:
     from sonar.config import SonarConfig
     from sonar.distributed.kv_events import ExternalBlockHash
     from sonar.v1.core.kv_cache_manager import KVCacheManager
-    from sonar.v1.core.kv_cache_utils import BlockHash, KVCacheBlock
+    from sonar.v1.core.kv_cache_utils import BlockHash
     from sonar.v1.core.sched.output import SchedulerOutput
     from sonar.v1.kv_cache_interface import KVCacheConfig
     from sonar.v1.request import Request
@@ -228,11 +229,17 @@ class AuxOutputSchedulerConnector(ABC):
         # Terminal events are delivered with the next connector metadata.
         self._finished_requests: dict[str, PackedBlockHashes | None] = {}
         self._generation = 0
-        coordinator = kv_cache_manager.coordinator
-        self._group_id = getattr(coordinator, "full_attention_group_id", None) or 0
-        self._manager = coordinator.single_type_managers[self._group_id]
-        self._block_size = self._manager.block_size
-        self._hash_block_size = kv_cache_manager.block_pool.hash_block_size
+        self._kv_cache_manager = kv_cache_manager
+        self._group_id = next(
+            (
+                idx
+                for idx, group in enumerate(kv_cache_manager.kv_cache_config.kv_cache_groups)
+                if issubclass(group.manager_cls, FullAttentionManager)
+            ),
+            0,
+        )
+        self._block_size = kv_cache_manager.group_block_sizes[self._group_id]
+        self._hash_block_size = kv_cache_manager.hash_block_size
 
     @abstractmethod
     def build_connector_meta(
@@ -436,8 +443,8 @@ class InlineAuxOutputSchedulerConnector(AuxOutputSchedulerConnector):
         for block in victims:
             self._released_hashes.extend(self._kv_cached.pop(block))
 
-    def _gpu_cached(self, block_hash: BlockHash) -> list[KVCacheBlock] | None:
-        return self._manager.block_pool.get_cached_block(block_hash, [self._group_id])
+    def _gpu_cached(self, block_hash: BlockHash) -> bool:
+        return self._kv_cache_manager.has_cached_block(block_hash, self._group_id)
 
     def _kv_blocks(self, hashes: Sequence[BlockHash]) -> Iterator[tuple[ExternalBlockHash, Sequence[BlockHash]]]:
         step = self._block_size // self._hash_block_size
@@ -565,9 +572,7 @@ class ObjectAuxOutputSchedulerConnector(AuxOutputSchedulerConnector):
             )
         # Positions per object: every prefix-cache hit ends on an object
         # boundary.
-        self._object_size = (
-            self._hash_block_size if kv_cache_manager.coordinator.enable_partial_hash_hits else self._block_size
-        )
+        self._object_size = self._hash_block_size if kv_cache_manager.enable_partial_hash_hits else self._block_size
         self._key_prefix = key_prefix
         self._requests: dict[str, _ObjectRequest] = {}
         self._runs: list[str] = []

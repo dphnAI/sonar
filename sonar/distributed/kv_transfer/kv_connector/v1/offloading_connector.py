@@ -44,7 +44,6 @@ from sonar.distributed.kv_transfer.kv_connector.v1.offloading.worker import (
 )
 from sonar.forward_context import ForwardContext
 from sonar.v1.attention.backend import AttentionMetadata
-from sonar.v1.core.kv_cache_coordinator import HybridKVCacheCoordinator
 from sonar.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager
 from sonar.v1.core.sched.output import SchedulerOutput
 from sonar.v1.kv_cache_interface import KVCacheConfig
@@ -183,9 +182,7 @@ class OffloadingConnector(KVConnectorBase_V1, SupportsHMA):
         if not self._bounding_group_ids:
             return None
         assert self._kv_cache_manager is not None
-        coordinator = self._kv_cache_manager.coordinator
-        assert isinstance(coordinator, HybridKVCacheCoordinator)
-        _, per_group_hits = coordinator.find_longest_cache_hit_per_group(request.block_hashes, request.num_tokens - 1)
+        per_group_hits = self._kv_cache_manager.get_num_cached_tokens_per_group(request)
         bound = min(per_group_hits[group_id] for group_id in self._bounding_group_ids)
         return max(0, bound - num_computed_tokens)
 
