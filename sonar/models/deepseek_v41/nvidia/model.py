@@ -209,6 +209,27 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
         return MoEOutput(routed=routed, shared_output=shared_output)
 
 
+def _validate_pcp_kv_transfer(sonar_config: SonarConfig) -> None:
+    parallel_config = sonar_config.parallel_config
+    kv_transfer_config = sonar_config.kv_transfer_config
+    if parallel_config.prefill_context_parallel_size <= 1 or kv_transfer_config is None:
+        return
+
+    from sonar.distributed.kv_transfer.kv_connector.factory import KVConnectorFactory
+    from sonar.distributed.kv_transfer.kv_connector.v1.nixl import NixlPullConnector
+
+    if (
+        kv_transfer_config.kv_connector_module_path is not None
+        or kv_transfer_config.kv_buffer_device != "cuda"
+        or KVConnectorFactory.get_connector_class(kv_transfer_config) is not NixlPullConnector
+    ):
+        raise NotImplementedError(
+            "DeepSeek-V4.1 PCP KV transfer requires the built-in NIXL pull connector with kv_buffer_device='cuda'."
+        )
+    if parallel_config.pipeline_parallel_size != 1:
+        raise NotImplementedError("DeepSeek-V4.1 PCP with NIXL pull requires PP=1.")
+
+
 def _select_dsv4_attn_cls(sonar_config: SonarConfig) -> type[DeepseekV4Attention]:
     """Pick the CUDA sparse-MLA attention class for the configured backend.
 
@@ -831,16 +852,16 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
                     or sonar_config.speculative_config.enable_adaptive_verification
                 )
             )
-            or sonar_config.kv_transfer_config is not None
             or (sonar_config.cache_config.enable_prefix_caching and not sonar_config.cache_config.swa_bounded_replay)
             or sonar_config.kernel_config.moe_backend in MEGA_MOE_BACKENDS
         ):
             raise NotImplementedError(
                 "DeepSeek-V4.1 PCP currently requires DCP=1, with no "
-                "microbatching, KV transfer, or MegaMoE. "
+                "microbatching or MegaMoE. "
                 "Speculative decoding requires fixed-length DSpark with PP=1. "
                 "Prefix caching requires SWA bounded replay."
             )
+        _validate_pcp_kv_transfer(sonar_config)
         self.use_native_mega_moe = sonar_config.kernel_config.moe_backend in NATIVE_MEGA_MOE_BACKENDS
         self.use_mega_gate = _use_mega_gate(sonar_config)
         self.use_sequence_parallel = _use_sequence_parallel(sonar_config)
