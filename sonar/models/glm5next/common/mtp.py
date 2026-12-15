@@ -29,7 +29,7 @@ from sonar.model_executor.models.utils import (
     get_fused_shared_expert_layers,
     maybe_prefix,
 )
-from sonar.models.glm5next.nvidia.ops.fused_eh_norm import fused_eh_norm
+from sonar.models.common.ops.fused_eh_norm import fused_eh_norm
 from sonar.models.glm5next.nvidia.specialized_decode.runtime import (
     specialized_decode_config,
 )

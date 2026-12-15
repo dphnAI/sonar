@@ -12,6 +12,10 @@ from sonar.config import CUDAGraphMode, get_current_sonar_config_or_none
 from sonar.forward_context import get_forward_context
 from sonar.model_executor.custom_op import CustomOp
 from sonar.model_executor.layers.indexer_topk import get_indexer_topk
+from sonar.model_executor.layers.sparse_attn_indexer import (
+    _gather_workspace_shapes,
+    kv_cache_as_quant_view,
+)
 from sonar.models.glm5next.amd.ops import kpool_compress as kpool_ops
 from sonar.models.glm5next.common.sparse_indexer import (
     RADIX_TOPK_WORKSPACE_SIZE,
@@ -20,8 +24,6 @@ from sonar.models.glm5next.common.sparse_indexer import (
     _fill_causal_indices,
     _fill_short_decode_causal_indices,
     _gather_decode_tokens_by_request,
-    _gather_workspace_shapes,
-    kv_cache_as_quant_view,
 )
 from sonar.platforms import current_platform
 from sonar.platforms.rocm import (

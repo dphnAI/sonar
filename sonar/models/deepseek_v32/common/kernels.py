@@ -262,7 +262,7 @@ def _fused_norm_rope_kernel(
         kv_c_rms_w = tl.load(kv_rms_norm_w_ptr + kv_block)
         kv_c = _rms_norm(kv_c, kv_c_rms_w, kv_rms_eps, KV_DIM)
 
-        # KV RoPE (interleaved) on k_pe — in registers only.
+        # KV RoPE (interleaved) on k_pe - in registers only.
         # k_pe is not needed after the cache write (MLA decode reads
         # from kv_cache), so we skip writing back to kpe_ptr.
         pos = tl.load(pos_ptr + tok_idx)
@@ -426,7 +426,7 @@ def _fused_norm_rope_kernel(
         # 2. RoPE on the rotation region. Supports both interleaved (adjacent
         #    pairs, e.g. GLM-5.2) and NeoX (split-half, e.g. DeepSeek-V3.2). The
         #    rotation partner is gathered from the read-only inputs and
-        #    re-normalized with the same (mean, rstd) — no scratch, no atomics.
+        #    re-normalized with the same (mean, rstd) - no scratch, no atomics.
         pos = tl.load(pos_ptr + tok_idx)
         in_rope = index_k_block < 2 * INDEX_K_HALF_ROT_DIM
         if INDEX_ROPE_INTERLEAVE:
@@ -1069,70 +1069,7 @@ def fused_q(
         **pdl_kwargs,
         # num_warps=1 is optimal here: each program is a single 128-element
         # rope+quant, so the kernel is program-count/occupancy bound, not
-        # per-program compute bound (swept 1/2/4/8 — 1 wins or ties everywhere).
+        # per-program compute bound (swept 1/2/4/8 - 1 wins or ties everywhere).
         num_warps=1,
     )
     return index_q_fp8, index_weights_out, mqa_q
-
-
-@triton.jit
-def _fused_eh_norm_kernel(
-    pos_ptr,
-    embeds_ptr,
-    embeds_stride,
-    prev_ptr,
-    prev_stride,
-    enorm_w_ptr,
-    hnorm_w_ptr,
-    eps,
-    out_ptr,
-    out_stride,
-    H: tl.constexpr,
-    BLOCK: tl.constexpr,
-):
-    """MTP input fusion: zero embeds at position 0, RMSNorm(embeds) with enorm
-    and RMSNorm(prev_hidden) with hnorm, written side-by-side into `out`
-    ([N, 2H]) ready for the eh_proj GEMM. Replaces where + 2x RMSNorm + cat."""
-    tok = tl.program_id(0)
-    off = tl.arange(0, BLOCK)
-    mask = off < H
-
-    pos = tl.load(pos_ptr + tok)
-    e = tl.load(embeds_ptr + tok * embeds_stride + off, mask=mask, other=0.0)
-    e = tl.where(pos == 0, 0.0, e.to(tl.float32))
-    ew = tl.load(enorm_w_ptr + off, mask=mask)
-    e_normed = _rms_norm(e, ew, eps, H)
-    tl.store(out_ptr + tok * out_stride + off, e_normed, mask=mask)
-
-    p = tl.load(prev_ptr + tok * prev_stride + off, mask=mask, other=0.0)
-    hw = tl.load(hnorm_w_ptr + off, mask=mask)
-    p_normed = _rms_norm(p, hw, eps, H)
-    tl.store(out_ptr + tok * out_stride + H + off, p_normed, mask=mask)
-
-
-def fused_eh_norm(
-    positions: torch.Tensor,
-    inputs_embeds: torch.Tensor,
-    previous_hidden: torch.Tensor,
-    enorm_w: torch.Tensor,
-    hnorm_w: torch.Tensor,
-    eps: float,
-) -> torch.Tensor:
-    """Returns cat([enorm(masked embeds), hnorm(prev_hidden)]) -> [N, 2H]."""
-    n, h = inputs_embeds.shape
-    out = torch.empty(n, 2 * h, dtype=inputs_embeds.dtype, device=inputs_embeds.device)
-    _fused_eh_norm_kernel[(n,)](
-        positions,
-        inputs_embeds,
-        inputs_embeds.stride(0),
-        previous_hidden,
-        previous_hidden.stride(0),
-        enorm_w,
-        hnorm_w,
-        eps,
-        out,
-        out.stride(0),
-        h,
-        triton.next_power_of_2(h),
-    )
-    return out

@@ -35,12 +35,12 @@ from sonar.model_executor.models.utils import (
     maybe_prefix,
 )
 from sonar.models.common.ops.fused_allreduce_rms_norm import fused_allreduce_rms_norm
+from sonar.models.common.ops.fused_eh_norm import fused_eh_norm
 from sonar.models.common.ops.sequence_parallel import (
     sp_all_gather,
     sp_padding_mask,
     sp_shard,
 )
-from sonar.models.deepseek_v32.common.kernels import fused_eh_norm
 from sonar.platforms import current_platform
 from sonar.sequence import IntermediateTensors
 from sonar.v1.attention.backends.mla.index_group import (
@@ -85,7 +85,6 @@ class DeepseekV32MultiTokenPredictorLayer(nn.Module):
             get_sparse_mla_index_group_max_rows(sonar_config),
         )
         self.shared_head = SharedHead(config=config, prefix=prefix, quant_config=quant_config)
-
         self.mtp_block = DeepseekV32DecoderLayer(
             sonar_config,
             prefix,
@@ -106,7 +105,7 @@ class DeepseekV32MultiTokenPredictorLayer(nn.Module):
         # Fused zero pos-0 + enorm(embeds) + hnorm(prev) + cat -> [N, 2H]. With a
         # replicated table the caller passes ``embed_table`` so the embedding
         # lookup is folded in too (fused_embed_eh_norm); otherwise the embeds are
-        # precomputed and go through the model-local fused_eh_norm.
+        # precomputed and go through fused_eh_norm.
         if embed_table is not None:
             eh_input = fused_embed_eh_norm(
                 positions,

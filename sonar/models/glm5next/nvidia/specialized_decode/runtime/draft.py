@@ -17,7 +17,7 @@ import torch
 from sonar.config import CUDAGraphMode
 from sonar.forward_context import get_forward_context, is_forward_context_available
 from sonar.logger import init_logger
-from sonar.models.glm5next.nvidia.ops.fused_eh_norm import fused_eh_norm
+from sonar.models.common.ops.fused_eh_norm import fused_eh_norm
 
 from ..linear import MAX_TOKENS as PROJECTION_MAX_TOKENS
 from ..linear import planned_step

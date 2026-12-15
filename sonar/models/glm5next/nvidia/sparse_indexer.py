@@ -21,8 +21,10 @@ from sonar.model_executor.kernels.attention.dsa.fused_mqa_topk import (
 )
 from sonar.model_executor.layers.indexer_topk import get_indexer_topk
 from sonar.model_executor.layers.sparse_attn_indexer import (
+    _gather_workspace_shapes,
     _merge_dcp_topk_global,
     as_fp32_logits,
+    kv_cache_as_quant_view,
 )
 from sonar.models.glm5next.common.sparse_indexer import (
     RADIX_TOPK_WORKSPACE_SIZE,
@@ -31,8 +33,6 @@ from sonar.models.glm5next.common.sparse_indexer import (
     _fill_causal_indices,
     _fill_short_decode_causal_indices,
     _gather_decode_tokens_by_request,
-    _gather_workspace_shapes,
-    kv_cache_as_quant_view,
 )
 from sonar.models.glm5next.nvidia.ops import kpool_compress as kpool_ops
 from sonar.platforms import current_platform
@@ -233,7 +233,7 @@ def sparse_attn_indexer_kpool(
             # kpool prefill write: pool kpool consecutive prefill tokens via
             # softmax(gate+ape)-weighted sum -> Hadamard -> fp8 -> pool slots.
             # Decode tokens (the first num_decode_tokens in the batch) cannot be
-            # pooled here — their pool's earlier tokens are not in this batch —
+            # pooled here - their pool's earlier tokens are not in this batch -
             # so they are deferred to the tail-buffer kernel in has_decode.
             # compress_ratio == index_kpool makes slot_mapping pool-granular.
             n_prefill = num_tokens - num_decode_tokens
@@ -552,7 +552,7 @@ def sparse_attn_indexer_kpool(
                 # pool-completion read-after-stash dependency that the loop
                 # provided. Inputs are already grouped per request (uniform:
                 # view; non-uniform: _gather_decode_tokens_by_request padded to
-                # [B, lmax]) — no per-token .contiguous() copies needed.
+                # [B, lmax]) - no per-token .contiguous() copies needed.
                 (
                     kpool_ops.kpool_decode_update_and_maybe_write_cache_batched
                     if kpool_stage is None
