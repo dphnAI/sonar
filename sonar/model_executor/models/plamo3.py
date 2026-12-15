@@ -32,8 +32,8 @@ from sonar.model_executor.layers.vocab_parallel_embedding import (
 )
 from sonar.model_executor.model_loader.weight_utils import (
     LoaderFunction,
-    composed_weight_loader,
     default_weight_loader,
+    transformed_weight_loader,
 )
 from sonar.model_executor.models.interfaces import (
     EagleModelMixin,
@@ -77,7 +77,7 @@ if TYPE_CHECKING:
 
 
 def rms_norm_weight_loader(offset: float) -> LoaderFunction:
-    return composed_weight_loader(
+    return transformed_weight_loader(
         default_weight_loader,
         lambda x: x + offset,
     )

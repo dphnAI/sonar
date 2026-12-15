@@ -63,8 +63,8 @@ from sonar.model_executor.layers.vocab_parallel_embedding import (
 )
 from sonar.model_executor.model_loader.weight_utils import (
     LoaderFunction,
-    composed_weight_loader,
     default_weight_loader,
+    transformed_weight_loader,
 )
 from sonar.model_executor.models.deepseek_v2 import DeepseekV2MLAAttention
 from sonar.model_executor.utils import set_weight_attrs
@@ -82,7 +82,7 @@ from .utils import (
 
 
 def _scaled_weight_loader(scale: float) -> LoaderFunction:
-    return composed_weight_loader(default_weight_loader, lambda x: x * scale)
+    return transformed_weight_loader(default_weight_loader, lambda x: x * scale)
 
 
 def scale_mla_lora_norms_on_load(self_attn: nn.Module, config) -> None:
@@ -208,7 +208,7 @@ class LongcatMoe(nn.Module):
         num_tokens, hidden_dim = hidden_states.shape
         hidden_states = hidden_states.view(-1, hidden_dim)
 
-        # Align to FusedMoEFactory padded hidden size to avoid dim mismatch
+        # Align to MoERunner padded hidden size to avoid dim mismatch
         padded_hidden = self.experts.moe_config.hidden_dim
         if hidden_dim < padded_hidden:
             hidden_states_padded = torch.nn.functional.pad(
@@ -222,7 +222,7 @@ class LongcatMoe(nn.Module):
 
         router_logits_full = self.router(hidden_states_padded)
 
-        # FusedMoEFactory handles routing memoization and zero expert computation
+        # MoERunner handles routing memoization and zero expert computation
         # internally. Pass full router_logits (including zero experts) so that
         # zero experts can be properly identified in routing.
         final_hidden_states = self.experts(
