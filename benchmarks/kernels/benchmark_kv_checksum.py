@@ -45,7 +45,7 @@ def main(args: argparse.Namespace) -> None:
         )
         for layer, layer_pieces in enumerate(pieces)
     ]
-    launch = checksum_worker._FusedLayers(views, columns=[0] * len(views))
+    launch = checksum_worker._FusedLayers(views, [0] * len(views), checksum_worker._NO_DCP)
     out = torch.zeros_like(block_ids).unsqueeze(1)
     ms = triton.testing.do_bench(lambda: launch.accumulate(block_ids, first_tokens, valid_tokens, out))
     print(f"{ms:8.3f} ms  {gigabytes / ms * 1e3:8.1f} GB/s of KV read")

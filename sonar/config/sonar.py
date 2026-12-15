@@ -3411,8 +3411,7 @@ class SonarConfig:
             raise ValueError("Adaptive verification is not currently compatible with pipeline parallelism")
 
     def _validate_kv_checksum(self) -> None:
-        """Validate `kv_transfer_config.enable_kv_checksum` against the platform
-        and parallel setup."""
+        """Validate `kv_transfer_config.enable_kv_checksum` against the platform."""
         if self.kv_transfer_config is None or not self.kv_transfer_config.enable_kv_checksum:
             return
         from sonar.distributed.kv_transfer.kv_checksum.checksum import (
@@ -3421,11 +3420,6 @@ class SonarConfig:
 
         if not kv_checksum_platform_supported():
             raise ValueError("KV checksums (enable_kv_checksum) need Triton on CUDA, ROCm or XPU.")
-        if (
-            self.parallel_config.decode_context_parallel_size > 1
-            or self.parallel_config.prefill_context_parallel_size > 1
-        ):
-            raise ValueError("KV checksums (enable_kv_checksum) do not support context parallelism.")
 
     def _validate_batch_sharded_sampling(self) -> None:
         """Validate `enable_batch_sharded_sampling` against the rest of the config."""
