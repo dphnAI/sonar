@@ -1442,8 +1442,10 @@ class FusedMoEConfig:
                 "Turn it off by setting SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=0"
             )
 
-        if not self.is_act_and_mul and not (current_platform.is_cuda_alike() or current_platform.is_xpu()):
-            raise NotImplementedError("is_act_and_mul=False is supported only for CUDA, XPU and ROCm for now")
+        if not self.is_act_and_mul and not (
+            current_platform.is_cuda_alike() or current_platform.is_xpu() or current_platform.is_cpu()
+        ):
+            raise NotImplementedError("is_act_and_mul=False is supported only for CUDA, XPU, ROCm and CPU for now")
 
     @property
     def use_batched_activation_format(self):

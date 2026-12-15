@@ -579,6 +579,7 @@ endif()
 if (ENABLE_X86_ISA)
     set(SONAR_EXT_SRC_SGL
         "csrc/cpu/sgl-kernels/conv.cpp"
+        "csrc/cpu/sgl-kernels/mamba_ssd.cpp"
         "csrc/cpu/sgl-kernels/gemm.cpp"
         "csrc/cpu/sgl-kernels/gemm_int8.cpp"
         "csrc/cpu/sgl-kernels/gemm_fp8.cpp"
