@@ -982,10 +982,10 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
     endif()
 
     # Octave KV cache (store, decode, rotation, prefill): only built for the
-    # validated architectures, gfx1100 (RDNA3), gfx1151 (RDNA3.5) and gfx942
-    # (MI300).
+    # validated architectures, gfx1100 (RDNA3), gfx1150/gfx1151 (RDNA3.5) and
+    # gfx942 (MI300).
     set(SONAR_OCTAVE_KV OFF)
-    if(SONAR_GPU_ARCHES MATCHES "gfx942|gfx1100|gfx1151")
+    if(SONAR_GPU_ARCHES MATCHES "gfx942|gfx1100|gfx1150|gfx1151")
       set(SONAR_OCTAVE_KV ON)
       list(APPEND SONAR_STABLE_EXT_SRC
         "csrc/attention/octave_torch_bindings.cpp"
