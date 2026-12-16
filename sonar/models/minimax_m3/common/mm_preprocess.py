@@ -413,10 +413,21 @@ class MiniMaxM3VLMultiModalProcessor(BaseMultiModalProcessor[MiniMaxM3VLProcessi
             meta = video_metadata[item_idx] if video_metadata is not None and item_idx < len(video_metadata) else None
             fps = meta.get("fps") if meta else None
             frames_indices = meta.get("frames_indices") if meta else None
+            # A clip whose source fps is unknown reports fps=0.0, which would
+            # divide by zero here; NaN/inf fps would render garbage labels. The
+            # HF processor emits no timestamps in these cases either, so skip
+            # them to keep the two paths aligned.
+            has_timestamps = (
+                fps is not None
+                and math.isfinite(fps)
+                and fps > 0
+                and frames_indices is not None
+                and len(frames_indices) > 0
+            )
 
             full: list[int] = []
             for frame_idx in range(T):
-                if fps is not None and frames_indices is not None:
+                if has_timestamps:
                     idx = min(frame_idx * temporal_patch_size, len(frames_indices) - 1)
                     ts = frames_indices[idx] / fps
                     full += tokenizer.encode(f"]<]{ts:.1f} seconds[>[", add_special_tokens=False)
@@ -479,7 +490,6 @@ class MiniMaxM3VideoBackend(VideoBackend):
         total_frames = source.total_frames_num
         video_fps = source.original_fps
         fps = target.fps
-
         if total_frames <= 0 or video_fps <= 0 or fps <= 0:
             return [0] if total_frames > 0 else []
 
@@ -507,6 +517,7 @@ class MiniMaxM3VideoBackend(VideoBackend):
         last_ts = last_frame_idx / video_fps
         if indices and indices[-1] != last_frame_idx and last_ts - prev_kept_ts > eps:
             indices.append(last_frame_idx)
+
         if not indices:
             indices = [0]
         return indices
