@@ -924,7 +924,7 @@ class Scheduler(SchedulerInterface):
             duplicate_encoder_inputs: list[int] = []
             publication_inputs: list[int] | None = [] if self.is_mm_encoder_only else None
             evictions: list[tuple[str, int]] = []
-            new_encoder_compute_budget = encoder_compute_budget
+            encoder_compute_cost = 0
             new_cache_hits: list[int] | None = None
             if request.has_encoder_inputs:
                 new_cache_hits = []
@@ -944,6 +944,7 @@ class Scheduler(SchedulerInterface):
                     publication_inputs=publication_inputs,
                     new_cache_hits=new_cache_hits,
                 )
+                encoder_compute_cost = encoder_compute_budget - new_encoder_compute_budget
 
             num_new_tokens = self._clip_prefill_chunk_end(request, request.num_computed_tokens, num_new_tokens)
 
@@ -1110,7 +1111,7 @@ class Scheduler(SchedulerInterface):
                 scheduled_encoder_inputs[request_id] = encoder_inputs_to_schedule
                 if iteration_details is not None:
                     num_scheduled_encoder_inputs += len(encoder_inputs_to_schedule)
-                encoder_compute_budget = new_encoder_compute_budget
+                encoder_compute_budget -= encoder_compute_cost
             if encoder_inputs_to_schedule or external_load_encoder_input:
                 self._allocate_encoder_inputs(
                     request,
