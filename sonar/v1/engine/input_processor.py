@@ -280,7 +280,13 @@ class InputProcessor:
 
         # LoRA request passed in while LoRA is not enabled
         if not self.lora_config:
-            raise SonarValidationError(f"Got lora_request {lora_request} but LoRA is not enabled!")
+            raise SONARValidationError(f"Got lora_request {lora_request} but LoRA is not enabled!")
+        if lora_request.load_inplace:
+            raise SONARValidationError(
+                "load_inplace is not supported on generation requests. Reload "
+                "the adapter with add_lora(load_inplace=True) first, then send "
+                "requests without it."
+            )
 
         if self.tokenizer is not None:
             logger.warning_once(
