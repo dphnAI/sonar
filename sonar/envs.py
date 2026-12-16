@@ -310,6 +310,7 @@ if TYPE_CHECKING:
     SONAR_ALLREDUCE_PCIE_TRANSPORT: Literal["paired", "host"] = "paired"
     SONAR_TUNED_CONFIG_FOLDER: str | None = None
     SONAR_ENABLE_STARTUP_PLAN: bool = False
+    SONAR_STARTUP_TIMING_DIR: str | None = None
     SONAR_GPT_OSS_SYSTEM_TOOL_MCP_LABELS: set[str] = set()
     SONAR_USE_EXPERIMENTAL_PARSER_CONTEXT: bool = False
     SONAR_GPT_OSS_HARMONY_SYSTEM_INSTRUCTIONS: bool = False
@@ -1905,6 +1906,9 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # current free memory >= the recorded baseline.
     # See sonar/v1/worker/startup_plan.py.
     "SONAR_ENABLE_STARTUP_PLAN": lambda: bool(int(os.getenv("SONAR_ENABLE_STARTUP_PLAN", "0"))),
+    # If set, each worker writes its startup timing (phase durations and the
+    # kernel compile/autotune time inside them) as JSON to this directory.
+    "SONAR_STARTUP_TIMING_DIR": lambda: os.getenv("SONAR_STARTUP_TIMING_DIR", None),
     # Valid values are container,code_interpreter,web_search_preview
     # ex SONAR_GPT_OSS_SYSTEM_TOOL_MCP_LABELS=container,code_interpreter
     # If the server_label of your mcp tool is not in this list it will
@@ -2265,6 +2269,7 @@ def compile_factors() -> dict[str, object]:
         "SONAR_DSV41_EXPERT_COUNTS",
         "SONAR_PORT",
         "SONAR_CACHE_ROOT",
+        "SONAR_STARTUP_TIMING_DIR",
         # Runtime memory-plan persistence; does not affect compiled graphs.
         "SONAR_ENABLE_STARTUP_PLAN",
         # Location-only derived paths: where a cache/config directory lives

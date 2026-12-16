@@ -6,6 +6,8 @@ This script measures total startup time (including model loading, compilation,
 and cache operations) for both cold and warm scenarios:
 - Cold startup: Fresh start with no caches (temporary cache directories)
 - Warm startup: Using cached compilation and model info
+
+Each start also reports a per-phase breakdown from `sonar.tracing.startup_timing`.
 """
 
 import argparse
@@ -31,6 +33,7 @@ from sonar.benchmarks.lib.utils import (
 )
 from sonar.benchmarks.sweep.server import ServerProcess
 from sonar.engine.arg_utils import EngineArgs
+from sonar.tracing import startup_timing
 from sonar.utils.argparse_utils import FlexibleArgumentParser
 
 PERCENTAGES = [10, 25, 50, 75, 90, 99]
@@ -137,6 +140,40 @@ def cold_startup():
             os.environ["SONAR_CACHE_ROOT"] = original_cache_root
         else:
             os.environ.pop("SONAR_CACHE_ROOT", None)
+
+
+@contextmanager
+def _record_startup_timing(row: dict[str, Any], path: str | None):
+    """Collect the started workers' timing summary into `row`, using `path` or
+    a temporary directory as `SONAR_STARTUP_TIMING_DIR`."""
+    original = os.environ.get("SONAR_STARTUP_TIMING_DIR")
+    timing_dir = path or tempfile.mkdtemp(prefix="sonar_startup_timing_")
+    os.environ["SONAR_STARTUP_TIMING_DIR"] = timing_dir
+    try:
+        yield
+    finally:
+        row["startup_timing"] = startup_timing.summarize(timing_dir)
+        if path is None:
+            shutil.rmtree(timing_dir, ignore_errors=True)
+        if original is not None:
+            os.environ["SONAR_STARTUP_TIMING_DIR"] = original
+        else:
+            os.environ.pop("SONAR_STARTUP_TIMING_DIR", None)
+
+
+def _print_startup_timing(phase: str, rows: list[dict[str, Any]]) -> dict[str, dict[str, float]]:
+    """Print and return avg/max per startup timing metric over `rows`."""
+    names = list(dict.fromkeys(k for row in rows for k in row["startup_timing"]))
+    if not names:
+        return {}
+    stats = {}
+    width = max(map(len, names))
+    print(f"\n{phase.upper()} STARTUP BREAKDOWN (slowest rank; avg / max s):")
+    for name in names:
+        values = [row["startup_timing"].get(name, 0.0) for row in rows]
+        stats[name] = {"avg": float(np.mean(values)), "max": max(values)}
+        print(f"  {name:<{width}}  {stats[name]['avg']:9.2f} {stats[name]['max']:9.2f}")
+    return stats
 
 
 def run_startup_in_subprocess(engine_args, result_queue):
@@ -299,8 +336,10 @@ def _bench_server(args: argparse.Namespace) -> None:
                     output_path = Path(args.output_json)
                     log_dir = Path(tempfile.mkdtemp(prefix=f"{output_path.stem}-logs-", dir=output_path.parent))
                 log_path = log_dir / f"{phase}-{len(rows)}.log" if log_dir else None
+                timing_path = str(log_path.with_suffix(".timing")) if log_path else None
                 with (
                     cold_startup() if phase == "cold" else nullcontext(),
+                    _record_startup_timing(row, timing_path),
                     log_path.open("wb") if log_path else nullcontext() as log,
                     requests.Session() as session,
                 ):
@@ -345,6 +384,7 @@ def _bench_server(args: argparse.Namespace) -> None:
             phase_metrics = [_compute_metric(phase, m, verified) for m in _SERVE_METRICS]
             metrics.extend(phase_metrics)
             _print_phase(f"{phase.upper()} STARTUP", phase_metrics)
+            results[f"{phase}_startup_timing"] = _print_startup_timing(phase, verified)
         print(f"{phase.capitalize()} verified starts: {len(verified)}/{len(rows)}")
 
     if args.output_json:
@@ -427,8 +467,10 @@ def main(args: argparse.Namespace):
                 result_queue,
             ),
         )
-        process.start()
-        process.join()
+        row: dict[str, Any] = {}
+        with _record_startup_timing(row, None):
+            process.start()
+            process.join()
 
         if not result_queue.empty():
             result = result_queue.get()
@@ -438,7 +480,7 @@ def main(args: argparse.Namespace):
                     raise RuntimeError(f"Subprocess failed: {error_msg}")
                 else:
                     raise RuntimeError("Subprocess failed with unknown error")
-            return result
+            return {**result, **row}
         else:
             raise RuntimeError("Subprocess did not return a result")
 
@@ -476,11 +518,15 @@ def main(args: argparse.Namespace):
     print("=" * 60)
     _print_phase("COLD STARTUP", cold_metrics)
     _print_phase("WARM STARTUP", warm_metrics)
+    timing = {
+        "cold_startup_timing": _print_startup_timing("cold", cold_iterations),
+        "warm_startup_timing": _print_startup_timing("warm", warm_iterations),
+    }
     print("=" * 60)
 
     # Output JSON results if specified
     if args.output_json:
-        results: dict[str, Any] = {}
+        results: dict[str, Any] = timing
         for m in all_metrics:
             results.update(_metric_to_json(m))
         with open(args.output_json, "w") as f:
