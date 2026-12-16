@@ -2198,7 +2198,12 @@ class GPUModelRunner(LoRAModelRunnerMixin):
 
         # Update the EPLB meta.
         ubatch_slices = ubatch_state.slices if ubatch_state is not None else None
-        self.eplb.prepare_forward(self.model_config, input_batch.num_tokens, ubatch_slices)
+        self.eplb.prepare_forward(
+            self.model_config,
+            input_batch.num_tokens,
+            ubatch_slices,
+            input_batch.has_prefill,
+        )
 
         self.step_timing.record_batch(input_batch, batch_desc.cg_mode == CUDAGraphMode.FULL)
         self.step_timing.forward_start()
