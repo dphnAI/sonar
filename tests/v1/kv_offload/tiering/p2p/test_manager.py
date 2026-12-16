@@ -175,6 +175,7 @@ def _make_manager(lock: threading.Lock | None = None) -> P2PSecondaryTierManager
     mgr._reconnect_backoff = {}
     mgr._data_plane_faults = {}
     mgr._kv_to_session = {}
+    mgr._kv_to_req_ids = {}
     mgr._unbound_stores = {}
     mgr._skipped_prefill_ids = set()
     mgr._reaped_stores = {}
@@ -483,6 +484,9 @@ class _RecordingSession:
 
     def serve_external_requests(self, parent) -> None:
         self.served_with.append(parent)
+
+    def take_resolved_lookups(self) -> list[str]:
+        return []
 
 
 class TestServeExternalRequests:
@@ -1147,6 +1151,7 @@ class _FakeSession:
         self.finishes: list[str] = []
         self.notify_finishes: list[str] = []
         self.demand_reports: list[object] = []
+        self._resolved_lookups: list[str] = []
         self.last_activity_at: float = last_activity_at if last_activity_at is not None else time.monotonic()
         # Mirror P2PSession._server._inflight (transfer_id → handle) and
         # P2PSession._client.has_active_loads for the shutdown-drain and
@@ -1161,6 +1166,9 @@ class _FakeSession:
     def report_demand(self, parent) -> None:
         self.demand_reports.append(parent)
 
+    def serve_external_requests(self, parent) -> None:
+        pass
+
     def poll(self):
         result = SessionPollResult(
             loads=self._loads,
@@ -1171,6 +1179,11 @@ class _FakeSession:
         self._stores = []
         self._new_fetch_ids = []
         return result
+
+    def take_resolved_lookups(self) -> list[str]:
+        resolved = self._resolved_lookups
+        self._resolved_lookups = []
+        return resolved
 
     def drain_stores(self, kv_request_ids=None):
         return StoreDrainResult([], set())
@@ -1228,6 +1241,25 @@ class TestGetFinished:
         assert JobResult(job_id=2, success=False) in results
         # Second call returns empty.
         assert list(mgr.get_finished_jobs()) == []
+
+    def test_signals_resolved_lookups(self):
+        """A resolved probe is forwarded to the parent by request id."""
+        mgr = _make_manager()
+        mgr._control = SimpleNamespace(poll=lambda: [])
+        mgr._data = None
+        calls: list[str] = []
+
+        class FakeParent:
+            def refresh_request(self, req_id):
+                calls.append(req_id)
+
+        session = _FakeSession(peer_id="peer:1")
+        session._resolved_lookups = ["kv-1"]
+        mgr._sessions[session.peer_id] = session
+        mgr._kv_to_req_ids["kv-1"] = {"req-1"}
+
+        mgr.serve_external_requests(FakeParent())
+        assert calls == ["req-1"]
 
     def test_reaps_dead_sessions(self):
         """Dead connected sessions are removed and their pending jobs failed."""

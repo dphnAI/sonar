@@ -70,6 +70,7 @@ from sonar.v1.kv_offload.base import (
     OffloadingHistogramMetadata,
     OffloadingManager,
     OffloadingMetricMetadata,
+    OffloadingParent,
     StoreTrigger,
 )
 from sonar.v1.kv_offload.config import OffloadingConfig
@@ -373,7 +374,7 @@ class TieringOffloadingSpec(CPUOffloadingSpec):
         self._engine_id = config.engine_id
 
     @override
-    def get_manager(self) -> OffloadingManager:
+    def get_manager(self, offloading_parent: OffloadingParent | None) -> OffloadingManager:
         """Get the TieringOffloadingManager.
 
         Creates a TieringOffloadingManager with:
@@ -435,6 +436,7 @@ class TieringOffloadingSpec(CPUOffloadingSpec):
                     primary_tier=primary_tier,
                     secondary_tiers=secondary_tiers,
                     tier_poll_interval_s=self.tier_poll_interval_s,
+                    offloading_parent=offloading_parent,
                 )
                 self._manager = tiering_manager
             except Exception:
