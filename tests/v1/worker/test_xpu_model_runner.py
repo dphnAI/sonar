@@ -7,7 +7,7 @@ import pytest
 import torch
 from torch._dynamo.variables.torch import TorchInGraphFunctionVariable
 
-from tests.utils import fork_new_process_for_each_test
+from tests.utils import spawn_new_process_for_each_test
 from sonar.platforms import current_platform
 from sonar.v1.worker.xpu_model_runner import _torch_cuda_wrapper
 
@@ -15,7 +15,7 @@ pytestmark = pytest.mark.skipif(not current_platform.is_xpu(), reason="skip for 
 
 
 # Child process: patched torch.cuda must not leak to other tests in the session.
-@fork_new_process_for_each_test
+@spawn_new_process_for_each_test
 def test_torch_cuda_wrapper_allows_dynamo_handler_registration() -> None:
     """Guard against XPU CUDA shim breaking Torch Dynamo during AOT compile.
 
@@ -44,7 +44,7 @@ def test_torch_cuda_wrapper_allows_dynamo_handler_registration() -> None:
     TorchInGraphFunctionVariable._get_handlers()
 
 
-@fork_new_process_for_each_test
+@spawn_new_process_for_each_test
 def test_torch_cuda_wrapper_event_is_a_class() -> None:
     """`torch.cuda.Event | None` annotations must evaluate under the shim."""
     with _torch_cuda_wrapper():
