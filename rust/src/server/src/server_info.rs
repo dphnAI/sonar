@@ -73,7 +73,7 @@ struct FrontendConfig<'a> {
     engine_core: &'a EngineCoreConfig,
 }
 
-/// The `SonarConfig` reported by the first engine, as seen from this frontend.
+/// The `VllmConfig` reported by the first engine, as seen from this frontend.
 fn engine_sonar_config(client: &EngineCoreClient) -> Option<Value> {
     let engine_config = client.ready_response().sonar_config.clone()?;
     Some(frontend_sonar_config(engine_config, client))
@@ -205,7 +205,7 @@ mod tests {
                 engine_start_index: 4,
                 engine_count: 2,
                 data_parallel_size: 8,
-                ready_timeout: Duration::from_secs(2),
+                ready_timeout: Some(Duration::from_secs(2)),
             },
             coordinator_mode: None,
             model_name: "test-model".to_string(),

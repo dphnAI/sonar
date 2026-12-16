@@ -768,17 +768,20 @@ class MPClient(EngineCoreClient):
             self.core_engines: list[EngineIdentity] = [rank.to_bytes(2, "little") for rank in self.engine_ranks_managed]
 
             # Wait for ready messages from each engine on the input socket.
+            # There is no deadline unless one is set explicitly: the launcher
+            # already aborts startup if a local engine exits.
+            ready_timeout_ms = (
+                envs.SONAR_ENGINE_READY_TIMEOUT_S * 1000 if envs.is_set("SONAR_ENGINE_READY_TIMEOUT_S") else None
+            )
             identities = set(self.core_engines)
             sync_input_socket = zmq.Socket.shadow(self.input_socket)
             while identities:
-                if not sync_input_socket.poll(
-                    timeout=SONAR_ENGINE_READY_TIMEOUT_S * 1000  # convert to ms
-                ):
+                if not sync_input_socket.poll(timeout=ready_timeout_ms):
                     raise TimeoutError(
                         f"Timed out waiting for engine core processes to "
                         f"start. This is often caused by slow weight loading "
                         f"for large models. Waited "
-                        f"{SONAR_ENGINE_READY_TIMEOUT_S}s (configured by "
+                        f"{envs.SONAR_ENGINE_READY_TIMEOUT_S}s (configured by "
                         f"SONAR_ENGINE_READY_TIMEOUT_S). To increase the "
                         f"timeout, set the environment variable: "
                         f"SONAR_ENGINE_READY_TIMEOUT_S=<seconds>"

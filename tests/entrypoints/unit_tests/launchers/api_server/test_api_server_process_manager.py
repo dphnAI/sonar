@@ -816,6 +816,7 @@ def test_rust_frontend_receives_resolved_logging_config(monkeypatch, cli_args, l
                 "SONAR_MAX_TOKENIZE_TOKENS": "4096",
                 "SONAR_MAX_COMPLETION_PROMPTS": " 5 ",
                 "SONAR_API_KEY": "env-key",
+                "SONAR_ENGINE_READY_TIMEOUT_S": "1800",
             },
             {
                 "server_dev_mode": True,
@@ -835,6 +836,7 @@ def test_rust_frontend_receives_resolved_logging_config(monkeypatch, cli_args, l
                 "max_tokenize_tokens": 4096,
                 "max_completion_prompts": 5,
                 "api_key": "env-key",
+                "engine_ready_timeout_secs": 1800,
             },
         ),
         # Off values are passed too; unset values are left out.
