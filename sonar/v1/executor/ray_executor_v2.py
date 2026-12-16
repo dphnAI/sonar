@@ -347,7 +347,7 @@ class RayExecutorV2(MultiprocExecutor):
         wt_cfg = self.sonar_config.weight_transfer_config
         extra_actor_options: dict[str, object] = {}
         if wt_cfg is not None and wt_cfg.backend == "sharded_rdt":
-            from sonar.distributed.weight_transfer.sharded_rdt_common import (
+            from sonar.distributed.weight_transfer.sharded_rdt_engine import (
                 check_ray_rdt_version,
             )
 

@@ -1361,11 +1361,12 @@ class SonarConfig:
     def _verify_direct_reload_compat(self) -> None:
         """Reject configurations that direct weight reload cannot support."""
         transfer = self.weight_transfer_config
-        needs_direct = transfer is not None and transfer.backend == "sharded_rdt"
+        backend = transfer.backend if transfer is not None else None
+        needs_direct = backend in ("sharded_rdt", "sharded_nixl")
         mode = envs.SONAR_RELOAD_MODE
         if needs_direct and mode == "layerwise":
             raise ValueError(
-                "The sharded_rdt weight-transfer backend requires direct reload (SONAR_RELOAD_MODE=auto or direct)."
+                f"The {backend} weight-transfer backend requires direct reload (SONAR_RELOAD_MODE=auto or direct)."
             )
         # imported only when needed: it loads the model loaders
         if mode != "direct" and not needs_direct:
@@ -1379,7 +1380,7 @@ class SonarConfig:
             reason = "LoRA"  # `auto` reloads LoRA models layerwise
         if reason and needs_direct:
             raise ValueError(
-                f"The sharded_rdt weight-transfer backend requires direct reload, which does not support {reason}."
+                f"The {backend} weight-transfer backend requires direct reload, which does not support {reason}."
             )
         if reason:
             raise ValueError(f"Direct reload does not support {reason}. Use SONAR_RELOAD_MODE=auto or layerwise.")

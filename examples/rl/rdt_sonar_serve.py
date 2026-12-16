@@ -18,7 +18,6 @@ import subprocess
 import sys
 import time
 
-import ray
 import requests
 
 
@@ -40,6 +39,8 @@ def launch_sonar_serve(
     child inherits our env, so it joins the same Ray cluster (RAY_ADDRESS below)
     and picks up the editable Sonar install via the venv interpreter.
     """
+    import ray  # here only: the other helpers also serve examples without Ray
+
     sonar_bin = os.path.join(os.path.dirname(sys.executable), "sonar")
     if not os.path.exists(sonar_bin):
         sonar_bin = shutil.which("sonar") or "sonar"
