@@ -21,6 +21,7 @@ from sonar.config import CacheConfig, ModelConfig
 from sonar.distributed.weight_transfer.sparse_nccl_engine import (
     SparseNCCLWeightTransferEngine,
 )
+from sonar.lora.layers import BaseLayerWithLoRA
 from sonar.lora.request import LoRARequest
 from sonar.model_executor.layers.attention import MMEncoderAttention
 from sonar.model_executor.layers.attention_layer_base import AttentionLayerBase
@@ -1727,8 +1728,13 @@ class TestModelHookOnSplitLoad:
         finalize_layerwise_reload(model, config)
         assert model.hook_saw == [(3.0, 4.0), (5.0, 4.0)]
 
-    def test_sparse_update(self):
+    @pytest.mark.parametrize("lora", [False, True])
+    def test_sparse_update(self, lora):
+        """A LoRA-wrapped layer takes its checkpoint name and keeps its wrapper."""
         model = _loaded_model()
+        if lora:
+            model.a = wrapper = BaseLayerWithLoRA()
+            wrapper.base_layer = torch.nn.Linear(2, 2, bias=False)
         engine = object.__new__(SparseNCCLWeightTransferEngine)
         engine.model = model
 
@@ -1740,3 +1746,5 @@ class TestModelHookOnSplitLoad:
         assert model.hook_saw == []
         engine.finish_weight_update()
         assert model.hook_saw == [(5.0, 6.0)]
+        if lora:
+            assert model.a is wrapper

@@ -48,7 +48,6 @@ from sonar.distributed import get_pp_group, get_tp_group
 from sonar.distributed.utils import get_pp_indices
 from sonar.forward_context import set_forward_context
 from sonar.logger import init_logger
-from sonar.lora.layers.base import BaseLayerWithLoRA
 from sonar.model_executor.layers.attention import (
     Attention,
     EncoderOnlyAttention,
@@ -1050,9 +1049,6 @@ class Base(
                 module = self.get_submodule(fused.rpartition(".")[0])
             except AttributeError:
                 return None
-            # A LoRA layer wraps it after the first load (e.g. reloading weights)
-            if isinstance(module, BaseLayerWithLoRA):
-                module = module.base_layer
             return module, shard_id
 
         def get_parameter(name: str) -> torch.Tensor:
