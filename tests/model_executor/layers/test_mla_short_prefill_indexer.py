@@ -148,6 +148,9 @@ def test_short_prefill_updates_k_cache_before_scoring_decision(
     num_prefills = 0 if batch_kind == "threshold_mismatch" else 2
     num_prefill_tokens = 0 if batch_kind == "threshold_mismatch" else 5
     if batch_kind == "threshold_mismatch":
+        # With MTP=3 the indexer threshold is four. A main MLA backend whose
+        # threshold is one (for example FlashMLA under DCP) still routes this
+        # three-token extend through dense prefill attention.
         slot_mapping = slot_mapping[:3]
     indexer_metadata = make_indexer_metadata(
         num_decodes=num_decodes,
@@ -162,7 +165,9 @@ def test_short_prefill_updates_k_cache_before_scoring_decision(
         route=(SparseMLAPrefillRoute.SPARSE_MQA if batch_kind == "force_mqa" else SparseMLAPrefillRoute.DENSE_MHA),
         num_decode_tokens=mla_num_decode_tokens,
     )
+
     observed: dict[str, object] = {}
+
     monkeypatch.setattr(
         sparse_indexer,
         "get_forward_context",
@@ -198,7 +203,11 @@ def test_short_prefill_updates_k_cache_before_scoring_decision(
         raise ScoringReached
 
     monkeypatch.setattr(sparse_indexer, "current_workspace_manager", scoring_trigger)
-    monkeypatch.setattr(sparse_indexer, "kv_cache_as_quant_view", scoring_decode)
+    monkeypatch.setattr(
+        sparse_indexer,
+        "kv_cache_as_quant_view",
+        scoring_decode,
+    )
 
     hidden_states = torch.full((7, 1), float("inf"))
     k = torch.arange(28, dtype=torch.float32).reshape(7, 4)
@@ -235,6 +244,7 @@ def test_short_prefill_updates_k_cache_before_scoring_decision(
             run_indexer()
         assert torch.all(topk_indices == -1)
 
+    # K cache is always updated before the scoring decision.
     torch.testing.assert_close(observed["k"], k[: slot_mapping.numel()])
     assert observed["slots"] is slot_mapping
 
@@ -362,6 +372,7 @@ def test_rocm_short_prefill_skips_indexer_q_and_scoring(
             ),
         ),
         _run_indexer=call("run_indexer"),
+        reserve_profile_memory=call("reserve_profile_memory"),
         forward_impl=call("dense_mha"),
         _build_q_for_attn=call("build_q"),
         _forward_sparse_mqa=call("sparse_mqa"),
@@ -395,6 +406,8 @@ def test_rocm_short_prefill_skips_indexer_q_and_scoring(
     assert observed["fused_q"]["has_indexer"] is not should_skip
     assert (observed["fused_q"]["index_q"] is None) is should_skip
     assert calls.count("wq_b") == calls.count("run_indexer") == int(not should_skip)
+    # The profile run must claim what the attention layer allocates.
+    assert calls.count("reserve_profile_memory") == int(batch_kind == "dummy")
 
 
 def test_skipped_k_cache_insert_accepts_no_k(
