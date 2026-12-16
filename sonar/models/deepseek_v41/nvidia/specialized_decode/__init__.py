@@ -163,16 +163,15 @@ def specialized_decode_config(sonar_config: SonarConfig) -> DecodeConfig | None:
 
 
 def records_decode_metadata(sonar_config: SonarConfig) -> bool:
-    """Whether SM80 or SM90 records the attention metadata builds of FULL
+    """Whether SM80 records the attention metadata builds of FULL
     decode steps (`runtime/metadata_graphs.py`): with FULL decode CUDA
     graphs, without micro-batching or context parallelism."""
     from .ampere import is_ampere
-    from .hopper import is_hopper
 
     parallel = sonar_config.parallel_config
     cudagraph_mode = sonar_config.compilation_config.cudagraph_mode
     return (
-        (is_ampere() or is_hopper())
+        is_ampere()
         and cudagraph_mode.decode_mode() == CUDAGraphMode.FULL
         and not parallel.use_ubatching
         and parallel.decode_context_parallel_size == 1
