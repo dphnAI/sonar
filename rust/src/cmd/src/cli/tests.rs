@@ -154,10 +154,7 @@ fn render_args_build_config_without_tls() {
         "-1",
         "--limit-mm-per-prompt",
         r#"{"image": 2, "video": {"count": 1, "num_frames": 32}}"#,
-        // Set through `SONAR_SKIP_MODEL_NAME_VALIDATION`, which binds this
-        // hidden flag.
         "--skip-model-name-validation",
-        "True",
     ])
     .unwrap();
 
@@ -1484,7 +1481,7 @@ fn serve_args_forward_env_only_settings_to_frontend_config() {
     // Set through `SONAR_LOG_STATS_INTERVAL`,
     // `SONAR_DISABLE_REQUEST_ID_RANDOMIZATION`,
     // `SONAR_KEEP_ALIVE_ON_ENGINE_DEATH`,
-    // `SONAR_HTTP_MAX_REQUEST_BODY_SIZE`, `SONAR_SKIP_MODEL_NAME_VALIDATION`,
+    // `SONAR_HTTP_MAX_REQUEST_BODY_SIZE`,
     // `SONAR_SERVER_DEV_MODE`, `SONAR_ALLOW_RUNTIME_LORA_UPDATING`,
     // `SONAR_MAX_N_SEQUENCES`, and `SONAR_MAX_COMPLETION_PROMPTS`, which bind
     // these hidden flags.
@@ -1532,6 +1529,8 @@ fn serve_args_forward_env_only_settings_to_frontend_config() {
     ]);
     assert!(!config.server.api_server_options.skip_model_name_validation);
     assert!(!config.server.api_server_options.allow_runtime_lora_updating);
+    let config = parse(&["--skip-model-name-validation"]);
+    assert!(config.server.api_server_options.skip_model_name_validation);
     let config = parse(&["--http-max-request-body-size", "0"]);
     assert_eq!(
         config.server.api_server_options.request_body_limit_bytes,

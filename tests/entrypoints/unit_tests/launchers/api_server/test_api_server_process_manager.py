@@ -19,6 +19,7 @@ from sonar.utils.network_utils import make_zmq_listener, make_zmq_socket
 from sonar.v1.engine.admission_control import SharedAdmissionStats
 from sonar.v1.utils import (
     APIServerProcessManager,
+    rust_frontend_args,
     wait_for_completion_or_failure,
 )
 
@@ -920,6 +921,32 @@ def test_rust_frontend_receives_resolved_env_settings(monkeypatch, cli_args, env
     args_json = json.loads(cmd[cmd.index("--args-json") + 1])
     forwarded = {key: args_json[key] for key in _RUST_FRONTEND_ENV_ARGS if key in args_json}
     assert forwarded == expected
+
+
+@pytest.mark.parametrize(
+    ("cli_args", "env", "expected"),
+    [
+        ([], None, None),  # neither set: key absent
+        (["--skip-model-name-validation"], "0", True),  # flag wins over env 0
+        ([], "1", True),  # deprecated env alone still works
+    ],
+)
+def test_rust_frontend_args_resolve_skip_model_name_validation(
+    monkeypatch, disable_log_dedup, caplog_sonar, cli_args, env, expected
+):
+    from sonar.entrypoints.common.cli_args import make_arg_parser
+    from sonar.utils.argparse_utils import FlexibleArgumentParser
+
+    if env is None:
+        monkeypatch.delenv("SONAR_SKIP_MODEL_NAME_VALIDATION", raising=False)
+    else:
+        monkeypatch.setenv("SONAR_SKIP_MODEL_NAME_VALIDATION", env)
+
+    args = make_arg_parser(FlexibleArgumentParser()).parse_args(["--model", "org/model", *cli_args])
+    result = rust_frontend_args(args, None)
+
+    assert result.get("skip_model_name_validation") == expected
+    assert any("SONAR_SKIP_MODEL_NAME_VALIDATION" in m for m in caplog_sonar.messages) == (env is not None)
 
 
 def test_rust_frontend_parent_releases_listening_sockets(monkeypatch):

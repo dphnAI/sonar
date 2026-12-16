@@ -14,6 +14,7 @@ from typing import Any, Literal
 import sonar.envs as envs
 from sonar.config import config
 from sonar.config.mm_tensor_refs import MMTensorRefsConfig
+from sonar.config.utils import get_from_deprecated_env_if_set
 from sonar.engine.arg_utils import AsyncEngineArgs, optional_type
 from sonar.entrypoints.anthropic.protocol import (
     AnthropicDisabledThinkingEffortOption,
@@ -227,6 +228,11 @@ class BaseFrontendArgs:
     Has no effect on `sonar launch render` or `sonar serve --tokens-only` which
     always register their required endpoints regardless of this flag.
     """
+    skip_model_name_validation: bool = False
+    """If set, accept any model name in the `model` field of requests, served
+    by the base model unless it names a loaded LoRA adapter. Useful behind
+    proxies and gateways that send other names. Replaces the deprecated
+    `SONAR_SKIP_MODEL_NAME_VALIDATION` environment variable."""
     fingerprint_mode: Literal["full", "hash", "custom", "none"] = "full"
     """Controls the `system_fingerprint` field on responses.
 
@@ -435,6 +441,20 @@ class FrontendArgs(BaseFrontendArgs):
             del frontend_kwargs["disable_access_log_for_endpoints"]["nargs"]
 
         return frontend_kwargs
+
+
+def resolve_skip_model_name_validation(value: bool) -> bool:
+    """Resolve `--skip-model-name-validation`, including the deprecated env.
+
+    The env var still skips the validation when the flag is off.
+    """
+    if get_from_deprecated_env_if_set(
+        "SONAR_SKIP_MODEL_NAME_VALIDATION",
+        removal_version="v0.36.0",
+        field_name="--skip-model-name-validation",
+    ):
+        return value or envs.SONAR_SKIP_MODEL_NAME_VALIDATION
+    return value
 
 
 def resolve_default_chat_template_kwargs(

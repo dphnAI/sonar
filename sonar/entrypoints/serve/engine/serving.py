@@ -80,9 +80,7 @@ class BaseServing:
         )
 
     def _is_model_supported(self, model_name: str | None) -> bool:
-        if not model_name:
-            return True
-        if envs.SONAR_SKIP_MODEL_NAME_VALIDATION:
+        if not model_name or self.models.skip_model_name_validation:
             return True
         return self.models.is_base_model(model_name)
 

@@ -278,7 +278,6 @@ _RUST_FRONTEND_ENV_ARGS = {
     "disable_request_id_randomization": "SONAR_DISABLE_REQUEST_ID_RANDOMIZATION",
     "keep_alive_on_engine_death": "SONAR_KEEP_ALIVE_ON_ENGINE_DEATH",
     "http_max_request_body_size": "SONAR_HTTP_MAX_REQUEST_BODY_SIZE",
-    "skip_model_name_validation": "SONAR_SKIP_MODEL_NAME_VALIDATION",
     "server_dev_mode": "SONAR_SERVER_DEV_MODE",
     "allow_runtime_lora_updating": "SONAR_ALLOW_RUNTIME_LORA_UPDATING",
     "max_n_sequences": "SONAR_MAX_N_SEQUENCES",
@@ -334,6 +333,7 @@ def _decisions_read_strategy(model_config: "ModelConfig | None") -> str | None:
 def rust_frontend_args(args: argparse.Namespace, model_config: "ModelConfig | None") -> dict[str, Any]:
     """The `--args-json` object for `sonar-rs frontend`: the non-default
     arguments and the settings Python resolves for it."""
+    from sonar.entrypoints.common.cli_args import resolve_skip_model_name_validation
     from sonar.entrypoints.common.startup import jsonify_non_default_args
 
     args_dict = jsonify_non_default_args(
@@ -375,6 +375,8 @@ def rust_frontend_args(args: argparse.Namespace, model_config: "ModelConfig | No
     # frontends.
     args_dict["engine_ready_timeout_secs"] = envs.SONAR_ENGINE_READY_TIMEOUT_S
     args_dict["http_timeout_keep_alive"] = envs.SONAR_HTTP_TIMEOUT_KEEP_ALIVE
+    if resolve_skip_model_name_validation(args.skip_model_name_validation):
+        args_dict["skip_model_name_validation"] = True
     for key, name in _RUST_FRONTEND_ENV_ARGS.items():
         if key in args_dict or not envs.is_set(name):
             continue

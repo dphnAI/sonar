@@ -5,7 +5,10 @@ from argparse import Namespace
 from starlette.datastructures import State
 
 from sonar.config import SonarConfig
-from sonar.entrypoints.common.cli_args import resolve_default_chat_template_kwargs
+from sonar.entrypoints.common.cli_args import (
+    resolve_default_chat_template_kwargs,
+    resolve_skip_model_name_validation,
+)
 from sonar.entrypoints.mcp.tool_server import init_tool_server
 from sonar.entrypoints.openai.models.protocol import BaseModelPath
 from sonar.entrypoints.openai.models.serving import OpenAIModelRegistry
@@ -40,6 +43,7 @@ async def init_render_app_state(
     model_registry = OpenAIModelRegistry(
         model_config=sonar_config.model_config,
         base_model_paths=[BaseModelPath(name=name, model_path=args.model) for name in served_model_names],
+        skip_model_name_validation=resolve_skip_model_name_validation(args.skip_model_name_validation),
     )
 
     if args.enable_log_requests:
