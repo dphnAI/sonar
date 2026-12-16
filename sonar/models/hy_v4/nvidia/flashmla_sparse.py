@@ -27,7 +27,6 @@ import torch
 
 from sonar.config import get_current_sonar_config
 from sonar.logger import init_logger
-from sonar.models.hy_v4.common.sinks import gather_full_sinks_
 from sonar.platforms import current_platform
 from sonar.utils.flashinfer import has_flashinfer
 from sonar.v1.attention.backends.mla.flashmla_sparse import (
@@ -41,6 +40,7 @@ from sonar.v1.attention.ops.flashmla import (
     flash_mla_with_kvcache,
     get_mla_metadata,
 )
+from sonar.v1.attention.ops.shardq import gather_full_sinks_
 from sonar.v1.worker.workspace import current_workspace_manager
 
 if TYPE_CHECKING:

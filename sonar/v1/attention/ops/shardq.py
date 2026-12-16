@@ -155,8 +155,8 @@ def build_shardq_split(
     """This step's `zigzag_split` over the TP group of the tokens after the
     decodes (requests of at most `max_decode_query_len` tokens). None when
     too few tokens follow the decodes, none of their requests is longer than
-    the top-k, a rank would own no tokens, or the decode boundary does not
-    match the sparse-MLA metadata's.
+    the top-k, their mean context is too short, a rank would own no tokens, or
+    the decode boundary does not match the sparse-MLA metadata's.
     """
     decode_threshold = max_decode_query_len(sonar_config)
     num_decodes, num_prefills, num_decode_tokens, num_prefill_tokens = split_decodes_and_prefills(
@@ -186,6 +186,13 @@ def build_shardq_split(
     prefill_lens = query_lens[num_decodes:num_reqs].numpy()
     if prefill_lens.sum() != num_prefill_tokens:
         return None
+    min_avg_context = sonar_config.attention_config.sparse_mla_shard_q_min_avg_context
+    if min_avg_context is not None:
+        # avoid running shardq on a batch of many small prefills
+        prefill_seq_lens = seq_lens[num_decodes:num_reqs].numpy().astype(np.int64)
+        context = int((prefill_lens.astype(np.int64) * prefill_seq_lens).sum())
+        if context <= min_avg_context * num_prefill_tokens:
+            return None
     sequence_parallel = can_use_sequence_parallel_shardq(
         sequence_parallel,
         common_attn_metadata,
@@ -429,3 +436,18 @@ def unshard_out(out: torch.Tensor, metadata: ShardQMetadata, decode_out: torch.T
     if decode_out is not None:
         restored[: metadata.num_decode_tokens] = decode_out
     return restored
+
+
+def gather_full_sinks_(sinks: torch.Tensor, out: torch.Tensor | None) -> torch.Tensor:
+    """All-gather this rank's attention sinks into `out` across TP, for
+    ShardQ's all-head query.
+
+    `out` is filled in place, so captured graphs read reloaded sinks. It is
+    allocated on the first call, when `out` is None.
+    """
+    tp_group = get_tp_group()
+    full = tp_group.all_gather(sinks.to(tp_group.device), dim=0)
+    if out is None:
+        out = torch.empty_like(full)
+    out.copy_(full)
+    return out

@@ -1118,6 +1118,9 @@ class RocmPlatform(Platform):
         if model_config is not None and model_config.quantization is None:
             compilation_config.enable_custom_op_by_default("rms_norm_gated")
 
+        if sonar_config.attention_config.sparse_mla_shard_q_min_avg_context is None:
+            sonar_config.attention_config.sparse_mla_shard_q_min_avg_context = 4096
+
     @classmethod
     def check_and_update_config(cls, sonar_config: "SonarConfig") -> None:
         from sonar.config.compilation import CUDAGraphMode
