@@ -2007,7 +2007,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             # Common case.
             # Prepare all the inputs and copy to the input buffers.
             if self.observability_config.cudagraph_metrics:
-                cudagraph_stats = make_cudagraph_stats(batch_desc, num_toks)
+                cudagraph_stats = make_cudagraph_stats(batch_desc, num_toks, batch_req_state.decode_graph_eligible)
             input_batch = self.prepare_inputs(scheduler_output, batch_req_state, batch_desc, num_active_loras)
             block_tables, slot_mappings = self.prepare_attn(input_batch)
             # Mamba prefix-cache pre-copy: migrate recurrent state across block

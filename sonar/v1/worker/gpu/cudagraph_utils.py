@@ -95,12 +95,13 @@ class BatchExecutionDescriptor:
         return self.num_reqs or min(self.num_tokens, max_num_reqs)
 
 
-def make_cudagraph_stats(batch_desc: BatchExecutionDescriptor, num_tokens: int) -> CUDAGraphStat:
+def make_cudagraph_stats(batch_desc: BatchExecutionDescriptor, num_tokens: int, is_decode: bool) -> CUDAGraphStat:
     return CUDAGraphStat(
         num_unpadded_tokens=num_tokens,
         num_padded_tokens=batch_desc.num_tokens,
         num_paddings=batch_desc.num_tokens - num_tokens,
         runtime_mode=str(batch_desc.cg_mode),
+        is_decode=is_decode,
     )
 
 
