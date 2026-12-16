@@ -234,6 +234,8 @@ class JsonMemberScan:
                     self.error = True
                     continue
                 self.value_start, self.depth, in_value = i, 0, True
+            if in_value:
+                self.last_char = ch
             if self.escape:
                 self.escape = False
             elif self.in_string:
@@ -272,8 +274,6 @@ class JsonMemberScan:
                         self.last_key, self.pending_key = self.pending_key, None
             if self.str_parts is not None:
                 self.str_parts.append(ch)
-            if in_value:
-                self.last_char = ch
 
     def span(self, raw: str) -> str | None:
         """`extract_json_member_object(raw, key)` for the text fed so far."""
