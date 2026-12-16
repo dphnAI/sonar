@@ -33,7 +33,6 @@ sonar-tokenizer.workspace = true
 [dev-dependencies]
 expect-test.workspace = true
 futures.workspace = true
-serial_test.workspace = true
 sonar-llm = { workspace = true, features = ["test-util"] }
 sonar-tokenizer = { workspace = true, features = ["test-utils"] }
 
