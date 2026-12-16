@@ -139,6 +139,7 @@ def assert_scheduler_empty(scheduler: Scheduler):
 
 def create_sonar_config(
     model: str = "facebook/opt-125m",
+    revision: str | None = None,
     max_num_seqs: int = 16,
     max_num_batched_tokens: int = 64,
     block_size: int = 16,
@@ -158,7 +159,13 @@ def create_sonar_config(
     num_speculative_tokens: int | None = None,
 ) -> SonarConfig:
     """Initialize SonarConfig For Testing."""
-    model_config = ModelConfig(model=model, dtype=dtype, seed=42, hf_overrides=hf_overrides or {})
+    model_config = ModelConfig(
+        model=model,
+        revision=revision,
+        dtype=dtype,
+        seed=42,
+        hf_overrides=hf_overrides or {},
+    )
     scheduler_config = SchedulerConfig(
         max_num_seqs=max_num_seqs,
         max_num_batched_tokens=max_num_batched_tokens,
