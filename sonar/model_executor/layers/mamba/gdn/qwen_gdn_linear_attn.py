@@ -101,7 +101,10 @@ from sonar.third_party.flash_linear_attention.ops.chunk import l2norm_fwd
 from sonar.third_party.flash_linear_attention.ops.fused_gdn_decode_post_conv_mtp import (
     fused_gdn_decode_post_conv_mtp_triton,
 )
-from sonar.third_party.flash_linear_attention.ops.utils import FLA_CHUNK_SIZE
+from sonar.third_party.flash_linear_attention.ops.utils import (
+    FLA_CHUNK_SIZE,
+    use_cdna3_launchers,
+)
 from sonar.utils.math_utils import cdiv
 from sonar.utils.multi_stream_utils import execute_in_parallel
 from sonar.utils.torch_utils import (
@@ -605,6 +608,29 @@ def fi_chunk_gated_delta_rule(
         return result.unsqueeze(0), None
 
 
+def _register_fla_prefill_warmup(sonar_config: SonarConfig) -> None:
+    # Keeps the CDNA3-only module off other platforms.
+    from sonar.third_party.flash_linear_attention.ops.cdna3 import (
+        register_gdn_prefill_warmup,
+    )
+
+    text_config = sonar_config.model_config.hf_text_config
+    num_v_heads = getattr(text_config, "linear_num_value_heads", None)
+    num_k_heads = getattr(text_config, "linear_num_key_heads", None)
+    head_k_dim = getattr(text_config, "linear_key_head_dim", None)
+    head_v_dim = getattr(text_config, "linear_value_head_dim", None)
+    if num_v_heads is None or num_k_heads is None or head_k_dim is None or head_v_dim is None:
+        return
+    tp_size = sonar_config.parallel_config.tensor_parallel_size
+    register_gdn_prefill_warmup(
+        dtype=sonar_config.model_config.dtype,
+        H=num_v_heads // tp_size,
+        Hg=num_k_heads // tp_size,
+        K=head_k_dim,
+        V=head_v_dim,
+    )
+
+
 @CustomOp.register("chunk_gated_delta_rule")
 class ChunkGatedDeltaRule(CustomOp):
     def __init__(self) -> None:
@@ -623,6 +649,13 @@ class ChunkGatedDeltaRule(CustomOp):
 
         # On XPU "sycl" bypasses this module entirely (fused whole-layer op),
         # so the chunked prefill path stays on Triton/FLA.
+
+        # FlyDSL runs the Triton/FLA prefill on steps that carry a checkpoint.
+        if use_cdna3_launchers and (
+            active_backend == "triton"
+            or (active_backend == "aiter_flydsl" and sonar_config.cache_config.enable_prefix_caching)
+        ):
+            _register_fla_prefill_warmup(sonar_config)
 
         if active_backend == "flashinfer":
             self._forward_method = self.forward_cuda
