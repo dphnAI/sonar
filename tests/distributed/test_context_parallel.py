@@ -34,6 +34,7 @@ from sonar.config.model import RunnerOption
 from sonar.inputs import MultiModalDataDict
 from sonar.logger import init_logger
 from sonar.platforms import current_platform
+from sonar.utils.flashinfer import has_flashinfer_dcp_a2a_lse_reduce
 from sonar.v1.metrics.reader import Counter, Gauge
 from sonar.v1.simple_kv_offload.metrics import MetricName
 
@@ -102,6 +103,7 @@ class ParallelSetup(NamedTuple):
 class CPTestOptions(NamedTuple):
     multi_node_only: bool
     attn_backend: str | None = None
+    dcp_comm_backend: str | None = None
 
 
 @dataclass(slots=True)
@@ -121,6 +123,7 @@ class CPTestSettings:
         multi_node_only: bool = False,
         runner: RunnerOption = "auto",
         attn_backend: str | None = None,
+        dcp_comm_backend: str | None = None,
     ):
         parallel_setups = []
         if dcp_multipliers is None:
@@ -148,6 +151,7 @@ class CPTestSettings:
             test_options=CPTestOptions(
                 multi_node_only=multi_node_only,
                 attn_backend=attn_backend,
+                dcp_comm_backend=dcp_comm_backend,
             ),
         )
 
@@ -190,6 +194,11 @@ else:
                 cp_kv_cache_interleave_size=64,
                 attn_backend="FLASHMLA",
             ),
+            CPTestSettings.detailed(
+                dcp_multipliers=[1],
+                attn_backend="FLASHMLA",
+                dcp_comm_backend="flashinfer_a2a_fused",
+            ),
         ],
         "Qwen/Qwen2.5-1.5B-Instruct": [
             CPTestSettings.detailed(cp_kv_cache_interleave_size=16, attn_backend="FLASH_ATTN"),
@@ -224,7 +233,7 @@ def _test_cp_gsm8k(
         chunked_prefill,
     ) = parallel_setup
 
-    multi_node_only, attn_backend = test_options
+    multi_node_only, attn_backend, dcp_comm_backend = test_options
 
     model_info = HF_EXAMPLE_MODELS.find_hf_info(model_id)
     model_info.check_transformers_version(on_fail="skip")
@@ -241,6 +250,8 @@ def _test_cp_gsm8k(
         pytest.skip("Skipping multi-node pipeline parallel test for multiprocessing distributed backend")
     if multi_node_only and not SONAR_MULTI_NODE:
         pytest.skip("Not in multi-node setting")
+    if dcp_comm_backend == "flashinfer_a2a_fused" and not has_flashinfer_dcp_a2a_lse_reduce():
+        pytest.skip("Needs FlashInfer >= 0.7.6.")
 
     server_args = [
         # use half precision for speed and memory savings in CI environment
@@ -283,6 +294,8 @@ def _test_cp_gsm8k(
 
     if attn_backend:
         server_args.append(f"--attention-backend={attn_backend}")
+    if dcp_comm_backend:
+        server_args.append(f"--dcp-comm-backend={dcp_comm_backend}")
 
     with RemoteOpenAIServer(
         model_id,
