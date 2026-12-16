@@ -120,7 +120,11 @@ from sonar.platforms import current_platform
 from sonar.preload.ipc_backends.base import StorageEntry, StorageRecord
 from sonar.preload.ipc_backends.memfd_storage import collect_shared_host_entries
 from sonar.preload.ipc_backends.serial_utils import recv_msg, send_msg
-from sonar.preload.model_share import ModelShareEngine
+from sonar.preload.model_share import (
+    ModelShareEngine,
+    abort_async_model_load,
+    wait_for_async_model_load,
+)
 from sonar.preload.protocol import (
     WeightCacheKey,
     WeightCacheState,
@@ -283,6 +287,7 @@ class WeightCacheDaemon:
     def capture_state(self) -> None:
         """Materialize canonical post-warmup storages and drop the model."""
         assert self.model is not None
+        wait_for_async_model_load(self.model)
         tensors, kinds, aliases = collect_tensors(self.model)
         manifest, source_storages = build_manifest(tensors, kinds)
         attrs = export_model_attrs(self.model)
@@ -610,8 +615,12 @@ def _run_daemon(
     if not daemon.serves_model:
         daemon.release_distributed()
         return
-    daemon.warmup()
-    daemon.capture_state()
+    try:
+        daemon.warmup()
+        daemon.capture_state()
+    except BaseException:
+        abort_async_model_load(daemon.model)
+        raise
     daemon.release_distributed()
     daemon.serve_forever(ready_callback=lambda: ready_queue.put((daemon.role, daemon.global_rank)))
 

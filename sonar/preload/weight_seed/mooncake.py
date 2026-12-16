@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """The Mooncake weight mover: pull storages through the TransferEngine."""
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING
 
 import torch
@@ -29,6 +29,7 @@ class MooncakeMover(WeightMover):
     """Pull storages through the Mooncake TransferEngine."""
 
     name = MOONCAKE_BACKEND
+    supports_async = True
 
     def __init__(self, protocol: str = "rdma"):
         self.protocol = protocol
@@ -72,6 +73,9 @@ class MooncakeMover(WeightMover):
             "session": self._source_session,
             "regions": regions,
         }
+
+    def slice_seed(self, seed: Mapping, indices: Sequence[int]) -> dict:
+        return {**seed, "regions": [seed["regions"][i] for i in indices]}
 
     def copy_into(
         self,

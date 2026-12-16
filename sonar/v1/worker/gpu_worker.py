@@ -86,7 +86,11 @@ from sonar.model_executor.model_loader.weight_utils import (
 from sonar.model_executor.warmup.kernel_warmup import kernel_warmup
 from sonar.multimodal.gpu_ipc_memory import reserve_mm_ipc_gpu_memory
 from sonar.platforms import current_platform
-from sonar.preload.model_share import ModelShareEngine
+from sonar.preload.model_share import (
+    ModelShareEngine,
+    abort_async_model_load,
+    wait_for_async_model_load,
+)
 from sonar.preload.utils import ExternalWeightCharges
 from sonar.profiler.wrapper import (
     create_graph_capture_profiler,
@@ -1241,6 +1245,8 @@ class Worker(WorkerBase):
 
             rocm_aiter_ops.log_untuned_gemm_shapes()
 
+        wait_for_async_model_load(self.model_runner.model)
+
         # All warmup is done — start monitoring for unexpected JIT
         # compilations that would cause latency spikes during inference.
         self._maybe_activate_jit_monitor()
@@ -1805,7 +1811,9 @@ class Worker(WorkerBase):
         # Release GPU resources held by the model runner so that memory
         # can be reclaimed when running in-process
         if model_runner := getattr(self, "model_runner", None):
-            unbind_model_loader(getattr(model_runner, "model", None))
+            model = getattr(model_runner, "model", None)
+            abort_async_model_load(model)
+            unbind_model_loader(model)
             model_runner.shutdown()
         if session := getattr(self, "_b12x_session", None):
             # Prepared plans can retain cache bindings; close only after the
