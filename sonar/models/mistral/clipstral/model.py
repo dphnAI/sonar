@@ -1304,7 +1304,8 @@ class MistralContrastiveEmbeddingModel(
     """Sonar pooling/embedding model for Mistral Contrastive (Clipstral)."""
 
     is_pooling_model = True
-    supports_mm_device_do_normalize = True
+    # Clipstral resizes float32 pixels, which the uint8 device path cannot preserve.
+    supports_mm_device_do_normalize = False
 
     hf_to_sonar_mapper = WeightsMapper(
         orig_to_new_stacked={
