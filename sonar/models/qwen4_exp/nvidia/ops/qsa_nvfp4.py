@@ -186,8 +186,8 @@ def qsa_nvfp4_max_workspace_size(
     device: torch.device,
 ) -> int:
     """Upper-bound PrimTS workspace size across decode and prefill shapes."""
-    from flashinfer.attention.prims_ts import (
-        q_token_kv_block_sparse_metadata as primts_metadata,
+    from flashinfer.attention.prims_ts.variants.q_token_kv_block_sparse_metadata import (  # noqa: E501
+        metadata as primts_metadata,
     )
 
     def _ws(rows: int, routes: int, group: int, split_kv: bool) -> int:
@@ -217,7 +217,7 @@ def qsa_nvfp4_max_workspace_size(
             return True
         return (
             compress_ratio <= 16
-            and 0 <= primts_metadata._wide_metadata_smem_bytes(g, max_seq_len, compress_ratio) <= max_smem
+            and 0 <= primts_metadata.wide_metadata_smem_bytes(g, max_seq_len, compress_ratio) <= max_smem
         )
 
     max_decode_tokens = min(
@@ -266,8 +266,8 @@ def build_qsa_nvfp4_primts_metadata(
     from flashinfer.attention.prims_ts import (
         decode as primts_decode,
     )
-    from flashinfer.attention.prims_ts import (
-        q_token_kv_block_sparse_metadata as primts_metadata,
+    from flashinfer.attention.prims_ts.variants.q_token_kv_block_sparse_metadata import (  # noqa: E501
+        metadata as primts_metadata,
     )
 
     rows = query_offsets[-1] if num_tokens is None else num_tokens
@@ -291,7 +291,7 @@ def build_qsa_nvfp4_primts_metadata(
         packed_query=True,
     )
     if group > 8:
-        needed = primts_metadata._wide_metadata_smem_bytes(group, max_seq_len, compress_ratio)
+        needed = primts_metadata.wide_metadata_smem_bytes(group, max_seq_len, compress_ratio)
         max_smem = torch.cuda.get_device_properties(device).shared_memory_per_block_optin
         if not 0 <= needed <= max_smem:
             group = primts_decode.suggest_q_token_kv_block_sparse_group_size(
