@@ -15,6 +15,7 @@ from torch import fx, nn
 
 from sonar.model_executor.model_loader.weight_utils import sharded_weight_loader
 from sonar.model_executor.models.transformers.fusers.base import BaseFuser
+from sonar.model_executor.models.transformers.utils import Style
 from sonar.model_executor.utils import set_weight_attrs
 
 if TYPE_CHECKING:
@@ -107,7 +108,14 @@ class AttentionFuser(BaseFuser):
         sonar_attn_impls = {SONAR_ATTN_IMPL, SONAR_MLA_ATTN_IMPL}
         return getattr(config, "_attn_implementation", None) in sonar_attn_impls
 
-    def fuse(self, module: nn.Module, prefix: str, sonar_config: "SonarConfig") -> nn.Module:
+    def fuse(
+        self,
+        module: nn.Module,
+        prefix: str,
+        sonar_config: "SonarConfig",
+        *,
+        tp_plan: dict[str, Style] | None = None,
+    ) -> nn.Module:
         if (sinks := self.sinks(module)) is not None:
             assert isinstance(self.s_aux_expr, ast.Attribute)
             size = sinks.numel() // sonar_config.parallel_config.tensor_parallel_size

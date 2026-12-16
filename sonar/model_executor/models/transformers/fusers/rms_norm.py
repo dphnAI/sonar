@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-# SPDX-FileCopyrightText: Copyright contributors to the Aphrodite project
 """RMSNorm fuser: detect the norm structurally and swap in Sonar's fused RMSNorm."""
 
 from dataclasses import dataclass
@@ -30,6 +29,7 @@ from sonar.model_executor.models.transformers.layers import (
     GemmaRMSNorm,
     RMSNorm,
 )
+from sonar.model_executor.models.transformers.utils import Style
 
 if TYPE_CHECKING:
     from sonar.config import SonarConfig
@@ -267,7 +267,14 @@ class RMSNormFuser(BaseFuser):
     def validate(self, module: nn.Module, sonar_config: "SonarConfig") -> bool:
         return True
 
-    def fuse(self, module: nn.Module, prefix: str, sonar_config: "SonarConfig") -> nn.Module:
+    def fuse(
+        self,
+        module: nn.Module,
+        prefix: str,
+        sonar_config: "SonarConfig",
+        *,
+        tp_plan: dict[str, Style] | None = None,
+    ) -> nn.Module:
         """Fuse the matched RMSNorm pattern into a Sonar fused RMSNorm CustomOp."""
         weight = getattr(module, "weight", None)
         hidden_size = weight.size(0) if weight is not None else 0

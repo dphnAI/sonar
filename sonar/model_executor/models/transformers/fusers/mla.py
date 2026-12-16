@@ -237,7 +237,14 @@ class MLAFuser(StackedFuser):
         replace_expr(funcdef, expand_call, ast.Tuple(elts=list(expand_call.args), ctx=ast.Load()))
         self.fused_forward = compile_forward(funcdef, fn)
 
-    def update_attrs(self, module: nn.Module, prefix: str, sonar_config: "SonarConfig"):
+    def update_attrs(
+        self,
+        module: nn.Module,
+        prefix: str,
+        sonar_config: "SonarConfig",
+        *,
+        tp_plan: dict[str, Style] | None = None,
+    ):
         quant_config = sonar_config.quant_config
 
         def replace_linear_by_name(name: str, style: Style):

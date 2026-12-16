@@ -18,9 +18,11 @@ from sonar.model_executor.models.transformers.fusers.base import (
     RewriteFuser,
     fused_head_size,
     local_output_sizes,
+    shard_merged,
 )
 from sonar.model_executor.models.transformers.fx_utils import (
     compile_forward,
+    fixes_head_count,
     is_fn,
     is_linear,
     is_method,
@@ -30,6 +32,7 @@ from sonar.model_executor.models.transformers.fx_utils import (
     upstream_linear,
 )
 from sonar.model_executor.models.transformers.utils import (
+    Style,
     log_replacement,
     replace_linear_class,
 )
@@ -117,8 +120,12 @@ class PackedQKVFuser(RewriteFuser):
             # q, k and v must consume the whole projection.
             if module.get_submodule(qkv_name).out_features != q_size + 2 * kv_size:
                 continue
+            # o_proj produces the module's output and consumes the query width.
             o_name = returned_linear(graph, module)
             if o_name == qkv_name or (o_name is not None and module.get_submodule(o_name).in_features != q_size):
+                o_name = None
+            # q/k/v viewed with a fixed head count can't be sharded
+            if any(fixes_head_count(u) for part in node.users for u in part.users):
                 o_name = None
             return cls(
                 source_cls=type(module).__name__,
@@ -207,7 +214,14 @@ class PackedQKVFuser(RewriteFuser):
             logger.debug("%s is not compatible with packed QKV fusion", type(module))
         return compatible
 
-    def update_attrs(self, module: nn.Module, prefix: str, sonar_config: "SonarConfig") -> None:
+    def update_attrs(
+        self,
+        module: nn.Module,
+        prefix: str,
+        sonar_config: "SonarConfig",
+        *,
+        tp_plan: dict[str, Style] | None = None,
+    ) -> None:
         quant_config = sonar_config.quant_config
         head_size = fused_head_size(module, sonar_config)
         qkv_prefix = maybe_prefix(prefix, self.qkv_name)
@@ -221,9 +235,11 @@ class PackedQKVFuser(RewriteFuser):
             quant_config=quant_config,
             prefix=qkv_prefix,
             return_bias=False,
+            disable_tp=not shard_merged(prefix, [self.qkv_name], self.o_name, tp_plan),
         )
         setattr(module, self.qkv_name, merged)
         log_replacement(qkv_prefix, qkv, merged)
+        # If there is an output projection, we know it must be rowwise.
         if self.o_name is not None:
             o_prefix = maybe_prefix(prefix, self.o_name)
             o_proj = module.get_submodule(self.o_name)
