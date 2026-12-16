@@ -322,6 +322,7 @@ class DraftModelSpeculator(BaseSpeculator):
                     "use_local_argmax_reduction never materializes. Disable one "
                     "of them."
                 )
+            logger.info_once("Adaptive verification uses the online acceptance estimator.")
             self.acceptance_estimator = OnlineAcceptanceEstimator(
                 self.max_num_reqs,
                 self.num_speculative_steps,

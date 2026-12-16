@@ -31,6 +31,7 @@ class DSparkSpeculatorConfig(DFlashSpeculatorConfig):
     speculator_class = "sonar.v1.worker.gpu.spec_decode.dspark.speculator.DSparkSpeculator"
     supported_options = DFlashSpeculatorConfig.supported_options | {
         "dspark_draft_topk",
+        "use_confidence_head",
         "draft_lm_head_quantization",
     }
     uses_separate_workspace_lane = True
@@ -156,6 +157,9 @@ class DSparkSpeculatorConfig(DFlashSpeculatorConfig):
             ):
                 raise ValueError("dspark_draft_topk is only supported by Qwen3DSparkModel and Qwen3OmniDSparkModel")
             hf_config.dspark_draft_topk = dspark_draft_topk
+
+        if spec.use_confidence_head is False:
+            hf_config.enable_confidence_head = False
 
         if spec.quantization and "MuseSparkDSparkModel" in draft.architectures:
             # Only the ROCm Muse Spark drafter reads its quantized weights
