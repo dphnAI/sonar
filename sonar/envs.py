@@ -171,6 +171,7 @@ if TYPE_CHECKING:
     SONAR_ROCM_USE_AITER_TRITON_SPARSE_MLA: bool = False
     SONAR_ROCM_USE_AITER_FLYDSL_SPARSE_MLA: bool = False
     SONAR_ROCM_AITER_FLYDSL_SPARSE_MLA_MIN_TOKENS: int = 160
+    SONAR_ROCM_AITER_FA_CP_TOKENS_PER_ITER: int = 32 * 1024
     SONAR_ROCM_USE_AITER_TRITON_ROPE: bool = False
     SONAR_ROCM_USE_AITER_FP8BMM: bool = False
     SONAR_ROCM_USE_AITER_FP4BMM: bool = False
@@ -1317,6 +1318,15 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # there. 160 is the measured gfx950 crossover for 2048-key rows, H 8..16.
     "SONAR_ROCM_AITER_FLYDSL_SPARSE_MLA_MIN_TOKENS": lambda: int(
         os.getenv("SONAR_ROCM_AITER_FLYDSL_SPARSE_MLA_MIN_TOKENS", "160")
+    ),
+    # Context-token workspace budget per iteration in ROCM_AITER_FA chunked
+    # extend attention (`extend_forward`). Raising this (e.g. 262144 on
+    # 288 GiB MI355X, ~112 MiB workspace) collapses multi-pass 32K KV-gather
+    # + merge_attn_states loops on long prefix-cached extends into 1-2 passes.
+    # The workspace is allocated when the attention metadata builder is created,
+    # after KV cache sizing, so leave room for it in --gpu-memory-utilization.
+    "SONAR_ROCM_AITER_FA_CP_TOKENS_PER_ITER": lambda: int(
+        os.getenv("SONAR_ROCM_AITER_FA_CP_TOKENS_PER_ITER", str(32 * 1024))
     ),
     # Whether to use aiter rope.
     # By default is disabled.

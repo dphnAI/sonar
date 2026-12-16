@@ -1155,7 +1155,6 @@ def test_aiter_fa_sliding_window_builder_skips_chunked_context(monkeypatch, laye
     from sonar._aiter_ops import rocm_aiter_ops
     from sonar.config import set_current_sonar_config
     from sonar.model_executor.layers.attention import Attention
-    from sonar.v1.attention.backends import rocm_aiter_fa
     from sonar.v1.attention.backends.rocm_aiter_fa import (
         AiterFlashAttentionBackend,
         AiterFlashAttentionImpl,
@@ -1165,7 +1164,7 @@ def test_aiter_fa_sliding_window_builder_skips_chunked_context(monkeypatch, laye
     _assert_aiter_supported()
     monkeypatch.setattr(rocm_aiter_ops, "_SHUFFLE_KV_CACHE_ENABLED", False)
     # 32 context tokens per request per chunk: 4 chunks unless skipped.
-    monkeypatch.setattr(rocm_aiter_fa, "_CP_TOKENS_PER_ITER_ROCM", 96)
+    monkeypatch.setenv("SONAR_ROCM_AITER_FA_CP_TOKENS_PER_ITER", "96")
     set_random_seed(42)
     batch_spec = BatchSpec(seq_lens=[160, 48, 77], query_lens=[32, 16, 8])
     num_blocks = 64

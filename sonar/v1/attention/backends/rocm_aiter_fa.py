@@ -2,12 +2,14 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Attention layer with AiterFlashAttention."""
 
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from typing import ClassVar
 
 import torch
 
 from sonar import _custom_ops as ops
+from sonar import envs
 from sonar._aiter_ops import rocm_aiter_ops
 from sonar.config import (
     SonarConfig,
@@ -52,6 +54,15 @@ logger = init_logger(__name__)
 
 _PARTITION_SIZE_ROCM = 256
 _CP_TOKENS_PER_ITER_ROCM = 32 * 1024
+
+
+def _cp_tokens_per_iter_rocm() -> int:
+    if not envs.is_set("SONAR_ROCM_AITER_FA_CP_TOKENS_PER_ITER"):
+        return _CP_TOKENS_PER_ITER_ROCM
+    val = envs.SONAR_ROCM_AITER_FA_CP_TOKENS_PER_ITER
+    if val <= 0:
+        raise ValueError(f"SONAR_ROCM_AITER_FA_CP_TOKENS_PER_ITER must be > 0, got {val}")
+    return val
 
 
 def _uses_fast_verify(sonar_config: SonarConfig | None, kv_cache_dtype: str) -> bool:
@@ -659,11 +670,14 @@ class AiterFlashAttentionMetadataBuilder(AttentionMetadataBuilder[AiterFlashAtte
         # and workspace, and its pure prefills keep the BF16 path, while its
         # eligible layers' extends still take the FP8 call.
         self.fp8_extend_query = bool(fp8_query) and all(fp8_query)
+        self.cp_tokens_per_iter = _cp_tokens_per_iter_rocm()
+        # A chunk reads at least one context token per extend.
+        workspace_tokens = max(self.cp_tokens_per_iter, sonar_config.scheduler_config.max_num_seqs)
         self.extend_workspace = (
             None
             if self.fp8_extend_query
             else torch.empty(
-                [2, _CP_TOKENS_PER_ITER_ROCM, self.num_heads_kv, self.headdim],
+                [2, workspace_tokens, self.num_heads_kv, self.headdim],
                 dtype=self.model_config.dtype,
                 device=device,
             )
@@ -897,7 +911,7 @@ class AiterFlashAttentionMetadataBuilder(AttentionMetadataBuilder[AiterFlashAtte
 
             # Split the workspace only among extends that have context to read.
             num_extends_with_context = max(int((computed_kv_lens > 0).sum()), 1)
-            max_context_chunk = _CP_TOKENS_PER_ITER_ROCM // num_extends_with_context
+            max_context_chunk = max(self.cp_tokens_per_iter // num_extends_with_context, 1)
             num_chunks = (
                 0
                 if self.fp8_extend_query or self.all_layers_sliding_window
@@ -1126,6 +1140,11 @@ class AiterFlashAttentionImpl(AttentionImpl):
 
         assert self.num_heads % self.num_kv_heads == 0
         self.num_queries_per_kv = self.num_heads // self.num_kv_heads
+        # Model-bound kernels (e.g. sonar.models.ergo.amd.akr_attention) for
+        # the decode rows and for the prefill / extend rows of full-attention
+        # layers; each returns False for a call it does not serve.
+        self.akr_decode: Callable[..., bool] | None = None
+        self.akr_prefill: Callable[..., bool] | None = None
 
         self._fast_verify = _uses_fast_verify(
             get_current_sonar_config_or_none(), kv_cache_dtype
@@ -1507,23 +1526,42 @@ class AiterFlashAttentionImpl(AttentionImpl):
             prefill_key = key[num_decode_tokens + num_extend_tokens :]
             prefill_value = value[num_decode_tokens + num_extend_tokens :]
 
-            rocm_aiter_ops.flash_attn_varlen_func(
-                q=prefill_query,
-                k=prefill_key,
-                v=prefill_value,
-                cu_seqlens_q=attn_metadata.prefill_metadata.query_start_loc,
-                cu_seqlens_k=attn_metadata.prefill_metadata.query_start_loc,
-                max_seqlen_q=attn_metadata.prefill_metadata.max_query_len,
-                max_seqlen_k=attn_metadata.prefill_metadata.max_seq_len,
-                min_seqlen_q=0,
-                dropout_p=0.0,
-                softmax_scale=self.scale,
-                causal=attn_metadata.causal,
-                window_size=self.sliding_window,
-                alibi_slopes=self.alibi_slopes,
-                out=output_actual_tokens[num_decode_tokens + num_extend_tokens :],
-                sink_ptr=self.sinks,
-            )
+            prefill_rows = slice(num_decodes + num_extends, None)
+            if not (
+                self.akr_prefill is not None
+                and attn_metadata.causal
+                and self.akr_prefill(
+                    self,
+                    layer,
+                    prefill_query,
+                    prefill_key,
+                    prefill_value,
+                    kv_cache,
+                    attn_metadata.block_table[prefill_rows],
+                    attn_metadata.prefill_metadata.query_start_loc,
+                    attn_metadata.seq_lens[prefill_rows],
+                    attn_metadata.prefill_metadata.max_query_len,
+                    attn_metadata.prefill_metadata.max_seq_len,
+                    output_actual_tokens[num_decode_tokens + num_extend_tokens :],
+                )
+            ):
+                rocm_aiter_ops.flash_attn_varlen_func(
+                    q=prefill_query,
+                    k=prefill_key,
+                    v=prefill_value,
+                    cu_seqlens_q=attn_metadata.prefill_metadata.query_start_loc,
+                    cu_seqlens_k=attn_metadata.prefill_metadata.query_start_loc,
+                    max_seqlen_q=attn_metadata.prefill_metadata.max_query_len,
+                    max_seqlen_k=attn_metadata.prefill_metadata.max_seq_len,
+                    min_seqlen_q=0,
+                    dropout_p=0.0,
+                    softmax_scale=self.scale,
+                    causal=attn_metadata.causal,
+                    window_size=self.sliding_window,
+                    alibi_slopes=self.alibi_slopes,
+                    out=output_actual_tokens[num_decode_tokens + num_extend_tokens :],
+                    sink_ptr=self.sinks,
+                )
 
         # calculate for extends
         if num_extends > 0:
@@ -1534,27 +1572,43 @@ class AiterFlashAttentionImpl(AttentionImpl):
             extend_keys = key[extend_tokens_slice]
             extend_values = value[extend_tokens_slice]
             extend_outputs = output[extend_tokens_slice]
-            k_scale = layer._k_scale
-            v_scale = layer._v_scale
-            q_scale = layer._q_scale
-            self.extend_forward(
-                attn_metadata=attn_metadata,
-                query=extend_queries,
-                key=extend_keys,
-                value=extend_values,
-                key_cache=key_cache,
-                value_cache=value_cache,
-                output=extend_outputs,
-                cu_seqlens_q=attn_metadata.extend_metadata.query_start_loc,
-                max_seqlen_q=attn_metadata.extend_metadata.max_query_len,
-                max_seqlen_k=attn_metadata.extend_metadata.max_seq_len,
-                seq_lens=attn_metadata.seq_lens[num_decodes : num_decodes + num_extends],
-                block_table=attn_metadata.block_table[num_decodes : num_decodes + num_extends],
-                slot_mapping=attn_metadata.slot_mapping[num_decodes : num_decodes + num_extends],
-                k_scale=k_scale,
-                v_scale=v_scale,
-                q_scale=q_scale,
-            )
+            extend_rows = slice(num_decodes, num_decodes + num_extends)
+            if not (
+                self.akr_prefill is not None
+                and attn_metadata.causal
+                and self.akr_prefill(
+                    self,
+                    layer,
+                    extend_queries,
+                    extend_keys,
+                    extend_values,
+                    kv_cache,
+                    attn_metadata.block_table[extend_rows],
+                    attn_metadata.extend_metadata.query_start_loc,
+                    attn_metadata.seq_lens[extend_rows],
+                    attn_metadata.extend_metadata.max_query_len,
+                    attn_metadata.extend_metadata.max_seq_len,
+                    extend_outputs,
+                )
+            ):
+                self.extend_forward(
+                    attn_metadata=attn_metadata,
+                    query=extend_queries,
+                    key=extend_keys,
+                    value=extend_values,
+                    key_cache=key_cache,
+                    value_cache=value_cache,
+                    output=extend_outputs,
+                    cu_seqlens_q=attn_metadata.extend_metadata.query_start_loc,
+                    max_seqlen_q=attn_metadata.extend_metadata.max_query_len,
+                    max_seqlen_k=attn_metadata.extend_metadata.max_seq_len,
+                    seq_lens=attn_metadata.seq_lens[extend_rows],
+                    block_table=attn_metadata.block_table[extend_rows],
+                    slot_mapping=attn_metadata.slot_mapping[extend_rows],
+                    k_scale=layer._k_scale,
+                    v_scale=layer._v_scale,
+                    q_scale=layer._q_scale,
+                )
 
         # calculate for decodes
         if num_decodes > 0:
@@ -1579,6 +1633,8 @@ class AiterFlashAttentionImpl(AttentionImpl):
                     attn_metadata.decode_metadata.verify_map,
                 )
             ):
+                return output
+            if self.akr_decode is not None and self.akr_decode(self, layer, query, kv_cache, attn_metadata, output):
                 return output
 
             # Use unified_attention for the decodes the paged kernels can't
