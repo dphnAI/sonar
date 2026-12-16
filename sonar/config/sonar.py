@@ -1499,9 +1499,9 @@ class SonarConfig:
                 raise ValueError("Speculative decoding with watermarking requires rejection_sample_method='standard'.")
             if not speculative_config.speculator_config.supports_watermarking:
                 raise ValueError(
-                    "Watermarking supports only dflash, dspark, eagle, eagle3 and "
-                    "mtp speculative decoding, and not DFlash2 and LiLiCorr "
-                    "candidate-head drafters yet."
+                    "Watermarking supports only dflash (including DFlash2), dspark, "
+                    "eagle, eagle3 and mtp speculative decoding, and not LiLiCorr "
+                    "or DSpine drafters yet."
                 )
             if (
                 probabilistic_drafts
