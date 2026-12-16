@@ -7,7 +7,7 @@ package sonar;
 import "inference.proto";
 
 // KV cache events of the engine, as its ZMQ publisher emits them
-// (`sonar/distributed/kv_events.py`), with the same sequence numbers.
+// (`vllm/distributed/kv_events.py`), with the same sequence numbers.
 service KvEvents {
   // Streams the KV cache events of one data-parallel rank, from the next
   // batch the engine publishes, in sequence-number order. As with the ZMQ
@@ -15,18 +15,25 @@ service KvEvents {
   // engine's publisher dropped them, the server could not decode them, or the
   // subscriber fell too far behind.
   //
-  // Each batch is one message, however large; raise the client's receive
-  // limit above gRPC's default 4 MiB for long prompts.
+  // Each response carries one `batch` and is one message, however large;
+  // raise the client's receive limit above gRPC's default 4 MiB for long
+  // prompts.
   //
   // INVALID_ARGUMENT: the rank is not connected to this server.
   // FAILED_PRECONDITION: the engine does not publish KV cache events.
   // UNAVAILABLE: the engine's publisher did not answer, or the server is
   //   shutting down.
-  rpc SubscribeKvEvents (SubscribeKvEventsRequest) returns (stream KvEventBatch) {}
+  rpc SubscribeKvEvents (SubscribeKvEventsRequest) returns (stream SubscribeKvEventsResponse) {}
 }
 
 message SubscribeKvEventsRequest {
   uint32 data_parallel_rank = 1;
+}
+
+message SubscribeKvEventsResponse {
+  oneof item {
+    KvEventBatch batch = 1;
+  }
 }
 
 // `KVEventBatch` (`[ts, events, data_parallel_rank]`) and its sequence number.
