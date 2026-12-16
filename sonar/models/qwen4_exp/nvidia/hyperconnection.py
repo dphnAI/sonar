@@ -17,7 +17,9 @@ Typical usage inside a transformer decoder layer::
 
     hidden_states, block_input, injection = self.attn_hc.mix(hidden_states)
     attention_output = attention(block_input)
-    hidden_states, block_input, injection = self.mlp_hc.combine_and_mix(hidden_states, attention_output, injection)
+    hidden_states, block_input, injection = self.mlp_hc.combine_and_mix(
+        hidden_states, attention_output, injection
+    )
 """
 
 import torch
@@ -188,13 +190,18 @@ class GatedResidual(nn.Module):
             return hc_silu(self.input_mix_weight_down(xn), self.hc_count), None
 
         num_tokens = xn.shape[0]
-        use_sm100 = self._use_hc_down_silu_sm100 and isinstance(
-            self.input_mix_weight_down_block_inject, MergedColumnParallelLinear
-        )
+        # LoRA wraps the module after __init__; its delta must not be skipped.
+        is_plain_linear = isinstance(self.input_mix_weight_down_block_inject, MergedColumnParallelLinear)
+        use_sm100 = self._use_hc_down_silu_sm100 and is_plain_linear
         if use_sm100 and num_tokens >= self._sm100_down_min_m:
             return hc_down_silu_sm100(xn, self.input_mix_weight_down_block_inject.weight)
         cutedsl_max_m = self._sm100_down_min_m - 1 if use_sm100 else MAX_FUSED_M
-        if self._use_hc_down_silu and not envs.SONAR_BATCH_INVARIANT and 1 <= num_tokens <= cutedsl_max_m:
+        if (
+            is_plain_linear
+            and self._use_hc_down_silu
+            and not envs.SONAR_BATCH_INVARIANT
+            and 1 <= num_tokens <= cutedsl_max_m
+        ):
             return hc_down_silu(
                 xn,
                 self.input_mix_weight_down_block_inject.weight,
