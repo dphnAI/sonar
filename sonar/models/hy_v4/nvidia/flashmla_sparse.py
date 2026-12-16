@@ -398,7 +398,7 @@ class HYV4FlashMLASparseImpl(FlashMLASparseImpl):
         if actual_num_heads is None:
             actual_num_heads = q.shape[1]
         padded_num_heads = (actual_num_heads + self.prefill_padding - 1) // self.prefill_padding * self.prefill_padding
-        use_small_heads = self._should_use_bf16_small_head_kernel(num_tokens, actual_num_heads)
+        use_small_heads = self._should_use_bf16_small_head_kernel(actual_num_heads)
         kernel_heads = actual_num_heads if use_small_heads else padded_num_heads
         # q_concat_buffer may already include the kernel-required padding.
         # The sink remains defined only for the real query heads.

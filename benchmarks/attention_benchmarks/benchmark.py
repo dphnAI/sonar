@@ -552,6 +552,23 @@ def main():
         help="FlashAttention split-K factor (0=auto heuristic, 1=disabled, >1=force N)",
     )
     parser.add_argument(
+        "--index-topk",
+        type=int,
+        default=None,
+        help=("Sparse MLA top-k width (default 2048). The padded FlashMLA baseline requires a multiple of 128."),
+    )
+    parser.add_argument(
+        "--flashmla-small-head-kernel",
+        choices=["native", "padded"],
+        default=None,
+        help=(
+            "Force the FlashMLA sparse small-head kernel for A/B "
+            "benchmarking: 'native' always uses the ETAP kernel, 'padded' "
+            "always pads 8/16/32 heads to 64. Default follows the production "
+            "dispatch."
+        ),
+    )
+    parser.add_argument(
         "--ncu-profile",
         action="store_true",
         default=False,
@@ -708,6 +725,10 @@ def main():
         args.sparse_mla_dense_mha_max_seq_len = yaml_config.get("sparse_mla_dense_mha_max_seq_len", None)
         args.sparse_mla_mha_variants = yaml_config.get("sparse_mla_mha_variants", args.sparse_mla_mha_variants)
         args.sparse_mla_masked_mha_max_seq_len = yaml_config.get("sparse_mla_masked_mha_max_seq_len", None)
+        if args.index_topk is None:
+            args.index_topk = yaml_config.get("index_topk", None)
+        if args.flashmla_small_head_kernel is None:
+            args.flashmla_small_head_kernel = yaml_config.get("flashmla_small_head_kernel", None)
 
         # Parameter sweep configuration
         if "parameter_sweep" in yaml_config:
@@ -1207,6 +1228,9 @@ def main():
             "kv_lora_rank": args.kv_lora_rank,
             "qk_nope_head_dim": args.qk_nope_head_dim,
             "qk_rope_head_dim": args.qk_rope_head_dim,
+            "index_topk": args.index_topk,
+            "flashmla_small_head_kernel": args.flashmla_small_head_kernel,
+            "sparse_mla_topk_pattern": args.sparse_mla_topk_pattern,
         }
         all_results = run_model_parameter_sweep(
             backends,
@@ -1233,6 +1257,9 @@ def main():
             "ncu_profile": args.ncu_profile,
             "warmup_ms": args.warmup_ms,
             "num_splits": args.num_splits,
+            "index_topk": args.index_topk,
+            "flashmla_small_head_kernel": args.flashmla_small_head_kernel,
+            "sparse_mla_topk_pattern": args.sparse_mla_topk_pattern,
         }
         all_results = run_parameter_sweep(backends, args.batch_specs, base_config_args, args.parameter_sweep, console)
 
@@ -1266,6 +1293,8 @@ def main():
                             ncu_profile=args.ncu_profile,
                             warmup_ms=args.warmup_ms,
                             num_splits=args.num_splits,
+                            index_topk=args.index_topk,
+                            flashmla_small_head_kernel=args.flashmla_small_head_kernel,
                         )
 
                         result = run_benchmark(config)
