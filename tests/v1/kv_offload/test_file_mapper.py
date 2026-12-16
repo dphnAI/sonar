@@ -5,9 +5,16 @@
 from types import SimpleNamespace
 from unittest.mock import MagicMock
 
-from sonar.v1.kv_offload.base import (
-    OffloadingSpec,
-    make_offload_key,
+import pytest
+
+from sonar.v1.kv_cache_layout import KVCacheLayout
+from sonar.v1.kv_offload.base import OffloadingSpec, make_offload_key
+from sonar.v1.kv_offload.config import (
+    OffloadingCacheConfig,
+    OffloadingConfig,
+    OffloadingGroupConfig,
+    OffloadingModelConfig,
+    OffloadingParallelConfig,
 )
 from sonar.v1.kv_offload.file_mapper import FileMapper
 
@@ -74,7 +81,7 @@ def test_get_file_name_full_structure():
     key = make_offload_key(block_hash, group_idx)
     path = fm.get_file_name(key)
 
-    expected_path = "/tmp/cache/test-model_2334d155d307_r3/000/10_g2/0001020304050607.bin"
+    expected_path = "/tmp/cache/test-model_7009c7b2fce1_r3/000/10_g2/0001020304050607.bin"
     assert path == expected_path
 
 
@@ -94,7 +101,13 @@ def test_get_run_config_fields():
         "pcp_size": 1,
         "dcp_size": 1,
         "dtype": "bfloat16",
-        "kv_cache_groups": [],
+        "kv_cache_layout": "LBNHC",
+        "kv_cache_groups": [
+            {
+                "tokens_per_block": 64,
+                "layer_names": ["layer0"],
+            }
+        ],
         "inference_engine": "sonar",
         "parallel_agnostic": False,
     }
@@ -155,6 +168,24 @@ def test_canonical_layout_changes_storage_namespace():
     hnd = make_mapper_from_offloading_spec(canonical_layout=True, kv_cache_layout="LBHNC")
     assert hnd.fields["canonical_format"] == "v2-hnd"
     assert len({direct.base_path, canonical.base_path, hnd.base_path}) == 3
+
+
+def test_direct_layout_separates_persistent_namespaces():
+    mappers = {layout: make_mapper_from_offloading_spec(kv_cache_layout=layout.name) for layout in KVCacheLayout}
+    assert len({fm.base_path for fm in mappers.values()}) == len(KVCacheLayout)
+    for layout, fm in mappers.items():
+        assert fm.fields["kv_cache_layout"] == layout.name
+
+
+def test_direct_layout_requires_resolved_layout():
+    with pytest.raises(ValueError, match="KV cache layout has not been resolved"):
+        make_mapper_from_offloading_spec(kv_cache_layout=None)
+
+
+def test_canonical_namespace_does_not_repeat_the_layout():
+    fm = make_mapper_from_offloading_spec(canonical_layout=True, kv_cache_layout="LBNHC")
+    assert fm.fields["canonical_format"] == "v2-nhd"
+    assert "kv_cache_layout" not in fm.fields
 
 
 # ---------------------------------------------------------------------------
