@@ -159,7 +159,17 @@ def test_namespace_isolates_processing_and_kernel_config(tmp_path, model_namespa
             }
         ).digest()
     )
-    assert base == model_namespace(config_options={"parallel_config": ParallelConfig(tensor_parallel_size=2)}).digest()
+    assert (
+        base
+        == model_namespace(
+            config_options={
+                "parallel_config": ParallelConfig(
+                    tensor_parallel_size=2,
+                    distributed_executor_backend="mp",
+                )
+            }
+        ).digest()
+    )
 
 
 def test_cache_key_includes_item_shape_and_identity() -> None:
