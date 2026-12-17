@@ -47,7 +47,7 @@ if TYPE_CHECKING:
     from sonar.v1.attention.backend import AttentionMetadata
     from sonar.v1.core.block_pool import BlockPool
     from sonar.v1.core.kv_cache_manager import KVCacheBlocks
-    from sonar.v1.kv_cache_interface import KVCacheConfig
+    from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheViews
     from sonar.v1.request import Request
 
 logger = init_logger(__name__)
@@ -216,7 +216,7 @@ class SimpleCPUOffloadConnector(KVConnectorBase_V1, SupportsHMA):
         if self.worker_handler is not None:
             self.worker_handler.shutdown()
 
-    def register_kv_caches(self, kv_caches: dict[str, torch.Tensor]) -> None:
+    def register_kv_caches(self, kv_caches: "KVCacheViews") -> None:
         if self.worker_handler is not None:
             self.worker_handler.register_kv_caches(kv_caches)
 

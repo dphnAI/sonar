@@ -46,7 +46,7 @@ from sonar.forward_context import ForwardContext
 from sonar.v1.attention.backend import AttentionMetadata
 from sonar.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager
 from sonar.v1.core.sched.output import SchedulerOutput
-from sonar.v1.kv_cache_interface import KVCacheConfig
+from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheViews
 from sonar.v1.kv_offload.factory import OffloadingSpecFactory
 from sonar.v1.metrics.cache_hit_source import CacheHitSource
 from sonar.v1.outputs import KVConnectorOutput
@@ -114,7 +114,7 @@ class OffloadingConnector(KVConnectorBase_V1, SupportsHMA):
         if self.connector_scheduler is not None:
             self.connector_scheduler.shutdown()
 
-    def register_kv_caches(self, kv_caches: dict[str, torch.Tensor]):
+    def register_kv_caches(self, kv_caches: KVCacheViews):
         assert self.connector_worker is not None
         self.connector_worker.register_kv_caches(kv_caches)
 

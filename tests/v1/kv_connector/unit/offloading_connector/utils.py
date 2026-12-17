@@ -424,21 +424,11 @@ class RequestRunner:
         self.worker_connector = OffloadingConnector(sonar_config, KVConnectorRole.WORKER, kv_cache_config)
 
         # register worker kv_caches to enable OffloadingWorker creations
-        kv_caches: dict[str, torch.Tensor] = {}
-        for group in kv_cache_groups:
-            spec = uniform_spec(group)
-            assert isinstance(spec, AttentionSpec)
-            for layer_name in group.layer_names:
-                # Shape follows FlashAttention layout:
-                # Shape: (num_blocks, 2, block_size, num_kv_heads, head_size)
-                kv_caches[layer_name] = torch.empty(
-                    num_gpu_blocks,
-                    2,
-                    spec.block_size,
-                    spec.num_kv_heads,
-                    spec.head_size,
-                    dtype=spec.dtype,
-                )
+        kv_caches = allocate_kv_cache(
+            kv_cache_config,
+            torch.device("cpu"),
+            sonar_config.cache_config.get_resolved_kv_cache_layout(),
+        )
 
         with set_current_sonar_config(sonar_config):
             self.worker_connector.register_kv_caches(kv_caches)

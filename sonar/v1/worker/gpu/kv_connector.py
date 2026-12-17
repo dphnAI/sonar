@@ -25,6 +25,7 @@ from sonar.forward_context import (
 )
 from sonar.logger import init_logger
 from sonar.utils.torch_utils import current_stream
+from sonar.v1.kv_cache_interface import KVCacheViews
 from sonar.v1.outputs import (
     EMPTY_MODEL_RUNNER_OUTPUT,
     AsyncModelRunnerOutput,
@@ -133,7 +134,7 @@ class ActiveKVConnector(KVConnector):
         self,
         sonar_config: SonarConfig,
         kv_cache_config: "KVCacheConfig",
-        kv_caches_dict: dict[str, torch.Tensor],
+        kv_caches_dict: KVCacheViews,
         output_copy_stream: torch.Stream,
     ):
         self.sonar_config = sonar_config
@@ -447,7 +448,7 @@ NO_OP_KV_CONNECTOR = KVConnector()
 def get_kv_connector(
     sonar_config: SonarConfig,
     kv_cache_config: "KVCacheConfig",
-    kv_caches_dict: dict[str, torch.Tensor],
+    kv_caches_dict: KVCacheViews,
     output_copy_stream: torch.Stream,
 ) -> KVConnector:
     if not has_kv_transfer_group():

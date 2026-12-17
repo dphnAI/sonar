@@ -62,10 +62,8 @@ from sonar.distributed.kv_transfer.kv_connector.v1.nixl.metadata import (
 from sonar.logger import init_logger
 
 if TYPE_CHECKING:
-    import torch
-
     from sonar.config import SonarConfig
-    from sonar.v1.kv_cache_interface import KVCacheConfig
+    from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheViews
 
 logger = init_logger(__name__)
 
@@ -152,7 +150,7 @@ class NixlPushConnectorWorker(NixlBaseConnectorWorker):
 
     # --- Lifecycle ----------------------------------------------------- #
 
-    def register_kv_caches(self, kv_caches: dict[str, "torch.Tensor"]):
+    def register_kv_caches(self, kv_caches: "KVCacheViews"):
         super().register_kv_caches(kv_caches)
         if self._mixed_mem_types:
             raise NotImplementedError("NixlPushConnector does not support mixed-memory KV caches")

@@ -68,7 +68,7 @@ if TYPE_CHECKING:
     from sonar.forward_context import ForwardContext
     from sonar.v1.core.block_pool import BlockPool
     from sonar.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager
-    from sonar.v1.kv_cache_interface import KVCacheConfig
+    from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheViews
     from sonar.v1.request import Request
 
 # s_tensor_list, d_tensor_list, s_indices, d_indices, direction
@@ -384,12 +384,14 @@ class KVConnectorBase_V1(ABC):
         """
         return self._connector_metadata is not None
 
-    def register_kv_caches(self, kv_caches: dict[str, torch.Tensor]):
+    def register_kv_caches(self, kv_caches: "KVCacheViews"):
         """Initialize with the KV caches. Useful for pre-registering the
         KV Caches in the KVConnector (e.g. for NIXL).
 
         Args:
-            kv_caches: dictionary of layer names, kv cache
+            kv_caches: the per-layer cache views by layer name, with the
+                memory they view (`memory`): what to register and where each
+                layer's pages are in it.
 
         """
         return

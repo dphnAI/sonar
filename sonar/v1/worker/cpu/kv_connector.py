@@ -2,8 +2,6 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from typing import TYPE_CHECKING, Any
 
-import torch
-
 from sonar.config import SonarConfig
 from sonar.distributed.kv_transfer import (
     get_kv_transfer_group,
@@ -16,6 +14,7 @@ from sonar.forward_context import (
     is_forward_context_available,
     set_forward_context,
 )
+from sonar.v1.kv_cache_interface import KVCacheViews
 from sonar.v1.outputs import (
     EMPTY_MODEL_RUNNER_OUTPUT,
     KVConnectorOutput,
@@ -55,7 +54,7 @@ class KVConnector:
 
 
 class ActiveKVConnector(KVConnector):
-    def __init__(self, sonar_config: SonarConfig, kv_caches_dict: dict[str, torch.Tensor]):
+    def __init__(self, sonar_config: SonarConfig, kv_caches_dict: KVCacheViews):
         self.sonar_config = sonar_config
         self.kv_connector = get_kv_transfer_group()
         # Register kv caches with KV Connector if applicable.
@@ -160,7 +159,7 @@ class ActiveKVConnector(KVConnector):
 NO_OP_KV_CONNECTOR = KVConnector()
 
 
-def get_kv_connector(sonar_config: SonarConfig, kv_caches_dict: dict[str, torch.Tensor]) -> KVConnector:
+def get_kv_connector(sonar_config: SonarConfig, kv_caches_dict: KVCacheViews) -> KVConnector:
     if not has_kv_transfer_group():
         # No-op connector.
         return NO_OP_KV_CONNECTOR
