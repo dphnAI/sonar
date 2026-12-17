@@ -30,6 +30,7 @@ from sonar.config.cache import CacheConfig
 from sonar.config.kernel import KernelConfig
 from sonar.config.load import LoadConfig
 from sonar.config.model import ModelConfig
+from sonar.config.parallel import ParallelConfig
 from sonar.config.quantization import (
     QUANT_KEY_NAMES,
     QuantizationConfigArgs,
@@ -37,6 +38,7 @@ from sonar.config.quantization import (
     resolve_quantization_config,
 )
 from sonar.config.sonar import SonarConfig
+from sonar.engine.arg_utils import EngineArgs
 from sonar.forward_context import set_forward_context
 from sonar.model_executor.kernels import linear as linear_kernels
 from sonar.model_executor.kernels.linear import LinearKernelOracle
@@ -749,8 +751,9 @@ def test_online_activation_only_spec_raises(tmp_path, quantization_config) -> No
         {"linear": "fp8_per_tensor"},
         {"targets": {"*o_proj": "fp8_per_tensor"}},
         {"targets": {"*experts*": {"weight": "mxfp4", "activation": "mxfp8"}}},
+        {"lm_head": "fp8_per_channel"},
     ],
-    ids=["linear", "targets_shorthand", "targets_spec"],
+    ids=["linear", "targets_shorthand", "targets_spec", "lm_head"],
 )
 def test_unquantized_checkpoint_weight_config_selects_online(tmp_path, quantization_config) -> None:
     """Weight specs on an unquantized checkpoint need no `--quantization online`."""
@@ -778,6 +781,41 @@ def test_unquantized_checkpoint_config_without_weights_raises(tmp_path, quantiza
     _write_minimal_llama_config(tmp_path)
     with pytest.raises(ValueError, match="quantizes no weights"):
         ModelConfig(model=str(tmp_path), quantization_config=quantization_config)
+
+
+@pytest.mark.parametrize(
+    ("speculative_config", "error"),
+    [
+        (None, "requires --speculative-config"),
+        (
+            {"method": "ngram", "num_speculative_tokens": 2},
+            "draft_lm_head_quantization is not supported with speculative method",
+        ),
+        (
+            {
+                "method": "ngram",
+                "num_speculative_tokens": 2,
+                "draft_lm_head_quantization": "nvfp4",
+            },
+            "mutually exclusive",
+        ),
+    ],
+    ids=["no_speculation", "forwarded", "both_set"],
+)
+def test_draft_lm_head_forwards_to_speculative_config(tmp_path, speculative_config, error) -> None:
+    """`draft_lm_head` leaves the target unquantized and is validated as
+    `speculative_config.draft_lm_head_quantization`."""
+    _write_minimal_llama_config(tmp_path)
+    engine_args = EngineArgs(
+        model=str(tmp_path),
+        quantization_config={"draft_lm_head": "fp8_per_channel"},
+        speculative_config=speculative_config,
+    )
+    model_config = engine_args.create_model_config()
+    assert model_config.quantization is None
+    assert model_config.quantization_config is None
+    with pytest.raises(ValueError, match=error):
+        engine_args.create_speculative_config(model_config, ParallelConfig())
 
 
 @pytest.mark.parametrize(
@@ -2904,6 +2942,16 @@ def test_online_quantization_targets_ignore_collision() -> None:
             "weight_only",
         ),
         (QuantizationConfigArgs(targets={"lm_head": "fp8_per_channel"}), "w8a8"),
+        (QuantizationConfigArgs(lm_head="fp8_per_channel"), "w8a8"),
+        (
+            QuantizationConfigArgs(lm_head={"weight": "fp8_per_channel_static", "activation": None}),
+            "weight_only",
+        ),
+        (QuantizationConfigArgs(lm_head="fp8_per_tensor"), "unsupported"),
+        (
+            QuantizationConfigArgs(lm_head="fp8_per_channel", ignore=["lm_head"]),
+            None,
+        ),
         (QuantizationConfigArgs(targets={"lm_head": "fp8_per_tensor"}), "unsupported"),
         (
             QuantizationConfigArgs(targets={"lm_head": "fp8_per_block"}),
@@ -2919,6 +2967,10 @@ def test_online_quantization_targets_ignore_collision() -> None:
     ids=[
         "targets_weight_only_spec",
         "targets_per_channel",
+        "lm_head_per_channel",
+        "lm_head_weight_only_spec",
+        "lm_head_per_tensor",
+        "lm_head_ignored",
         "targets_per_tensor",
         "targets_per_block",
         "linear_spec",
@@ -2926,9 +2978,11 @@ def test_online_quantization_targets_ignore_collision() -> None:
         "broad_target_ignored_head",
     ],
 )
-def test_online_quantization_lm_head_needs_explicit_target(args: QuantizationConfigArgs, expected: str | None) -> None:
-    """The lm_head is quantized online only when a target names it; the
-    scheme is the one the linear layers use for that name."""
+def test_online_quantization_lm_head_needs_explicit_selection(
+    args: QuantizationConfigArgs, expected: str | None
+) -> None:
+    """The lm_head is quantized online only by `lm_head` or a target naming it;
+    the scheme is the one the linear layers use for that name."""
     config = OnlineQuantizationConfig(args)
     if expected == "unsupported":
         # Only per-channel FP8 is validated on the padded, sharded vocab.

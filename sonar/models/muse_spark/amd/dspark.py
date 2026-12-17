@@ -16,7 +16,7 @@ from sonar.model_executor.layers.linear import LinearBase, ReplicatedLinear
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
 from sonar.model_executor.layers.quantization.online.lm_head import (
     lm_head_padding_size,
-    lm_head_quant_method,
+    lm_head_quant_config,
 )
 from sonar.model_executor.layers.vocab_parallel_embedding import (
     DEFAULT_VOCAB_PADDING_SIZE,
@@ -186,10 +186,9 @@ class MuseSparkDSparkModel(DFlashQwen3Model):
             config.draft_vocab_size,
             config.markov_rank,
             prefix=maybe_prefix(prefix, "markov_head"),
-            quant_config=self.quant_config,
             # The Markov head is a second vocabulary head; quantize it like the
             # lm_head.
-            quant_method=(None if head_quantization is None else lm_head_quant_method(head_quantization)),
+            quant_config=(self.quant_config if head_quantization is None else lm_head_quant_config(head_quantization)),
         )
         self.confidence_head: DSparkConfidenceHead | None = None
         if config.enable_confidence_head:
@@ -341,7 +340,7 @@ class MuseSparkDSparkForCausalLM(Qwen3DSparkForCausalLM):
                 else lm_head_padding_size(get_tensor_model_parallel_world_size())
             ),
             prefix=maybe_prefix(prefix, "lm_head"),
-            quant_method=(None if lm_head_quantization is None else lm_head_quant_method(lm_head_quantization)),
+            quant_config=(None if lm_head_quantization is None else lm_head_quant_config(lm_head_quantization)),
         )
         self.logits_processor = LogitsProcessor(self.config.draft_vocab_size)
         self.target_vocab_size = sonar_config.model_config.get_vocab_size()

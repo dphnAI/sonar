@@ -83,7 +83,7 @@ logger = init_logger(__name__)
 def _quantizes_weights(args: QuantizationConfigArgs | None) -> bool:
     """Whether `args` quantizes any weights (not only activations)."""
     return args is not None and (
-        any(spec is not None and spec.weight is not None for spec in (args.linear, args.moe))
+        any(spec is not None and spec.weight is not None for spec in (args.linear, args.moe, args.lm_head))
         or any(isinstance(target, str) or target.weight is not None for target in (args.targets or {}).values())
     )
 
@@ -1493,7 +1493,8 @@ class ModelConfig:
                 raise ValueError(
                     "quantization_config quantizes no weights and the checkpoint "
                     "is not quantized, so it would have no effect. Give a weight "
-                    "spec in `linear`, `moe` or `targets`, or set `quantization`."
+                    "spec in `linear`, `moe`, `lm_head` or `targets`, or set "
+                    "`quantization`."
                 )
             self.quantization = "online"
             self.quantization_config = online_args

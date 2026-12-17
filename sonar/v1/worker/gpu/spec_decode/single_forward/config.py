@@ -3,6 +3,10 @@
 import math
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from sonar.config.quantization import QuantSpec
+from sonar.model_executor.layers.quantization.utils.quant_utils import (
+    kFp8StaticChannelSym,
+)
 from sonar.platforms import current_platform
 from sonar.v1.worker.gpu.spec_decode.speculator_config import SpeculatorConfig
 
@@ -159,7 +163,7 @@ class SingleForwardSpeculatorConfig(SpeculatorConfig):
         if spec.num_speculative_tokens is None:
             spec.num_speculative_tokens = cls.NUM_SPECULATIVE_TOKENS
         if spec.draft_lm_head_quantization is None and _fp8_draft_heads_default():
-            spec.draft_lm_head_quantization = "fp8"
+            spec.draft_lm_head_quantization = QuantSpec(weight=kFp8StaticChannelSym)
         # Greedy drafts verified against sampled targets accept far less;
         # greedy requests (temperature 0) still verify greedily
         if spec.draft_sample_method == "greedy":
