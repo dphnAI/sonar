@@ -62,11 +62,18 @@ class SpeculatorCudaGraphManager(CudaGraphManager):
                 sonar_max_batch_size=self.max_num_reqs,
                 sonar_num_speculative_tokens=self.sonar_config.num_speculative_tokens,
             )
+            # K follows the unpadded scheduled request count, so one graph
+            # size can need several widths.
+            reachable = {
+                (desc, k) for table in self._decode_descs.values() for desc, k in zip(table, dense_schedule) if k > 1
+            }
+            widths = sorted(set(dense_schedule), reverse=True)
             self._capture_descs = {
                 mode: [
                     SpeculatorBatchDescriptor(**vars(desc), num_speculative_tokens=k)
                     for desc in descs
-                    for k in sorted(set(dense_schedule) - {0, 1}, reverse=True)
+                    for k in widths
+                    if (desc, k) in reachable
                 ]
                 for mode, descs in self._capture_descs.items()
             }
