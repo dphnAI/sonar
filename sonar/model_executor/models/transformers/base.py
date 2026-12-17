@@ -318,9 +318,13 @@ class Base(
         `_create_attention_instances` are used
         - Sets the dtype to the default torch dtype set by Sonar because Transformers
         uses the config dtype when creating the model
+        - Copies `tie_word_embeddings` to the text config if the top-level config has
+        it, as `SonarConfig.with_hf_config` does for native multimodal models
         """
         self.text_config._attn_implementation = SONAR_ATTN_IMPL
         self.config.dtype = torch.get_default_dtype()
+        if hasattr(self.config, "tie_word_embeddings"):
+            self.text_config.tie_word_embeddings = self.config.tie_word_embeddings
 
     @contextmanager
     def _mark_model_components(self, sonar_config: "SonarConfig"):
@@ -496,10 +500,7 @@ class Base(
 
     def _get_tie_word_embeddings(self):
         """Check if the model has tied word embeddings."""
-        # Models created with Transformers v4 and v5 will store this in different places
-        return model_should_use_tied_lm_head(self.text_config, self.quant_config) or model_should_use_tied_lm_head(
-            self.config, self.quant_config
-        )
+        return getattr(self.text_config, "tie_word_embeddings", False)
 
     def pipeline_parallel(self):
         """Apply the model's pipeline parallelization plan."""
