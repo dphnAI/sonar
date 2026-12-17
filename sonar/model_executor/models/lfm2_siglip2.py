@@ -17,6 +17,7 @@ from sonar.compilation.decorators import (
 from sonar.distributed import get_tensor_model_parallel_world_size
 from sonar.model_executor.layers.activation import get_act_fn
 from sonar.model_executor.layers.attention import MMEncoderAttention
+from sonar.model_executor.layers.fusion.mm_input_norm import IdentityInputNorm
 from sonar.model_executor.layers.linear import (
     ColumnParallelLinear,
     QKVParallelLinear,
@@ -33,9 +34,14 @@ from .vision import (
 
 
 class Siglip2VisionEmbeddings(nn.Module):
-    def __init__(self, config: Siglip2VisionConfig):
+    def __init__(
+        self,
+        config: Siglip2VisionConfig,
+        input_norm: nn.Module | None = None,
+    ):
         super().__init__()
         self.config = config
+        self.input_norm = input_norm if input_norm is not None else IdentityInputNorm()
         self.embed_dim = config.hidden_size
         self.patch_size = config.patch_size
         self.patch_embedding = ReplicatedLinear(
@@ -121,7 +127,11 @@ class Siglip2VisionEmbeddings(nn.Module):
             packed_pos_embeds = pos_embeds
 
         target_dtype = self.patch_embedding.weight.dtype
-        patch_embeds = self.patch_embedding(pixel_values_flat.to(dtype=target_dtype))
+        # Patches are channel-last, so normalize per pixel.
+        pixel_values_flat = self.input_norm(pixel_values_flat.reshape(-1, self.config.num_channels), target_dtype).view(
+            pixel_values_flat.shape
+        )
+        patch_embeds = self.patch_embedding(pixel_values_flat)
         embeddings = patch_embeds + packed_pos_embeds
         return embeddings.unsqueeze(0)
 
@@ -425,11 +435,12 @@ class Siglip2VisionTransformer(nn.Module):
         num_hidden_layers_override: int | None = None,
         require_post_norm: bool | None = None,
         prefix: str = "",
+        input_norm: nn.Module | None = None,
     ):
         super().__init__()
         embed_dim = config.hidden_size
         self.config = config
-        self.embeddings = Siglip2VisionEmbeddings(config)
+        self.embeddings = Siglip2VisionEmbeddings(config, input_norm=input_norm)
         self.encoder = Siglip2Encoder(
             config,
             quant_config=quant_config,
@@ -513,6 +524,7 @@ class Siglip2Model(torch.nn.Module):
         num_hidden_layers_override: int | None = None,
         require_post_norm: bool | None = None,
         prefix: str = "",
+        input_norm: nn.Module | None = None,
     ):
         super().__init__()
 
@@ -522,6 +534,7 @@ class Siglip2Model(torch.nn.Module):
             num_hidden_layers_override=num_hidden_layers_override,
             require_post_norm=require_post_norm,
             prefix=maybe_prefix(prefix, "vision_model"),
+            input_norm=input_norm,
         )
         if self.vision_model.post_layernorm is None:
             self.hf_to_sonar_mapper = self.hf_to_sonar_mapper | WeightsMapper(
