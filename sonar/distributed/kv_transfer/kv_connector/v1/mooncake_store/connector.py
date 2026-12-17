@@ -52,7 +52,7 @@ from sonar.v1.request import Request
 from .data import MooncakeStoreConnectorMetadata
 from .metrics import MooncakeStoreConnectorStats, MooncakeStorePromMetrics
 from .scheduler import MooncakeStoreScheduler
-from .worker import MooncakeStoreWorker
+from .worker import MooncakeStoreWorker, _is_mla_group
 
 
 class MooncakeStoreKVEvents(KVConnectorKVEvents):
@@ -155,6 +155,7 @@ class MooncakeStoreConnector(KVConnectorBase_V1, SupportsHMA):
     def _validate_kv_cache_config(sonar_config: SonarConfig, kv_cache_config: KVCacheConfig) -> None:
         from sonar.v1.core.single_type_kv_cache_manager import (
             CrossAttentionManager,
+            FullAttentionManager,
             MambaManager,
         )
 
@@ -162,18 +163,22 @@ class MooncakeStoreConnector(KVConnectorBase_V1, SupportsHMA):
         store_group_ids = kv_cache_config.prefix_cacheable_group_ids
         if not store_group_ids:
             raise ValueError("MooncakeStore requires at least one prefix-cacheable KV cache group")
+        pcp = sonar_config.parallel_config.prefill_context_parallel_size
+        hybrid_pcp = len(store_group_ids) > 1 and pcp > 1
         for group_id in store_group_ids:
-            config = kv_cache_config.kv_cache_groups[group_id].manager_config
+            group = kv_cache_config.kv_cache_groups[group_id]
+            config = group.manager_config
             if issubclass(config.manager_cls, CrossAttentionManager):
                 unsupported.append(f"group {group_id}: cross-attention")
             params = config.params
             if isinstance(params, MambaManager.Params) and not params.enable_prefix_caching:
                 unsupported.append(f"group {group_id}: Mamba without prefix caching")
-        pcp = sonar_config.parallel_config.prefill_context_parallel_size
-        transfer = sonar_config.kv_transfer_config
-        frontier = transfer is not None and transfer.kv_connector_extra_config.get("frontier_write_through", False)
-        if len(store_group_ids) > 1 and pcp > 1 and not frontier:
-            unsupported.append(f"PCP > 1 (pcp={pcp}) with hybrid attention")
+            if hybrid_pcp and not (
+                _is_mla_group(group) and (issubclass(config.manager_cls, FullAttentionManager) or not group.dcp_sharded)
+            ):
+                unsupported.append(
+                    f"group {group_id}: PCP > 1 (pcp={pcp}) requires full or replicated sliding-window MLA"
+                )
         if unsupported:
             raise ValueError("MooncakeStoreConnector does not support: " + "; ".join(unsupported))
 
