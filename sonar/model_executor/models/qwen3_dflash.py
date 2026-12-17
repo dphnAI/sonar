@@ -22,6 +22,8 @@ from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.attention.attention import get_attention_context
 from sonar.model_executor.layers.layernorm import RMSNorm
 from sonar.model_executor.layers.linear import (
+    ColumnParallelLinear,
+    LinearBase,
     QKVParallelLinear,
     ReplicatedLinear,
     RowParallelLinear,
@@ -132,6 +134,41 @@ def _get_dflash_fc_input_size(sonar_config: SonarConfig) -> int:
     num_features_to_use = len(aux_layers) if aux_layers else config.num_hidden_layers
     target_hidden_size = getattr(config, "target_hidden_size", None) or config.hidden_size
     return target_hidden_size * num_features_to_use
+
+
+def dflash_context_fc(
+    input_size: int,
+    output_size: int,
+    quant_config: QuantizationConfig | None,
+    prefix: str,
+    params_dtype: torch.dtype | None = None,
+) -> LinearBase:
+    """The context projection `fc` (concatenated target aux states -> draft
+    hidden). Every TP rank holds the same rows, so on ROCm with TP > 1 an
+    unquantized fc is column-parallel: each rank loads and computes its slice of
+    the output features, which are all-gathered. A quantized fc stays
+    replicated, as its weight blocks need not align with the TP slices."""
+    tp_size = get_tensor_model_parallel_world_size()
+    if current_platform.is_rocm() and quant_config is None and tp_size > 1 and output_size % tp_size == 0:
+        return ColumnParallelLinear(
+            input_size,
+            output_size,
+            bias=False,
+            gather_output=True,
+            params_dtype=params_dtype,
+            quant_config=quant_config,
+            prefix=prefix,
+            return_bias=False,
+        )
+    return ReplicatedLinear(
+        input_size,
+        output_size,
+        bias=False,
+        params_dtype=params_dtype,
+        quant_config=quant_config,
+        prefix=prefix,
+        return_bias=False,
+    )
 
 
 def _resolve_layer_attention(config: Qwen3Config, layer_idx: int) -> tuple[int | None, bool]:
@@ -598,16 +635,12 @@ class DFlashQwen3Model(nn.Module):
             ]
         )
         if self.use_aux_hidden_state:
-            self.fc = ReplicatedLinear(
-                input_size=_get_dflash_fc_input_size(
-                    sonar_config,
-                ),
-                output_size=self.config.hidden_size,
-                bias=False,
+            self.fc = dflash_context_fc(
+                _get_dflash_fc_input_size(sonar_config),
+                self.config.hidden_size,
+                self.quant_config,
+                maybe_prefix(prefix, "fc"),
                 params_dtype=sonar_config.model_config.dtype,
-                quant_config=self.quant_config,
-                prefix=maybe_prefix(prefix, "fc"),
-                return_bias=False,
             )
         self.hidden_norm = RMSNorm(
             self.config.hidden_size,
