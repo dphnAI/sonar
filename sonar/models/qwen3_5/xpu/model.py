@@ -703,6 +703,7 @@ class Qwen3_5ForConditionalGeneration(Qwen3VLForConditionalGeneration, IsHybrid)
             self.language_model = Qwen3_5ForCausalLM(
                 sonar_config=sonar_config, prefix=maybe_prefix(prefix, "language_model")
             )
+        self._init_marker_embed_tokens(sonar_config, prefix, use_quant_config=False)
 
         self.make_empty_intermediate_tensors = (  # type: ignore[method-assign]
             self.language_model.make_empty_intermediate_tensors
@@ -890,6 +891,7 @@ class Qwen3_5MoeForConditionalGeneration(Qwen3_5ForConditionalGeneration, Qwen3_
             self.language_model = Qwen3_5MoeForCausalLM(
                 sonar_config=sonar_config, prefix=maybe_prefix(prefix, "language_model")
             )
+        self._init_marker_embed_tokens(sonar_config, prefix, use_quant_config=False)
 
         self.make_empty_intermediate_tensors = (  # type: ignore[method-assign]
             self.language_model.make_empty_intermediate_tensors
