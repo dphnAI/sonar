@@ -42,9 +42,9 @@ if os.environ.get("SONAR_TEST_REQUIRE_REPLAYSSM") == "1":
     if (
         not current_platform.is_cuda()
         or current_platform.device_count() < required_gpus
-        or any(current_platform.get_device_total_memory(device) < 40_000_000_000 for device in range(required_gpus))
+        or any(current_platform.get_device_total_memory(device) < 24_000_000_000 for device in range(required_gpus))
     ):
-        raise RuntimeError(f"Dedicated ReplaySSM CI requires {required_gpus} CUDA GPU(s) with at least 40 GB each")
+        raise RuntimeError(f"Dedicated ReplaySSM CI requires {required_gpus} CUDA GPU(s) with at least 24 GB each")
 
 # Mamba2 (Nemotron) and GDN (Qwen3.5, Qwen4Exp) hybrids.
 MAMBA2_MODEL = "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16"
@@ -61,12 +61,12 @@ qwen4_exp_marks = [
         reason="The NVFP4 checkpoint needs Blackwell",
     ),
 ]
-FLASHINFER_MODELS = [pytest.param(MAMBA2_MTP_MODEL, marks=[large_gpu_mark(min_gb=40), requires_flashinfer])]
+FLASHINFER_MODELS = [pytest.param(MAMBA2_MTP_MODEL, marks=[large_gpu_mark(min_gb=24), requires_flashinfer])]
 MODELS = [
-    pytest.param(MAMBA2_MODEL, marks=large_gpu_mark(min_gb=40)),
+    pytest.param(MAMBA2_MODEL, marks=large_gpu_mark(min_gb=24)),
 ]
 GDN_MODELS = [
-    pytest.param(GDN_MODEL, marks=large_gpu_mark(min_gb=40)),
+    pytest.param(GDN_MODEL, marks=large_gpu_mark(min_gb=24)),
     pytest.param(QWEN4_EXP_MODEL, marks=qwen4_exp_marks),
 ]
 
@@ -174,7 +174,7 @@ _GDN_TASKS = [
 GDN_BATCH_PROMPTS = [t.format(s) for t in _GDN_TASKS for s in _GDN_SUBJECTS]
 
 
-@large_gpu_mark(min_gb=40)
+@large_gpu_mark(min_gb=24)
 @pytest.mark.parametrize("num_speculative_tokens", [3, 7], ids=["mtp3", "mtp7"])
 def test_replayssm_gdn_spec_decode_matches_baseline(sonar_runner, num_speculative_tokens):
     _check_replayssm_parity(
@@ -187,7 +187,7 @@ def test_replayssm_gdn_spec_decode_matches_baseline(sonar_runner, num_speculativ
     )
 
 
-@large_gpu_mark(min_gb=40)
+@large_gpu_mark(min_gb=24)
 @pytest.mark.parametrize("state_dtype", ["float32", "bfloat16"])
 def test_replayssm_gdn_spec_decode_batch48_matches_baseline(sonar_runner, state_dtype):
     _check_replayssm_parity(
@@ -564,7 +564,7 @@ def test_triton_replayssm_prefix_hit_inside_block_matches_baseline(sonar_runner,
 
 @requires_flashinfer
 @requires_flashinfer_replayssm_materialization
-@large_gpu_mark(min_gb=40)
+@large_gpu_mark(min_gb=24)
 def test_flashinfer_replayssm_prefix_cache_mtp(sonar_runner):
     _check_replayssm_prefix_caching(
         sonar_runner,
@@ -656,7 +656,7 @@ def _generate_with_preemption(llm, block_size: int):
 
 @requires_flashinfer
 @requires_flashinfer_replayssm_materialization
-@large_gpu_mark(min_gb=40)
+@large_gpu_mark(min_gb=24)
 @pytest.mark.usefixtures("enable_pickle")
 def test_flashinfer_replayssm_mtp_preemption_and_boundary_reuse(sonar_runner):
     """Compare accepted history after preemption with a fresh uncached reference."""
