@@ -60,11 +60,6 @@ try:
 except ImportError as e:
     logger.warning("Failed to import from sonar._C_stable_libtorch with %r", e)
 
-try:
-    import sonar._rocm_C  # noqa: F401
-except ImportError as e:
-    log_extension_import_failure("sonar._rocm_C", e, target_logger=logger)
-
 # Models not supported by ROCm.
 _ROCM_UNSUPPORTED_MODELS: list[str] = []
 
@@ -681,10 +676,6 @@ class RocmPlatform(Platform):
         # Not super().import_kernels(): sonar._C isn't built on ROCm.
         with contextlib.suppress(ImportError):
             import sonar._moe_C_stable_libtorch  # noqa: F401
-
-        # Import ROCm-specific extension
-        with contextlib.suppress(ImportError):
-            import sonar._rocm_C  # noqa: F401
 
     @classmethod
     def check_runner_kv_caches_multi_layer(cls) -> None:

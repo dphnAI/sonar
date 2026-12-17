@@ -929,7 +929,7 @@ RUN cp .buildkite/scripts/hardware_ci/amd_ci_fast_exit.py \
 
 FROM test AS test-smoke
 # torchao must stay off the default path (see build_torchao).
-RUN --network=none python3 -c "import sonar, sonar._C_stable_libtorch, sonar._rocm_C; print(sonar.__version__)" \
+RUN --network=none python3 -c "import sonar, sonar._C_stable_libtorch; print(sonar.__version__)" \
     && python3 -c "import importlib.util as u; assert u.find_spec('torchao') is None, 'torchao is on the default path'" \
     && PYTHONPATH=/opt/quantization-deps python3 -c "import importlib.util as u; assert u.find_spec('torchao')"
 

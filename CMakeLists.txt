@@ -294,9 +294,10 @@ endif()
 #
 # Compress the offloaded device binaries for ROCm.
 #
-# The 9-arch release build packs ~2 GiB of .hip_fatbin into _rocm_C.abi3.so,
-# which pushes the module past the 2 GiB reach of the 32-bit PC-relative
-# relocations in crtbegin's .text and makes both mold and lld fail with
+# The 9-arch release build packed ~2 GiB of .hip_fatbin into _rocm_C.abi3.so
+# (whose kernels are now in _C_stable_libtorch.abi3.so), which pushed the
+# module past the 2 GiB reach of the 32-bit PC-relative relocations in
+# crtbegin's .text and made both mold and lld fail with
 # "relocation R_X86_64_PC32 against .eh_frame out of range". Every ROCm
 # extension has the same limit. --offload-compress keeps the device debug info
 # (so the RelWithDebInfo build type is unchanged) while shrinking the fatbin
@@ -1102,6 +1103,46 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
       "csrc/rocm/attention_dispatch.cu"
       ${SONAR_ATTENTION_PAGED_ATTN_SRC})
 
+    # RDNA kernels. The SONAR_ROCM_GFX* and SONAR_ROCM_RDNA_ATTN definitions set
+    # on _C_stable_libtorch below gate their registrations.
+    set(SONAR_ROCM_HAS_GFX1100 OFF)
+    if(SONAR_GPU_ARCHES MATCHES "gfx1100")
+      set(SONAR_ROCM_HAS_GFX1100 ON)
+      list(APPEND SONAR_STABLE_EXT_SRC
+        "csrc/rocm/q_gemm_rdna3.cu"
+        "csrc/rocm/q_gemm_rdna3_wmma.cu"
+        "csrc/rocm/moe_q_gemm_rdna3.cu"
+        "csrc/rocm/moe_q4_wmma_rdna3.cu"
+        "csrc/rocm/mxfp4_w4a8_gemv_rdna3.cu")
+    endif()
+
+    set(SONAR_ROCM_HAS_GFX115X OFF)
+    if(SONAR_GPU_ARCHES MATCHES "gfx115[0-3]")
+      set(SONAR_ROCM_HAS_GFX115X ON)
+      list(APPEND SONAR_STABLE_EXT_SRC
+        "csrc/rocm/rdna35_gdn_chunked.cu")
+    endif()
+
+    # The W4A8 MoE decode kernel supports every gfx11 GPU (gfx1100-gfx1103,
+    # gfx1150, gfx1151), so it does not need gfx1100 in the target list.
+    set(SONAR_ROCM_HAS_GFX11 OFF)
+    if(SONAR_GPU_ARCHES MATCHES "gfx11[0-9]+")
+      set(SONAR_ROCM_HAS_GFX11 ON)
+      list(APPEND SONAR_STABLE_EXT_SRC
+        "csrc/rocm/moe_w4a8_decode_rdna3.cu")
+    endif()
+
+    # RDNA attention kernels (gfx1150, gfx1151, gfx1152, gfx1153; RDNA4: gfx1200,
+    # gfx1201): the registry here, the kernels in the object libraries linked
+    # into _C_stable_libtorch below.
+    set(SONAR_ROCM_HAS_RDNA_ATTN OFF)
+    include(cmake/rocm_rdna_attn.cmake)
+    rdna_attn_targets(SONAR_RDNA_ATTN_TARGETS)
+    if(SONAR_RDNA_ATTN_TARGETS)
+      set(SONAR_ROCM_HAS_RDNA_ATTN ON)
+      list(APPEND SONAR_STABLE_EXT_SRC "csrc/rocm/rdna_registry.cu")
+    endif()
+
     # Registrations of the ROCm ops built into _C_stable_libtorch, in the
     # _rocm_C namespace.
     list(APPEND SONAR_STABLE_EXT_SRC "csrc/rocm/torch_bindings_stable.cpp")
@@ -1144,6 +1185,21 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
     target_link_libraries(_C_stable_libtorch PRIVATE octave_rdna4)
     message(STATUS
       "Building RDNA4 Octave ops for ${SONAR_OCTAVE_RDNA4_ARCHES}")
+  endif()
+  # These gate the RDNA registrations in rocm/torch_bindings_stable.cpp.
+  if(SONAR_ROCM_HAS_GFX1100)
+    target_compile_definitions(_C_stable_libtorch PRIVATE SONAR_ROCM_GFX1100)
+  endif()
+  if(SONAR_ROCM_HAS_GFX115X)
+    target_compile_definitions(_C_stable_libtorch PRIVATE SONAR_ROCM_GFX115X)
+  endif()
+  if(SONAR_ROCM_HAS_RDNA_ATTN)
+    # Also brings the SONAR_RDNA_ATTN_<arch> definitions rdna_registry.cu reads.
+    target_link_libraries(_C_stable_libtorch PRIVATE ${SONAR_RDNA_ATTN_TARGETS})
+    target_compile_definitions(_C_stable_libtorch PRIVATE SONAR_ROCM_RDNA_ATTN)
+  endif()
+  if(SONAR_ROCM_HAS_GFX11)
+    target_compile_definitions(_C_stable_libtorch PRIVATE SONAR_ROCM_GFX11)
   endif()
 
   # Set TORCH_TARGET_VERSION for stable ABI compatibility.
@@ -1398,7 +1454,7 @@ endif()
 
 if(SONAR_GPU_LANG STREQUAL "HIP")
   #
-  # _rocm_C extension
+  # Skinny GEMMs (_rocm_C_skinny, linked into _C_stable_libtorch)
   #
   # The skinny GEMM launchers are split per kernel family: the kernels (and the
   # device code they instantiate) are shared through skinny_gemms.cuh, but each
@@ -1440,9 +1496,6 @@ if(SONAR_GPU_LANG STREQUAL "HIP")
   # are in rocm/torch_bindings_stable.cpp, built into _C_stable_libtorch.
   list(APPEND SONAR_SKINNY_SRC ${SONAR_SKINNY_INT4_SRC} ${SONAR_SKINNY_INT8_SRC})
 
-  set(SONAR_ROCM_EXT_SRC
-    "csrc/rocm/torch_bindings.cpp")
-
   # skinny_gemms*.cu are built on gfx9/gfx11 ISA (MFMA, dot2/dot4, legacy
   # s_waitcnt asm) that gfx1250 (gfx12) does not provide. Exclude them from the
   # gfx1250 build and disable their op registrations (SONAR_SKIP_SKINNY_GEMMS);
@@ -1471,67 +1524,6 @@ if(SONAR_GPU_LANG STREQUAL "HIP")
   else()
     message(STATUS "Only gfx1250, skipping skinny_gemms")
     target_compile_definitions(_C_stable_libtorch PRIVATE SONAR_SKIP_SKINNY_GEMMS)
-  endif()
-
-  set(SONAR_ROCM_HAS_GFX1100 OFF)
-  if(SONAR_GPU_ARCHES MATCHES "gfx1100")
-    set(SONAR_ROCM_HAS_GFX1100 ON)
-    list(APPEND SONAR_ROCM_EXT_SRC
-      "csrc/rocm/q_gemm_rdna3.cu"
-      "csrc/rocm/q_gemm_rdna3_wmma.cu"
-      "csrc/rocm/moe_q_gemm_rdna3.cu"
-      "csrc/rocm/moe_q4_wmma_rdna3.cu"
-      "csrc/rocm/mxfp4_w4a8_gemv_rdna3.cu")
-  endif()
-
-  set(SONAR_ROCM_HAS_GFX115X OFF)
-  if(SONAR_GPU_ARCHES MATCHES "gfx115[0-3]")
-    set(SONAR_ROCM_HAS_GFX115X ON)
-    list(APPEND SONAR_ROCM_EXT_SRC
-      "csrc/rocm/rdna35_gdn_chunked.cu")
-  endif()
-
-  # The W4A8 MoE decode kernel supports every gfx11 GPU (gfx1100-gfx1103,
-  # gfx1150, gfx1151), so it does not need gfx1100 in the target list.
-  set(SONAR_ROCM_HAS_GFX11 OFF)
-  if(SONAR_GPU_ARCHES MATCHES "gfx11[0-9]+")
-    set(SONAR_ROCM_HAS_GFX11 ON)
-    list(APPEND SONAR_ROCM_EXT_SRC
-      "csrc/rocm/moe_w4a8_decode_rdna3.cu")
-  endif()
-
-  # RDNA attention kernels (gfx1150, gfx1151, gfx1152, gfx1153; RDNA4: gfx1200,
-  # gfx1201).
-  set(SONAR_ROCM_HAS_RDNA_ATTN OFF)
-  include(cmake/rocm_rdna_attn.cmake)
-  rdna_attn_targets(SONAR_RDNA_ATTN_TARGETS)
-  if(SONAR_RDNA_ATTN_TARGETS)
-    set(SONAR_ROCM_HAS_RDNA_ATTN ON)
-    list(APPEND SONAR_ROCM_EXT_SRC "csrc/rocm/rdna_registry.cu")
-  endif()
-
-  define_extension_target(
-    _rocm_C
-    DESTINATION sonar
-    LANGUAGE ${SONAR_GPU_LANG}
-    SOURCES ${SONAR_ROCM_EXT_SRC}
-    COMPILE_FLAGS ${SONAR_GPU_FLAGS}
-    ARCHITECTURES ${SONAR_GPU_ARCHES}
-    USE_SABI 3
-    WITH_SOABI)
-
-  if(SONAR_ROCM_HAS_GFX1100)
-    target_compile_definitions(_rocm_C PRIVATE SONAR_ROCM_GFX1100)
-  endif()
-  if(SONAR_ROCM_HAS_GFX115X)
-    target_compile_definitions(_rocm_C PRIVATE SONAR_ROCM_GFX115X)
-  endif()
-  if(SONAR_ROCM_HAS_RDNA_ATTN)
-    target_link_libraries(_rocm_C PRIVATE ${SONAR_RDNA_ATTN_TARGETS})
-    target_compile_definitions(_rocm_C PRIVATE SONAR_ROCM_RDNA_ATTN)
-  endif()
-  if(SONAR_ROCM_HAS_GFX11)
-    target_compile_definitions(_rocm_C PRIVATE SONAR_ROCM_GFX11)
   endif()
 endif()
 
