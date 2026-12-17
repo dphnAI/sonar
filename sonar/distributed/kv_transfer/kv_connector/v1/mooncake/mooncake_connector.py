@@ -85,7 +85,6 @@ from sonar.forward_context import ForwardContext
 from sonar.logger import init_logger
 from sonar.model_executor.models.utils import extract_layer_index
 from sonar.platforms import current_platform
-from sonar.utils.math_utils import cdiv
 from sonar.utils.network_utils import get_ip, make_zmq_path, make_zmq_socket
 from sonar.utils.torch_utils import is_non_overlapping_and_dense
 from sonar.utils.vmm_driver import CudaVmmDriver, get_vmm_driver
@@ -1825,9 +1824,6 @@ class MooncakeConnectorScheduler:
             self._pending_layerwise_sends: set[str] = set()
             self._aborted_layerwise_reqs: dict[ReqId, TransferId] = {}
             self._completed_layerwise_sends: set[str] = set()
-            for index, group in enumerate(self.kv_cache_config.transfer_groups):
-                if issubclass(group.manager_cls, SlidingWindowManager):
-                    self.blocks_per_sw[index] = cdiv(group.sliding_window_reach, group.block_size) + 1
 
     def get_sw_clipped_blocks(
         self,
