@@ -42,6 +42,7 @@ from sonar.compilation.wrapper import (
 )
 from sonar.config import SonarConfig, set_current_sonar_config
 from sonar.config.compilation import CompilationMode, CUDAGraphMode
+from sonar.distributed.aux_output_connector.fields import FieldCaptureContext
 from sonar.distributed.aux_output_connector.worker import (
     AuxOutputWorkerConnector,
     get_aux_output_connector,
@@ -2390,7 +2391,9 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         )
         pending_aux_output = None
         if self.aux_output_connector is not None:
-            pending_aux_output = self.aux_output_connector.prepare_output(input_batch)
+            pending_aux_output = self.aux_output_connector.prepare_output(
+                input_batch, FieldCaptureContext(hidden_states=hidden_states)
+            )
 
         tp_fault_status = None
         if self._pcie_pull_comm is not None and self._pcie_pull_comm.initialized and self.speculator is None:

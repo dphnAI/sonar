@@ -1340,21 +1340,21 @@ class SonarConfig:
             return
         if self.model_config.runner_type != "generate":
             raise ValueError("AuxOutput Connector only supports generate runners.")
-        if not self.model_config.is_moe:
+        if self.aux_output_config.enable_return_routed_experts and not self.model_config.is_moe:
             raise ValueError("AuxOutput Connector only supports MoE models.")
         if not self.cache_config.enable_prefix_caching:
             raise ValueError("AuxOutput Connector requires prefix caching.")
         if self.speculative_config is not None and self.speculative_config.enable_adaptive_verification:
-            raise ValueError("--enable-return-routed-experts is incompatible with adaptive speculative verification.")
-        if self.parallel_config.pipeline_parallel_size > 1:
+            raise ValueError("AuxOutput Connector is incompatible with adaptive speculative verification.")
+        if self.aux_output_config.enable_return_routed_experts and self.parallel_config.pipeline_parallel_size > 1:
             raise ValueError("--enable-return-routed-experts is incompatible with pipeline parallelism (PP > 1).")
         # DCP shards only the KV cache: every DCP rank routes the full batch, and
         # rows are keyed by logical token position and DCP-scaled block hashes.
-        # PCP shards the tokens themselves, which the capturer cannot restore.
+        # PCP shards the tokens themselves, which capture cannot restore.
         if self.parallel_config.prefill_context_parallel_size > 1:
             raise ValueError(
-                "--enable-return-routed-experts is incompatible with "
-                "prefill context parallelism (PCP > 1): routed-expert capture "
+                "AuxOutput Connector is incompatible with "
+                "prefill context parallelism (PCP > 1): auxiliary capture "
                 "does not gather PCP-sharded token rows."
             )
 
@@ -3310,7 +3310,7 @@ class SonarConfig:
             unsupported.append("expert parallel load balancing")
 
         if self.aux_output_config.enabled:
-            unsupported.append("routed-expert auxiliary outputs")
+            unsupported.append("auxiliary outputs")
 
         if self.lora_config and self.lora_config.enable_tower_connector_lora:
             unsupported.append("multimodal tower and connector LoRA")
