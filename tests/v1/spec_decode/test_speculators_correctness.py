@@ -157,21 +157,21 @@ def test_speculators_correctness(monkeypatch, config):
         disable_log_stats=False,
     )
 
-    results = evaluate_gsm8k_offline(spec_llm)
-    accuracy = results["accuracy"]
-    print(f"GSM8K Accuracy: {accuracy:.4f}")
-    accuracy_threshold = config.expected_gsm8k_accuracy * (1 - config.accuracy_rtol)
-    assert accuracy >= accuracy_threshold, f"Expected GSM8K accuracy >= {accuracy_threshold:.3f}, got {accuracy:.3f}"
-
-    current_metrics = spec_llm.get_metrics()
-    stats = compute_spec_decode_stats(current_metrics)
-    print_spec_decode_stats(stats)
-
-    acceptance_len = stats["acceptance_len"]
-    al_threshold = config.expected_acceptance_len * (1 - config.acceptance_len_rtol)
-    assert acceptance_len >= al_threshold, (
-        f"{config.display_name} speculators acceptance length too low: {acceptance_len:.2f} < {al_threshold:.2f}"
+    evaluate_llm_for_gsm8k(
+        spec_llm,
+        config.expected_gsm8k_accuracy * (1 - config.accuracy_rtol),
     )
+    metrics = spec_llm.get_metrics()
+
+    assert_spec_decode_metrics(
+        metrics=metrics,
+        expected_acceptance_rate=None,
+        expected_acceptance_len=(config.expected_acceptance_len * (1 - config.acceptance_len_rtol)),
+        context=f"{config.display_name} speculators",
+    )
+
+    stats = compute_spec_decode_stats(metrics)
+    print_spec_decode_stats(stats)
 
     per_pos_rates = stats["per_pos_acceptance_rates"]
     for i, expected_rate in enumerate(config.expected_per_pos_acceptance_rates):
