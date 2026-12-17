@@ -383,6 +383,7 @@ class SparseNCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[SparseNC
                 "Sparse NCCL weight transfer: use_load_plan requires metadata on SparseNCCLTrainerInitInfo"
             )
         engine = cls(client=client, source=source, is_sender=init_info.is_sender)
+        engine._apply_pause_config(init_info)
         if init_info.use_load_plan:
             assert init_info.metadata is not None
             engine._plan_manifest = build_manifest(init_info.metadata)
@@ -391,10 +392,15 @@ class SparseNCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[SparseNC
 
         payload = cls._build_worker_init_payload(init_info)
         try:
-            run_trainer_rendezvous(
-                init_worker=lambda: engine.client.init_weight_transfer_engine(payload),
-                init_trainer=lambda: setattr(engine, "model_update_group", cls._open_trainer_endpoint(init_info)),
-            )
+            with engine._pause_for_init():
+                run_trainer_rendezvous(
+                    init_worker=lambda: engine.client.init_weight_transfer_engine(payload),
+                    init_trainer=lambda: setattr(
+                        engine,
+                        "model_update_group",
+                        cls._open_trainer_endpoint(init_info),
+                    ),
+                )
         except BaseException:
             engine.shutdown()  # init failed (e.g. the workers refused): free the group
             raise
@@ -407,9 +413,10 @@ class SparseNCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[SparseNC
         if not patches:
             return
 
-        self.client.start_weight_update()
-        self._broadcast_chunk(patches)
-        self.client.finish_weight_update()
+        with self._pause_for_update():
+            self.client.start_weight_update()
+            self._broadcast_chunk(patches)
+            self.client.finish_weight_update()
 
     def send_weight_chunk(self, patches: Iterable[SparseWeightPatch] | None = None) -> None:
         """Broadcast one chunk inside a caller-owned weight update lifecycle."""

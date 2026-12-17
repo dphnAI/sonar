@@ -15,6 +15,7 @@ from sonar.device_allocator import get_mem_allocator_instance
 from sonar.model_executor.model_loader import get_model_loader
 from sonar.platforms import current_platform
 from sonar.utils.mem_constants import GiB_bytes
+from sonar.v1.engine.core_client import SyncMPClient
 
 from ....utils import (
     create_new_process_for_each_test,
@@ -29,7 +30,7 @@ from ....utils import (
     "model",
     [
         # sleep mode with safetensors
-        "sonar/tiny-random-LlamaForCausalLM",
+        "vllm/tiny-random-LlamaForCausalLM",
         # sleep mode with pytorch checkpoint
         "facebook/opt-125m",
     ],
@@ -73,6 +74,12 @@ def test_end_to_end(model: str):
     # should just reallocate memory for weights (1B model, ~2GiB weights)
     assert used_bytes < 10 * GiB_bytes
 
+    # A resume between partial wakes (e.g. from send_weights) waits for wake_up.
+    engine_core = llm.llm_engine.engine_core
+    assert isinstance(engine_core, SyncMPClient)
+    engine_core.call_utility("resume_scheduler")
+    assert engine_core.call_utility("is_scheduler_paused")
+
     # now allocate kv cache memory
     llm.wake_up(tags=["kv_cache"])
     output3 = llm.generate(prompt, sampling_params)
@@ -90,9 +97,9 @@ def _model_state(worker) -> dict[str, list]:
 @pytest.mark.parametrize(
     "model",
     [
-        "sonar/tiny-random-LlamaForCausalLM",
+        "vllm/tiny-random-LlamaForCausalLM",
         # Its MRV2 model state holds device tensors.
-        "sonar/mamba2-codestral-v0.1-tiny-random",
+        "vllm/mamba2-codestral-v0.1-tiny-random",
     ],
 )
 def test_deep_sleep(model, monkeypatch, gpu_memory_cleared):
@@ -162,7 +169,7 @@ def test_deep_sleep_isolates_runtime_state(monkeypatch, gpu_memory_cleared):
     so level-2 sleep and weight discard never clear them."""
     monkeypatch.setenv("SONAR_ALLOW_INSECURE_SERIALIZATION", "1")
     llm = LLM(
-        "sonar/tiny-random-LlamaForCausalLM",
+        "vllm/tiny-random-LlamaForCausalLM",
         enable_sleep_mode=True,
         enforce_eager=True,
         max_model_len=128,
@@ -195,7 +202,7 @@ def test_deep_sleep_keeps_preserved_parameters(monkeypatch, gpu_memory_cleared):
     """A preserved parameter comes back on wake, with no reload."""
     monkeypatch.setenv("SONAR_ALLOW_INSECURE_SERIALIZATION", "1")
     llm = LLM(
-        "sonar/tiny-random-LlamaForCausalLM",
+        "vllm/tiny-random-LlamaForCausalLM",
         enable_sleep_mode=True,
         enforce_eager=True,
         sleep_preserve_parameter_names=["model.embed_tokens.weight"],
@@ -215,7 +222,7 @@ def test_deep_sleep_lora(gpu_memory_cleared):
     reload machinery — reload must forward checkpoint weights through
     the wrappers and reset the LoRA state afterwards.
     """
-    model = "sonar/tiny-random-LlamaForCausalLM"
+    model = "vllm/tiny-random-LlamaForCausalLM"
     llm = LLM(
         model,
         enable_sleep_mode=True,
@@ -273,7 +280,7 @@ def test_deep_sleep_lora_tp2(monkeypatch):
     # Needed for apply_model to reach the multiproc TP workers below.
     monkeypatch.setenv("SONAR_ALLOW_INSECURE_SERIALIZATION", "1")
 
-    model = "sonar/tiny-random-LlamaForCausalLM"
+    model = "vllm/tiny-random-LlamaForCausalLM"
     llm = LLM(
         model,
         enable_sleep_mode=True,
@@ -353,7 +360,7 @@ def test_sleep_cudagraph_pool(monkeypatch, mode, breakable, tp, offload):
         monkeypatch.setenv(name, value)
     monkeypatch.delenv("NCCL_GRAPH_REGISTER", raising=False)
     llm = LLM(
-        "sonar/tiny-random-LlamaForCausalLM",
+        "vllm/tiny-random-LlamaForCausalLM",
         enable_sleep_mode=True,
         sleep_mode_offload_cudagraph=offload,
         tensor_parallel_size=tp,
@@ -420,7 +427,7 @@ def test_sleep_cudagraph_pool_aiter_fused_ar_group_quant(monkeypatch):
 @create_new_process_for_each_test()
 def test_deep_sleep_async(gpu_memory_cleared):
     async def test():
-        model = "sonar/tiny-random-LlamaForCausalLM"
+        model = "vllm/tiny-random-LlamaForCausalLM"
         free, total = torch.accelerator.get_memory_info()
         used_bytes_baseline = total - free  # in case other process is running
         engine_args = AsyncEngineArgs(

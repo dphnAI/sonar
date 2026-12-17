@@ -781,7 +781,7 @@ def test_survivors_can_resume_after_scale_down(monkeypatch, generation_paused):
     core, _ = _cadenced_dp_engine_core(monkeypatch, [(False, generation_paused), (False, False)], 1)
     core.engine_index = 0
     core.output_queue = MagicMock()
-    core.model_executor = MagicMock(failure_callback=None, is_failed=False)
+    core.model_executor = MagicMock(failure_callback=None, is_failed=False, is_sleeping=False)
     core.scheduler = MagicMock()
     core._checkpoint_state = CheckpointState.RUNNING
     core._kv_cache_reclaimable = False

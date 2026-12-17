@@ -995,6 +995,10 @@ class EngineCore:
         """Resume the scheduler and flush any requests queued while paused."""
         if not self._checkpoint_state.is_restored:
             raise RuntimeError(f"Cannot resume scheduling while the checkpoint state is {self._checkpoint_state}")
+        if self.model_executor.is_sleeping:
+            # Memory is partly asleep; wake_up resumes once it is all resident.
+            logger.debug("Resume deferred until wake_up: the engine is asleep.")
+            return
         self._set_kv_cache_reclaimable(False)
         self.scheduler.set_pause_state(PauseState.UNPAUSED)
         if self._checkpoint_state == CheckpointState.RESTORING:
@@ -2579,6 +2583,10 @@ class DPEngineCoreProc(EngineCoreProc):
                 "flight. Wait for the pause future to resolve before "
                 "resuming."
             )
+        if self.model_executor.is_sleeping:
+            # Keep the wave state for the resume that wake_up makes.
+            logger.debug("Resume deferred until wake_up: the engine is asleep.")
+            return
         # Set at pause consensus, so all ranks take the same branch.
         if not self.ignore_start_dp_wave:
             logger.debug("Resume called while engines are not paused, ignoring.")
