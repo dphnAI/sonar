@@ -2,7 +2,9 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Run `pytest tests/entrypoints/openai/test_embedding_dimensions.py`."""
 
+import numpy as np
 import openai
+import pybase64 as base64
 import pytest
 
 from tests.conftest import HfRunner
@@ -10,7 +12,7 @@ from tests.models.language.pooling.embed_utils import (
     float_embeddings,
     run_embedding_correctness_test,
 )
-from tests.models.utils import EmbedModelInfo
+from tests.models.utils import EmbedModelInfo, check_embeddings_close
 from tests.utils import ROCM_EXTRA_ARGS, RemoteOpenAIServer
 from sonar.entrypoints.pooling.embed.protocol import EmbeddingResponse
 
@@ -21,10 +23,6 @@ MODELS = [
         is_matryoshka=True,
         matryoshka_dimensions=[256],
     ),
-]
-
-input_texts = [
-    "The chef prepared a delicious meal.",
 ]
 
 
@@ -69,19 +67,23 @@ def hf_model(hf_runner, model_info, dtype: str):
 async def test_matryoshka(model_info: EmbedModelInfo, server: RemoteOpenAIServer, hf_model: HfRunner):
     client = server.get_async_client()
 
-    async def make_request_and_correctness_test(dimensions):
-        prompts = input_texts * 3
+    prompts = ["The chef prepared a delicious meal."]
+    if model_info.is_matryoshka:
+        prompts.append("The train crossed a narrow bridge.")
+    else:
+        prompts *= 3
 
+    async def make_request_and_correctness_test(dimensions):
         embedding_response = await client.embeddings.create(
             model=model_info.name,
             input=prompts,
-            dimensions=dimensions,
+            dimensions=dimensions if dimensions is not None else openai.omit,
             encoding_format="float",
         )
         embeddings = EmbeddingResponse.model_validate(embedding_response.model_dump(mode="json"))
 
         assert embeddings.id is not None
-        assert len(embeddings.data) == 3
+        assert len(embeddings.data) == len(prompts)
         assert len(embeddings.data[0].embedding) > 0
         assert embeddings.usage.completion_tokens == 0
         assert embeddings.usage.prompt_tokens > 0
@@ -93,12 +95,34 @@ async def test_matryoshka(model_info: EmbedModelInfo, server: RemoteOpenAIServer
         sonar_outputs = float_embeddings(embeddings)
         run_embedding_correctness_test(hf_model, prompts, sonar_outputs, dimensions)
 
+        if dimensions is not None:
+            encoded = await client.embeddings.create(
+                model=model_info.name,
+                input=prompts,
+                dimensions=dimensions,
+                encoding_format="base64",
+            )
+            decoded = []
+            for index, item in enumerate(encoded.data):
+                assert item.index == index
+                assert isinstance(item.embedding, str)
+                row = np.frombuffer(base64.b64decode(item.embedding), dtype=np.float32)
+                assert len(row) == dimensions
+                decoded.append(row.tolist())
+            check_embeddings_close(
+                embeddings_0_lst=sonar_outputs,
+                embeddings_1_lst=decoded,
+                name_0="float",
+                name_1="base64",
+            )
+
     if model_info.is_matryoshka:
         valid_dimensions: list[int | None] = [None]
         if model_info.matryoshka_dimensions is not None:
             valid_dimensions += model_info.matryoshka_dimensions[:2]
 
-        for dimensions in valid_dimensions:
+        # Request the default size last to catch dimensions leaking across requests.
+        for dimensions in reversed(valid_dimensions):
             await make_request_and_correctness_test(dimensions)
 
         invalid_dimensions: list[int | None] = [-1]
