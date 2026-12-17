@@ -11,9 +11,6 @@ from transformers import Qwen3_5MoeTextConfig, Qwen3_5TextConfig
 from sonar.config import SonarConfig
 from sonar.distributed import tensor_model_parallel_all_gather
 from sonar.kernels.triton.fused_pre_fc_norms import fused_pre_fc_norms
-from sonar.model_executor.layers.fused_allreduce_gemma_rms_norm import (
-    fused_allreduce_gemma_rms_norm,
-)
 from sonar.model_executor.layers.linear import ColumnParallelLinear
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
 from sonar.model_executor.layers.vocab_parallel_embedding import (
@@ -133,6 +130,10 @@ class Qwen3_5MultiTokenPredictor(nn.Module):
         if mtp_layer.mlp_output_is_partial:
             # The MTP layer's MLP/MoE output is an un-reduced TP partial;
             # fuse its all-reduce into the final norm.
+            from sonar.model_executor.layers.fused_allreduce_gemma_rms_norm import (
+                fused_allreduce_gemma_rms_norm,
+            )
+
             hidden_states, _ = fused_allreduce_gemma_rms_norm(hidden_states, residual, self.norm)
         else:
             hidden_states, _ = self.norm(hidden_states, residual)
