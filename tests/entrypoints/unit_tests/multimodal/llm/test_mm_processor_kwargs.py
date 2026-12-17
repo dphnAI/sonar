@@ -9,6 +9,7 @@ import pytest
 from sonar import LLM, SamplingParams
 from sonar.inputs import TextPrompt
 from sonar.outputs import RequestOutput
+from sonar.renderers import ChatParams
 from sonar.renderers.chat_utils import ChatCompletionMessageParam, ChatTemplateConfig
 
 
@@ -262,7 +263,7 @@ def test_preprocess_chat_applies_mm_processor_kwargs_to_renderer() -> None:
 
     outputs = llm._preprocess_chat(
         messages,
-        mm_processor_kwargs=mm_processor_kwargs,
+        ChatParams(mm_processor_kwargs=mm_processor_kwargs),
     )
 
     assert outputs == ["engine-input"]
@@ -284,7 +285,7 @@ def test_preprocess_chat_omits_mm_processor_kwargs_when_no_override() -> None:
     renderer.render_chat.return_value = (messages, ["engine-input"])
     llm.renderer = renderer
 
-    outputs = llm._preprocess_chat(messages)
+    outputs = llm._preprocess_chat(messages, ChatParams())
 
     assert outputs == ["engine-input"]
     call_args = renderer.render_chat.call_args
@@ -372,8 +373,10 @@ class TestChatAddSpecialTokensDefault:
     def _chat_token_ids(self, llm, **kwargs):
         (engine_input,) = llm._preprocess_chat(
             self.MESSAGES,
-            chat_template=self.BOS_TEMPLATE,
-            add_generation_prompt=False,
+            ChatParams(
+                chat_template=self.BOS_TEMPLATE,
+                chat_template_kwargs=dict(tokenize=False, add_generation_prompt=False),
+            ),
             **kwargs,
         )
         return engine_input["prompt_token_ids"]
@@ -386,7 +389,7 @@ class TestChatAddSpecialTokensDefault:
         assert prompt_token_ids.count(bos) == 1
 
     def test_chat_matches_online_chat_api(self, llava_llm):
-        from sonar.renderers.params import ChatParams, TokenizeParams
+        from sonar.renderers.params import TokenizeParams
 
         # `ChatCompletionRequest.add_special_tokens` defaults to `False`.
         online_tok_params = TokenizeParams(

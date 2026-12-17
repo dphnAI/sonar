@@ -48,7 +48,6 @@ from sonar.logprobs import Logprob
 from sonar.multimodal.inputs import PlaceholderRange
 from sonar.outputs import CompletionOutput, RequestOutput
 from sonar.parser import HarmonyParser
-from sonar.renderers import BaseRenderer
 from sonar.renderers.hf import HfRenderer
 from sonar.renderers.mistral import MistralRenderer
 from sonar.renderers.online_renderer import OnlineRenderer
@@ -500,9 +499,10 @@ async def test_chat_full_generator_gives_each_choice_parser_the_prompt():
     serving = _build_minimal_metrics_serving_chat(enable_per_request_metrics=False)
     serving.parser_cls = RecordingParser
     serving.model_config = None
-    serving.online_renderer = MagicMock()
-    serving.renderer = MagicMock(chat_template_config=None)
-    serving.renderer.resolve_chat_params = BaseRenderer.resolve_chat_params.__get__(serving.renderer)
+    config = MockSonarConfig(MockModelConfig(), MockParallelConfig())
+    serving.online_renderer = OnlineRenderer(
+        config.model_config, HfRenderer(config, tokenizer=None), request_logger=None
+    )
     request_output = _make_metrics_request_output()
     request_output.prompt_token_ids = [7, 8]
     request_output.outputs.append(
@@ -1867,7 +1867,8 @@ class TestServingChatWithHarmony:
             serving_chat.chat_completion_stream_generator if stream else serving_chat.chat_completion_full_generator
         )
 
-        chat_template_kwargs = serving_chat._effective_chat_template_kwargs(req)
+        online_renderer = serving_chat.online_renderer
+        chat_template_kwargs = online_renderer.effective_chat_template_kwargs(req)
         if stream:
             extra_kwargs: dict[str, Any] = {
                 "chat_template_kwargs": chat_template_kwargs,
@@ -3144,10 +3145,11 @@ async def test_non_streaming_finish_reason_matches_tool_calls(
         tools=_TOOL_FINISH_REASON_TOOLS,
         tool_choice=tool_choice,
     )
+    online_renderer = serving_chat.online_renderer
     parser = serving_chat.parser_cls(
         tokenizer,
         request.tools,
-        chat_template_kwargs=serving_chat._effective_chat_template_kwargs(request),
+        chat_template_kwargs=online_renderer.effective_chat_template_kwargs(request),
         model_config=serving_chat.model_config,
     )
     request_output = RequestOutput(
