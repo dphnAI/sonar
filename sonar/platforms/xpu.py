@@ -140,6 +140,10 @@ class XPUPlatformBase(Platform):
     ]
 
     @classmethod
+    def get_hisparse_backend_cls(cls) -> str | None:
+        return "sonar.v1.hisparse.backend.XPUHiSparseBackend"
+
+    @classmethod
     def import_kernels(cls) -> None:
         # Do not import sonar._C
         with contextlib.suppress(ImportError):
