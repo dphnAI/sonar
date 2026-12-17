@@ -431,6 +431,19 @@ def has_deep_ep() -> bool:
     return _has_module("deep_ep")
 
 
+@cache
+def mayiuse_deepklox() -> bool:
+    """Whether `deepklox` is installed and supported on the current Xe3P XPU."""
+    if not _has_module("deepklox"):
+        return False
+    import torch
+
+    try:
+        return bool(torch.ops._xpu_C.is_xe3p_arch())
+    except (AttributeError, RuntimeError):
+        return False
+
+
 DEEPEP_V2_MIN_NCCL_VERSION_RAW = 23004  # 2.30.4
 
 
@@ -693,9 +706,10 @@ def check_torchcodec_available():
     try:
         import torchcodec  # noqa: F401
     except RuntimeError as e:
-        # torchcodec raises RuntimeError during import instead of ImportError
-        # when system ffmpeg is unavailable. Trim the diagnostic because it
-        # can include sensitive system information.
+        # torchcodec will raise RuntimeError during import instead
+        # of ImportError when system ffmpeg unavailable, with a
+        # message that can leak sensitive system information.
+        # Trim it down to avoid it.
         marker = "The following exceptions were raised as we tried to load libtorchcodec:"
         message = str(e)
         if marker in message:

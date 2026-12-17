@@ -32,6 +32,9 @@ from sonar.model_executor.kernels.attention.dsa.candidate_blocks import (
 from sonar.model_executor.kernels.attention.dsa.candidate_blocks import (
     select_candidate_blocks as _select_candidate_blocks,
 )
+from sonar.model_executor.kernels.attention.dsa.candidate_blocks import (
+    sparse_candidate_topk,
+)
 from sonar.model_executor.kernels.attention.dsa.fused_mqa_topk import (
     fused_mqa_topk_chunk,
     fused_mqa_topk_key_scales,
@@ -76,7 +79,7 @@ from sonar.utils.deep_gemm import (
     mqa_logits_mx_inputs,
     mqa_logits_use_mx_scales,
 )
-from sonar.utils.import_utils import has_cutedsl
+from sonar.utils.import_utils import has_cutedsl, mayiuse_deepklox
 from sonar.utils.math_utils import cdiv, round_up
 from sonar.utils.platform_utils import num_compute_units
 from sonar.utils.torch_utils import (
@@ -103,6 +106,9 @@ if TYPE_CHECKING:
         DirectDCPTopKWorkspace,
     )
     from sonar.v1.attention.ops.dcp_shardq.context import DcpShardQContext
+
+if current_platform.is_xpu():
+    from sonar._xpu_ops import xpu_ops
 
 
 DCP_TOPK_GATHER_MAX_BYTES = 256 * 1024 * 1024
@@ -627,6 +633,7 @@ def sparse_attn_indexer(
     forward_context = get_forward_context()
     attn_metadata = forward_context.attn_metadata
     fp8_dtype = current_platform.fp8_dtype()
+    fp4_dtype = torch.uint8 if current_platform.is_xpu() else torch.int8
     k_cache_prefix = _resolve_layer_name(k_cache_prefix)
 
     if candidate_blocks is not None:
@@ -643,6 +650,14 @@ def sparse_attn_indexer(
         topk_backend=topk_backend,
         use_fp4_cache=use_fp4_cache,
         dcp_world_size=dcp_world_size,
+    )
+
+    xpu_sparse_consumer = (
+        candidate_blocks is not None
+        and not candidate_write
+        and use_fp4_cache
+        and current_platform.is_xpu()
+        and xpu_ops.has_deepklox_sparse_mqa_logits()
     )
 
     fused_mqa_topk = use_fused_mqa_topk(
@@ -953,6 +968,37 @@ def sparse_attn_indexer(
             if chunk.local_total_seq_lens == 0 or q_slice.shape[0] == 0:
                 logits = q_slice.new_empty((q_slice.shape[0], 0), dtype=torch.float32)
                 topk_indices.fill_(-1)
+            elif xpu_sparse_consumer:
+                assert candidate_blocks is not None and q_scale_slice is not None
+                chunk_candidates = candidate_blocks[row_start:row_end]
+                shifted = chunk_candidates + (cu_seqlen_ks // candidate_block_size).unsqueeze(1)
+                sparse_metadata = xpu_ops.get_sparse_mqa_logits_metadata(
+                    cu_seqlen_ks,
+                    cu_seqlen_ke,
+                    k_quant.shape[0],
+                    shifted.clamp_min_(0).to(torch.int32),
+                    fp4_dtype,
+                    candidate_block_size,
+                    True,
+                )
+                logits = xpu_ops.fp8_fp4_sparse_mqa_logits(
+                    q_slice.view(fp4_dtype),
+                    q_scale_slice,
+                    k_quant.view(fp4_dtype),
+                    k_scale.view(torch.int32).squeeze(-1),
+                    prefill_weights[row_start:row_end].to(torch.bfloat16),
+                    sparse_metadata,
+                    chunk_candidates.shape[1],
+                    candidate_block_size,
+                    True,
+                )
+                sparse_candidate_topk(
+                    logits,
+                    cu_seqlen_ke - cu_seqlen_ks,
+                    chunk_candidates,
+                    candidate_block_size,
+                    topk_indices,
+                )
             elif fused_mqa_topk and fused_mqa_topk_chunk(
                 chunk.max_seqlen_k,
                 k_quant.shape[0],
@@ -974,8 +1020,8 @@ def sparse_attn_indexer(
                 # DeepGEMM scalar-type tags (zero-copy): MXFP4 values → int8
                 # (kPackedFP4), scales → int32 squeezed to 1-D kv_sf / 2-D q_sf.
                 if use_fp4_cache:
-                    q_slice_cast = q_slice.view(torch.int8)
-                    k_quant_cast = k_quant.view(torch.int8)
+                    q_slice_cast = q_slice.view(fp4_dtype)
+                    k_quant_cast = k_quant.view(fp4_dtype)
                     k_scale_cast = k_scale.view(torch.int32).squeeze(-1)
                 else:
                     q_slice_cast = q_slice
@@ -994,16 +1040,28 @@ def sparse_attn_indexer(
                     rows = slice(sub, min(sub + dense_rows, q_slice.shape[0]))
                     tokens = slice(row_start + rows.start, row_start + rows.stop)
                     if current_platform.is_xpu():
-                        if q_scale_slice is not None:
-                            raise RuntimeError("XPU fp8_mqa_logits does not support FP4 Q")
-                        logits = torch.ops.sonar.xpu_fp8_mqa_logits(
-                            q_slice_cast[rows],
-                            k_quant_cast,
-                            k_scale_cast,
-                            prefill_weights[tokens],
-                            cu_seqlen_ks[rows],
-                            cu_seqlen_ke[rows],
-                        )
+                        if mayiuse_deepklox():
+                            logits = xpu_ops.fp8_fp4_mqa_logits(
+                                q_slice_cast[rows],
+                                q_scale_slice[rows] if q_scale_slice is not None else None,
+                                k_quant_cast,
+                                k_scale_cast,
+                                prefill_weights[tokens],
+                                cu_seqlen_ks[rows],
+                                cu_seqlen_ke[rows],
+                                clean_logits=False,
+                            )
+                        else:
+                            if q_scale_slice is not None:
+                                raise RuntimeError("XPU non-paged MXFP4 logits require deepklox")
+                            logits = torch.ops.sonar.xpu_fp8_mqa_logits(
+                                q_slice_cast[rows],
+                                k_quant_cast,
+                                k_scale_cast,
+                                prefill_weights[tokens],
+                                cu_seqlen_ks[rows],
+                                cu_seqlen_ke[rows],
+                            )
                         row_starts = cu_seqlen_ks[rows]
                         row_ends = cu_seqlen_ke[rows]
                     elif _use_sm89_dsa():
@@ -1164,7 +1222,7 @@ def sparse_attn_indexer(
         # otherwise. deep_gemm fp8_fp4_paged_mqa_logits requires 2D context_lens;
         # the downstream topk kernels accept both 1D and 2D.
         padded_q_quant_cast = (
-            padded_q_quant_decode_tokens.view(torch.int8) if use_fp4_cache else padded_q_quant_decode_tokens
+            padded_q_quant_decode_tokens.view(fp4_dtype) if use_fp4_cache else padded_q_quant_decode_tokens
         )
         if chunk_decode:
             assert decode_metadata.indices is not None
@@ -1209,52 +1267,60 @@ def sparse_attn_indexer(
         if decode_metadata.global_seq_lens is not None:
             decode_width = dcp_decode_logits_width(max_model_len, dcp_world_size, cp_kv_cache_interleave_size)
         if current_platform.is_xpu():
-            if padded_q_scale is not None:
-                raise RuntimeError("XPU fp8_paged_mqa_logits does not support FP4 Q")
             seq_lens_xpu = seq_lens[:, -1].contiguous() if seq_lens.ndim == 2 else seq_lens
-            logits = torch.ops.sonar.xpu_fp8_paged_mqa_logits(
-                padded_q_quant_cast,
-                kv_cache,
-                decode_weights,
-                seq_lens_xpu,
-                decode_metadata.block_table,
-                decode_metadata.schedule_metadata,
-                decode_width,
-            )
-        elif _use_sm89_dsa():
-            # Must be checked before the deep_gemm branch; deep_gemm may be
-            # pip-installed on sm89 even though its kernels cannot run there.
-            # schedule_metadata is the (P+1, 2) partition table built by
-            # sm89_paged_mqa_logits_metadata in the indexer metadata builder.
-            assert padded_q_scale is None
-            # Each row is written for columns [0, seq_len); the topk kernels
-            # below read the same range, so clean_logits is unnecessary (this
-            # mirrors clean_logits=False on the deep_gemm path).
-            logits = torch.empty(
-                (num_padded_tokens, max_model_len),
-                dtype=torch.float32,
-                device=padded_q_quant_cast.device,
-            )
-            ops.sm89_fp8_paged_mqa_logits(
-                padded_q_quant_cast.view(torch.uint8),
-                kv_cache,
-                decode_weights,
-                seq_lens,
-                decode_metadata.block_table,
-                decode_metadata.schedule_metadata,
-                logits,
-                False,
-            )
-        elif use_sm120_decode:
-            assert padded_q_scale is None
-            logits = sm120_fp8_paged_mqa_logits(
-                padded_q_quant_cast,
-                kv_cache,
-                decode_weights,
-                seq_lens,
-                decode_metadata.block_table,
-                max_model_len,
-            )
+            if xpu_sparse_consumer and next_n == 1:
+                assert candidate_blocks is not None and padded_q_scale is not None
+                decode_candidates = candidate_blocks[:num_padded_tokens]
+                sparse_metadata = xpu_ops.get_paged_sparse_mqa_logits_metadata(
+                    seq_lens_xpu,
+                    decode_metadata.block_table,
+                    seq_lens_xpu,
+                    kv_cache.shape[1],
+                    decode_candidates,
+                    fp4_dtype,
+                    candidate_block_size,
+                )
+                logits = xpu_ops.fp8_fp4_paged_sparse_mqa_logits(
+                    padded_q_quant_cast,
+                    padded_q_scale,
+                    kv_cache,
+                    weights[:num_padded_tokens].to(torch.bfloat16),
+                    sparse_metadata,
+                    decode_candidates.shape[1],
+                    candidate_block_size,
+                )
+                sparse_candidate_topk(
+                    logits,
+                    seq_lens_xpu,
+                    decode_candidates,
+                    candidate_block_size,
+                    topk_indices_buffer[:num_padded_tokens, :topk_tokens],
+                )
+                return topk_indices_buffer
+            if mayiuse_deepklox():
+                logits = xpu_ops.fp8_fp4_paged_mqa_logits(
+                    padded_q_quant_cast,
+                    padded_q_scale,
+                    kv_cache,
+                    weights[:num_padded_tokens],
+                    seq_lens_xpu,
+                    decode_metadata.block_table,
+                    decode_metadata.schedule_metadata,
+                    decode_width,
+                    clean_logits=False,
+                )
+            else:
+                if padded_q_scale is not None:
+                    raise RuntimeError("XPU fp8_paged_mqa_logits requires deepklox for FP4 Q")
+                logits = torch.ops.sonar.xpu_fp8_paged_mqa_logits(
+                    padded_q_quant_cast,
+                    kv_cache,
+                    weights[:num_padded_tokens],
+                    seq_lens_xpu,
+                    decode_metadata.block_table,
+                    decode_metadata.schedule_metadata,
+                    decode_width,
+                )
         else:
             padded_q_scale, decode_weights = mqa_logits_mx_inputs(
                 padded_q_quant_cast, padded_q_scale, decode_weights, logits_dtype
