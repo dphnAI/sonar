@@ -11,8 +11,8 @@ from sonar.model_executor.layers.fused_moe.config import (
 )
 from sonar.model_executor.layers.fused_moe.experts.deep_gemm_moe import (
     DeepGemmExperts,
+    _use_deep_gemm_for_shape,
     _valid_deep_gemm,
-    _valid_deep_gemm_shape,
 )
 from sonar.model_executor.layers.fused_moe.experts.fallback import FallbackExperts
 from sonar.model_executor.layers.fused_moe.experts.triton_moe import TritonExperts
@@ -50,10 +50,9 @@ class TritonOrDeepGemmExperts(FallbackExperts):
         expert_tokens_meta: mk.ExpertTokensMetadata | None,
         activation: MoEActivation,
     ) -> tuple[tuple[int, ...], tuple[int, ...], tuple[int, ...]]:
-        # Note: the deep gemm workspaces are strictly larger than the triton
-        # workspaces so we can be pessimistic here and allocate for DeepGemm
-        # even if we fall back to triton later, e.g. if expert maps are set.
-        if is_deep_gemm_e8m0_used() or _valid_deep_gemm_shape(M, N, K):
+        # Match the w2 width used for dispatch. DeepGEMM sizes workspace13
+        # in FP8 bytes, while the Triton fallback needs activation-dtype rows.
+        if is_deep_gemm_e8m0_used() or _use_deep_gemm_for_shape(M, self.adjust_N_for_activation(N, activation), K):
             return self.experts.workspace_shapes(
                 M,
                 N,
