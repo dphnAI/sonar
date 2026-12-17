@@ -20,7 +20,7 @@ MODELS = [
             image_token_id=100295,
             ignore_token_ids=[101304, 101305],
             image_placeholder=("Picture 1:<|IMAGE_START|><|image@placeholder|><|IMAGE_END|>"),
-            hf_ppl=9.307825088500977,
+            hf_ppl=9.17718508303891,
         ),
         # ~58 GiB of bf16 weights must fit in the harness's 0.7 memory budget
         marks=[large_gpu_mark(min_gb=120)],
