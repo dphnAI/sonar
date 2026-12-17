@@ -367,7 +367,6 @@ if TYPE_CHECKING:
     SONAR_XPU_SUPPORT_FP8_QUERY: bool | None = None
     SONAR_XPU_USE_SAMPLER_KERNEL: bool = True
     SONAR_XPU_INC_WNA16_BACKEND: Literal["auto", "ark", "w4a16", "w4a8"] = "auto"
-    SONAR_LORA_ENABLE_DUAL_STREAM: bool = False
     SONAR_GPU_NIC_PCIE_MAPPING: str = ""
     SONAR_NIC_SELECTION_VARS: str = ""
     SONAR_ENABLE_HPC_OPS: bool = False
@@ -2156,10 +2155,6 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_USE_DIRECT_DCP_A2A": lambda: maybe_convert_bool(os.getenv("SONAR_USE_DIRECT_DCP_A2A")),
     "SONAR_USE_DIRECT_DCP_Q_GATHER": lambda: maybe_convert_bool(os.getenv("SONAR_USE_DIRECT_DCP_Q_GATHER")),
     "SONAR_USE_DIRECT_DCP_KV_GATHER": lambda: maybe_convert_bool(os.getenv("SONAR_USE_DIRECT_DCP_KV_GATHER")),
-    # Whether to enable dual cuda streams for LoRA computation
-    # (used by both BaseLinearLayerWithLoRA and FusedMoEWithLoRA to
-    # overlap the base layer compute with the LoRA fast path).
-    "SONAR_LORA_ENABLE_DUAL_STREAM": lambda: bool(int(os.getenv("SONAR_LORA_ENABLE_DUAL_STREAM", "0"))),
     # If set to 1, use Python spinloop extension to poll in a more efficient
     # way when using the mp backend.
     "SONAR_USE_SPINLOOP_EXT": lambda: bool(int(os.getenv("SONAR_USE_SPINLOOP_EXT", "0"))),

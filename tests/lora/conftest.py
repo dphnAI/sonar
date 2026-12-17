@@ -3,7 +3,6 @@
 
 import tempfile
 from collections import OrderedDict
-from importlib import reload
 from unittest.mock import MagicMock
 
 import pytest
@@ -41,18 +40,6 @@ def cleanup_fixture(should_do_global_cleanup_after_test: bool):
     yield
     if should_do_global_cleanup_after_test:
         cleanup_dist_env_and_memory(shutdown_ray=True)
-
-
-@pytest.fixture
-def maybe_enable_lora_dual_stream(monkeypatch: pytest.MonkeyPatch):
-    if current_platform.is_cuda():
-        monkeypatch.setenv("SONAR_LORA_ENABLE_DUAL_STREAM", "1")
-        import sonar.lora.layers.base_linear
-
-        if not hasattr(sonar.lora.layers.base_linear, "lora_linear_async"):
-            # Reload the module to ensure the environment variable takes effect.
-            reload(sonar.lora.layers.base_linear)
-    yield
 
 
 @pytest.fixture
@@ -155,96 +142,96 @@ def dummy_model_gate_up(default_sonar_config) -> nn.Module:
 def mixtral_lora_files():
     # Note: this module has incorrect adapter_config.json to test
     # https://github.com/vllm-project/vllm/pull/5909/files.
-    return hf_api().snapshot_download(repo_id="sonar/mixtral-lora")
+    return hf_api().snapshot_download(repo_id="vllm/mixtral-lora")
 
 
 @pytest.fixture(scope="session")
 def chatglm3_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/chatglm3-text2sql-spider")
+    return hf_api().snapshot_download(repo_id="vllm/chatglm3-text2sql-spider")
 
 
 @pytest.fixture(scope="session")
 def baichuan_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/baichuan7b-text2sql-spider")
+    return hf_api().snapshot_download(repo_id="vllm/baichuan7b-text2sql-spider")
 
 
 @pytest.fixture(scope="session")
 def baichuan_zero_lora_files():
     # all the lora_B weights are initialized to zero.
-    return hf_api().snapshot_download(repo_id="sonar/baichuan7b-zero-init")
+    return hf_api().snapshot_download(repo_id="vllm/baichuan7b-zero-init")
 
 
 @pytest.fixture(scope="session")
 def baichuan_regex_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/baichuan-7b-lora-zero-regex")
+    return hf_api().snapshot_download(repo_id="vllm/baichuan-7b-lora-zero-regex")
 
 
 @pytest.fixture(scope="session")
 def ilama_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/ilama-text2sql-spider")
+    return hf_api().snapshot_download(repo_id="vllm/ilama-text2sql-spider")
 
 
 @pytest.fixture(scope="session")
 def minicpmv_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/minicpmv25-lora-pokemon")
+    return hf_api().snapshot_download(repo_id="vllm/minicpmv25-lora-pokemon")
 
 
 @pytest.fixture(scope="session")
 def qwen2vl_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/qwen2-vl-lora-pokemon")
+    return hf_api().snapshot_download(repo_id="vllm/qwen2-vl-lora-pokemon")
 
 
 @pytest.fixture(scope="session")
 def qwen25vl_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/qwen25-vl-lora-pokemon")
+    return hf_api().snapshot_download(repo_id="vllm/qwen25-vl-lora-pokemon")
 
 
 @pytest.fixture(scope="session")
 def qwen2vl_language_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/qwen2vl-flickr-lora-language")
+    return hf_api().snapshot_download(repo_id="vllm/qwen2vl-flickr-lora-language")
 
 
 @pytest.fixture(scope="session")
 def qwen2vl_vision_tower_connector_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/qwen2vl-flickr-lora-tower-connector")
+    return hf_api().snapshot_download(repo_id="vllm/qwen2vl-flickr-lora-tower-connector")
 
 
 @pytest.fixture(scope="session")
 def qwen2vl_vision_tower_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/qwen2vl-flickr-lora-tower")
+    return hf_api().snapshot_download(repo_id="vllm/qwen2vl-flickr-lora-tower")
 
 
 @pytest.fixture(scope="session")
 def qwen25vl_vision_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/qwen2.5-3b-vl-lora-vision-connector")
+    return hf_api().snapshot_download(repo_id="vllm/qwen2.5-3b-vl-lora-vision-connector")
 
 
 @pytest.fixture(scope="session")
 def qwen3vl_vision_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/qwen3-4b-vl-lora-vision-connector")
+    return hf_api().snapshot_download(repo_id="vllm/qwen3-4b-vl-lora-vision-connector")
 
 
 @pytest.fixture(scope="session")
 def gemma4_vision_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/gemma4-e2b-it-lora-pokemon")
+    return hf_api().snapshot_download(repo_id="vllm/gemma4-e2b-it-lora-pokemon")
 
 
 @pytest.fixture(scope="session")
 def qwen3_meowing_lora_files():
     """Download Qwen3 Meow LoRA files once per test session."""
-    return hf_api().snapshot_download(repo_id="sonar/Qwen3-0.6B-Meow-LoRA")
+    return hf_api().snapshot_download(repo_id="vllm/Qwen3-0.6B-Meow-LoRA")
 
 
 @pytest.fixture(scope="session")
 def qwen3_woofing_lora_files():
     """Download Qwen3 Woof LoRA files once per test session."""
-    return hf_api().snapshot_download(repo_id="sonar/Qwen3-0.6B-Woof-LoRA")
+    return hf_api().snapshot_download(repo_id="vllm/Qwen3-0.6B-Woof-LoRA")
 
 
 @pytest.fixture(scope="session")
 def qwen3_guard_star_trek_lora_files():
     return hf_api().snapshot_download(
-        repo_id="sonar/Qwen3Guard-StarTrek-Classification-0.6B",
+        repo_id="vllm/Qwen3Guard-StarTrek-Classification-0.6B",
         allow_patterns=["adapter_config.json", "adapter_model.safetensors"],
     )
 
@@ -252,7 +239,7 @@ def qwen3_guard_star_trek_lora_files():
 @pytest.fixture(scope="session")
 def qwen3_guard_new_zealand_lora_files():
     return hf_api().snapshot_download(
-        repo_id="sonar/Qwen3Guard-NewZealand-Classification-0.6B",
+        repo_id="vllm/Qwen3Guard-NewZealand-Classification-0.6B",
         allow_patterns=["adapter_config.json", "adapter_model.safetensors"],
     )
 
@@ -260,40 +247,40 @@ def qwen3_guard_new_zealand_lora_files():
 @pytest.fixture(scope="session")
 def skywork_qwen3_reward_lora_files():
     return hf_api().snapshot_download(
-        repo_id="sonar/skywork-qwen3-0.6b-reward-lora",
+        repo_id="vllm/skywork-qwen3-0.6b-reward-lora",
         allow_patterns=["adapter_config.json", "adapter_model.safetensors"],
     )
 
 
 @pytest.fixture(scope="session")
 def deepseekv2_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/DeepSeek-V2-Lite-Chat-All-LoRA")
+    return hf_api().snapshot_download(repo_id="vllm/DeepSeek-V2-Lite-Chat-All-LoRA")
 
 
 @pytest.fixture(scope="session")
 def gptoss20b_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/gpt-oss-20b-lora-adapter-text2sql")
+    return hf_api().snapshot_download(repo_id="vllm/gpt-oss-20b-lora-adapter-text2sql")
 
 
 @pytest.fixture(scope="session")
 def qwen3moe_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/qwen3-moe-text2sql-spider")
+    return hf_api().snapshot_download(repo_id="vllm/qwen3-moe-text2sql-spider")
 
 
 @pytest.fixture(scope="session")
 def olmoe_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/olmoe-instruct-text2sql-spider")
+    return hf_api().snapshot_download(repo_id="vllm/olmoe-instruct-text2sql-spider")
 
 
 @pytest.fixture(scope="session")
 def qwen3_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/self_cognition_Alice")
+    return hf_api().snapshot_download(repo_id="vllm/self_cognition_Alice")
 
 
 @pytest.fixture(scope="session")
 def llama32_lora_huggingface_id():
     # huggingface repo id is used to test lora runtime downloading.
-    return "sonar/llama32-3b-text2sql-spider"
+    return "vllm/llama32-3b-text2sql-spider"
 
 
 @pytest.fixture(scope="session")
@@ -303,27 +290,27 @@ def llama32_lora_files(llama32_lora_huggingface_id):
 
 @pytest.fixture(scope="session")
 def whisper_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/whisper-small-mandarin-lora")
+    return hf_api().snapshot_download(repo_id="vllm/whisper-small-mandarin-lora")
 
 
 @pytest.fixture(scope="session")
 def qwen35_text_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/qwen35-4b-text-only-sql-lora")
+    return hf_api().snapshot_download(repo_id="vllm/qwen35-4b-text-only-sql-lora")
 
 
 @pytest.fixture(scope="session")
 def qwen35_vl_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/qwen35-4b-all-linear-pokemon-lora")
+    return hf_api().snapshot_download(repo_id="vllm/qwen35-4b-all-linear-pokemon-lora")
 
 
 @pytest.fixture(scope="session")
 def qwen36_moe_2d_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/qwen36-35ba3b-2d-weights-poken-lora")
+    return hf_api().snapshot_download(repo_id="vllm/qwen36-35ba3b-2d-weights-poken-lora")
 
 
 @pytest.fixture(scope="session")
 def qwen36_moe_3d_lora_files():
-    return hf_api().snapshot_download(repo_id="sonar/qwen36-35ba3b-moe-all-linear-poken-lora")
+    return hf_api().snapshot_download(repo_id="vllm/qwen36-35ba3b-moe-all-linear-poken-lora")
 
 
 @pytest.fixture

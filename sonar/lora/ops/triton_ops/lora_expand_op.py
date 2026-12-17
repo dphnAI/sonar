@@ -8,9 +8,9 @@ https://arxiv.org/abs/2310.18547
 
 import torch
 
-from sonar import envs
 from sonar.lora.ops.triton_ops.kernel_utils import do_expand_kernel
 from sonar.lora.ops.triton_ops.utils import (
+    LORA_DUAL_STREAM_MAX_TOKENS,
     _get_lora_b_ptr,
     get_lora_op_configs,
     supports_pdl,
@@ -244,8 +244,8 @@ def _lora_expand(
         num_active_loras.item(),
     )
 
-    # PDL only works when dual-stream is being used.
-    use_gdc = supports_pdl(inputs.device) and envs.SONAR_LORA_ENABLE_DUAL_STREAM
+    # PDL pays off only when shrink and expand run back-to-back on the aux stream.
+    use_gdc = supports_pdl(inputs.device) and M <= LORA_DUAL_STREAM_MAX_TOKENS
     _lora_expand_kernel[grid](
         inputs,
         lora_ptr_tensor,

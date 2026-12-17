@@ -7,12 +7,10 @@ from typing import TYPE_CHECKING, Any, Literal, Self
 import torch
 from pydantic import ConfigDict, Field, model_validator
 
-from sonar import envs
 from sonar.config.kernel import MEGA_MOE_BACKENDS, KernelConfig
 from sonar.config.utils import CompileFactors, config, get_compile_factors
 from sonar.exceptions import SONARValidationError
 from sonar.logger import init_logger
-from sonar.platforms import current_platform
 
 if TYPE_CHECKING:
     from sonar.config import ModelConfig, ParallelConfig
@@ -159,14 +157,6 @@ class LoRAConfig:
             self.max_cpu_loras = self.max_loras
         elif self.max_cpu_loras < self.max_loras:
             raise ValueError(f"max_cpu_loras ({self.max_cpu_loras}) must be >= max_loras ({self.max_loras}).")
-        if envs.SONAR_LORA_ENABLE_DUAL_STREAM and not current_platform.is_cuda_alike():
-            raise ValueError("Dual CUDA streams are only supported on CUDA platforms.")
-        if envs.SONAR_LORA_ENABLE_DUAL_STREAM and self.fully_sharded_loras:
-            logger.warning_once(
-                "fully_sharded_loras isn't compatible with "
-                "SONAR_LORA_ENABLE_DUAL_STREAM, set SONAR_LORA_ENABLE_DUAL_STREAM=False"
-            )
-            envs.SONAR_LORA_ENABLE_DUAL_STREAM = False
         if self.max_expert_lora_rank is not None:
             logger.warning_once(
                 "max_expert_lora_rank=%d limits routed MoE expert slots. "
