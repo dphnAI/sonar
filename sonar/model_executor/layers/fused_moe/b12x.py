@@ -30,7 +30,7 @@ from sonar.model_executor.utils import set_weight_attrs
 from sonar.platforms import current_platform
 from sonar.utils.b12x import (
     B12X_BLOCK_CODECS,
-    B12xPreparationUnit,
+    B12X_PRQ_CODECS,
     B12xWarmupUnit,
     B12xWorkload,
     PreparationResourceUnavailableError,
@@ -39,16 +39,19 @@ from sonar.utils.b12x import (
     set_b12x_preparation_provider,
 )
 
+# Compact source formats that b12x prepares only for BF16 activations.
+_B12X_A16_CODECS = (*B12X_BLOCK_CODECS, *B12X_PRQ_CODECS)
+
 _B12X_MOE_MODES: dict[
     tuple[torch.dtype | str | None, torch.dtype | str | None],
     tuple[str, str, str],
 ] = {
-    **{(codec, None): ("a16", codec, "w31") for codec in B12X_BLOCK_CODECS},
-    ("mxfp4", "mxfp8"): ("a8", "fp4_e8m0_k32", "w31"),
-    ("mxfp4", None): ("a16", "fp4_e8m0_k32", "w31"),
-    ("nvfp4", "nvfp4"): ("a4", "modelopt_nvfp4", "w31"),
-    ("nvfp4", "mxfp8"): ("a8", "modelopt_nvfp4", "w31"),
-    ("nvfp4", None): ("a16", "modelopt_nvfp4", "w31"),
+    **{(codec, None): ("w4a16", codec, "w31") for codec in _B12X_A16_CODECS},
+    ("mxfp4", "mxfp8"): ("w4a8_mx", "fp4_e8m0_k32", "w31"),
+    ("mxfp4", None): ("w4a16", "fp4_e8m0_k32", "w31"),
+    ("nvfp4", "nvfp4"): ("nvfp4", "modelopt_nvfp4", "w31"),
+    ("nvfp4", "mxfp8"): ("w4a8_nvfp4", "modelopt_nvfp4", "w31"),
+    ("nvfp4", None): ("w4a16", "modelopt_nvfp4", "w13"),
 }
 
 
@@ -367,7 +370,7 @@ class B12xExperts(mk.FusedMoEExpertsModular):
         if quant_config.weight_quant_dtype not in (
             "mxfp4",
             "nvfp4",
-            *B12X_BLOCK_CODECS,
+            *_B12X_A16_CODECS,
         ):
             raise ValueError(f"unsupported b12x MoE weight format: {quant_config.weight_quant_dtype}")
         scheme = (
@@ -463,30 +466,44 @@ class B12xExperts(mk.FusedMoEExpertsModular):
     ) -> Any:
         if _is_current_stream_capturing():
             raise RuntimeError("b12x MoE weights must be prepared before CUDA graph capture")
-        fused_moe = _require_b12x_fused_moe()
-        block_size = B12X_BLOCK_CODECS[self._source_format][0] if self._source_format in B12X_BLOCK_CODECS else 2
-        limit, alpha, beta = self._swiglu_params(activation)
-        weight_plan = fused_moe.plan_weights(
-            source=fused_moe.PackedSource(format=self._source_format, w13_layout=self._w13_layout),
-            activation=fused_moe.ActivationSpec(
-                mode=self._activation_mode,
-                nonlinearity=_b12x_activation_name(activation),
-                io_dtype=params_dtype,
-                swiglu_limit=limit,
-                swiglu_alpha=alpha,
-                swiglu_beta=beta,
-            ),
-            geometry=fused_moe.MoEGeometry(
-                num_experts=int(w1.shape[0]),
-                hidden_size=int(w2.shape[1]),
-                intermediate_size=int(w2.shape[2]) * block_size,
-            ),
-        )
-        if self._source_format in B12X_BLOCK_CODECS:
-            return fused_moe.prepare_weights(
-                plan=weight_plan,
-                weights=fused_moe.BlockQuantWeights(w13=w1, w2=w2, codec=self._source_format),
+        if self._source_format in _B12X_A16_CODECS:
+            fused_moe = _require_b12x_fused_moe()
+            if self._source_format in B12X_BLOCK_CODECS:
+                source = fused_moe.PackedSource(format=self._source_format, w13_layout=self._w13_layout)
+                weights = fused_moe.BlockQuantWeights(w13=w1, w2=w2, codec=self._source_format)
+                block_size, _ = B12X_BLOCK_CODECS[self._source_format]
+                intermediate_size = w2.shape[2] * block_size
+            else:
+                assert self.w1_scale is not None and self.w2_scale is not None
+                group_size = w2.shape[1] // self.w1_scale.shape[2]
+                source = fused_moe.PackedSource(
+                    format="prq2",
+                    prq2_group_size=group_size,
+                    prq_codec=B12X_PRQ_CODECS[self._source_format],
+                )
+                weights = fused_moe.PRQ2Weights(
+                    w13_seeds=w1,
+                    w13_scales=self.w1_scale,
+                    w2_seeds=w2,
+                    w2_scales=self.w2_scale,
+                    w13_weight_scale_2=_normalize_expert_scale(self.g1_alphas),
+                    w2_weight_scale_2=_normalize_expert_scale(self.g2_alphas),
+                )
+                intermediate_size = self.w2_scale.shape[2] * group_size
+            plan = fused_moe.plan_weights(
+                source=source,
+                activation=fused_moe.ActivationSpec(
+                    mode="a16",
+                    nonlinearity=_b12x_activation_name(activation),
+                    io_dtype=params_dtype,
+                ),
+                geometry=fused_moe.MoEGeometry(
+                    num_experts=w1.shape[0],
+                    hidden_size=w2.shape[1],
+                    intermediate_size=intermediate_size,
+                ),
             )
+            return fused_moe.prepare_weights(plan=plan, weights=weights)._impl
         if self.w1_scale is None or self.w2_scale is None:
             raise ValueError("b12x MoE requires w1 and w2 block scales")
 
@@ -763,7 +780,7 @@ class B12xExperts(mk.FusedMoEExpertsModular):
         w2: torch.Tensor,
         topk_ids: torch.Tensor,
     ) -> tuple[int, int, int, int, int]:
-        if w1.numel() and w2.numel() and self._source_format not in B12X_BLOCK_CODECS:
+        if w1.numel() and w2.numel() and self._source_format not in _B12X_A16_CODECS:
             return super().moe_problem_size(a1, w1, w2, topk_ids)
         prepared = self._prepared()
         tokens = int(a1.shape[0] if a1.ndim == 2 else a1.shape[1])
