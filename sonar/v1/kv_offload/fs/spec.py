@@ -9,6 +9,7 @@ from typing_extensions import override
 
 from sonar.v1.kv_offload.base import (
     CanonicalKVCaches,
+    KVCacheAccess,
     OffloadingManager,
     OffloadingParent,
     OffloadingSpec,
@@ -31,6 +32,11 @@ class FSOffloadingSpec(OffloadingSpec):
     def get_extra_config_keys(cls, extra_config: Mapping[str, Any]) -> frozenset[str]:
         worker_cls = FSWorkerFactory.get_worker_cls(extra_config)
         return cls.extra_config_keys | FSWorkerFactory.extra_config_keys | worker_cls.extra_config_keys
+
+    @classmethod
+    @override
+    def kv_cache_access(cls, extra_config: Mapping[str, Any]) -> KVCacheAccess:
+        return FSWorkerFactory.kv_cache_access(extra_config)
 
     def __init__(self, config: OffloadingConfig):
         super().__init__(config)
