@@ -330,6 +330,8 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                 self.speculator = init_speculator(self.sonar_config, self.device, self.req_states)
 
             self.use_aux_hidden_state_outputs = self.speculative_config.uses_aux_hidden_states
+        # The speculator's draft early exit state, if it stops drafting early.
+        self.draft_early_exit: DraftEarlyExit | None = getattr(self.speculator, "early_exit", None)
 
         # Draft tokens propagation - for spec-dec + struct outputs.
         self.draft_tokens_handler = DraftTokensHandler(self.device)
@@ -801,6 +803,8 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             additional_attn_cg_support=additional_attn_cg_support,
             copy_admitted_drafts_to_host=self.batch_sharder is not None,
         )
+        if self.adaptive_verification is not None and self.draft_early_exit is not None:
+            self.adaptive_verification.enable_draft_early_exit(self.draft_early_exit)
 
         self.block_tables = BlockTables(
             block_sizes=[g.block_size for g in kv_cache_groups],
@@ -2470,6 +2474,8 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             if num_spec_tokens < self.num_speculative_steps:
                 draft_tokens[:, num_spec_tokens:] = -1
             self.req_states.draft_tokens[input_batch.idx_mapping] = draft_tokens
+            if self.draft_early_exit is not None:
+                self.draft_early_exit.record_num_drafted(input_batch.idx_mapping, num_spec_tokens)
             if self.adaptive_verification is not None:
                 self.adaptive_verification.record_confidences(self.speculator.draft_token_confidence_probs, input_batch)
 
@@ -2508,6 +2514,8 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         draft_tokens = self.req_states.draft_tokens[input_batch.idx_mapping]
         # -1 marks a draft slot without a draft token.
         num_drafted = (draft_tokens != -1).sum(dim=-1)
+        if self.draft_early_exit is not None:
+            num_drafted = self.draft_early_exit.clamp_num_drafted(num_drafted, input_batch.idx_mapping)
         num_bonus_tokens = self.model_state.num_new_sampled_tokens_per_step
         num_in_forward = input_batch.cu_num_logits.diff() - num_bonus_tokens
         num_verified = torch.minimum(num_in_forward, num_drafted)
@@ -2612,6 +2620,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         if speculator is not None:
             speculator.shutdown()
             self.speculator = None
+            self.draft_early_exit = None
         if hasattr(self, "model"):
             clear_layer_kv_caches(self.model.modules())
             remove_bytecode_hooks(self.model)

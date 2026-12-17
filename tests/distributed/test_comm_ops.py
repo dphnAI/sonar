@@ -772,6 +772,7 @@ def test_rocm_tp_all_gather_uses_aiter(
     communicator.world_size = world_size
     communicator.pcie_pull_ar_comm = None
     communicator.use_aiter_tp_all_gather = enabled
+    communicator._all_gather_via_symm_mem = False
     communicator.aiter_ar_comm = aiter_comm
     communicator.pynccl_comm = Mock(disabled=False)
     module = "sonar.distributed.device_communicators"
