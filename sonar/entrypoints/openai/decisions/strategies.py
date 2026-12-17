@@ -54,6 +54,7 @@ from sonar.multimodal.media import (
     MediaIO,
     VideoMediaIO,
 )
+from sonar.multimodal.processing import cached_encode
 from sonar.outputs import RequestOutput
 from sonar.pooling_params import PoolingParams
 from sonar.renderers import ChatParams, TokenizeParams, filter_unset_kwargs
@@ -769,7 +770,7 @@ class LiquidStrategy(NextTokenStrategy):
     def _single_tokens(self, texts: Sequence[str]) -> list[int]:
         ids: list[int] = []
         for text in texts:
-            encoded = self._tokenizer().encode(text, add_special_tokens=False)
+            encoded = cached_encode(self._tokenizer(), text, add_special_tokens=False)
             if len(encoded) == 1 and encoded[0] not in ids:
                 ids.append(encoded[0])
         return ids
