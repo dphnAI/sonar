@@ -1043,7 +1043,12 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         # A partitioned profile ran only this rank's token shard, so restore the
         # global extent before sampling and drafting, like a real step.
         draft_hidden_states = hidden_states
-        if self.pcp_manager is not None and input_batch.pcp is not None and hidden_states is not None:
+        if (
+            self.pcp_manager is not None
+            and input_batch.pcp is not None
+            and input_batch.pcp.global_num_tokens is not None
+            and hidden_states is not None
+        ):
             hidden_states, aux_hidden_states, input_batch = self.pcp_manager.restore_for_sampling(
                 hidden_states, aux_hidden_states
             )

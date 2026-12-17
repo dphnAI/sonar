@@ -54,7 +54,7 @@ class _RocmKvInsert:
         self.kv = torch.randn(num_tokens, _HEAD_DIM, dtype=torch.bfloat16, device=DEVICE)
         prefix = "replay.swa"
         slot_mapping = torch.arange(num_tokens, dtype=torch.int64, device=DEVICE)
-        self.metadata = {prefix: SimpleNamespace(slot_mapping=slot_mapping, block_size=_BLOCK)}
+        self.metadata = {prefix: SimpleNamespace(slot_mapping=slot_mapping, block_size=_BLOCK, pcp_partitioned=False)}
         self.context = ForwardContext({}, self.metadata, {})
         inv_freq = 1.0 / (10000 ** (torch.arange(0, 64, 2, dtype=torch.float32, device=DEVICE) / 64))
         freqs = torch.outer(torch.arange(num_tokens + 8, dtype=torch.float32, device=DEVICE), inv_freq)

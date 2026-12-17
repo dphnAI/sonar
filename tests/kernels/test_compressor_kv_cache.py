@@ -246,6 +246,7 @@ def test_v41_pcp_swa_cache_matches_non_pcp_writer(kv_mxfp8, monkeypatch):
         cache_slot_mapping=cache_slots,
         cache_positions=cache_positions,
         block_size=block_size,
+        pcp_partitioned=True,
     )
     attention = SimpleNamespace(
         akr=None,
@@ -1194,7 +1195,7 @@ def test_v41_compressor_inserts_main_cache_in_compression_launch(compress_ratio)
     state = torch.randn(num_reqs + 1, capacity, 1024, device=device)
     cache = torch.randint(256, (2 * num_reqs, cache_stride), dtype=torch.uint8, device=device)
     metadata = {
-        "k_cache": SimpleNamespace(slot_mapping=main_slots),
+        "k_cache": SimpleNamespace(slot_mapping=main_slots, pcp_partitioned=False),
         "state": CompressorMetadata(
             slot_mapping=ring_slots,
             query_start_loc=query_start_loc,
@@ -1271,7 +1272,7 @@ def test_v41_compressor_plain_row_cache_keeps_insert_cache(compress_ratio, cache
         insert_cache=lambda *args: calls.append(args),
     )
     metadata = {
-        "k_cache": SimpleNamespace(slot_mapping=main_slots),
+        "k_cache": SimpleNamespace(slot_mapping=main_slots, pcp_partitioned=False),
         "state": CompressorMetadata(
             slot_mapping=8 + positions % 8,
             query_start_loc=torch.tensor([0, num_tokens], dtype=torch.int32, device=device),
@@ -1316,7 +1317,7 @@ def test_v41_pcp_compressor_latent_is_gathered_for_cache_writes(monkeypatch):
         "get_pcp_group",
         lambda: SimpleNamespace(all_gather=lambda tensor, dim: torch.cat((tensor, tensor + 10), dim=dim)),
     )
-    metadata = {"swa": SimpleNamespace(cache_positions=cache_positions)}
+    metadata = {"swa": SimpleNamespace(cache_positions=cache_positions, pcp_partitioned=True)}
     attention = SimpleNamespace(
         use_pcp=True,
         compressor=Compressor(),
@@ -1357,7 +1358,10 @@ def test_v41_attention_joins_cache_writes_before_consumption(use_aux, use_graph)
         DeepseekV4Attention,
         DeepseekV4Indexer,
     )
-    from sonar.models.deepseek_v41.compressor import DeepseekCompressor
+    from sonar.models.deepseek_v41.compressor import (
+        CompressorMetadata,
+        DeepseekCompressor,
+    )
 
     torch.manual_seed(43)
     raw = torch.randn(19, 1024, device="cuda")
@@ -1373,12 +1377,12 @@ def test_v41_attention_joins_cache_writes_before_consumption(use_aux, use_graph)
     observed = tuple(torch.empty_like(cache) for cache in caches)
     rotary = SimpleNamespace(cos_sin_cache=torch.randn(32, 64, device="cuda"))
     metadata = {
-        "state": SimpleNamespace(
+        "state": CompressorMetadata(
             slot_mapping=state_slots,
             query_start_loc=torch.tensor([0, 19], dtype=torch.int32, device="cuda"),
             token_to_req_indices=torch.zeros(19, dtype=torch.int32, device="cuda"),
         ),
-        "main": SimpleNamespace(slot_mapping=cache_slots),
+        "main": SimpleNamespace(slot_mapping=cache_slots, pcp_partitioned=False),
         "index": SimpleNamespace(slot_mapping=cache_slots),
     }
     context = ForwardContext({}, metadata, {})
@@ -1419,6 +1423,7 @@ def test_v41_attention_joins_cache_writes_before_consumption(use_aux, use_graph)
     auxiliary = [torch.cuda.Stream()] if use_aux else None
     attention = SimpleNamespace(
         use_pcp=False,
+        swa_cache_layer=SimpleNamespace(prefix="swa"),
         compressor=compressor,
         indexer=prepare_indexer,
         aux_stream_list=auxiliary,
@@ -1698,6 +1703,7 @@ def test_v41_pcp_compressor_preserves_pairs_and_decode_state(pcp_size, num_specu
                 ).unsqueeze(1),
                 slot_mapping=torch.full((width * pcp_size,), -1, device=device),
                 positions=positions[local_indices],
+                pcp_partitioned=True,
             )
             ranks.append(
                 SimpleNamespace(

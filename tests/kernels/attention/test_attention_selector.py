@@ -316,6 +316,36 @@ def test_invalid_backend():
         AttentionConfig(backend=AttentionBackendEnum["INVALID"])
 
 
+@pytest.mark.parametrize("pcp_size", [1, 2])
+@pytest.mark.parametrize("tag", ["backbone", "dflash_head", "dspark_head"])
+def test_dflash_dspark_model_tag_skips_pcp_backend_requirement(pcp_size, tag):
+    """Backbone backend selection follows the configured PCP size, while
+    rank-local DFlash/DSpark drafts do not require a PCP backend."""
+    from contextlib import nullcontext
+
+    from sonar.compilation.backends import set_model_tag
+
+    with patch("sonar.platforms.current_platform", CpuPlatform()):
+        sonar_config = SonarConfig()
+    selector_configs: list[AttentionSelectorConfig] = []
+
+    def record_selection(backend, attn_selector_config, num_heads=None, **kwargs):
+        selector_configs.append(attn_selector_config)
+        return object
+
+    tag_ctx = nullcontext() if tag == "backbone" else set_model_tag(tag)
+    with (
+        set_current_sonar_config(sonar_config),
+        patch.object(sonar_config.parallel_config, "prefill_context_parallel_size", pcp_size),
+        patch("sonar.v1.attention.selector._cached_get_attn_backend", record_selection),
+        tag_ctx,
+    ):
+        get_attn_backend(16, torch.float16, None)
+
+    expected = pcp_size > 1 and tag == "backbone"
+    assert [config.use_pcp for config in selector_configs] == [expected]
+
+
 @pytest.mark.parametrize("auto_value", ["auto", "AUTO", "Auto"])
 def test_auto_backend_string(auto_value: str):
     """Test that 'auto' string value triggers automatic backend selection."""
@@ -561,8 +591,7 @@ def test_flash_attn_accepts_handled_fp8_variants(kv_cache_dtype: CacheDType, mon
 
     # The fp8 decision is made in fa_utils, using its own current_platform
     # binding, so patch is_xpu there (not on flash_attn's) to stay robust to
-    # import order across earlier tests that patch
-    # sonar.platforms.current_platform.
+    # import order across earlier tests that patch sonar.platforms.current_platform.
     monkeypatch.setattr(fa_utils_mod.current_platform, "is_xpu", lambda: True)
     assert FlashAttentionBackend.supports_kv_cache_dtype(kv_cache_dtype)
 

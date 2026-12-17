@@ -428,6 +428,14 @@ class CommonAttentionMetadata:
 
     causal: bool | torch.Tensor = True
 
+    pcp_partitioned: bool = False
+    """Whether this forward's query tokens are partitioned across PCP ranks.
+    If True, slot_mapping covers the PCP-gathered rows in rank-major order and
+    PCP forward paths gather their KV-cache inputs before writing. False for
+    rank-local forwards, including draft decodes on PCP workers. This
+    describes the runtime forward layout only; the physical PCP topology lives
+    in ParallelConfig."""
+
     # Needed by FastPrefillAttentionBuilder
     logits_indices_padded: torch.Tensor | None = None
     num_logits_indices: int | None = None
@@ -542,6 +550,7 @@ class CommonAttentionMetadata:
             block_table_tensor=self.block_table_tensor[:num_actual_reqs],
             slot_mapping=self.slot_mapping[:num_actual_tokens],
             causal=self.causal[:num_actual_reqs] if isinstance(self.causal, torch.Tensor) else self.causal,
+            pcp_partitioned=self.pcp_partitioned,
             logits_indices_padded=self.logits_indices_padded,
             num_logits_indices=self.num_logits_indices,
             seq_lens_cpu_upper_bound=maybe_slice_reqs(self.seq_lens_cpu_upper_bound),

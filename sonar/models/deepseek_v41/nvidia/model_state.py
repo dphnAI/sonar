@@ -33,6 +33,7 @@ from sonar.v1.worker.gpu.input_batch import InputBatch, InputBuffers
 from sonar.v1.worker.gpu.mm.encoder_cache import EncoderCache
 from sonar.v1.worker.gpu.model_states.default import DefaultModelState
 from sonar.v1.worker.gpu.model_states.interface import ModelSpecificAttnMetadata
+from sonar.v1.worker.gpu.pcp_manager import PCPBatchMetadata
 from sonar.v1.worker.gpu.states import RequestState
 from sonar.v1.worker.utils import AttentionGroup
 
@@ -519,7 +520,9 @@ class DeepseekV41ModelState(DefaultModelState):
         keeps_rows = self._keeps_rows_np[idx_mapping_np]
         pcp = input_batch.pcp
         num_padded: int | None = None
-        if pcp is not None:
+        if pcp is not None and pcp.global_query_lens_np is not None:
+            assert pcp.global_num_tokens is not None
+            assert pcp.global_seq_lens_cpu_upper_bound_np is not None
             # Every trimmed request spans all ranks, so each rank can derive
             # the same global kept count from its local request segments.
             global_dropped_lens = np.where(keeps_rows, 0, np.maximum(pcp.global_query_lens_np - layers.window, 0))
@@ -689,7 +692,7 @@ class DeepseekV41ModelState(DefaultModelState):
             input_batch.query_start_loc_np[: num_reqs + 1] - kept_query_start_loc_np
         )
         assert self._kept_slot_mappings is not None
-        if self.pcp_size > 1:
+        if input_batch.pcp is not None:
             slot_mappings = slot_mappings.chunk(self.pcp_size, dim=1)[get_pcp_group().rank_in_group]
         kept_slot_mappings = self._kept_slot_mappings[:, :num_padded]
         kept_slot_mappings[:, num_tokens:].fill_(PAD_SLOT_ID)
@@ -730,6 +733,7 @@ class DeepseekV41ModelState(DefaultModelState):
             positions=self._kept_positions[:num_padded],
             is_padding=is_padding,
             fast_prefill=None,
+            pcp=input_batch.pcp or (PCPBatchMetadata() if self.pcp_size > 1 else None),
         )
         return kept_batch, kept_slot_mappings
 
