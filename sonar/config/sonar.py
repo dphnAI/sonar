@@ -3350,6 +3350,8 @@ class SonarConfig:
             unsupported = "it sizes the KV cache from measured memory, which kv_cache_memory_bytes overrides"
         elif cache_config.num_gpu_blocks_override is not None:
             unsupported = "it sizes the KV cache from measured memory, which num_gpu_blocks_override overrides"
+        elif cache_config.kv_cache_host_pinned:
+            unsupported = "kv_cache_host_pinned backs its KV cache with registered host memory"
         elif self.parallel_config.enable_elastic_ep:
             unsupported = (
                 "elastic EP scale-up skips warmup and reuses the profiled KV "
