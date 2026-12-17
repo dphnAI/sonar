@@ -246,6 +246,8 @@ if TYPE_CHECKING:
     SONAR_ENABLE_GEMM_RS: bool = False
     SONAR_BLOCKSCALE_FP8_GEMM_FLASHINFER: bool = True
     SONAR_USE_FLASHINFER_MOE_INT4: bool = False
+    SONAR_TRITON_AUTOTUNE_CACHE_DIR: str | None = None
+    SONAR_TRITON_AUTOTUNE_FORCE: bool = False
     SONAR_USE_LOCALITY_DOMAINS: bool = False
     SONAR_MOE_LOCALIZE_BACKFILL: bool = False
     SONAR_FLASHINFER_CUTEDSL_MOE_LOCALIZE_MEMSET_OVERLAP: bool = True
@@ -1747,6 +1749,11 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "MOONCAKE_PREFERRED_SEGMENT": lambda: os.getenv("MOONCAKE_PREFERRED_SEGMENT"),
     # Override the hostname the rank registers as a Mooncake requester.
     "MOONCAKE_REQUESTER_LOCAL_HOSTNAME": lambda: os.getenv("MOONCAKE_REQUESTER_LOCAL_HOSTNAME"),
+    # Root directory for Triton launch configs tuned during kernel warmup.
+    # Defaults to $SONAR_CACHE_ROOT/triton_autotune.
+    "SONAR_TRITON_AUTOTUNE_CACHE_DIR": lambda: os.getenv("SONAR_TRITON_AUTOTUNE_CACHE_DIR", None),
+    # If set, retune even when a tuned, user, or bundled config already exists.
+    "SONAR_TRITON_AUTOTUNE_FORCE": lambda: bool(int(os.getenv("SONAR_TRITON_AUTOTUNE_FORCE", "0"))),
     # Override the directory for the FlashInfer autotune config cache.
     "SONAR_FLASHINFER_AUTOTUNE_CACHE_DIR": lambda: os.getenv("SONAR_FLASHINFER_AUTOTUNE_CACHE_DIR", None),
     # Comma-separated FlashInfer op names to exclude from autotuning, using
@@ -2317,6 +2324,8 @@ def compile_factors() -> dict[str, object]:
         "SONAR_TUNED_CONFIG_FOLDER",
         "SONAR_FLASHINFER_AUTOTUNE_CACHE_DIR",
         "SONAR_FLASHINFER_AUTOTUNE_SKIP_OPS",
+        "SONAR_TRITON_AUTOTUNE_CACHE_DIR",
+        "SONAR_TRITON_AUTOTUNE_FORCE",
         "SONAR_HTTP_TIMEOUT_KEEP_ALIVE",
         "SONAR_HTTP_MAX_REQUEST_BODY_SIZE",
         "SONAR_MAX_TOKENIZE_TOKENS",
