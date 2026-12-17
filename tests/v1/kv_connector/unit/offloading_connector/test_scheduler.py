@@ -2736,10 +2736,11 @@ def test_partial_tail_round_trip_serves_mamba_checkpoint(cow_on_completion_step)
     )
 
 
-def _make_tiering_engine_scheduler(secondary_tiers: list[dict[str, Any]]):
+def _make_tiering_engine_scheduler(secondary_tiers: list[dict[str, Any]], num_workers: int = 1):
     """A real engine scheduler whose OffloadingConnector runs the real
     TieringOffloadingSpec manager; tests play the workers' reports."""
     sonar_config = create_sonar_config(block_size=4, max_num_batched_tokens=64)
+    sonar_config.parallel_config.world_size = num_workers
     sonar_config.scheduler_config.async_scheduling = False
     sonar_config.kv_transfer_config = KVTransferConfig(
         kv_connector="OffloadingConnector",
@@ -2784,12 +2785,17 @@ def _report_raw_events(manager: MagicMock, raw_events: list[OffloadingEvent]) ->
     manager.on_step_end.side_effect = on_step_end
 
 
-def _report_jobs(scheduler, output, job_ids: set[int]) -> None:
+def _report_jobs(scheduler, output, job_ids: set[int], *, fatal: bool = False) -> None:
+    failed_jobs = job_ids if fatal else set()
     scheduler.update_from_output(
         output,
         create_model_runner_output(
             [],
-            kv_connector_worker_meta=OffloadingWorkerMetadata(completed_jobs=dict.fromkeys(job_ids, 1)),
+            kv_connector_worker_meta=OffloadingWorkerMetadata(
+                completed_jobs=dict.fromkeys(job_ids, 1),
+                failed_jobs=failed_jobs,
+                fatal_jobs=failed_jobs,
+            ),
         ),
     )
 
@@ -2824,6 +2830,38 @@ def test_cache_reset_holds_promotions_until_flushed_jobs_report(promotes):
         assert not scheduler.has_requests()
         promoted = manager.lookup(key, ctx) is not LookupResult.MISS
         assert promoted is promotes
+        manager.on_request_finished(ctx)
+    finally:
+        scheduler.shutdown()
+
+
+@pytest.mark.parametrize("fatal_before_reset", [False, True])
+def test_cache_reset_never_promotes_after_a_flushed_job_fails_fatally(
+    fatal_before_reset: bool,
+):
+    scheduler, manager = _make_tiering_engine_scheduler([{"type": "example"}], num_workers=2)
+    try:
+        flushed = _store_in_flight(scheduler)
+        ctx = ReqContext(req_id="peer")
+        manager.on_new_request(ctx)
+        key = make_offload_key(b"secondary-only", 0)
+        secondary = manager.secondary_tiers[0]
+        assert isinstance(secondary, ExampleSecondaryTierManager)
+        secondary.chunks[key] = True
+
+        if fatal_before_reset:
+            _report_jobs(scheduler, scheduler.schedule(), flushed, fatal=True)
+        assert scheduler.reset_prefix_cache(reset_connector=True)
+        if not fatal_before_reset:
+            _report_jobs(scheduler, scheduler.schedule(), flushed, fatal=True)
+        assert scheduler.has_requests()
+        _report_jobs(scheduler, scheduler.schedule(), flushed)
+
+        assert not scheduler.has_requests()
+        assert manager.lookup(key, ctx) is LookupResult.MISS
+        assert scheduler.reset_prefix_cache(reset_connector=True)
+        assert not scheduler.has_requests()
+        assert manager.lookup(key, ctx) is LookupResult.MISS
         manager.on_request_finished(ctx)
     finally:
         scheduler.shutdown()
