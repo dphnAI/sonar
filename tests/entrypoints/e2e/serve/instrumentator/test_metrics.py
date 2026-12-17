@@ -179,6 +179,19 @@ async def test_metrics_counts(
 
         assert found_metric, f"Did not find {metric_family} in prom endpoint"
 
+    # Recorded without --cudagraph-metrics; --enforce-eager runs every step eagerly.
+    cudagraph_steps = {
+        (sample.labels["runtime_mode"], sample.labels["batch"]): sample.value
+        for family in text_string_to_metric_families(response.text)
+        if family.name == "sonar:cudagraph_step_tokens"
+        for sample in family.samples
+        if sample.name.endswith("_count") and sample.value
+    }
+    assert cudagraph_steps == {
+        ("NONE", "prefill"): num_requests,
+        ("NONE", "decode"): num_requests * (max_tokens - 1),
+    }
+
 
 EXPECTED_METRICS_V1 = [
     "sonar:num_requests_running",
@@ -192,6 +205,10 @@ EXPECTED_METRICS_V1 = [
     "sonar:prompt_tokens_total",
     "sonar:generation_tokens_total",
     "sonar:iteration_tokens_total",
+    "sonar:cudagraph_step_tokens_sum",
+    "sonar:cudagraph_step_tokens_bucket",
+    "sonar:cudagraph_step_tokens_count",
+    "sonar:cudagraph_padding_tokens_total",
     "sonar:cache_config_info",
     "sonar:request_success_total",
     "sonar:request_prompt_tokens_sum",

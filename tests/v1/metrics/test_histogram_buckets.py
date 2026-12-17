@@ -143,6 +143,7 @@ METRIC_FAMILIES: dict[str, str] = {
     "sonar:inter_token_latency_seconds": "inter_token_latency",
     "sonar:request_time_per_output_token_seconds": "inter_token_latency",
     "sonar:iteration_tokens_total": "iteration_tokens",
+    "sonar:cudagraph_step_tokens": "iteration_tokens",
     "sonar:request_params_n": "request_params_n",
     "sonar:request_num_preemptions": "request_num_preemptions",
     "sonar:request_prompt_tokens": "request_tokens",
