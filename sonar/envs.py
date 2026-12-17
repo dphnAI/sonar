@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     CUDA_VISIBLE_DEVICES: str | None = None
     SONAR_ENGINE_READY_TIMEOUT_S: int = 600
     SONAR_CHAT_TEMPLATE_RENDER_TIMEOUT: float = 30.0
+    SONAR_POOLING_PREPROCESSING_TIMEOUT_S: float = 0.0
     SONAR_CHAT_TEMPLATE_FUEL: int = 500000
     SONAR_API_KEY: str | None = None
     SONAR_DEBUG_LOG_API_SERVER_RESPONSE: bool = False
@@ -822,6 +823,14 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Maximum wall-clock seconds allowed for a single chat template render.
     # Set to 0 to disable the timeout.
     "SONAR_CHAT_TEMPLATE_RENDER_TIMEOUT": lambda: float(os.environ.get("SONAR_CHAT_TEMPLATE_RENDER_TIMEOUT", "30")),
+    # Maximum wall-clock seconds for Python pooling API preprocessing, including
+    # time waiting for preprocessing workers. An expired request receives HTTP
+    # 500 before model execution. A running worker can finish after the deadline.
+    # Synchronous IOProcessor plugin hooks finish before the deadline is checked.
+    # Non-positive values disable the timeout (default: 0).
+    "SONAR_POOLING_PREPROCESSING_TIMEOUT_S": lambda: float(
+        os.environ.get("SONAR_POOLING_PREPROCESSING_TIMEOUT_S", "0")
+    ),
     # Maximum template instructions (MiniJinja fuel) for rendering a
     # request-supplied chat template (--trust-request-chat-template) in the
     # Rust frontend; the server's own template has no limit. Set to 0 to
@@ -2329,6 +2338,7 @@ def compile_factors() -> dict[str, object]:
         "SONAR_HTTP_TIMEOUT_KEEP_ALIVE",
         "SONAR_HTTP_MAX_REQUEST_BODY_SIZE",
         "SONAR_MAX_TOKENIZE_TOKENS",
+        "SONAR_POOLING_PREPROCESSING_TIMEOUT_S",
         "SONAR_EXECUTE_MODEL_TIMEOUT_SECONDS",
         "SONAR_WORKER_SHUTDOWN_TIMEOUT_SECONDS",
         "SONAR_KEEP_ALIVE_ON_ENGINE_DEATH",
