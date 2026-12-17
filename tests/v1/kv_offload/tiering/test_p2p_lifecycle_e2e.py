@@ -129,7 +129,10 @@ def test_inference_continues_during_secondary_memory_registration(
 @pytest.mark.parametrize("async_init", [False, True])
 @create_new_process_for_each_test("spawn")
 def test_tier_construction_error_fails_startup(sonar_runner, monkeypatch, tmp_path, async_init):
+    from glob import glob
+
     from sonar.config import KVTransferConfig
+    from sonar.distributed.device_communicators.shm_broadcast import SHM_PATH
 
     monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
     invalid_root = tmp_path / "not-a-directory"
@@ -157,6 +160,9 @@ def test_tier_construction_error_fails_startup(sonar_runner, monkeypatch, tmp_pa
         ),
     ):
         pass
+    assert config.engine_id is not None
+    leftover = glob(f"{SHM_PATH}/sonar_offload_{config.engine_id}.mmap*")
+    assert leftover == []
 
 
 @pytest.fixture

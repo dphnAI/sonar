@@ -238,6 +238,16 @@ def test_elastic_ep_scaling(enforce_eager: bool, traffic_mode: str, all2all_back
     assert target_dp_size > initial_dp_size
     sonar_serve_args = _base_serve_args(initial_dp_size, target_dp_size, enforce_eager, all2all_backend)
 
+    if traffic_mode == "light":
+        # Exercise tiering startup while rank 0 continues serving.
+        sonar_serve_args += [
+            "--kv-transfer-config.kv_connector=OffloadingConnector",
+            "--kv-transfer-config.kv_role=kv_both",
+            "--kv-transfer-config.kv_connector_extra_config.spec_name",
+            "TieringOffloadingSpec",
+            "--kv-transfer-config.kv_connector_extra_config.cpu_bytes_to_use=64M",
+        ]
+
     with RemoteOpenAIServer(
         MODEL_NAME,
         sonar_serve_args,
