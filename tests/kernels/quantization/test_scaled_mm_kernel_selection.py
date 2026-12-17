@@ -19,6 +19,7 @@ from sonar.model_executor.kernels.linear import (
     _POSSIBLE_KERNELS,
     _POSSIBLE_NVFP4_KERNELS,
     AiterInt8LinearKernel,
+    ChannelWiseTorchFp8LinearKernel,
     CPUInt8LinearKernel,
     CutlassFp8BlockLinearKernel,
     Fp8BlockLinearKernel,
@@ -27,6 +28,8 @@ from sonar.model_executor.kernels.linear import (
     HummingFp8LinearKernel,
     Int8LinearKernel,
     Int8LinearLayerConfig,
+    PerTensorTorchFp8LinearKernel,
+    RowWiseTorchFp8LinearKernel,
     TritonInt8LinearKernel,
     XPUFp8BlockLinearKernel,
     XPUFp8W8A16BlockLinearKernel,
@@ -41,7 +44,9 @@ from sonar.model_executor.kernels.linear import (
 from sonar.model_executor.layers.quantization.utils.humming import prioritize_humming
 from sonar.model_executor.layers.quantization.utils.quant_utils import (
     kFp8Dynamic128Sym,
+    kFp8DynamicTokenSym,
     kFp8Static128BlockSym,
+    kFp8StaticChannelSym,
     kFp8StaticTensorSym,
 )
 from sonar.platforms import PlatformEnum, current_platform
@@ -639,7 +644,7 @@ def test_humming_priority_only_reorders_humming_and_marlin(possible_kernels):
 
 
 def _stub_xpu_ops(monkeypatch, native_fp8: bool) -> None:
-    # sonar._xpu_ops needs sonar_xpu_kernels, so stub only that module entry
+    # sonar._xpu_ops needs vllm_xpu_kernels, so stub only that module entry
     # (avoid patch.dict(sys.modules), which would evict unrelated lazy imports).
     monkeypatch.setitem(
         sys.modules,
@@ -731,6 +736,43 @@ def test_xpu_fp8_fallback_to_w8a8(platform_mock, xpu_platform_mock, monkeypatch,
                 weight_shape=(128, 128),
             )
             assert type(kernel) is XPUFp8BlockLinearKernel
+
+
+@pytest.mark.skipif(
+    kFp8StaticTensorSym.dtype != torch.float8_e4m3fn,
+    reason="XPU FP8 linear kernels require float8_e4m3fn QuantKeys",
+)
+@pytest.mark.parametrize("out_dtype", [torch.bfloat16, torch.float16])
+@pytest.mark.parametrize(
+    ("act_key", "w_key", "expected"),
+    [
+        (kFp8DynamicTokenSym, kFp8StaticChannelSym, RowWiseTorchFp8LinearKernel),
+        (kFp8StaticTensorSym, kFp8StaticTensorSym, PerTensorTorchFp8LinearKernel),
+        (kFp8StaticTensorSym, kFp8StaticChannelSym, ChannelWiseTorchFp8LinearKernel),
+    ],
+)
+@patch("sonar.model_executor.kernels.linear.fp8.pytorch.current_platform")
+@patch("sonar.model_executor.kernels.linear.current_platform")
+def test_xpu_fp8_torch_backend_selection(platform_mock, pytorch_platform_mock, out_dtype, act_key, w_key, expected):
+    """XPU with --linear-backend=torch uses fused RowWiseTorchFp8LinearKernel
+    for per-token x per-channel FP8 in both bf16 and fp16."""
+    for mock_p in (platform_mock, pytorch_platform_mock):
+        mock_p._enum = PlatformEnum.XPU
+        mock_p.is_xpu.return_value = True
+        mock_p.is_rocm.return_value = False
+        mock_p.is_cpu.return_value = False
+        mock_p.is_cuda_alike.return_value = False
+
+    config = SonarConfig(kernel_config=KernelConfig(linear_backend="torch"))
+    with set_current_sonar_config(config):
+        kernel = init_fp8_linear_kernel(
+            activation_quant_key=act_key,
+            weight_quant_key=w_key,
+            input_dtype=out_dtype,
+            out_dtype=out_dtype,
+            weight_shape=(128, 128),
+        )
+    assert type(kernel) is expected
 
 
 @pytest.mark.parametrize(
