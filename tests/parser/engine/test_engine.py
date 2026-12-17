@@ -18,8 +18,12 @@ from sonar.parser.engine.parser_engine_config import (
     ParserState,
     Transition,
 )
-from sonar.parser.engine.streaming_parser_engine import StreamingParserEngine
-from tests.parser.engine.conftest import make_mock_tokenizer
+from sonar.parser.engine.streaming_parser_engine import (
+    StreamingParserEngine,
+    _build_drop_info,
+)
+from sonar.parser.mistral import mistral_config
+from sonar.tokenizers import get_tokenizer
 
 
 def _hermes_config() -> ParserEngineConfig:
@@ -951,3 +955,19 @@ class TestTerminalAliases:
             EventType.ARG_VALUE_CHUNK,
             EventType.TOOL_CALL_END,
         ]
+
+
+def test_drop_info_is_built_once_across_requests():
+    tokenizer = get_tokenizer(
+        tokenizer_name="mistralai/Mistral-Small-3.2-24B-Instruct-2506",
+        tokenizer_mode="mistral",
+    )
+    config = mistral_config(reasoning_encoding="text")
+
+    assert _build_drop_info(config, tokenizer) is _build_drop_info(config, tokenizer)
+
+    text = "Hello[IMG] world"
+    first = StreamingParserEngine(config, tokenizer).parse_complete(text)
+    second = StreamingParserEngine(config, tokenizer).parse_complete(text)
+    assert first == second
+    assert "".join(e.value for e in first) == "Hello world"
