@@ -17,4 +17,3 @@ server_args: >-
   --kv-cache-dtype fp8
 env:
   SONAR_ROCM_USE_AITER: "1"
-  SONAR_USE_V2_MODEL_RUNNER: "1"

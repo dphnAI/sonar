@@ -811,7 +811,6 @@ def test_deepseek_ocr2_encoder_cudagraph_paths(sonar_runner, monkeypatch):
 
     from sonar.transformers_utils.processors.deepseek_ocr import DeepseekOCRProcessor
 
-    monkeypatch.setenv("SONAR_USE_V2_MODEL_RUNNER", "1")
     monkeypatch.setenv("SONAR_ALLOW_INSECURE_SERIALIZATION", "1")
     model_name = os.environ.get("DEEPSEEK_OCR2_TEST_MODEL", "deepseek-ai/DeepSeek-OCR-2")
     tokenizer = AutoTokenizer.from_pretrained(model_name, trust_remote_code=False)
@@ -1015,11 +1014,7 @@ def _check_k3_replay_and_threshold(worker, grids, hits, misses):
     from sonar.utils.torch_utils import set_random_seed
 
     runner = worker.model_runner
-    manager = (
-        runner.model_state.encoder_runner.cudagraph_manager
-        if hasattr(runner, "model_state")
-        else runner.encoder_cudagraph_manager
-    )
+    manager = runner.model_state.encoder_runner.cudagraph_manager
     assert manager is not None and manager.is_captured()
     model = runner.model
     patch = runner.model_config.hf_config.vision_config.patch_size
@@ -1110,11 +1105,7 @@ def _check_dots_ocr_replay_and_threshold(worker, grids, hits, misses):
     from sonar.utils.torch_utils import set_random_seed
 
     runner = worker.model_runner
-    manager = (
-        runner.model_state.encoder_runner.cudagraph_manager
-        if hasattr(runner, "model_state")
-        else runner.encoder_cudagraph_manager
-    )
+    manager = runner.model_state.encoder_runner.cudagraph_manager
     assert manager is not None and manager.is_captured()
     model = runner.model
     vision_config = runner.model_config.hf_config.vision_config

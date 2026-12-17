@@ -68,7 +68,6 @@ def test_llm_generated_sequence_is_watermarked(sonar_runner, enforce):
 )
 @pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="requires a CUDA-like accelerator")
 def test_greedy_draft_generated_sequence_is_watermarked(sonar_runner, monkeypatch, algorithm, detector_cls):
-    monkeypatch.setenv("SONAR_USE_V2_MODEL_RUNNER", "1")
     monkeypatch.setenv("SONAR_BATCH_INVARIANT", "1")
     watermark_config = {"key": 42, "context_width": 4}
     detector = detector_cls(**watermark_config)
@@ -118,7 +117,7 @@ def test_dflash2_drafts_are_watermarked(sonar_runner):
         "Qwen/Qwen3.5-4B",
         speculative_config={
             "method": "dflash",
-            "model": "sonar-project/Qwen3.5-4B-DFlash2",
+            "model": "vllm-project/Qwen3.5-4B-DFlash2",
             "num_speculative_tokens": 7,
             "draft_sample_method": "probabilistic",
         },

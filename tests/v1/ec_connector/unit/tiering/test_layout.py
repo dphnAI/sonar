@@ -31,14 +31,12 @@ def test_namespace_is_deterministic_and_compatibility_scoped() -> None:
 
 
 @pytest.fixture
-def model_namespace(tmp_path, monkeypatch):
+def model_namespace(tmp_path):
     from sonar.config import ModelConfig, SonarConfig
     from sonar.config.ec_transfer import ECTransferConfig
     from sonar.distributed.ec_transfer.ec_connector.tiering.scheduler import (
         ECTieringScheduler,
     )
-
-    monkeypatch.setenv("SONAR_USE_V2_MODEL_RUNNER", "1")
 
     def namespace(*, dtype="float16", output_width=32, config_options=None, **options):
         model = ModelConfig(
@@ -219,7 +217,7 @@ def test_entry_path_is_versioned_and_hash_prefix_sharded() -> None:
 
 
 @pytest.mark.parametrize("tower", [False, True])
-def test_request_adapter_name_and_path_isolate_all_encoder_cache_keys(tmp_path, monkeypatch, tower):
+def test_request_adapter_name_and_path_isolate_all_encoder_cache_keys(tmp_path, tower):
     from tokenizers import Tokenizer
     from tokenizers.models import WordLevel
     from transformers import (
@@ -239,7 +237,6 @@ def test_request_adapter_name_and_path_isolate_all_encoder_cache_keys(tmp_path, 
     from sonar.sampling_params import SamplingParams
     from sonar.v1.engine.input_processor import InputProcessor
 
-    monkeypatch.setenv("SONAR_USE_V2_MODEL_RUNNER", "1")
     model_path = tmp_path / "model"
     text = LlamaConfig(
         hidden_size=32,

@@ -16,9 +16,8 @@ from ..v1.e2e.spec_decode.utils import compute_acceptance_rate
 
 
 @pytest.mark.distributed(num_gpus=4)
-def test_deepseek_v41_image_pcp(sonar_runner: type[SonarRunner], image_assets: ImageTestAssets, monkeypatch):
+def test_deepseek_v41_image_pcp(sonar_runner: type[SonarRunner], image_assets: ImageTestAssets):
     """Draft from image context across PCP chunks and cached mixed batches."""
-    monkeypatch.setenv("SONAR_USE_V2_MODEL_RUNNER", "1")
     model = HF_EXAMPLE_MODELS.get_hf_info("DeepseekV41ForCausalLM").default
     image_chat: list[ChatCompletionMessageParam] = [
         {

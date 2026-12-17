@@ -67,7 +67,6 @@ def test_flashinfer_autotune_vision_gemms(sonar_runner, monkeypatch, tmp_path, t
                     profiles[key] = tactic
         return profiles
 
-    monkeypatch.setenv("SONAR_USE_V2_MODEL_RUNNER", "1")
     monkeypatch.setenv("SONAR_FLASHINFER_AUTOTUNE_CACHE_DIR", str(tmp_path))
     embeddings = []
     for skip_mm_profiling in (True, False):
@@ -147,7 +146,6 @@ def test_flashinfer_autotune_data_parallel_encoder_cache(sonar_runner, monkeypat
             qkv.output_size_per_partition,
         )
 
-    monkeypatch.setenv("SONAR_USE_V2_MODEL_RUNNER", "1")
     monkeypatch.setenv("SONAR_FLASHINFER_AUTOTUNE_CACHE_DIR", str(tmp_path))
     previous_snapshot = None
     outputs = []

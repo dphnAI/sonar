@@ -120,9 +120,7 @@ def test_dflash_prefill_reserves_lookahead_blocks():
     ("prefill_context_kv_only", "num_spec_tokens", "num_blocks"),
     [(True, 0, 1), (False, NUM_SPECULATIVE_TOKENS, 2)],
 )
-def test_dflash_prefill_context_kv_only_schedules_no_drafts(
-    monkeypatch, prefill_context_kv_only, num_spec_tokens, num_blocks
-):
+def test_dflash_prefill_context_kv_only_schedules_no_drafts(prefill_context_kv_only, num_spec_tokens, num_blocks):
     # The drafter only stores its context K/V (MRV2): no drafts, and no
     # lookahead block past the prompt's.
     scheduler = _create_dflash_scheduler(NUM_SPECULATIVE_TOKENS, prefill_context_kv_only=prefill_context_kv_only)

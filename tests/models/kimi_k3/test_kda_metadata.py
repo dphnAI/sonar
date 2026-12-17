@@ -100,12 +100,7 @@ def _make_builder(
     enable_prefix_caching: bool = False,
     use_recoverssm: bool = False,
     num_prefill_checkpoint_blocks: int = 0,
-    mamba_block_size: int = BLOCK_SIZE,
     prefix_match_unit: int | None = None,
-    use_eagle: bool = False,
-    cache_hit_alignment_tokens: int | None = None,
-    hash_block_size: int | None = None,
-    num_hash_lookahead_tokens: int = 0,
 ) -> _BuilderT:
     sonar_config = create_sonar_config(
         model_name="Qwen/Qwen3.5-0.8B",
@@ -116,8 +111,6 @@ def _make_builder(
             method="ngram",
             num_speculative_tokens=num_speculative_tokens,
         )
-        if use_eagle:
-            sonar_config.speculative_config.method = "eagle3"
     sonar_config.compilation_config.cudagraph_mode = (
         CUDAGraphMode.FULL_AND_PIECEWISE if full_cuda_graph else CUDAGraphMode.NONE
     )
@@ -125,14 +118,12 @@ def _make_builder(
     sonar_config.cache_config.use_replayssm = use_recoverssm
     sonar_config.cache_config.use_kda_recoverssm = use_recoverssm
     sonar_config.cache_config.prefix_match_unit = prefix_match_unit
-    hash_block_size = hash_block_size or prefix_match_unit or mamba_block_size
-    sonar_config.cache_config.hash_block_size = hash_block_size
-    sonar_config.cache_config.cache_hit_alignment_tokens = cache_hit_alignment_tokens or hash_block_size
-    sonar_config.num_hash_lookahead_tokens = num_hash_lookahead_tokens
+    sonar_config.cache_config.hash_block_size = BLOCK_SIZE
+    sonar_config.cache_config.cache_hit_alignment_tokens = BLOCK_SIZE
     register_mamba_layers(sonar_config, ["layer.0"], 16 if num_prefill_checkpoint_blocks > 0 else None)
     builder = builder_cls(
         kv_cache_spec=MambaSpec(
-            block_size=mamba_block_size,
+            block_size=BLOCK_SIZE,
             shapes=((16, 64),),
             dtypes=(torch.float16,),
         ),
@@ -328,9 +319,7 @@ def test_internal_checkpoint_metadata_uses_scheduler_plan(batch, checkpoints, ex
         full_cuda_graph=False,
         enable_prefix_caching=True,
         num_prefill_checkpoint_blocks=1,
-        prefix_match_unit=16,
-        cache_hit_alignment_tokens=16,
-        hash_block_size=16,
+        prefix_match_unit=BLOCK_SIZE,
         device=device,
     )
     assert isinstance(builder, KimiK3KDAMetadataBuilder)
@@ -367,7 +356,7 @@ def test_internal_checkpoint_metadata_absent_without_scheduler_plan():
         full_cuda_graph=False,
         enable_prefix_caching=True,
         num_prefill_checkpoint_blocks=1,
-        prefix_match_unit=16,
+        prefix_match_unit=BLOCK_SIZE,
         device=device,
     )
     assert isinstance(builder, KimiK3KDAMetadataBuilder)

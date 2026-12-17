@@ -37,7 +37,6 @@ def test_cpu_worker_drives_jit_warmup_registry(monkeypatch):
             jit_warmup_registry=SimpleNamespace(warmup=lambda: calls.append("registry")),
         ),
         sonar_config=SimpleNamespace(kernel_config=SimpleNamespace(enable_jit_warmup=True)),
-        use_v2_model_runner=True,
         execute_model=_fail,
         sample_tokens=_fail,
         model_config=SimpleNamespace(seed=0),

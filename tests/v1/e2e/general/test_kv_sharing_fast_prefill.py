@@ -216,7 +216,6 @@ def test_gemma4_kv_sharing_fast_prefill_split_last_layer(
     """Under fast prefill, the last KV-producing layer only caches K/V for all
     tokens and runs the rest on the logits rows: the logprobs do not change."""
     monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
-    monkeypatch.setenv("SONAR_USE_V2_MODEL_RUNNER", "1")
     rng = random.Random(SEED)
     # More tokens than max_num_batched_tokens, so that prefills are chunked.
     prompts = [[rng.randrange(1000, 20000) for _ in range(rng.randrange(20, 100))] for _ in range(8)]
@@ -243,7 +242,6 @@ def test_gemma4_kv_sharing_fast_prefill_split_last_layer(
 def test_gemma4_split_layer_restores_external_prefix(monkeypatch: pytest.MonkeyPatch, tmp_path: Path):
     """A layerwise connector can reload the K/V written by the split layer."""
     monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
-    monkeypatch.setenv("SONAR_USE_V2_MODEL_RUNNER", "1")
     monkeypatch.setattr(
         "sonar.model_executor.model_loader.dummy_loader.initialize_single_dummy_weight",
         _random_dummy_weights(SEED),
