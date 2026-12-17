@@ -273,7 +273,13 @@ def _use_rocm_sparse_triton(
     speculative verification rows have the same capability requirements as
     plain decode rows.
     """
-    return not kv_cache_dtype.startswith("fp8") and head_size == kv_lora_rank and (num_prefills > 0 or num_decodes > 0)
+    from sonar.platforms.rocm import on_gfx1250
+
+    return (
+        not kv_cache_dtype.startswith("fp8")
+        and (head_size == kv_lora_rank or on_gfx1250())
+        and (num_prefills > 0 or num_decodes > 0)
+    )
 
 
 def _use_triton_long_bf16_prefill(
@@ -1583,7 +1589,8 @@ class ROCMAiterMLASparseImpl(SparseMLACommonImpl[ROCMAiterMLASparseMetadata]):
                     q.shape[1],
                     min(attn_metadata.max_seq_len, attn_metadata.topk_tokens),
                 )
-                if attn_metadata.num_decode_tokens == num_tokens
+                # Split-K writes the full K row as V; only valid without rope.
+                if attn_metadata.num_decode_tokens == num_tokens and q.shape[-1] == self.kv_lora_rank
                 else 1
             )
             if decode_num_splits > 1:
