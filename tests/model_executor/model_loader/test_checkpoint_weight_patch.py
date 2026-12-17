@@ -6,6 +6,7 @@ import math
 import pytest
 import torch
 
+from sonar.model_executor.model_loader import checkpoint_weight_patch
 from sonar.model_executor.model_loader.checkpoint_weight_patch import (
     CheckpointWeightPatch,
     _validate_sparse_patches,
@@ -65,6 +66,7 @@ def _k(indices: list[int], values: list[float], shape: tuple[int, ...] = (4,)) -
     return _make_patch("k_proj.weight", indices=indices, values=values, shape=shape)
 
 
+@pytest.mark.parametrize("validate_chunk", [1, 1 << 22])  # unsorted, per patch
 @pytest.mark.parametrize("max_chunk_bytes", [1, 1 << 20])
 @pytest.mark.parametrize(
     ("patches", "validate_unique", "expected"),
@@ -107,7 +109,10 @@ def _k(indices: list[int], values: list[float], shape: tuple[int, ...] = (4,)) -
         ([_q([1], [1.0]), _k([2, 2], [1.0, 2.0])], True, None),
     ],
 )
-def test_sparse_patches_are_validated_before_loading(patches, validate_unique, expected, max_chunk_bytes):
+def test_sparse_patches_are_validated_before_loading(
+    monkeypatch, patches, validate_unique, expected, max_chunk_bytes, validate_chunk
+):
+    monkeypatch.setattr(checkpoint_weight_patch, "_VALIDATE_CHUNK", validate_chunk)
     model = _PackedTPModel()
     kwargs = {
         "max_chunk_bytes": max_chunk_bytes,

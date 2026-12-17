@@ -574,6 +574,7 @@ def test_marlin_post_load_does_not_own_workspace(monkeypatch, dist_init):
     """Weight reload must not create layer-owned Marlin lock storage."""
     _stub_marlin_ops(monkeypatch)
     kernel = _make_marlin_kernel()
+
     layer = torch.nn.Module()
     _load_marlin_checkpoint_format_weights(layer)
     kernel.process_weights_after_loading(layer)
@@ -597,12 +598,14 @@ def test_marlin_prepare_layer_does_not_own_workspace(monkeypatch, variant):
     )
 
     size_k, size_n = 128, 64
+
     monkeypatch.setattr(marlin_utils, "num_compute_units", lambda _: 4)
     monkeypatch.setattr(
         ops,
         "gptq_marlin_repack",
         lambda b_q_weight, size_k, size_n, num_bits: torch.zeros(size_k // 16, size_n * 2, dtype=torch.int32),
     )
+
     layer = torch.nn.Module()
     layer.output_size_per_partition = size_n
     layer.input_size_per_partition = size_k
@@ -618,7 +621,6 @@ def test_marlin_prepare_layer_does_not_own_workspace(monkeypatch, variant):
                 requires_grad=False,
             )
             layer.weight_scale = torch.nn.Parameter(torch.ones(1, dtype=torch.float32), requires_grad=False)
-
     elif variant == "mxfp8":
         prepare = marlin_utils_fp8.prepare_mxfp8_layer_for_marlin
 
@@ -631,7 +633,6 @@ def test_marlin_prepare_layer_does_not_own_workspace(monkeypatch, variant):
                 torch.full((size_n, size_k // 32), 127, dtype=torch.uint8),
                 requires_grad=False,
             )
-
     else:
         prepare = marlin_utils_fp4.prepare_fp4_layer_for_marlin
 
@@ -1409,7 +1410,7 @@ def test_reload_weights_with_lora_moe(sonar_runner, monkeypatch, reload_mode, ba
     monkeypatch.setenv("SONAR_ALLOW_INSECURE_SERIALIZATION", "1")
     monkeypatch.setenv("SONAR_BATCH_INVARIANT", "1")
     monkeypatch.setenv("SONAR_WORKER_MULTIPROC_METHOD", "spawn")
-    lora_path = hf_api().snapshot_download(repo_id="sonar/qwen3-moe-text2sql-spider")
+    lora_path = hf_api().snapshot_download(repo_id="vllm/qwen3-moe-text2sql-spider")
     prompts = [
         (
             "<|im_start|>user\nCount the rows of table candidate.<|im_end|>\n"
@@ -1737,6 +1738,7 @@ class TestModelHookOnSplitLoad:
             wrapper.base_layer = torch.nn.Linear(2, 2, bias=False)
         engine = object.__new__(SparseNCCLWeightTransferEngine)
         engine.model = model
+        engine._plan_metadata = None
 
         engine.start_weight_update()
         for name, value in (("a.weight", 5.0), ("b.weight", 6.0)):
