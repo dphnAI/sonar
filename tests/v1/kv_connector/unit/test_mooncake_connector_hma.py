@@ -42,6 +42,7 @@ from .test_mooncake_connector import (
 from .utils import (
     create_request,
     create_sonar_config,
+    kv_cache_views,
     make_kv_cache_config,
     maybe_update_block_size,
 )
@@ -605,7 +606,7 @@ def hisparse_producer(request):
         hf_overrides={"model_type": "deepseek_v2", "kv_lora_rank": 16},
     )
     with mooncake_register_worker(cache_config, sonar_config=config, tp_size=tp, tp_rank=rank) as (worker, _):
-        worker.register_kv_caches(caches)
+        worker.register_kv_caches(kv_cache_views(worker.kv_cache_config, caches))
         yield worker, caches, page
 
 
@@ -643,7 +644,12 @@ def test_hisparse_import_copies_uncached_pages(hisparse_producer, decoder_tp, de
             reg,
         ):
             assert producer.tp_rank in decoder.transfer_topo.handshake_target_ranks(producer.tp_size)
-            decoder.register_kv_caches(dict(zip(caches, (host, gpu[:, 32 : 32 + page]))))
+            decoder.register_kv_caches(
+                kv_cache_views(
+                    decoder.kv_cache_config,
+                    dict(zip(caches, (host, gpu[:, 32 : 32 + page]))),
+                )
+            )
             meta = decoder._build_pull_metadata({"d": pull}, include_layout=True)
             assert (host.data_ptr() in reg.call_args.args[0]) == host_owner
         assert pull.local_block_ids == [[6, 5], [7, 2, 6]]
@@ -692,7 +698,7 @@ async def test_hisparse_full_prefix_hit_completes_without_writes(hisparse_produc
                 tp_size=4,
                 tp_rank=rank,
             ) as (decoder, reg):
-                decoder.register_kv_caches(dict(zip(caches, (host, gpu))))
+                decoder.register_kv_caches(kv_cache_views(decoder.kv_cache_config, dict(zip(caches, (host, gpu)))))
                 assert (host.data_ptr() in reg.call_args.args[0]) == (rank == 0 or not shared)
                 meta = decoder._build_pull_metadata({"d": pull}, include_layout=True)
                 await producer.send_kv_to_decode(b"decoder", sock, meta)
