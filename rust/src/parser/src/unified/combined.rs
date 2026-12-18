@@ -438,13 +438,15 @@ mod tests {
 
         let output = collect(&mut parser, &["<think>work</think>answer"]);
 
+        let pieces = decode_chunks(
+            tokenizer.as_ref(),
+            &["<think>", "work", "</think>", "answer"],
+        );
         assert_eq!(
             output.events,
             vec![
-                UnifiedParserEvent::Reasoning(
-                    decode_chunks(tokenizer.as_ref(), &["work"]).remove(0)
-                ),
-                UnifiedParserEvent::Text(decode_chunks(tokenizer.as_ref(), &["answer"]).remove(0)),
+                UnifiedParserEvent::Reasoning(pieces[1].clone()),
+                UnifiedParserEvent::Text(pieces[3].clone()),
             ]
         );
     }
@@ -459,6 +461,7 @@ mod tests {
             text: text.to_string(),
             attributions: [TokenAttribution {
                 token_id,
+                position: 0,
                 anchor: TokenAnchor::Visible { byte_offset: 0 },
             }]
             .into_iter()
@@ -496,6 +499,7 @@ mod tests {
                     text: "reason".to_string(),
                     attributions: [TokenAttribution {
                         token_id: 2,
+                        position: 0,
                         anchor: TokenAnchor::Visible { byte_offset: 0 },
                     }]
                     .into_iter()

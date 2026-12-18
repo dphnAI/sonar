@@ -697,6 +697,7 @@ mod tests {
             kind,
             delta: delta.to_string(),
             token_count: 0,
+            logprobs: Vec::new(),
         };
         let reasoning_then_open_text = vec![
             text_delta(0, AssistantBlockKind::Reasoning, "think"),
@@ -786,6 +787,7 @@ mod tests {
                 kind: AssistantBlockKind::Text,
                 delta: "hi".to_string(),
                 token_count: 0,
+                logprobs: Vec::new(),
             },
             ChatEvent::BlockEnd {
                 index: 1,
