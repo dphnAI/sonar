@@ -21,6 +21,7 @@ import pytest
 import torch
 
 from sonar import SamplingParams
+from sonar.distributed.kv_transfer.kv_connector.v1.base import KVLoadRange
 from sonar.utils.hashing import sha256
 from sonar.utils.math_utils import cdiv
 from sonar.v1.core.block_pool import BlockPool
@@ -735,15 +736,18 @@ def test_hybrid_write_notifies_grouped_slots_or_releases_a_complete_local_hit(
 
 
 @pytest.mark.parametrize(
-    "num_cached,external_tokens",
+    "num_cached,load,notified,num_skip_blocks",
     [
-        (0, 40),
-        (1, 24),
+        (0, 40, [10, 11, 12], 0),
+        (1, 24, [10, 11, 12], 1),
         # A load trimmed by whole blocks still skips only the cached blocks.
-        (1, 8),
+        (1, 8, [10, 11, 12], 1),
+        # Range loads: another connector loads block 1, or the range ends early.
+        (1, KVLoadRange(32, 40), [10, 11, 12], 2),
+        (0, KVLoadRange(16, 20), [10, 11], 1),
     ],
 )
-def test_plain_write_notify_skips_blocks_of_the_local_prefix_hit(num_cached, external_tokens):
+def test_plain_write_notify_skips_blocks_of_the_local_prefix_hit(num_cached, load, notified, num_skip_blocks):
     sched = _FakeScheduler(
         mode=MoRIIOMode.WRITE,
         is_producer=False,
@@ -770,15 +774,22 @@ def test_plain_write_notify_skips_blocks_of_the_local_prefix_hit(num_cached, ext
     for block in table[:num_cached]:
         block.set_block_hash(BlockHashWithGroupId(b"cached"))
 
-    sched.update_state_after_alloc(req, KVCacheBlocks((table,)), external_tokens)
+    blocks = KVCacheBlocks((table,))
+    if isinstance(load, KVLoadRange):
+        connector = _range_connector([_group(FullAttentionManager)])
+        connector.connector_scheduler = sched
+        assert connector.supports_load_range
+        connector.update_state_after_alloc_for_range(req, blocks, load)
+    else:
+        sched.update_state_after_alloc(req, blocks, load)
 
     sched.send_notify_block.assert_called_once_with(
         req_id="req",
         transfer_id="tx",
-        block_notify_list=[10, 11, 12],
+        block_notify_list=notified,
         host="127.0.0.2",
         port=7000,
-        num_skip_blocks=num_cached,
+        num_skip_blocks=num_skip_blocks,
     )
 
 
@@ -2146,3 +2157,17 @@ def test_packed_kda_rdma_uses_each_peers_region_offsets(mode):
         plans = writer._prepare_mamba_transfer_plans(task, SimpleNamespace(block_ids=[[], [3]]), None, metadata, "peer")
         offsets = [(plan.transfer_local_offsets, plan.transfer_remote_offsets) for plan in plans]
     assert offsets == [([528], [2096]), ([1056], [4160])]
+
+
+def _group(manager_cls, block_size=16):
+    return SimpleNamespace(manager_cls=manager_cls, block_size=block_size, dcp_sharded=False)
+
+
+def _range_connector(groups):
+    """MoRIIO on D in WRITE mode; a mock scheduler records the range load."""
+    sched = Mock(mode=MoRIIOMode.WRITE, is_producer=False)
+    connector = _FakeConnector(sched)
+    connector.connector_worker = None
+    connector._kv_cache_config = SimpleNamespace(kv_cache_groups=groups)
+    connector._sonar_config = SimpleNamespace(parallel_config=SimpleNamespace(decode_context_parallel_size=1))
+    return connector
