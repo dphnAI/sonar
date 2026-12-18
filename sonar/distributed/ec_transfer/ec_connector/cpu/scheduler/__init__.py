@@ -487,7 +487,7 @@ class ECCPUScheduler:
                     if since is not None:
                         self._check_remote_failure(request.request_id, mm_hash, since, now)
                     if mm_hash not in self._in_flight:
-                        self._check_read_quarantine(mm_hash)
+                        self._check_read_quarantine(mm_hash, remote)
                 if entry is not None:
                     required[mm_hash] = len(entry.block_ids)
                 else:
@@ -738,7 +738,7 @@ class ECCPUScheduler:
         if mm_hash in self._step_completed:
             return False
 
-        self._check_read_quarantine(mm_hash)
+        self._check_read_quarantine(mm_hash, remote)
         if entry is not None:
             # Present but not ready and not being fetched: its blocks are
             # held by a quarantined/settling DMA and cannot be reused.
@@ -757,7 +757,14 @@ class ECCPUScheduler:
             self._in_flight_readers.setdefault(mm_hash, set()).add(request.request_id)
         return False
 
-    def _check_read_quarantine(self, mm_hash: str) -> None:
+    def _check_read_quarantine(self, mm_hash: str, remote: dict[str, Any]) -> None:
+        if self._data is not None:
+            try:
+                peer = (remote["peer_host"], int(remote["peer_port"]))
+            except (KeyError, TypeError, ValueError, OverflowError) as error:
+                raise _RemoteUnavailable("the announced peer address was unusable") from error
+            if not self._data.can_submit_read(peer):
+                raise _RemoteUnavailable("the peer has READs whose release is unconfirmed")
         if mm_hash in self._quarantined_blocks:
             raise _RemoteUnavailable("the previous remote read is still quarantined")
         quarantined_blocks = sum(self._quarantined_blocks.values())
@@ -1175,9 +1182,12 @@ class ECCPUScheduler:
         once shutdown is requested.
         """
         keep_alive = self._nixl_enabled and not self._shutdown_requested
+        # Teardown retains the mapping for quarantined READs that cannot settle.
+        # Keep draining ordinary saves, loads, and transfers.
+        quarantined = self._quarantined_blocks.keys() if self._shutdown_requested else None
         return (
             keep_alive
-            or self._cache.has_unready_entries()
+            or self._cache.has_unready_entries(excluding=quarantined)
             or bool(self._load_acks)
             or (self._producer_session is not None and self._producer_session.has_in_flight())
         )
