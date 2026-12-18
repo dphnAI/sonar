@@ -2,14 +2,13 @@
 // SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use serde_with::{DefaultOnError, serde_as};
 use sonar_engine_core_client::protocol::dtype::ModelDtype;
-use sonar_tokenizer::parse_checkpoint_json;
+use sonar_tokenizer::read_checkpoint_json;
 
 use crate::error::{Error, Result};
 use crate::normalize_top_k;
@@ -431,20 +430,7 @@ where
     let Some(path) = path else {
         return Ok(T::default());
     };
-    let content = fs::read_to_string(path).map_err(|error| {
-        Error::Tokenizer(format!(
-            "failed to read {}: {}",
-            path.display(),
-            error.as_report()
-        ))
-    })?;
-    parse_checkpoint_json(&content).map_err(|error| {
-        Error::Tokenizer(format!(
-            "failed to parse {}: {}",
-            path.display(),
-            error.as_report()
-        ))
-    })
+    read_checkpoint_json(path).map_err(|error| Error::Tokenizer(error.to_report_string()))
 }
 
 #[cfg(test)]
