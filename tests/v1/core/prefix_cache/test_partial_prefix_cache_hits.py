@@ -34,7 +34,7 @@ from sonar.v1.kv_cache_interface import (
     get_reusable_prefix_length,
     is_mamba_prefill_checkpoint_valid,
 )
-from tests.v1.core.test_prefix_caching import make_kv_cache_manager, make_request
+from sonar.v1.request import RequestStatus
 
 
 @pytest.fixture(autouse=True)
@@ -1255,6 +1255,7 @@ def test_connector_finish_registers_partial_tail_before_cleanup():
     )
     request = SimpleNamespace(
         request_id="0",
+        status=RequestStatus.FINISHED_STOPPED,
         num_computed_tokens=12,
         num_in_flight_tokens=0,
         num_prompt_tokens=12,
