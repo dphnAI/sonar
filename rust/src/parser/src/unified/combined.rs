@@ -37,7 +37,7 @@ impl CombinedParser {
 
     fn parse_tool(&mut self, content: DecodedText, output: &mut UnifiedParserOutput) -> Result<()> {
         let Some(tool) = self.tool.as_mut() else {
-            output.push_text(content.text);
+            output.push_text(content);
             return Ok(());
         };
 
@@ -160,8 +160,8 @@ impl UnifiedParser for CombinedParser {
         Ok(output)
     }
 
-    fn reset(&mut self) -> String {
-        self.tool.as_mut().map_or_else(String::new, |parser| parser.reset())
+    fn reset(&mut self) -> DecodedText {
+        self.tool.as_mut().map_or_else(DecodedText::default, |parser| parser.reset())
     }
 }
 
@@ -391,7 +391,7 @@ mod tests {
             chunk: DecodedText,
             output: &mut crate::tool::ToolParserOutput,
         ) -> crate::tool::Result<()> {
-            output.push_text(chunk.text);
+            output.push_text(chunk);
             Ok(())
         }
 
@@ -399,8 +399,8 @@ mod tests {
             Ok(crate::tool::ToolParserOutput::default())
         }
 
-        fn reset(&mut self) -> String {
-            String::new()
+        fn reset(&mut self) -> DecodedText {
+            DecodedText::default()
         }
     }
 
@@ -412,7 +412,7 @@ mod tests {
             _chunk: DecodedText,
             output: &mut crate::tool::ToolParserOutput,
         ) -> crate::tool::Result<()> {
-            output.push_text("committed");
+            output.push_text(DecodedText::unattributed("committed"));
             Err(crate::tool::ToolParserError::ParsingFailed {
                 message: "synthetic failure".to_string(),
             })
@@ -422,8 +422,8 @@ mod tests {
             Ok(crate::tool::ToolParserOutput::default())
         }
 
-        fn reset(&mut self) -> String {
-            String::new()
+        fn reset(&mut self) -> DecodedText {
+            DecodedText::default()
         }
     }
 
@@ -444,7 +444,7 @@ mod tests {
                 UnifiedParserEvent::Reasoning(
                     decode_chunks(tokenizer.as_ref(), &["work"]).remove(0)
                 ),
-                UnifiedParserEvent::Text("answer".to_string()),
+                UnifiedParserEvent::Text(decode_chunks(tokenizer.as_ref(), &["answer"]).remove(0)),
             ]
         );
     }
@@ -476,8 +476,9 @@ mod tests {
         }
         output.append(parser.finish().unwrap());
 
-        // The reasoning tokens keep their attributions through the combined
-        // parser; marker tokens (256 and 257) are dropped with their spans.
+        // The reasoning and answer tokens keep their attributions through the
+        // combined parser; marker tokens (256 and 257) are dropped with their
+        // spans.
         let reasoning_ids: Vec<u32> = output
             .events
             .iter()
@@ -500,7 +501,7 @@ mod tests {
                     .into_iter()
                     .collect(),
                 }),
-                UnifiedParserEvent::Text("answer".to_string()),
+                UnifiedParserEvent::Text(chunk(4, "answer")),
             ]
         );
     }
@@ -590,7 +591,9 @@ mod tests {
         assert!(matches!(error, crate::unified::UnifiedParserError::Tool(_)));
         assert_eq!(
             output.events,
-            vec![UnifiedParserEvent::Text("committed".to_string())]
+            vec![UnifiedParserEvent::Text(DecodedText::unattributed(
+                "committed"
+            ))]
         );
     }
 
