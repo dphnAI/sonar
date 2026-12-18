@@ -29,6 +29,7 @@ import anthropic
 import cloudpickle
 import httpx
 import openai
+import psutil
 import pytest
 import requests
 import torch
@@ -767,6 +768,19 @@ class RemoteLaunchRenderServer(RemoteSONARServer):
 
     def _wait_for_gpu_memory_release(self, timeout: float = 30.0, log_interval: float = 10.0):
         pass  # No GPU used
+
+
+def find_server_process(server: RemoteSONARServer, process_name: str) -> psutil.Process:
+    """Return the server's only descendant with `process_name` in its command line."""
+    processes = []
+    for p in psutil.Process(server.proc.pid).children(recursive=True):
+        # Skip descendants that already exited: cmdline() raises ZombieProcess
+        # if unreaped, NoSuchProcess if reaped. A dead target still fails below.
+        with contextlib.suppress(psutil.ZombieProcess, psutil.NoSuchProcess):
+            if process_name in " ".join(p.cmdline()):
+                processes.append(p)
+    assert len(processes) == 1, f"expected 1 {process_name} proc, found: {processes}"
+    return processes[0]
 
 
 class RemoteOpenAIServerCustom(RemoteOpenAIServer):
