@@ -40,6 +40,7 @@ QuantizationMethods = Literal[
     "gpt_oss_mxfp4",
     "deepseek_v4_fp8",
     "inkling2",
+    "mistral_large5",
     "online",
     # Below are online quant shorthand names (see sonar.config.quantization).
     # Listed here as strings to avoid a circular import; kept in sync with
@@ -144,6 +145,7 @@ def get_quantization_config(quantization: str) -> type[QuantizationConfig]:
         deepseek_config = DeepseekV4FP8Config
 
     from sonar.models.inkling2.quant_config import Inkling2QuantConfig
+    from sonar.models.mistral.mistral_large5.quant_config import MistralLarge5QuantConfig
 
     from .auto_awq import AutoAWQConfig
     from .auto_gptq import AutoGPTQConfig
@@ -197,6 +199,7 @@ def get_quantization_config(quantization: str) -> type[QuantizationConfig]:
         "gpt_oss_mxfp4": GptOssMxfp4Config,
         "deepseek_v4_fp8": deepseek_config,
         "inkling2": Inkling2QuantConfig,
+        "mistral_large5": MistralLarge5QuantConfig,
         "humming": HummingConfig,
         "online": OnlineQuantizationConfig,
         # MiniMax-style checkpoints tag `quant_method: "mxfp8"`; load with the

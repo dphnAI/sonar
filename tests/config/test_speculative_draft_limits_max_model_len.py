@@ -9,12 +9,12 @@ be raised to match) must lower the target's max_model_len.
 
 import pytest
 
-from sonar.config import ModelConfig, ParallelConfig, SonarConfig, SpeculativeConfig
+from sonar.config import ModelConfig, ParallelConfig, SpeculativeConfig, SonarConfig
 from sonar.engine.arg_utils import EngineArgs
 
 # All repos are public; only config/tokenizer-config files are fetched.
-AR_MODEL = "sonar/llama-68m"  # max_position_embeddings=2048
-EAGLE3_DRAFT = "sonar/EAGLE3-LLaMA3.1-Instruct-8B"  # max_position_embeddings=2048
+AR_MODEL = "vllm/llama-68m"  # max_position_embeddings=2048
+EAGLE3_DRAFT = "vllm/EAGLE3-LLaMA3.1-Instruct-8B"  # max_position_embeddings=2048
 LLAMA3_TARGET = "unsloth/Meta-Llama-3.1-8B-Instruct"  # max_position_embeddings=131072
 HYBRID_MODEL = "tiiuae/Falcon-H1-Tiny-90M-Instruct"  # hybrid Mamba2/attention
 # Ships an MTP layer; max_position_embeddings=262144 in its nested text_config.
@@ -66,6 +66,7 @@ def test_eagle_draft_limits_max_model_len_unless_resized(resizable: bool, monkey
     sonar_config = SonarConfig(model_config=model_config, speculative_config=speculative_config)
     draft_hf_config = speculative_config.draft_model_config.hf_config
     assert draft_hf_config.max_position_embeddings == (8192 if resizable else 2048)
+    assert speculative_config.draft_model_config.max_model_len == (8192 if resizable else 2048)
     assert sonar_config.model_config.max_model_len == (8192 if resizable else 2048)
 
 
@@ -131,6 +132,7 @@ def test_yarn_draft_limits_max_model_len_to_its_rotary_cache(
         num_speculative_tokens=1,
     )
     sonar_config = SonarConfig(model_config=model_config, speculative_config=speculative_config)
+    assert speculative_config.draft_model_config.max_model_len == expected
     assert sonar_config.model_config.max_model_len == expected
 
 
@@ -152,3 +154,38 @@ def test_draft_limit_applies_before_hybrid_mamba_block_size():
     ).create_engine_config()
     assert sonar_config.model_config.max_model_len == 1024
     assert sonar_config.cache_config.mamba_block_size == 1024
+
+
+@pytest.mark.cpu_test
+def test_mtp_draft_max_model_len_tracks_extended_target(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Serving past the checkpoint length with SONAR_ALLOW_LONG_MAX_MODEL_LEN=1
+    must raise draft_model_config.max_model_len to the target's max_model_len
+    when the draft shares target positions."""
+    extended_len = 524288
+    monkeypatch.setenv("SONAR_ALLOW_LONG_MAX_MODEL_LEN", "1")
+    model_config = ModelConfig(MTP_TARGET, max_model_len=extended_len)
+    speculative_config = SpeculativeConfig(
+        target_model_config=model_config,
+        target_parallel_config=ParallelConfig(),
+        method="mtp",
+        num_speculative_tokens=3,
+    )
+    sonar_config = SonarConfig(model_config=model_config, speculative_config=speculative_config)
+    assert sonar_config.model_config.max_model_len == extended_len
+    assert speculative_config.draft_model_config.max_model_len == extended_len
+
+
+@pytest.mark.cpu_test
+def test_mtp_explicit_speculative_max_model_len_is_preserved():
+    """An explicit speculative_config.max_model_len stays intact."""
+    model_config = ModelConfig(MTP_TARGET, max_model_len=8192)
+    speculative_config = SpeculativeConfig(
+        target_model_config=model_config,
+        target_parallel_config=ParallelConfig(),
+        method="mtp",
+        num_speculative_tokens=1,
+        max_model_len=2048,
+    )
+    assert speculative_config.draft_model_config.max_model_len == 2048

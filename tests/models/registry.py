@@ -195,6 +195,22 @@ class _HfExamplesInfo:
                 pytest.skip(msg)
 
 
+# One block of each kind: GDP with a dense, no, or MoE FFN, and sparse MQA.
+_MISTRAL_LARGE5_OVERRIDES = {
+    "text_config": {
+        "num_hidden_layers": 4,
+        "hybrid_layer_pattern": "M-M*EME",
+        "layer_types": [
+            "linear_attention",
+            "linear_attention",
+            "full_attention",
+            "linear_attention",
+        ],
+        "ffn_layer_types": ["dense", "none", "moe", "moe"],
+        "index_topk_pattern": ["D", "D", "F", "D"],
+    },
+}
+
 _TEXT_GENERATION_EXAMPLE_MODELS = {
     # [Decoder-only]
     "AfmoeForCausalLM": _HfExamplesInfo("arcee-ai/Trinity-Nano-Preview"),
@@ -417,6 +433,11 @@ _TEXT_GENERATION_EXAMPLE_MODELS = {
     "MistralForCausalLM": _HfExamplesInfo("mistralai/Mistral-7B-Instruct-v0.1"),
     "MistralLarge3ForCausalLM": _HfExamplesInfo("mistralai/Mistral-Large-3-675B-Instruct-2512-NVFP4"),
     "MistralLarge4ForCausalLM": _HfExamplesInfo("mistralai/Mistral-Large-4-1T-A52B", is_available_online=False),
+    "MistralLarge5ForCausalLM": _HfExamplesInfo(
+        "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+        # Published checkpoints resolve to MistralLarge5ForConditionalGeneration.
+        is_available_online=False,
+    ),
     "MixtralForCausalLM": _HfExamplesInfo(
         "mistralai/Mixtral-8x7B-Instruct-v0.1",
         {
@@ -1075,6 +1096,13 @@ _MULTIMODAL_EXAMPLE_MODELS = {
         "mistralai/Mistral-Small-3.1-24B-Instruct-2503",
         extras={"fp8": "nm-testing/Mistral-Small-3.1-24B-Instruct-2503-FP8-dynamic"},
     ),
+    "MistralLarge5ForConditionalGeneration": _HfExamplesInfo(
+        "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+        tokenizer_mode="mistral",
+        max_model_len=4096,
+        use_original_num_layers=True,
+        hf_overrides=_MISTRAL_LARGE5_OVERRIDES,
+    ),
     "MolmoForCausalLM": _HfExamplesInfo(
         "allenai/Molmo-7B-D-0924",
         max_transformers_version="4.48",
@@ -1529,6 +1557,14 @@ _SPECULATIVE_DECODING_EXAMPLE_MODELS = {
         speculative_model="mistralai/Mistral-Large-4-1T-A52B",  # mtp_dspark.*
         is_available_online=False,
         use_original_num_layers=True,  # DSpark has >1 draft block
+    ),
+    "MistralLarge5MTP": _HfExamplesInfo(
+        "mistralai/NemoChonk-Nano-95B-A7B-Preview",
+        speculative_model="mistralai/NemoChonk-Nano-95B-A7B-Preview",
+        tokenizer_mode="mistral",
+        max_model_len=4096,
+        use_original_num_layers=True,
+        hf_overrides=_MISTRAL_LARGE5_OVERRIDES,
     ),
     "Qwen3DSparkModel": _HfExamplesInfo(
         "Qwen/Qwen3-8B",
