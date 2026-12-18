@@ -49,3 +49,8 @@ def round_up_to(values: list[int], n: int) -> int | None:
 def is_non_negative_number(x: int | float) -> bool:
     """Return whether `x` is a finite, non-negative int or float (excluding bool)."""
     return not isinstance(x, bool) and isinstance(x, (int, float)) and math.isfinite(x) and x >= 0
+
+
+def is_positive_number(x: int | float) -> bool:
+    """Return whether `x` is a finite, positive int or float (excluding bool)."""
+    return is_non_negative_number(x) and x > 0
