@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-# SPDX-FileCopyrightText: Copyright contributors to the Sonar project
 
 from types import SimpleNamespace
 
@@ -78,7 +77,8 @@ def _mla_layer(*, non_causal: bool = False) -> SimpleNamespace:
         qk_nope_head_dim=128,
         qk_rope_head_dim=64,
         v_head_dim=128,
-        prefill_backend=SimpleNamespace(clone=lambda: None),
+        kv_cache_dtype="auto",
+        prefill_backend=SimpleNamespace(get_name=lambda: "FLASH_ATTN", clone=lambda: None),
     )
 
 

@@ -328,6 +328,7 @@ def _run_sparse_backend_vs_sdpa(
         sonar_config=sonar_config,
     )
     sonar_config.compilation_config.static_forward_context["placeholder"] = SimpleNamespace(
+        kv_cache_dtype=kv_cache_dtype,
         prefill_backend=prefill_backend,
         impl=SimpleNamespace(fp8_use_mixed_batch=use_fp8_mixed_batch(num_heads, False, False)),
         get_attn_backend=lambda: backend_cls,

@@ -2196,32 +2196,36 @@ def get_mla_dims(model_config: ModelConfig) -> MLADims:
 
 
 @functools.cache
-def backend_supports_prefill_query_quantization() -> bool:
-    """Check if the selected MLA prefill backend supports query quantization.
-
-    Currently supported backends:
-    - FlashInfer
-    - TRT-LLM Ragged
-
-    Not supported:
-    - FlashAttention (FA3/FA4)
-    - Non-GB200 devices (FP8 prefill requires device capability 100)
-    """
-    # FP8 prefill query quantization requires GB200 (device capability 100)
-    # for the necessary FP8 kernels at the moment.
+def backend_supports_prefill_query_quantization(
+    prefill_backend_name: str,
+) -> bool:
+    """Check FP8 query support for the layer's resolved prefill backend."""
     if not current_platform.is_device_capability_family(100):
         return False
-
-    from sonar.config import get_current_sonar_config
-    from sonar.v1.attention.backends.mla.prefill import get_mla_prefill_backend
-
-    sonar_config = get_current_sonar_config()
-    backend_cls = get_mla_prefill_backend(sonar_config)
-    return backend_cls.get_name() in (
+    return prefill_backend_name in (
         "FLASHINFER",
         "TRTLLM_RAGGED",
         "TOKENSPEED_MLA",
     )
+
+
+def should_align_mla_indptr(sonar_config: SonarConfig, prefill_backend_name: str) -> bool:
+    """CuTe DSL requires 16-byte alignment for each context chunk's indptrs."""
+    return prefill_backend_name == "TRTLLM_RAGGED" and sonar_config.attention_config.trtllm_ragged_backend == "cute-dsl"
+
+
+def get_mla_workspace_dtype(
+    kv_cache_dtype: str,
+    q_data_type: torch.dtype,
+    model_dtype: torch.dtype,
+    dcp_world_size: int,
+) -> torch.dtype:
+    # Packed caches are upconverted, and DCP gathers dequantized shards.
+    if kv_cache_dtype in ("fp8_ds_mla", "nvfp4_ds_mla", "nvfp4"):
+        return torch.bfloat16
+    if dcp_world_size > 1:
+        return model_dtype
+    return q_data_type
 
 
 @dataclass(slots=True)
@@ -2627,16 +2631,15 @@ class MLACommonMetadataBuilder(AttentionMetadataBuilder[M]):
     def determine_prefill_query_data_type(
         sonar_config: SonarConfig,
         model_dtype: torch.dtype,
+        *,
+        kv_cache_dtype: str,
+        prefill_backend_name: str,
     ) -> torch.dtype:
-        """Determine the query data type for prefill queries.
-        Return FP8 dtype if cache is FP8 and prefill query quantization
-        is enabled, else model dtype.
-        """
-        use_fp8 = (
-            is_quantized_kv_cache(sonar_config.cache_config.cache_dtype)
-            and sonar_config.attention_config.use_prefill_query_quantization
-            and backend_supports_prefill_query_quantization()
+        """Use the KV group and its prefill backend to select the query dtype."""
+        backend_supported = is_quantized_kv_cache(kv_cache_dtype) and backend_supports_prefill_query_quantization(
+            prefill_backend_name
         )
+        use_fp8 = backend_supported and sonar_config.attention_config.use_prefill_query_quantization
 
         if use_fp8:
             fp8_dtype = current_platform.fp8_dtype()
@@ -2650,10 +2653,7 @@ class MLACommonMetadataBuilder(AttentionMetadataBuilder[M]):
                 " backend is compatible with FP8 attention.",
             )
             return model_dtype
-        elif (
-            is_quantized_kv_cache(sonar_config.cache_config.cache_dtype)
-            and backend_supports_prefill_query_quantization()
-        ):
+        elif backend_supported:
             logger.warning_once(
                 "FP8 KV cache is enabled but prefill queries are not "
                 "quantized to FP8. For long-context workloads (ISL >= 4K), "
@@ -2694,7 +2694,7 @@ class MLACommonMetadataBuilder(AttentionMetadataBuilder[M]):
             sonar_config, layer_names
         ) or self.model_config.get_num_attention_heads(parallel_config)
         # Hybrid MLA models may use different latent dimensions per KV group.
-        layer = self.compilation_config.static_forward_context[layer_names[0]]
+        layer = ctx[layer_names[0]]
         self.mla_dims = MLADims(
             q_lora_rank=layer.q_lora_rank,
             kv_lora_rank=layer.kv_lora_rank,
@@ -2704,9 +2704,14 @@ class MLACommonMetadataBuilder(AttentionMetadataBuilder[M]):
         )
         self.aot_schedule = current_platform.is_cuda()
 
-        self.kv_cache_spec = kv_cache_spec
-        self.q_data_type = self.determine_prefill_query_data_type(sonar_config, self.model_config.dtype)
-        attention_layer = self.compilation_config.static_forward_context[layer_names[0]]
+        prefill_backend_name = layer.prefill_backend.get_name()
+        self.q_data_type = self.determine_prefill_query_data_type(
+            sonar_config,
+            self.model_config.dtype,
+            kv_cache_dtype=layer.kv_cache_dtype,
+            prefill_backend_name=prefill_backend_name,
+        )
+        self._align_chunked_context_indptr = should_align_mla_indptr(sonar_config, prefill_backend_name)
 
         try:
             # A replicated cache (e.g. a DCP=1 draft under a DCP target) sees no DCP.
@@ -2722,8 +2727,12 @@ class MLACommonMetadataBuilder(AttentionMetadataBuilder[M]):
 
         self.chunked_prefill_workspace_size = self.determine_chunked_prefill_workspace_size(sonar_config)
 
-        # The fp8_ds_mla and nvfp4 context gathers always dequantize to BF16.
-        bf16_workspace = sonar_config.cache_config.cache_dtype in ("fp8_ds_mla", "nvfp4")
+        workspace_dtype = get_mla_workspace_dtype(
+            layer.kv_cache_dtype,
+            self.q_data_type,
+            self.model_config.dtype,
+            self.dcp_world_size,
+        )
         self.dcp_manager: MLADCPManager | None = None
         if self.dcp_world_size > 1:
             # Note(hc): The local kvcache is incomplete when DCP is triggered,
@@ -2736,10 +2745,10 @@ class MLACommonMetadataBuilder(AttentionMetadataBuilder[M]):
                     self.chunked_prefill_workspace_size + self.chunked_prefill_workspace_size // self.dcp_world_size,
                     self.mla_dims.kv_lora_rank + self.mla_dims.qk_rope_head_dim,
                 ),
-                dtype=torch.bfloat16 if bf16_workspace else self.model_config.dtype,
+                dtype=workspace_dtype,
                 device=device,
             )
-            self.dcp_manager = getattr(attention_layer, "dcp_manager", None)
+            self.dcp_manager = getattr(layer, "dcp_manager", None)
             assert isinstance(self.dcp_manager, MLADCPManager)
             self.dcp_manager.init_kv_gather(
                 self.chunked_prefill_workspace,
@@ -2751,14 +2760,14 @@ class MLACommonMetadataBuilder(AttentionMetadataBuilder[M]):
                     self.chunked_prefill_workspace_size,
                     self.mla_dims.kv_lora_rank + self.mla_dims.qk_rope_head_dim,
                 ),
-                dtype=torch.bfloat16 if bf16_workspace else self.q_data_type,
+                dtype=workspace_dtype,
                 device=device,
             )
 
         # Metadata builders are created per ubatch when DBO is enabled. MLA
         # prefill backends keep the prepared metadata on the backend object, so
         # each builder needs its own backend instance to avoid cross-ubatch races.
-        self._prefill_backend = attention_layer.prefill_backend.clone()
+        self._prefill_backend = layer.prefill_backend.clone()
 
         supports_spec_decode = self.query_len_support != QueryLenSupport.SINGLE_ONLY
         self._init_reorder_batch_threshold(
@@ -2875,7 +2884,12 @@ class MLACommonMetadataBuilder(AttentionMetadataBuilder[M]):
             prefill_query_lens_cpu = (
                 query_start_loc_cpu[reqs_start + 1 : num_reqs + 1] - query_start_loc_cpu[reqs_start:num_reqs]
             )
-            context_lens_cpu = torch.empty(num_prefills, dtype=seq_lens_cpu.dtype, pin_memory=PIN_MEMORY)
+            context_lens_cpu = torch.empty(
+                num_prefills,
+                dtype=seq_lens_cpu.dtype,
+                device="cpu",
+                pin_memory=PIN_MEMORY,
+            )
             torch.subtract(
                 seq_lens_cpu[reqs_start:num_reqs],
                 prefill_query_lens_cpu,
@@ -2883,13 +2897,6 @@ class MLACommonMetadataBuilder(AttentionMetadataBuilder[M]):
             )
             prefill_query_start_loc = query_start_loc[reqs_start:] - query_start_loc[reqs_start]
             prefill_query_start_loc_cpu = query_start_loc_cpu[reqs_start:] - query_start_loc_cpu[reqs_start]
-
-            align_indptr = False
-            if (
-                self._prefill_backend.get_name() == "TRTLLM_RAGGED"
-                and self.sonar_config.attention_config.trtllm_ragged_backend == "cute-dsl"
-            ):
-                align_indptr = True
 
             chunked_context_metadata = build_mla_chunked_context_metadata(
                 context_lens_cpu=context_lens_cpu,
@@ -2903,7 +2910,7 @@ class MLACommonMetadataBuilder(AttentionMetadataBuilder[M]):
                 dcp_local_block_size=self.dcp_local_block_size,
                 dcp_virtual_block_size=self.dcp_virtual_block_size,
                 dcp_manager=self.dcp_manager,
-                align_indptr=align_indptr,
+                align_indptr=self._align_chunked_context_indptr,
             )
 
             prefill_metadata = MLACommonPrefillMetadata(

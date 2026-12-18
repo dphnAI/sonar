@@ -102,14 +102,14 @@ def _sonar_config(heads_per_rank: int, qlen: int, fp8_kv: bool):
     return config
 
 
-def _ctx_layer(monkeypatch: pytest.MonkeyPatch):
+def _ctx_layer(monkeypatch: pytest.MonkeyPatch, kv_cache_dtype: str):
     """The registered-layer fields MLACommonMetadataBuilder.__init__ reads."""
     from sonar.v1.attention.ops.dcp import MLADCPManager
 
     dcp_manager = object.__new__(MLADCPManager)
     monkeypatch.setattr(dcp_manager, "init_kv_gather", lambda *args, **kwargs: None)
     # Only chunked-context prefill uses the cloned backend.
-    prefill_backend = SimpleNamespace()
+    prefill_backend = SimpleNamespace(get_name=lambda: "ROCM_AITER_FA")
     prefill_backend.clone = lambda: prefill_backend
     return SimpleNamespace(
         non_causal_multi_token_decode=False,
@@ -119,6 +119,7 @@ def _ctx_layer(monkeypatch: pytest.MonkeyPatch):
         qk_rope_head_dim=ROPE_DIM,
         v_head_dim=NOPE_DIM,
         dcp_manager=dcp_manager,
+        kv_cache_dtype=kv_cache_dtype,
         prefill_backend=prefill_backend,
     )
 
@@ -238,7 +239,9 @@ def test_dcp_verify_matches_attention(monkeypatch, fake_dcp_groups, heads_per_ra
     config = _sonar_config(heads_per_rank, qlen, fp8_kv)
     layer_name = "model.layers.0.self_attn.attn"
     with set_current_sonar_config(config):
-        config.compilation_config.static_forward_context[layer_name] = _ctx_layer(monkeypatch)
+        config.compilation_config.static_forward_context[layer_name] = _ctx_layer(
+            monkeypatch, config.cache_config.cache_dtype
+        )
         spec = MLAAttentionSpec(
             block_size=block_size,
             num_kv_heads=1,
