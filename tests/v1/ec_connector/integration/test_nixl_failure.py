@@ -180,6 +180,7 @@ async def test_missing_remote_encoding_is_request_scoped(encoder, consumer, loca
                     mm_hash=req.mm_hash,
                     status=XferStatus.NACK_MISSING,
                     session_id=req.session_id,
+                    request_id=req.request_id,
                 )
                 await router.send_multipart([identity, delimiter, msgspec.msgpack.encode(ack)])
 
@@ -239,6 +240,7 @@ async def test_runner_hit_survives_cpu_eviction_and_missing_producer(encoder, co
                     mm_hash=req.mm_hash,
                     status=XferStatus.NACK_MISSING,
                     session_id=req.session_id,
+                    request_id=req.request_id,
                 )
                 await router.send_multipart([identity, delimiter, msgspec.msgpack.encode(ack)])
 

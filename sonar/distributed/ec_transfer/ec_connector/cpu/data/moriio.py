@@ -221,6 +221,7 @@ class MoRIIODataTransport(DataTransport):
         agent_name: str,
         remote_indices: list[int],
         notif_msg: bytes,
+        deadline: float | None = None,
     ) -> Any:
         peer = self._peers[agent_name]
         bs = self._block_size
@@ -229,11 +230,14 @@ class MoRIIODataTransport(DataTransport):
             [i * bs for i in remote_indices],
             bs,
         )
+        transfer_uid = self._engine.allocate_transfer_uid()
+        if deadline is not None and time.monotonic() >= deadline:
+            return None
         status = peer.session.batch_read(
             local_offsets,
             remote_offsets,
             sizes,
-            self._engine.allocate_transfer_uid(),
+            transfer_uid,
         )
         return _MoriXfer(
             status=status,

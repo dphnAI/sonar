@@ -583,13 +583,13 @@ def test_request_shutdown_keeps_inflight_read_grant_pending(monkeypatch):
     data.get_mem_descriptor.return_value = b"desc"
     s._nixl_enabled = True
     s._producer_session = ProducerSession(transport=MagicMock(), data=data, cache=s._cache, compat_hash="hash")
-    req = XferReq(mm_hash="h1", compatibility_hash="hash", session_id="sess")
+    req = XferReq(mm_hash="h1", compatibility_hash="hash", session_id="sess", request_id=1)
     assert s._producer_session._grant_or_nack(req).status == XferStatus.OK
 
     s.request_shutdown()
     assert s.has_pending_push_work() is True
 
-    data.get_new_notifs.return_value = {"agent": [b"sess:h1"]}
+    data.get_new_notifs.return_value = {"agent": [b"sess:1:h1"]}
     s.build_connector_meta(scheduler_output=None)
     assert s.has_pending_push_work() is False
 

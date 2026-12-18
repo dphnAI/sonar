@@ -123,6 +123,9 @@ def test_control_transport_failure_releases_nixl_and_shared_region(monkeypatch):
         def deregister(self):
             self.registered = False
 
+        def region_in_use(self) -> bool:
+            return False
+
     data = RegisteredData()
     error = RuntimeError("control transport failed")
 
@@ -198,7 +201,7 @@ def test_producers_allocate_distinct_ports_and_agent_names(monkeypatch):
     monkeypatch.setattr(sched_mod, "create_ec_shared_region", lambda cfg: _region())
     engine_id = f"ec-test-{uuid.uuid4()}"
     schedulers = []
-    expected_names = []
+    name_prefixes = []
     try:
         for engine, dp_index in [(engine_id, 0), (engine_id, 1), (None, 0)]:
             cfg = create_ec_sonar_config(ec_role="ec_producer")
@@ -206,7 +209,7 @@ def test_producers_allocate_distinct_ports_and_agent_names(monkeypatch):
                 cfg.ec_transfer_config.engine_id = engine
             cfg.parallel_config.data_parallel_index = dp_index
             cfg.ec_transfer_config.ec_connector_extra_config["ec_enable_nixl"] = True
-            expected_names.append(f"{cfg.ec_transfer_config.engine_id}_dp{dp_index}")
+            name_prefixes.append(f"{cfg.ec_transfer_config.engine_id}_dp{dp_index}-")
             schedulers.append(ECCPUScheduler(cfg))
         ports = [s._peer_port for s in schedulers]
         assert all(port is not None and 0 < port <= 65535 for port in ports)
@@ -219,7 +222,7 @@ def test_producers_allocate_distinct_ports_and_agent_names(monkeypatch):
             )
             if isinstance(name, bytes):
                 name = name.decode()
-            assert name == expected_names[index]
+            assert name.startswith(name_prefixes[index])
     finally:
         for scheduler in reversed(schedulers):
             scheduler.shutdown()
