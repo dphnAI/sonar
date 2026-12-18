@@ -24,6 +24,7 @@ from transformers.models.internvl.video_processing_internvl import (
 from sonar.config import SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.inputs import MultiModalDataDict
+from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.model_executor.models.interns1_vit import InternS1VisionModel
 from sonar.model_executor.models.module_mapping import MultiModelKeys
@@ -501,6 +502,8 @@ class InternS1MultiModalProcessor(BaseMultiModalProcessor[InternS1ProcessingInfo
     dummy_inputs=InternS1DummyInputsBuilder,
 )
 class InternS1ForConditionalGeneration(nn.Module, SupportsMultiModal, SupportsPP, SupportsLoRA):
+    supports_mm_device_do_normalize = True
+
     # To ensure correct weight loading and mapping.
     hf_to_sonar_mapper = WeightsMapper(
         orig_to_new_prefix={
@@ -538,6 +541,7 @@ class InternS1ForConditionalGeneration(nn.Module, SupportsMultiModal, SupportsPP
         self.downsample_ratio = config.downsample_ratio
 
         with self._mark_tower_model(sonar_config, {"image", "video"}):
+            self.input_norm = build_mm_input_norm(sonar_config.model_config, layout="bchw")
             self.vision_tower = self._init_vision_model(
                 config,
                 quant_config=quant_config,
@@ -591,6 +595,8 @@ class InternS1ForConditionalGeneration(nn.Module, SupportsMultiModal, SupportsPP
         return x
 
     def extract_feature(self, pixel_values: torch.Tensor) -> torch.Tensor:
+        dtype = self.vision_tower.embeddings.patch_embeddings.projection.weight.dtype
+        pixel_values = self.input_norm(pixel_values, dtype)
         vit_embeds = self.vision_tower(pixel_values=pixel_values)
         vit_embeds = vit_embeds[:, 1:, :]
 
