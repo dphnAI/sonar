@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import contextlib
 import errno
+import math
 import queue
+import socket
 import threading
 import time
 from collections import OrderedDict, deque
@@ -84,11 +86,20 @@ class ControlClient:
             name="ec-mooncake-control-client",
             daemon=True,
         )
-        self._thread.start()
+        self._wake_r, self._wake_w = socket.socketpair()
+        try:
+            self._wake_r.setblocking(False)
+            self._wake_w.setblocking(False)
+            self._thread.start()
+        except Exception:
+            self._wake_r.close()
+            self._wake_w.close()
+            raise
         if not self._ready.wait(timeout=5):
             self.close()
             raise RuntimeError("EC Mooncake control client failed to start")
         if self._startup_error is not None:
+            self.close()
             raise RuntimeError("EC Mooncake control client failed to start") from (self._startup_error)
 
     def _run(self) -> None:
@@ -204,6 +215,7 @@ class ControlClient:
                     return True
             return False
 
+        wake_fd = self._wake_r.fileno()
         try:
             context = zmq.Context()
             # libzmq ignores heartbeat options set after a socket connects.
@@ -217,21 +229,16 @@ class ControlClient:
             max_connections = min(_MAX_CONTROL_CONNECTIONS_PER_CLIENT, max_sockets // 4)
             if max_connections < 1:
                 raise zmq.ZMQError(errno.EMFILE)
+            poller.register(wake_fd, zmq.POLLIN)
             self._ready.set()
 
-            wait_seconds = 0.0
             while True:
                 stop_requested = False
                 while True:
                     try:
-                        item = (
-                            self._requests.get(timeout=wait_seconds)
-                            if wait_seconds > 0
-                            else self._requests.get_nowait()
-                        )
+                        item = self._requests.get_nowait()
                     except queue.Empty:
                         break
-                    wait_seconds = 0.0
                     if item is None:
                         stop_requested = True
                         break
@@ -304,18 +311,14 @@ class ControlClient:
                     for call in ([peer.active] if peer.active is not None else [])
                 ]
                 deadlines.extend(peer.pending[0].deadline for peer in peers.values() if peer.pending)
-                timeout_ms = _CONTROL_POLL_INTERVAL_MS
+                timeout_ms: int | None = None
                 if deadlines:
-                    until_deadline_ms = int((min(deadlines) - time.monotonic()) * 1000)
-                    timeout_ms = max(0, min(timeout_ms, until_deadline_ms))
-                if poller.sockets:
-                    events = dict(poller.poll(timeout=timeout_ms))
-                    wait_seconds = 0.0
-                else:
-                    # pyzmq's poll returns at once when no socket is registered,
-                    # so wait on the queue only when no requests are pending.
-                    events = {}
-                    wait_seconds = 0.0 if deadlines else timeout_ms / 1000
+                    until_deadline_ms = math.ceil((min(deadlines) - time.monotonic()) * 1000)
+                    timeout_ms = max(0, min(_CONTROL_POLL_INTERVAL_MS, until_deadline_ms))
+                events = dict(poller.poll(timeout=timeout_ms))
+                if events.pop(wake_fd, 0) & zmq.POLLIN:
+                    with contextlib.suppress(BlockingIOError):
+                        self._wake_r.recv(4096)
 
                 # A reply is authoritative if both it and a disconnect
                 # notification become ready in the same poll cycle.
@@ -397,6 +400,11 @@ class ControlClient:
             else:
                 self._startup_error = exc
         finally:
+            with self._lifecycle_lock:
+                self._closed = True
+                for sock in (self._wake_r, self._wake_w):
+                    with contextlib.suppress(OSError):
+                        sock.close()
             if terminal_error is None:
                 terminal_error = RuntimeError("EC Mooncake control client is closed")
             for addr, peer in list(peers.items()):
@@ -415,6 +423,10 @@ class ControlClient:
                     context.destroy(linger=0)
             self._ready.set()
 
+    def _signal_wake_locked(self) -> None:
+        with contextlib.suppress(BlockingIOError):
+            self._wake_w.send(b"\x01")
+
     def request(self, addr: str, payload: ControlRequest) -> Any:
         future: Future[ControlResponse] = Future()
         deadline = time.monotonic() + self._timeout_ms / 1000
@@ -422,6 +434,7 @@ class ControlClient:
             if self._closed or not self._thread.is_alive():
                 raise RuntimeError("EC Mooncake control client is closed")
             self._requests.put((addr, payload, future, deadline))
+            self._signal_wake_locked()
         try:
             response = future.result(timeout=self._timeout_ms / 1000 + _REQUEST_WAIT_GRACE_SECONDS)
         except TimeoutError as exc:
@@ -494,10 +507,10 @@ class ControlClient:
 
     def close(self) -> None:
         with self._lifecycle_lock:
-            if self._closed:
-                return
-            self._closed = True
-            self._requests.put(None)
+            if not self._closed:
+                self._closed = True
+                self._requests.put(None)
+                self._signal_wake_locked()
         if threading.current_thread() is not self._thread:
             self._thread.join()
 
