@@ -28,7 +28,7 @@ def make_slot_mappings(num_groups: int, num_tokens: int, device: torch.device) -
 
 
 class BlockTables:
-    # Set by the elastic EP warmup so KV writes land in the null block.
+    # Set by warmups so their KV writes land in the null block.
     redirect_writes_to_null_block = False
 
     def __init__(
