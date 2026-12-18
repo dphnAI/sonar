@@ -10,7 +10,6 @@ with the target model via cross-model KV sharing.
 import torch.nn as nn
 
 from sonar.compilation.backends import set_model_tag
-from sonar.config import SonarConfig, replace
 from sonar.model_executor.model_loader import get_model
 from sonar.model_executor.model_loader.utils import get_draft_load_config
 from sonar.v1.worker.gpu.spec_decode.eagle.utils import maybe_share_target_embed
@@ -52,7 +51,12 @@ class Gemma4Speculator(TargetDependentARSpeculator):
         target_model: nn.Module,
         target_attn_layer_names: set[str],
     ) -> nn.Module:
-        draft_sonar_config = self._create_draft_sonar_config()
+        # The draft keeps the target's model_config, with only the draft EPLB
+        # settings applied: Gemma4MTPModel reads its own config from
+        # speculative_config.draft_model_config, and pairing the dense draft
+        # with the target's parallel_config fails validation under expert
+        # parallelism.
+        draft_sonar_config = self.speculative_config.apply_draft_eplb_overrides(self.sonar_config)
         with set_model_tag("eagle_head"):
             draft_model = get_model(
                 sonar_config=draft_sonar_config,
@@ -62,31 +66,6 @@ class Gemma4Speculator(TargetDependentARSpeculator):
         self._share_target_kv_scales(draft_model)
         self._share_embeddings(draft_model, target_model)
         return draft_model
-
-    def _create_draft_sonar_config(self) -> SonarConfig:
-        """Preserve the target's forced TRITON_ATTN backend for draft layers.
-
-        Gemma4 forces TRITON_ATTN due to heterogeneous head dimensions
-        (head_dim=256 sliding, global_head_dim=512 full). The base class
-        resets attention_config.backend to None for draft models, causing
-        sliding layers to fall back to FLASH_ATTN which cannot handle
-        KV-shared cache. Override to carry the target's backend through.
-        """
-        draft_model_config = self.speculative_config.draft_model_config
-        draft_sonar_config = replace(
-            self.speculative_config.apply_draft_eplb_overrides(self.sonar_config),
-            model_config=draft_model_config,
-        )
-        target_backend = self.sonar_config.attention_config.backend
-        if target_backend is not None:
-            draft_sonar_config = replace(
-                draft_sonar_config,
-                attention_config=replace(
-                    draft_sonar_config.attention_config,
-                    backend=target_backend,
-                ),
-            )
-        return draft_sonar_config
 
     def _share_target_kv_scales(self, model: nn.Module) -> None:
         """KV-cache sharing aliases the cache tensor during allocation, but the
