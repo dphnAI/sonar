@@ -87,7 +87,15 @@ class QuarkOCP_MX(QuarkScheme, InputHadamardFusable):
             # warnings below do not apply.
             return
 
-        if not current_platform.supports_mx():
+        if current_platform.is_rocm() and self.weight_dtype == "mxfp4":
+            from sonar.platforms.rocm import on_rdna4
+
+            if on_rdna4():
+                # FlyDSL can run MXFP4 weights without native MX support.
+                return
+
+        supports_mx = current_platform.supports_mx()
+        if not supports_mx:
             logger.warning_once(
                 "The current platform does not support native MXFP4/MXFP6 "
                 "computation. Simulated weight dequantization and activation "
@@ -95,7 +103,7 @@ class QuarkOCP_MX(QuarkScheme, InputHadamardFusable):
                 "layers computed in high precision."
             )
 
-        if current_platform.supports_mx() and (self.input_dtype != "mxfp4" or self.weight_dtype != "mxfp4"):
+        if supports_mx and (self.input_dtype != "mxfp4" or self.weight_dtype != "mxfp4"):
             logger.warning_once(
                 "The current platform supports native MXFP4/MXFP6 "
                 f"computation, but kernels for input_dtype={self.input_dtype} "
