@@ -9,8 +9,8 @@ from sonar import envs
 from sonar.config import ModelConfig
 from sonar.entrypoints.generate.base.protocol import validate_cache_salt
 from sonar.entrypoints.serve.engine.protocol import OpenAIBaseModel
-from sonar.exceptions import SonarValidationError
-from sonar.renderers import ChatParams, TokenizeParams, merge_kwargs
+from sonar.exceptions import SONARValidationError
+from sonar.renderers import RawChatParams, TokenizeParams, merge_kwargs
 from sonar.renderers.chat_utils import ChatCompletionMessageParam
 from sonar.tasks import check_removed_pooling_task
 from sonar.utils import random_uuid
@@ -324,8 +324,8 @@ class ChatRequestOptionsMixin(OpenAIBaseModel):
             self.add_special_tokens = False
         return self
 
-    def build_chat_params(self) -> ChatParams:
-        return ChatParams(
+    def build_chat_params(self) -> RawChatParams:
+        return RawChatParams(
             chat_template=self.chat_template,
             chat_template_kwargs=merge_kwargs(
                 self.chat_template_kwargs,

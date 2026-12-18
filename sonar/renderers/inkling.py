@@ -130,9 +130,9 @@ class InklingRenderer(BaseHfRenderer[HfTokenizer]):
         messages: list[ChatCompletionMessageParam],
         params: ChatParams,
     ) -> list[int]:
-        kwargs = params.chat_template_kwargs or {}
+        kwargs = params.chat_template_kwargs
 
-        if not self._is_inkling2 and kwargs.get("continue_final_message"):
+        if not self._is_inkling2 and params.continue_final_message:
             raise ValueError("Inkling renderer does not support continue_final_message")
 
         try:
@@ -147,12 +147,12 @@ class InklingRenderer(BaseHfRenderer[HfTokenizer]):
                     tool_choice=params.tool_choice,
                     parallel_tool_calls=params.parallel_tool_calls,
                     reasoning_effort=_resolve_inkling2_reasoning_effort(kwargs.get("reasoning_effort")),
-                    continue_final_message=bool(kwargs.get("continue_final_message")),
+                    continue_final_message=params.continue_final_message,
                 )
             return render_inkling_messages(
                 messages,
                 self._inkling_tokenizer,
-                add_generation_prompt=kwargs.get("add_generation_prompt", True),
+                add_generation_prompt=params.add_generation_prompt,
                 tools=kwargs.get("tools"),
                 reasoning_effort=_resolve_reasoning_effort(kwargs.get("reasoning_effort")),
             )

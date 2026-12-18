@@ -21,7 +21,7 @@ from sonar.exceptions import SonarValidationError
 from sonar.inputs import EngineInput
 from sonar.logger import init_logger
 from sonar.lora.request import LoRARequest
-from sonar.renderers import BaseRenderer, ChatParams, merge_kwargs
+from sonar.renderers import BaseRenderer, ChatParams, RawChatParams, merge_kwargs
 from sonar.renderers.chat_utils import (
     ChatCompletionMessageParam,
     ChatTemplateContentFormatOption,
@@ -181,7 +181,7 @@ class OfflineInferenceMixin:
         )
 
         return self.renderer.resolve_chat_params(
-            ChatParams(
+            RawChatParams(
                 chat_template=chat_template,
                 chat_template_content_format=chat_template_content_format,
                 chat_template_kwargs=kwargs,

@@ -16,7 +16,7 @@ from sonar.entrypoints.openai.responses.protocol import ResponsesRequest
 from sonar.entrypoints.serve.tokenize.protocol import TokenizeChatRequest
 from sonar.exceptions import SONARValidationError
 from sonar.renderers.hf import HfRenderer
-from sonar.renderers.params import ChatParams
+from sonar.renderers.params import RawChatParams
 from sonar.renderers.types import ChatTemplateConfig
 
 
@@ -41,7 +41,7 @@ def _call_resolve(
     effort: str | None = None,
     kwargs: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    params = ChatParams(reasoning_effort=effort, chat_template_kwargs=kwargs or {})
+    params = RawChatParams(reasoning_effort=effort, chat_template_kwargs=kwargs)
     return renderer.resolve_chat_params(params).chat_template_kwargs
 
 
@@ -91,6 +91,7 @@ class TestRequestProtocols:
         renderer.set_chat_template_config(ChatTemplateConfig(reasoning_effort_map=effort_map))
         request = _make_request(endpoint, effort)
         params = request.build_chat_params()
+        assert isinstance(params, RawChatParams)
         assert params.reasoning_effort == effort
         kwargs = renderer.resolve_chat_params(params).chat_template_kwargs
         if expected_effort is None:

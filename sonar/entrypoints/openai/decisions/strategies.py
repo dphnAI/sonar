@@ -57,7 +57,7 @@ from sonar.multimodal.media import (
 from sonar.multimodal.processing import cached_encode
 from sonar.outputs import RequestOutput
 from sonar.pooling_params import PoolingParams
-from sonar.renderers import ChatParams, TokenizeParams, filter_unset_kwargs
+from sonar.renderers import RawChatParams, TokenizeParams, filter_unset_kwargs
 from sonar.renderers.inputs.preprocess import extract_prompt_components
 from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.sampling_params import MAX_LOGPROB_TOKEN_IDS, SamplingParams
@@ -152,8 +152,8 @@ class ReadPromptRequest(OpenAIBaseModel):
     chat_template_kwargs: dict[str, Any] | None = None
     cache_salt: str | None = None
 
-    def build_chat_params(self) -> ChatParams:
-        return ChatParams(chat_template_kwargs=self.chat_template_kwargs or {})
+    def build_chat_params(self) -> RawChatParams:
+        return RawChatParams(chat_template_kwargs=self.chat_template_kwargs)
 
     def build_tok_params(self, model_config: ModelConfig) -> TokenizeParams:
         return TokenizeParams(
@@ -365,12 +365,12 @@ class NextTokenStrategy(ReadStrategy):
     def _generation_prompt(self) -> list[int]:
         """A chat prompt's ids up to the generation prompt, with thinking off."""
         context, tokenizer = self.context, self._tokenizer()
-        params = context.online_renderer.renderer.resolve_chat_params(
-            ChatParams(chat_template_kwargs=_read_template_kwargs({"tokenize": True})),
+        probe_chat_params = context.online_renderer.renderer.resolve_chat_params(
+            RawChatParams(chat_template_kwargs=_read_template_kwargs({"tokenize": True})),
         )
         probe = tokenizer.apply_chat_template(
             [{"role": "user", "content": "x"}],
-            **params.get_apply_chat_template_kwargs(),
+            **probe_chat_params.get_apply_chat_template_kwargs(),
         )
         if isinstance(probe, str):
             probe = tokenizer.encode(probe, add_special_tokens=False)
@@ -2642,8 +2642,9 @@ class KnowLineStrategy(ReadStrategy):
     def _template_kwargs(self, chat_template_kwargs: dict[str, Any] | None) -> dict[str, Any]:
         kwargs = _read_template_kwargs(chat_template_kwargs)
         kwargs["tokenize"] = False
-        params = self.context.online_renderer.renderer.resolve_chat_params(ChatParams(chat_template_kwargs=kwargs))
-        return params.get_apply_chat_template_kwargs()
+        renderer = self.context.online_renderer.renderer
+        template_chat_params = renderer.resolve_chat_params(RawChatParams(chat_template_kwargs=kwargs))
+        return template_chat_params.get_apply_chat_template_kwargs()
 
     def _as_trained(self, question: Question) -> Question:
         """Use the trained labels and options for OpenAI decisions questions."""

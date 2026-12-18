@@ -65,7 +65,7 @@ from sonar.renderers.inputs.preprocess import (
 )
 from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.renderers.params import (
-    ChatParams,
+    RawChatParams,
     TokenizeParams,
     apply_max_tokenize_tokens,
     resolve_max_tokenize_tokens,
@@ -383,8 +383,8 @@ class AnthropicServingMessages(OpenAIServingChat):
         ]
         renderer = online_renderer.renderer
         # Always probe a new assistant turn, regardless of template defaults.
-        params = renderer.resolve_chat_params(
-            ChatParams(
+        probe_chat_params = renderer.resolve_chat_params(
+            RawChatParams(
                 chat_template_kwargs={
                     "add_generation_prompt": True,
                     "continue_final_message": False,
@@ -393,7 +393,7 @@ class AnthropicServingMessages(OpenAIServingChat):
         )
 
         def render(msgs: list[Any]) -> str:
-            _, prompt = renderer.render_messages(msgs, params)
+            _, prompt = renderer.render_messages(msgs, probe_chat_params)
             text, token_ids, _ = extract_prompt_components(renderer.model_config, parse_dec_only_prompt(prompt))
             if text is None:
                 text = renderer.get_tokenizer().decode(token_ids or [])

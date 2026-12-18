@@ -9,7 +9,7 @@ from sonar import PoolingParams, PoolingRequestOutput
 from sonar.config import SonarConfig
 from sonar.exceptions import SonarValidationError
 from sonar.lora.request import LoRARequest
-from sonar.renderers import BaseRenderer, ChatParams
+from sonar.renderers import BaseRenderer, ChatParams, RawChatParams
 from sonar.renderers.chat_utils import ChatTemplateConfig
 from sonar.renderers.chat_utils.item_tracker import (
     MediaRequestBudgets,
@@ -269,7 +269,7 @@ class PoolingIOProcessor:
             is not None
         )
 
-    def _resolve_chat_params(self, chat_params: ChatParams) -> ChatParams:
+    def _resolve_chat_params(self, chat_params: RawChatParams) -> ChatParams:
         renderer = self.renderer
         config = self.chat_template_config
         renderer.validate_chat_template(

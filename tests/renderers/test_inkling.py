@@ -25,6 +25,7 @@ from sonar.renderers.inkling_encoding import (
     render_inkling_messages,
 )
 from sonar.renderers.params import ChatParams
+from sonar.renderers.types import ChatTemplateConfig
 
 
 @pytest.fixture()
@@ -841,8 +842,12 @@ class TestInkling2Rendering:
         messages = [*messages, {"role": "user", "content": "q"}]
         tools = [_WEATHER_TOOL, _SEARCH_TOOL]
         request = ChatCompletionRequest(model=INKLING2_TOKENIZER, messages=messages, tools=tools, **request_fields)
-        params = request.build_chat_params().with_defaults({"tools": tools})
         renderer = InklingRenderer.__new__(InklingRenderer)
+        params = renderer.resolve_chat_params(
+            request.build_chat_params(),
+            template_config=ChatTemplateConfig(),
+            template_kwargs={"tools": tools},
+        )
         renderer._inkling_tokenizer = _HfBackedTmlTokenizer(FakeInkling2HfTokenizer(), split_special_tokens=True)
         renderer._is_inkling2 = True
 

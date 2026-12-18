@@ -11,7 +11,7 @@ from sonar import PoolingParams, PoolingRequestOutput, TokensPrompt
 from sonar.exceptions import ChatTemplateResolutionError, SonarValidationError
 from sonar.logger import init_logger
 from sonar.multimodal.media.connector import merge_media_io_kwargs
-from sonar.renderers import ChatParams, TokenizeParams, merge_kwargs
+from sonar.renderers import RawChatParams, TokenizeParams, merge_kwargs
 from sonar.renderers.chat_utils import (
     ChatTemplateContentFormat,
     ChatTemplateContentFormatOption,
@@ -727,9 +727,9 @@ class CrossEncoderIOProcessor(ScoringIOProcessor):
         tokenizer = self.tokenizer
 
         chat_params = self.renderer.resolve_chat_params(
-            ChatParams(
+            RawChatParams(
                 chat_template_content_format=chat_template_content_format or "auto",
-                chat_template_kwargs=chat_template_kwargs or {},
+                chat_template_kwargs=chat_template_kwargs,
             ),
             template_config=self.chat_template_config,
         )
@@ -975,7 +975,7 @@ class JinaRankingIOProcessor(LateInteractionIOProcessor, JinaRankingIOProcessorM
             instruction = request_kwargs["instruction"]
         else:
             instruction = self.renderer.resolve_chat_params(
-                ChatParams(), template_config=self.chat_template_config
+                RawChatParams(), template_config=self.chat_template_config
             ).chat_template_kwargs.get("instruction")
 
         if len(queries) == 1:

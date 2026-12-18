@@ -93,7 +93,8 @@ class Qwen4Renderer(BaseHfRenderer[HfTokenizer]):
                 "Qwen4 native chat encoding does not accept a Jinja chat template.",
                 parameter="chat_template",
             )
-        if kwargs.pop("continue_final_message", False):
+        kwargs.pop("continue_final_message", None)
+        if params.continue_final_message:
             raise SONARValidationError(
                 "Qwen4 native chat encoding does not support continuing a final message.",
                 parameter="continue_final_message",

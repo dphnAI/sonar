@@ -50,7 +50,7 @@ from sonar.logger import init_logger
 from sonar.logprobs import Logprob
 from sonar.outputs import WeightVersionSpan
 from sonar.renderers import (
-    ChatParams,
+    RawChatParams,
     ReasoningEffort,
     TokenizeParams,
     merge_kwargs,
@@ -650,14 +650,14 @@ class ChatCompletionRequest(ExtendedSamplingRequest):
             return parser.is_reasoning_end(prompt_token_ids)
         return None
 
-    def build_chat_params(self) -> ChatParams:
+    def build_chat_params(self) -> RawChatParams:
         extra_kwargs: dict[str, Any] = dict(
             add_generation_prompt=self.add_generation_prompt,
             continue_final_message=self.continue_final_message,
             documents=self.documents,
         )
 
-        return ChatParams(
+        return RawChatParams(
             chat_template=self.chat_template,
             chat_template_kwargs=merge_kwargs(
                 self.chat_template_kwargs,

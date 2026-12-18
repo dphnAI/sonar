@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
-from sonar.renderers import ChatParams
+from sonar.renderers import RawChatParams
 from sonar.renderers.chat_utils import ChatTemplateConfig
 from sonar.sampling_params import SamplingParams
 
@@ -22,10 +22,10 @@ def test_chat_uses_constructor_template_config(sonar_runner, tmp_path):
         params = SamplingParams(temperature=0, max_tokens=1)
         assert runner.llm.chat_template == template.read_text(encoding="utf-8")
         mm_kwargs = {"fps": None, "num_frames": 16, "detail": "auto"}
-        resolved = runner.llm.renderer.resolve_chat_params(ChatParams(mm_processor_kwargs=mm_kwargs.copy()))
+        resolved = runner.llm.renderer.resolve_chat_params(RawChatParams(mm_processor_kwargs=mm_kwargs.copy()))
         assert resolved.mm_processor_kwargs == mm_kwargs
         renderer = runner.llm.renderer
-        chat_params = renderer.resolve_chat_params(ChatParams(chat_template_kwargs={"tokenize": True}))
+        chat_params = renderer.resolve_chat_params(RawChatParams(chat_template_kwargs={"tokenize": True}))
         _, (rendered,) = renderer.render_chat([messages], chat_params)
         assert rendered["prompt"] == "Hi default"
         assert chat_params.chat_template_kwargs["tokenize"] is True

@@ -739,6 +739,7 @@ def test_responses_chat_params_keeps_template_tool_choice_when_api_auto():
 
     chat_params = request.build_chat_params()
 
+    assert chat_params.chat_template_kwargs is not None
     assert chat_params.chat_template_kwargs["tool_choice"] == "required"
     assert chat_params.tool_choice == "auto"
 
@@ -818,5 +819,6 @@ def test_chat_params_keeps_template_tool_choice_when_api_auto():
 
     chat_params = request.build_chat_params()
 
+    assert chat_params.chat_template_kwargs is not None
     assert chat_params.chat_template_kwargs["tool_choice"] == "required"
     assert chat_params.tool_choice == "auto"
