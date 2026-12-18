@@ -739,6 +739,7 @@ def _sm107_nvfp4_init_warmup_forward(
     sonar_config = SonarConfig()
     sonar_config.parallel_config.data_parallel_size = world_size
     sonar_config.parallel_config.enable_expert_parallel = True
+    sonar_config.parallel_config.enable_eplb = True
     sonar_config.kernel_config.moe_backend = FLASHINFER_MOE_EP_CUTEDSL
 
     with set_current_sonar_config(sonar_config):
@@ -863,6 +864,7 @@ def _sm107_mxfp4_init_warmup_forward(
     sonar_config = SonarConfig()
     sonar_config.parallel_config.data_parallel_size = world_size
     sonar_config.parallel_config.enable_expert_parallel = True
+    sonar_config.parallel_config.enable_eplb = True
     sonar_config.kernel_config.moe_backend = FLASHINFER_MOE_EP_CUTEDSL
 
     with set_current_sonar_config(sonar_config):
