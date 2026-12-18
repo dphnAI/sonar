@@ -20,7 +20,9 @@ use sonar_chat::{ChatTemplateContentFormatOption, ParserSelection, RendererSelec
 use sonar_engine_core_client::protocol::structured_outputs::StructuredOutputBackend;
 use sonar_engine_core_client::test_utils::{IpcNamespace, spawn_mock_engine_task};
 use sonar_engine_core_client::{EngineId, TransportMode};
-use sonar_llm::{BoxGenerateOutputStream, GenerateRequest, Llm, LlmFingerprint, LlmInfo};
+use sonar_llm::{
+    BoxGenerateOutputStream, GenerateRequest, GenerationTask, Llm, LlmFingerprint, LlmInfo,
+};
 use sonar_metrics::METRICS;
 use sonar_mm_cache::{MmCacheConfig, MmProcessorShmCache};
 
@@ -60,6 +62,8 @@ impl TestLlm {
                     data_parallel_size: 1,
                     enable_expert_parallel: false,
                 }),
+                supported_tasks: vec![GenerationTask::Generate.into()],
+                pooling_task: None,
             },
             health: watch::channel(true).0,
             readiness: watch::channel(true).0,

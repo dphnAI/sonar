@@ -17,6 +17,7 @@ from sonar.multimodal.inputs import MultiModalFeatureSpec
 from sonar.outputs import RequestError
 from sonar.pooling_params import PoolingParams
 from sonar.sampling_params import SamplingParams
+from sonar.tasks import PoolingTask, SupportedTask
 from sonar.v1.kv_hints import KvHintsEnvelope
 from sonar.v1.metrics.stats import (
     PrefillStats,
@@ -210,6 +211,12 @@ class EngineCoreReadyResponse:
     kv_cache_metrics: bool = False
     # Empty for models without a KV cache.
     kv_cache_groups: list[KVCacheGroupMetadata] = field(default_factory=list)
+    # Tasks the model runner supports, for frontends without a SonarConfig (the
+    # Rust frontend).
+    supported_tasks: tuple[SupportedTask, ...] = ()
+    # Pooling task the frontend serves by default (`get_pooling_task`), which
+    # selects the `/v1/embeddings` handler, for the same frontends.
+    pooling_task: PoolingTask | None = None
 
 
 class EngineCoreRequest(

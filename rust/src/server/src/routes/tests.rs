@@ -56,7 +56,8 @@ use sonar_engine_core_client::{
     ENGINE_CORE_DEAD_SENTINEL, EngineCoreClient, EngineCoreClientConfig, EngineId,
 };
 use sonar_llm::{
-    BoxGenerateOutputStream, EngineCoreLlm, GenerateRequest, Llm, LlmFingerprint, LlmInfo,
+    BoxGenerateOutputStream, EngineCoreLlm, GenerateRequest, GenerationTask, Llm, LlmFingerprint,
+    LlmInfo,
 };
 use sonar_metrics::METRICS;
 use sonar_mm_cache::{MmCacheConfig, MmHandouts, MmProcessorShmCache};
@@ -15696,6 +15697,8 @@ fn test_llm_info() -> LlmInfo {
             data_parallel_size: 1,
             enable_expert_parallel: false,
         }),
+        supported_tasks: vec![GenerationTask::Generate.into()],
+        pooling_task: None,
     }
 }
 

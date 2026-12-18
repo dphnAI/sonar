@@ -26,7 +26,8 @@ use uuid::Uuid;
 use sonar_engine_core_client::protocol::output::StopReason;
 use sonar_llm::{
     BoxGenerateOutputStream, Error, FinishReason, GenerateOutput, GeneratePromptInfo,
-    GenerateRequest, Llm, LlmInfo, NotReady, PromptCacheUsage, Result, WeightVersions,
+    GenerateRequest, GenerationTask, Llm, LlmInfo, NotReady, PromptCacheUsage, Result,
+    WeightVersions,
 };
 
 use sonar_proto as pb;
@@ -79,6 +80,8 @@ impl GrpcLlm {
             writes_aux_objects: false,
             sonar_version: "unknown".to_owned(),
             fingerprint: None,
+            supported_tasks: vec![GenerationTask::Generate.into()],
+            pooling_task: None,
         };
         let (ready, readiness) = watch::channel(false);
         let worker_matches_stop_strings = Arc::new(AtomicBool::new(false));
