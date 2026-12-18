@@ -1626,14 +1626,16 @@ class Qwen4ExpForConditionalGenerationConfig(Qwen3_5ForConditionalGenerationConf
         if uses_ple_or_qsa and (parallel_config.enable_dbo or parallel_config.ubatch_size > 1):
             raise NotImplementedError("Qwen4Exp PLE/QSA does not support dual-batch overlap or microbatching")
         spec_config = sonar_config.speculative_config
-        if spec_config is not None and spec_config.method not in {
-            "mtp",
-            "ngram",
-            "ngram_gpu",
-        }:
-            raise NotImplementedError(
-                "Qwen4Exp speculative decoding supports only its native MTP checkpoint and linear n-gram proposers"
-            )
+        if spec_config is not None:
+            supports_aux_spec = current_platform.is_cuda_alike() or current_platform.is_out_of_tree()
+            supported_methods = {"mtp", "ngram", "ngram_gpu"}
+            if supports_aux_spec:
+                supported_methods.update({"dflash", "dspark", "extract_hidden_states"})
+            if spec_config.method not in supported_methods:
+                raise NotImplementedError(
+                    "Qwen4Exp supports only the following speculative decoding "
+                    f"methods on this platform: {sorted(supported_methods)}"
+                )
         if current_platform.is_cpu():
             from sonar.models.qwen4_exp.cpu.runtime import verify_cpu_config
 
