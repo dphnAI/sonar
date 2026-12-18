@@ -502,15 +502,11 @@ class SpeculativeConfig:
     `fp8_per_channel` and "nvfp4" for `nvfp4_weight_only`;
     `quantization_config.draft_lm_head` sets it. The target verifies with its
     own head, so only the acceptance length can change."""
-    truncate_acceptance_at_stop: bool = False
-    """Truncate accepted draft tokens at EOS, stop-token IDs, or the output
-    length limit so recurrent state matches the returned sequence. Does not
-    mirror stop strings or repetition detection."""
-    use_local_argmax_reduction: bool = False
+    use_local_argmax_reduction: bool | None = None
     """Use vocab-parallel local argmax instead of all-gathering full logits
     for draft token generation. Reduces communication from O(vocab_size) to
     O(2 * tp_size) per token. Only applies to greedy draft selection in
-    non-tree speculation."""
+    non-tree speculation. Unset lets the model choose."""
 
     # Ngram proposer configuration
     prompt_lookup_max: int | None = Field(default=None, ge=1)
