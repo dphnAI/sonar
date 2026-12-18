@@ -114,26 +114,6 @@ endif()
 #
 find_package(Torch REQUIRED)
 
-# Supported NVIDIA architectures.
-# This check must happen after find_package(Torch) because that's when CMAKE_CUDA_COMPILER_VERSION gets defined
-if(DEFINED CMAKE_CUDA_COMPILER_VERSION AND
-   CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.4)
-  # Rubin (10.7) can run SM100 family code, but CUDA 13.4 also supports
-  # targeting it directly.
-  set(CUDA_SUPPORTED_ARCHS "7.5;8.0;8.6;8.7;8.9;9.0;10.0;10.7;11.0;12.0")
-elseif(DEFINED CMAKE_CUDA_COMPILER_VERSION AND
-   CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.0)
-   # starting from CUDA 12.9 and Blackwell (10.0), we use family-specific targets (10.0f, 12.0f, etc)
-   # to support the whole generation without specifying all sub-architectures
-   # see: https://developer.nvidia.com/blog/nvidia-blackwell-and-nvidia-cuda-12-9-introduce-family-specific-architecture-features/
-  set(CUDA_SUPPORTED_ARCHS "7.5;8.0;8.6;8.7;8.9;9.0;10.0;11.0;12.0")
-elseif(DEFINED CMAKE_CUDA_COMPILER_VERSION AND
-   CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.8)
-  set(CUDA_SUPPORTED_ARCHS "7.5;8.0;8.6;8.7;8.9;9.0;10.0;10.1;10.3;12.0;12.1")
-else()
-  set(CUDA_SUPPORTED_ARCHS "7.0;7.5;8.0;8.6;8.7;8.9;9.0")
-endif()
-
 #
 # Pure CPU matcher, independent of Torch and CUDA ABIs.
 #
@@ -232,6 +212,25 @@ endif()
 
 
 if(SONAR_GPU_LANG STREQUAL "CUDA")
+  if(CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 12.8)
+    message(FATAL_ERROR
+      "Building Sonar from source requires CUDA Toolkit 12.8 or newer "
+      "(found ${CMAKE_CUDA_COMPILER_VERSION}).")
+  elseif(CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 12.9)
+    message(DEPRECATION
+      "CUDA 12.8 support will be removed in a future release. "
+      "Upgrade to CUDA 12.9 or newer to build DeepGEMM, FlashMLA and DeepSelect.")
+  endif()
+
+  if(CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.4)
+    # Rubin can run SM100 family code and can also be targeted directly.
+    set(CUDA_SUPPORTED_ARCHS "7.5;8.0;8.6;8.7;8.9;9.0;10.0;10.7;11.0;12.0")
+  elseif(CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.0)
+    set(CUDA_SUPPORTED_ARCHS "7.5;8.0;8.6;8.7;8.9;9.0;10.0;11.0;12.0")
+  else()
+    set(CUDA_SUPPORTED_ARCHS "7.5;8.0;8.6;8.7;8.9;9.0;10.0;10.1;10.3;12.0;12.1")
+  endif()
+
   #
   # For cuda we want to be able to control which architectures we compile for on
   # a per-file basis in order to cut down on compile time. So here we extract
@@ -286,7 +285,6 @@ endif()
 # Set compression mode for CUDA >=13.x.
 #
 if(SONAR_GPU_LANG STREQUAL "CUDA" AND
-   DEFINED CMAKE_CUDA_COMPILER_VERSION AND
    CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.0)
   list(APPEND SONAR_GPU_FLAGS "--compress-mode=size")
 endif()
@@ -478,7 +476,6 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
     "csrc/fused_muse_spark_qknorm_rope_kv_insert_hd128.cu"
     "csrc/fused_muse_spark_qknorm_rope_kv_insert_hd256.cu"
     "csrc/fused_qknorm_rope_kernel.cu"
-    "csrc/fused_minimax_m3_qknorm_rope_kv_insert_kernel.cu"
     "csrc/layernorm_kernels.cu"
     "csrc/layernorm_quant_kernels.cu"
     "csrc/quantization/fused_kernels/fused_layernorm_dynamic_per_token_quant.cu"
@@ -496,48 +493,16 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
     "csrc/fused_kimi_k3_mla_key_concat_kv_cache_kernel.cu"
     "csrc/hisparse_kernels.cu")
 
-  if(SONAR_GPU_LANG STREQUAL "CUDA")
-    list(APPEND SONAR_STABLE_EXT_SRC
-      "csrc/collectives/pcie_pull_all_reduce.cu"
-      "csrc/fused_qknorm_rope_cache_kernel.cu")
-    # CUDA-only: the tanh.approx inline PTX does not hipify.
-    list(APPEND SONAR_STABLE_EXT_SRC
-      "csrc/mamba/gdn_prefill_conv.cu")
-    # The f32x2 path needs an sm_103a image (see GDN_HAS_F32X2).
-    if(DEFINED CMAKE_CUDA_COMPILER_VERSION AND
-       CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.9)
-      set_gencode_flags_for_srcs(
-        SRCS "csrc/mamba/gdn_prefill_conv.cu"
-        CUDA_ARCHS "10.3a")
-    endif()
-  endif()
-
   if(SONAR_GPU_LANG STREQUAL "HIP")
     list(APPEND SONAR_STABLE_EXT_SRC
+      "csrc/fused_minimax_m3_qknorm_rope_kv_insert_kernel.cu"
       "csrc/rocm/quickreduce/torch_bindings.cpp"
       "csrc/rocm/quickreduce/custom_quickreduce.cu")
   endif()
 
-  if(SONAR_GPU_LANG STREQUAL "CUDA" AND
-     DEFINED CMAKE_CUDA_COMPILER_VERSION AND
-     CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.0)
-
-    if(${CMAKE_CUDA_COMPILER_VERSION} VERSION_GREATER_EQUAL 13.0)
-      cuda_archs_loose_intersection(COOPERATIVE_TOPK_ARCHS
-        "9.0a;10.0f;10.1f;10.3f;10.7f;11.0f;12.0f;12.1f" "${CUDA_ARCHS}")
-    else()
-      cuda_archs_loose_intersection(COOPERATIVE_TOPK_ARCHS
-        "9.0a;10.0a;10.1a;10.3a;12.0a;12.1a" "${CUDA_ARCHS}")
-    endif()
-
-    if(COOPERATIVE_TOPK_ARCHS)
-      list(APPEND SONAR_GPU_FLAGS "-DSONAR_ENABLE_COOPERATIVE_TOPK=1")
-
-    endif()
-  endif()
-
   if(SONAR_GPU_LANG STREQUAL "CUDA")
     list(APPEND SONAR_STABLE_EXT_SRC
+      "csrc/fused_qknorm_rope_cache_kernel.cu"
       "csrc/attention/dcp_utils/dcp_direct_a2a_lse_reduce.cu"
       "csrc/attention/dcp_utils/dcp_direct_kv_gather.cu"
       "csrc/attention/dcp_utils/dcp_direct_q_gather.cu")
@@ -591,12 +556,13 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
       12.8: 12.0a 12.1a
       13.0: 12.0f # overrides 12.0a 12.1a
     )
-    set(SM90_PLUS_ARCHS 12.0: 9.0a ${SM100_ARCHS} ${SM120_ARCHS})
+    set(SM90_PLUS_ARCHS 12.8: 9.0a ${SM100_ARCHS} ${SM120_ARCHS})
+    set(NVLINK_MULTICAST_ARCHS 9.0a 10.0a 10.3a 13.0: 10.0f 10.3f)
 
     #
     # Machete kernels (Hopper only)
     #
-    cuda_archs_for_compiler(MACHETE_ARCHS "${CUDA_ARCHS}" 12.0: 9.0a)
+    cuda_archs_for_compiler(MACHETE_ARCHS "${CUDA_ARCHS}" 9.0a)
     if(MACHETE_ARCHS)
       # Sources are generated for preselected input type pairs and schedules.
       generate_cuda_sources(machete
@@ -617,44 +583,41 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
                      "CUDA ${CMAKE_CUDA_COMPILER_VERSION} in ${CUDA_ARCHS}")
     endif()
 
-    # The fused MiniMax-M3 KV insert quantizes NVFP4 with SM100-family-only
-    # cvt instructions, so its SM10x/11x code is built for the family targets.
-    set(MINIMAX_M3_FUSED_SRC
-      "csrc/fused_minimax_m3_qknorm_rope_kv_insert_kernel.cu")
-    list(REMOVE_ITEM SONAR_STABLE_EXT_SRC "${MINIMAX_M3_FUSED_SRC}")
     set_gencode_flags_for_srcs(
       SRCS "${SONAR_STABLE_EXT_SRC}"
       CUDA_ARCHS "${CUDA_ARCHS}")
-    cuda_archs_for_compiler(
-      MINIMAX_M3_FUSED_ARCHS "${CUDA_ARCHS}" ${SM100_ARCHS})
-    foreach(_ARCH ${CUDA_ARCHS})
-      if(_ARCH VERSION_LESS 10.0 OR _ARCH VERSION_GREATER_EQUAL 12.0)
-        list(APPEND MINIMAX_M3_FUSED_ARCHS "${_ARCH}")
-      endif()
-    endforeach()
-    set_gencode_flags_for_srcs(
-      SRCS "${MINIMAX_M3_FUSED_SRC}"
-      CUDA_ARCHS "${MINIMAX_M3_FUSED_ARCHS}")
-    list(APPEND SONAR_STABLE_EXT_SRC "${MINIMAX_M3_FUSED_SRC}")
+
+    # NVFP4 conversion uses family-specific instructions on SM10x/11x.
+    optional_cuda_sources(minimax_m3_fused
+      ARCHS ALL
+      PREFER_ARCHS ${SM100_ARCHS}
+      SRCS "csrc/fused_minimax_m3_qknorm_rope_kv_insert_kernel.cu"
+    )
+
+    # The packed f32x2 path needs an sm_103a image (see GDN_HAS_F32X2).
+    optional_cuda_sources(gdn_prefill_conv
+      ARCHS ALL
+      EXTRA_ARCHS 12.9: 10.3a
+      SRCS "csrc/mamba/gdn_prefill_conv.cu"
+    )
 
     optional_cuda_sources(cooperative_topk
-      ARCHS 12.0: 9.0a 10.0af 10.1af 10.3af 10.7af 11.0af 12.0af 12.1af
+      ARCHS ${SM90_PLUS_ARCHS}
       SRCS "csrc/attention/dsa/topk/cooperative_topk.cu"
       DEFINES SONAR_ENABLE_COOPERATIVE_TOPK=1
     )
 
     # Marlin is also built for 9.0, since Machete does not support all of its
     # group sizes and shapes.
-    cuda_archs_for_compiler(MARLIN_OTHER_ARCHS "${CUDA_ARCHS}" 7.5 8.0+PTX)
+    set(MARLIN_ARCHS 7.5 8.0+PTX)
+    cuda_archs_for_compiler(MARLIN_OTHER_ARCHS "${CUDA_ARCHS}" ${MARLIN_ARCHS})
     if(MARLIN_OTHER_ARCHS)
       # Sources are generated for preselected input type pairs and schedules.
       list(JOIN CUDA_ARCHS "," CUDA_ARCHS_STR)
       generate_cuda_sources(marlin
         "${CMAKE_CURRENT_SOURCE_DIR}/csrc/quantization/marlin/generate_kernels.py"
         ARGS ${CUDA_ARCHS_STR})
-      if(${CMAKE_CUDA_COMPILER_VERSION} VERSION_GREATER_EQUAL 12.8)
-        set(MARLIN_COMPILE_OPTIONS "-static-global-template-stub=false")
-      endif()
+      set(MARLIN_COMPILE_OPTIONS "-static-global-template-stub=false")
       file(GLOB MARLIN_FP16_SRCS
         "csrc/quantization/marlin/sm80_kernel_*_float16.cu")
       optional_cuda_sources(marlin_fp16
@@ -677,7 +640,7 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
         COMPILE_OPTIONS ${MARLIN_COMPILE_OPTIONS}
       )
       optional_cuda_sources(marlin
-        ARCHS 7.5 8.0+PTX
+        ARCHS ${MARLIN_ARCHS}
         SRCS
           "csrc/quantization/marlin/marlin.cu"
           "csrc/quantization/marlin/gptq_marlin_repack.cu"
@@ -711,7 +674,7 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
   # (CUTLASS 2.x) for older archs (8.9 for FP8).
   #
   optional_cuda_sources(scaled_mm_c3x_sm90
-    ARCHS 12.0: 9.0a
+    ARCHS 9.0a
     SRCS
       "csrc/quantization/w8a8/cutlass/scaled_mm_c3x_sm90.cu"
       "csrc/quantization/w8a8/cutlass/c3x/scaled_mm_sm90_fp8.cu"
@@ -755,7 +718,7 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
   # CUTLASS MoE kernels
   #
   optional_cuda_sources(grouped_mm_c3x_sm90
-    ARCHS 12.3: 9.0a
+    ARCHS 9.0a
     SRCS "csrc/quantization/w8a8/cutlass/moe/grouped_mm_c3x_sm90.cu"
     DEFINES ENABLE_CUTLASS_MOE_SM90=1
   )
@@ -768,7 +731,7 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
 
   # moe_data.cu is used by all CUTLASS MoE kernels.
   optional_cuda_sources(moe_data
-    ARCHS 12.3: 9.0a ${SM100_ARCHS} ${SM120_ARCHS}
+    ARCHS ${SM90_PLUS_ARCHS}
     SRCS "csrc/quantization/w8a8/cutlass/moe/moe_data.cu"
   )
 
@@ -809,7 +772,7 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
   )
 
   optional_cuda_sources(w4a8
-    ARCHS 12.0: 9.0a
+    ARCHS 9.0a
     SRCS
       "csrc/quantization/cutlass_w4a8/w4a8_mm_entry.cu"
       "csrc/quantization/cutlass_w4a8/w4a8_grouped_mm_entry.cu"
@@ -848,7 +811,7 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
   # Beam's kernels use NVLink multicast and thread-block clusters. Their norms
   # must not contract into FMAs to keep the FP32 boundary exact.
   optional_cuda_sources(beam
-    ARCHS 9.0a 10.0af 10.3af
+    ARCHS ${NVLINK_MULTICAST_ARCHS}
     SRCS "csrc/beam/allreduce_norm.cu"
     DEFINES SONAR_ENABLE_BEAM_KERNELS=1
     COMPILE_OPTIONS --fmad=false
@@ -856,7 +819,7 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
 
   # Ergo's all-reduce fused with its sublayer boundary uses NVLink multicast.
   optional_cuda_sources(ergo
-    ARCHS 9.0a 10.0af 10.3af
+    ARCHS ${NVLINK_MULTICAST_ARCHS}
     SRCS "csrc/ergo/allreduce_norm.cu"
     DEFINES SONAR_ENABLE_ERGO_KERNELS=1
   )
@@ -864,7 +827,7 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
   # Inkling2's fused all-reduce uses NVLink multicast and thread-block
   # clusters. The mixes and norms of its kernels must not contract into FMAs.
   optional_cuda_sources(inkling2
-    ARCHS 9.0a 10.0af 10.3af
+    ARCHS ${NVLINK_MULTICAST_ARCHS} 13.0: 11.0f
     SRCS
       "csrc/inkling2/allreduce_conv_mix.cu"
       "csrc/inkling2/conv_mix.cu"
@@ -893,17 +856,19 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
     SRCS "csrc/quantization/hadamard/hadacore/hadamard_transform_cuda.cu"
   )
 
-  # Fused MQA logits + top-k prefill kernel (SM100 family). It compiles against
-  # DeepGEMM's headers, so DeepGEMM is fetched here.
-  include(cmake/external_projects/deepgemm.cmake)
-  optional_cuda_sources(fused_mqa_topk
-    ARCHS 12.9: 10.0f
-    SRCS "csrc/attention/dsa/fused_mqa_topk/fused_mqa_topk.cu"
-    DEFINES SONAR_ENABLE_FUSED_MQA_TOPK=1
-    INCLUDE_DIRECTORIES
-      "${deepgemm_SOURCE_DIR}/deep_gemm/include"
-      "${deepgemm_SOURCE_DIR}/third-party/cutlass/include"
-  )
+  if(CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.9)
+    # Fused MQA logits + top-k prefill kernel (SM100 family). It compiles against
+    # DeepGEMM's headers, so DeepGEMM is fetched here.
+    include(cmake/external_projects/deepgemm.cmake)
+    optional_cuda_sources(fused_mqa_topk
+      ARCHS 12.9: 10.0f
+      SRCS "csrc/attention/dsa/fused_mqa_topk/fused_mqa_topk.cu"
+      DEFINES SONAR_ENABLE_FUSED_MQA_TOPK=1
+      INCLUDE_DIRECTORIES
+        "${deepgemm_SOURCE_DIR}/deep_gemm/include"
+        "${deepgemm_SOURCE_DIR}/third-party/cutlass/include"
+    )
+  endif()
 
   # if CUDA endif
   endif()
@@ -1301,25 +1266,14 @@ set_gencode_flags_for_srcs(
   CUDA_ARCHS "${CUDA_ARCHS}")
 
 if(SONAR_GPU_LANG STREQUAL "CUDA")
-  set(MUSE_SPARK_ROUTING_ARCHS)
-  foreach(_arch IN LISTS CUDA_ARCHS)
-    # Prefer the family variant for native FP32 warp-max where it is supported.
-    cuda_archs_for_compiler(_routing_arch "${_arch}" 13.0: 10.0f)
-    if(NOT _routing_arch)
-      set(_routing_arch "${_arch}")
-    elseif(_arch MATCHES "[+]PTX$")
-      string(APPEND _routing_arch "+PTX")
-    endif()
-    list(APPEND MUSE_SPARK_ROUTING_ARCHS "${_routing_arch}")
-  endforeach()
-  list(REMOVE_DUPLICATES MUSE_SPARK_ROUTING_ARCHS)
-  set_gencode_flags_for_srcs(
+  # Prefer native FP32 warp-max on the SM100 family.
+  optional_cuda_sources(muse_spark_routing
+    ARCHS ALL
+    PREFER_ARCHS 13.0: 10.0f
     SRCS "csrc/moe/muse_spark_routing.cu"
-    CUDA_ARCHS "${MUSE_SPARK_ROUTING_ARCHS}")
-  list(APPEND SONAR_MOE_EXT_SRC "csrc/moe/muse_spark_routing.cu")
-endif()
+    EXT SONAR_MOE_EXT
+  )
 
-if(SONAR_GPU_LANG STREQUAL "CUDA")
   set(SONAR_MOE_WNA16_SRC
     "csrc/moe/moe_wna16.cu")
 
@@ -1337,17 +1291,13 @@ if(SONAR_GPU_LANG STREQUAL "CUDA")
     DEFINES SONAR_ENABLE_LUT_B_MOE=1
   )
 
-  cuda_archs_for_compiler(MARLIN_MOE_OTHER_ARCHS "${CUDA_ARCHS}" 7.5 8.0+PTX)
-  if(MARLIN_MOE_OTHER_ARCHS)
+  if(MARLIN_OTHER_ARCHS)
     # Sources are generated for preselected input type pairs and schedules.
     list(JOIN CUDA_ARCHS "," CUDA_ARCHS_STR)
     generate_cuda_sources(moe_marlin
       "${CMAKE_CURRENT_SOURCE_DIR}/csrc/quantization/marlin/generate_kernels.py"
       ARGS ${CUDA_ARCHS_STR}
         "${CMAKE_CURRENT_SOURCE_DIR}/csrc/moe/marlin_moe_wna16")
-    if(${CMAKE_CUDA_COMPILER_VERSION} VERSION_GREATER_EQUAL 12.8)
-      set(MARLIN_COMPILE_OPTIONS "-static-global-template-stub=false")
-    endif()
     file(GLOB MARLIN_MOE_SRCS "csrc/moe/marlin_moe_wna16/sm80_kernel_*.cu")
     optional_cuda_sources(marlin_moe
       ARCHS 8.0+PTX
@@ -1363,7 +1313,7 @@ if(SONAR_GPU_LANG STREQUAL "CUDA")
       COMPILE_OPTIONS ${MARLIN_COMPILE_OPTIONS}
     )
     optional_cuda_sources(marlin_moe_ops
-      ARCHS 7.5 8.0+PTX
+      ARCHS ${MARLIN_ARCHS}
       SRCS "csrc/moe/marlin_moe_wna16/ops.cu"
       EXT SONAR_MOE_EXT
       COMPILE_OPTIONS ${MARLIN_COMPILE_OPTIONS}
@@ -1552,9 +1502,11 @@ endif()
 
 # For CUDA we also build and ship some external projects.
 if (SONAR_GPU_LANG STREQUAL "CUDA")
-    include(cmake/external_projects/deepselect.cmake)
+    if(CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.9)
+        include(cmake/external_projects/deepselect.cmake)
+        include(cmake/external_projects/flashmla.cmake)
+    endif()
     include(cmake/external_projects/fmha_sm100.cmake)
-    include(cmake/external_projects/flashmla.cmake)
     include(cmake/external_projects/flashkda.cmake)
     include(cmake/external_projects/tml_fa4.cmake)
 
