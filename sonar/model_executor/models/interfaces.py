@@ -846,11 +846,13 @@ class SupportsPP(Protocol):
         *,
         intermediate_tensors: "IntermediateTensors | None",
     ) -> "Tensor | IntermediateTensors | tuple[Tensor, list[Tensor]]":
-        """Accept [`IntermediateTensors`][sonar.sequence.IntermediateTensors] when
-        PP rank > 0.
+        """On every stage except the first, accept the previous stage's
+        [`IntermediateTensors`][sonar.sequence.IntermediateTensors].
 
-        Return [`IntermediateTensors`][sonar.sequence.IntermediateTensors] only
-        for the last PP rank.
+        On every stage except the last, return
+        [`IntermediateTensors`][sonar.sequence.IntermediateTensors] for the next stage.
+        The last stage returns the final hidden states and, when requested,
+        auxiliary hidden states.
         """
         ...
 
