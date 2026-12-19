@@ -1,19 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Sonar-native Mistral Large 5 (ML5) model implementation for NVIDIA GPUs.
+"""Sonar-native Mistral 5 model implementation for NVIDIA GPUs.
 
-Implements ML5's hybrid architecture purely on Sonar's modeling, attention,
+Implements Mistral 5's hybrid architecture purely on Sonar's modeling, attention,
 linear-attention, MoE, and quantization stacks:
 
 - 3-stream wide residual connections (`WideResidualConnection` / `WideResidualReadout`)
   with fused write + next-read + RMSNorm + MXFP8 input quantization.
 - Hybrid GDP linear-attention (`MistralGDPAttention`) and DSA sparse MQA
-  (`MistralSparseMQAAttention` + `MistralLarge5Indexer`) blocks.
+  (`MistralSparseMQAAttention` + `Mistral5Indexer`) blocks.
 - Clamped squared-ReLU dense FFNs (`ClampedReLU2FeedForward`) and shortcut
   latent MoE (`MistralLatentMoE`) blocks.
 - Consolidated Mistral sublayer weight loading with on-the-fly BF16 +
   `qscale_weight` -> MXFP8 + UE8M0 conversion.
-- Multimodal Pixtral wrapper (`MistralLarge5ForConditionalGeneration`).
+- Multimodal Pixtral wrapper (`Mistral5ForConditionalGeneration`).
 """
 
 from collections.abc import Callable, Iterable, Sequence
@@ -67,21 +67,21 @@ from sonar.model_executor.models.utils import (
     maybe_prefix,
 )
 from sonar.models.mistral.common.layer_pattern import (
-    MistralLarge5LayerSpec,
+    Mistral5LayerSpec,
     blocks_of_sublayers,
-    get_ml5_layer_specs,
+    get_mistral5_layer_specs,
 )
-from sonar.models.mistral.mistral_large5.nvidia.all_reduce_wide_residual import (
+from sonar.models.mistral.mistral5.nvidia.all_reduce_wide_residual import (
     is_fused_allreduce_wide_residual_enabled,
     warmup_fused_allreduce_wide_residual,
 )
-from sonar.models.mistral.mistral_large5.nvidia.gdp import MistralGDPAttention
-from sonar.models.mistral.mistral_large5.nvidia.indexer import (
+from sonar.models.mistral.mistral5.nvidia.gdp import MistralGDPAttention
+from sonar.models.mistral.mistral5.nvidia.indexer import (
     packed_hybrid_block_size,
 )
-from sonar.models.mistral.mistral_large5.nvidia.mlp import ClampedReLU2FeedForward
-from sonar.models.mistral.mistral_large5.nvidia.moe import MistralLatentMoE
-from sonar.models.mistral.mistral_large5.nvidia.sp_residual import (
+from sonar.models.mistral.mistral5.nvidia.mlp import ClampedReLU2FeedForward
+from sonar.models.mistral.mistral5.nvidia.moe import MistralLatentMoE
+from sonar.models.mistral.mistral5.nvidia.sp_residual import (
     LocalPrologue,
     SPResidual,
     gather_mxfp8,
@@ -90,10 +90,10 @@ from sonar.models.mistral.mistral_large5.nvidia.sp_residual import (
     sp_residual_ops,
     sp_shard,
 )
-from sonar.models.mistral.mistral_large5.nvidia.sparse_mqa import (
+from sonar.models.mistral.mistral5.nvidia.sparse_mqa import (
     MistralSparseMQAAttention,
 )
-from sonar.models.mistral.mistral_large5.nvidia.wide_residual import (
+from sonar.models.mistral.mistral5.nvidia.wide_residual import (
     WideRead,
     WideReadResult,
     WideResidualConnection,
@@ -172,7 +172,7 @@ def _make_empty_wide_residual_intermediate_tensors_factory(
     return make_empty_intermediate_tensors
 
 
-def _map_ml5_layer_subname(rest: str) -> str:
+def _map_mistral5_layer_subname(rest: str) -> str:
     """Map a Mistral consolidated per-sublayer parameter path to Sonar-native names."""
     conn_match = _CONNECTION_LOGIT.match(rest)
     if conn_match is not None:
@@ -214,8 +214,8 @@ def _map_ml5_layer_subname(rest: str) -> str:
     return rest
 
 
-def map_ml5_weight_name(name: str, sublayer_blocks: Sequence[int]) -> str | None:
-    """Map a Mistral consolidated ML5 weight name to `MistralLarge5ForCausalLM`."""
+def map_mistral5_weight_name(name: str, sublayer_blocks: Sequence[int]) -> str | None:
+    """Map a consolidated Mistral 5 weight name to `Mistral5ForCausalLM`."""
     if name.startswith("mtp_") or ".image_tokens_fake_quantizer" in name:
         return None
     if name.startswith(_VISION_ONLY_PREFIXES):
@@ -235,14 +235,14 @@ def map_ml5_weight_name(name: str, sublayer_blocks: Sequence[int]) -> str | None
         if sublayer_idx >= len(sublayer_blocks):
             raise ValueError(f"Sublayer index {sublayer_idx} in {name!r} exceeds pattern length {len(sublayer_blocks)}")
         block_idx = sublayer_blocks[sublayer_idx]
-        mapped_rest = _map_ml5_layer_subname(match.group(2))
+        mapped_rest = _map_mistral5_layer_subname(match.group(2))
         return f"model.layers.{block_idx}.{mapped_rest}"
 
     return name
 
 
-class MistralLarge5DecoderLayer(nn.Module):
-    """One fused ML5 wide-residual block: mixer (GDP or DSA) + optional FFN/MoE."""
+class Mistral5DecoderLayer(nn.Module):
+    """One fused Mistral 5 wide-residual block: GDP or DSA mixer + optional FFN/MoE."""
 
     # Attached by `make_sp_residual` when local prologue is active.
     sp_residual_local_prologue: LocalPrologue | None = None
@@ -252,7 +252,7 @@ class MistralLarge5DecoderLayer(nn.Module):
         *,
         sonar_config: SonarConfig,
         config: PreTrainedConfig,
-        spec: MistralLarge5LayerSpec,
+        spec: Mistral5LayerSpec,
         layer_idx: int,
         topk_indices_buffer: torch.Tensor | None,
         fuse_wide_ar: bool,
@@ -309,7 +309,7 @@ class MistralLarge5DecoderLayer(nn.Module):
                 reduce_results=not self.fuse_wide_ar,
             )
 
-        # Populated by MistralLarge5Model to fuse this block's final write with
+        # Populated by Mistral5Model to fuse this block's final write with
         # the next block's reads (or the final readout on the last block).
         self.next_wide_reads: Callable[[], tuple[WideRead, ...]] | None = None
 
@@ -488,8 +488,8 @@ class MistralLarge5DecoderLayer(nn.Module):
 
 
 @support_torch_compile
-class MistralLarge5Model(nn.Module):
-    """ML5 decoder trunk with wide-residual streams and hybrid GDP/DSA blocks."""
+class Mistral5Model(nn.Module):
+    """Mistral 5 decoder trunk with wide-residual streams and hybrid GDP/DSA blocks."""
 
     sp_residual: SPResidual | None = None
 
@@ -497,7 +497,7 @@ class MistralLarge5Model(nn.Module):
         super().__init__()
         config = sonar_config.model_config.hf_text_config
         self.config = config
-        self.layer_specs = get_ml5_layer_specs(config)
+        self.layer_specs = get_mistral5_layer_specs(config)
         self.num_residual_streams = config.num_residual_streams
         self.residual_in_fp32 = bool(getattr(config, "residual_in_fp32", False))
 
@@ -535,7 +535,7 @@ class MistralLarge5Model(nn.Module):
 
         self.start_layer, self.end_layer, self.layers = make_layers(
             len(self.layer_specs),
-            lambda prefix: MistralLarge5DecoderLayer(
+            lambda prefix: Mistral5DecoderLayer(
                 sonar_config=sonar_config,
                 config=config,
                 spec=self.layer_specs[int(prefix.rsplit(".", 1)[-1])],
@@ -556,11 +556,11 @@ class MistralLarge5Model(nn.Module):
 
         # Wire cross-block wide-residual write+read fusion.
         for idx in range(self.start_layer, self.end_layer - 1):
-            cur_layer = cast(MistralLarge5DecoderLayer, self.layers[idx])
-            next_layer = cast(MistralLarge5DecoderLayer, self.layers[idx + 1])
+            cur_layer = cast(Mistral5DecoderLayer, self.layers[idx])
+            next_layer = cast(Mistral5DecoderLayer, self.layers[idx + 1])
             cur_layer.next_wide_reads = next_layer.input_reads
         if get_pp_group().is_last_rank and self.end_layer > self.start_layer:
-            last_layer = cast(MistralLarge5DecoderLayer, self.layers[self.end_layer - 1])
+            last_layer = cast(Mistral5DecoderLayer, self.layers[self.end_layer - 1])
             last_layer.next_wide_reads = lambda: (WideRead(self.wide_residual_readout, self.norm),)
 
         self.sp_residual = make_sp_residual(sonar_config, self)
@@ -621,8 +621,8 @@ class MistralLarge5Model(nn.Module):
         return self.wide_residual_readout.read_normed(residual_streams, self.norm)
 
 
-class MistralLarge5HybridState(HasInnerState, IsHybrid, SupportsMambaPrefixCaching):
-    """Linear-attention state layout & hybrid block packing for ML5."""
+class Mistral5HybridState(HasInnerState, IsHybrid, SupportsMambaPrefixCaching):
+    """Linear-attention state layout & hybrid block packing for Mistral 5."""
 
     @classmethod
     def get_mamba_state_dtype_from_config(cls, sonar_config: SonarConfig) -> tuple[torch.dtype, torch.dtype]:
@@ -658,7 +658,7 @@ class MistralLarge5HybridState(HasInnerState, IsHybrid, SupportsMambaPrefixCachi
         return packed_hybrid_block_size(sonar_config, attn_page_size_1_token, mamba_page_size, alignment)
 
 
-def prepare_ml5_weights(
+def prepare_mistral5_weights(
     root: nn.Module,
     packed_modules_mapping: dict[str, list[str]],
     weights: Iterable[tuple[str, torch.Tensor]],
@@ -693,13 +693,13 @@ def prepare_ml5_weights(
     assert not pending, f"MXFP8 layers missing a weight or qscale_weight: {sorted(pending)[:8]}"
 
 
-class MistralLarge5ForCausalLM(
+class Mistral5ForCausalLM(
     nn.Module,
-    MistralLarge5HybridState,
+    Mistral5HybridState,
     SupportsPP,
     MixtureOfExperts,
 ):
-    """Sonar-native text CausalLM for Mistral Large 5."""
+    """Sonar-native text CausalLM for Mistral 5."""
 
     packed_modules_mapping: ClassVar[dict[str, list[str]]] = {
         "qkv_proj": ["wq", "wk", "wv"],
@@ -714,7 +714,7 @@ class MistralLarge5ForCausalLM(
         config = sonar_config.model_config.hf_text_config
         self.config = config
         self.quant_config = sonar_config.quant_config
-        self.model = MistralLarge5Model(sonar_config=sonar_config, prefix=maybe_prefix(prefix, "model"))
+        self.model = Mistral5Model(sonar_config=sonar_config, prefix=maybe_prefix(prefix, "model"))
         if get_pp_group().is_last_rank:
             self.lm_head = ParallelLMHead(
                 config.vocab_size,
@@ -739,7 +739,7 @@ class MistralLarge5ForCausalLM(
         self.moe_layers = []
         example_moe: MistralLatentMoE | None = None
         for layer in self.model.layers:
-            if isinstance(layer, MistralLarge5DecoderLayer) and isinstance(layer.mlp, MistralLatentMoE):
+            if isinstance(layer, Mistral5DecoderLayer) and isinstance(layer.mlp, MistralLatentMoE):
                 example_moe = layer.mlp
                 self.moe_layers.append(layer.mlp.experts)
         self.num_moe_layers = len(self.moe_layers)
@@ -845,11 +845,11 @@ class MistralLarge5ForCausalLM(
 
     def _prepare_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> Iterable[tuple[str, torch.Tensor]]:
         sublayer_blocks = blocks_of_sublayers(self.config.hybrid_layer_pattern)
-        return prepare_ml5_weights(
+        return prepare_mistral5_weights(
             self,
             self.packed_modules_mapping,
             weights,
-            lambda raw_name: map_ml5_weight_name(raw_name, sublayer_blocks),
+            lambda raw_name: map_mistral5_weight_name(raw_name, sublayer_blocks),
         )
 
     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
@@ -865,14 +865,14 @@ class MistralLarge5ForCausalLM(
     info=PixtralProcessingInfo,
     dummy_inputs=PixtralDummyInputsBuilder,
 )
-class MistralLarge5ForConditionalGeneration(
+class Mistral5ForConditionalGeneration(
     PixtralForConditionalGeneration,
-    MistralLarge5HybridState,
+    Mistral5HybridState,
     MixtureOfExperts,
 ):
-    """Pixtral multimodal wrapper around Sonar-native `MistralLarge5ForCausalLM`."""
+    """Pixtral multimodal wrapper around Sonar-native `Mistral5ForCausalLM`."""
 
-    language_model: MistralLarge5ForCausalLM
+    language_model: Mistral5ForCausalLM
 
     _trainer_vision_mapper = WeightsMapper(
         orig_to_new_regex={re.compile(r"(^|\.)image_tokens_fake_quantizer(\.|$)"): None},

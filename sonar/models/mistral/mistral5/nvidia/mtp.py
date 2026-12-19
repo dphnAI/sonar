@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Sonar-native sequential MTP drafter (`MistralLarge5MTP`) for Mistral Large 5."""
+"""Sonar-native sequential MTP drafter (`Mistral5MTP`) for Mistral 5."""
 
 import copy
 from collections.abc import Iterable
@@ -32,13 +32,13 @@ from sonar.model_executor.models.utils import (
     get_draft_quant_config,
     maybe_prefix,
 )
-from sonar.models.mistral.mistral_large5.nvidia.mlp import ClampedReLU2FeedForward
-from sonar.models.mistral.mistral_large5.nvidia.model import (
-    _map_ml5_layer_subname,
-    prepare_ml5_weights,
+from sonar.models.mistral.mistral5.nvidia.mlp import ClampedReLU2FeedForward
+from sonar.models.mistral.mistral5.nvidia.model import (
+    _map_mistral5_layer_subname,
+    prepare_mistral5_weights,
 )
-from sonar.models.mistral.mistral_large5.nvidia.moe import MistralLatentMoE
-from sonar.models.mistral.mistral_large5.nvidia.sparse_mqa import (
+from sonar.models.mistral.mistral5.nvidia.moe import MistralLatentMoE
+from sonar.models.mistral.mistral5.nvidia.sparse_mqa import (
     MistralSparseMQAAttention,
 )
 from sonar.platforms import current_platform
@@ -46,13 +46,13 @@ from sonar.platforms import current_platform
 _MTP_LAYER_WEIGHT = re.compile(r"^mtp_layers\.(\d+)\.(.+)$")
 
 
-def map_ml5_mtp_weight_name(
+def map_mistral5_mtp_weight_name(
     raw_name: str,
     layer_offset: int,
     *,
     latent_moe_shortcut: bool,
 ) -> str | None:
-    """Map a consolidated `mtp_*` checkpoint weight to `MistralLarge5MTP`."""
+    """Map a consolidated `mtp_*` checkpoint weight to `Mistral5MTP`."""
     if not raw_name.startswith("mtp_"):
         return None
     if ".shortcut_moe_" in raw_name and not latent_moe_shortcut:
@@ -72,7 +72,7 @@ def map_ml5_mtp_weight_name(
     if match is None:
         return None
     layer_idx = layer_offset + int(match.group(1))
-    subname = _map_ml5_layer_subname(match.group(2))
+    subname = _map_mistral5_layer_subname(match.group(2))
     return f"model.layers.{layer_idx}.{subname}"
 
 
@@ -96,7 +96,7 @@ def _shard_eagle_inputs(
     return torch.cat((inputs_embeds[..., start:], hidden_states[..., : end - hidden_size]), dim=-1)
 
 
-class MistralLarge5MTPInputProjection(RowParallelLinear):
+class Mistral5MTPInputProjection(RowParallelLinear):
     """Project `[inputs_embeds, hidden_states]` -> `hidden_size`."""
 
     def forward(  # ty: ignore[incompatible-method-override]
@@ -110,8 +110,8 @@ class MistralLarge5MTPInputProjection(RowParallelLinear):
         return out
 
 
-class MistralLarge5MTPDecoderLayer(nn.Module):
-    """Single-residual-stream SparseMQA + MoE/dense decoder block for ML5 MTP."""
+class Mistral5MTPDecoderLayer(nn.Module):
+    """Single-residual-stream SparseMQA + MoE/dense decoder block for Mistral 5 MTP."""
 
     def __init__(
         self,
@@ -126,7 +126,7 @@ class MistralLarge5MTPDecoderLayer(nn.Module):
         self.input_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.post_attention_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         if getattr(config, "index_topk", None) is None:
-            raise ValueError("MistralLarge5MTP requires mtp.dsa with index_topk configured")
+            raise ValueError("Mistral5MTP requires mtp.dsa with index_topk configured")
         self.self_attn = MistralSparseMQAAttention(
             sonar_config=sonar_config,
             config=config,
@@ -189,8 +189,8 @@ class MistralLarge5MTPDecoderLayer(nn.Module):
         "inputs_embeds": 0,
     }
 )
-class MistralLarge5MTPModel(nn.Module):
-    """Inner model container for `MistralLarge5MTP` (shares target embeds/buffer)."""
+class Mistral5MTPModel(nn.Module):
+    """Inner model container for `Mistral5MTP` (shares target embeds/buffer)."""
 
     def __init__(
         self,
@@ -219,9 +219,9 @@ class MistralLarge5MTPModel(nn.Module):
             self.norm_e = RMSNorm(hidden_size, eps=config.rms_norm_eps)
             self.norm_h = RMSNorm(hidden_size, eps=config.rms_norm_eps)
         elif norm_strategy != "eagle":
-            raise ValueError(f"Unsupported ML5 MTP norm_strategy={norm_strategy!r}")
+            raise ValueError(f"Unsupported Mistral 5 MTP norm_strategy={norm_strategy!r}")
 
-        self.eagle_linear = MistralLarge5MTPInputProjection(
+        self.eagle_linear = Mistral5MTPInputProjection(
             hidden_size * 2,
             hidden_size,
             bias=False,
@@ -242,7 +242,7 @@ class MistralLarge5MTPModel(nn.Module):
         ffn_types = getattr(config, "ffn_layer_types", ["moe"] * config.num_hidden_layers)
         self.layers = nn.ModuleDict(
             {
-                str(layer_offset + i): MistralLarge5MTPDecoderLayer(
+                str(layer_offset + i): Mistral5MTPDecoderLayer(
                     sonar_config=sonar_config,
                     config=config,
                     is_moe=(ffn_types[i] == "moe"),
@@ -284,8 +284,8 @@ class MistralLarge5MTPModel(nn.Module):
         return x
 
 
-class MistralLarge5MTP(nn.Module, SupportsMultiModalEmbeddings):
-    """Sonar-native sequential MTP drafter for ML5 Nano and Flash."""
+class Mistral5MTP(nn.Module, SupportsMultiModalEmbeddings):
+    """Sonar-native sequential MTP drafter for Mistral 5 Nano and Flash."""
 
     has_own_embed_tokens = False
     has_own_lm_head = False
@@ -298,8 +298,8 @@ class MistralLarge5MTP(nn.Module, SupportsMultiModalEmbeddings):
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = "") -> None:
         super().__init__()
         speculative_config = sonar_config.speculative_config
-        assert speculative_config is not None, "ML5 MTP requires a speculative config"
-        assert speculative_config.draft_model_config is not None, "ML5 MTP requires a draft model config"
+        assert speculative_config is not None, "Mistral 5 MTP requires a speculative config"
+        assert speculative_config.draft_model_config is not None, "Mistral 5 MTP requires a draft model config"
 
         target_model_config = sonar_config.model_config
         target_quant_config = sonar_config.quant_config
@@ -324,7 +324,7 @@ class MistralLarge5MTP(nn.Module, SupportsMultiModalEmbeddings):
         sonar_config.model_config = draft_model_config
         sonar_config.quant_config = draft_quant_config
         try:
-            self.model = MistralLarge5MTPModel(
+            self.model = Mistral5MTPModel(
                 sonar_config=sonar_config,
                 config=draft_hf_config,
                 layer_offset=layer_offset,
@@ -396,11 +396,13 @@ class MistralLarge5MTP(nn.Module, SupportsMultiModalEmbeddings):
     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
         mtp_weights = ((name, w) for name, w in weights if self.is_checkpoint_tensor_used(name))
         latent_shortcut = bool(getattr(self.config, "latent_moe_shortcut", False))
-        prepared = prepare_ml5_weights(
+        prepared = prepare_mistral5_weights(
             self,
             self.packed_modules_mapping,
             mtp_weights,
-            lambda raw_name: map_ml5_mtp_weight_name(raw_name, self.layer_offset, latent_moe_shortcut=latent_shortcut),
+            lambda raw_name: map_mistral5_mtp_weight_name(
+                raw_name, self.layer_offset, latent_moe_shortcut=latent_shortcut
+            ),
         )
         loader = AutoWeightsLoader(self)
         loaded = loader.load_weights(prepared, mapper=self._packed_weights_mapper())

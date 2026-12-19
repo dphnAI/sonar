@@ -2,12 +2,12 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Fused TP all-reduce + wide-residual write/read + RMSNorm + MXFP8 custom op.
 
-Provides `torch.ops.sonar.mistral_large5_fused_allreduce_wide_write_read_rms_norm`
+Provides `torch.ops.sonar.mistral5_fused_allreduce_wide_write_read_rms_norm`
 plus lazy workspace initialization and warmup for Blackwell MNNVL GPUs. Whenever
 an invocation is ineligible at run time (large prefill `M > max_tokens`, missing
 MNNVL multicast, or non-Blackwell GPU), it falls back to
 `get_tp_group().all_reduce(update)` followed by the existing Triton
-`mistral_large5_fused_wide_write_read_rms_norm` kernel.
+`mistral5_fused_wide_write_read_rms_norm` kernel.
 """
 
 import importlib.util
@@ -22,7 +22,7 @@ from sonar.distributed.parallel_state import (
     get_dcp_world_size_and_rank,
     model_parallel_is_initialized,
 )
-from sonar.models.mistral.mistral_large5.nvidia.wide_residual import (
+from sonar.models.mistral.mistral5.nvidia.wide_residual import (
     _fused_wide_write_read_rms_norm,
     _fused_wide_write_read_rms_norm_fake,
     _Outputs,
@@ -31,7 +31,7 @@ from sonar.platforms import current_platform
 from sonar.utils.torch_utils import direct_register_custom_op
 
 if TYPE_CHECKING:
-    from sonar.models.mistral.mistral_large5.nvidia import (
+    from sonar.models.mistral.mistral5.nvidia import (
         _all_reduce_wide_residual_cutedsl as _cutedsl,
     )
 
@@ -85,15 +85,15 @@ def geometries_for_hidden(hidden_size: int) -> tuple[tuple[bool, int, int], ...]
     return tuple(seen)
 
 
-# Canonical ML5 wide-residual variant flag tuples:
+# Canonical Mistral 5 wide-residual variant flag tuples:
 # (has_extra_update, store_normed1, quantize1, read2, store_normed2, quantize2)
-_ML5_BF16_VARIANTS: tuple[tuple[bool, bool, bool, bool, bool, bool], ...] = (
+_MISTRAL5_BF16_VARIANTS: tuple[tuple[bool, bool, bool, bool, bool, bool], ...] = (
     (False, True, False, False, False, False),
     (True, True, False, False, False, False),
     (True, True, False, True, True, False),
     (False, True, False, True, True, False),
 )
-_ML5_MXFP8_VARIANTS: tuple[tuple[bool, bool, bool, bool, bool, bool], ...] = (
+_MISTRAL5_MXFP8_VARIANTS: tuple[tuple[bool, bool, bool, bool, bool, bool], ...] = (
     (False, False, True, False, False, False),
     (False, True, True, False, False, False),
     (True, True, True, False, False, False),
@@ -169,7 +169,7 @@ def _get_or_create_workspace(hidden_size: int, num_streams: int) -> "AllReduceWi
     if torch.cuda.is_current_stream_capturing():
         return None
 
-    from sonar.models.mistral.mistral_large5.nvidia import (
+    from sonar.models.mistral.mistral5.nvidia import (
         _all_reduce_wide_residual_cutedsl as _cutedsl,
     )
 
@@ -208,7 +208,11 @@ def warmup_fused_allreduce_wide_residual(
     op = _get_or_create_workspace(hidden_size, num_streams)
     if op is None:
         return False
-    combos = _ML5_BF16_VARIANTS + _ML5_MXFP8_VARIANTS if has_mxfp8 and hidden_size % 128 == 0 else _ML5_BF16_VARIANTS
+    combos = (
+        _MISTRAL5_BF16_VARIANTS + _MISTRAL5_MXFP8_VARIANTS
+        if has_mxfp8 and hidden_size % 128 == 0
+        else _MISTRAL5_BF16_VARIANTS
+    )
     op.warmup_variants(combos)
     logger.info(
         "Initialized fused CuTe DSL all-reduce + wide-residual workspace "
@@ -291,7 +295,7 @@ def _fused_allreduce_wide_write_read_rms_norm(
     )
 
     if op is not None and num_tokens <= op.capacity:
-        from sonar.models.mistral.mistral_large5.nvidia import (
+        from sonar.models.mistral.mistral5.nvidia import (
             _all_reduce_wide_residual_cutedsl as _cutedsl,
         )
 
@@ -399,7 +403,7 @@ def _fused_allreduce_wide_write_read_rms_norm(
 
 
 direct_register_custom_op(
-    op_name="mistral_large5_fused_allreduce_wide_write_read_rms_norm",
+    op_name="mistral5_fused_allreduce_wide_write_read_rms_norm",
     op_func=_fused_allreduce_wide_write_read_rms_norm,
     fake_impl=_fused_wide_write_read_rms_norm_fake,
 )

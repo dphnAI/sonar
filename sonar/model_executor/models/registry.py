@@ -178,13 +178,13 @@ _TEXT_GENERATION_MODELS = {
         "sonar.models.mistral.mistral_large4",
         "MistralLarge4ForCausalLM",
     ),
-    "MistralLarge5ForCausalLM": (
-        "sonar.models.mistral.mistral_large5",
-        "MistralLarge5ForCausalLM",
+    "Mistral5ForCausalLM": (
+        "sonar.models.mistral.mistral5",
+        "Mistral5ForCausalLM",
     ),
-    "MistralLarge5MTP": (
-        "sonar.models.mistral.mistral_large5",
-        "MistralLarge5MTP",
+    "Mistral5MTP": (
+        "sonar.models.mistral.mistral5",
+        "Mistral5MTP",
     ),
     "MixtralForCausalLM": ("mixtral", "MixtralForCausalLM"),
     "MiMoForCausalLM": ("mimo", "MiMoForCausalLM"),
@@ -576,9 +576,9 @@ _MULTIMODAL_MODELS = {
         "Mistral3ForConditionalGeneration",
     ),
     "MolmoForCausalLM": ("molmo", "MolmoForCausalLM"),
-    "MistralLarge5ForConditionalGeneration": (
-        "sonar.models.mistral.mistral_large5",
-        "MistralLarge5ForConditionalGeneration",
+    "Mistral5ForConditionalGeneration": (
+        "sonar.models.mistral.mistral5",
+        "Mistral5ForConditionalGeneration",
     ),
     "Molmo2ForConditionalGeneration": ("molmo2", "Molmo2ForConditionalGeneration"),
     "Molmo3ForConditionalGeneration": ("molmo3", "Molmo3ForConditionalGeneration"),

@@ -19,7 +19,7 @@ import functools
 
 import torch
 
-from sonar.models.mistral.mistral_large5.nvidia.sparse_mqa_fp8_cache import (
+from sonar.models.mistral.mistral5.nvidia.sparse_mqa_fp8_cache import (
     FP8_ROW_BYTES,
 )
 from sonar.triton_utils import LOG2E, LOGE2, tl, triton

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Non-gated clamped squared-ReLU feed-forward network for Mistral Large 5."""
+"""Non-gated clamped squared-ReLU feed-forward network for Mistral 5."""
 
 import torch
 from torch import nn
@@ -8,7 +8,7 @@ from torch import nn
 from sonar.model_executor.layers.fusion.quant_activation import QuantizedActivation
 from sonar.model_executor.layers.linear import ColumnParallelLinear, RowParallelLinear
 from sonar.model_executor.layers.quantization import QuantizationConfig
-from sonar.models.mistral.mistral_large5.nvidia.sp_residual import call_row_parallel
+from sonar.models.mistral.mistral5.nvidia.sp_residual import call_row_parallel
 from sonar.platforms import current_platform
 from sonar.triton_utils import tl, tldevice, triton
 from sonar.utils.torch_utils import direct_register_custom_op
@@ -61,7 +61,7 @@ def _clamped_relu2_fake(hidden_states: torch.Tensor, clamp_scale: float) -> torc
 
 
 direct_register_custom_op(
-    op_name="mistral_large5_clamped_relu2",
+    op_name="mistral5_clamped_relu2",
     op_func=_clamped_relu2,
     fake_impl=_clamped_relu2_fake,
 )
@@ -100,6 +100,6 @@ class ClampedReLU2FeedForward(nn.Module):
 
     def forward(self, hidden_states: torch.Tensor | QuantizedActivation) -> torch.Tensor:
         x, _ = self.w1(hidden_states)
-        x = torch.ops.sonar.mistral_large5_clamped_relu2(x, self.clamp_scale)
+        x = torch.ops.sonar.mistral5_clamped_relu2(x, self.clamp_scale)
         x, _ = call_row_parallel(self.w2, x)
         return x

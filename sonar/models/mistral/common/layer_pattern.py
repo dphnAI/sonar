@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Hybrid layer-pattern parsing for Mistral Large 5."""
+"""Hybrid layer-pattern parsing for Mistral 5."""
 
 from dataclasses import dataclass
 
@@ -53,8 +53,8 @@ def blocks_of_sublayers(pattern: str) -> list[int]:
 
 
 @dataclass(frozen=True)
-class MistralLarge5LayerSpec:
-    """Architecture choices of one ML5 decoder block."""
+class Mistral5LayerSpec:
+    """Architecture choices of one Mistral 5 decoder block."""
 
     layer_idx: int
     mixer_type: str  # "linear_attention" or "full_attention"
@@ -75,15 +75,15 @@ class MistralLarge5LayerSpec:
         return self.ffn_type != "none"
 
 
-def get_ml5_layer_specs(config: PreTrainedConfig) -> list[MistralLarge5LayerSpec]:
-    """Resolve per-block specs for Mistral Large 5 from its HF/Mistral config."""
+def get_mistral5_layer_specs(config: PreTrainedConfig) -> list[Mistral5LayerSpec]:
+    """Resolve per-block specs for Mistral 5 from its HF/Mistral config."""
     num_layers = config.num_hidden_layers
     layer_types = getattr(config, "layer_types", None)
     ffn_layer_types = getattr(config, "ffn_layer_types", None)
     if layer_types is None or ffn_layer_types is None:
         pattern = getattr(config, "hybrid_layer_pattern", None)
         if pattern is None:
-            raise ValueError("MistralLarge5 config requires hybrid_layer_pattern or layer_types/ffn_layer_types")
+            raise ValueError("Mistral5 config requires hybrid_layer_pattern or layer_types/ffn_layer_types")
         layer_types, ffn_layer_types = parse_hybrid_layer_pattern(pattern)
     assert len(layer_types) == num_layers and len(ffn_layer_types) == num_layers, (
         f"Expected {num_layers} layer specs, got {len(layer_types)} / {len(ffn_layer_types)}"
@@ -92,7 +92,7 @@ def get_ml5_layer_specs(config: PreTrainedConfig) -> list[MistralLarge5LayerSpec
     index_topk_pattern = getattr(config, "index_topk_pattern", None)
     index_sharing = getattr(config, "index_sharing", None)
 
-    specs: list[MistralLarge5LayerSpec] = []
+    specs: list[Mistral5LayerSpec] = []
     for i in range(num_layers):
         mixer = layer_types[i]
         if not use_dsa or mixer != "full_attention":
@@ -110,7 +110,7 @@ def get_ml5_layer_specs(config: PreTrainedConfig) -> list[MistralLarge5LayerSpec
             is_sparse = True
             has_indexer = True
         specs.append(
-            MistralLarge5LayerSpec(
+            Mistral5LayerSpec(
                 layer_idx=i,
                 mixer_type=mixer,
                 ffn_type=ffn_layer_types[i],
