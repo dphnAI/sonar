@@ -224,7 +224,6 @@ class CUDAGraphWrapper:
         self.runtime_mode = runtime_mode
         self.compilation_config = sonar_config.compilation_config
 
-        self.first_run_finished = False
         self.is_debugging_mode = logger.isEnabledFor(logging.DEBUG)
         self._runnable_str = str(runnable) if self.is_debugging_mode else None
 
@@ -260,10 +259,6 @@ class CUDAGraphWrapper:
         runnable = self.runnable
         # Recurse through nested wrappers.
         return runnable.unwrap() if hasattr(runnable, "unwrap") else runnable
-
-    @property
-    def cudagraph_wrapper(self) -> "CUDAGraphWrapper":
-        return self
 
     def clear_graphs(self) -> None:
         self.concrete_cudagraph_entries.clear()

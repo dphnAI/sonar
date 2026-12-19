@@ -113,7 +113,6 @@ class TritonAttentionMetadataBuilder(AttentionMetadataBuilder[TritonAttentionMet
         self.num_heads_q = get_num_attention_heads_from_layers(
             sonar_config, layer_names
         ) or model_config.get_num_attention_heads(sonar_config.parallel_config)
-        # Size metadata from each layer's actual KV/head geometry.
         self.num_heads_kv = kv_cache_spec.num_kv_heads
         self.headdim = kv_cache_spec.head_size
 
@@ -429,10 +428,13 @@ class TritonAttentionImpl(AttentionImpl):
             assert nbytes % 4 == 0
             return nbytes // 4
 
+        # Actual strides (in float32 units) from the tensor. The logical cache
+        # may be physically NHD, so do not assume C-contiguous HND layout.
         strides = kv_cache.stride()
         block_f32 = to_f32_units(strides[0])
         head_f32 = to_f32_units(strides[1])
         slot_f32 = to_f32_units(strides[2])
+        # Scale sits at byte offset hs within each (K, then V) content half.
         base_off_f32 = to_f32_units(kv_cache.storage_offset())
         k_scale_off_f32 = base_off_f32 + to_f32_units(hs)
         v_scale_off_f32 = base_off_f32 + to_f32_units(padded_hs + hs)
@@ -513,8 +515,6 @@ class TritonAttentionImpl(AttentionImpl):
             logits_soft_cap = 0
         self.logits_soft_cap = logits_soft_cap
         self.kv_sharing_target_layer_name = kv_sharing_target_layer_name
-
-        self.num_queries_per_kv = self.num_heads // self.num_kv_heads
 
         self.attn_type = attn_type
         self.fp8_dtype = current_platform.fp8_dtype()

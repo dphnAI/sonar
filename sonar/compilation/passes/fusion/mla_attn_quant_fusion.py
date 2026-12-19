@@ -44,7 +44,6 @@ class MLAAttnFp8StaticQuantPattern(SonarPatternReplacement[..., torch.Tensor | t
     def __init__(self, layer: MLAAttention, dtype: torch.dtype) -> None:
         self._layer_name = layer.layer_name
         self._num_heads = layer.num_heads
-        self._v_head_dim = layer.v_head_dim
         self._kv_lora_rank = layer.kv_lora_rank
         self._qk_rope_head_dim = layer.qk_rope_head_dim
         self._qk_head_dim = layer.qk_nope_head_dim + layer.qk_rope_head_dim
@@ -209,7 +208,6 @@ class MLAAttnNvfp4QuantPattern(SonarPatternReplacement[..., tuple[torch.Tensor, 
     def __init__(self, layer: MLAAttention, dtype: torch.dtype) -> None:
         self._layer_name = layer.layer_name
         self._num_heads = layer.num_heads
-        self._v_head_dim = layer.v_head_dim
         self._kv_lora_rank = layer.kv_lora_rank
         self._qk_rope_head_dim = layer.qk_rope_head_dim
         self._qk_head_dim = layer.qk_nope_head_dim + layer.qk_rope_head_dim
@@ -402,13 +400,11 @@ class MLAAttnFp8GroupQuantPattern(SonarPatternReplacement[..., tuple[torch.Tenso
     ) -> None:
         self._layer_name = layer.layer_name
         self._num_heads = layer.num_heads
-        self._v_head_dim = layer.v_head_dim
         self._kv_lora_rank = layer.kv_lora_rank
         self._qk_rope_head_dim = layer.qk_rope_head_dim
         self._qk_head_dim = layer.qk_nope_head_dim + layer.qk_rope_head_dim
         self._output_dim = layer.num_heads * layer.v_head_dim
         self._dtype = dtype
-        self._layer = layer
         self._group_size = quant_key.scale.group_shape[1]
         self._has_col_major_scales = has_col_major_scales
         self._is_e8m0 = is_e8m0

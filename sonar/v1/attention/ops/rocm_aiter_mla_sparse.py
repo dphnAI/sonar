@@ -39,7 +39,6 @@ if current_platform.is_rocm():
     from sonar.platforms.rocm import (
         _ON_GFX942,
         _ON_GFX950,
-        _ON_GFX1151,
         _ON_GFX1250,
         _ON_RDNA,
         get_cdna_version,
@@ -47,7 +46,6 @@ if current_platform.is_rocm():
 else:
     _ON_GFX942 = False
     _ON_GFX950 = False
-    _ON_GFX1151 = False
     _ON_GFX1250 = False
     _ON_RDNA = False
 
@@ -1506,7 +1504,7 @@ def rocm_aiter_sparse_attn_indexer(
     # assert isinstance(attn_metadata, dict)
     if not isinstance(attn_metadata, dict):
         # Profiling early-exit: reserve memory to account for runtime
-        # allocations. Must be in the real impl, not the fake impl —
+        # allocations. Must be in the real impl, not the fake impl -
         # torch.compile calls the fake impl under FakeTensor mode where
         # workspace manager operations on the locked real workspace
         # would corrupt PyTorch's dispatch state.

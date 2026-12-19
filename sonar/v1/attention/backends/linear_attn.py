@@ -122,7 +122,6 @@ class BailingLinearAttentionMetadata(LinearAttentionMetadata):
 
 
 class BailingLinearAttentionMetadataBuilder(LinearAttentionMetadataBuilder):
-    supports_spec_decode_metadata = True
     supports_update_block_table: bool = False
 
     @classmethod
@@ -263,7 +262,10 @@ class BailingLinearAttentionMetadataBuilder(LinearAttentionMetadataBuilder):
             self.decode_legacy_state_indices_tensor[:num_decodes].copy_(
                 torch.where(
                     is_padded_decode,
-                    torch.full_like(legacy_state_indices_tensor[:num_decodes], PAD_SLOT_ID),
+                    torch.full_like(
+                        legacy_state_indices_tensor[:num_decodes],
+                        PAD_SLOT_ID,
+                    ),
                     legacy_state_indices_tensor[:num_decodes],
                 ),
                 non_blocking=True,
