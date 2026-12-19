@@ -355,9 +355,16 @@ class SparseMLACommonMetadataBuilder(AttentionMetadataBuilder[T]):
             dtype=torch.int32,
             device=device,
         )
-        # PCP can split each prefill request into two query rows.
+        parallel_config = sonar_config.parallel_config
+        self.pcp_world_size = parallel_config.prefill_context_parallel_size
+        self.use_pcp = self.pcp_world_size > 1
+        # Zigzag PCP splits each prefill request into up to 2 chunks per rank
+        # (matching PCPManager's max_num_local_reqs = 2 * max_num_reqs).
+        max_num_reqs = sonar_config.scheduler_config.max_num_seqs
+        if self.use_pcp:
+            max_num_reqs *= 2
         self._context_lens_cpu = torch.empty(
-            sonar_config.scheduler_config.max_num_seqs * (2 if self.use_pcp else 1),
+            max_num_reqs,
             dtype=torch.int32,
             device="cpu",
             pin_memory=PIN_MEMORY,
@@ -626,6 +633,7 @@ class SparseMLACommonMetadataBuilder(AttentionMetadataBuilder[T]):
             num_actual_tokens=common_attn_metadata.num_actual_tokens,
             query_start_loc=common_attn_metadata.query_start_loc,
             slot_mapping=common_attn_metadata.slot_mapping,
+            pcp_partitioned=common_attn_metadata.pcp_partitioned,
             block_table=common_attn_metadata.block_table_tensor,
             req_id_per_token=req_id_per_token,
             seq_lens=common_attn_metadata.seq_lens,
