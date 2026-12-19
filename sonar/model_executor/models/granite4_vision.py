@@ -56,6 +56,7 @@ from sonar.model_executor.models.utils import (
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import MultiModalFieldConfig
 from sonar.sequence import IntermediateTensors
+from sonar.v1.worker.ubatching import dbo_current_ubatch_token_offset
 
 from .blip2 import Blip2QFormerModel
 
@@ -248,8 +249,7 @@ class Granite4VisionLLMModel(GraniteModel):
 
         if not get_pp_group().is_last_rank:
             # Forward hidden_states and any deepstack features for later ranks.
-            # Copy the features: on the first rank they are views of buffers the
-            # outer model zeroes right after this forward, before the PP send.
+            # The first rank reuses these buffers for the next batch.
             it = {"hidden_states": hidden_states}
             if deepstack_input_embeds is not None:
                 remaining = {
@@ -744,8 +744,14 @@ class Granite4VisionForConditionalGeneration(nn.Module, SupportsLoRA, SupportsMu
         multimodal_embeddings contains packed tensors from embed_multimodal():
         shape (num_tokens_i, lm_hidden_size * num_levels). We split on dim=-1
         to get per-level features, build batch-sized buffers (zero at text
-        positions), and store in self._ds_features for forward().
+        positions), and store in self._ds_buffers for forward().
         """
+        # Reset the previous batch's scratch outside CUDA graph replay.
+        if self._ds_num_tokens:
+            for buf in self._ds_buffers:
+                buf[: self._ds_num_tokens].zero_()
+            self._ds_num_tokens = 0
+
         lm_inner = self.language_model.model
 
         has_vision = (
@@ -756,7 +762,6 @@ class Granite4VisionForConditionalGeneration(nn.Module, SupportsLoRA, SupportsMu
         )
 
         if not has_vision:
-            self._ds_num_tokens = 0
             embeds = lm_inner.embed_input_ids(input_ids)
             return embeds * lm_inner.config.embedding_multiplier
 
@@ -789,12 +794,11 @@ class Granite4VisionForConditionalGeneration(nn.Module, SupportsLoRA, SupportsMu
         if buf0.device != inputs_embeds.device or buf0.dtype != inputs_embeds.dtype:
             self._ds_buffers = [b.to(device=inputs_embeds.device, dtype=inputs_embeds.dtype) for b in self._ds_buffers]
 
+        self._ds_num_tokens = N
         for level_idx in range(len(self._ds_layer_indices)):
             target = self._ds_buffers[level_idx][:N]
-            target.zero_()
             target[is_multimodal] = level_features[level_idx]
 
-        self._ds_num_tokens = N
         return inputs_embeds
 
     # ----- Forward -----
@@ -815,29 +819,24 @@ class Granite4VisionForConditionalGeneration(nn.Module, SupportsLoRA, SupportsMu
         # including during CUDA graph capture (buffers are zero → no-op injection).
         # This ensures the graph captures the injection code path.
         if inputs_embeds is not None and get_pp_group().is_first_rank and self._ds_layer_indices:
-            n = inputs_embeds.size(0)
+            start = dbo_current_ubatch_token_offset()
+            end = start + inputs_embeds.size(0)
             ds: IntermediateTensors | None = IntermediateTensors(
-                {f"ds_{llm_layer}": self._ds_buffers[lvl][:n] for lvl, llm_layer in enumerate(self._ds_layer_indices)}
+                {
+                    f"ds_{llm_layer}": self._ds_buffers[lvl][start:end]
+                    for lvl, llm_layer in enumerate(self._ds_layer_indices)
+                }
             )
         else:
             ds = None
 
-        hidden_states = self.language_model.model(
+        return self.language_model.model(
             input_ids=input_ids,
             positions=positions,
             intermediate_tensors=intermediate_tensors,
             inputs_embeds=inputs_embeds,
             deepstack_input_embeds=ds,
         )
-
-        # Clear buffers after use so stale features don't leak into the next request.
-        if inputs_embeds is not None and get_pp_group().is_first_rank and self._ds_num_tokens > 0:
-            n = self._ds_num_tokens
-            for buf in self._ds_buffers:
-                buf[:n].zero_()
-            self._ds_num_tokens = 0
-
-        return hidden_states
 
     def compute_logits(
         self,
