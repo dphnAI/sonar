@@ -152,6 +152,8 @@ def platform_policy(sonar_config, overrides: dict[str, str], *, strict: bool) ->
     from sonar.platforms import current_platform
 
     if not current_platform.is_device_capability_family(90):
+        if sonar_config.parallel_config.tensor_parallel_size == 8:
+            return {"moe": "1-10:per_route,11-64:grouped"} | overrides
         return overrides
     policy = _SM90_OVERRIDES | overrides
     if not _supports_sm90_dsa(sonar_config):
