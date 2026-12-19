@@ -8,7 +8,7 @@ import torch
 
 from sonar.config import CUDAGraphMode
 from sonar.v1.attention.backends.utils import get_dcp_local_seq_lens
-from sonar.v1.worker.cp_utils import (
+from sonar.v1.attention.ops.dcp import (
     should_skip_dcp_context_attention,
     should_split_fa2_dcp_context_attention,
     split_dcp_context_queries,
@@ -16,7 +16,7 @@ from sonar.v1.worker.cp_utils import (
 
 
 def test_cp_checks_allow_a_replicated_draft_backend_without_dcp(monkeypatch):
-    from sonar.v1.worker import cp_utils
+    from sonar.v1.worker.gpu import cp_utils
 
     config = SimpleNamespace(
         parallel_config=SimpleNamespace(
@@ -59,7 +59,7 @@ def test_cp_checks_allow_a_replicated_draft_backend_without_dcp(monkeypatch):
     ],
 )
 def test_sparse_mla_pcp_cudagraph_check(monkeypatch, cudagraph_mode, dcp_size, is_sparse, supported, should_raise):
-    from sonar.v1.worker import cp_utils
+    from sonar.v1.worker.gpu import cp_utils
 
     backend = SimpleNamespace(
         supports_pcp=lambda: True,

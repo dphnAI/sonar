@@ -74,7 +74,6 @@ from sonar.utils.gpu_sync_debug import gpu_sync_allowed
 from sonar.utils.mem_utils import device_memory_info
 from sonar.utils.torch_utils import async_tensor_h2d
 from sonar.v1.outputs import LogprobsTensors
-from sonar.v1.sample.ops.topk_topp_sampler import apply_top_k_top_p
 from sonar.v1.worker.gpu.attn_utils import build_attn_metadata
 from sonar.v1.worker.gpu.buffer_utils import UvaBackedTensor
 from sonar.v1.worker.gpu.input_batch import InputBatch
@@ -86,6 +85,7 @@ from sonar.v1.worker.gpu.sample.logprob import (
 )
 from sonar.v1.worker.gpu.sample.output import SamplerOutput
 from sonar.v1.worker.gpu.sample.penalties import use_penalty
+from sonar.v1.worker.gpu.sample.topk_topp_sampler import apply_top_k_top_p
 from sonar.v1.worker.gpu.states import RequestState
 
 from .interfaces import (
@@ -242,7 +242,7 @@ class DiffusionGemmaForConditionalGeneration(
         self.config = config
         self.model_dtype = sonar_config.model_config.dtype
 
-        # DiffusionGemma's full-attention layers have NO v_proj — V is
+        # DiffusionGemma's full-attention layers have NO v_proj - V is
         # computed from k_proj's output (`value_states = key_states` before
         # k_norm in `DiffusionGemmaDecoderTextAttention.forward`). This is
         # the "k_eq_v" variant in our Gemma4 backbone. The checkpoint has no
@@ -612,7 +612,7 @@ class DiffusionGemmaRequestStates:
             device=device,
         )
         self.accepted_canvas_history_len = torch.zeros(max_num_reqs, dtype=torch.int32, device=device)
-        # Latest argmax(processed_logits) per slot — what we COMMIT.
+        # Latest argmax(processed_logits) per slot - what we COMMIT.
         # NOT `current_canvas` (which is the post-renoise stochastic input for
         # the next denoise step). We keep this separate from `canvas` because
         # canvas gets renoised in-place during denoise, while argmax_canvas is
@@ -819,7 +819,7 @@ class DiffusionGemmaModelState(ModelState):
         # this buffer and freeze replay at the capture-time snapshot.
         self._causal_buf = torch.zeros(self.max_num_reqs, dtype=torch.int32, device=device)
 
-        # Persistent inputs_embeds buffer — required so FULL CUDA graph
+        # Persistent inputs_embeds buffer - required so FULL CUDA graph
         # capture and runtime point at the SAME memory address.
         # `prepare_dummy_inputs` (capture path) and `prepare_inputs` (runtime
         # path) both must hand the captured graph a tensor at this address.
@@ -964,7 +964,7 @@ class DiffusionGemmaModelState(ModelState):
         return {"inputs_embeds": inputs_embeds}
 
     def prepare_dummy_inputs(self, num_reqs: int, num_tokens: int) -> dict[str, Any]:
-        # CUDA graph capture path — return a slice of the SAME persistent
+        # CUDA graph capture path - return a slice of the SAME persistent
         # inputs_embeds buffer that `prepare_inputs` writes to at runtime,
         # so the captured graph and runtime point to identical addresses.
         return {"inputs_embeds": self._inputs_embeds_buf[:num_tokens]}

@@ -38,7 +38,6 @@ from sonar.utils.gpu_sync_debug import gpu_sync_allowed
 from sonar.utils.torch_utils import async_tensor_h2d
 from sonar.utils.torch_version import is_torch_equal_or_newer
 from sonar.v1.outputs import LogprobsTensors
-from sonar.v1.sample.ops.topk_topp_sampler import apply_top_k_top_p
 from sonar.v1.worker.gpu.attn_utils import build_attn_metadata
 from sonar.v1.worker.gpu.buffer_utils import UvaBackedTensor
 from sonar.v1.worker.gpu.input_batch import InputBatch
@@ -50,6 +49,7 @@ from sonar.v1.worker.gpu.sample.logprob import (
 )
 from sonar.v1.worker.gpu.sample.output import SamplerOutput
 from sonar.v1.worker.gpu.sample.penalties import use_penalty
+from sonar.v1.worker.gpu.sample.topk_topp_sampler import apply_top_k_top_p
 from sonar.v1.worker.gpu.states import RequestState
 
 from .interfaces import SupportsPP, SupportsQuant

@@ -98,15 +98,12 @@ from sonar.v1.outputs import (
     ECConnectorOutput,
     ModelRunnerOutput,
 )
-from sonar.v1.sample.ops.topk_topp_sampler import maybe_reserve_topk_topp_workspace
 from sonar.v1.watermarking import create_watermarker
 from sonar.v1.watermarking.gpu_sampler import GPUWatermarkSampler
 from sonar.v1.watermarking.spec_decode import (
     create_sampler_watermarker,
     speculative_target_watermark_key,
 )
-from sonar.v1.worker.b12x_utils import warmup_b12x_cudagraphs
-from sonar.v1.worker.cp_utils import check_attention_cp_compatibility
 from sonar.v1.worker.extensible_kv_cache import (
     ExtensibleKVCache,
     kv_cache_export_handle_types,
@@ -128,7 +125,10 @@ from sonar.v1.worker.gpu.attn_utils import (
 )
 from sonar.v1.worker.gpu.block_table import BlockTables
 from sonar.v1.worker.gpu.buffer_utils import set_default_max_concurrency
-from sonar.v1.worker.gpu.cp_utils import prepare_dcp_local_seq_lens
+from sonar.v1.worker.gpu.cp_utils import (
+    check_attention_cp_compatibility,
+    prepare_dcp_local_seq_lens,
+)
 from sonar.v1.worker.gpu.cudagraph_utils import (
     BatchExecutionDescriptor,
     ModelCudaGraphManager,
@@ -180,6 +180,9 @@ from sonar.v1.worker.gpu.sample.logits_processor import build_custom_logits_proc
 from sonar.v1.worker.gpu.sample.output import SamplerOutput
 from sonar.v1.worker.gpu.sample.prompt_logprob import PromptLogprobsWorker
 from sonar.v1.worker.gpu.sample.sampler import Sampler
+from sonar.v1.worker.gpu.sample.topk_topp_sampler import (
+    maybe_reserve_topk_topp_workspace,
+)
 from sonar.v1.worker.gpu.shutdown import free_before_shutdown
 from sonar.v1.worker.gpu.spec_decode import init_speculator
 from sonar.v1.worker.gpu.spec_decode.adaptive_verification import (
@@ -536,7 +539,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             # Speculative verification and seeded sampling use native top-k/top-p
             # masking even when target-only sampling uses FlashInfer's fused sampler.
             if current_platform.is_rocm() or current_platform.is_cuda():
-                from sonar.v1.sample.ops.topk_topp_sampler import (
+                from sonar.v1.worker.gpu.sample.topk_topp_sampler import (
                     register_top_k_top_p_warmups,
                 )
 

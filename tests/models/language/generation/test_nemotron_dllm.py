@@ -774,7 +774,7 @@ def test_ar_logits_and_generation(monkeypatch, hf_overrides, fp32_reference):
 
 def test_temperature_precedes_top_p(monkeypatch):
     from sonar.model_executor.models import nemotron_dllm
-    from sonar.v1.sample.ops.topk_topp_sampler import apply_top_k_top_p_pytorch
+    from sonar.v1.worker.gpu.sample.topk_topp_sampler import apply_top_k_top_p_pytorch
 
     monkeypatch.setattr(nemotron_dllm, "apply_top_k_top_p", apply_top_k_top_p_pytorch)
     logits = torch.tensor([[0.6, 0.3, 0.1, 10.0]]).log().repeat(3, 1)

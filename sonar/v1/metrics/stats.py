@@ -12,7 +12,7 @@ from sonar.logger import init_logger
 from sonar.v1.metrics.cache_hit_source import CacheHitSource
 from sonar.v1.metrics.iteration_workload import QueuedWorkload, ScheduledWorkload
 from sonar.v1.metrics.perf import PerfStats
-from sonar.v1.spec_decode.metrics import SpecDecodingStats
+from sonar.v1.metrics.spec_decode import SpecDecodingStats
 
 logger = init_logger(__name__)
 
@@ -357,10 +357,7 @@ class PrefillStats:
 
     def finalize(self, num_cached_tokens: int) -> None:
         assert num_cached_tokens >= 0
-        self.num_cache_creation_tokens = max(
-            0,
-            min(num_cached_tokens, self.num_prompt_tokens) - self.num_cached_tokens,
-        )
+        self.num_cache_creation_tokens = max(0, min(num_cached_tokens, self.num_prompt_tokens) - self.num_cached_tokens)
 
 
 @dataclass(slots=True)

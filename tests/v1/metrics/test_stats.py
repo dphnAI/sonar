@@ -9,6 +9,11 @@ from sonar.v1.metrics.iteration_workload import (
     QueuedWorkload,
     ScheduledWorkload,
 )
+from sonar.v1.metrics.spec_decode import (
+    SpecDecodingLogging,
+    SpecDecodingProm,
+    SpecDecodingStats,
+)
 from sonar.v1.metrics.stats import (
     IterationStats,
     LoRARequestStates,
@@ -20,11 +25,6 @@ from sonar.v1.metrics.stats import (
     SchedulerStats,
 )
 from sonar.v1.serial_utils import MsgpackDecoder, MsgpackEncoder
-from sonar.v1.spec_decode.metrics import (
-    SpecDecodingLogging,
-    SpecDecodingProm,
-    SpecDecodingStats,
-)
 
 
 @pytest.mark.parametrize(

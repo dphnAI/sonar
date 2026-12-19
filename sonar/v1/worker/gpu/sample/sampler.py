@@ -12,13 +12,6 @@ import sonar.envs as envs
 from sonar.config import SonarConfig
 from sonar.config.model import PROCESSED_LOGPROBS_MODES, LogprobsMode
 from sonar.sampling_params import SamplingParams
-from sonar.v1.sample.ops.topk_topp_sampler import (
-    apply_top_k_top_p,
-    flashinfer_sample,
-    flashinfer_sampler_supported,
-    xpu_sample,
-    xpu_sampler_supported,
-)
 from sonar.v1.worker.gpu.input_batch import InputBatch, get_num_sampled_and_rejected
 from sonar.v1.worker.gpu.metrics.logits import get_num_nans
 from sonar.v1.worker.gpu.sample.bad_words import BadWordsState
@@ -38,6 +31,13 @@ from sonar.v1.worker.gpu.sample.output import SamplerOutput, SamplingMaskTensors
 from sonar.v1.worker.gpu.sample.penalties import PenaltiesState
 from sonar.v1.worker.gpu.sample.states import NO_LOGPROBS, SamplingStates
 from sonar.v1.worker.gpu.sample.thinking_budget import ThinkingBudgetState
+from sonar.v1.worker.gpu.sample.topk_topp_sampler import (
+    apply_top_k_top_p,
+    flashinfer_sample,
+    flashinfer_sampler_supported,
+    xpu_sample,
+    xpu_sampler_supported,
+)
 from sonar.v1.worker.gpu.sample.trace_replay import TraceReplayState
 from sonar.v1.worker.gpu.states import RequestState
 

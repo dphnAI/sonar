@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Attention backend for Intel XPU, backed by sonar_xpu_kernels.
+"""Attention backend for Intel XPU, backed by vllm_xpu_kernels.
 
 Batches are ordered decode-first, and a batch holding both decodes and prefills
 runs as a decode-only and a prefill-only kernel call: the paged decode kernel
@@ -34,18 +34,19 @@ from sonar.v1.attention.backends.utils import (
     get_dcp_local_seq_lens,
     split_decodes_and_prefills,
 )
-from sonar.v1.attention.ops.dcp import cp_lse_ag_out_rs, dcp_a2a_lse_reduce
+from sonar.v1.attention.ops.dcp import (
+    cp_lse_ag_out_rs,
+    dcp_a2a_lse_reduce,
+    run_split_fa2_dcp_context_attention,
+    should_skip_dcp_context_attention,
+    should_split_fa2_dcp_context_attention,
+    split_dcp_context_queries,
+)
 from sonar.v1.attention.ops.merge_attn_states import merge_attn_states
 from sonar.v1.kv_cache_interface import (
     AttentionSpec,
     KVCacheSpec,
     is_quantized_kv_cache,
-)
-from sonar.v1.worker.cp_utils import (
-    run_split_fa2_dcp_context_attention,
-    should_skip_dcp_context_attention,
-    should_split_fa2_dcp_context_attention,
-    split_dcp_context_queries,
 )
 from sonar.v1.worker.workspace import current_workspace_manager
 
@@ -59,7 +60,7 @@ else:
         raise RuntimeError("XPU_ATTN requires an Intel XPU platform.")
 
 
-# sonar_xpu_kernels implements the FlashAttention 2 interface.
+# vllm_xpu_kernels implements the FlashAttention 2 interface.
 _FA_VERSION = 2
 
 
@@ -323,7 +324,7 @@ class XpuAttentionMetadataBuilder(AttentionMetadataBuilder[XpuAttentionMetadata]
 
 
 class XpuAttentionImpl(AttentionImpl):
-    """XPU_ATTN implementation on sonar_xpu_kernels.
+    """XPU_ATTN implementation on vllm_xpu_kernels.
 
     A batch with both decodes and prefills runs as a decode-only and a
     prefill-only `_paged_attention()` call. DCP attention runs the whole batch

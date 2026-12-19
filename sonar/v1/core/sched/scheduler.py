@@ -10,6 +10,7 @@ from typing import Any
 
 from sonar.compilation.cuda_graph import CUDAGraphStat
 from sonar.config import KVEventsConfig, SonarConfig
+from sonar.config.speculative import build_dynamic_sd_schedule_lookup
 from sonar.distributed.aux_output_connector.connector import (
     create_aux_output_scheduler_connector,
 )
@@ -86,6 +87,7 @@ from sonar.v1.metrics.iteration_workload import (
     make_scheduled_workload,
 )
 from sonar.v1.metrics.perf import ModelMetrics, PerfStats
+from sonar.v1.metrics.spec_decode import SpecDecodingStats
 from sonar.v1.metrics.stats import (
     KV_FETCH_COMPLETED_WAITING,
     KV_FETCH_IN_PROGRESS,
@@ -97,8 +99,6 @@ from sonar.v1.metrics.stats import (
 )
 from sonar.v1.outputs import DraftTokenIds, KVConnectorOutput, ModelRunnerOutput
 from sonar.v1.request import Request, RequestStatus, StreamingUpdate
-from sonar.v1.spec_decode.dynamic.utils import build_dynamic_sd_schedule_lookup
-from sonar.v1.spec_decode.metrics import SpecDecodingStats
 from sonar.v1.structured_output import StructuredOutputManager
 from sonar.v1.token_buffer import extend_from_slice
 from sonar.v1.utils import record_function_or_nullcontext

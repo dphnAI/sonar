@@ -2544,7 +2544,7 @@ def cleanup_dist_env_and_memory(shutdown_ray: bool = False):
         from sonar.triton_utils import HAS_TRITON
 
         if HAS_TRITON:
-            from sonar.v1.sample.ops.topk_topp_triton import reset_buffer_cache
+            from sonar.v1.worker.gpu.sample.topk_topp_triton import reset_buffer_cache
 
             reset_buffer_cache()
         torch.accelerator.empty_cache()

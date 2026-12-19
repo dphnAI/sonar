@@ -17,7 +17,6 @@ from sonar.logger import init_logger
 from sonar.platforms import current_platform
 from sonar.sampling_params import SamplingParams
 from sonar.v1.outputs import LogprobsTensors, SamplingMaskLists
-from sonar.v1.sample.ops.topk_topp_sampler import apply_top_k_top_p
 from sonar.v1.watermarking.watermarker import RandomSampler, Watermarker
 from sonar.v1.worker.cpu.gumbel import gumbel_sample
 from sonar.v1.worker.cpu.input_batch import InputBatch, get_num_sampled_and_rejected
@@ -31,7 +30,7 @@ from sonar.v1.worker.cpu.logits_processors import (
 )
 from sonar.v1.worker.cpu.logprob import LogprobTokenIdsState, compute_topk_scores
 from sonar.v1.worker.cpu.states import CPURequestState
-from sonar.v1.worker.gpu.sample.fork import ForkSamplingState, needs_fork_sampling
+from sonar.v1.worker.cpu.topk_topp_sampler import apply_top_k_top_p
 
 if TYPE_CHECKING:
     from sonar.config.reasoning import ReasoningConfig

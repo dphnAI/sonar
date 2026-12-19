@@ -15,8 +15,8 @@ from sonar.v1.outputs import (
     ModelRunnerOutput,
     SamplingMaskLists,
 )
-from sonar.v1.sample.ops.topk_topp_sampler import apply_top_k_top_p
 from sonar.v1.worker.gpu.sample.output import SamplingMaskTensors
+from sonar.v1.worker.gpu.sample.topk_topp_sampler import apply_top_k_top_p
 
 DEVICE_TYPE = current_platform.device_type
 
@@ -36,7 +36,7 @@ def test_logprobs_tensors_cat():
     result = LogprobsTensors.cat([first, second], [0, 1, 2])
 
     assert result.logprob_token_ids.tolist() == [[1, 2], [3, 4]]
-    assert result.logprobs.tolist() == first.logprobs.tolist() + second.logprobs.tolist()
+    assert result.logprobs.tolist() == (first.logprobs.tolist() + second.logprobs.tolist())
     assert result.selected_token_ranks.tolist() == [1, 2]
     assert result.cu_num_generated_tokens == [0, 1, 2]
     assert LogprobsTensors.cat([first]) is first

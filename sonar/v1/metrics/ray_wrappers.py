@@ -7,7 +7,7 @@ from typing import Self
 from sonar.distributed.kv_transfer.kv_connector.v1.metrics import KVConnectorProm
 from sonar.v1.metrics.loggers import PrometheusStatLogger
 from sonar.v1.metrics.perf import PerfMetricsProm
-from sonar.v1.spec_decode.metrics import SpecDecodingProm
+from sonar.v1.metrics.spec_decode import SpecDecodingProm
 
 try:
     from ray import serve as ray_serve

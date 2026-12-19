@@ -28,6 +28,7 @@ from sonar.v1.metrics.buckets import histogram_buckets
 from sonar.v1.metrics.cache_hit_source import CacheHitSource
 from sonar.v1.metrics.perf import PerfMetricsLogging, PerfMetricsProm
 from sonar.v1.metrics.prometheus import unregister_sonar_metrics
+from sonar.v1.metrics.spec_decode import SpecDecodingLogging, SpecDecodingProm
 from sonar.v1.metrics.stats import (
     KV_FETCH_STAGES,
     CachingMetrics,
@@ -38,7 +39,6 @@ from sonar.v1.metrics.stats import (
     SchedulerStats,
 )
 from sonar.v1.metrics.utils import create_metric_per_engine
-from sonar.v1.spec_decode.metrics import SpecDecodingLogging, SpecDecodingProm
 
 logger = init_logger(__name__)
 
