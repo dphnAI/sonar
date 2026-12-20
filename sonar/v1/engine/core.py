@@ -36,6 +36,10 @@ from sonar.distributed.aux_output_connector.params import prepare_object_request
 from sonar.distributed.ec_transfer.ec_connector.encoder_output_width import (
     measure_encoder_output_widths,
 )
+from sonar.distributed.kv_transfer.kv_connector.utils import (
+    measure_mrope_position_limit,
+    validate_transferred_mrope_position_delta,
+)
 from sonar.envs import enable_envs_cache
 from sonar.exceptions import SonarValidationError
 from sonar.logger import configure_logging, init_logger
@@ -388,6 +392,7 @@ class EngineCore:
 
         kv_transfer_config = sonar_config.kv_transfer_config
         if kv_transfer_config is not None and kv_transfer_config.is_kv_transfer_instance:
+            measure_mrope_position_limit(sonar_config, self.collective_rpc)
             self.collective_rpc("notify_kv_cache_ready")
 
         elapsed = time.time() - start
@@ -1214,6 +1219,8 @@ class EngineCore:
             prepare_object_request(self.sonar_config, request)
         frontend_hashes = frontend_block_hashes(request, self.prefix_hash_config)
         req = Request.from_engine_core_request(request, self.request_block_hasher, frontend_hashes)
+        if req.kv_transfer_params:
+            validate_transferred_mrope_position_delta(self.sonar_config, req)
         if req.use_structured_output:
             # Note on thread safety: no race condition.
             # `grammar_init` is only invoked in input processing thread. For
