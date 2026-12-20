@@ -26,6 +26,7 @@ def test_headless_imports_reasoning_parser_plugin_before_engine_config():
     args = argparse.Namespace(
         api_server_count=0,
         reasoning_parser_plugin=plugin_path,
+        data_parallel_hybrid_lb=False,
     )
     engine_args = MagicMock()
 
@@ -45,6 +46,22 @@ def test_headless_imports_reasoning_parser_plugin_before_engine_config():
 
         with pytest.raises(_StopAfterEngineConfig):
             run_headless(args)
+
+
+def test_headless_rejects_hybrid_lb_before_building_engine_config():
+    args = argparse.Namespace(
+        api_server_count=0,
+        reasoning_parser_plugin=None,
+        data_parallel_hybrid_lb=True,
+    )
+
+    with (
+        patch("sonar.entrypoints.cli.serve.sonar.AsyncEngineArgs.from_cli_args") as from_cli_args,
+        pytest.raises(ValueError, match="hybrid_lb is not applicable"),
+    ):
+        run_headless(args)
+
+    from_cli_args.assert_not_called()
 
 
 @pytest.fixture
