@@ -66,6 +66,7 @@ from .utils import (
     init_sonar_registered_model,
     maybe_prefix,
 )
+from .vision import is_vit_use_data_parallel
 
 
 class Mistral3ImagePixelInputs(TensorSchema):
@@ -162,6 +163,7 @@ class Mistral3MultiModalProjector(nn.Module):
     ):
         super().__init__()
 
+        use_data_parallel = is_vit_use_data_parallel()
         self.norm = RMSNorm(vision_hidden_size, eps=1e-5)
         self.patch_merger = Mistral3PatchMerger(
             vision_hidden_size=vision_hidden_size,
@@ -175,6 +177,7 @@ class Mistral3MultiModalProjector(nn.Module):
             bias=multimodal_projector_bias,
             quant_config=quant_config,
             prefix=f"{prefix}.linear_1",
+            disable_tp=use_data_parallel,
         )
         self.act = get_act_fn(projector_hidden_act)
         self.linear_2 = RowParallelLinear(
@@ -183,6 +186,7 @@ class Mistral3MultiModalProjector(nn.Module):
             bias=multimodal_projector_bias,
             quant_config=quant_config,
             prefix=f"{prefix}.linear_2",
+            disable_tp=use_data_parallel,
         )
 
     def forward(self, image_features: torch.Tensor, image_sizes: torch.Tensor) -> torch.Tensor:
@@ -426,6 +430,7 @@ class Mistral3ForConditionalGeneration(
     SupportsEagle3,
     PixtralEncoderCudaGraphMixin,
 ):
+    supports_encoder_tp_data = True
     supports_mm_device_do_normalize = True
     supports_tower_connector_lora = True
 
@@ -516,19 +521,9 @@ class Mistral3ForConditionalGeneration(
             pixel_values=pixel_values,
         )
 
-    def _process_image_input(
-        self,
-        image_input: Mistral3ImageInputs,
-    ) -> MultiModalEmbeddings:
-        if image_input["type"] == "image_embeds":
-            return image_input["data"]
-
-        image_sizes = [(img.shape[-2], img.shape[-1]) for img in image_input["pixel_values"]]
-
-        image_features = self.vision_tower(image_input["pixel_values"])
-
-        if isinstance(image_features, torch.Tensor):
-            return self.multi_modal_projector(image_features, image_sizes)
+    def encode_images(self, images: list[torch.Tensor]) -> tuple[torch.Tensor, ...]:
+        image_sizes = [(img.shape[-2], img.shape[-1]) for img in images]
+        image_features = self.vision_tower(images)
 
         feature_sizes = [
             image_feature.shape[0] // self.config.spatial_merge_size**2 for image_feature in image_features
@@ -546,9 +541,10 @@ class Mistral3ForConditionalGeneration(
         if image_input is None:
             return []
 
-        vision_embeddings = self._process_image_input(image_input)
+        if image_input["type"] == "image_embeds":
+            return image_input["data"]
 
-        return vision_embeddings
+        return self.embed_images(image_input["pixel_values"])
 
     # -- SupportsEncoderCudaGraph --
 
