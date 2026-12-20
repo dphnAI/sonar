@@ -203,6 +203,10 @@ class _StoreJobSink:
     def transfers_completed(self) -> bool:
         return self._scheduler._retry_drains
 
+    @property
+    def may_free_room(self) -> bool:
+        return self._scheduler._has_pending_work()
+
     def record_allocation_failure(self) -> None:
         self._scheduler._connector_stats.increase_counter(_ConnectorMetricName.ALLOCATION_FAILURE)
 
@@ -1818,9 +1822,10 @@ class OffloadingConnectorScheduler(OffloadingParent):
         A drain keeps it stepping when a transfer completed while it was
         pending, since a completion can free room for it.
         """
-        return (
-            bool(self._job_statuses) or bool(self._reset_fence) or self._retry_drains or self._manager_results.pending
-        )
+        return self._retry_drains or self._has_pending_work()
+
+    def _has_pending_work(self) -> bool:
+        return bool(self._job_statuses) or bool(self._reset_fence) or self._manager_results.pending
 
     def update_connector_output(self, connector_output: KVConnectorOutput):
         """Update KVConnector state from worker-side connectors output.
