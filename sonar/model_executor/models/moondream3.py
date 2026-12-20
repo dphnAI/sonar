@@ -34,6 +34,10 @@ from sonar.model_executor.layers.fused_moe import (
     fused_experts,
 )
 from sonar.model_executor.layers.fused_moe.config import biased_moe_quant_config
+from sonar.model_executor.layers.fusion.mm_input_norm import (
+    FusedMMInputNorm,
+    IdentityInputNorm,
+)
 from sonar.model_executor.layers.linear import (
     ColumnParallelLinear,
     QKVParallelLinear,
@@ -258,10 +262,12 @@ class Moondream3VisionEncoder(nn.Module):
         self,
         config: Moondream3VisionConfig,
         quant_config: QuantizationConfig | None = None,
+        input_norm: nn.Module | None = None,
         prefix: str = "",
     ):
         super().__init__()
         self.config = config
+        self.input_norm = input_norm if input_norm is not None else IdentityInputNorm()
 
         # Patch embedding
         self.patch_emb = nn.Linear(
@@ -325,6 +331,9 @@ class Moondream3VisionEncoder(nn.Module):
             features: (batch, num_patches, hidden_size)
 
         """
+        # Apply device-side normalization (or cast uint8/float to vision dtype)
+        pixel_values = self.input_norm(pixel_values, self.patch_emb.weight.dtype)
+
         # Create patches and embed
         patches = self.create_patches(pixel_values)
         x = self.patch_emb(patches)
@@ -1008,6 +1017,7 @@ class Moondream3ForCausalLM(nn.Module, SupportsMultiModal, SupportsPP):
     """
 
     supports_multimodal = True
+    supports_mm_device_do_normalize = True
     packed_modules_mapping = {
         "qkv_proj": ["q_proj", "k_proj", "v_proj"],
     }
@@ -1032,10 +1042,22 @@ class Moondream3ForCausalLM(nn.Module, SupportsMultiModal, SupportsPP):
             self.config = Moondream3Config(config=config_dict)
 
         with self._mark_tower_model(sonar_config, "image"):
+            multimodal_config = sonar_config.model_config.multimodal_config
+            input_norm = (
+                FusedMMInputNorm(
+                    image_mean=[0.5] * 3,
+                    image_std=[0.5] * 3,
+                    rescale_factor=1 / 255,
+                    layout="bchw",
+                )
+                if multimodal_config is not None and multimodal_config.mm_device_do_normalize
+                else IdentityInputNorm()
+            )
             # Vision encoder
             self.vision = Moondream3VisionEncoder(
                 config=self.config.vision_config,
                 quant_config=quant_config,
+                input_norm=input_norm,
                 prefix=maybe_prefix(prefix, "vision"),
             )
 
@@ -1182,8 +1204,7 @@ class Moondream3ForCausalLM(nn.Module, SupportsMultiModal, SupportsPP):
             raise ValueError(f"Expected 4D tensor for crops, got {tuple(pixel_values.shape)}.")
 
         device = self.vision.patch_emb.weight.device
-        dtype = self.vision.patch_emb.weight.dtype
-        pixel_values = pixel_values.to(device=device, dtype=dtype)
+        pixel_values = pixel_values.to(device=device)
 
         features = self.vision(pixel_values)
 
