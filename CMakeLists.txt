@@ -963,8 +963,8 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
       )
     endif()
 
-    # RDNA4 Octave ops: bindings here, kernels in the octave_rdna4 object
-    # library below.
+    # RDNA4 Octave ops: bindings and host code here, kernels in the
+    # octave_rdna4 object library below.
     set(SONAR_OCTAVE_RDNA4_ARCHES)
     foreach(_arch IN LISTS SONAR_GPU_ARCHES)
       if(_arch STREQUAL "gfx1200" OR _arch STREQUAL "gfx1201")
@@ -973,7 +973,8 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
     endforeach()
     if(SONAR_OCTAVE_RDNA4_ARCHES)
       list(APPEND SONAR_STABLE_EXT_SRC
-        "csrc/attention/octave_rdna4/torch_bindings.cpp")
+        "csrc/attention/octave_rdna4/torch_bindings.cpp"
+        "csrc/attention/octave_rdna4/ops.cu")
     endif()
 
     # The paged attention instantiations are split over one generated translation
@@ -1110,7 +1111,7 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
 
     # Registrations of the ROCm ops built into _C_stable_libtorch, in the
     # _rocm_C namespace.
-    list(APPEND SONAR_STABLE_EXT_SRC "csrc/rocm/torch_bindings_stable.cpp")
+    list(APPEND SONAR_STABLE_EXT_SRC "csrc/rocm/torch_bindings.cpp")
   endif()
 
   message(STATUS "Enabling C_stable extension.")
@@ -1151,7 +1152,7 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
     message(STATUS
       "Building RDNA4 Octave ops for ${SONAR_OCTAVE_RDNA4_ARCHES}")
   endif()
-  # These gate the RDNA registrations in rocm/torch_bindings_stable.cpp.
+  # These gate the RDNA registrations in rocm/torch_bindings.cpp.
   if(SONAR_ROCM_HAS_GFX1100)
     target_compile_definitions(_C_stable_libtorch PRIVATE SONAR_ROCM_GFX1100)
   endif()
@@ -1443,7 +1444,7 @@ if(SONAR_GPU_LANG STREQUAL "HIP")
     "csrc/rocm/skinny_gemms_int8_n4.cu"
     "csrc/rocm/skinny_gemms_int8_n5.cu")
   # All families are built into _rocm_C_skinny below. Their op registrations
-  # are in rocm/torch_bindings_stable.cpp, built into _C_stable_libtorch.
+  # are in rocm/torch_bindings.cpp, built into _C_stable_libtorch.
   list(APPEND SONAR_SKINNY_SRC ${SONAR_SKINNY_INT4_SRC} ${SONAR_SKINNY_INT8_SRC})
 
   # skinny_gemms*.cu are built on gfx9/gfx11 ISA (MFMA, dot2/dot4, legacy
