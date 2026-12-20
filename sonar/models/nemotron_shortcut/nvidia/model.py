@@ -188,7 +188,7 @@ class NemotronShortcutSparseAttention(nn.Module):
         )
         self.attn = SdsaAttention(
             num_heads=self.num_heads,
-            sdsa_config=get_sdsa_config(config, self.indexer["k_proj"]),
+            sdsa_config=get_sdsa_config(config, cache_config.cache_dtype, self.indexer["k_proj"]),
             buffers=sdsa_buffers,
             cache_config=cache_config,
             quant_config=quant_config,
@@ -644,7 +644,7 @@ def load_nemotron_shortcut_weights(
 
 
 def check_supported(sonar_config: SonarConfig) -> None:
-    """Refuse deployments the GDP mixers cannot serve, with every reason."""
+    """Refuse unsupported Nemotron Shortcut deployments, with every reason."""
     reasons = []
     if sonar_config.cache_config.use_replayssm:
         reasons.append("ReplaySSM is not supported: the GDP verify kernel writes one state slot per draft token")
@@ -654,6 +654,11 @@ def check_supported(sonar_config: SonarConfig) -> None:
         # `packed_sdsa_block_size` sizes the block for the whole model's row;
         # a stage's row holds only its own layers.
         reasons.append("Pipeline parallelism is not supported yet")
+    if (
+        sonar_config.cache_config.kv_cache_dtype_skip_layers
+        and sonar_config.model_config.hf_text_config.index_topk is not None
+    ):
+        reasons.append("SDSA does not support --kv-cache-dtype-skip-layers")
     if reasons:
         raise ValueError("Nemotron Shortcut cannot run this configuration: " + "; ".join(reasons))
 
