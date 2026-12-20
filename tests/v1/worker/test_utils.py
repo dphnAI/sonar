@@ -478,7 +478,9 @@ def test_shared_host_pool_tracks_successful_registrations(monkeypatch, fail_regi
         instance_id="test",
         parallel_config=SimpleNamespace(data_parallel_index=0, local_world_size=1),
     )
-    context = pytest.raises(RuntimeError, match="cudaHostRegister failed") if fail_registration else nullcontext()
+    context = (
+        pytest.raises(RuntimeError, match="Host memory registration failed") if fail_registration else nullcontext()
+    )
     result = None
     with context:
         result = hisparse_runtime_module.allocate_hisparse_host_pools(config, [3 * page], 3, page)
