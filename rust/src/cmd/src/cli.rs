@@ -872,11 +872,10 @@ pub struct SharedRuntimeArgs {
     pub disable_request_id_randomization: bool,
 
     /// Keep the API server running after the engine becomes permanently
-    /// unhealthy. Like Python, it is set only through
-    /// `SONAR_KEEP_ALIVE_ON_ENGINE_DEATH`.
+    /// unhealthy. Replaces the deprecated
+    /// `SONAR_KEEP_ALIVE_ON_ENGINE_DEATH` environment variable.
     #[arg(
         long,
-        hide = true,
         env = "SONAR_KEEP_ALIVE_ON_ENGINE_DEATH",
         action = ArgAction::Set,
         value_parser = parse_int_flag,

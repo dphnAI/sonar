@@ -951,6 +951,32 @@ def test_rust_frontend_args_resolve_skip_model_name_validation(
     assert any("SONAR_SKIP_MODEL_NAME_VALIDATION" in m for m in caplog_sonar.messages) == (env is not None)
 
 
+@pytest.mark.parametrize(
+    ("cli_args", "env", "expected"),
+    [
+        ([], None, None),  # neither set: key absent
+        (["--keep-alive-on-engine-death"], "0", True),  # flag wins over env 0
+        ([], "1", True),  # deprecated env alone still works
+    ],
+)
+def test_rust_frontend_args_resolve_keep_alive_on_engine_death(
+    monkeypatch, disable_log_dedup, caplog_sonar, cli_args, env, expected
+):
+    from sonar.entrypoints.common.cli_args import make_arg_parser
+    from sonar.utils.argparse_utils import FlexibleArgumentParser
+
+    if env is None:
+        monkeypatch.delenv("SONAR_KEEP_ALIVE_ON_ENGINE_DEATH", raising=False)
+    else:
+        monkeypatch.setenv("SONAR_KEEP_ALIVE_ON_ENGINE_DEATH", env)
+
+    args = make_arg_parser(FlexibleArgumentParser()).parse_args(["--model", "org/model", *cli_args])
+    result = rust_frontend_args(args, None)
+
+    assert result.get("keep_alive_on_engine_death") == expected
+    assert any("SONAR_KEEP_ALIVE_ON_ENGINE_DEATH" in m for m in caplog_sonar.messages) == (env is not None)
+
+
 def test_rust_frontend_parent_releases_listening_sockets(monkeypatch):
     """The parent's copies must not keep the ports listening once Rust has them."""
     import subprocess as subprocess_mod

@@ -9,6 +9,7 @@ from starlette.datastructures import State
 from sonar.engine.protocol import EngineClient
 from sonar.entrypoints.common.cli_args import (
     resolve_default_chat_template_kwargs,
+    resolve_keep_alive_on_engine_death,
     resolve_skip_model_name_validation,
 )
 from sonar.entrypoints.mcp.tool_server import init_tool_server
@@ -63,6 +64,9 @@ async def init_app_state(
 
     state.engine_client = engine_client
     state.log_stats = not args.disable_log_stats
+    state.keep_alive_on_engine_death = resolve_keep_alive_on_engine_death(
+        getattr(args, "keep_alive_on_engine_death", False)
+    )
     state.sonar_config = sonar_config
     state.args = args
     resolved_chat_template = load_chat_template(args.chat_template)
