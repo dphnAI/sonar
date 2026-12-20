@@ -1413,7 +1413,7 @@ def test_b12x_compressed_csf_scales_match_decoded_scales(intermediate_size: int,
                 alpha,
                 input_scale,
                 is_act_and_mul=True,
-                reorder_w13=csf_scales,
+                reorder_w13=True,
             )
             if csf_scales:
                 expected_scales = (prepared[1].clone(), prepared[5].clone())
