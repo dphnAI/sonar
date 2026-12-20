@@ -20,6 +20,7 @@ from sonar.distributed.kv_events import KVCacheEventType
 from sonar.distributed.kv_transfer.kv_connector.utils import yield_req_data
 from sonar.distributed.kv_transfer.kv_connector.v1.base import KVConnectorMetadata
 from sonar.distributed.kv_transfer.kv_connector.v1.offloading.common import (
+    CachedBlockIds,
     OffloadingConnectorMetadata,
     OffloadingWorkerMetadata,
     ReqId,
@@ -296,12 +297,15 @@ class OffloadingConnectorScheduler(OffloadingParent):
         self._mamba_align_size: int | None = resolve_mamba_align_size(spec, kv_cache_config)
 
         self._req_status: dict[ReqId, RequestOffloadState] = {}
+        # A preemption spill stores the recurrent states itself, so the eager
+        # hand-off and finished-decode stores are off in that mode.
+        store_handoffs = self.config.supports_handoff and StoreTrigger.ON_PREEMPTION not in self.config.store_triggers
         # Core keeps the latest common-grid decode state only when retention
         # is 0. Snapshot that block in request_finished, before it is freed.
         self._store_finished_decode = (
             sonar_config.cache_config.enable_prefix_caching
             and self.config.retention_interval == 0
-            and self.config.supports_handoff
+            and store_handoffs
             and not self.config.offload_prompt_only
         )
         self._current_batch_load_jobs: dict[int, TransferJob] = {}
@@ -356,7 +360,7 @@ class OffloadingConnectorScheduler(OffloadingParent):
         )
 
         handler_classes: list[type[StoreTriggerHandler]] = []
-        if self.config.supports_handoff:
+        if store_handoffs:
             handler_classes.append(OnHandoffStoreHandler)
         for trigger in self.config.store_triggers:
             handler_cls = _STORE_HANDLER_CLASSES.get(trigger)
@@ -2077,6 +2081,16 @@ class OffloadingConnectorScheduler(OffloadingParent):
 
         """
         self._core_block_ids = core_block_ids
+
+    def bind_cached_block_ids(self, cached_block_ids: CachedBlockIds) -> None:
+        """Bind the scheduler's lookup of cached blocks for the store handlers.
+
+        Args:
+            cached_block_ids: returns the ids of the blocks cached under a hash.
+
+        """
+        for handler in self._store_handlers.values():
+            handler.bind_cached_block_ids(cached_block_ids)
 
     def reset_cache(self) -> None:
         """Reset the offloading manager cache, evicting all stored chunks."""

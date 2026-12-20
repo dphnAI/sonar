@@ -45,6 +45,7 @@ from sonar.distributed.kv_transfer.kv_connector.v1.offloading.worker import (
 from sonar.forward_context import ForwardContext
 from sonar.v1.attention.backend import AttentionMetadata
 from sonar.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager
+from sonar.v1.core.kv_cache_utils import BlockHash
 from sonar.v1.core.sched.output import SchedulerOutput
 from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheViews
 from sonar.v1.kv_offload.factory import OffloadingSpecFactory
@@ -248,6 +249,15 @@ class OffloadingConnector(KVConnectorBase_V1, SupportsHMA):
         super().bind_kv_cache_manager(kv_cache_manager)
         if self.connector_scheduler is not None:
             self.connector_scheduler.bind_core_block_ids(kv_cache_manager.get_block_ids)
+            pool = kv_cache_manager.block_pool
+
+            def cached_block_ids(block_hash: BlockHash, group_ids: list[int]) -> list[int] | None:
+                blocks = pool.get_cached_block(block_hash, group_ids)
+                if not blocks or any(map(pool.is_block_unmaterialized, blocks)):
+                    return None
+                return [block.block_id for block in blocks]
+
+            self.connector_scheduler.bind_cached_block_ids(cached_block_ids)
 
     def reset_cache(self) -> bool | None:
         assert self.connector_scheduler is not None

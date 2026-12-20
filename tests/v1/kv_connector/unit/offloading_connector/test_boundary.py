@@ -22,6 +22,7 @@ from sonar.distributed.kv_transfer.kv_connector.v1.offloading.state import (
 )
 from sonar.distributed.kv_transfer.kv_connector.v1.offloading.store_triggers.boundary import (  # noqa: E501
     collect_finished_decode_states,
+    resolve_cached_decode_states,
 )
 from sonar.utils.math_utils import cdiv, round_down
 from sonar.v1.core.block_pool import BlockPool
@@ -172,7 +173,7 @@ def test_collect_finished_decode_states_equal_block_sizes():
         (16, 16, 1, 48, 96, 0, 1),
     ],
 )
-def test_collect_finished_decode_states_matches_core_decode_resume_idx(
+def test_decode_state_sources_match_core_decode_resume_idx(
     attn_block_size: int,
     mamba_block_size: int,
     dcp: int,
@@ -181,7 +182,8 @@ def test_collect_finished_decode_states_matches_core_decode_resume_idx(
     in_flight_tokens: int,
     num_speculative_tokens: int,
 ):
-    """The finish-time store picks the block Core keeps as its resume state."""
+    """The finish-time and preemption stores pick the block Core keeps as its
+    resume state."""
     config = _hybrid_scheduler_config(
         attn_block_size=attn_block_size,
         mamba_block_size=mamba_block_size,
@@ -235,7 +237,18 @@ def test_collect_finished_decode_states_matches_core_decode_resume_idx(
         and blocks[core_idx].block_hash is not None
     )
     block_ids = ([], [block.block_id for block in blocks])
-    states = collect_finished_decode_states(config, _req_status(config, request), block_ids)
+    req_status = _req_status(config, request)
+    states = collect_finished_decode_states(config, req_status, block_ids)
+    limit = req_status.num_offloadable_tokens(confirmed_tokens)
+
+    def cached_block_ids(block_hash, group_ids):
+        cached = block_pool.get_cached_block(block_hash, group_ids)
+        if not cached or any(map(block_pool.is_block_unmaterialized, cached)):
+            return None
+        return [block.block_id for block in cached]
+
+    cached_states = resolve_cached_decode_states(config, req_status, cached_block_ids, limit)
+    assert cached_states == states
 
     if not cached_by_core:
         assert states == []
