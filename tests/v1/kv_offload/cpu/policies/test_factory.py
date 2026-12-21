@@ -20,7 +20,13 @@ class _DummyCachePolicy(CachePolicy):
     def get(self, key: OffloadKey) -> ChunkStatus | None:
         return self.chunks.get(key)
 
-    def insert(self, key: OffloadKey, chunk: ChunkStatus, req_context: ReqContext) -> None:
+    def insert(
+        self,
+        key: OffloadKey,
+        chunk: ChunkStatus,
+        position: int | None,
+        req_context: ReqContext,
+    ) -> None:
         self.chunks[key] = chunk
 
     def remove(self, key: OffloadKey) -> None:
@@ -28,7 +34,7 @@ class _DummyCachePolicy(CachePolicy):
 
     def on_request_finished(
         self,
-        key_groups: Sequence[Sequence[OffloadKey]],
+        keys: Sequence[OffloadKey],
         insertion_only_keys: set[OffloadKey],
         reused_keys: set[OffloadKey],
         req_context: ReqContext,
@@ -56,7 +62,7 @@ def test_external_policy_can_ignore_retention():
     first, second = ChunkStatus(0), ChunkStatus(1)
     for key, chunk in ((oldest, first), (newest, second)):
         chunk.ref_cnt = 0
-        policy.insert(key, chunk, ctx)
+        policy.insert(key, chunk, None, ctx)
 
     first.lease_cnt = 1
     policy.on_retention_changed(oldest, first.retained)

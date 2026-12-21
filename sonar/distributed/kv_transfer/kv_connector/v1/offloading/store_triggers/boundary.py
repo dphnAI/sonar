@@ -118,7 +118,7 @@ def build_aligned_boundary_store_jobs(
                 continue
 
             key = req_status.register_boundary_key(group_idx, boundary)
-            store_output = sink.prepare_store([key], req_status.make_req_context())
+            store_output = sink.prepare_store([key], [boundary], req_status.make_req_context())
             if store_output is None or store_output.keys_to_retry:
                 # A boundary source is offered once, including a handoff the
                 # manager cannot place and a finished decode checkpoint.
@@ -134,7 +134,7 @@ def build_aligned_boundary_store_jobs(
             block_indices[config_group_idx] = boundary // group_config.tokens_per_block - 1
             sink.add_job(
                 req_id,
-                [key],
+                {key: boundary},
                 GPULoadStoreSpec(
                     [block_id],
                     group_sizes=group_sizes,
