@@ -2,9 +2,14 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 import torch
+from torch import nn
 from transformers import PreTrainedConfig
 
 from sonar.config import SonarConfig
+from sonar.model_executor.layers.linear import UnquantizedLinearMethod
+from sonar.model_executor.layers.vocab_parallel_embedding import (
+    UnquantizedEmbeddingMethod,
+)
 from sonar.v1.worker.gpu.spec_decode.dflash2.speculator import DFlash2Speculator
 
 
@@ -17,6 +22,16 @@ class DSpineSpeculator(DFlash2Speculator):
         draft_config = sonar_config.speculative_config.draft_model_config.hf_config
         _maybe_override_dspine_config(draft_config)
         super().__init__(sonar_config, device)
+
+    def load_draft_model(self, target_model: nn.Module, target_attn_layer_names: set[str]) -> nn.Module:
+        model = super().load_draft_model(target_model, target_attn_layer_names)
+        # The transition scores gather rows of the lm_head weight.
+        if not isinstance(
+            model.lm_head.quant_method,
+            (UnquantizedEmbeddingMethod, UnquantizedLinearMethod),
+        ):
+            raise ValueError("DSpine needs an unquantized lm_head.")
+        return model
 
     def _prepare_candidates(self, model_output, num_reqs):
         hidden_states, final_pre_injection = model_output
