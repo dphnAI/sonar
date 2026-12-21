@@ -308,9 +308,7 @@ if TYPE_CHECKING:
     SONAR_ROCM_FP8_MFMA_PAGE_ATTN: bool = False
     SONAR_ALLREDUCE_USE_SYMM_MEM: bool = True
     SONAR_ALLREDUCE_USE_FLASHINFER: bool = True
-    SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC: bool = False
-    SONAR_ALLREDUCE_USE_PCIE_PULL: bool = False
-    SONAR_ALLREDUCE_PCIE_TRANSPORT: Literal["paired", "host"] = "paired"
+    SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC: bool = True
     SONAR_TUNED_CONFIG_FOLDER: str | None = None
     SONAR_ENABLE_STARTUP_PLAN: bool = False
     SONAR_STARTUP_TIMING_DIR: str | None = None
@@ -1899,11 +1897,12 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_ALLREDUCE_USE_SYMM_MEM": lambda: bool(int(os.getenv("SONAR_ALLREDUCE_USE_SYMM_MEM", "1"))),
     # Whether to use FlashInfer allreduce
     "SONAR_ALLREDUCE_USE_FLASHINFER": lambda: bool(int(os.getenv("SONAR_ALLREDUCE_USE_FLASHINFER", "1"))),
-    # Whether to use FlashInfer's single-node PCIe CUDA-IPC all-reduce.
-    # This backend has a strict single-stream contract and is opt-in while its
-    # integration is being qualified.
+    # Whether to use FlashInfer's single-node PCIe CUDA-IPC all-reduce for small
+    # messages. On by default where auto-detected as supported (single-node PCIe
+    # P2P GPUs of compute capability 12.0); otherwise falls back to another
+    # backend. Set to 0 to disable.
     "SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC": lambda: bool(
-        int(os.getenv("SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC", "0"))
+        int(os.getenv("SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC", "1"))
     ),
     # Use the fixed-order, single-lane SM120 TP4 staged PCIe pull backend.
     "SONAR_ALLREDUCE_USE_PCIE_PULL": lambda: bool(int(os.getenv("SONAR_ALLREDUCE_USE_PCIE_PULL", "0"))),
