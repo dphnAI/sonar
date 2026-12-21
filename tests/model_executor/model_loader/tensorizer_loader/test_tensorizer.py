@@ -8,7 +8,6 @@ import os
 import pathlib
 import subprocess
 import sys
-from types import SimpleNamespace
 from typing import Any
 from unittest.mock import Mock
 
@@ -17,6 +16,7 @@ import torch
 
 import sonar.model_executor.model_loader.tensorizer
 from sonar import SamplingParams
+from sonar.config import DeviceConfig
 from sonar.config.load import LoadConfig
 from sonar.engine.arg_utils import EngineArgs
 from sonar.model_executor.model_loader.tensorizer import (
@@ -365,21 +365,14 @@ def test_deserialized_hf_weights_are_ready_for_forward(tmp_path, monkeypatch):
         load_format="tensorizer",
         model_loader_extra_config={"tensorizer_config": {"tensorizer_uri": str(checkpoint)}},
     )
-    model_config = SimpleNamespace(
-        dtype=torch.float32,
-        quantization=None,
-        word_embeddings_untied_by_checkpoint=False,
-    )
-    config = SimpleNamespace(
-        model_config=model_config,
+    sonar_config = create_test_sonar_config(
+        model_config_kwargs={"dtype": torch.float32},
         load_config=load_config,
-        device_config=SimpleNamespace(device=torch.device("cpu")),
-        parallel_config=SimpleNamespace(tensor_parallel_size=1),
-        quant_config=None,
+        device_config=DeviceConfig(device="cpu"),
     )
     monkeypatch.setattr(base_loader, "initialize_model", lambda **kwargs: TinyModel())
 
-    loaded = TensorizerLoader(load_config).load_model(config, model_config)
+    loaded = TensorizerLoader(load_config).load_model(sonar_config, sonar_config.model_config)
 
     torch.testing.assert_close(loaded(inputs), source(inputs))
 

@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 import torch
 
+from tests.config_utils import create_test_model_config
 from tests.quantization.utils import (
     is_quant_method_supported,
     load_model_without_sonar_runner,
@@ -147,10 +148,8 @@ def test_humming_fp8_matches_checkpoint_forward(tmp_path, dist_init, workspace_i
 @pytest.mark.parametrize("scale_dtype", [torch.uint8, torch.float8_e8m0fnu])
 @pytest.mark.skip_global_cleanup
 @override_parallel_groups(SingleRankGroup())
-def test_deepseek_v41_mxfp8_scale_loading(default_sonar_config, monkeypatch, tmp_path, tp_rank, scale_dtype):
+def test_deepseek_v41_mxfp8_scale_loading(default_sonar_config, monkeypatch, tp_rank, scale_dtype):
     """Expand linear scales before TP slicing, including padded shared experts."""
-    from transformers import LlamaConfig
-
     from sonar.model_executor.layers import linear as linear_module
     from sonar.model_executor.layers.linear import (
         ColumnParallelLinear,
@@ -160,8 +159,7 @@ def test_deepseek_v41_mxfp8_scale_loading(default_sonar_config, monkeypatch, tmp
     from sonar.models.deepseek_v41 import quant_config as quant_module
     from sonar.models.deepseek_v41.nvidia import model as model_module
 
-    LlamaConfig(architectures=["LlamaForCausalLM"]).save_pretrained(tmp_path)
-    default_sonar_config.model_config = ModelConfig(model=str(tmp_path), dtype="bfloat16", skip_tokenizer_init=True)
+    default_sonar_config.model_config = create_test_model_config(dtype=torch.bfloat16)
     quant_config = quant_module.DeepseekV4FP8Config(is_checkpoint_fp8_serialized=True, weight_block_size=[32, 32])
     quant_config._resolved_expert_dtype = "fp4"
     for module in (model_module, linear_module):
@@ -520,7 +518,7 @@ def test_mxfp8_bmm_loads_and_projects_grouped_weights(
     if not is_deep_gemm_supported() or not current_platform.is_device_capability_family(100):
         pytest.skip("DeepGEMM MXFP8 BMM requires Blackwell")
 
-    default_sonar_config.model_config = SimpleNamespace(dtype=torch.bfloat16)
+    default_sonar_config.model_config = create_test_model_config(dtype=torch.bfloat16)
     deepseek_config = DeepseekV4FP8Config(is_checkpoint_fp8_serialized=True, weight_block_size=[32, 32])
     deepseek_config._resolved_expert_dtype = "fp4"
     quant_config: QuantizationConfig = deepseek_config
