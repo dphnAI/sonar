@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use std::mem::size_of;
 
 use half::{bf16, f16};
-use llm_multimodal::{ModelSpecificValue, PreprocessedEncoderInputs};
+use llm_multimodal::{EncoderInput, ModelSpecificValue, PreprocessedEncoderInputs};
 use ndarray::ArrayD;
 use sonar_engine_core_client::protocol::dtype::{ModelDtype, TensorDtype};
 use sonar_engine_core_client::protocol::multimodal::MmKwargValue as ProtocolKwargValue;
@@ -39,7 +39,11 @@ pub(super) fn collect_tensors(
         ..
     } = preprocessed;
 
-    let primary_value = KwargValue::from_f32_array(encoder_input.into_f32(), float_dtype)?;
+    let encoder_input = match encoder_input {
+        EncoderInput::F32(array) => array,
+        encoder_input => encoder_input.as_f32().into_owned(),
+    };
+    let primary_value = KwargValue::from_f32_array(encoder_input, float_dtype)?;
 
     let mut tensors = HashMap::new();
     tensors.insert(primary_key.to_string(), primary_value);
@@ -192,7 +196,7 @@ impl KwargValue {
 ///
 /// `sizes_key` names a companion tensor whose entries are cumulative slice
 /// sizes per media item. A 2-D companion (e.g. a `[num_items, 3]` grid THW)
-/// sizes each item by the product of its row, like Sonar's
+/// sizes each item by the product of its row, like vLLM's
 /// `flat_from_sizes(grid_thw.prod(-1))`.
 pub(super) fn flat_range_for_index(
     sizes: &KwargValue,
