@@ -24,7 +24,8 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from starlette.datastructures import State
 
-from sonar.config import ModelConfig, ParallelConfig, SonarConfig
+from tests.multimodal.utils import create_long_gop_video
+from sonar.config import DeviceConfig, ModelConfig, ParallelConfig, SonarConfig
 from sonar.engine.protocol import EngineClient
 from sonar.entrypoints.generate.structured_decisions.api_router import (
     register_structured_decisions_api_router,
@@ -91,7 +92,12 @@ from sonar.model_executor.models.nemotron_packed_layout import (
     STATE_END_TOKEN_ID,
 )
 from sonar.multimodal.inputs import PlaceholderRange
-from sonar.multimodal.media import MediaConnector, MediaWithBytes
+from sonar.multimodal.media import (
+    ImageMediaIO,
+    MediaConnector,
+    MediaWithBytes,
+    VideoMediaIO,
+)
 from sonar.outputs import (
     CompletionOutput,
     PoolingOutput,
@@ -707,7 +713,7 @@ async def test_joint_schema_reads_media_before_the_state(joint_schema, monkeypat
     image_pad = tokenizer.convert_tokens_to_ids("<|image_pad|>")
     rendered: dict[str, Any] = {}
 
-    async def process_for_engine_async(prompt, arrival_time):
+    async def process_for_engine_async(prompt, arrival_time, **kwargs):
         rendered.update(prompt)
         # The image's placeholder expands to three tokens.
         ids = [token for pad in prompt["prompt_token_ids"] for token in ([pad] * 3 if pad == image_pad else [pad])]
@@ -768,7 +774,7 @@ async def test_joint_schema_video_audio_follows_model_modalities(joint_schema, m
 
     strategy.__dict__["_connector"] = FakeConnector()
 
-    async def process_for_engine_async(prompt, arrival_time):
+    async def process_for_engine_async(prompt, arrival_time, **kwargs):
         rendered.clear()
         rendered.update(prompt)
         return mm_input(prompt["prompt_token_ids"], {}, {}, {})
@@ -809,6 +815,43 @@ async def test_joint_schema_video_audio_follows_model_modalities(joint_schema, m
     )
     assert isinstance(response, ErrorResponse)
     assert response.error.code == 400
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("num_frames", [8, 120], ids=["min_frames", "max_frames"])
+async def test_clef_flash_video_sampling_matches_hf(num_frames, knowline_tokenizer, request):
+    from transformers.video_utils import VideoMetadata
+
+    config = ModelConfig(
+        model="Qwen/Qwen3.5-0.8B",
+        dtype="float32",
+        mm_processor_kwargs={"videos_kwargs": {"max_frames": 6}},
+    )
+    sonar_config = SonarConfig(model_config=config, device_config=DeviceConfig("cpu"))
+    renderer = HfRenderer(sonar_config, knowline_tokenizer)
+    request.addfinalizer(renderer.shutdown)
+    online_renderer = OnlineRenderer(config, renderer, request_logger=None)
+    strategy = ClefFlashStrategy(ReadContext(make_engine(online_renderer), online_renderer))
+
+    clip = create_long_gop_video(num_frames=num_frames, fps=24)
+    url = "data:video/mp4;base64," + base64.b64encode(clip).decode()
+    prompt = await strategy._render_media({"video": [url]}, cache_salt=None)
+
+    frames, metadata = VideoMediaIO(ImageMediaIO(), num_frames=-1).load_bytes(clip).media
+    metadata.pop("do_sample_frames", None)
+    processor = renderer.get_mm_processor().info.get_video_processor()
+    expected = processor(
+        videos=[frames],
+        video_metadata=[VideoMetadata(**metadata)],
+        do_sample_frames=True,
+        max_frames=6,
+        do_rescale=False,
+        do_normalize=False,
+        return_tensors="pt",
+    )
+    video = prompt["mm_kwargs"]["video"][0]
+    assert video is not None
+    torch.testing.assert_close(video["pixel_values_videos"].data, expected["pixel_values_videos"])
 
 
 D3_TEMPERATURE = 2.0
