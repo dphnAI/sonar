@@ -17,11 +17,7 @@ from sonar.utils.import_utils import PlaceholderModule
 from sonar.utils.math_utils import cdiv
 from sonar.utils.mem_constants import MiB_bytes
 from sonar.utils.serial_utils import tensor2base64
-from sonar.utils.sparse_utils import (
-    check_sparse_tensor_invariants_threadsafe,
-    load_torch_payload,
-    safe_to_dense,
-)
+from sonar.utils.sparse_utils import load_torch_payload
 
 from .base import MediaDecodedBudget, MediaIO
 
@@ -680,9 +676,7 @@ class AudioEmbeddingMediaIO(MediaIO[torch.Tensor]):
         return self.load_bytes(pybase64.b64decode(data, validate=True))
 
     def load_file(self, filepath: Path) -> torch.Tensor:
-        with check_sparse_tensor_invariants_threadsafe():
-            tensor = torch.load(filepath, weights_only=True)
-            return safe_to_dense(tensor, parameter="audio_embeds")
+        return self.load_bytes(filepath.read_bytes())
 
     def encode_base64(self, media: torch.Tensor) -> str:
         return tensor2base64(media)
