@@ -22,7 +22,7 @@ from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.tokenizers import get_tokenizer
 from sonar.utils.mistral import is_mistral_tokenizer
 
-MODEL_NAME = "sonar/tiny-random-LlamaForCausalLM"
+MODEL_NAME = "vllm/tiny-random-LlamaForCausalLM"
 
 
 @pytest.fixture(scope="module")
@@ -130,9 +130,9 @@ def _derender_hermes_chat(
         enable_auto_tools=True,
         tool_parser="hermes",
     )
-    derenderer = OnlineDerenderer(online_renderer)
     if parser_cls is not None:
-        derenderer.parser = parser_cls
+        online_renderer.parser = parser_cls
+    derenderer = OnlineDerenderer(online_renderer)
     request = ChatCompletionRequest(
         model=MODEL_NAME,
         messages=[{"role": "user", "content": "Weather in Paris?"}],

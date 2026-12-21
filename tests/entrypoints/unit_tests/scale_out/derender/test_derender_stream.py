@@ -276,9 +276,8 @@ def parsed_derenderer(tokenizer):
     model_config.model = MODEL_NAME
 
     online_renderer = OnlineRenderer(model_config, renderer, request_logger=None, enable_auto_tools=True)
-    dr = OnlineDerenderer(online_renderer)
-    dr.parser = _FakeParser
-    return dr
+    online_renderer.parser = _FakeParser
+    return OnlineDerenderer(online_renderer)
 
 
 def test_non_streaming_derender_initializes_parser_prefix(parsed_derenderer, tokenizer, monkeypatch):
@@ -293,7 +292,7 @@ def test_non_streaming_derender_initializes_parser_prefix(parsed_derenderer, tok
         None,
         [FunctionCall(name="tool", arguments="{}")],
     )
-    monkeypatch.setattr(parsed_derenderer, "parser", MagicMock(return_value=parser))
+    monkeypatch.setattr(parsed_derenderer.online_renderer, "parser", MagicMock(return_value=parser))
     generated_ids = tokenizer.encode("answer", add_special_tokens=False)
     response = GenerateTokensResponse(
         request_id="test",
@@ -355,7 +354,7 @@ async def test_parsed_derender_leaves_out_stop_token_like_engine(tokenizer, stop
         model_config.model = MODEL_NAME
         model_config.try_get_generation_config.return_value = {}
         derenderer = OnlineDerenderer(OnlineRenderer(model_config, renderer, request_logger=None))
-        derenderer.parser = MagicMock(return_value=parser)
+        derenderer.online_renderer.parser = MagicMock(return_value=parser)
 
         def batch_content(token_ids: list[int], finish_reason: str) -> str:
             choice = GenerateTokensChoice(
@@ -407,7 +406,7 @@ def test_derender_text_choices_builds_request_from_parse_context(parsed_derender
             FunctionCall(name="get_weather", arguments="{}"),
         ],
     )
-    monkeypatch.setattr(parsed_derenderer, "parser", MagicMock(return_value=parser))
+    monkeypatch.setattr(parsed_derenderer.online_renderer, "parser", MagicMock(return_value=parser))
     parse_context = ParseContext.model_validate(
         {
             "tools": _WEATHER_TOOLS,
@@ -441,7 +440,7 @@ def test_derender_text_choices_drops_tool_calls_without_tool_choice(parsed_deren
         None,
         [FunctionCall(name="get_weather", arguments="{}")],
     )
-    monkeypatch.setattr(parsed_derenderer, "parser", MagicMock(return_value=parser))
+    monkeypatch.setattr(parsed_derenderer.online_renderer, "parser", MagicMock(return_value=parser))
     parse_context = ParseContext.model_validate({"tools": _WEATHER_TOOLS, "tool_choice": tool_choice})
     output = MagicMock(text="raw", token_ids=[1, 2], finish_reason="stop")
 
@@ -813,7 +812,7 @@ class TestPromptSeededLeadingSpace:
             ):
                 return DeltaMessage(content=delta_text) if delta_text else None
 
-        monkeypatch.setattr(parsed_derenderer, "parser", _EchoParser)
+        monkeypatch.setattr(parsed_derenderer.online_renderer, "parser", _EchoParser)
         prompt_ids, output_ids, expected = leading_space_ids
 
         chunk, _ = await parsed_derenderer.derender_chat_stream(
@@ -1377,7 +1376,7 @@ class TestDerenderChatStreamParsed:
                 self.num_calls += 1
                 return DeltaMessage(content=str(self.num_calls))
 
-        monkeypatch.setattr(parsed_derenderer, "parser", _CallCountingParser)
+        monkeypatch.setattr(parsed_derenderer.online_renderer, "parser", _CallCountingParser)
         chat_request = _chat_request()
 
         _, state = await parsed_derenderer.derender_chat_stream(
