@@ -760,7 +760,7 @@ def _config(**overrides) -> SimpleNamespace:
                 "weight_transfer_config": SimpleNamespace(backend="sharded_rdt"),
                 "lora_config": object(),
             },
-            "sharded_rdt.*LoRA",
+            None,
         ),
         (
             "layerwise",
@@ -773,7 +773,7 @@ def _config(**overrides) -> SimpleNamespace:
                 "weight_transfer_config": SimpleNamespace(backend="sharded_nixl"),
                 "lora_config": object(),
             },
-            "sharded_nixl.*LoRA",
+            None,
         ),
     ],
     ids=[
@@ -809,8 +809,8 @@ _IPC = SimpleNamespace(backend="ipc")
     [
         ({"weight_transfer_config": _IPC}, True),
         ({}, True),
-        ({"weight_transfer_config": _IPC, "lora_config": object()}, False),
-        ({"lora_config": object()}, False),
+        ({"weight_transfer_config": _IPC, "lora_config": object()}, True),
+        ({"lora_config": object()}, True),
     ],
     ids=["updates", "no-weight-transfer-config", "lora-with-updates", "lora"],
 )

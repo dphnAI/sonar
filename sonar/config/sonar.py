@@ -1390,8 +1390,6 @@ class SonarConfig:
         )
 
         reason = direct_reload_refusal(self)
-        if reason is None and mode == "auto" and self.lora_config is not None:
-            reason = "LoRA"  # `auto` reloads LoRA models layerwise
         if reason and needs_direct:
             raise ValueError(
                 f"The {backend} weight-transfer backend requires direct reload, which does not support {reason}."
