@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 import torch
 
 from sonar.logger import init_logger
-from sonar.platforms import current_platform
 
 if TYPE_CHECKING:
     from sonar.v1.worker.gpu_worker import Worker
@@ -87,7 +86,7 @@ def qwen4_exp_qsa_triton_warmup(worker: "Worker") -> None:
         )
 
     nvfp4_owner = owners.get(True)
-    if nvfp4_owner is not None and (current_platform.has_device_capability(110) or nvfp4_owner.index_group is not None):
+    if nvfp4_owner is not None and nvfp4_owner.impl.use_nvfp4_triton:
         from sonar.models.qwen4_exp.nvidia.ops.qsa_nvfp4_triton import (
             warmup_qsa_nvfp4_triton,
         )
