@@ -68,7 +68,7 @@ use crate::cli::unsupported::{AtMost, Fixed, UnsupportedArgs};
 #[command(
     name = "sonar-rs",
     about = "Rust frontend and managed-engine CLI for Sonar.",
-    version = sonar_build_info::VERSION
+    version = sonar_build_info::version()
 )]
 pub struct Cli {
     #[command(subcommand)]

@@ -4905,7 +4905,7 @@ async fn version_returns_engine_sonar_version() {
         json,
         json!({
             "version": "test-sonar-version",
-            "rust_frontend_version": sonar_build_info::VERSION,
+            "rust_frontend_version": sonar_build_info::version(),
         })
     );
 }
