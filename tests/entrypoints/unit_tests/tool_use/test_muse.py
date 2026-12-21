@@ -35,6 +35,8 @@ import pytest
 
 from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
 from sonar.entrypoints.openai.responses.protocol import ResponsesRequest
+from sonar.parser import ParserManager
+from sonar.reasoning.muse_glimmer_reasoning_parser import MuseGlimmerReasoningParser
 from sonar.reasoning.muse_reasoning_parser import MuseReasoningParser
 from sonar.tool_parsers import schema_types
 from sonar.tool_parsers.muse_glimmer_tool_parser import MuseGlimmerToolParser
@@ -449,6 +451,49 @@ def test_streaming_commentary_and_answer():
     assert tcs == []
 
 
+@pytest.mark.parametrize("chunk", [1, 7, 10_000])
+@pytest.mark.parametrize(
+    ("raw", "content", "calls"),
+    [
+        (RAW_COMMENTARY_TOOLCALL, "Checking the weather.", ["weather.get"]),
+        (RAW_COMMENTARY_ANSWER, "Working on it. Done.", []),
+    ],
+)
+def test_glimmer_commentary_is_content(raw, content, calls, chunk):
+    """Glimmer 1.5 writes user-visible notes to `commentary` beside tool calls."""
+    tok = _CharTokenizer()
+    parser_cls = ParserManager.get_parser(
+        tool_parser_name="muse_glimmer",
+        reasoning_parser_name="muse_glimmer",
+        enable_auto_tools=True,
+    )
+    assert parser_cls is not None
+    request = ChatCompletionRequest(
+        messages=[{"role": "user", "content": "hi"}],
+        tools=[{"type": "function", "function": {"name": "weather.get"}}],
+    )
+    _, parsed, tool_calls = parser_cls(tok).parse(raw, request, True)
+    assert parsed == content
+    assert [c.name for c in tool_calls or []] == calls
+    parser = parser_cls(tok)
+    prompt = tok.encode("<|start|>user<|message|>hi<|eom|><|start|>assistant")
+    ids = tok.encode(raw)
+    streamed, names = "", []
+    for i in range(0, len(ids), chunk):
+        delta = parser.parse_delta(
+            tok.decode(ids[i : i + chunk]),
+            ids[i : i + chunk],
+            request,
+            prompt_token_ids=prompt if i == 0 else None,
+            finished=i + chunk >= len(ids),
+        )
+        if delta:
+            streamed += delta.content or ""
+            names += [_fn_of(tc)[0] for tc in delta.tool_calls]
+    assert streamed == content
+    assert names == calls
+
+
 def test_streaming_missing_eom_before_tool_header():
     reasoning, _, tcs = _stream(RAW_MISSING_EOM_TOOLCALL, 1)
     assert reasoning == "Need the time. ", repr(reasoning)
@@ -747,3 +792,11 @@ def test_count_reasoning_tokens(raw, expected):
     tok = _CharTokenizer()
     parser = MuseReasoningParser(tok)
     assert parser.count_reasoning_tokens(tok.encode(raw)) == expected
+
+
+def test_glimmer_counts_only_self_reasoning():
+    """Glimmer reasons only in `to=self`; a recipient-less body is its answer."""
+    tok = _CharTokenizer()
+    raw = RAW_COMMENTARY_ANSWER + "<|start|>assistant<|message|>bare<|eot|>"
+    parser = MuseGlimmerReasoningParser(tok)
+    assert parser.count_reasoning_tokens(tok.encode(raw)) == len("Plan.")
