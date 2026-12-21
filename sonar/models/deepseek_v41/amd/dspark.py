@@ -305,7 +305,7 @@ class DSparkDeepseekV4Model(nn.Module):
             hidden_states = sp_all_gather(hidden_states)[:full_num_tokens]
             pre_mix = sp_all_gather(pre_mix)[:full_num_tokens]
         # Collapse the hc copies with the pre-mix from the last layer's FFN
-        # mixes — the mix the reference forward_head applies (hc_pre with the
+        # mixes - the mix the reference forward_head applies (hc_pre with the
         # last block's ffn pre-mix). Return the PRE-norm head hidden;
         # compute_logits applies self.norm.
         hidden_states = DeepseekV4DecoderLayer._hc_collapse(hidden_states, pre_mix)
@@ -446,16 +446,21 @@ class DSparkDeepseekV4ForCausalLM(nn.Module, DeepseekV4MixtureOfExperts):
         head_hidden: torch.Tensor,
     ) -> bool:
         """DSparkSpeculator._sample_sequential asks this first. With
-        --monokernel, greedy drafts on gfx950 use mono/draft_head.py, others
-        ops/fused_markov.py, and this returns True. For a step that
+        --monokernel, greedy drafts on gfx950 use mono/draft_head.py,
+        probabilistic drafts on gfx950 at TP8
+        mono/draft_head_sampled.py, others ops/fused_markov.py, and this
+        returns True. For a step that
         these launches do not take, it returns False, having done nothing,
         and the speculator runs its own loop."""
         from sonar.platforms.rocm import get_cdna_version
 
-        from .mono import draft_head
+        from .mono import draft_head, draft_head_sampled
         from .ops import fused_markov
 
         if draft_head.sample_sequential(speculator, num_reqs, head_hidden):
+            return True
+        # probabilistic drafts, vocab-sharded (gfx950, TP8)
+        if draft_head_sampled.sample_sequential(speculator, num_reqs, head_hidden):
             return True
         # gfx950: slice the sampled rows instead of gathering where possible
         rows = draft_head.sampled_rows(speculator, num_reqs, head_hidden) if get_cdna_version() == 4 else None
@@ -565,7 +570,7 @@ class DSparkDeepseekV4ForCausalLM(nn.Module, DeepseekV4MixtureOfExperts):
                 continue
 
             # Stacked rules only apply to decoder-layer weights. Head-stack params
-            # (main_proj/norm/markov_head/confidence_head) load directly —
+            # (main_proj/norm/markov_head/confidence_head) load directly -
             # otherwise e.g. "markov_w1" would collide with the "w1" shard rule.
             is_layer_param = name.startswith("model.layers.")
             for param_name, weight_name, stacked_shard_id in stacked_params_mapping:

@@ -361,6 +361,10 @@ def stage_reduce_slice(c, task, reduce=True):
     # region (`stage_rs_owner`), else the tagged ATTN region
     dense, ag = c.get("dense_own"), c.get("ag_own")
     assert dense is None or ag is None
+    # read before any dynamic branch: FlyDSL carries every name used as a
+    # method-call base inside a dynamic if / for (`c.get(...)` -> `c`) as scf
+    # state, and `c` holds Mailbox.put, which has no IR values
+    dense_err = c.get("dense_err")
     fs = []
     for i in range_constexpr(-(-MIX * KT // THREADS)):
         e = fx.min(tid + THREADS * i, MIX * KT - 1)
@@ -390,7 +394,10 @@ def stage_reduce_slice(c, task, reduce=True):
         if const_expr(reduce):
             if tid < n:
                 if const_expr(dense is not None):
-                    ws = dense_poll([(dense, dense_pair(src, t, s, col), 2) for src in range(c["d"].tp)])
+                    ws = dense_poll(
+                        [(dense, dense_pair(src, t, s, col), 2) for src in range(c["d"].tp)],
+                        err=dense_err,
+                    )
                 elif const_expr(ag is not None):
                     # the owners' bf16 sums (`stage_rs_owner`): one source,
                     # the all-reduce's values
