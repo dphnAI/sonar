@@ -663,10 +663,10 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
     SRCS "csrc/fp32_router_gemm_entry.cu" "csrc/fp32_router_gemm.cu"
   )
 
-  # HY V4 iHC boundary (mma.sync BF16).
-  optional_cuda_sources(hy_v4_ihc_boundary
+  # iHC boundary (mma.sync BF16).
+  optional_cuda_sources(ihc_boundary
     ARCHS ${SM90_PLUS_ARCHS}
-    SRCS "csrc/hy_v4_ihc_kernels.cu"
+    SRCS "csrc/ihc_boundary_kernels.cu"
   )
 
   #

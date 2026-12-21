@@ -225,7 +225,7 @@ class HYV4HCHeadLayer(nn.Module):
         self.hc_head_base = nn.Parameter(torch.empty(hc_mult, dtype=torch.float32))
         self.hc_head_scale = nn.Parameter(torch.empty(1, dtype=torch.float32))
         self.packed_gate: tuple[torch.Tensor, torch.Tensor, torch.Tensor] | None = None
-        if ops.hy_v4_ihc_boundary_supported(hc_mult, hidden_size):
+        if ops.ihc_boundary_supported(hc_mult, hidden_size):
             self._pack_gate()
 
         self.reset_parameters(init_std, base_noise_std)
@@ -290,7 +290,7 @@ class HYV4HCHeadLayer(nn.Module):
             )
         ):
             return None
-        _, hidden, _, _ = ops.hy_v4_ihc_boundary(
+        _, hidden, _, _ = ops.ihc_boundary(
             residual.contiguous(),
             x.contiguous(),
             post_gates,
@@ -355,7 +355,7 @@ class HYV4HCLayer(nn.Module):
                 prefix=f"{prefix}.hc_pre",
             )
             self.hc_post = HYV4HCPostLayer(config)
-        self.fused_post = self.enable_ihc and ops.hy_v4_ihc_boundary_supported(config.hc_mult, config.hidden_size)
+        self.fused_post = self.enable_ihc and ops.ihc_boundary_supported(config.hc_mult, config.hidden_size)
 
     def prepare_input(self, hidden_states: torch.Tensor) -> torch.Tensor:
         """Normalize the sub-block input to 3D when iHC is enabled."""
@@ -419,7 +419,7 @@ class HYV4HCLayer(nn.Module):
             return self.hc_post(output_with_bias, residual, post_gates)
         # The boundary op's residual output is the post step; its pre is unused.
         pre = self.hc_pre
-        residual, _, _, _ = ops.hy_v4_ihc_boundary(
+        residual, _, _, _ = ops.ihc_boundary(
             residual.contiguous(),
             output_with_bias.contiguous(),
             post_gates,
@@ -452,7 +452,7 @@ class IHCBoundary(nn.Module):
 
     @staticmethod
     def supported(config: PreTrainedConfig) -> bool:
-        return ops.hy_v4_ihc_boundary_supported(config.hc_mult, config.hidden_size)
+        return ops.ihc_boundary_supported(config.hc_mult, config.hidden_size)
 
     def forward(
         self,
@@ -462,7 +462,7 @@ class IHCBoundary(nn.Module):
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         """Returns `(residual, hidden_states, post_gates)`."""
         pre = self._pre
-        residual, hidden, post_gates, _ = ops.hy_v4_ihc_boundary(
+        residual, hidden, post_gates, _ = ops.ihc_boundary(
             residual.contiguous(),
             None if x is None else x.contiguous(),
             post_gates,
