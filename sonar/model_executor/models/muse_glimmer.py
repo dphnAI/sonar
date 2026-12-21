@@ -1606,7 +1606,6 @@ class MuseGlimmerForCausalLM(nn.Module, SupportsLoRA, SupportsMultiModal, Suppor
             "model.vision_adapter.fc2.": "model.vision_adapter.c_proj.",
             "model.vision_adapter.": "vision_adapter.",
             "model.vision_projection.": "vision_projection.",
-            "model.perception_emb_norm.": "perception_emb_norm.",
         },
         orig_to_new_stacked={
             ".q_proj": (".qkv_proj", "q"),
@@ -1648,7 +1647,6 @@ class MuseGlimmerForCausalLM(nn.Module, SupportsLoRA, SupportsMultiModal, Suppor
 
         self.vision_encoder: MuseGlimmerVisionEncoder | None
         self.vision_adapter: MuseGlimmerVisionAdapter | None
-        self.perception_emb_norm: RMSNorm | None
         if self.has_vision:
             with self._mark_tower_model(sonar_config, {"image", "video"}):
                 self.vision_encoder = MuseGlimmerVisionEncoder(
@@ -1662,16 +1660,10 @@ class MuseGlimmerForCausalLM(nn.Module, SupportsLoRA, SupportsMultiModal, Suppor
                     text_config.hidden_size,
                     bias=False,
                 )
-                self.perception_emb_norm = RMSNorm(
-                    text_config.hidden_size,
-                    eps=text_config.rms_norm_eps,
-                    has_weight=False,
-                )
         else:
             self.vision_encoder = None
             self.vision_adapter = None
             self.vision_projection = None
-            self.perception_emb_norm = None
 
         self.lm_head = ParallelLMHead(
             text_config.vocab_size,
@@ -1724,17 +1716,18 @@ class MuseGlimmerForCausalLM(nn.Module, SupportsLoRA, SupportsMultiModal, Suppor
         grid_thw: torch.Tensor,
         pool_factor: int = 1,
     ) -> tuple[torch.Tensor, ...]:
-        if (
-            self.vision_encoder is None
-            or self.vision_adapter is None
-            or self.vision_projection is None
-            or self.perception_emb_norm is None
-        ):
+        if self.vision_encoder is None or self.vision_adapter is None or self.vision_projection is None:
             raise ValueError("This MuseGlimmer checkpoint has no vision tower")
         features = self.vision_encoder(pixel_values, grid_thw, pool_factor=pool_factor)
         features = self.vision_adapter(features)
         features = self.vision_projection(features)
-        features = self.perception_emb_norm(features)
+        # Weightless RMSNorm via F.rms_norm so eager vision encoding uses
+        # PyTorch's fused kernel instead of unfused native IR under Inductor.
+        features = F.rms_norm(
+            features,
+            (features.shape[-1],),
+            eps=self.text_config.rms_norm_eps,
+        )
         merge_length = (self.vision_encoder.merge_size * pool_factor) ** 2
         return features.split((grid_thw.prod(-1) // merge_length).tolist())
 
