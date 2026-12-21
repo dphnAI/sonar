@@ -19,6 +19,7 @@ from sonar.model_executor.layers.fused_moe import (
 from sonar.model_executor.layers.fused_moe.unquantized_fused_moe_method import (
     UnquantizedFusedMoEMethod,
 )
+from sonar.model_executor.layers.fusion.quant_activation import QuantizedActivation
 from sonar.model_executor.layers.linear import (
     LinearBase,
     LinearMethodBase,
@@ -581,7 +582,7 @@ class HummingLinearMethod(LinearMethodBase):
     def apply(
         self,
         layer: torch.nn.Module,
-        x: torch.Tensor,
+        x: torch.Tensor | QuantizedActivation,
         bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
         return self.humming(x, skip_bias_add=bias is None)
