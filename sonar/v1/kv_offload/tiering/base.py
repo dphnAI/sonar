@@ -76,6 +76,7 @@ class TieringOffloadingMetrics:
     PROMOTION_LATENCY = "sonar:kv_offload_tiering_promotion_latency_seconds"
     DEFERRED_RELEASE_CHUNKS = "sonar:kv_offload_tiering_deferred_release_chunks"
     DEFERRED_RELEASE_HOLD = "sonar:kv_offload_tiering_deferred_release_hold_seconds"
+    TIER_READY = "sonar:kv_offload_tiering_tier_ready"
 
 
 class TransferJob(ABC):

@@ -238,6 +238,14 @@ class TieringMetricsTracker:
         for name, label_values in values.items():
             values[name] = {tier_label + labelvalues: value for labelvalues, value in label_values.items()}
 
+    def record_tier_ready(self, tiers: list[SecondaryTierManager]) -> None:
+        for i, tier in enumerate(tiers):
+            self._stats.set_gauge(
+                TieringOffloadingMetrics.TIER_READY,
+                int(tier.is_ready()),
+                labelvalues=self.tier_label(i),
+            )
+
     def take_stats(self) -> OffloadingConnectorStats | None:
         active_transfer_stats = OffloadingConnectorStats()
         self._observe_active_transfer_stats(active_transfer_stats)
