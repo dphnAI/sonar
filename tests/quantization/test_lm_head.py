@@ -5,8 +5,6 @@
 Run `pytest tests/quantization/test_quant_lm_head_true.py --forked`.
 """
 
-from types import SimpleNamespace
-
 import pytest
 import torch
 from compressed_tensors.quantization import preset_name_to_scheme
@@ -73,7 +71,7 @@ def test_lm_head(
 @torch.inference_mode()
 def test_quantized_lm_head_matches_linear(dist_init, default_sonar_config, preset, quant_format, bias):
     """An explicitly quantized head must produce the same logits as a linear layer."""
-    default_sonar_config.model_config = SimpleNamespace(dtype=torch.bfloat16, head_dtype=None)
+    default_sonar_config.model_config = create_test_model_config(dtype=torch.bfloat16)
     default_sonar_config.kernel_config.linear_backend = "humming"
     quant_config: QuantizationConfig
     if quant_format is None:
