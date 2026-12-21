@@ -46,6 +46,7 @@ class SparseMLAIndexGroup:
         *,
         row_width: int | None = None,
         kv_cache_dtype: str | None = None,
+        rows_per_unit: int = 1,
     ) -> int:
         layer_index = self.num_layers
         self.num_layers += 1
@@ -184,6 +185,7 @@ class HiSparseMLAIndexGroup(SparseMLAIndexGroup):
         *,
         row_width: int | None = None,
         kv_cache_dtype: str | None = None,
+        rows_per_unit: int = 1,
     ) -> int:
         assert sonar_config is not None
         assert row_width is not None
@@ -199,11 +201,12 @@ class HiSparseMLAIndexGroup(SparseMLAIndexGroup):
             kv_dtype = kv_cache_dtype_str_to_dtype(kv_cache_dtype, sonar_config.model_config)
         cache = create_hisparse_cache_handle(
             sonar_config,
-            self.logical_topk_indices.shape[1],
+            rows_per_unit * self.logical_topk_indices.shape[1],
             is_index_group_leader=layer_index == 0,
             row_width=row_width,
             kv_dtype=kv_dtype,
             index_group=self,
+            rows_per_unit=rows_per_unit,
         )
         assert cache is not None
         self.caches.append(cache)
@@ -345,6 +348,7 @@ class SparseMLAIndexGroupBuilder:
         *,
         row_width: int | None = None,
         kv_cache_dtype: str | None = None,
+        rows_per_unit: int = 1,
     ) -> tuple[SparseMLAIndexGroup, int]:
         if is_index_producing_layer or self.current_group is None:
             group_cls = (
@@ -376,6 +380,7 @@ class SparseMLAIndexGroupBuilder:
             sonar_config,
             row_width=row_width,
             kv_cache_dtype=kv_cache_dtype,
+            rows_per_unit=rows_per_unit,
         )
         return group, group_index
 
