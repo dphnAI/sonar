@@ -36,6 +36,8 @@ logger = init_logger(__name__)
 
 
 class AiterPreshuffledPerTokenFp8LinearKernel(Fp8LinearKernel):
+    backend = "aiter"
+
     @classmethod
     def is_supported(cls, compute_capability: int | None = None) -> tuple[bool, str | None]:
         if not current_platform.is_rocm():
@@ -231,6 +233,8 @@ class AiterPerTokenFp8LinearKernel(Fp8LinearKernel):
     `gemm_a8w8_per_token_scale` for (N, K) with tuned configs up to TRITON_MAX_M
     (`torch._scaled_mm` above). Both take the weight as `[N, K]`."""
 
+    backend = "aiter"
+
     # Largest batch sent to the Triton GEMM; larger batches run on row-wise
     # torch._scaled_mm.
     TRITON_MAX_M = 256
@@ -330,6 +334,8 @@ class AiterPerTokenFp8LinearKernel(Fp8LinearKernel):
 
 
 class AiterTritonPerTensorFp8LinearKernel(ROCmFp8LinearKernel):
+    backend = "aiter"
+
     # Largest batch sent to Triton; larger batches run on hipBLASLt.
     MAX_M = 256
 
@@ -422,6 +428,8 @@ class AiterTritonPerTensorFp8LinearKernel(ROCmFp8LinearKernel):
 
 
 class AiterFp8BlockLinearKernel(Fp8BlockLinearKernel):
+    backend = "aiter"
+
     def __init__(self, config: Fp8LinearLayerConfig):
         super().__init__(config)
         n, k = config.weight_shape

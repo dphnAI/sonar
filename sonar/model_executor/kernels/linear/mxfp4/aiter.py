@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-# SPDX-FileCopyrightText: Copyright contributors to the Aphrodite Engine project
 
 import torch
 
@@ -33,6 +32,8 @@ def _asm_fp4_scale_swizzle_supported(weight_scale: torch.Tensor) -> bool:
 
 class AiterMxfp4LinearKernel(MxFp4LinearKernel):
     """AITER-based native MXFP4 GEMM kernel for ROCm."""
+
+    backend = "aiter"
 
     def __init__(self, config: MxFp4LinearLayerConfig) -> None:
         super().__init__(config)

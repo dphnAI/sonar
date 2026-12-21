@@ -24,6 +24,8 @@ from .base import (
 
 
 class CutlassInt8LinearKernel(Int8LinearKernel):
+    backend = "cutlass"
+
     @classmethod
     def is_supported(cls, compute_capability: int | None = None) -> tuple[bool, str | None]:
         if not current_platform.is_cuda():

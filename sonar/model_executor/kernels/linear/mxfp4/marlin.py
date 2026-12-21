@@ -12,6 +12,8 @@ from .base import MxFp4LinearKernel, MxFp4LinearLayerConfig
 
 
 class MarlinMxFp4LinearKernel(MxFp4LinearKernel):
+    backend = "marlin"
+
     @classmethod
     def is_supported(cls, compute_capability: int | None = None) -> tuple[bool, str | None]:
         from sonar.model_executor.layers.quantization.utils.marlin_utils_fp4 import (

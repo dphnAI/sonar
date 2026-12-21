@@ -87,6 +87,8 @@ class TorchFp8LinearKernel(Fp8LinearKernel):
 
 
 class PerTensorTorchFp8LinearKernel(TorchFp8LinearKernel):
+    backend = "torch"
+
     @classmethod
     def can_implement(cls, c: Fp8LinearLayerConfig) -> tuple[bool, str | None]:
         per_tensor_activation_scales = c.activation_quant_key.scale.group_shape.is_per_tensor()
@@ -129,6 +131,8 @@ class PerTensorTorchFp8LinearKernel(TorchFp8LinearKernel):
 
 
 class RowWiseTorchFp8LinearKernel(TorchFp8LinearKernel):
+    backend = "torch"
+
     @classmethod
     def is_supported(cls, compute_capability: int | None = None) -> tuple[bool, str | None]:
         if not (current_platform.is_rocm() or current_platform.is_xpu()):
@@ -201,6 +205,8 @@ class RowWiseTorchFp8LinearKernel(TorchFp8LinearKernel):
 
 
 class ChannelWiseTorchFp8LinearKernel(TorchFp8LinearKernel):
+    backend = "torch"
+
     @classmethod
     def can_implement(cls, c: Fp8LinearLayerConfig) -> tuple[bool, str | None]:
         per_tensor_activation_scales = c.activation_quant_key.scale.group_shape.is_per_tensor()
@@ -276,6 +282,8 @@ class TorchW8A16Fp8LinearKernel(Fp8LinearKernel):
     loading and runs a plain GEMM in the activation dtype. It keeps the
     accuracy of the checkpoint, but the weight takes 16-bit memory."""
 
+    backend = "torch"
+
     @classmethod
     def executed_activation_key(cls, activation_quant_key: QuantKey | None) -> QuantKey | None:
         return None
@@ -337,6 +345,8 @@ class BlockWiseTorchFp8LinearKernel(Fp8BlockLinearKernel):
       * 1x128 activation: `scale_a = [M, ceil(K / 128)]`
       * 128x128 weight:   `scale_b = [ceil(K / 128), ceil(N / 128)]`
     """
+
+    backend = "torch"
 
     def __init__(self, config: Fp8LinearLayerConfig) -> None:
         super().__init__(config)

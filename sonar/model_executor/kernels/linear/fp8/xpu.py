@@ -22,6 +22,8 @@ from .block_base import Fp8BlockLinearKernel
 
 
 class XPUW8A8Fp8LinearKernel(Fp8LinearKernel):
+    backend = "xpu"
+
     _SUPPORTED_ACT_QUANT_KEYS = {
         kFp8DynamicTensorSym,
         kFp8DynamicTokenSym,
@@ -132,6 +134,8 @@ def _is_xpu_woq_supported(kernel_name: str) -> tuple[bool, str | None]:
 
 
 class XPUW8A16Fp8LinearKernel(Fp8LinearKernel):
+    backend = "xpu_woq"
+
     @classmethod
     def executed_activation_key(cls, activation_quant_key: QuantKey | None) -> QuantKey | None:
         return None
@@ -200,6 +204,8 @@ class XPUW8A16Fp8LinearKernel(Fp8LinearKernel):
 
 
 class XPUFp8BlockLinearKernel(Fp8BlockLinearKernel):
+    backend = "xpu"
+
     @classmethod
     def is_supported(cls, compute_capability: int | None = None) -> tuple[bool, str | None]:
         if not current_platform.is_xpu():
@@ -289,6 +295,8 @@ class XPUFp8W8A16BlockLinearKernel(XPUFp8BlockLinearKernel):
     the 16-bit activation straight into oneDNN fp8_gemm_w8a16 with the
     checkpoint block scales, skipping the activation quantization.
     """
+
+    backend = "xpu_woq"
 
     apply_input_quant = False
 

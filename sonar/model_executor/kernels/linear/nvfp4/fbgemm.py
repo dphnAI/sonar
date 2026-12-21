@@ -18,6 +18,8 @@ from .base import NvFp4LinearKernel, NvFp4LinearLayerConfig
 class FbgemmNvFp4LinearKernel(NvFp4LinearKernel):
     """NVFP4 GEMM via FBGEMM."""
 
+    backend = "fbgemm"
+
     @classmethod
     def is_supported(cls, compute_capability: int | None = None) -> tuple[bool, str | None]:
         if not (current_platform.is_cuda() and current_platform.has_device_capability(100)):
