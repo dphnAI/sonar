@@ -45,6 +45,7 @@ from sonar.model_executor.models.qwen3_dspark import (
     DSparkMarkovHead,
 )
 from sonar.model_executor.models.utils import extract_layer_index, maybe_prefix
+from sonar.model_executor.utils import get_runtime_scratch_device
 from sonar.models.common.ops.sequence_parallel import (
     sp_all_gather,
     sp_padding_mask,
@@ -132,6 +133,7 @@ class DSparkDeepseekV4Model(nn.Module):
             sonar_config.scheduler_config.max_num_batched_tokens,
             config.index_topk,
             dtype=torch.int32,
+            device=get_runtime_scratch_device(),
         )
 
         current_sonar_config = get_current_sonar_config()

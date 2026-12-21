@@ -144,7 +144,7 @@ def specialized_decode_config(sonar_config: SonarConfig) -> DecodeConfig | None:
     if decode_backend(sonar_config) == "auto":
         return None
     missing = unsupported(sonar_config)
-    supported = torch.tensor([0 if missing else 1], dtype=torch.int32)
+    supported = torch.tensor([0 if missing else 1], dtype=torch.int32, device="cpu")
     # The NVLink multicast check is rank-local (the custom all-reduce catches a
     # failed setup on each rank), and ranks that disagree would hang.
     dist.all_reduce(supported, op=dist.ReduceOp.MIN, group=get_tp_group().cpu_group)

@@ -673,6 +673,15 @@ class Worker(WorkerBase):
             ):
                 yield
 
+        # Fingerprint before loading: model init and process_weights_after_loading
+        # may mutate cache_config or hf_config.quantization_config.
+        if (
+            not load_dummy_weights
+            and self.sonar_config.model_share_config is not None
+            and self.sonar_config.model_share_config.export
+        ):
+            self.model_share_engine = ModelShareEngine.from_config(self.sonar_config, export=True)
+
         with set_current_sonar_config(self.sonar_config):
             self.model_runner.load_model(
                 load_dummy_weights=load_dummy_weights,
@@ -715,12 +724,7 @@ class Worker(WorkerBase):
                 self.model_runner.get_model(),
             )
 
-        if (
-            not load_dummy_weights
-            and self.sonar_config.model_share_config is not None
-            and self.sonar_config.model_share_config.export
-        ):
-            self.model_share_engine = ModelShareEngine.from_config(self.sonar_config, export=True)
+        if self.model_share_engine is not None and not load_dummy_weights:
             self.model_share_engine.share(self.model_runner.get_model())
 
         # Preserve parallel weight loading, then use serving's thread count
