@@ -484,8 +484,8 @@ impl RoundtripCase {
             model_id: "meta-models/Muse-Glimmer-30B",
             revision: None,
             assistant_stop_suffix: "<|eot|>",
-            tool_call_parser: ParserSelection::Explicit("muse".to_owned()),
-            reasoning_parser: ParserSelection::Explicit("muse".to_owned()),
+            tool_call_parser: ParserSelection::Explicit("muse_glimmer".to_owned()),
+            reasoning_parser: ParserSelection::Explicit("muse_glimmer".to_owned()),
             // The template has no thinking switch; `reasoning_strength` only
             // tunes the hint.
             thinking_behavior: ThinkingBehavior::Always { value: true },
