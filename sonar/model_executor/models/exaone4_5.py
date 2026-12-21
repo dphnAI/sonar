@@ -27,16 +27,12 @@ from transformers.models.exaone4_5 import (
 )
 from transformers.models.exaone4_5.configuration_exaone4_5 import Exaone4_5_VisionConfig
 
-from sonar.compilation.decorators import (
-    should_torch_compile_mm_encoder,
-    support_torch_compile,
-)
 from sonar.config import SonarConfig
 from sonar.distributed import parallel_state
 from sonar.distributed import utils as dist_utils
 from sonar.model_executor.layers.attention.mm_encoder_attention import MMEncoderAttention
 from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
-from sonar.model_executor.layers.layernorm import RMSNorm
+from sonar.model_executor.layers.layernorm import LayerNorm, RMSNorm
 from sonar.model_executor.layers.linear import QKVParallelLinear, RowParallelLinear
 from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.model_executor.layers.rotary_embedding.common import (
@@ -180,17 +176,6 @@ class EXAONE4_5_VisionAttention(nn.Module):
         return output
 
 
-@support_torch_compile(
-    dynamic_arg_dims={
-        "x": 0,
-        "cu_seqlens": 0,
-        "sequence_lengths": 0,
-        "rotary_pos_emb_cos": 0,
-        "rotary_pos_emb_sin": 0,
-    },
-    enable_if=should_torch_compile_mm_encoder,
-    is_encoder=True,
-)
 class Exaone4_5_VisionBlock(nn.Module):
     def __init__(
         self,
@@ -206,7 +191,7 @@ class Exaone4_5_VisionBlock(nn.Module):
     ) -> None:
         super().__init__()
         if norm_layer is None:
-            norm_layer = partial(nn.LayerNorm, eps=1e-6)
+            norm_layer = partial(LayerNorm, eps=1e-6, enforce_enable=True)
         self.norm1 = norm_layer(dim)
         self.norm2 = norm_layer(dim)
         self.attn = EXAONE4_5_VisionAttention(
@@ -271,7 +256,7 @@ class EXAONE4_5_VisionTransformer(Qwen2_5_VisionTransformer):
         depth = vision_config.depth
         self.num_kv_heads = vision_config.num_key_value_heads
 
-        norm_layer = partial(RMSNorm, eps=norm_eps)
+        norm_layer = partial(RMSNorm, eps=norm_eps, enforce_enable=True)
 
         self.blocks = nn.ModuleList(
             [

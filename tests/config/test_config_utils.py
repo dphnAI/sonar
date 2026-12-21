@@ -284,16 +284,15 @@ with (
     subprocess.run([sys.executable, "-c", code], check=True)
 
 
-@pytest.mark.parametrize("mode,encoder", [("SONAR_COMPILE", False), ("NONE", True)])
-def test_compiled_config_hash_tracks_ir_implementation(mode, encoder, monkeypatch):
+def test_compiled_config_hash_tracks_ir_implementation(monkeypatch):
     from sonar.config import CompilationConfig, CompilationMode
     from sonar.ir.op import IrOp
 
     config = SonarConfig(
-        compilation_config=CompilationConfig(mode=CompilationMode[mode], compile_mm_encoder=encoder),
+        compilation_config=CompilationConfig(mode=CompilationMode.SONAR_COMPILE),
     )
     # CPU platform defaults may select DYNAMO_TRACE_ONCE at construction.
-    config.compilation_config.mode = CompilationMode[mode]
+    config.compilation_config.mode = CompilationMode.SONAR_COMPILE
     config.kernel_config.ir_op_priority.rms_norm = ["native"]
     implementation = IrOp.registry["rms_norm"].impls["native"]
     first = hash_config(config)

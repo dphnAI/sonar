@@ -38,10 +38,6 @@ from transformers.modeling_outputs import (
 )
 from transformers.utils import torch_int
 
-from sonar.compilation.decorators import (
-    should_torch_compile_mm_encoder,
-    support_torch_compile,
-)
 from sonar.config import SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.distributed import parallel_state
@@ -51,6 +47,7 @@ from sonar.model_executor.layers.attention import (
     MMEncoderAttention,
 )
 from sonar.model_executor.layers.conv import Conv2dLayer
+from sonar.model_executor.layers.layernorm import LayerNorm
 from sonar.model_executor.layers.linear import (
     ColumnParallelLinear,
     QKVParallelLinear,
@@ -638,15 +635,6 @@ class SigLIPRotaryEmbedding(nn.Module):
         return freqs
 
 
-@support_torch_compile(
-    dynamic_arg_dims={
-        "hidden_states": 1,
-        "cu_seqlens": 0,
-        "rotary_pos_emb": 0,
-    },
-    enable_if=should_torch_compile_mm_encoder,
-    is_encoder=True,
-)
 class SiglipEncoderLayer(nn.Module):
     def __init__(
         self,
@@ -656,7 +644,7 @@ class SiglipEncoderLayer(nn.Module):
     ):
         super().__init__()
         self.embed_dim = config.hidden_size
-        self.layer_norm1 = nn.LayerNorm(self.embed_dim, eps=config.layer_norm_eps)
+        self.layer_norm1 = LayerNorm(self.embed_dim, eps=config.layer_norm_eps, enforce_enable=True)
         self.self_attn = SiglipAttention(
             embed_dim=config.hidden_size,
             num_heads=config.num_attention_heads,
@@ -664,7 +652,7 @@ class SiglipEncoderLayer(nn.Module):
             quant_config=quant_config,
             prefix=f"{prefix}.self_attn",
         )
-        self.layer_norm2 = nn.LayerNorm(self.embed_dim, eps=config.layer_norm_eps)
+        self.layer_norm2 = LayerNorm(self.embed_dim, eps=config.layer_norm_eps, enforce_enable=True)
         self.mlp = SiglipMLP(
             config,
             quant_config=quant_config,
@@ -689,10 +677,7 @@ class SiglipEncoderLayer(nn.Module):
             max_seqlen=max_seqlen,
         )
 
-        hidden_states = residual + hidden_states
-
-        residual = hidden_states
-        hidden_states = self.layer_norm2(hidden_states)
+        hidden_states, residual = self.layer_norm2(hidden_states, residual=residual)
         hidden_states = self.mlp(hidden_states)
 
         hidden_states = residual + hidden_states

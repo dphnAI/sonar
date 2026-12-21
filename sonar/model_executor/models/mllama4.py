@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 #
-# Copyright 2025 the LLAMA4, Meta Inc., vLLM, and HuggingFace Inc. team.
+# Copyright 2025 the LLAMA4, Meta Inc., Sonar, and HuggingFace Inc. team.
 # All rights reserved.
 #
 #
@@ -30,10 +30,6 @@ from transformers.models.llama4.image_processing_llama4 import (
     get_best_fit,
 )
 
-from sonar.compilation.decorators import (
-    should_torch_compile_mm_encoder,
-    support_torch_compile,
-)
 from sonar.config import SonarConfig, set_current_sonar_config
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.distributed import get_tensor_model_parallel_world_size
@@ -43,6 +39,7 @@ from sonar.model_executor.layers.fused_moe import (
     fused_moe_make_expert_params_mapping,
 )
 from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
+from sonar.model_executor.layers.layernorm import LayerNorm
 from sonar.model_executor.layers.linear import (
     ColumnParallelLinear,
     QKVParallelLinear,
@@ -349,8 +346,8 @@ class Llama4VisionEncoderLayer(nn.Module):
             prefix=f"{prefix}.mlp",
         )
 
-        self.input_layernorm = nn.LayerNorm(config.hidden_size)
-        self.post_attention_layernorm = nn.LayerNorm(config.hidden_size)
+        self.input_layernorm = LayerNorm(config.hidden_size, enforce_enable=True)
+        self.post_attention_layernorm = LayerNorm(config.hidden_size, enforce_enable=True)
 
     def forward(
         self,
@@ -360,11 +357,9 @@ class Llama4VisionEncoderLayer(nn.Module):
         residual = hidden_state
         hidden_state = self.input_layernorm(hidden_state)
         hidden_state = self.self_attn(hidden_state)
-        hidden_state = residual + hidden_state
 
         # Feed forward
-        residual = hidden_state
-        hidden_state = self.post_attention_layernorm(hidden_state)
+        hidden_state, residual = self.post_attention_layernorm(hidden_state, residual=residual)
         hidden_state = self.mlp(hidden_state)
         hidden_state = residual + hidden_state
 
@@ -442,11 +437,6 @@ class Llama4UnfoldConvolution(nn.Module):
         return hidden_states
 
 
-@support_torch_compile(
-    dynamic_arg_dims={"images_flattened": 0},
-    enable_if=should_torch_compile_mm_encoder,
-    is_encoder=True,
-)
 class Llama4VisionModel(nn.Module):
     def __init__(
         self,

@@ -3,7 +3,7 @@
 
 # Adapted from
 # https://github.com/huggingface/transformers/blob/main/src/transformers/models/Glm4v/modeling_Glm4v.py
-# Copyright 2025 The vLLM team.
+# Copyright 2025 The Sonar team.
 # Copyright 2025 The ZhipuAI Team.
 # Copyright 2025 The HuggingFace Inc. team.
 # All rights reserved.
@@ -237,7 +237,7 @@ class Glm4vVisionMLP(nn.Module):
             prefix=f"{prefix}.down_proj",
             disable_tp=use_data_parallel,
         )
-        self.act_fn = SiluAndMul()
+        self.act_fn = SiluAndMul(enforce_enable=True)
 
     def forward(self, x: torch.Tensor):
         x, _ = self.gate_up_proj(x)
@@ -473,7 +473,7 @@ class Glm4vPatchMerger(nn.Module):
             prefix=f"{prefix}.down_proj",
             disable_tp=use_data_parallel,
         )
-        self.act_fn = SiluAndMul()
+        self.act_fn = SiluAndMul(enforce_enable=True)
         self.extra_activation_func = nn.GELU()
 
     def forward(self, x: torch.Tensor):
@@ -615,7 +615,7 @@ class Glm4vVisionTransformer(nn.Module):
         )
         self.input_norm = input_norm if input_norm is not None else IdentityInputNorm()
 
-        norm_layer = partial(RMSNorm, eps=norm_eps)
+        norm_layer = partial(RMSNorm, eps=norm_eps, enforce_enable=True)
         head_dim = self.hidden_size // self.num_heads
         self.rotary_pos_emb = get_rope(
             head_size=head_dim,
@@ -645,14 +645,22 @@ class Glm4vVisionTransformer(nn.Module):
         )
         self.embeddings = Glm4vVisionEmbeddings(vision_config)
 
-        self.post_conv_layernorm = RMSNorm(vision_config.hidden_size, eps=vision_config.rms_norm_eps)
+        self.post_conv_layernorm = RMSNorm(
+            vision_config.hidden_size,
+            eps=vision_config.rms_norm_eps,
+            enforce_enable=True,
+        )
         self.downsample = Conv2dLayer(
             in_channels=vision_config.hidden_size,
             out_channels=vision_config.out_hidden_size,
             kernel_size=vision_config.spatial_merge_size,
             stride=vision_config.spatial_merge_size,
         )
-        self.post_layernorm = RMSNorm(vision_config.hidden_size, eps=vision_config.rms_norm_eps)
+        self.post_layernorm = RMSNorm(
+            vision_config.hidden_size,
+            eps=vision_config.rms_norm_eps,
+            enforce_enable=True,
+        )
 
         self.attn_backend = get_vit_attn_backend(
             head_size=head_dim,

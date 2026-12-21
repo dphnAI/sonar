@@ -150,8 +150,7 @@ def test_omnievie_rejects_unsupported_vision_attention_options(model_options, er
 
 
 @pytest.mark.core_model
-@pytest.mark.parametrize("option", ["compile_mm_encoder", "cudagraph_mm_encoder"])
-def test_omnievie_rejects_vision_compilation(option) -> None:
+def test_omnievie_rejects_vision_cudagraph() -> None:
     from sonar.config import (
         CompilationConfig,
         ModelConfig,
@@ -163,10 +162,10 @@ def test_omnievie_rejects_vision_compilation(option) -> None:
     model_config = ModelConfig(model="tencent/OmniEVIE-4B", runner="pooling")
     config = SonarConfig(
         model_config=model_config,
-        compilation_config=CompilationConfig(**{option: True}),
+        compilation_config=CompilationConfig(cudagraph_mm_encoder=True),
     )
     with (
         set_current_sonar_config(config),
-        pytest.raises(ValueError, match=option),
+        pytest.raises(ValueError, match="cudagraph_mm_encoder"),
     ):
         OmniEVIEVisionEncoder(model_config.hf_config.vision_config)

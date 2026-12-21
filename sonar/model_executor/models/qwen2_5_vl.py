@@ -3,7 +3,7 @@
 
 # Adapted from
 # https://github.com/huggingface/transformers/blob/main/src/transformers/models/qwen2_5_vl/modeling_qwen2_5_vl.py
-# Copyright 2025 The vLLM team.
+# Copyright 2025 The Sonar team.
 # Copyright 2025 The Qwen Team.
 # Copyright 2025 The HuggingFace Inc. team.
 # All rights reserved.
@@ -43,10 +43,6 @@ from transformers.models.qwen2_5_vl.configuration_qwen2_5_vl import (
 )
 from transformers.video_utils import VideoMetadata
 
-from sonar.compilation.decorators import (
-    should_torch_compile_mm_encoder,
-    support_torch_compile,
-)
 from sonar.config import SonarConfig
 from sonar.config.multimodal import VideoDummyOptions
 from sonar.distributed import parallel_state
@@ -58,7 +54,7 @@ from sonar.model_executor.layers.fusion.mm_input_norm import (
     IdentityInputNorm,
     build_mm_input_norm,
 )
-from sonar.model_executor.layers.layernorm import RMSNorm
+from sonar.model_executor.layers.layernorm import LayerNorm, RMSNorm
 from sonar.model_executor.layers.linear import (
     ColumnParallelLinear,
     MergedColumnParallelLinear,
@@ -410,17 +406,6 @@ class Qwen2_5_VisionAttention(nn.Module):
         return output
 
 
-@support_torch_compile(
-    dynamic_arg_dims={
-        "x": 0,
-        "cu_seqlens": 0,
-        "sequence_lengths": 0,
-        "rotary_pos_emb_cos": 0,
-        "rotary_pos_emb_sin": 0,
-    },
-    enable_if=should_torch_compile_mm_encoder,
-    is_encoder=True,
-)
 class Qwen2_5_VisionBlock(nn.Module):
     def __init__(
         self,
@@ -434,7 +419,7 @@ class Qwen2_5_VisionBlock(nn.Module):
     ) -> None:
         super().__init__()
         if norm_layer is None:
-            norm_layer = partial(nn.LayerNorm, eps=1e-6)
+            norm_layer = partial(LayerNorm, eps=1e-6, enforce_enable=True)
         self.norm1 = norm_layer(dim)
         self.norm2 = norm_layer(dim)
         self.attn = Qwen2_5_VisionAttention(
@@ -476,13 +461,6 @@ class Qwen2_5_VisionBlock(nn.Module):
         return x
 
 
-@support_torch_compile(
-    dynamic_arg_dims={
-        "x": 0,
-    },
-    enable_if=should_torch_compile_mm_encoder,
-    is_encoder=True,
-)
 class Qwen2_5_VisionPatchEmbed(nn.Module):
     def __init__(
         self,
@@ -512,13 +490,6 @@ class Qwen2_5_VisionPatchEmbed(nn.Module):
         return x
 
 
-@support_torch_compile(
-    dynamic_arg_dims={
-        "x": 0,
-    },
-    enable_if=should_torch_compile_mm_encoder,
-    is_encoder=True,
-)
 class Qwen2_5_VisionPatchMerger(nn.Module):
     def __init__(
         self,
@@ -614,7 +585,7 @@ class Qwen2_5_VisionTransformer(nn.Module):
         )
         self.input_norm = input_norm if input_norm is not None else IdentityInputNorm()
 
-        norm_layer = partial(RMSNorm, eps=norm_eps)
+        norm_layer = partial(RMSNorm, eps=norm_eps, enforce_enable=True)
         head_dim = self.hidden_size // self.num_heads
         # FP8 attention: Q/K/V become independent contiguous tensors after
         # quantization, so FlashInfer cu_seqlens uses uniform stride.

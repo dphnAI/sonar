@@ -1157,7 +1157,6 @@ class Gemma4VisionRMSNorm(RMSNorm):
             and x.numel() > 0
             and (weight is None or (weight.device == x.device and weight.is_contiguous()))
             and not envs.SONAR_BATCH_INVARIANT
-            and not torch.compiler.is_compiling()
         ):
             impl = ir.ops.rms_norm.impls.get("sonar_c")
             if (

@@ -10,15 +10,12 @@ import torch
 from sonar import SamplingParams
 from sonar.logprobs import Logprob, SampleLogprobs
 from sonar.model_executor.models.pixtral import (
-    _apply_rotary_emb_vit_complex,
-    _apply_rotary_emb_vit_real,
     _make_merge_indices,
     _make_packed_sequence_metadata,
     _merge_patches_by_index,
     _patch_grid_positions,
     get_sub_grids,
     pack_image_patches,
-    precompute_freqs_cis_2d,
 )
 from sonar.platforms import current_platform
 from sonar.v1.attention.backends.registry import AttentionBackendEnum
@@ -194,19 +191,6 @@ def test_pack_image_patches_matches_conv() -> None:
         [torch.nn.functional.conv2d(image[None], weight, stride=patch_size).flatten(2)[0].t() for image in images]
     )
     torch.testing.assert_close(patches @ weight.reshape(16, -1).t(), expected)
-
-
-def test_real_rotary_emb_vit_matches_complex() -> None:
-    """The real RoPE used under torch.compile must match the eager one."""
-    num_patches, num_heads, head_dim = 12, 4, 64
-    freqs_cis = precompute_freqs_cis_2d(head_dim, height=3, width=4, theta=1e4)
-    freqs_cis = torch.view_as_real(freqs_cis.reshape(num_patches, head_dim // 2))
-    q, k = torch.randn(2, 1, num_patches, num_heads, head_dim).unbind(0)
-
-    torch.testing.assert_close(
-        _apply_rotary_emb_vit_real(q, k, freqs_cis),
-        _apply_rotary_emb_vit_complex(q, k, freqs_cis),
-    )
 
 
 # For the test author to store golden output in JSON

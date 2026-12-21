@@ -50,11 +50,6 @@ IGNORE_COMPILE_KEY = "_ignore_compile_sonar"
 _T = TypeVar("_T", bound=nn.Module)
 
 
-def should_torch_compile_mm_encoder(sonar_config: SonarConfig) -> bool:
-    """Callable to be passed to `@support_torch_compile`'s `enable_if` argument."""
-    return sonar_config.compilation_config.compile_mm_encoder
-
-
 def ignore_torch_compile(cls: type[_T]) -> type[_T]:
     """A decorator to ignore support_torch_compile decorator
     on the class. This is useful when a parent class has

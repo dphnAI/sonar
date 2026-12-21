@@ -481,7 +481,6 @@ class CompilationConfig:
         - [`backend`][sonar.config.CompilationConfig.backend]
         - [`custom_ops`][sonar.config.CompilationConfig.custom_ops]
         - [`splitting_ops`][sonar.config.CompilationConfig.splitting_ops]
-        - [`compile_mm_encoder`][sonar.config.CompilationConfig.compile_mm_encoder]
     - CudaGraph capture:
         - [`cudagraph_mode`][sonar.config.CompilationConfig.cudagraph_mode]
         - [`cudagraph_capture_sizes`]
@@ -608,11 +607,8 @@ class CompilationConfig:
     If None, defaults to attention ops for piecewise cudagraphs.
     If empty list [], no ops are excluded (suitable for full cudagraphs)."""
     compile_mm_encoder: bool = False
-    """Whether or not to compile the multimodal encoder.
-    Currently, this only works for `Qwen2_5_vl` and `mLLaMa4` models on selected
-    platforms. It may also work for models loaded with the Transformers modeling backend
-    if the encoder is compilable. Disabled by default until more models are
-    supported/tested to work."""
+    """Deprecated: has no effect and will be removed in v0.37.0.
+    Use `cudagraph_mm_encoder` instead."""
 
     # Vision encoder CUDA graph
     cudagraph_mm_encoder: bool = False
@@ -972,9 +968,10 @@ class CompilationConfig:
             "disabled_custom_ops",
             "static_forward_context",
             "cudagraph_copy_inputs",
+            "compile_mm_encoder",
         }
 
-        if self.mode == CompilationMode.NONE and not self.compile_mm_encoder:
+        if self.mode == CompilationMode.NONE:
             # Custom Inductor passes can read their source from disk in uuid().
             ignored_factors.update(
                 {
@@ -1068,6 +1065,11 @@ class CompilationConfig:
     def __post_init__(self) -> None:
         if self.cudagraph_copy_inputs:
             logger.warning_once("`cudagraph_copy_inputs` is deprecated, has no effect and will be removed in v0.37.0.")
+        if self.compile_mm_encoder:
+            logger.warning_once(
+                "`compile_mm_encoder` is deprecated, has no effect and will be "
+                "removed in v0.37.0. Use `cudagraph_mm_encoder` instead."
+            )
 
         # TODO(zou3519/luka): There are 2 issues with auto-functionalization V2:
         # 1. A bug in PyTorch, fixed in 2.7:
