@@ -215,7 +215,11 @@ class NvFp4MoEKernelOracle(MoEKernelOracle[NvFp4MoeBackend]):
 def nvfp4_backend_supports_csf_scales(backend: NvFp4MoeBackend, config: FusedMoEConfig, use_a16: bool) -> bool:
     """Whether the backend keeps `csf` checkpoint scales compressed."""
     kernel_config = get_current_sonar_config().kernel_config
-    if backend != NvFp4MoeBackend.B12X or _use_a16(backend, use_a16) or kernel_config.b12x_moe_uncompressed_scales:
+    if (
+        backend != NvFp4MoeBackend.B12X
+        or _use_a16(backend, use_a16)
+        or not kernel_config.compressed_scales_enabled(backend_default=True)
+    ):
         return False
     from sonar.model_executor.layers.fused_moe.b12x import B12xExperts
 
