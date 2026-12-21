@@ -61,6 +61,7 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
 )
 from sonar.platforms import current_platform
 from sonar.scalar_type import scalar_types
+from sonar.utils.torch_utils import canonicalize_singleton_dim_strides
 
 logger = init_logger(__name__)
 
@@ -1342,7 +1343,7 @@ def _process_weights_xpu(
     Viewing contiguous int32 weights as uint8 preserves the little-endian
     low-nibble-first packing along K expected by the XPU fused MoE kernel.
     """
-    del layer  # unused — kept for parity with the marlin helper
+    del layer  # unused - kept for parity with the marlin helper
 
     if sys.byteorder != "little":
         raise NotImplementedError(
@@ -1352,7 +1353,7 @@ def _process_weights_xpu(
     from sonar.model_executor.layers.quantization.auto_awq import AutoAWQConfig
 
     if isinstance(quant_config, AutoAWQConfig):
-        from sonar_xpu_kernels.quantization._quantize_convert import AWQUtils
+        from vllm_xpu_kernels.quantization._quantize_convert import AWQUtils
 
         w13_qweight = AWQUtils.moe_repack(w13_qweight)
         w2_qweight = AWQUtils.moe_repack(w2_qweight)
@@ -1427,7 +1428,10 @@ def _convert_moe_wna16_humming_tensors(
     }
     if has_zero_point:
         qzeros = tensors["qzeros"]
-        output["zero_point"] = qzeros.transpose(-1, -2).contiguous().view(torch.int32).transpose(-1, -2).contiguous()
+        # With one scale group the transpose is already contiguous, so
+        # `contiguous()` keeps a stride-1 size-1 dim that `view` rejects.
+        zero_point = canonicalize_singleton_dim_strides(qzeros.transpose(-1, -2).contiguous())
+        output["zero_point"] = zero_point.view(torch.int32).transpose(-1, -2).contiguous()
     return output
 
 
@@ -1875,7 +1879,7 @@ def convert_to_wna16_moe_kernel_format(
             w2_xpu,
             w13_scale_xpu,
             w2_scale_xpu,
-            None,  # w13_qzeros — sym int4 on XPU has none; kernel does uint4b8→s4
+            None,  # w13_qzeros - sym int4 on XPU has none; kernel does uint4b8→s4
             None,  # w2_qzeros
             w13_bias_out,
             w2_bias_out,
