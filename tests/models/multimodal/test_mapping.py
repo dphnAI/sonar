@@ -288,7 +288,7 @@ def test_cosmos3_edge_modelopt_quantizer_weights_mapper():
 
 @pytest.mark.cpu_test
 def test_bailing_vl_mapper_handles_module_and_parameter_names():
-    from sonar.model_executor.models.bailing_moe_v3_vl import (
+    from sonar.models.bailing_v3.common.multimodal import (
         BailingMoeV3VLForConditionalGeneration,
     )
 

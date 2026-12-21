@@ -14,7 +14,7 @@ from sonar.model_executor.layers.rotary_embedding import get_rope
 from sonar.model_executor.layers.rotary_embedding.bailing_mrope import (
     BailingMRotaryEmbedding,
 )
-from sonar.model_executor.models.bailing_moe_v3 import _build_mla_rotary_embedding
+from sonar.models.bailing_v3.common.attention import _build_mla_rotary_embedding
 from sonar.platforms import current_platform
 from sonar.transformers_utils.configs.bailing_moe_v3_vl import BailingMoeV3TextConfig
 
@@ -129,7 +129,7 @@ def test_bailing_yarn_matches_hf_without_halving_mla_width(multimodal: bool, msc
     expected = torch.cat((angles.cos(), angles.sin()), dim=-1) * amplitude
     assert rope.cos_sin_cache.shape == (256, 64)
     torch.testing.assert_close(rope.cos_sin_cache[positions], expected)
-    from sonar.model_executor.models.bailing_moe_v3 import _get_mla_attention_scale
+    from sonar.models.bailing_v3.common.attention import _get_mla_attention_scale
 
     assert _get_mla_attention_scale(config, 192) == pytest.approx(
         192**-0.5 * (1 + 0.1 * mscale_all_dim * math.log(2)) ** 2
