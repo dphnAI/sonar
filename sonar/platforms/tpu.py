@@ -7,12 +7,9 @@ logger = init_logger(__name__)
 
 
 try:
-    from tpu_inference.platforms import (
-        TpuPlatform as TpuInferencePlatform,
-    )
-
-    TpuPlatform = TpuInferencePlatform
-    USE_TPU_INFERENCE = True
+    from vllm_jax.platforms import TpuPlatform  # noqa: F401
 except ImportError:
-    logger.error("tpu_inference not found, please install tpu_inference to run sonar on TPU")
-    pass
+    try:
+        from tpu_inference.platforms import TpuPlatform  # noqa: F401
+    except ImportError:
+        logger.error("vllm_jax not found, please install vllm-jax-core to run Sonar on TPU")
