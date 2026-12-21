@@ -10,7 +10,7 @@ from torch import nn
 from sonar.config import SonarConfig
 from sonar.distributed import get_pp_group
 from sonar.model_executor.layers.layernorm import RMSNorm
-from sonar.model_executor.models.interfaces import SupportsMRoPE
+from sonar.model_executor.models.interfaces import MixtureOfExperts, SupportsMRoPE
 from sonar.model_executor.models.utils import WeightsMapper, copy_pp_buffers
 from sonar.models.hy_v4.common.mrope import set_token_rope
 from sonar.models.hy_v4.nvidia.hc import HYV4HCLayer
@@ -161,7 +161,8 @@ class HYV4FlashModel(HYV4FlashModelMixin, HYV4Model):
         return self.norm(self.hc_head(hidden))
 
 
-class HYV4FlashForCausalLM(HYV4FlashForCausalLMMixin, HYV4ForCausalLM, SupportsMRoPE):
+class HYV4FlashForCausalLM(HYV4FlashForCausalLMMixin, HYV4ForCausalLM, SupportsMRoPE, MixtureOfExperts):
+    model: HYV4FlashModel
     model_cls = HYV4FlashModel
     supports_lora = False  # type: ignore[assignment]
     requires_raw_input_tokens = True
@@ -189,5 +190,18 @@ class HYV4FlashForCausalLM(HYV4FlashForCausalLMMixin, HYV4ForCausalLM, SupportsM
 
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = "") -> None:
         validate_platform()
+        parallel = sonar_config.parallel_config
+        if parallel.enable_eplb:
+            sonar_config.model_config.hf_text_config.verify_parallel_config(parallel)
         super().__init__(sonar_config=sonar_config, prefix=prefix)
         self.init_weight_loading(sonar_config)
+        self.expert_weights = []
+        self.moe_layers = self.model.moe_layers
+        self.num_moe_layers = self.model.num_moe_layers
+        self.num_expert_groups = self.model.num_expert_groups
+        self.num_logical_experts = self.model.num_logical_experts
+        self.num_routed_experts = self.model.num_routed_experts
+        self.num_shared_experts = self.config.n_shared_experts
+        self.num_physical_experts = self.model.num_physical_experts
+        self.num_local_physical_experts = self.model.num_local_physical_experts
+        self.num_redundant_experts = self.model.num_redundant_experts
