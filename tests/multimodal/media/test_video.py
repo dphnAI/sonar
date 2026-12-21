@@ -21,6 +21,7 @@ from sonar.assets.video import (
     video_to_ndarrays,
     video_to_pil_images_list,
 )
+from sonar.exceptions import SONARValidationError
 from sonar.multimodal.media import ImageMediaIO, VideoMediaIO
 from sonar.multimodal.media.base import MediaDecodedBudget
 from sonar.multimodal.video import (
@@ -32,6 +33,7 @@ from sonar.multimodal.video_decoders.pynvvideocodec import (
     PyNvVideoCodecVideoBackendMixin,
     _pynvvc_frames_to_nhwc,
 )
+from sonar.utils.mem_constants import MiB_bytes
 
 from ..utils import cosine_similarity, create_video_from_image, normalize_image
 
@@ -60,6 +62,27 @@ def test_video_request_budget_counts_torch_frames(monkeypatch: pytest.MonkeyPatc
 
     with pytest.raises(ValueError, match="SONAR_MAX_MEDIA_REQUEST_DECODE_BYTES"):
         video_io.load_bytes(b"video")
+
+
+@pytest.mark.skip_global_cleanup
+def test_video_media_io_max_filesize(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(envs, "SONAR_MAX_MEDIA_DOWNLOAD_SIZE_MB", 1)
+    image_io = ImageMediaIO()
+    assert VideoMediaIO(image_io).get_max_bytes() == MiB_bytes
+    assert VideoMediaIO(image_io, max_filesize_mb=0).get_max_bytes() is None
+
+    oversized = b"\x00" * (MiB_bytes + 1)
+    video_path = tmp_path / "oversized.mp4"
+    video_path.write_bytes(oversized)
+    video_io = VideoMediaIO(image_io, max_filesize_mb=1)
+
+    with pytest.raises(SONARValidationError, match="max_filesize_mb") as exc_info:
+        video_io.load_bytes(oversized)
+    assert exc_info.value.parameter == "max_filesize_mb"
+    with pytest.raises(SONARValidationError, match="max_filesize_mb"):
+        video_io.load_base64("video/mp4", pybase64.b64encode(oversized).decode())
+    with pytest.raises(SONARValidationError, match="max_filesize_mb"):
+        video_io.load_file(video_path)
 
 
 def _write_opencv_test_video(tmp_path: Path, side: int, num_frames: int) -> bytes:
