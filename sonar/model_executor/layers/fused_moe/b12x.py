@@ -35,6 +35,7 @@ from sonar.utils.b12x import (
     B12xWorkload,
     PreparationResourceUnavailableError,
     get_b12x_fused_moe,
+    get_b12x_preparation,
     reuse_packed_weight_storage,
     set_b12x_preparation_provider,
 )
@@ -95,11 +96,11 @@ def _run_b12x_moe_plan(
 ) -> None:
     fused_moe = _require_b12x_fused_moe()
 
+    kwargs = {} if native else {"experts": prepared, "unit_scale_contract": unit_scale_contract}
     binding = fused_moe.bind(
         plan,
-        scratch=scratch,
+        scratch=(scratch,) if native else scratch,
         a=hidden_states,
-        experts=prepared,
         topk_weights=topk_weights,
         topk_ids=topk_ids,
         output=output,
@@ -384,6 +385,8 @@ class B12xExperts(mk.FusedMoEExpertsModular):
         # Keep NVFP4 block scales CSF-compressed; b12x expands them per call.
         self._csf_scales = csf_scales
         self._prepared_experts: Any | None = None
+        self._native_experts: Any | None = None
+        self._preparation_session: Any | None = None
         self._source_parameters_released = False
         self._unit_scales: dict[torch.device, torch.Tensor] = {}
         self._plans: dict[tuple[int, int, MoEActivation, bool], Any] = {}
@@ -463,6 +466,7 @@ class B12xExperts(mk.FusedMoEExpertsModular):
     ) -> Any:
         if _is_current_stream_capturing():
             raise RuntimeError("b12x MoE weights must be prepared before CUDA graph capture")
+        self._native_experts = None
         if self._source_format in _B12X_A16_CODECS:
             fused_moe = _require_b12x_fused_moe()
             if self._source_format in B12X_BLOCK_CODECS:
@@ -554,6 +558,41 @@ class B12xExperts(mk.FusedMoEExpertsModular):
             )
             return fused_moe.prepare_weights(plan=csf_plan, weights=weights)._impl
 
+        # W4A8 MXFP4 runs through the prepared API. FlashInfer repacks some
+        # sizes to compact N64 weights, and only that API builds the launchers
+        # of their micro plans.
+        if quant_mode == "w4a8_mx":
+            limit, alpha, beta = self._swiglu_params(activation)
+            prepared_plan = fused_moe.plan_weights(
+                source=fused_moe.PackedSource(format=self._source_format, w13_layout=self._w13_layout),
+                activation=fused_moe.ActivationSpec(
+                    mode="a8",
+                    nonlinearity=_b12x_activation_name(activation),
+                    io_dtype=params_dtype,
+                    swiglu_limit=limit,
+                    swiglu_alpha=alpha,
+                    swiglu_beta=beta,
+                ),
+                geometry=fused_moe.MoEGeometry(
+                    num_experts=num_experts,
+                    hidden_size=hidden_size,
+                    intermediate_size=intermediate_size,
+                ),
+            )
+            owner = fused_moe.prepare_weights(
+                plan=prepared_plan,
+                weights=fused_moe.PackedWeights(
+                    w13=w1,
+                    w2=w2,
+                    w13_block_scales=self.w1_scale,
+                    w2_block_scales=self.w2_scale,
+                    w13_global_scales=w1_global_scale,
+                    w2_global_scales=w2_global_scale,
+                ),
+            )
+            self._native_experts = owner
+            return owner._impl
+
         weight_plan = fused_moe.plan_weights(
             quant_modes=quant_mode,
             source_format=self._source_format,
@@ -612,6 +651,9 @@ class B12xExperts(mk.FusedMoEExpertsModular):
         previous = getattr(layer, "_b12x_prepared_experts", None)
         prepared = reuse_packed_weight_storage(previous, prepared)
         if prepared is not previous:
+            if self._preparation_session is not None:
+                self._preparation_session.close()
+                self._preparation_session = None
             self._plans.clear()
             self._workspace_nbytes = 0
             self._native_plan = None
@@ -637,6 +679,15 @@ class B12xExperts(mk.FusedMoEExpertsModular):
             params_dtype=self.moe_config.in_dtype,
         )
         prepared = self._reuse_prepared_storage(layer, prepared)
+        if self._native_experts is not None:
+            # Plan every layer before warmup, which compiles only one layer per
+            # shape, so that CUDA graph capture finds all plans.
+            self._plan(
+                tokens=1,
+                topk=self.moe_config.experts_per_token,
+                activation=layer.activation,
+                apply_router_weight_on_input=self._apply_router_weight_on_input,
+            )
         discards_weights = prepared.plan.discards_source_parameters
         if discards_weights or self._csf_scales:
             self._release_source_parameters(layer, weights=discards_weights)
@@ -687,6 +738,17 @@ class B12xExperts(mk.FusedMoEExpertsModular):
                 return (
                     False,
                     ("MXFP4 W4A8 requires hidden size divisible by 256 and per-rank intermediate size divisible by 32"),
+                )
+            # This size is repacked to compact N64 weights (see _prepare_experts).
+            if moe_config.intermediate_size_per_partition % 128 == 64 and (
+                moe_config.in_dtype != torch.bfloat16 or moe_config.activation != MoEActivation.SILU
+            ):
+                return (
+                    False,
+                    (
+                        "compact N64 MXFP4 W4A8 (per-rank intermediate size 64 "
+                        "modulo 128) supports only BF16 input and SiLU"
+                    ),
                 )
         return mk.FusedMoEExperts.is_supported_config(cls, moe_config, weight_key, activation_key, activation_format)
 
@@ -788,6 +850,42 @@ class B12xExperts(mk.FusedMoEExpertsModular):
             int(a1.shape[-1]),
             int(topk_ids.shape[1]),
         )
+
+    def _prepare_native_plans(self, capacities: Iterable[int], plan_key: tuple[Any, ...]) -> None:
+        """Plan and prepare one native plan per capacity, cached under plan_key."""
+        fused_moe = _require_b12x_fused_moe()
+        preparation = get_b12x_preparation()
+        if preparation is None:
+            raise RuntimeError("b12x MoE native execution requires b12x.preparation")
+        experts = self._native_experts
+        if experts is None:
+            raise RuntimeError("b12x MoE native plans require native experts")
+        topk, _, apply_router_weight_on_input = plan_key
+        plans = {
+            count: fused_moe.plan_execution(
+                experts=experts,
+                capacity=fused_moe.ExecutionCapacity(max_tokens=count, top_k=topk, route_num_experts=0),
+                routing=fused_moe.RoutingSpec(apply_router_weight_on_input=apply_router_weight_on_input),
+            )
+            for count in capacities
+        }
+        if self._preparation_session is None:
+            self._preparation_session = preparation.PreparationSession(
+                device=experts.device,
+                autotune=False,
+                compile_workers=0,
+            )
+        result = self._preparation_session.prepare(
+            tuple(
+                plan.request(
+                    name=f"mxfp4-m{count}-k{topk}",
+                    prepare_call=lambda state: preparation.PreparedCall(run=lambda: None),
+                )
+                for count, plan in plans.items()
+            )
+        )
+        result.close()
+        self._plans.update(((count, *plan_key), plan) for count, plan in plans.items())
 
     def _plan(
         self,
