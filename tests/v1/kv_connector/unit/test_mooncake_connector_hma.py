@@ -14,6 +14,9 @@ import pytest
 import torch
 
 from sonar.config import ParallelConfig, set_current_sonar_config
+from sonar.distributed.kv_transfer.kv_connector.v1.mooncake.config import (
+    resolve_connector_config,
+)
 from sonar.distributed.kv_transfer.kv_connector.v1.mooncake.mooncake_connector import (
     KVConnectorRole,
     MooncakeConnector,
@@ -78,7 +81,9 @@ def test_sw_sizes(swa_enabled, expected_blocks_per_sw):
     sonar_config.scheduler_config.disable_hybrid_kv_cache_manager = False
     kv_cache_config = make_kv_cache_config(block_size=block_size, swa_enabled=swa_enabled, sw_size=2048)
 
+    assert sonar_config.kv_transfer_config is not None
     scheduler = MooncakeConnectorScheduler(
+        connector_config=resolve_connector_config(sonar_config.kv_transfer_config),
         sonar_config=sonar_config,
         engine_id="test-engine",
         kv_cache_config=kv_cache_config,
@@ -109,7 +114,9 @@ def test_is_hma_required(swa_enabled, disable_hma, expected_is_hma):
     sonar_config.scheduler_config.disable_hybrid_kv_cache_manager = disable_hma
     kv_cache_config = make_kv_cache_config(block_size=block_size, swa_enabled=swa_enabled)
 
+    assert sonar_config.kv_transfer_config is not None
     scheduler = MooncakeConnectorScheduler(
+        connector_config=resolve_connector_config(sonar_config.kv_transfer_config),
         sonar_config=sonar_config,
         engine_id="test-engine",
         kv_cache_config=kv_cache_config,
@@ -133,7 +140,9 @@ def test_get_sw_clipped_blocks():
     # SW=128 tokens → 128/16 = 8 blocks + 1 = 9 blocks_per_sw
     kv_cache_config = make_kv_cache_config(block_size=block_size, swa_enabled=True, sw_size=128)
 
+    assert sonar_config.kv_transfer_config is not None
     scheduler = MooncakeConnectorScheduler(
+        connector_config=resolve_connector_config(sonar_config.kv_transfer_config),
         sonar_config=sonar_config,
         engine_id="test-engine",
         kv_cache_config=kv_cache_config,
@@ -166,7 +175,9 @@ def test_get_sw_clipped_blocks_noop_no_hma():
     # FA only → _is_hma_required = False
     kv_cache_config = make_kv_cache_config(block_size=block_size, swa_enabled=False)
 
+    assert sonar_config.kv_transfer_config is not None
     scheduler = MooncakeConnectorScheduler(
+        connector_config=resolve_connector_config(sonar_config.kv_transfer_config),
         sonar_config=sonar_config,
         engine_id="test-engine",
         kv_cache_config=kv_cache_config,
@@ -404,7 +415,9 @@ def test_request_finished_with_hma_groups():
     sonar_config.scheduler_config.disable_hybrid_kv_cache_manager = False
     kv_cache_config = make_kv_cache_config(block_size=block_size, swa_enabled=True, sw_size=128)
 
+    assert sonar_config.kv_transfer_config is not None
     scheduler = MooncakeConnectorScheduler(
+        connector_config=resolve_connector_config(sonar_config.kv_transfer_config),
         sonar_config=sonar_config,
         engine_id="test-engine",
         kv_cache_config=kv_cache_config,
