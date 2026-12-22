@@ -27,11 +27,14 @@ start while its predecessor drains: every kernel waits on
 
 from __future__ import annotations
 
+import functools
+
 import torch
 
 from sonar.logger import init_logger
 from sonar.platforms import current_platform
 from sonar.triton_utils import HAS_TRITON
+from sonar.utils.math_utils import cdiv, next_power_of_2
 
 logger = init_logger(__name__)
 
@@ -115,9 +118,10 @@ def _index_ok(idx: torch.Tensor, n: int) -> bool:
     return idx.dim() == 1 and idx.numel() == n and idx.dtype in (torch.int32, torch.int64) and idx.is_contiguous()
 
 
+@functools.lru_cache(maxsize=64)
 def _block(row: int) -> tuple[int, int]:
-    block = min(1024, triton.next_power_of_2(row))
-    return block, triton.cdiv(row, block)
+    block = min(1024, next_power_of_2(row))
+    return block, cdiv(row, block)
 
 
 def _words(t: torch.Tensor) -> torch.Tensor:
