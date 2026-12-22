@@ -21,7 +21,10 @@ from sonar.entrypoints.common.startup import SONAR_SUBCMD_PARSER_EPILOG
 from sonar.entrypoints.launchers.api_server.entry import run_server, setup_server
 from sonar.entrypoints.launchers.dp_supervisor import run_dp_supervisor
 from sonar.entrypoints.launchers.frontend_selection import select_frontend
-from sonar.entrypoints.launchers.launcher import create_server_socket
+from sonar.entrypoints.launchers.launcher import (
+    _ENGINE_TEARDOWN_S,
+    create_server_socket,
+)
 from sonar.logger import init_logger
 from sonar.reasoning import ReasoningParserManager
 from sonar.usage.usage_lib import UsageContext
@@ -44,6 +47,9 @@ from sonar.v1.utils import (
 )
 
 logger = init_logger(__name__)
+
+# Time Python API servers get to return final responses after the engines exit.
+_API_SERVER_FLUSH_S = 5.0
 
 DESCRIPTION = """Launch a local OpenAI-compatible API server to serve LLM
 completions via HTTP. Defaults to Qwen/Qwen3-0.6B if no model is specified.
@@ -456,8 +462,20 @@ def run_multi_api_server(args: argparse.Namespace):
         def to_timeout(deadline: float | None) -> float | None:
             return deadline if deadline is None else max(deadline - time.monotonic(), 0.0)
 
-        api_server_manager.shutdown(timeout=timeout)
-        if local_engine_manager:
-            local_engine_manager.shutdown(timeout=to_timeout(shutdown_by))
+        if isinstance(api_server_manager, APIServerProcessManager):
+            # Stopping Python API servers closes their engine sockets and fails
+            # their in-flight requests, so drain the engines first. The Rust
+            # frontend drains itself and is stopped first, as before.
+            if shutdown_requested:
+                api_server_manager.start_draining()
+            if local_engine_manager:
+                # Time past the drain deadline to deliver the aborts.
+                local_engine_manager.shutdown(timeout=timeout + _ENGINE_TEARDOWN_S if timeout else timeout)
+            # Time to return the final responses (None uses the default grace).
+            api_server_manager.shutdown(timeout=None if timeout is None else _API_SERVER_FLUSH_S)
+        else:
+            api_server_manager.shutdown(timeout=timeout)
+            if local_engine_manager:
+                local_engine_manager.shutdown(timeout=to_timeout(shutdown_by))
         if coordinator:
             coordinator.shutdown(timeout=to_timeout(shutdown_by))
