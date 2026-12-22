@@ -10,9 +10,6 @@ from sonar.config.speculative import (
 )
 from sonar.platforms import current_platform
 from sonar.v1.worker.gpu.spec_decode.dflash.config import DFlashSpeculatorConfig
-from sonar.v1.worker.gpu.spec_decode.eagle.config import (
-    check_draft_lm_head_quantization,
-)
 
 if TYPE_CHECKING:
     from sonar.config import ModelConfig, ParallelConfig, SpeculativeConfig
@@ -190,7 +187,6 @@ class DSparkSpeculatorConfig(DFlashSpeculatorConfig):
                     "DeepSeek-V4/V4.1 DSpark drafters, and as 'fp8' by the Muse "
                     "Spark DSpark drafter on ROCm"
                 )
-            check_draft_lm_head_quantization(spec)
 
         assert spec.target_model_config is not None
         if spec.target_lm_head_quantization is not None and (

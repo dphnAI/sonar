@@ -92,6 +92,9 @@ class LogitsProcessor(PluggableLayer):
         sonar_config = get_current_sonar_config_or_none()
         model_config = sonar_config.model_config if sonar_config is not None else None
         self.head_dtype = model_config.head_dtype if model_config is not None else None
+        # Whether a quantized head may compute in its own dtype and be cast to
+        # head_dtype. Only for drafters, whose logits need not be exact.
+        self.allow_quantized_head = False
 
     def forward(
         self,
@@ -147,9 +150,11 @@ class LogitsProcessor(PluggableLayer):
         # rather than UnquantizedEmbeddingMethod, so accept both: either way the
         # weight is plain and `lm_head.weight` can be cast directly.
         if not isinstance(lm_head.quant_method, (UnquantizedEmbeddingMethod, UnquantizedLinearMethod)):
-            raise ValueError(
-                "A head_dtype different from the model dtype is only supported for an unquantized lm_head."
-            )
+            if not self.allow_quantized_head:
+                raise ValueError(
+                    "A head_dtype different from the model dtype is only supported for an unquantized lm_head."
+                )
+            return lm_head.quant_method.apply(lm_head, hidden_states, bias=embedding_bias).to(self.head_dtype)
         if (
             self.head_dtype == torch.float32
             and (current_platform.is_cuda_alike() or current_platform.is_xpu())
