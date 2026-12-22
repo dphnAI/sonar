@@ -11,8 +11,10 @@ from unittest.mock import Mock
 
 import pytest
 from transformers import DiffusionGemmaConfig, PreTrainedConfig
+from transformers.models.auto.modeling_auto import MODEL_FOR_CAUSAL_LM_MAPPING_NAMES
 from transformers.models.gemma4.configuration_gemma4 import Gemma4TextConfig
 
+from tests.config_utils import create_test_model_config
 from sonar.config import ModelConfig, ParallelConfig, SpeculativeConfig
 from sonar.config.model_arch import ModelArchitectureConfig
 from sonar.transformers_utils.model_arch_config_convertor import (
@@ -29,7 +31,7 @@ BASE_TRUST_REMOTE_CODE_MODELS = {
 }
 
 BASE_MODELS_TO_TEST = [
-    "sonar/mamba2-130m-hf",
+    "vllm/mamba2-130m-hf",
     "mistralai/Mamba-Codestral-7B-v0.1",
     # Excluded: terratorch/torchgeo version mismatch in CPU CI environment
     # (NonGeoDataset import error). Tested in model initialization tests.
@@ -37,7 +39,7 @@ BASE_MODELS_TO_TEST = [
     "Zyphra/Zamba2-7B-instruct",
     "tiiuae/falcon-7b",
     "tiiuae/falcon-40b",
-    "sonar/deepseek_mtp_main_random",
+    "vllm/deepseek_mtp_main_random",
     "Qwen/Qwen3-Next-80B-A3B-Instruct",
     "tiny-random/qwen3-next-moe",
     "zai-org/GLM-4.5",
@@ -53,10 +55,10 @@ BASE_MODELS_TO_TEST = [
 
 # (target_model, draft_model)
 SPECULATIVE_MODELS = [
-    ("sonar/deepseek_mtp_main_random", "sonar/deepseek_mtp_draft_random"),
-    ("sonar/deepseek-v3-random", "sonar/eagle-deepseek-v3-random"),
-    ("meta-llama/Meta-Llama-3-8B-Instruct", "sonar/EAGLE-LLaMA3-Instruct-8B"),
-    ("meta-llama/Llama-3.1-8B-Instruct", "sonar/EAGLE3-LLaMA3.1-Instruct-8B"),
+    ("vllm/deepseek_mtp_main_random", "vllm/deepseek_mtp_draft_random"),
+    ("vllm/deepseek-v3-random", "vllm/eagle-deepseek-v3-random"),
+    ("meta-llama/Meta-Llama-3-8B-Instruct", "vllm/EAGLE-LLaMA3-Instruct-8B"),
+    ("meta-llama/Llama-3.1-8B-Instruct", "vllm/EAGLE3-LLaMA3.1-Instruct-8B"),
 ]
 
 
@@ -609,3 +611,20 @@ def test_diffusion_gemma_head_dims_vary_by_layer_type():
     arch = convertor_cls(hf_config, hf_config.text_config).convert()
 
     assert [arch[i].head_size for i in range(6)] == [16] * 5 + [32]
+
+
+@pytest.mark.parametrize(
+    "model_type,architecture",
+    [
+        ("param2moe", "Param2MoEForCausalLM"),
+        ("sarvam_mla", "SarvamMLAForCausalLM"),
+        ("sarvam_moe", "SarvamMoEForCausalLM"),
+    ],
+)
+def test_shared_class_architecture(model_type, architecture):
+    """Transformers saves these model types under another model's class name."""
+    saved = MODEL_FOR_CAUSAL_LM_MAPPING_NAMES[model_type]
+    model_config = create_test_model_config({"model_type": model_type, "architectures": [saved]})
+
+    assert model_config.architectures == [architecture]
+    assert model_config.using_transformers_backend()
