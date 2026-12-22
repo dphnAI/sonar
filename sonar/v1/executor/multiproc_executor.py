@@ -1011,7 +1011,10 @@ class WorkerProc:
         if assigned_physical_gpu_ids is not None:
             from sonar.platforms.interface import set_assigned_physical_gpu_ids
 
-            set_assigned_physical_gpu_ids(assigned_physical_gpu_ids)
+            set_assigned_physical_gpu_ids(
+                assigned_physical_gpu_ids,
+                sonar_config.parallel_config.assigned_visible_device_ids,
+            )
 
         # Set net device env vars for the worker if SONAR_GPU_NIC_PCIE_MAPPING is set
         set_worker_net_device(kwargs.get("local_rank", 0), kwargs["sonar_config"])

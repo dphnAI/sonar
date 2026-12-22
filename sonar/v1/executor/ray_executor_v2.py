@@ -175,6 +175,7 @@ class RayWorkerProc(WorkerProc):
             sonar_config = self._init_kwargs["sonar_config"]
             assert isinstance(sonar_config, SonarConfig)
             sonar_config.parallel_config.assigned_physical_gpu_ids = assigned_physical_gpu_ids
+            sonar_config.parallel_config.assigned_visible_device_ids = None
 
         self._init_kwargs["distributed_init_method"] = distributed_init_method
         self.local_rank = local_rank
