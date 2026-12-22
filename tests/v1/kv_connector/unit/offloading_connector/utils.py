@@ -59,6 +59,7 @@ from sonar.v1.kv_cache_interface import (
 )
 from sonar.v1.kv_offload.base import (
     CanonicalKVCaches,
+    CommittedHits,
     DevicePointers,
     GPULoadStoreSpec,
     LoadStoreSpec,
@@ -256,7 +257,7 @@ class MockOffloadingSpec(OffloadingSpec):
         self.manager = MagicMock(spec=OffloadingManager)
         self.manager.prepare_load = lambda keys, positions, req_context: MockLoadStoreSpec(keys)
         self.manager.lookup.return_value = LookupResult.MISS
-        self.manager.commit_hits.return_value = {}
+        self.manager.commit_hits.return_value = CommittedHits({}, readable=True)
         self.manager.prepare_store.return_value.keys_to_retry = []
         self.manager.on_schedule_end.return_value = False
         self.manager.complete_load = MagicMock()
