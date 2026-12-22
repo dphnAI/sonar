@@ -14,6 +14,7 @@ from sonar.v1.kv_offload.tiering.base import (
     TieringOffloadingMetrics,
 )
 from sonar.v1.kv_offload.tiering.manager import (
+    JobKind,
     JobMetadata,
     TieringTransferJob,
 )
@@ -40,7 +41,7 @@ def create_promotion_job(
         tracker.on_promotion_allocated(tier_idx, len(chunk_ids))
         return (list(keys), np.array(chunk_ids, dtype=np.int32))
 
-    return TieringTransferJob(job_id, _CTX, keys, is_promotion=True, alloc_fn=primary_alloc_fn)
+    return TieringTransferJob(job_id, _CTX, keys, kind=JobKind.PROMOTION, alloc_fn=primary_alloc_fn)
 
 
 def create_cascade_job(job_id: int, keys: list, chunk_ids: list[int]) -> TieringTransferJob:
@@ -49,7 +50,7 @@ def create_cascade_job(job_id: int, keys: list, chunk_ids: list[int]) -> Tiering
         job_id,
         _CTX,
         keys,
-        is_promotion=False,
+        kind=JobKind.STORE,
         chunk_ids=np.array(chunk_ids, dtype=np.int32),
     )
 

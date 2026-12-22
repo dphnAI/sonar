@@ -31,7 +31,7 @@ from sonar.v1.kv_offload.base import (
     RequestOffloadingContext,
 )
 from sonar.v1.kv_offload.tiering.base import ClaimResult
-from sonar.v1.kv_offload.tiering.manager import TieringTransferJob
+from sonar.v1.kv_offload.tiering.manager import JobKind, TieringTransferJob
 from sonar.v1.kv_offload.tiering.p2p.data.base import ConnectCompatField
 from sonar.v1.kv_offload.tiering.p2p.data.nixl import UCX_ERROR_HANDLING_MODE_KEY
 from sonar.v1.kv_offload.tiering.p2p.session import (
@@ -338,7 +338,7 @@ class FakeParent:
                 job_id=job_id,
                 keys=claimed,
                 chunk_ids=chunk_ids,
-                is_promotion=False,
+                kind=JobKind.SERVE,
                 req_context=ctx,
             )
         return ClaimResult(job, pending, missing, rejected)

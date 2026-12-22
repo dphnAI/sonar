@@ -50,6 +50,7 @@ from sonar.v1.kv_offload.tiering.factory import SecondaryTierFactory
 from sonar.v1.kv_offload.tiering.kvcr import manager as kvcr_manager
 from sonar.v1.kv_offload.tiering.kvcr.manager import KVCRSecondaryTierManager
 from sonar.v1.kv_offload.tiering.manager import (
+    JobKind,
     TieringTransferJob,
 )
 
@@ -181,7 +182,7 @@ def _job(
     return TieringTransferJob(
         job_id=job_id,
         keys=[key],
-        is_promotion=True,
+        kind=JobKind.PROMOTION,
         req_context=req_context,
         alloc_fn=lambda keys, _positions, ctx: (list(keys), chunk_ids),
         positions={key: position} if position is not None else {},
@@ -200,7 +201,7 @@ def _store_job(
         job_id=job_id,
         req_context=req_context,
         keys=[key],
-        is_promotion=False,
+        kind=JobKind.STORE,
         chunk_ids=chunk_ids,
         positions={key: position} if position is not None else {},
     )
@@ -525,7 +526,7 @@ def test_kvcr_tier_serves_primary_pin_request(monkeypatch, job_keys, chunk_ids, 
                     job_id=11,
                     keys=claimed,
                     chunk_ids=np.array(chunk_ids, dtype=np.int32),
-                    is_promotion=False,
+                    kind=JobKind.SERVE,
                     req_context=req_context,
                 ),
                 pending_keys=[],
@@ -727,7 +728,7 @@ def test_kvcr_tier_accumulates_block_results(monkeypatch, successes, expected):
         TieringTransferJob(
             job_id=13,
             keys=keys,
-            is_promotion=True,
+            kind=JobKind.PROMOTION,
             req_context=ReqContext(req_id="req"),
             alloc_fn=lambda keys, _positions, ctx: (
                 list(keys),

@@ -47,6 +47,7 @@ from sonar.v1.kv_offload.tiering.base import (
 from sonar.v1.kv_offload.tiering.example.manager import ExampleSecondaryTierManager
 from sonar.v1.kv_offload.tiering.manager import (
     CPUPrimaryTierOffloadingManager,
+    JobKind,
     TieringOffloadingManager,
     TieringTransferJob,
 )
@@ -154,7 +155,7 @@ def _job_metadata(
         job_id=job_id,
         keys=keys,
         chunk_ids=np.array(chunk_ids),
-        is_promotion=False,
+        kind=JobKind.STORE,
         req_context=_req_context(kv_params, req_id=req_id),
     )
 
@@ -737,7 +738,7 @@ class TestPromotionLatency:
         job = TieringTransferJob(
             job_id=42,
             keys=[OffloadKey(b"key1")],
-            is_promotion=True,
+            kind=JobKind.PROMOTION,
             req_context=ctx,
             alloc_fn=primary_alloc_fn,
         )
@@ -890,7 +891,7 @@ def test_timed_out_load_holds_chunks_until_abort_ack(monkeypatch, manager_lock):
     job = TieringTransferJob(
         job_id=7,
         keys=[key],
-        is_promotion=True,
+        kind=JobKind.PROMOTION,
         req_context=ctx,
         alloc_fn=alloc_fn,
     )
@@ -3334,7 +3335,7 @@ def test_reset_cache_aborts_load_from_silent_peer(monkeypatch, manager_lock):
     job = TieringTransferJob(
         job_id=7,
         keys=[key],
-        is_promotion=True,
+        kind=JobKind.PROMOTION,
         req_context=ctx,
         alloc_fn=alloc_fn,
     )
@@ -3690,7 +3691,13 @@ def test_pd_store_counts_only_fetched_keys_as_demand(manager_lock):
             tiering.on_schedule_end(step_end)
         consumer.submit_load(_job_metadata(10, [fetched], [0], ctx.kv_transfer_params))
         tiering.on_schedule_end(step_end)
-        job = tiering._claim([fetched, unfetched], {}, _req_context(_remote_decoder_kv_params()), 0).job
+        job = tiering._claim(
+            [fetched, unfetched],
+            {},
+            _req_context(_remote_decoder_kv_params()),
+            0,
+            kind=JobKind.STORE,
+        ).job
         assert job is not None
         producer.submit_store(job)
         tiering.on_schedule_end(step_end)
@@ -3732,7 +3739,7 @@ class TestIdleWhileServingPeers:
                 TieringTransferJob(
                     job_id=7,
                     keys=[key],
-                    is_promotion=True,
+                    kind=JobKind.PROMOTION,
                     req_context=ctx,
                     alloc_fn=alloc_fn,
                 )
@@ -3840,7 +3847,7 @@ def test_decoder_fetch_is_rejected_for_skipped_prefill(drain_peers, monkeypatch)
             1,
             decode,
             [OffloadKey(b"key")],
-            is_promotion=True,
+            kind=JobKind.PROMOTION,
             alloc_fn=lambda keys, _positions, ctx: (list(keys), np.array([0])),
         )
     )
@@ -3869,7 +3876,7 @@ def test_p2p_registration_only_enables_new_requests(drain_peers):
     warming._finish_background_init()
     assert warming.is_ready()
     assert warming.lookup(key, old) is LookupResult.MISS
-    warming.submit_store(TieringTransferJob(1, old, [key], is_promotion=False, chunk_ids=np.array([0])))
+    warming.submit_store(TieringTransferJob(1, old, [key], kind=JobKind.STORE, chunk_ids=np.array([0])))
     assert list(warming.get_finished_jobs()) == [JobResult(1, False)]
     assert warming.on_new_request(new).policy is OffloadPolicy.REQUEST_LEVEL
     assert warming.lookup(key, new) is LookupResult.HIT
