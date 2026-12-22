@@ -7,6 +7,51 @@
 # docs/assets/contributing/dockerfile-stages-dependency.png
 
 # =============================================================================
+# STAGE MAP
+# =============================================================================
+# The file is five phases, in this order. A `# ====` banner opens each phase
+# and a `####` banner opens each stage, so searching for `STAGE: <name>` or
+# `PHASE <n>` jumps to it. Stages appear in the order listed here.
+#
+# PHASE 1, build environment (manylinux):
+#   toolchain            compilers, sccache, uv venv           (no Python requirements)
+#   ├─ requirement-pins  PyTorch/FlashInfer/Rubin pins plus [tool.uv]
+#   │                    cut out of pyproject.toml (each cached by content)
+#   └─ base              + PyTorch                             (no other requirement edit reruns it)
+#
+# PHASE 2, build artifacts (each top-level stage names its phase 1 parent):
+#   hybrid-test-wheels  [base]       mamba-ssm / causal-conv1d wheels for the test image
+#   rust-build-cache    [toolchain]  compiles the Rust frontend           (changes with rust/)
+#   └─ rust-build                    stamps the commit's version into it   (reruns on every commit)
+#   build-deps          [base]       + build requirements
+#   ├─ csrc-build                    compiles the C++/CUDA extensions     (slow; changes with csrc/, cmake/, setup.py, sonar/envs.py)
+#   │  └─ kernel-symbol-map-build → kernel-symbol-map  CI artifact, only built by its own bake target
+#   └─ build                         packages the Sonar wheel              (reruns on every commit)
+#   extensions-build    [base]       DeepEP wheels
+#   dev                 [base]       + all runtime and dev requirements   (not used by CI)
+#
+# PHASE 3, runtime base (FROM the nvidia/cuda image):
+#   sonar-runtime-base    Python, CUDA JIT tools, PyTorch, FlashInfer kernels, runtime requirements
+#
+# PHASE 4, CI test image (`--target test`):
+#   test-deps  [sonar-runtime-base]  + test requirements, KV connectors and EFA (x86_64 CUDA 13), DeepEP
+#   test-wheel [test-deps]         installs the wheel and splits it into native, Rust and Python files
+#   test-src   [toolchain]         lays out the source tree
+#   test       [test-deps]         adds the files from test-wheel and test-src in separate layers
+#
+# PHASE 5, release image (`--target sonar-openai`):
+#   sonar-base  [sonar-runtime-base]  + DeepEP, Sonar wheel
+#   └─ sonar-openai-base  + optional KV connectors and EFA, Rubin overrides, labels
+#      ├─ sonar-sagemaker
+#      └─ sonar-openai          release image (default `docker-bake.hcl` target)
+#         └─ sonar-openai-nonroot  non-root variant (last stage, so `docker build` without --target builds it)
+#
+# Ordering rule: within a stage, steps that change rarely come first. A step
+# reruns when its own inputs change or when any step above it reran, so keep
+# per-commit inputs (the wheel, `COPY .`, `.git`) at the bottom.
+# =============================================================================
+
+# =============================================================================
 # VERSION MANAGEMENT
 # =============================================================================
 # ARG defaults in this Dockerfile are the source of truth for pinned versions.
@@ -107,7 +152,12 @@ ARG UV_KEYRING_PROVIDER=${PIP_KEYRING_PROVIDER}
 # Flag enables built-in KV-connector dependency libs into docker images
 ARG INSTALL_KV_CONNECTORS=false
 
-#################### TOOLCHAIN IMAGE ####################
+# =============================================================================
+# PHASE 1 of 5: BUILD ENVIRONMENT
+# Rust uses the toolchain directly. CUDA builds also need the pinned PyTorch.
+# =============================================================================
+
+#################### STAGE: toolchain ####################
 # Keep the compiler toolchain independent of Python requirements.
 FROM ${BUILD_BASE_IMAGE} AS toolchain
 
@@ -193,14 +243,9 @@ ENV UV_LINK_MODE=copy
 # Verify GCC version
 RUN gcc --version
 
-# Enable CUDA forward compatibility by setting '-e SONAR_ENABLE_CUDA_COMPATIBILITY=1'
-# Only needed for datacenter/professional GPUs with older drivers.
-# See: https://docs.nvidia.com/deploy/cuda-compatibility/
-ENV SONAR_ENABLE_CUDA_COMPATIBILITY=0
-
 WORKDIR /workspace
 
-#################### REQUIREMENT PINS ####################
+#################### STAGE: requirement-pins ####################
 # Extract pins so each stage copies only the versions it needs.
 FROM toolchain AS requirement-pins
 ARG CUDA_VERSION
@@ -229,7 +274,7 @@ RUN if [ "${INSTALL_RUBIN_PRERELEASE}" = "true" ]; then \
 COPY pyproject.toml tools/ci/extract_uv_config.py /tmp/
 RUN python3 /tmp/extract_uv_config.py /tmp/pyproject.toml /pins/uv-pyproject.toml
 
-#################### BASE BUILD IMAGE ####################
+#################### STAGE: base ####################
 # Install PyTorch here and defer other runtime dependencies until after compilation.
 FROM toolchain AS base
 
@@ -279,9 +324,13 @@ RUN --mount=type=cache,target=/opt/uv/cache \
 # From versions.json: .torch.cuda_arch_list
 ARG torch_cuda_arch_list='7.5 8.0 8.6 8.9 9.0 10.0 11.0 12.0+PTX'
 ENV TORCH_CUDA_ARCH_LIST=${torch_cuda_arch_list}
-#################### BUILD BASE IMAGE ####################
 
-#################### HYBRID TEST WHEELS IMAGE ####################
+# =============================================================================
+# PHASE 2 of 5: BUILD ARTIFACTS
+# The wheels that phases 4 and 5 install, plus the symbol map and dev image.
+# =============================================================================
+
+#################### STAGE: hybrid-test-wheels ####################
 # mamba-ssm and causal-conv1d for the hybrid-model tests, built from pinned
 # commits against base's torch. It rebuilds with base, in parallel with the
 # longer csrc-build, so it adds no time to the image build. No arm64 or Rubin
@@ -290,11 +339,7 @@ ENV TORCH_CUDA_ARCH_LIST=${torch_cuda_arch_list}
 # warns, and only the hybrid jobs fail (in tools/check_hybrid_test_deps.py) instead
 # of the whole nightly run.
 FROM base AS hybrid-test-wheels
-ARG TARGETPLATFORM
-ARG INSTALL_RUBIN_PRERELEASE
-ARG PYTORCH_NIGHTLY
 ARG max_jobs=2
-WORKDIR /workspace
 COPY requirements/build/hybrid-test-deps.txt requirements/build/hybrid-test-deps.txt
 COPY tools/build_hybrid_test_wheels.sh tools/build_hybrid_test_wheels.sh
 RUN --mount=type=cache,target=/opt/uv/cache \
@@ -306,13 +351,10 @@ RUN --mount=type=cache,target=/opt/uv/cache \
          || { [ "${PYTORCH_NIGHTLY}" = "1" ] \
               && echo "WARNING: mamba-ssm/causal-conv1d failed to build against torch nightly" \
               && rm -rf /wheels/*; }; }
-#################### HYBRID TEST WHEELS IMAGE ####################
 
-#################### RUST BUILD IMAGE ####################
+#################### STAGE: rust-build-cache ####################
 # Rust can build alongside the CUDA extensions without PyTorch.
 FROM toolchain AS rust-build-cache
-ARG USE_SCCACHE
-ARG SCCACHE_ENDPOINT
 
 ENV CARGO_BUILD_JOBS=4
 ENV CARGO_NET_RETRY=10
@@ -365,15 +407,15 @@ RUN --mount=type=cache,id=sonar-cuda-cargo-registry,target=/root/.cargo/registry
         sccache --show-stats; \
     fi
 
+#################### STAGE: rust-build ####################
 # Stamp the exact Git-derived package version into the cached binary.
 FROM rust-build-cache AS rust-build
 
 RUN --mount=type=bind,source=.git,target=.git \
     SETUPTOOLS_SCM_PRETEND_METADATA="{dirty=false}" \
     python3 tools/build_rust.py --stamp sonar/sonar-rs
-#################### RUST BUILD IMAGE ####################
 
-#################### BUILD DEPS IMAGE ####################
+#################### STAGE: build-deps ####################
 # Share build requirements between csrc-build and build.
 FROM base AS build-deps
 
@@ -405,10 +447,9 @@ RUN --mount=type=cache,target=/opt/uv/cache \
         --index-strategy unsafe-first-match; \
     fi
 
-#################### CSRC BUILD IMAGE ####################
+#################### STAGE: csrc-build ####################
+# A fixed wheel version keeps Git metadata out of the native build cache key.
 FROM build-deps AS csrc-build
-
-WORKDIR /workspace
 
 COPY pyproject.toml setup.py CMakeLists.txt ./
 COPY tools/build_rust.py tools/build_deepgemm_C.py tools/
@@ -424,15 +465,11 @@ ENV MAX_JOBS=${max_jobs}
 ARG nvcc_threads=8
 ENV NVCC_THREADS=$nvcc_threads
 
-ARG USE_SCCACHE
-ARG SCCACHE_ENDPOINT
-
 # Flag to control whether to use pre-built Sonar wheels
 ARG SONAR_USE_PRECOMPILED=""
 ARG SONAR_MERGE_BASE_COMMIT=""
 ARG SONAR_MAIN_CUDA_VERSION=""
 
-# Use dummy version for csrc-build wheel (only .so files are extracted, version doesn't matter)
 ENV SETUPTOOLS_SCM_PRETEND_VERSION="0.0.0+csrc.build"
 
 # Use existing torch for nightly and Rubin prerelease builds
@@ -474,9 +511,7 @@ RUN --mount=type=cache,target=/root/.cache/ccache \
         python3 setup.py bdist_wheel --dist-dir=dist --py-limited-api=cp311; \
     fi
 
-#################### CSRC BUILD IMAGE ####################
-
-#################### KERNEL SYMBOL MAP ####################
+#################### STAGE: kernel-symbol-map-build, kernel-symbol-map ####################
 # Keep the per-commit CI symbol map outside the image build path.
 FROM csrc-build AS kernel-symbol-map-build
 ARG SONAR_KERNEL_SYMBOL_MAP=""
@@ -493,57 +528,10 @@ RUN mkdir -p /kernel-symbol-map \
 FROM scratch AS kernel-symbol-map
 COPY --from=kernel-symbol-map-build /kernel-symbol-map/ /
 
-#################### EXTENSIONS BUILD IMAGE ####################
-# Build DeepEP independently of csrc-build.
-FROM base AS extensions-build
-ARG CUDA_VERSION
-
-# This timeout (in seconds) is necessary when installing some dependencies via uv since it's likely to time out
-ENV UV_HTTP_TIMEOUT=500
-ENV UV_INDEX_STRATEGY="unsafe-best-match"
-ENV UV_LINK_MODE=copy
-
-WORKDIR /workspace
-
-# Build DeepEP wheels
-COPY tools/ep_kernels/install_python_libraries.sh /tmp/install_python_libraries.sh
-COPY tools/ep_kernels/patches /tmp/patches
-# Defaults moved here from tools/ep_kernels/install_python_libraries.sh for centralized version management
-ARG DEEPEP_COMMIT_HASH=a56d6156febcd9976e55adc85b5155bfac9f28f8
-ARG NVSHMEM_VER
-ARG NCCL_VERSION
-RUN --mount=type=cache,target=/opt/uv/cache \
-    mkdir -p /tmp/ep_kernels_workspace/dist && \
-    CUDA_MAJOR=$(echo $CUDA_VERSION | cut -d. -f1) && \
-    if [ -n "$NCCL_VERSION" ]; then \
-        echo "nvidia-nccl-cu${CUDA_MAJOR}==${NCCL_VERSION}" \
-            > /tmp/nccl-override.txt && \
-        export UV_OVERRIDE=/tmp/nccl-override.txt; \
-    fi && \
-    DEEPEP_ARCH_LIST='9.0a 10.0a' && \
-    if [ "$(printf '%s\n' 12.9 "$CUDA_VERSION" | sort -V | head -n1)" = 12.9 ]; then \
-        DEEPEP_ARCH_LIST="$DEEPEP_ARCH_LIST 10.3a"; \
-    fi && \
-    if nvcc --list-gpu-code | grep -Fx 'sm_107a' >/dev/null; then \
-        DEEPEP_ARCH_LIST="$DEEPEP_ARCH_LIST 10.7a"; \
-    fi && \
-    export TORCH_CUDA_ARCH_LIST="$DEEPEP_ARCH_LIST" && \
-    /tmp/install_python_libraries.sh \
-        --workspace /tmp/ep_kernels_workspace \
-        --mode wheel \
-        ${DEEPEP_COMMIT_HASH:+--deepep-ref "$DEEPEP_COMMIT_HASH"} \
-        ${NVSHMEM_VER:+--nvshmem-ver "$NVSHMEM_VER"} && \
-    find /tmp/ep_kernels_workspace/nvshmem -name '*.a' -delete
-
-# The checksum invalidates installs when the mounted wheels change.
-RUN sha256sum /tmp/ep_kernels_workspace/dist/*.whl \
-    > /tmp/ep_kernels_workspace/dist/wheels.sha256
-#################### EXTENSIONS BUILD IMAGE ####################
-
-#################### WHEEL BUILD IMAGE ####################
+#################### STAGE: build ####################
+# Packages the Sonar wheel from the source tree plus the prebuilt native and
+# Rust artifacts. Source edits invalidate the steps after the source copy.
 FROM build-deps AS build
-
-WORKDIR /workspace
 
 # Copy pre-built csrc wheel directly
 COPY --from=csrc-build /workspace/dist /precompiled-wheels
@@ -617,19 +605,45 @@ RUN python3 .github/scripts/verify_cuda_wheel_artifacts.py \
 
 #################### WHEEL BUILD IMAGE ####################
 
-#################### DEV IMAGE ####################
+COPY tools/ep_kernels/install_python_libraries.sh /tmp/install_python_libraries.sh
+COPY tools/ep_kernels/patches /tmp/patches
+ARG DEEPEP_COMMIT_HASH=a56d6156febcd9976e55adc85b5155bfac9f28f8
+ARG NVSHMEM_VER
+ARG NCCL_VERSION
+RUN --mount=type=cache,target=/opt/uv/cache \
+    mkdir -p /tmp/ep_kernels_workspace/dist && \
+    CUDA_MAJOR=$(echo $CUDA_VERSION | cut -d. -f1) && \
+    if [ -n "$NCCL_VERSION" ]; then \
+        echo "nvidia-nccl-cu${CUDA_MAJOR}==${NCCL_VERSION}" \
+            > /tmp/nccl-override.txt && \
+        export UV_OVERRIDE=/tmp/nccl-override.txt; \
+    fi && \
+    DEEPEP_ARCH_LIST='9.0a 10.0a' && \
+    if [ "$(printf '%s\n' 12.9 "$CUDA_VERSION" | sort -V | head -n1)" = 12.9 ]; then \
+        DEEPEP_ARCH_LIST="$DEEPEP_ARCH_LIST 10.3a"; \
+    fi && \
+    if nvcc --list-gpu-code | grep -Fx 'sm_107a' >/dev/null; then \
+        DEEPEP_ARCH_LIST="$DEEPEP_ARCH_LIST 10.7a"; \
+    fi && \
+    export TORCH_CUDA_ARCH_LIST="$DEEPEP_ARCH_LIST" && \
+    /tmp/install_python_libraries.sh \
+        --workspace /tmp/ep_kernels_workspace \
+        --mode wheel \
+        ${DEEPEP_COMMIT_HASH:+--deepep-ref "$DEEPEP_COMMIT_HASH"} \
+        ${NVSHMEM_VER:+--nvshmem-ver "$NVSHMEM_VER"} && \
+    find /tmp/ep_kernels_workspace/nvshmem -name '*.a' -delete
+
+# The checksum invalidates installs when the mounted wheels change.
+RUN sha256sum /tmp/ep_kernels_workspace/dist/*.whl \
+    > /tmp/ep_kernels_workspace/dist/wheels.sha256
+
+#################### STAGE: dev ####################
+# Development image: base plus all runtime and dev requirements. On the path
+# to neither shipped image.
 FROM base AS dev
 
 ARG PIP_INDEX_URL UV_INDEX_URL
 ARG PIP_EXTRA_INDEX_URL UV_EXTRA_INDEX_URL
-ARG PYTORCH_CUDA_INDEX_BASE_URL
-
-# This timeout (in seconds) is necessary when installing some dependencies via uv since it's likely to time out
-# Reference: https://github.com/astral-sh/uv/pull/1694
-ENV UV_HTTP_TIMEOUT=500
-ENV UV_INDEX_STRATEGY="unsafe-best-match"
-# Use copy mode to avoid hardlink failures with Docker cache mounts
-ENV UV_LINK_MODE=copy
 
 # Install libnuma-dev, required by fastsafetensors (fixes #20384)
 RUN apt-get update && apt-get install -y --no-install-recommends libnuma-dev && rm -rf /var/lib/apt/lists/*
@@ -660,7 +674,6 @@ RUN --mount=type=cache,target=/opt/uv/cache \
 # Install development dependencies
 COPY requirements/lint.txt requirements/lint.txt
 COPY requirements/dev.txt requirements/dev.txt
-COPY --from=base /workspace/torch_lib_versions.txt torch_lib_versions.txt
 RUN --mount=type=cache,target=/opt/uv/cache \
     if [ "${PYTORCH_NIGHTLY}" = "1" ]; then \
         echo "Installing dev requirements plus torch nightly..." \
@@ -698,11 +711,6 @@ ARG GET_PIP_URL
 
 ENV DEBIAN_FRONTEND=noninteractive
 WORKDIR /sonar-workspace
-
-
-# Python version string for paths (e.g., "314" for 3.14)
-RUN PYTHON_VERSION_STR=$(echo ${PYTHON_VERSION} | sed 's/\.//g') && \
-    echo "export PYTHON_VERSION_STR=${PYTHON_VERSION_STR}" >> /etc/environment
 
 # Install Python and system dependencies
 RUN apt-get update -y \
@@ -930,12 +938,7 @@ RUN if [ "$(printf '%s\n' 13.4 "${CUDA_VERSION}" | sort -V | head -n1)" = "13.4"
         && rm /tmp/flashinfer-sdist.tar.gz; \
     fi
 
-# ============================================================
-# OPENAI API SERVER DEPENDENCIES
-# Pre-install these to avoid reinstalling on every Sonar wheel rebuild
-# ============================================================
-
-# Install gdrcopy (saves ~6s per build)
+# Install gdrcopy
 # TODO (huydhn): There is no prebuilt gdrcopy package on 12.9 at the moment
 ARG GDRCOPY_CUDA_VERSION=12.8
 ARG GDRCOPY_OS_VERSION=Ubuntu22_04
@@ -970,11 +973,8 @@ RUN --mount=type=cache,target=/opt/uv/cache \
         "bitsandbytes>=${BITSANDBYTES_VERSION}" "timm${TIMM_VERSION}" "runai-model-streamer[s3,gcs,azure]${RUNAI_MODEL_STREAMER_VERSION}" \
         "gguf${GGUF_VERSION}"
 
-# CUDA image changed from /usr/local/nvidia to /usr/local/cuda in 12.8 but will
-# return to /usr/local/nvidia in 13.0 to allow container providers to mount drivers
-# consistently from the host (see https://github.com/vllm-project/vllm/issues/18859).
-# Until then, add /usr/local/nvidia/lib64 before the image cuda path (already on
-# LD_LIBRARY_PATH via CUDA_HOME above) to allow override.
+# Search /usr/local/nvidia/lib64 before the image's CUDA path so container
+# providers can mount host drivers there (https://github.com/vllm-project/vllm/issues/18859).
 ENV LD_LIBRARY_PATH=/usr/local/nvidia/lib64:${LD_LIBRARY_PATH}
 
 # ============================================================
@@ -1032,13 +1032,6 @@ ARG PYTHON_VERSION
 ARG PIP_INDEX_URL UV_INDEX_URL
 ARG PIP_EXTRA_INDEX_URL UV_EXTRA_INDEX_URL
 ARG PYTORCH_CUDA_INDEX_BASE_URL
-
-# This timeout (in seconds) is necessary when installing some dependencies via uv since it's likely to time out
-# Reference: https://github.com/astral-sh/uv/pull/1694
-ENV UV_HTTP_TIMEOUT=500
-ENV UV_INDEX_STRATEGY="unsafe-best-match"
-# Use copy mode to avoid hardlink failures with Docker cache mounts
-ENV UV_LINK_MODE=copy
 
 RUN apt-get update -y \
     && apt-get install -y git \
@@ -1159,6 +1152,7 @@ RUN --mount=type=bind,from=extensions-build,src=/tmp/ep_kernels_workspace/dist,t
     --mount=type=cache,target=/opt/uv/cache \
     /tmp/uv_install_cuda.sh 0 "${CUDA_VERSION}" "${PYTORCH_CUDA_INDEX_BASE_URL}" /tmp/ep-kernels-dist/*.whl
 
+#################### STAGE: test-wheel ####################
 # Split the installed wheel into native, Rust and Python files.
 FROM test-deps AS test-wheel
 
@@ -1182,6 +1176,7 @@ RUN --mount=type=bind,from=build,src=/workspace/dist,target=/tmp/sonar-dist \
     fi \
     && python3 /tmp/split_sonar_install.py /split
 
+#################### STAGE: test-src ####################
 # Prepare the source tree independently of test dependencies.
 FROM toolchain AS test-src
 COPY --exclude=.git --exclude=.ci-merge-base . /src
@@ -1193,7 +1188,8 @@ RUN --mount=type=bind,source=.git,target=/git \
     && git -c safe.directory='*' --git-dir=/git merge-base HEAD origin/main > /src/.ci-merge-base \
     || { test "$?" = 1 && rm -f /src/.ci-merge-base; }
 
-# Link each tree separately so Python edits can reuse compiled layers.
+#################### STAGE: test ####################
+# Link each tree separately so Python edits can reuse the native layer.
 FROM test-deps AS test
 
 COPY --link --from=test-wheel /split/native/ /
@@ -1209,24 +1205,55 @@ ENV HF_HUB_DOWNLOAD_TIMEOUT 60
 
 # Catch GPU<->CPU syncs in execute_model/sample_tokens
 ENV SONAR_GPU_SYNC_CHECK=error
-#################### TEST IMAGE ####################
 
-#################### OPENAI API SERVER ####################
-# base openai image with additional requirements, for any subsequent openai-style images
-FROM sonar-base AS sonar-openai-base
-ARG TARGETPLATFORM
-ARG INSTALL_KV_CONNECTORS=false
-ARG EFA_INSTALLER_VERSION
-ARG EFA_INSTALLER_SHA256
-ARG INSTALL_RUBIN_PRERELEASE
-ARG CUDA_VERSION
+# =============================================================================
+# PHASE 5 of 5: RELEASE IMAGE
+# From here to the end of the file: the image users run
+# (`--target sonar-openai`).
+# =============================================================================
+
+#################### STAGE: sonar-base ####################
+FROM sonar-runtime-base AS sonar-base
 
 ARG PIP_INDEX_URL UV_INDEX_URL
 ARG PIP_EXTRA_INDEX_URL UV_EXTRA_INDEX_URL
+ARG PIP_KEYRING_PROVIDER UV_KEYRING_PROVIDER
 
-# This timeout (in seconds) is necessary when installing some dependencies via uv since it's likely to time out
-# Reference: https://github.com/astral-sh/uv/pull/1694
-ENV UV_HTTP_TIMEOUT=500
+# We can specify the standard or nightly build of PyTorch
+ARG PYTORCH_NIGHTLY
+
+# Install DeepEP first so a new Sonar wheel can reuse this layer.
+COPY --from=extensions-build /tmp/ep_kernels_workspace/dist/wheels.sha256 /tmp/ep-kernels-wheels.sha256
+RUN --mount=type=bind,from=extensions-build,src=/tmp/ep_kernels_workspace/dist,target=/tmp/ep-kernels-dist \
+    --mount=type=bind,source=tools/uv_install_cuda.sh,target=/tmp/uv_install_cuda.sh \
+    --mount=type=cache,target=/opt/uv/cache \
+    /tmp/uv_install_cuda.sh 0 "${CUDA_VERSION}" "${PYTORCH_CUDA_INDEX_BASE_URL}" /tmp/ep-kernels-dist/*.whl
+
+# Copy the checksum for cache invalidation and mount the wheel for installation.
+COPY --from=base /workspace/torch_lib_versions.txt torch_lib_versions.txt
+COPY --from=build /workspace/dist/wheel.sha256 /tmp/sonar-wheel.sha256
+RUN --mount=type=bind,from=build,src=/workspace/dist,target=/tmp/sonar-dist \
+    --mount=type=bind,source=tools/uv_install_cuda.sh,target=/tmp/uv_install_cuda.sh \
+    --mount=type=cache,target=/opt/uv/cache \
+    /tmp/uv_install_cuda.sh "${PYTORCH_NIGHTLY}" "${CUDA_VERSION}" "${PYTORCH_CUDA_INDEX_BASE_URL}" /tmp/sonar-dist/*.whl
+
+# Expose the Rust frontend bundled in the wheel on the container's PATH.
+RUN ln -s "$(python3 -c 'import sysconfig; print(sysconfig.get_path("platlib"))')/sonar/sonar-rs" /usr/local/bin/sonar-rs \
+    && sonar-rs --version
+
+RUN --mount=type=cache,target=/opt/uv/cache uv pip list --system
+
+# Copy examples and benchmarks at the end to minimize cache invalidation
+COPY examples examples
+COPY benchmarks benchmarks
+COPY ./sonar/collect_env.py .
+
+#################### STAGE: sonar-openai-base ####################
+# base openai image with additional requirements, for any subsequent openai-style images
+FROM sonar-base AS sonar-openai-base
+ARG INSTALL_KV_CONNECTORS
+ARG EFA_INSTALLER_VERSION
+ARG EFA_INSTALLER_SHA256
 
 # install kv_connectors if requested
 ARG torch_cuda_arch_list='7.5 8.0 8.6 8.9 9.0 10.0 11.0 12.0+PTX'
@@ -1287,13 +1314,14 @@ ARG SONAR_BUILD_URL
 ARG SONAR_IMAGE_TAG
 ENV SONAR_USAGE_SOURCE production-docker-image
 
-# define sagemaker first, so it is not default from `docker build`
+#################### STAGE: sonar-sagemaker ####################
 FROM sonar-openai-base AS sonar-sagemaker
 
 COPY examples/sagemaker-entrypoint.sh .
 RUN chmod +x sagemaker-entrypoint.sh
 ENTRYPOINT ["./sagemaker-entrypoint.sh"]
 
+#################### STAGE: sonar-openai ####################
 FROM sonar-openai-base AS sonar-openai
 
 ENTRYPOINT ["sonar", "run"]

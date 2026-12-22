@@ -76,6 +76,9 @@
     "python_abi_tag": {
       "default": "cp38"
     },
+    "DEEPEP_COMMIT_HASH": {
+      "default": "a56d6156febcd9976e55adc85b5155bfac9f28f8"
+    },
     "GDRCOPY_CUDA_VERSION": {
       "default": "12.8"
     },
