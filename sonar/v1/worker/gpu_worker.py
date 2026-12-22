@@ -687,12 +687,12 @@ class Worker(WorkerBase):
 
         # Fingerprint before loading: model init and process_weights_after_loading
         # may mutate cache_config or hf_config.quantization_config.
-        if (
-            not load_dummy_weights
-            and self.sonar_config.model_share_config is not None
-            and self.sonar_config.model_share_config.export
-        ):
-            self.model_share_engine = ModelShareEngine.from_config(self.sonar_config, export=True)
+        if not load_dummy_weights and self.sonar_config.model_share_config is not None:
+            self.model_share_engine = ModelShareEngine.from_config(
+                self.sonar_config,
+                export=self.sonar_config.model_share_config.export,
+            )
+            self.model_share_engine.pull_before_load()
 
         with set_current_sonar_config(self.sonar_config):
             self.model_runner.load_model(
@@ -735,9 +735,6 @@ class Worker(WorkerBase):
                 self.device,
                 self.model_runner.get_model(),
             )
-
-        if self.model_share_engine is not None and not load_dummy_weights:
-            self.model_share_engine.share(self.model_runner.get_model())
 
         # Preserve parallel weight loading, then use serving's thread count
         # for profiling and compilation so Dynamo's global-state guards remain
@@ -1173,6 +1170,9 @@ class Worker(WorkerBase):
             )
         self.model_runner.maybe_remove_all_loras(self.model_runner.lora_config)
 
+        if self.model_share_engine is not None:
+            self.model_share_engine.pull_before_warmup(self.model_runner.get_model())
+
         # Warmup and tune the kernels used during model execution before
         # cuda graph capture.
         kernel_warmup(self)
@@ -1310,6 +1310,10 @@ class Worker(WorkerBase):
 
         wait_for_async_model_load(self.model_runner.model)
         startup_timing.dump()
+
+        if self.model_share_engine is not None:
+            self.model_share_engine.push_warmup_caches()
+            self.model_share_engine.share(self.model_runner.get_model())
 
         # All warmup is done — start monitoring for unexpected JIT
         # compilations that would cause latency spikes during inference.

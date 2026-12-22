@@ -24,6 +24,9 @@ def test_model_share_config_tokens_and_peers(tmp_path: Path):
         ModelShareConfig(token="a", token_file=str(token_file))
 
     assert ModelShareConfig(peers="a:1, [::1]:2, ").peers == ["a:1", "[::1]:2"]
+    assert ModelShareConfig(warmup_cache_stores="mooncake, ").warmup_cache_stores == ["mooncake"]
+    with pytest.raises(ValidationError):
+        ModelShareConfig(warmup_cache_stores=["bogus"])
     bad_peers = ("no-port", "[::1]", "::1:29700", "[]:29700", "host:0", "host:65536")
     for bad_peer in bad_peers:
         with pytest.raises(ValidationError):
@@ -55,10 +58,12 @@ def test_model_share_sonar_config_and_cli(tmp_path: Path):
         f"{flag}.port=29800",
         f"{flag}.token_file={token_file}",
         f"{flag}.fallback=false",
+        f"{flag}.warmup_cache_stores=mooncake",
     ]
     engine_args = EngineArgs.from_cli_args(parser.parse_args(cli_args))
     cfg = engine_args.model_share_config
-    assert cfg is not None and cfg.port == 29800 and not cfg.fallback
+    assert cfg is not None and cfg.port == 29800 and not cfg.fallback and cfg.warmup_cache_stores == ["mooncake"]
+    assert ModelShareConfig().warmup_cache_stores == []
     assert cfg.resolve_token() == "file-secret"
     sonar_cfg = SonarConfig(load_config=engine_args.create_load_config(), model_share_config=cfg)
     assert sonar_cfg.load_config.load_format == "model_share"

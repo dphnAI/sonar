@@ -17,7 +17,6 @@ from sonar.config.utils import hash_factors
 from sonar.logger import init_logger
 from sonar.platforms import current_platform
 from sonar.preload.artifact_store import STORE_BACKENDS, ArtifactStore, artifact_key
-from sonar.preload.utils import is_draft_model_cacheable, warmup_runner
 from sonar.preload.warmup_cache.base import WarmupCache
 from sonar.preload.warmup_cache.common import (
     BUNDLE_LIMIT,
@@ -26,7 +25,7 @@ from sonar.preload.warmup_cache.common import (
 )
 
 if TYPE_CHECKING:
-    from sonar.preload.daemon import WeightCacheDaemon
+    from sonar.config import SonarConfig
     from sonar.preload.transport import SeedTransport
 
 logger = init_logger(__name__)
@@ -66,7 +65,21 @@ class CompileArtifactWarmupCache(WarmupCache):
 
     kind = "compile_cache"
 
-    def __init__(self, store_names: Iterable[str] = ()) -> None:
+    def __init__(
+        self,
+        store_names: Iterable[str] = (),
+        *,
+        sonar_config: "SonarConfig | None" = None,
+        global_rank: int = 0,
+        device_index: int = 0,
+        is_draft: bool = False,
+        adopt_timeout_s: float = 300.0,
+    ) -> None:
+        self._sonar_config = sonar_config
+        self._global_rank = global_rank
+        self._device_index = device_index
+        self._is_draft = is_draft
+        self._adopt_timeout_s = adopt_timeout_s
         self.roots = _cache_roots()
         self._store_names = tuple(store_names)
         self._store_sources: list[ArtifactStore] | None = None
@@ -79,30 +92,32 @@ class CompileArtifactWarmupCache(WarmupCache):
             self._store_sources = [STORE_BACKENDS[name]() for name in self._store_names]
         return self._store_sources
 
-    def adopt_before_load(self, daemon: "WeightCacheDaemon", transport: "SeedTransport") -> None:
-        if not self.roots or not self.store_sources:
+    def pull_before_load(self, transport: "SeedTransport | None") -> None:
+        if not self.roots or not self.store_sources or self._sonar_config is None:
             return
         # Named before loading: loading and warmup mutate the config.
-        self._key = self.bundle_key(daemon)
+        self._key = self.bundle_key()
         # Shared stores come before D2D: they need no live source.
         if self.adopt_from_stores(self._key):
             return
-        if daemon.seed_config.source is None:
+        if transport is None or transport.source is None:
             return
-        deadline = time.monotonic() + 300.0
+        if self._adopt_timeout_s <= 0:
+            transport.adopt(self, None)
+            return
+        deadline = time.monotonic() + self._adopt_timeout_s
         while time.monotonic() < deadline:
-            response = transport.request({"kind": self.kind, **self.request_params(daemon)})
+            response = transport.request({"kind": self.kind, **self.request_params(None)})
             if response is not None and response.get("status") == "ok":
                 try:
                     payload = self.validate_payload(response.get("payload"))
-                    self.install(daemon, payload)
+                    self.install(None, payload)
                 except Exception as error:
                     logger.warning(
                         "Cannot install remote compile cache; using local loading: %s",
                         error,
                     )
                     return
-                self._payload = payload
                 logger.info("Adopted remote compile cache before model loading")
                 return
             if response is not None and response.get("status") == "miss":
@@ -113,22 +128,23 @@ class CompileArtifactWarmupCache(WarmupCache):
             time.sleep(1.0)
         logger.warning("Timed out waiting for the source compile cache; using local loading")
 
-    def bundle_key(self, daemon: "WeightCacheDaemon") -> str:
+    def bundle_key(self) -> str:
         """The key naming this rank's bundle in every shared store.
 
-        It covers what decides the compiled outputs, so a daemon that has
+        It covers what decides the compiled outputs, so a peer that has
         compiled nothing yet can name the bundle of an earlier generation.
         """
-        sonar_config = daemon.sonar_config
+        sonar_config = self._sonar_config
+        assert sonar_config is not None
         factors = {
             "config": sonar_config.compile_factors(),
             # A bundle only installs into the roots it was published from.
             "roots": sorted(self.roots),
             "toolchain": _toolchain_factors(self.roots),
             "aiter_gemm_warmup": (sonar_config.kernel_config.enable_rocm_aiter_gemm_warmup),
-            "rank": daemon.global_rank,
-            "is_draft": daemon.is_draft,
-            "device": current_platform.get_device_name(daemon.device_index),
+            "rank": self._global_rank,
+            "is_draft": self._is_draft,
+            "device": current_platform.get_device_name(self._device_index),
             "torch": torch.__version__,
         }
         return artifact_key(self.kind, hash_factors(factors), "bundle.tar")
@@ -152,32 +168,9 @@ class CompileArtifactWarmupCache(WarmupCache):
             return True
         return False
 
-    def warmup(self, daemon: "WeightCacheDaemon", transport: "SeedTransport") -> None:
-        if self._key is None:
-            return
-        # Every rank runs the warmup, adopted or not: its forwards are
-        # collective. Over an adopted bundle they hit the cache.
-        self._compile(daemon)
-        if self._payload is None:
+    def push(self) -> None:
+        if self._key is not None and self._payload is None:
             self.prepare(self._key)
-
-    def _compile(self, daemon: "WeightCacheDaemon") -> None:
-        """Run the kernel warmups that compile into the cache roots.
-
-        FlashInfer's outputs come from the preceding FlashInfer warmup.
-        """
-        sonar_config = daemon.sonar_config
-        if (
-            "triton-cache" not in self.roots
-            or not sonar_config.kernel_config.enable_rocm_aiter_gemm_warmup
-            or is_draft_model_cacheable(sonar_config.speculative_config)
-        ):
-            return
-        from sonar.model_executor.warmup.kernel_warmup import rocm_aiter_gemm_warmup
-
-        with warmup_runner(daemon) as runner:
-            # The runner requires skip_attn when no KV cache exists
-            rocm_aiter_gemm_warmup(runner, skip_attn=True)
 
     def prepare(self, key: str) -> None:
         """Bundle the cache roots and publish them under `key`."""
@@ -251,5 +244,6 @@ class CompileArtifactWarmupCache(WarmupCache):
             if hashlib.sha256(bundle).hexdigest() != payload["sha256"]:
                 raise ValueError("compiled cache bundle checksum mismatch")
             _install(bundle, self.roots)
+            self._payload = payload
             return
         raise RuntimeError("compiled cache bundle is missing from every shared store")

@@ -7,14 +7,20 @@ from typing import TYPE_CHECKING
 from sonar.preload.transport import Seedable
 
 if TYPE_CHECKING:
-    from sonar.preload.daemon import WeightCacheDaemon
+    import torch
+
     from sonar.preload.transport import SeedTransport
 
 
+# TODO(Isotr0py, liusy58): Split CompileArtifactWarmupCache out of WarmupCache.
 class WarmupCache(Seedable):
-    """One daemon warmup cache and its cache-specific D2D semantics."""
+    """One warmup cache shared across peers (daemons or engines)."""
 
-    def adopt_before_load(self, daemon: "WeightCacheDaemon", transport: "SeedTransport") -> None:
-        pass
+    def pull_before_load(self, transport: "SeedTransport | None") -> None:
+        """Pull artifacts that must be in place before model loading."""
 
-    def warmup(self, daemon: "WeightCacheDaemon", transport: "SeedTransport") -> None: ...
+    def pull_before_warmup(self, transport: "SeedTransport | None", model: "torch.nn.Module") -> None:
+        """Pull artifacts keyed on the loaded model before kernel warmup."""
+
+    def push(self) -> None:
+        """Push warmed-up artifacts to shared stores."""

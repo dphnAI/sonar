@@ -116,6 +116,9 @@ from sonar.distributed.device_communicators.flashinfer_all_reduce import (
 from sonar.logger import configure_logging, init_logger
 from sonar.model_executor.model_loader import get_model_loader
 from sonar.model_executor.model_loader.utils import process_weights_after_loading
+from sonar.model_executor.warmup.flashinfer_autotune_cache import (
+    is_flashinfer_autotune_enabled,
+)
 from sonar.platforms import current_platform
 from sonar.preload.ipc_backends.base import StorageEntry, StorageRecord
 from sonar.preload.ipc_backends.memfd_storage import collect_shared_host_entries
@@ -143,10 +146,8 @@ from sonar.preload.utils import (
     exported_weight_bytes,
     format_daemon_role,
     is_draft_model_cacheable,
+    warmup_runner,
 )
-from sonar.preload.warmup_cache.base import WarmupCache
-from sonar.preload.warmup_cache.compiled import CompileArtifactWarmupCache
-from sonar.preload.warmup_cache.flashinfer_autotune import FlashInferWarmupCache
 from sonar.preload.weight_seed.seed import WEIGHT_COPY_LEASE_TIMEOUT_S
 from sonar.preload.weight_seed.utils import build_manifest
 from sonar.utils.mem_utils import format_gib
@@ -182,10 +183,6 @@ class WeightCacheDaemon:
             raise ValueError("The weight cache daemon does not support EPLB.")
         self.seed_config = seed_config or SeedConfig()
         warmup_cache_stores = tuple(warmup_cache_stores)
-        self.warmup_caches: list[WarmupCache] = [
-            FlashInferWarmupCache(warmup_cache_stores),
-            CompileArtifactWarmupCache(warmup_cache_stores),
-        ]
         self.tp_size = parallel_config.tensor_parallel_size
         self.pp_size = parallel_config.pipeline_parallel_size
         ranks_per_dp = self.pp_size * self.tp_size
@@ -228,6 +225,7 @@ class WeightCacheDaemon:
         self.state: WeightCacheState | None = None
         # Engine watch connections, held open for the daemon's lifetime.
         self._watchers: list[socket.socket] = []
+        self._warmup_cache_stores = warmup_cache_stores
         # Fingerprint before loading: process_weights_after_loading may
         # mutate hf_config.quantization_config.
         self.model_share = ModelShareEngine(
@@ -239,15 +237,45 @@ class WeightCacheDaemon:
             device_index=self.device_index,
             is_draft=is_draft,
             ipc_backend=self.backend,
-            extra_seedables=self.warmup_caches,
+            warmup_cache_stores=warmup_cache_stores,
+            compile_cache_adopt_timeout_s=300.0,
         )
         self.cache_key = self.model_share.cache_key
         self.d2d = self.model_share.transport
 
     def warmup(self) -> None:
-        """Run each warmup cache's pass (adopting remote caches via D2D)."""
-        for cache in self.warmup_caches:
-            cache.warmup(self, self.d2d)
+        """Pull warmup caches, run daemon kernel warmups, and push caches."""
+        assert self.model is not None
+        sonar_config = self.sonar_config
+        allow_warmup = not is_draft_model_cacheable(sonar_config.speculative_config)
+        run_flashinfer = allow_warmup and is_flashinfer_autotune_enabled(sonar_config)
+        run_aiter = (
+            allow_warmup
+            and bool(self._warmup_cache_stores)
+            and current_platform.is_rocm()
+            and bool(os.environ.get("TRITON_CACHE_DIR"))
+            and sonar_config.kernel_config.enable_rocm_aiter_gemm_warmup
+        )
+        if run_flashinfer or run_aiter:
+            from sonar.model_executor.warmup.kernel_warmup import (
+                flashinfer_autotune,
+                rocm_aiter_gemm_warmup,
+            )
+
+            with warmup_runner(self) as runner:
+                if run_flashinfer:
+                    self.model_share.pull_before_warmup(self.model)
+                    # The runner requires skip_attn when no KV cache exists.
+                    flashinfer_autotune(runner, skip_attn=True)
+                    logger.info(
+                        "Weight cache %s daemon rank %d tuned FlashInfer; the tuned "
+                        "configs are in the on-disk autotune cache",
+                        self.role,
+                        self.global_rank,
+                    )
+                if run_aiter:
+                    rocm_aiter_gemm_warmup(runner, skip_attn=True)
+        self.model_share.push_warmup_caches()
 
     def load_model(self) -> None:
         torch.accelerator.set_device_index(self.device_index)
@@ -266,8 +294,7 @@ class WeightCacheDaemon:
             with set_current_sonar_config(self.sonar_config):
                 ensure_model_parallel_initialized(self.tp_size, self.pp_size)
             return
-        for cache in self.warmup_caches:
-            cache.adopt_before_load(self, self.d2d)
+        self.model_share.pull_before_load()
         with set_current_sonar_config(self.sonar_config):
             ensure_model_parallel_initialized(self.tp_size, self.pp_size)
             with single_pp_stage() if self.is_draft else contextlib.nullcontext():

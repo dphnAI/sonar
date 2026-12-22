@@ -20,6 +20,8 @@ from sonar.config.utils import hash_config, hash_factors, normalize_value
 from sonar.logger import init_logger
 
 if TYPE_CHECKING:
+    import torch
+
     from sonar.distributed.parallel_state import GroupCoordinator
     from sonar.v1.worker.gpu.model_runner import GPUModelRunner
 
@@ -59,23 +61,19 @@ def _flashinfer_identity() -> object:
     return _collect_metadata()
 
 
-def flashinfer_autotune_skip_ops(runner: "GPUModelRunner") -> set[str] | None:
+def _flashinfer_autotune_skip_ops(sonar_config: SonarConfig, model: "torch.nn.Module") -> set[str] | None:
     if envs.SONAR_FLASHINFER_AUTOTUNE_SKIP_OPS is not None:
         return set(envs.SONAR_FLASHINFER_AUTOTUNE_SKIP_OPS) or None
 
     from sonar.model_executor.kernels.linear import FlashInferCuteDslNvFp4LinearKernel
 
     skip_ops: set[str] = set()
-    model_config = runner.sonar_config.model_config
-    if (
-        runner.sonar_config.cache_config.enable_extensible_kv_cache
-        and model_config is not None
-        and model_config.use_mla
-    ):
+    model_config = sonar_config.model_config
+    if sonar_config.cache_config.enable_extensible_kv_cache and model_config is not None and model_config.use_mla:
         # The trtllm-gen MLA decode sweep reads arbitrary block ids, which
         # an extensible KV cache has not committed yet.
         skip_ops.add("trtllm_batch_decode_mla")
-    for module in runner.get_model().modules():
+    for module in model.modules():
         for holder_name in ("quant_method", "scheme"):
             kernel = getattr(getattr(module, holder_name, None), "kernel", None)
             # CuTe-DSL mm_fp4 tuning JIT-compiles every tactic and its
@@ -84,6 +82,10 @@ def flashinfer_autotune_skip_ops(runner: "GPUModelRunner") -> set[str] | None:
             if isinstance(kernel, FlashInferCuteDslNvFp4LinearKernel):
                 skip_ops.add("fp4_gemm")
     return skip_ops or None
+
+
+def flashinfer_autotune_skip_ops(runner: "GPUModelRunner") -> set[str] | None:
+    return _flashinfer_autotune_skip_ops(runner.sonar_config, runner.get_model())
 
 
 def _flashinfer_mm_encoder_autotune_hash(mm_config: MultiModalConfig, *, enable_chunked_prefill: bool) -> str:
@@ -132,10 +134,9 @@ def _normalize_config_factors_for_hash(sonar_config: SonarConfig, factors: dict[
             model_factors.pop(name, None)
 
 
-def flashinfer_autotune_cache_hash(runner: "GPUModelRunner") -> str:
+def flashinfer_autotune_config_hash(sonar_config: SonarConfig, model: "torch.nn.Module") -> str:
     from sonar.model_executor.layers.fused_moe.routed_experts import RoutedExperts
 
-    sonar_config: SonarConfig = runner.sonar_config
     parallel_config = _normalize_parallel_config_for_hash(sonar_config.parallel_config)
     if parallel_config is not sonar_config.parallel_config:
         sonar_config = replace(sonar_config, parallel_config=parallel_config)
@@ -154,15 +155,19 @@ def flashinfer_autotune_cache_hash(runner: "GPUModelRunner") -> str:
         sonar_config.parallel_config.data_parallel_size > 1
         and envs.SONAR_MOE_SKIP_PADDING
         and not envs.SONAR_MOE_ROUTING_SIMULATION_STRATEGY
-        and any(isinstance(m, RoutedExperts) and m.supports_precomputed_routing for m in runner.get_model().modules())
+        and any(isinstance(m, RoutedExperts) and m.supports_precomputed_routing for m in model.modules())
     ):
         factors = {**factors, "moe_routed": True}
     factors = {
         **factors,
         "flashinfer": _flashinfer_identity(),
-        "skip_ops": sorted(flashinfer_autotune_skip_ops(runner) or ()),
+        "skip_ops": sorted(_flashinfer_autotune_skip_ops(sonar_config, model) or ()),
     }
     return hash_factors(factors)
+
+
+def flashinfer_autotune_cache_hash(runner: "GPUModelRunner") -> str:
+    return flashinfer_autotune_config_hash(runner.sonar_config, runner.get_model())
 
 
 def flashinfer_autotune_root() -> Path:
@@ -201,17 +206,28 @@ def resolve_rank_flashinfer_autotune_file(runner: "GPUModelRunner") -> Path:
     return path.with_name(flashinfer_autotune_filename(dp_rank, get_world_group().rank_in_group))
 
 
-def use_flashinfer_autotune_v2(runner: "GPUModelRunner") -> bool:
+def is_flashinfer_autotune_enabled(sonar_config: SonarConfig) -> bool:
+    from sonar.platforms import current_platform
+    from sonar.utils.flashinfer import has_flashinfer
+
+    return (
+        sonar_config.kernel_config.enable_flashinfer_autotune
+        and has_flashinfer()
+        and current_platform.has_device_capability(90)
+    )
+
+
+def is_flashinfer_autotune_v2_enabled(sonar_config: SonarConfig) -> bool:
     from sonar.distributed.parallel_state import get_node_count, get_world_group
     from sonar.utils.flashinfer import has_flashinfer_autotune_v2
 
     # Elastic EP transfers tuning state to joining workers with v1
     # save_configs/load_configs, which do not export managed-store winners.
-    if runner.sonar_config.parallel_config.enable_elastic_ep:
+    if sonar_config.parallel_config.enable_elastic_ep:
         return False
     # PP stages profile independently. Keep their group-scoped v1 files until
     # managed-cache reads and publishes can be isolated across tuning groups.
-    if runner.sonar_config.parallel_config.pipeline_parallel_size > 1:
+    if sonar_config.parallel_config.pipeline_parallel_size > 1:
         return False
     if not has_flashinfer_autotune_v2():
         return False
@@ -234,6 +250,10 @@ def use_flashinfer_autotune_v2(runner: "GPUModelRunner") -> bool:
         )
         return False
     return True
+
+
+def use_flashinfer_autotune_v2(runner: "GPUModelRunner") -> bool:
+    return is_flashinfer_autotune_v2_enabled(runner.sonar_config)
 
 
 def resolve_flashinfer_autotune_v2_root() -> Path | None:
