@@ -265,7 +265,7 @@ class ReqMeta:
 
     can_save: bool | None = None
     load_spec: LoadSpec | None = None
-    current_event: torch.cuda.Event | None = None
+    current_event: torch.Event | None = None
 
     token_ids: list[int] | None = None
     # Absolute request offset represented by token_ids[0].
@@ -331,7 +331,7 @@ class ReqMeta:
         )
         skip_save = skip_save or (num_tokens_to_save < chunk_boundary and not publish_tail)
         # A ReqMeta must never carry both a save AND a load.
-        # The save would also be wasted work — the bytes are being looked up
+        # The save would also be wasted work - the bytes are being looked up
         # in the store right now. Later cached_reqs steps save new tokens
         # normally.
         if load_spec is not None and load_spec.can_load:
