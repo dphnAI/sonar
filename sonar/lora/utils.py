@@ -32,6 +32,8 @@ from sonar.lora.layers import (
     MergedQKVParallelLinearWithShardedLoRA,
     MLAKVBProjWithLoRA,
     MLAKVBProjWithShardedLoRA,
+    MuseSparkQKVOGateWithLoRA,
+    MuseSparkQKVOGateWithShardedLoRA,
     QKVParallelLinearWithLoRA,
     QKVParallelLinearWithShardedLoRA,
     ReplicatedLinearWithLoRA,
@@ -90,6 +92,8 @@ _all_lora_classes: tuple[type[BaseLayerWithLoRA], ...] = (
     Glm5NextIndexerWkWeightsWithLoRA,
     MLAKVBProjWithLoRA,
     MLAKVBProjWithShardedLoRA,
+    MuseSparkQKVOGateWithLoRA,
+    MuseSparkQKVOGateWithShardedLoRA,
     VocabParallelEmbeddingWithLoRA,
     ColumnParallelLinearWithLoRA,
     MergedColumnParallelLinearWithLoRA,
@@ -411,6 +415,10 @@ def process_packed_modules_mapping(
         # enable_mixed_moe_lora_format (so 3D models can also load 2D
         # adapters through FusedMoEWithLoRA).
         if enable_moe_shared_loras:
+            # Shared MoE adapters store one pre-stacked tensor per
+            # expert-projection (experts.w1/w2/w3) rather than a per-expert
+            # tensor list, so the packed mapping references the three stack
+            # names directly (drives expected_lora_modules and the packing).
             packed_modules_mapping["experts"] = [
                 "experts.w1",
                 "experts.w2",

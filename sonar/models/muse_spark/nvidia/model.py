@@ -49,7 +49,7 @@ except (ImportError, AttributeError):  # pragma: no cover - optional FlashInfer 
 import sonar.envs as envs
 from sonar import _custom_ops as ops
 from sonar.compilation.decorators import ignore_torch_compile
-from sonar.config import CacheConfig, SonarConfig
+from sonar.config import CacheConfig, LoRAConfig, SonarConfig
 from sonar.distributed import (
     get_ep_group,
     get_pp_group,
@@ -59,6 +59,7 @@ from sonar.distributed import (
     tensor_model_parallel_all_reduce,
 )
 from sonar.logger import init_logger
+from sonar.lora.layers.base import BaseLayerWithLoRA
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.fused_moe import FusedMoEFactory, GateLinear
 from sonar.model_executor.layers.fused_moe.router.base_router import get_moe_padding_mask
@@ -1174,7 +1175,8 @@ class MuseSparkAttention(nn.Module):
     def can_fuse_sp_gather(self, x: torch.Tensor) -> bool:
         """Whether the sequence all-gather can be fused into the QKV GEMM."""
         return (
-            isinstance(self.qkv_proj.quant_method, UnquantizedLinearMethod)
+            not isinstance(self.qkv_proj, BaseLayerWithLoRA)
+            and isinstance(self.qkv_proj.quant_method, UnquantizedLinearMethod)
             and self.qkv_proj.bias is None
             and can_sp_all_gather_matmul(x, self.qkv_proj.weight)
         )
@@ -1805,11 +1807,21 @@ class MuseSparkForCausalLM(LlamaForCausalLM, SupportsLoRA, MixtureOfExperts):
     )
 
     packed_modules_mapping = {
-        "qkv_proj": ["q_proj", "k_proj", "v_proj"],
+        "qkv_proj": ["q_proj", "k_proj", "v_proj", "gate_proj"],
         "gate_up_proj": ["gate_proj", "up_proj"],
     }
 
     hf_to_sonar_mapper = WeightsMapper()
+
+    @staticmethod
+    def _configure_lora_targets(lora_config: LoRAConfig) -> None:
+        if lora_config.target_modules is None:
+            lora_config.target_modules = ["qkv_proj", "o_proj"]
+            logger.warning_once(
+                "Muse Spark does not support routed expert LoRA. Defaulting --lora-target-modules to qkv_proj o_proj."
+            )
+        elif any("experts" in name.split(".") for name in lora_config.target_modules):
+            raise ValueError("Muse Spark does not support routed expert LoRA.")
 
     def __init__(
         self,
@@ -1836,12 +1848,10 @@ class MuseSparkForCausalLM(LlamaForCausalLM, SupportsLoRA, MixtureOfExperts):
         if layer_type is None:
             layer_type = self.decoder_layer_cls
 
-        super().__init__(sonar_config=sonar_config, prefix=prefix, layer_type=layer_type)
+        if sonar_config.lora_config is not None:
+            self._configure_lora_targets(sonar_config.lora_config)
 
-        # qkv_proj fuses Q+K+V+OG, so LoRA must treat it as one module.
-        self.packed_modules_mapping = {  # type: ignore[misc]
-            k: v for k, v in self.packed_modules_mapping.items() if k != "qkv_proj"
-        }
+        super().__init__(sonar_config=sonar_config, prefix=prefix, layer_type=layer_type)
 
         self.metap_output_multiplier = config.output_multiplier
         self.output_soft_cap_temp = config.final_logit_softcapping
