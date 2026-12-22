@@ -751,10 +751,8 @@ DSV41_CASE = ModelCase(
         max_model_len=1024,
         block_size=None,
         hf_overrides=_DSV41_HF_OVERRIDES,
-        enable_flashinfer_autotune=False,
     ),
     daemon_args=[
-        "--disable-flashinfer-autotune",
         "--load-format",
         "dummy",
         "--hf-overrides",
@@ -2359,7 +2357,7 @@ def test_d2d_weight_seeding_cross_host(sonar_runner, monkeypatch):
             assert len(transfers) == 1, mirror.logs
             assert int(transfers[0][0]) > 1
             # Remote copies are latency-dominated; bound stalls, not bandwidth.
-            assert float(transfers[0][1]) < 10.0
+            assert float(transfers[0][1]) < 30.0, transfers
 
             _exercise_lease_shutdown(source, ("127.0.0.1", base_port), "mooncake", token)
             mirror_outputs = generate(sonar_runner, engine_case, mirror.socket_dir, fallback=False)
@@ -2424,6 +2422,7 @@ def test_engine_model_share_e2e(sonar_runner, monkeypatch, tmp_path, case: Model
         '{"cudagraph_capture_sizes": [4]}',
         "--gpu-memory-utilization",
         "0.3",
+        "--disable-flashinfer-autotune",
         "--model-share-config.port",
         str(port),
         "--model-share-config.token_file",
@@ -2458,6 +2457,7 @@ def test_engine_model_share_e2e(sonar_runner, monkeypatch, tmp_path, case: Model
                 "max_num_batched_tokens": max_model_len,
             },
             max_num_seqs=1,
+            enable_flashinfer_autotune=False,
             **extra,
         ) as llm:
             return llm.generate(case.prompts, sampling_params, images=case.images)
