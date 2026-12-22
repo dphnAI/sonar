@@ -1129,8 +1129,8 @@ class EngineCore:
     def execute_dummy_batch(self):
         self.model_executor.execute_dummy_batch()
 
-    def compute_weight_checksums(self) -> list[dict[str, str]]:
-        return self.collective_rpc("compute_weight_checksums")
+    def compute_weight_checksums(self, model: str = "target") -> list[dict[str, str]]:
+        return self.collective_rpc("compute_weight_checksums", args=(model,))
 
     def dphn_prove(self, request_id: str, nonce: str, output_token_ids: list[int]) -> list[dict[str, Any]]:
         """Return weight-only receipts from every model-parallel worker."""

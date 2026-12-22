@@ -29,6 +29,7 @@ from sonar.v1.fault_tolerance.utils import FaultToleranceRequest, FaultTolerance
 from sonar.v1.kv_hints import KvHintsEnvelope
 
 if TYPE_CHECKING:
+    from sonar.model_executor.model_loader.weight_checksum import WeightCheckerModel
     from sonar.v1.engine import PauseMode
 
 
