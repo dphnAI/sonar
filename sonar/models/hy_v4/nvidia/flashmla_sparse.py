@@ -259,7 +259,6 @@ class HYV4FlashMLASparseImpl(FlashMLASparseImpl):
         padded_num_heads = self._compute_fp8_decode_padded_heads(actual_num_heads)
         attn_sink = self._sinks_for_query(q, head_dim=2, kernel_heads=padded_num_heads)
 
-        # Pad query if needed (kernel only supports h_q = 64 or 128)
         if actual_num_heads < padded_num_heads:
             logger.warning_once(
                 f"Padding num_heads from {actual_num_heads} to {padded_num_heads} for FP8 sparse decode kernel"
