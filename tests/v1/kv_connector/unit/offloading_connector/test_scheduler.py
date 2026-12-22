@@ -6581,7 +6581,9 @@ def test_async_load_fences_block_writes(async_scheduling, layout, store_finishes
                 mamba_type=MambaAttentionBackendEnum.GDN_ATTN,
             ),
         )
-        prefix_tokens, producer_tokens = 8, 20
+        # The producer's prompt and first decode step (with MTP lookahead) fill
+        # the pool.
+        prefix_tokens, producer_tokens = 8, 17
     else:
         swa_spec = replace(spec, dtype=torch.bfloat16) if layout == "mixed-swa" else spec
         other_group = make_kv_cache_group(

@@ -16,7 +16,7 @@ from sonar.model_executor.layers.mamba.mamba_utils import (
 from sonar.platforms import current_platform
 from sonar.utils.gpu_sync_debug import gpu_sync_allowed
 from sonar.utils.torch_utils import async_tensor_h2d
-from sonar.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager
+from sonar.v1.core.kv_cache_manager import KVCacheManager
 from sonar.v1.core.sched.output import SchedulerOutput
 from sonar.v1.engine.core_client import InprocClient
 from sonar.v1.kv_cache_interface import KVCacheConfig
@@ -71,36 +71,8 @@ def get_fake_step_action_fn(original_step_action_fn: Callable):
 
 
 def get_fake_allocate_slots_fn(original_allocate_slots_fn: Callable):
-    def fake_allocate_slots_fn(
-        self: KVCacheManager,
-        request: Request,
-        num_new_tokens: int,
-        num_new_computed_tokens: int = 0,
-        new_computed_blocks: KVCacheBlocks | None = None,
-        num_lookahead_tokens: int = 0,
-        num_external_computed_tokens: int = 0,
-        delay_cache_blocks: bool = False,
-        num_encoder_tokens: int = 0,
-        full_sequence_must_fit: bool = False,
-        reserved_blocks: int = 0,
-        has_scheduled_reqs: bool = True,
-        skip_zeroing_group_ids: tuple[int, ...] = (),
-    ):
-        ret = original_allocate_slots_fn(
-            self,
-            request,
-            num_new_tokens,
-            num_new_computed_tokens,
-            new_computed_blocks,
-            num_lookahead_tokens,
-            num_external_computed_tokens,
-            delay_cache_blocks,
-            num_encoder_tokens,
-            full_sequence_must_fit,
-            reserved_blocks,
-            has_scheduled_reqs,
-            skip_zeroing_group_ids,
-        )
+    def fake_allocate_slots_fn(self: KVCacheManager, request: Request, *args, **kwargs):
+        ret = original_allocate_slots_fn(self, request, *args, **kwargs)
         if cur_step_action is not None:
             cur_block_ids = self.coordinator.single_type_managers[0].req_to_blocks[request.request_id]
             not_null_block_flags = [not block.is_null for block in cur_block_ids]

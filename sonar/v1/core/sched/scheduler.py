@@ -40,8 +40,6 @@ from sonar.multimodal.encoder_budget import MultiModalBudget
 from sonar.multimodal.inputs import MultiModalKwargsItem
 from sonar.multimodal.utils import get_mm_features_in_window
 from sonar.outputs import RequestError
-from sonar.utils.hashing import get_hash_fn_by_name
-from sonar.utils.math_utils import cdiv
 from sonar.v1.core.encoder_cache_manager import (
     EncoderCacheManager,
     EncoderDecoderCacheManager,
@@ -369,17 +367,8 @@ class Scheduler(SchedulerInterface):
             watermark=self.scheduler_config.watermark,
             enable_mamba_shared_prefix_checkpoint=(self.cache_config.enable_mamba_shared_prefix_checkpoint),
         )
-        # Mamba managers already account for their speculative state blocks.
-        num_spec_decode_tokens = 1 + self.num_spec_tokens + self.num_lookahead_tokens if self.num_spec_tokens else 0
-        self._spec_decode_step_blocks = sum(
-            cdiv(num_spec_decode_tokens, block_size)
-            for group, block_size in zip(
-                self.kv_cache_config.kv_cache_groups,
-                self.kv_cache_manager.group_block_sizes,
-                strict=True,
-            )
-            if not issubclass(group.manager_cls, MambaManager)
-        )
+        # Slots the first decode step adds past a request's full sequence.
+        self._decode_step_tokens = 1 + self.num_spec_tokens + self.num_lookahead_tokens if self.num_spec_tokens else 0
         # Bind after construction so connectors can access the cache manager.
         if self.connector is not None:
             self.connector.bind_kv_cache_manager(self.kv_cache_manager)
@@ -1566,14 +1555,14 @@ class Scheduler(SchedulerInterface):
                 if self.is_encoder_decoder and request.has_encoder_inputs and encoder_inputs_to_schedule:
                     num_encoder_tokens = sum(request.get_num_encoder_embeds(i) for i in encoder_inputs_to_schedule)
 
+                # Sharing blocks another request would recycle raises its
+                # remaining blocks.
+                num_recyclable_hit_blocks = self.kv_cache_manager.num_recyclable_hit_blocks(new_computed_blocks)
                 reserved_blocks = 0
                 if load_kv_async:
-                    # An async load holds its blocks for the whole transfer with
-                    # no forward progress and isn't preemptible here. Admit it
-                    # only if it fits in (free - other in-flight reservations)
-                    # plus its own spec decode step blocks, to avoid deadlock and
-                    # predictable preemptions.
-                    reserved_blocks = self._inflight_prefill_reserved_blocks() + self._spec_decode_step_blocks
+                    # An async load can't be preempted, so its full sequence
+                    # must fit beside the other in-flight prefills' reservations.
+                    reserved_blocks = self._inflight_prefill_reserved_blocks() + num_recyclable_hit_blocks
 
                 if self.mamba_prefill_export:
                     self._finalize_prefill_export(request, num_computed_tokens, num_new_tokens)
@@ -1595,9 +1584,10 @@ class Scheduler(SchedulerInterface):
                         else ()
                     ),
                     num_encoder_tokens=num_encoder_tokens,
-                    full_sequence_must_fit=self.scheduler_reserve_full_isl,
+                    full_sequence_must_fit=self.scheduler_reserve_full_isl or load_kv_async,
                     reserved_blocks=reserved_blocks,
                     has_scheduled_reqs=bool(self.running),
+                    num_decode_step_tokens=self._decode_step_tokens,
                 )
 
                 if new_blocks is None:
@@ -1609,6 +1599,10 @@ class Scheduler(SchedulerInterface):
                         self.encoder_cache_manager.free(request)
                     stopped_on_kv = True
                     break
+
+                if num_recyclable_hit_blocks:
+                    for parked in self._parked_reservations:
+                        self._reserve_parked(parked)
 
                 # KVTransfer: the connector uses this info to determine
                 # if a load is needed. Note that
@@ -3831,8 +3825,7 @@ class Scheduler(SchedulerInterface):
 
     def _request_remaining_blocks(self, request: Request) -> int:
         """Blocks `request` still needs to hold its full sequence and be promoted."""
-        extra_tokens = 1 + self.num_spec_tokens + self.num_lookahead_tokens if self.num_spec_tokens else 0
-        return self.kv_cache_manager.get_request_remaining_blocks(request, num_extra_tokens=extra_tokens)
+        return self.kv_cache_manager.get_request_remaining_blocks(request, num_extra_tokens=self._decode_step_tokens)
 
     def _set_kv_fetch_stage(self, request: Request, stage: str | None) -> None:
         kv_fetch_stages = self._kv_fetch_stages
@@ -3852,7 +3845,7 @@ class Scheduler(SchedulerInterface):
 
     def _reserve_parked(self, request: Request) -> None:
         """Cache a parked async KV load's reservation. Set when parked and refreshed
-        at promotion, the only points where the load's held blocks change."""
+        when its held blocks change: at promotion, or when shared by a prefix hit."""
         if self.kv_cache_config.hisparse_host_num_blocks is not None:
             # HiSparse's depends on free host blocks, so it is summed on demand.
             self._inflight_prefills.add(request)

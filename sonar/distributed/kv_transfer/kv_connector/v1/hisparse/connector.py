@@ -92,12 +92,10 @@ class HiSparseConnectorScheduler:
         *,
         async_speculative: bool,
         draft_kv_lookahead: int = 0,
-        import_step_tokens: int = 0,
     ) -> None:
         self.coordinator: HiSparseCoordinator | None = None
         self.async_speculative = async_speculative
         self.draft_kv_lookahead = draft_kv_lookahead
-        self.import_step_tokens = import_step_tokens
         self.requests: dict[str, Request] = {}
 
     def bind_coordinator(self, coordinator: HiSparseCoordinator) -> None:
@@ -225,11 +223,6 @@ class HiSparseConnector(KVConnectorBase_V1, SupportsHMA):
                     sonar_config.scheduler_config.async_scheduling and speculative_config is not None
                 ),
                 draft_kv_lookahead=sonar_config.num_lookahead_tokens,
-                import_step_tokens=(
-                    1 + sonar_config.num_speculative_tokens + sonar_config.num_lookahead_tokens
-                    if sonar_config.num_speculative_tokens
-                    else 0
-                ),
             )
             max_model_len = sonar_config.model_config.max_model_len
             steady_concurrency = get_hisparse_steady_state_concurrency(sonar_config, kv_cache_config)
@@ -249,7 +242,6 @@ class HiSparseConnector(KVConnectorBase_V1, SupportsHMA):
         self.connector_scheduler.bind_coordinator(
             get_hisparse_coordinator(
                 kv_cache_manager,
-                import_step_tokens=self.connector_scheduler.import_step_tokens,
                 num_reprefillable_tokens=self._sonar_config.num_reprefillable_tokens,
             )
         )
