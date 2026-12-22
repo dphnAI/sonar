@@ -54,13 +54,11 @@ def main():
 
     sonar.entrypoints.cli.benchmark.main.maybe_exec_rust_bench()
 
-    # For 'sonar bench *' and the GPU-less 'sonar tokenizer': use CPU instead of
-    # UnspecifiedPlatform by default
-    if len(sys.argv) > 1 and sys.argv[1] in ("bench", "tokenizer"):
+    # These commands do not need a device: use CPU instead of UnspecifiedPlatform
+    if sys.argv[1:2] in (["bench"], ["collect-env"], ["download-kernels"]):
         logger.debug(
-            "%s command detected, must ensure current platform is not "
-            "UnspecifiedPlatform to avoid device type inference error",
-            sys.argv[1],
+            "Deviceless command detected, must ensure current platform is not "
+            "UnspecifiedPlatform to avoid device type inference error"
         )
         from sonar import platforms
 
