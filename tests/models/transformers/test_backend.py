@@ -29,6 +29,8 @@ from transformers.conversion_mapping import WeightConverter, WeightRenaming
 from sonar.config import (
     ModelConfig,
     ParallelConfig,
+    SchedulerConfig,
+    SpeculativeConfig,
     SonarConfig,
     SpeculativeConfig,
     set_current_sonar_config,
@@ -76,6 +78,7 @@ from sonar.model_executor.parameter import (
 from sonar.utils.torch_utils import set_default_torch_dtype
 
 from ...conftest import HfRunner, SonarRunner
+from ...single_rank_group import SingleRankGroup, override_parallel_groups
 from ...utils import create_new_process_for_each_test, multi_gpu_test, prep_prompts
 from ..registry import HF_EXAMPLE_MODELS
 from ..utils import check_embeddings_close, check_logprobs_close
@@ -1757,3 +1760,38 @@ def test_convert_weights_rejects_quantized_tensors_that_dont_split(module, dist_
 
     with pytest.raises(ValueError, match=f"Cannot split '{module}.weight_scale'"):
         list(convert([(f"{module}.weight_scale", torch.rand(5, 1))]))
+
+
+@create_new_process_for_each_test("spawn")
+@override_parallel_groups(SingleRankGroup())
+def test_forward_keeps_mrope_channels(tmp_path):
+    """Fill the position buffer to catch both undersizing and dropped channels."""
+    for model_type, arch, sections in (
+        ("qwen2_vl_text", "Qwen2VLTextModel", [16, 24, 24]),
+        ("hunyuan_vl_text", "HunYuanVLTextModel", [16, 16, 16, 16]),
+    ):
+        AutoConfig.for_model(
+            model_type,
+            architectures=[arch],
+            num_hidden_layers=0,
+            hidden_size=128,
+            num_attention_heads=1,
+            num_key_value_heads=1,
+            vocab_size=128,
+            pad_token_id=0,
+            rope_parameters={"rope_type": "default", "mrope_section": sections},
+        ).save_pretrained(tmp_path / model_type)
+        config = SonarConfig(
+            model_config=ModelConfig(
+                str(tmp_path / model_type),
+                model_impl="transformers",
+                dtype="float32",
+                enforce_eager=True,
+            ),
+            scheduler_config=SchedulerConfig.default_factory(max_num_batched_tokens=6, max_num_seqs=1),
+        )
+        with set_current_sonar_config(config), torch.device(config.device_config.device):
+            model = Base(sonar_config=config)
+            positions = torch.arange(len(sections) * 6).view(len(sections), 6)
+            model(None, positions, inputs_embeds=torch.ones(6, 128))
+            assert torch.equal(model.mrope_positions, positions.flatten()), model_type
