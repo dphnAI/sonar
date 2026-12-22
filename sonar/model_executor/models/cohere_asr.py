@@ -14,7 +14,7 @@ from transformers import BatchFeature, PreTrainedConfig
 
 from sonar import _custom_ops as ops
 from sonar.compilation.decorators import support_torch_compile
-from sonar.config import CacheConfig, ModelConfig, SonarConfig, SpeechToTextConfig
+from sonar.config import CacheConfig, ModelConfig, SpeechToTextConfig, SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.distributed import get_tensor_model_parallel_world_size
@@ -2797,7 +2797,10 @@ class CohereASRProcessingInfo(BaseProcessingInfo):
 
     def get_data_parser(self) -> MultiModalDataParser:
         feature_extractor = self.get_feature_extractor()
-        return MultiModalDataParser(target_sr=feature_extractor.sampling_rate)
+        return MultiModalDataParser(
+            target_sr=feature_extractor.sampling_rate,
+            target_channels=1,
+        )
 
     def get_feature_extractor(self, **kwargs: object) -> CohereASRFeatureExtractor:
         hf_processor = self.get_hf_processor(**kwargs)
