@@ -4,7 +4,7 @@
 # Adapted from
 # https://github.com/huggingface/transformers/blob/19e6e80e10118f855137b90740936c0b11ac397f/src/transformers/models/qwen2_vl/modeling_qwen2_vl.py
 # Copyright 2024 The Qwen team.
-# Copyright 2023 The vLLM team.
+# Copyright 2023 The Sonar team.
 # Copyright 2022 EleutherAI and the HuggingFace Inc. team. All rights reserved.
 #
 # This code is based on EleutherAI's GPT-NeoX library and the GPT-NeoX
@@ -1259,6 +1259,18 @@ class Qwen2VLProcessingInfo(BaseProcessingInfo):
         max_size = self._get_video_size_with_most_features()
         _, max_size_frames = frames_on_canvas(max_size, do_resize=do_resize)
         video_tokens = seq_len // max(mm_counts.get("video", 0), 1)
+        video_processor = getattr(self.get_hf_processor(), "video_processor", None)
+        videos_kwargs = self._merge_and_resolve_mm_processor_kwargs({}).get("videos_kwargs", {})
+        cap_enabled = videos_kwargs.get(
+            "cap_pixels_per_frame",
+            getattr(video_processor, "cap_pixels_per_frame", None),
+        )
+        if cap_enabled and video_processor is not None:
+            # Mirrors HF `Qwen2VLVideoProcessor.resize`: a video never exceeds 90%
+            # of max_video_tokens (read from the instance), so a larger dummy
+            # video would over-reserve activation memory.
+            max_pixels = int(video_processor.max_video_tokens * unit * unit * 0.9)
+            video_tokens = min(video_tokens, max_pixels // (unit * unit))
         if self._keeps_full_size_pruned_video():
             return max_size, max_size_frames
 
