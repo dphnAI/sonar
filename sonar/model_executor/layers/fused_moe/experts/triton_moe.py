@@ -194,8 +194,12 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
         activation_key: QuantKey | None,
     ) -> bool:
         # INT8 requires at least 7.5 (Turing) on CUDA. ROCm CDNA GPUs
-        # provide native INT8 matrix-core support. XPU uses the same Triton
-        # kernel with per-token or per-tensor activation quantization.
+        # (e.g. MI2xx/MI3xx/gfx950) provide native INT8 matrix-core support and
+        # the Triton int8_w8a8 fused MoE kernel handles them.
+        # XPU reaches the same Triton kernel through the same launcher, and both
+        # int8 activation-quant paths work there: per-token uses the Triton
+        # `per_token_quant_int8`, per-tensor resolves to the XPU branch of
+        # `scaled_int8_quant`, which is plain elementwise arithmetic.
         device_supports_int8 = (
             (current_platform.is_cuda() and current_platform.has_device_capability((7, 5)))
             or current_platform.is_rocm()
@@ -205,7 +209,9 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
         supported: list[tuple[QuantKey | None, QuantKey | None]] = [(None, None)]
         if device_supports_int8:
             supported += [
+                # per-channel weight + dynamic per-token activation
                 (kInt8StaticChannelSym, kInt8DynamicTokenSym),
+                # per-tensor weight + dynamic per-tensor activation
                 (kInt8StaticTensorSym, kInt8DynamicTensorSym),
                 (kInt8StaticChannelSym, kInt8StaticTensorSym),
                 (kInt8StaticTensorSym, kInt8StaticTensorSym),
@@ -555,8 +561,6 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
                     topk_ids=topk_ids,
                     topk_weights=topk_weights,
                     expert_map=expert_map,
-                    w1=w1,
-                    w2=w2,
                     num_tokens=num_tokens,
                     top_k_num=top_k_num,
                     add_inputs=False,
@@ -592,8 +596,6 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
                     topk_ids=topk_ids,
                     topk_weights=topk_weights,
                     expert_map=expert_map,
-                    w1=w1,
-                    w2=w2,
                     num_tokens=num_tokens,
                     top_k_num=top_k_num,
                 )
@@ -737,8 +739,6 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
                     num_tokens_post_padded_lora=num_tokens_post_padded_lora,
                     token_lora_mapping=token_lora_mapping,
                     num_tokens=num_tokens,
-                    w1=w1,
-                    w2=w2,
                     top_k_num=top_k_num,
                     add_inputs=False,
                 )
@@ -765,8 +765,6 @@ class TritonExperts(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
                     num_tokens_post_padded_lora=num_tokens_post_padded_lora,
                     token_lora_mapping=token_lora_mapping,
                     num_tokens=num_tokens,
-                    w1=w1,
-                    w2=w2,
                     top_k_num=top_k_num,
                 )
 
@@ -955,8 +953,6 @@ class TritonWNA16Experts(TritonExperts):
                 topk_ids=topk_ids,
                 topk_weights=topk_weights,
                 expert_map=expert_map,
-                w1=w1,
-                w2=w2,
                 num_tokens=num_tokens,
                 top_k_num=top_k_num,
             )
@@ -1004,8 +1000,6 @@ class TritonWNA16Experts(TritonExperts):
                 num_tokens_post_padded_lora=lora_meta[2],
                 token_lora_mapping=lora_meta[3],
                 num_tokens=num_tokens,
-                w1=w1,
-                w2=w2,
                 top_k_num=top_k_num,
             )
 

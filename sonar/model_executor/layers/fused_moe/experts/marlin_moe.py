@@ -303,7 +303,7 @@ def fused_marlin_moe(
     if global_num_experts == -1:
         global_num_experts = E
     else:
-        # Set M to estimated valid tokens per rank.
+        # Set M to estimated valid tokens per rank
         M = math.ceil(M * E / global_num_experts)
 
     # M block size selection logic
@@ -840,8 +840,6 @@ class MarlinExperts(LoRAExpertsMixin, MarlinExpertsBase):
                 topk_ids=topk_ids,
                 topk_weights=topk_weights,
                 expert_map=expert_map,
-                w1=w1,
-                w2=w2,
                 num_tokens=M,
                 top_k_num=top_k_num,
             )
@@ -879,8 +877,6 @@ class MarlinExperts(LoRAExpertsMixin, MarlinExpertsBase):
                 num_tokens_post_padded_lora=lora_state["npad"],
                 token_lora_mapping=lora_state["tlm"],
                 num_tokens=M,
-                w1=w1,
-                w2=w2,
                 top_k_num=top_k_num,
             )
             self.moe_sum(moe_out, out, topk_ids, expert_map)

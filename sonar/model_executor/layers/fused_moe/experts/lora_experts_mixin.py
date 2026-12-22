@@ -49,8 +49,6 @@ class LoRAExpertsMixin:
         topk_ids: torch.Tensor,
         topk_weights: torch.Tensor,
         expert_map: torch.Tensor | None,
-        w1: torch.Tensor,
-        w2: torch.Tensor,
         num_tokens: int,
         top_k_num: int,
         add_inputs: bool = True,
@@ -65,8 +63,16 @@ class LoRAExpertsMixin:
         w13_lora_a_stacked = lora_context.w13_lora_a_stacked
         w13_lora_b_stacked = lora_context.w13_lora_b_stacked
         if lora_context.enable_moe_shared_loras:
+            # w13 lora_A is shared across experts (collapsed expert-dim 1);
+            # broadcast to local_num_experts via a stride-0 view. The kernel
+            # derives num_experts from shape[1] and indexes via stride(1)==0.
             w13_lora_a_stacked = tuple(a.expand(-1, lora_context.local_num_experts, -1, -1) for a in w13_lora_a_stacked)
         if swap_w13_slices:
+            # The expand kernel writes slice j into the j-th half of y's last
+            # dim. Reversing the (gate, up) slice tuples makes it emit
+            # [up, gate] order directly -- used by the FlashInfer trtllm path,
+            # whose SwiGLU expects the up half first, to avoid an out-of-place
+            # concat swap afterwards.
             w13_lora_a_stacked = w13_lora_a_stacked[::-1]
             w13_lora_b_stacked = w13_lora_b_stacked[::-1]
         interleave_w13 = lora_context.w13_num_slices == 2 and self.moe_config.activation == MoEActivation.SWIGLUOAI
@@ -79,8 +85,6 @@ class LoRAExpertsMixin:
             topk_ids,
             topk_weights,
             expert_map,
-            w1,
-            w2,
             num_tokens,
             top_k_num,
             lora_context.max_loras,
@@ -116,14 +120,14 @@ class LoRAExpertsMixin:
         num_tokens_post_padded_lora: torch.Tensor | None,
         token_lora_mapping: torch.Tensor | None,
         num_tokens: int,
-        w1: torch.Tensor,
-        w2: torch.Tensor,
         top_k_num: int,
         add_inputs: bool = True,
         row_map: torch.Tensor | None = None,
     ) -> None:
         w2_lora_b_stacked = lora_context.w2_lora_b_stacked
         if lora_context.enable_moe_shared_loras:
+            # w2 lora_B is shared across experts (collapsed expert-dim 1);
+            # broadcast to local_num_experts via a stride-0 view.
             w2_lora_b_stacked = tuple(b.expand(-1, lora_context.local_num_experts, -1, -1) for b in w2_lora_b_stacked)
         lora_context.punica_wrapper.add_lora_w2(
             y,
@@ -136,8 +140,6 @@ class LoRAExpertsMixin:
             num_tokens_post_padded_lora,
             token_lora_mapping,
             num_tokens,
-            w1,
-            w2,
             top_k_num,
             lora_context.max_loras,
             lora_context.adapter_enabled,

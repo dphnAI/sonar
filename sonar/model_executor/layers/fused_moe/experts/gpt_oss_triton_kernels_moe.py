@@ -1403,8 +1403,6 @@ class UnfusedOAITritonExperts(LoRAExpertsMixin, BaseOAITritonExperts):
                     topk_ids=global_topk_ids,
                     topk_weights=topk_weights,
                     expert_map=expert_map,
-                    w1=w1,
-                    w2=w2,
                     num_tokens=M,
                     top_k_num=topk,
                 )
@@ -1446,8 +1444,6 @@ class UnfusedOAITritonExperts(LoRAExpertsMixin, BaseOAITritonExperts):
                     num_tokens_post_padded_lora=n_pad,
                     token_lora_mapping=t_map,
                     num_tokens=M,
-                    w1=w1,
-                    w2=w2,
                     top_k_num=topk,
                 )
                 down = down_tt[order]
@@ -1519,8 +1515,6 @@ class UnfusedOAITritonExperts(LoRAExpertsMixin, BaseOAITritonExperts):
                 topk_ids=global_topk_ids,
                 topk_weights=topk_weights,
                 expert_map=expert_map,
-                w1=w1,
-                w2=w2,
                 num_tokens=M,
                 top_k_num=topk,
             )
@@ -1560,8 +1554,6 @@ class UnfusedOAITritonExperts(LoRAExpertsMixin, BaseOAITritonExperts):
                 num_tokens_post_padded_lora=num_tokens_post_padded_lora,
                 token_lora_mapping=token_lora_mapping,
                 num_tokens=M,
-                w1=w1,
-                w2=w2,
                 top_k_num=topk,
             )
 
