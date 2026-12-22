@@ -5,6 +5,7 @@
 import inspect
 import time
 import warnings
+from collections.abc import Collection
 from contextlib import contextmanager, nullcontext
 from typing import Any, assert_never
 
@@ -199,7 +200,12 @@ def maybe_offload_embeddings(model: nn.Module, prefix: str) -> None:
             )
 
 
-def process_weights_after_loading(model: nn.Module, model_config: ModelConfig, target_device: torch.device) -> None:
+def process_weights_after_loading(
+    model: nn.Module,
+    model_config: ModelConfig,
+    target_device: torch.device,
+    skip: Collection[int] = (),
+) -> None:
     """Post-process loaded weights into runtime format.
 
     Under `weights_already_processed` (weight cache IPC loader), quant
@@ -225,6 +231,8 @@ def process_weights_after_loading(model: nn.Module, model_config: ModelConfig, t
     ckpt_modules = model.__dict__.get("_ckpt_modules")
     for name, module in ckpt_modules.items() if ckpt_modules else model.named_modules():
         quant_method = getattr(module, "quant_method", None)
+        if id(module) in skip:  # a direct reload left its weights out whole
+            continue
         if isinstance(quant_method, QuantizeMethodBase):
             if is_weights_pre_processed() and not quant_method.supports_pre_processed_weights:
                 raise RuntimeError(
