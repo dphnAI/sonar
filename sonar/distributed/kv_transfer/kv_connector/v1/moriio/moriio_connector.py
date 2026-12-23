@@ -126,6 +126,7 @@ from sonar.utils.network_utils import (
     make_zmq_path,
     make_zmq_socket,
 )
+from sonar.v1.attention.backends.utils import NULL_BLOCK_ID
 from sonar.v1.core.kv_cache_utils import is_mamba_group, resolve_dcp_kv_block_size
 from sonar.v1.core.sched.output import SchedulerOutput
 from sonar.v1.core.single_type_kv_cache_manager import (
@@ -137,6 +138,7 @@ from sonar.v1.core.single_type_kv_cache_manager import (
 from sonar.v1.kv_cache_interface import (
     AttentionSpec,
     KVCacheConfig,
+    KVCacheGroup,
     MambaSpec,
 )
 from sonar.v1.metrics.cache_hit_source import CacheHitSource
@@ -471,7 +473,7 @@ class MoRIIOConnector(KVConnectorBase_V1, SupportsHMA):
     ) -> tuple[bool, dict[str, Any] | None]:
         assert self.connector_scheduler is not None
         if self.connector_scheduler._has_mamba and self.connector_scheduler.mode == MoRIIOMode.READ:
-            attn_block_ids, mamba_block_groups = self.connector_scheduler.split_block_groups(block_ids)
+            attn_block_ids, mamba_block_groups = self.connector_scheduler.split_block_groups(block_ids, request=request)
             delay_free, params = self.connector_scheduler.request_finished(request, attn_block_ids, mamba_block_groups)
             return delay_free, params
         return self.connector_scheduler.request_finished(request, block_ids)
@@ -670,7 +672,6 @@ class MoRIIOConnectorScheduler:
         self._has_mamba = bool(self._mamba_group_ids)
         mamba_spec = None
         if self._has_mamba:
-            # READ drafters must share the target's attention groups (e.g. MTP).
             if not self._attn_group_ids:
                 raise MoRIIOError("MoRIIO hybrid transfer requires an attention group")
             mamba_specs = [
@@ -765,29 +766,22 @@ class MoRIIOConnectorScheduler:
         # Without Mamba, the WRITE-mode prompt-block clamp selects the same
         # prompt span on both peers for sliding-window groups too, so
         # speculative lookahead blocks no longer misalign them. The Mamba
-        # hybrid path keeps its own clamp, which this does not cover.
+        # hybrid path selects its sliding-window groups at the producer-computed
+        # prefix instead (_prompt_window_blocks).
         if (
             self.mode == MoRIIOMode.WRITE
             and sonar_config.speculative_config is not None
             and any(bps != 0 for bps in self.blocks_per_sw)
+            and self.kv_transfer_config.kv_role == "kv_producer"
+            and not getattr(sonar_config.speculative_config, "prefill_context_kv_only", False)
         ):
-            if self._has_mamba:
-                raise NotImplementedError(
-                    "MoRIIO with speculative decoding is not yet supported for "
-                    "sliding-window groups in Mamba hybrid models: the "
-                    "prompt-block clamp is only validated for full-attention "
-                    "KV groups there."
-                )
-            if self.kv_transfer_config.kv_role == "kv_producer" and not getattr(
-                sonar_config.speculative_config, "prefill_context_kv_only", False
-            ):
-                logger.warning(
-                    "MoRIIO WRITE with speculative decoding on a sliding-window "
-                    "model: set prefill_context_kv_only in the prefill "
-                    "instance's speculative config, so it reserves no "
-                    "lookahead KV slots and runs no drafts. The transfer "
-                    "drops lookahead blocks either way."
-                )
+            logger.warning(
+                "MoRIIO WRITE with speculative decoding on a sliding-window "
+                "model: set prefill_context_kv_only in the prefill "
+                "instance's speculative config, so it reserves no "
+                "lookahead KV slots and runs no drafts. The transfer "
+                "drops lookahead blocks either way."
+            )
         # In WRITE mode and chunked prefill, we perform the write after the last chunk.
         # Hence we need to track once we are in the last chunk. We do this by computing
         # len(block_ids[g]) * block_size[g] for a full attn group g, as hybrid groups
@@ -1193,7 +1187,9 @@ class MoRIIOConnectorScheduler:
                                 # the attention and recurrent-state suffixes
                                 # independently.
                                 block_ids = blocks.get_block_ids()
-                                attn_block_groups, mamba_block_groups = self.split_block_groups(block_ids)
+                                attn_block_groups, mamba_block_groups = self.split_block_groups(
+                                    block_ids, request=request
+                                )
                                 num_attn = len(attn_block_groups)
                                 if len(remote_block_ids) != num_attn + len(mamba_block_groups):
                                     raise MoRIIOError(
@@ -1432,11 +1428,11 @@ class MoRIIOConnectorScheduler:
         blocks: "KVCacheBlocks",
         block_notify_list: list[list[int]],
     ) -> list[int]:
-        """Per notified group, the leading blocks D's prefix cache holds: its
-        hashed blocks plus the null slots before a window's hit. P still writes
-        every Mamba state and ring buffer, and each group's last block."""
-        # 0: P writes the block, 1: null slot, 2: D's prefix-cache hit.
-        held = [[1 if b.is_null else 0 if b.block_hash is None else 2 for b in group] for group in blocks.blocks]
+        """Per notified group, the leading blocks P must not write: D's null
+        slots and prefix-cache hits. P still writes every Mamba state and ring
+        buffer, and each group's last block."""
+        # 1: P skips the block (a null slot or a prefix-cache hit), 0: writes it.
+        held = [[int(b.is_null or b.block_hash is not None) for b in group] for group in blocks.blocks]
         # Same group order and span start as _clamp_to_prompt_blocks: the
         # skip counts from the first notified block of each group.
         config = self.kv_cache_config
@@ -1444,6 +1440,11 @@ class MoRIIOConnectorScheduler:
         if self._has_mamba:
             groups = config.transfer_groups
             held = list(config.select_transfer_block_ids(held))
+            # Sliding-window groups start at the window (_prompt_window_blocks).
+            starts = [
+                self._prompt_window_span(req, g)[0] if issubclass(g.manager_cls, SlidingWindowManager) else 0
+                for g in groups
+            ]
         else:
             if len(held) != len(self.blocks_per_sw) and len(held) == len(config.kv_cache_groups):
                 held = list(config.select_transfer_block_ids(held))
@@ -1456,15 +1457,11 @@ class MoRIIOConnectorScheduler:
             if issubclass(group.manager_cls, (FullAttentionManager, SlidingWindowManager)):
                 flags = flags[start : start + max(len(notified) - 1, 0)]
                 num_skip = next((i for i, f in enumerate(flags) if not f), len(flags))
-                # Null slots alone are not a hit.
-                if 2 not in flags[:num_skip]:
-                    num_skip = 0
             skips.append(num_skip)
         return skips
 
     def _clamp_to_prompt_blocks(self, req: "Request", block_ids: BlockIds) -> BlockIds:
-        """Drop trailing speculative-lookahead blocks, keeping each attention
-        group's prompt blocks.
+        """Select prompt blocks for WRITE, excluding speculative lookahead.
 
         Args:
             req: Request being saved.
@@ -1475,7 +1472,9 @@ class MoRIIOConnectorScheduler:
             `_prompt_block_span`): full-attention groups keep their
             `ceil(num_prompt_tokens / block_size)` leading blocks; without
             Mamba, sliding-window groups keep the blocks from the decoder's
-            retained window up to the same end.
+            retained window up to the same end; grouped Mamba transfers
+            select sliding-window groups at the producer-computed prefix
+            (`_prompt_window_blocks`).
 
         """
         if self._has_mamba:
@@ -1488,6 +1487,8 @@ class MoRIIOConnectorScheduler:
                 config = group.manager_config
                 if isinstance(config.params, MambaManager.Params):
                     clamped_hybrid.append(clip_ssm_state_blocks(list(blocks), config.params.num_speculative_blocks))
+                elif issubclass(group.manager_cls, SlidingWindowManager):
+                    clamped_hybrid.append(self._prompt_window_blocks(req, group, list(blocks)))
                 else:
                     block_size = resolve_dcp_kv_block_size(group, dcp_size)
                     clamped_hybrid.append(list(blocks[: cdiv(req.num_prompt_tokens, block_size)]))
@@ -1511,6 +1512,18 @@ class MoRIIOConnectorScheduler:
                 clamped[g] = list(group_blocks[start:end])
                 changed = True
         return clamped if changed else block_ids
+
+    def _prompt_window_span(self, request: "Request", group: KVCacheGroup) -> tuple[int, int]:
+        computed = request.num_prompt_tokens
+        if not self.is_producer:
+            computed = max(1, computed - 1)
+        block_size = resolve_dcp_kv_block_size(group, self.sonar_config.parallel_config.decode_context_parallel_size)
+        start = max(0, computed - group.sliding_window_reach) // block_size
+        return start, cdiv(computed, block_size)
+
+    def _prompt_window_blocks(self, request: "Request", group: KVCacheGroup, blocks: list[int]) -> list[int]:
+        start, end = self._prompt_window_span(request, group)
+        return blocks[start:end]
 
     def _write_prompt_tokens(self, req: "Request") -> int:
         """Prompt tokens a non-Mamba WRITE transfers: all of them, or all
@@ -1730,7 +1743,10 @@ class MoRIIOConnectorScheduler:
         self.paths.clear()
 
     def split_block_groups(
-        self, block_ids: list[list[int]] | tuple[list[int], ...]
+        self,
+        block_ids: list[list[int]] | tuple[list[int], ...],
+        *,
+        request: "Request | None" = None,
     ) -> tuple[list[list[int]], list[list[int]]]:
         """Select transferable attention and Mamba block groups.
 
@@ -1743,7 +1759,16 @@ class MoRIIOConnectorScheduler:
         if not self._has_mamba:
             raise MoRIIOError("Mamba block groups requested for a non-hybrid model")
         # Also window-clips sliding-window attention groups.
-        transfer_block_ids = self.get_exchange_clipped_blocks(block_ids)
+        transfer_block_ids = list(self.get_exchange_clipped_blocks(block_ids))
+        if request is not None and self._is_hma_required and any(self.blocks_per_sw):
+            raw_blocks = self.kv_cache_config.select_transfer_block_ids(block_ids)
+            for group_id in self._attn_group_ids:
+                group = self.kv_cache_config.transfer_groups[group_id]
+                if not issubclass(group.manager_cls, SlidingWindowManager):
+                    continue
+                # Bound the window by P's computed prefix, not D's allocated
+                # lookahead tail. Otherwise equal-length lists can be shifted.
+                transfer_block_ids[group_id] = self._prompt_window_blocks(request, group, list(raw_blocks[group_id]))
         attn = [list(transfer_block_ids[group_id]) for group_id in self._attn_group_ids]
         mamba_groups = [
             clip_ssm_state_blocks(
@@ -1777,7 +1802,8 @@ class MoRIIOConnectorScheduler:
         prefill's full list, so read from the matching remote suffix. The
         decoder can instead have extra tail blocks for the locally recomputed
         final token and speculative slots; these have no remote source and are
-        not transferred.
+        not transferred. Neither are the decode's null slots (a drafter window's
+        prefix hit).
         """
         if len(local_block_ids) > len(remote_block_ids):
             extra_decode_blocks = len(local_block_ids) - len(remote_block_ids)
@@ -1790,7 +1816,8 @@ class MoRIIOConnectorScheduler:
             local_block_ids = local_block_ids[: len(remote_block_ids)]
         elif len(local_block_ids) < len(remote_block_ids):
             remote_block_ids = remote_block_ids[-len(local_block_ids) :] if local_block_ids else []
-        return local_block_ids, remote_block_ids
+        kept = [i for i, b in enumerate(local_block_ids) if b != NULL_BLOCK_ID]
+        return [local_block_ids[i] for i in kept], [remote_block_ids[i] for i in kept]
 
     def request_finished(
         self,
@@ -2565,7 +2592,7 @@ class MoRIIOConnectorWorker:
                     tp_size=self.world_size,
                     peer_tp_size=metadata.tp_size,
                 )
-                if self.mode == MoRIIOMode.WRITE:
+                if self.mode == MoRIIOMode.WRITE or self._has_mamba:
                     validate_peer_window_reaches(self.sliding_window_reaches, metadata.sliding_window_reaches)
             except ValueError as e:
                 raise HandshakeRefusedError(f"Cannot transfer KV with {expected_engine_id}: {e}") from e
