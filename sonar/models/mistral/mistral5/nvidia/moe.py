@@ -10,7 +10,14 @@ import torch
 from torch import nn
 from transformers import PreTrainedConfig
 
+from sonar import ir
 from sonar.config import SonarConfig
+from sonar.distributed import get_tp_group
+from sonar.model_executor.layers.fused_allreduce_gemma_rms_norm import (
+    _AR_RESIDUAL_RMS_NORM,
+    _can_use_flashinfer,
+    flashinfer_trtllm_fused_allreduce_norm,
+)
 from sonar.model_executor.layers.fused_moe import FusedMoEFactory, GateLinear
 from sonar.model_executor.layers.fused_moe.activation import MoEActivation
 from sonar.model_executor.layers.fused_moe.config import (
@@ -26,6 +33,7 @@ from sonar.models.mistral.mistral5.nvidia.mlp import ClampedReLU2FeedForward
 from sonar.models.mistral.mistral5.nvidia.sp_residual import local_router_logits
 from sonar.models.mistral.mistral5.nvidia.wide_residual import WideResidualReadout
 from sonar.triton_utils import tl, triton
+from sonar.utils.torch_utils import direct_register_custom_op
 
 RouterBiasSpace = Literal["logit", "score"]
 
@@ -174,6 +182,54 @@ def sigmoid_bias_routing(
     return topk_weights, topk_ids
 
 
+def _routed_allreduce_rms_norm(
+    hidden_states: torch.Tensor,
+    residual: torch.Tensor,
+    weight: torch.Tensor,
+    epsilon: float,
+) -> torch.Tensor:
+    """Compute `rms_norm(tp_all_reduce(hidden_states))`, fused with FlashInfer
+    when supported and falling back to plain all_reduce + rms_norm otherwise."""
+    group = get_tp_group()
+    ok, max_token_num = _can_use_flashinfer(hidden_states, group.world_size)
+    if not ok:
+        return ir.ops.rms_norm(group.all_reduce(hidden_states), weight, epsilon)
+    assert flashinfer_trtllm_fused_allreduce_norm is not None, (
+        "_can_use_flashinfer returned ok but flashinfer fused allreduce-rmsnorm is missing"
+    )
+    norm_out = torch.empty_like(hidden_states)
+    flashinfer_trtllm_fused_allreduce_norm(
+        allreduce_in=hidden_states,
+        residual=residual,
+        rms_gamma=weight,
+        rms_eps=epsilon,
+        world_size=group.world_size,
+        launch_with_pdl=True,
+        fp32_acc=True,
+        max_token_num=max_token_num,
+        pattern_code=_AR_RESIDUAL_RMS_NORM,
+        norm_out=norm_out,
+    )
+    return norm_out
+
+
+def _routed_allreduce_rms_norm_fake(
+    hidden_states: torch.Tensor,
+    residual: torch.Tensor,
+    weight: torch.Tensor,
+    epsilon: float,
+) -> torch.Tensor:
+    return torch.empty_like(hidden_states)
+
+
+direct_register_custom_op(
+    op_name="mistral5_allreduce_rms_norm",
+    op_func=_routed_allreduce_rms_norm,
+    mutates_args=["hidden_states", "residual"],
+    fake_impl=_routed_allreduce_rms_norm_fake,
+)
+
+
 class MistralLatentMoE(nn.Module):
     """Shortcut latent MoE with clamped squared-ReLU routed & shared experts."""
 
@@ -243,6 +299,13 @@ class MistralLatentMoE(nn.Module):
             assert bias_space == "score", f"{bias_space=} needs sigmoid scores"
             score_bias, routing_function = self.router_biases, None
 
+        parallel_config = sonar_config.parallel_config
+        self.fuse_routed_ar_norm = (
+            parallel_config.tensor_parallel_size > 1
+            and not parallel_config.enable_expert_parallel
+            and not parallel_config.use_sequence_parallel_moe
+            and bool(sonar_config.compilation_config.pass_config.fuse_allreduce_rms)
+        )
         self.experts = FusedMoEFactory(
             num_experts=num_experts,
             top_k=config.num_experts_per_tok,
@@ -260,7 +323,7 @@ class MistralLatentMoE(nn.Module):
             ckpt_names=("w1", "w2", None),
             routed_scale_mode=RoutedScaleMode.ROUTER,
             router_logits_dtype=torch.float32,
-            reduce_results=True,
+            reduce_results=not self.fuse_routed_ar_norm,
         )
         self.shared_experts = ClampedReLU2FeedForward(
             hidden_size=hidden_size,
@@ -289,8 +352,16 @@ class MistralLatentMoE(nn.Module):
             routed_input, _ = self.routed_expert_down_proj(down_proj_input)
         routed_output = self.experts(routed_input, router_logits)
         if scatter is not None:
-            routed_output = scatter(routed_output)
-        routed_output = self.routed_expert_norm(routed_output)
+            routed_output = self.routed_expert_norm(scatter(routed_output))
+        elif self.fuse_routed_ar_norm:
+            routed_output = torch.ops.sonar.mistral5_allreduce_rms_norm(
+                routed_output,
+                torch.zeros_like(routed_output),
+                self.routed_expert_norm.weight,
+                self.routed_expert_norm.variance_epsilon,
+            )
+        else:
+            routed_output = self.routed_expert_norm(routed_output)
         routed_output, _ = self.routed_expert_up_proj(routed_output)
         shared_output = self.shared_experts(ffn_input)
         return routed_output, shared_output
