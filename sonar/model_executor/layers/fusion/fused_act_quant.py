@@ -37,6 +37,9 @@ from sonar.model_executor.layers.fusion.relu2_fp8_quant import (
     relu_squared_static_fp8_quant,
 )
 from sonar.model_executor.layers.linear import LinearBase
+from sonar.model_executor.layers.quantization.utils.humming.act_quant import (
+    maybe_humming_act_quant,
+)
 from sonar.model_executor.layers.quantization.utils.quant_utils import (
     QuantKey,
     kFp8Dynamic128Sym,
@@ -146,7 +149,8 @@ def _silu_and_mul_nvfp4_dynamic(x: torch.Tensor, linear: LinearBase) -> Quantize
 
 
 # (activation module type, consumer input quantization key) -> fused producer.
-# Add a row for each supported manual producer.
+# Add a row for each supported manual producer. Combinations without a row fall
+# back to maybe_humming_act_quant when the consumer is a Humming linear.
 _FUSED_ACT_QUANT: dict[tuple[type, QuantKey], Callable] = {
     (SiluAndMul, kFp8StaticTensorSym): _silu_and_mul_fp8_static,
 }
@@ -291,4 +295,5 @@ def maybe_fused_act_quant(
         support = _FUSED_ACT_QUANT_SUPPORT.get(registry_key)
         if producer is not None and (support is None or support(act_fn, x, linear)):
             return producer(x, linear)
-    return act_fn(x)
+    fused = maybe_humming_act_quant(act_fn, x, linear)
+    return act_fn(x) if fused is None else fused
