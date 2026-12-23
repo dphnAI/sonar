@@ -255,6 +255,7 @@ mod tests {
                     tool_strict_level: Default::default(),
                     parallel_tool_calls: true,
                     answer: None,
+                    commentary: None,
                 };
                 let tool = create_tool(ToolParserContext {
                     tools: &tools,
@@ -446,7 +447,7 @@ mod tests {
             output.events,
             vec![
                 UnifiedParserEvent::Reasoning(pieces[1].clone()),
-                UnifiedParserEvent::Text(pieces[3].clone()),
+                UnifiedParserEvent::text(pieces[3].clone()),
             ]
         );
     }
@@ -505,7 +506,7 @@ mod tests {
                     .into_iter()
                     .collect(),
                 }),
-                UnifiedParserEvent::Text(chunk(4, "answer")),
+                UnifiedParserEvent::text(chunk(4, "answer")),
             ]
         );
     }
@@ -577,7 +578,7 @@ mod tests {
                     name = name.or(call.name);
                     arguments.push_str(&call.arguments);
                 }
-                UnifiedParserEvent::Text(text) => panic!("unexpected text {text:?}"),
+                UnifiedParserEvent::Text { text, .. } => panic!("unexpected text {text:?}"),
             }
         }
         assert_eq!(reasoning, "reason");
@@ -595,7 +596,7 @@ mod tests {
         assert!(matches!(error, crate::unified::UnifiedParserError::Tool(_)));
         assert_eq!(
             output.events,
-            vec![UnifiedParserEvent::Text(DecodedText::unattributed(
+            vec![UnifiedParserEvent::text(DecodedText::unattributed(
                 "committed"
             ))]
         );
@@ -678,6 +679,7 @@ mod tests {
             tool_strict_level: Default::default(),
             parallel_tool_calls: true,
             answer: None,
+            commentary: None,
         };
         let reasoning = Qwen3ReasoningParser::create(ReasoningParserContext {
             tokenizer: Arc::new(tokenizer()),
@@ -717,6 +719,7 @@ mod tests {
             tool_strict_level: Default::default(),
             parallel_tool_calls: true,
             answer: None,
+            commentary: None,
         };
         let visible = Format::const_string("answer");
 
@@ -760,6 +763,7 @@ mod tests {
             tool_strict_level: Default::default(),
             parallel_tool_calls: true,
             answer: None,
+            commentary: None,
         };
         let visible = Format::const_string("visible");
 
@@ -798,6 +802,7 @@ mod tests {
             tool_strict_level: Default::default(),
             parallel_tool_calls: true,
             answer: None,
+            commentary: None,
         };
         let tokenizer = Arc::new(tokenizer());
         let reasoning = Qwen3ReasoningParser::create(ReasoningParserContext {
@@ -876,6 +881,7 @@ mod tests {
             tool_strict_level: Default::default(),
             parallel_tool_calls: true,
             answer,
+            commentary: None,
         }
     }
 

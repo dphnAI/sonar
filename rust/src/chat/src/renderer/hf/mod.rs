@@ -520,7 +520,7 @@ fn to_template_message<'a>(
             let text_parts = content
                 .iter()
                 .filter_map(|block| match block {
-                    AssistantContentBlock::Text { text } => Some(ChatContentPart::text(text)),
+                    AssistantContentBlock::Text { text, .. } => Some(ChatContentPart::text(text)),
                     AssistantContentBlock::Reasoning { .. }
                     | AssistantContentBlock::ToolCall(_) => None,
                 })
@@ -1442,6 +1442,7 @@ mod tests {
                 ["a", "", "b"]
                     .map(|text| AssistantContentBlock::Text {
                         text: text.to_string(),
+                        phase: None,
                     })
                     .to_vec(),
             ),
@@ -1902,6 +1903,7 @@ mod tests {
             },
             AssistantContentBlock::Text {
                 text: "outer".to_string(),
+                phase: None,
             },
         ])]);
 
@@ -2145,6 +2147,7 @@ mod tests {
                 },
                 AssistantContentBlock::Text {
                     text: "Paris is the capital of France.".to_string(),
+                    phase: None,
                 },
             ]),
             ChatMessage::text(ChatRole::User, "Tell me about Paris more."),
@@ -2174,6 +2177,7 @@ mod tests {
                 },
                 AssistantContentBlock::Text {
                     text: "2".to_string(),
+                    phase: None,
                 },
             ]),
         ]);

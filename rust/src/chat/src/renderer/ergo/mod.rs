@@ -6,7 +6,7 @@
 //! A turn is `<label><ctrl0>body<ctrl100>`, turns are joined by a newline, and
 //! the generation header opens an assistant turn in reasoning.
 //!
-//! Port of `sonar/renderers/ergo.py::encode_ergo_messages`.
+//! Port of `vllm/renderers/ergo.py::encode_ergo_messages`.
 
 #[cfg(test)]
 mod tests;
@@ -150,7 +150,7 @@ impl ErgoChatRenderer {
                     for block in content {
                         match block {
                             AssistantContentBlock::Reasoning { text } => reasoning.push_str(text),
-                            AssistantContentBlock::Text { text: part } => text.push_str(part),
+                            AssistantContentBlock::Text { text: part, .. } => text.push_str(part),
                             AssistantContentBlock::ToolCall(call) => tool_calls.push(call),
                         }
                     }

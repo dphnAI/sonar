@@ -148,7 +148,7 @@ pub(super) fn special_tokenizer(
     SpecialTokenizer::new(tokenizer, dialect.template_tokens(), &GROUNDING_TOKENS)
 }
 
-/// Fill-in-the-middle prompt, as Sonar's Python `DeepseekV4Renderer` renders a
+/// Fill-in-the-middle prompt, as vLLM's Python `DeepseekV4Renderer` renders a
 /// completions `suffix`.
 pub(super) fn render_completion_suffix(prompt: &str, suffix: &str) -> String {
     format!("{FIM_BEGIN_TOKEN}{prompt}{FIM_HOLE_TOKEN}{suffix}{FIM_END_TOKEN}")
@@ -981,7 +981,7 @@ fn write_assistant_reasoning(out: &mut PromptWriter<'_>, content: &[AssistantCon
 /// blank line like any other content parts.
 fn write_assistant_text(out: &mut PromptWriter<'_>, content: &[AssistantContentBlock]) {
     let texts = content.iter().filter_map(|block| match block {
-        AssistantContentBlock::Text { text } => Some(text.as_str()),
+        AssistantContentBlock::Text { text, .. } => Some(text.as_str()),
         _ => None,
     });
     for (index, text) in texts.enumerate() {

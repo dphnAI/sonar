@@ -502,7 +502,7 @@ pub(crate) async fn chat_completion_chunk_stream(
                 if let Some(echo_text) = &echo {
                     yield_chunk!(block_delta_chunk(
                         &envelope,
-                        AssistantBlockKind::Text,
+                        AssistantBlockKind::Text { phase: None },
                         echo_text.clone(),
                     ));
                 }
@@ -763,7 +763,7 @@ impl PendingChatChunk {
     /// delta payload.
     fn push_block_delta(&mut self, kind: AssistantBlockKind, delta: String) {
         match kind {
-            AssistantBlockKind::Text => append_delta_text(&mut self.delta.content, delta),
+            AssistantBlockKind::Text { .. } => append_delta_text(&mut self.delta.content, delta),
             AssistantBlockKind::Reasoning => append_delta_text(&mut self.delta.reasoning, delta),
             AssistantBlockKind::ToolCall => {
                 unreachable!("tool calls must flow through dedicated tool-call chunks")
@@ -872,7 +872,7 @@ fn block_delta_chunk(
     delta: String,
 ) -> ChatCompletionStreamResponse {
     let delta = match kind {
-        AssistantBlockKind::Text => ChatMessageDelta {
+        AssistantBlockKind::Text { .. } => ChatMessageDelta {
             content: Some(delta),
             ..Default::default()
         },
@@ -1050,7 +1050,11 @@ mod tests {
     #[test]
     fn text_chunk_uses_content_only_delta() {
         let envelope = stream_envelope();
-        let chunk = block_delta_chunk(&envelope, AssistantBlockKind::Text, "hello".to_string());
+        let chunk = block_delta_chunk(
+            &envelope,
+            AssistantBlockKind::Text { phase: None },
+            "hello".to_string(),
+        );
         assert_eq!(chunk.choices[0].delta.role, None);
         assert_eq!(chunk.choices[0].delta.content.as_deref(), Some("hello"));
         assert_eq!(chunk.choices[0].delta.reasoning, None);
@@ -1147,11 +1151,11 @@ mod tests {
             }),
             Ok(ChatEvent::BlockStart {
                 index: 0,
-                kind: AssistantBlockKind::Text,
+                kind: AssistantBlockKind::Text { phase: None },
             }),
             Ok(ChatEvent::BlockDelta {
                 index: 0,
-                kind: AssistantBlockKind::Text,
+                kind: AssistantBlockKind::Text { phase: None },
                 delta: "hi".to_string(),
                 token_count: 0,
                 logprobs: Vec::new(),
@@ -1325,7 +1329,7 @@ mod tests {
             }),
             Ok(ChatEvent::BlockDelta {
                 index: 0,
-                kind: AssistantBlockKind::Text,
+                kind: AssistantBlockKind::Text { phase: None },
                 delta: "answer".to_string(),
                 token_count: 0,
                 logprobs: Vec::new(),
@@ -1397,7 +1401,7 @@ mod tests {
             }),
             Ok(ChatEvent::BlockDelta {
                 index: 1,
-                kind: AssistantBlockKind::Text,
+                kind: AssistantBlockKind::Text { phase: None },
                 delta: "answer".to_string(),
                 token_count: 0,
                 logprobs: Vec::new(),
@@ -1470,7 +1474,7 @@ mod tests {
             }),
             Ok(ChatEvent::BlockDelta {
                 index: 1,
-                kind: AssistantBlockKind::Text,
+                kind: AssistantBlockKind::Text { phase: None },
                 delta: "answer".to_string(),
                 token_count: 0,
                 logprobs: Vec::new(),
@@ -1589,11 +1593,11 @@ mod tests {
             }),
             Ok(ChatEvent::BlockStart {
                 index: 1,
-                kind: AssistantBlockKind::Text,
+                kind: AssistantBlockKind::Text { phase: None },
             }),
             Ok(ChatEvent::BlockDelta {
                 index: 1,
-                kind: AssistantBlockKind::Text,
+                kind: AssistantBlockKind::Text { phase: None },
                 delta: "answer".to_string(),
                 token_count: 0,
                 logprobs: Vec::new(),
@@ -1755,7 +1759,7 @@ mod tests {
             }),
             Ok(ChatEvent::BlockDelta {
                 index: 0,
-                kind: AssistantBlockKind::Text,
+                kind: AssistantBlockKind::Text { phase: None },
                 delta: "hi".to_string(),
                 token_count: 0,
                 logprobs: Vec::new(),
@@ -1841,7 +1845,7 @@ mod tests {
             }),
             Ok(ChatEvent::BlockDelta {
                 index: 1,
-                kind: AssistantBlockKind::Text,
+                kind: AssistantBlockKind::Text { phase: None },
                 delta: "answer".to_string(),
                 // The text delta's count must not go into reasoning usage.
                 token_count: 1,
@@ -2006,7 +2010,7 @@ mod tests {
                 }),
                 Ok(ChatEvent::BlockDelta {
                     index: 0,
-                    kind: AssistantBlockKind::Text,
+                    kind: AssistantBlockKind::Text { phase: None },
                     delta: "answer".to_string(),
                     token_count: 0,
                     logprobs: Vec::new(),
