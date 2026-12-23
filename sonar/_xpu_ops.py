@@ -64,7 +64,7 @@ else:
     _deepklox_sparse_mqa_meta = None  # type: ignore[assignment]
 
 # Only DeepKLOX's MHC kernels accept norm_weight/norm_eps; the
-# sonar-xpu-kernels fallback does not.
+# vllm-xpu-kernels fallback does not.
 MHC_FUSED_NORM_SUPPORTED = _DEEPKLOX_AVAILABLE
 
 if TYPE_CHECKING:
@@ -731,13 +731,35 @@ def _xpu_fused_input_norm_fake(
 _OPS_REGISTERED = False
 
 
+def _multimodal_rotary_embedding_impl(
+    positions: torch.Tensor,
+    query: torch.Tensor,
+    key: torch.Tensor,
+    head_size: int,
+    cos_sin_cache: torch.Tensor,
+    is_neox: bool,
+    mrope_section: list[int],
+    mrope_interleaved: bool,
+) -> None:
+    torch.ops._xpu_C.multimodal_rotary_embedding(
+        positions,
+        query,
+        key,
+        head_size,
+        cos_sin_cache,
+        is_neox,
+        mrope_section,
+        mrope_interleaved,
+    )
+
+
 class xpu_ops:
     @staticmethod
     @functools.cache
     def supports_fp8_compute() -> bool:
         """Whether the device computes FP8 natively (Xe3p: CRI, Nova Lake-P);
         older XPUs convert FP8 to 16-bit. False if the installed
-        sonar-xpu-kernels lacks the arch query."""
+        vllm-xpu-kernels lacks the arch query."""
         try:
             return bool(torch.ops._xpu_C.is_xe3p_arch())
         except (AttributeError, RuntimeError):
@@ -1491,6 +1513,12 @@ class xpu_ops:
                 op_name="xpu_fused_input_norm",
                 op_func=_xpu_fused_input_norm_impl,
                 fake_impl=_xpu_fused_input_norm_fake,
+            )
+
+            direct_register_custom_op(
+                op_name="xpu_multimodal_rotary_embedding",
+                op_func=_multimodal_rotary_embedding_impl,
+                mutates_args=["query", "key"],
             )
 
             _OPS_REGISTERED = True
