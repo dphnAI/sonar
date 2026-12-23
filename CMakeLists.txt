@@ -139,6 +139,7 @@ endif()
 define_extension_target(
   spinloop
   DESTINATION sonar
+  NO_TORCH
   LANGUAGE CXX
   SOURCES ${SONAR_SPINLOOP_EXT_SRC}
   COMPILE_FLAGS ${SPINLOOP_COMPILE_FLAGS}
@@ -153,6 +154,7 @@ define_extension_target(
 define_extension_target(
   fs_io_C
   DESTINATION sonar
+  NO_TORCH
   LANGUAGE CXX
   SOURCES csrc/fs_io.cpp
   USE_SABI 3.11
@@ -326,11 +328,16 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
   define_extension_target(
     cumem_allocator
     DESTINATION sonar
+    NO_TORCH
     LANGUAGE CXX
     SOURCES "csrc/cumem_allocator.cpp"
     LIBRARIES ${CUMEM_LIBS}
     USE_SABI 3.8
     WITH_SOABI)
+  if(SONAR_GPU_LANG STREQUAL "HIP")
+    target_compile_definitions(cumem_allocator PRIVATE USE_ROCM __HIP_PLATFORM_AMD__)
+    target_include_directories(cumem_allocator SYSTEM PRIVATE "${ROCM_PATH}/include")
+  endif()
 endif()
 
 # TORCH_TARGET_VERSION of _C_stable_libtorch, _moe_C_stable_libtorch and the

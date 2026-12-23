@@ -1072,7 +1072,6 @@ class precompiled_wheel_utils:
                             "sonar/_C_stable_libtorch.abi3.so",
                             "sonar/_moe_C_stable_libtorch.abi3.so",
                             "sonar/_flashmla_C.abi3.so",
-                            "sonar/_flashmla_extension_C.abi3.so",
                             "sonar/_flashkda_C.abi3.so",
                             "sonar/_sparse_flashmla_C.abi3.so",
                             "sonar/_deepselect_C.abi3.so",
@@ -1490,7 +1489,6 @@ if _is_cuda():
     if USE_PRECOMPILED_EXTENSIONS or (CUDA_HOME and get_nvcc_cuda_version() >= Version("12.9")):
         # These extensions are optional on unsupported GPU architectures.
         ext_modules.append(CMakeExtension(name="sonar._flashmla_C", optional=True))
-        ext_modules.append(CMakeExtension(name="sonar._flashmla_extension_C", optional=True))
         ext_modules.append(CMakeExtension(name="sonar._deepselect_C", optional=True))
         ext_modules.append(CMakeExtension(name="sonar._deep_gemm_C", optional=True))
     ext_modules.append(CMakeExtension(name="sonar._flashkda_C", optional=True))
