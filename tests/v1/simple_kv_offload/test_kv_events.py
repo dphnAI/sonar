@@ -25,6 +25,7 @@ from tests.v1.simple_kv_offload.test_scheduler import (
     _allocate_cp_gpu_blocks,
     _allocate_gpu_blocks,
     _make_cp_request,
+    _make_gpu_kv_cache_manager,
     _make_kv_cache_config,
     _make_lookahead_config,
     _make_scratch_kv_cache_config,
@@ -43,7 +44,6 @@ from sonar.distributed.kv_events import (
 )
 from sonar.lora.request import LoRARequest
 from sonar.utils.hashing import sha256
-from sonar.v1.core.block_pool import BlockPool
 from sonar.v1.core.kv_cache_manager import KVCacheBlocks
 from sonar.v1.core.kv_cache_utils import (
     get_block_hash,
@@ -206,13 +206,14 @@ def make_events_scheduler(
         disk_capacity_bytes=disk_capacity_bytes,
     )
 
-    gpu_block_pool = BlockPool(
-        num_gpu_blocks=num_gpu_blocks,
-        enable_caching=True,
+    gpu_kv_cache_manager = _make_gpu_kv_cache_manager(
+        kv_cache_config,
+        sonar_config=sonar_config,
+        scheduler_block_size=virtual_block_size,
         hash_block_size=virtual_block_size,
-        num_hash_lookahead_tokens=num_lookahead,
     )
-    sched.bind_gpu_block_pool(gpu_block_pool)
+    gpu_block_pool = gpu_kv_cache_manager.block_pool
+    sched.bind_kv_cache_manager(gpu_kv_cache_manager)
     return SchedulerFixture(
         scheduler=sched,
         gpu_block_pool=gpu_block_pool,

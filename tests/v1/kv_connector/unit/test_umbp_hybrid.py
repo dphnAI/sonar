@@ -17,6 +17,7 @@ from tests.v1.kv_connector.umbp_test_utils import (
     _SchedulerHandle,
     _sonar_config,
     _WorkerHandle,
+    make_kv_cache_manager,
     make_request,
     make_scheduler_output,
     mori_has_umbp,
@@ -51,7 +52,6 @@ from sonar.distributed.kv_transfer.kv_connector.v1.umbp.worker import (
 )
 from sonar.platforms import current_platform
 from sonar.v1.attention.backends.utils import NULL_BLOCK_ID
-from sonar.v1.core.block_pool import BlockPool
 from sonar.v1.core.kv_cache_manager import KVCacheBlocks
 from sonar.v1.core.kv_cache_utils import KVCacheBlock, make_block_hash_with_group_id
 from sonar.v1.core.sched.output import KVConnectorBlockState
@@ -267,11 +267,12 @@ def test_external_chunked_local_hit_preserves_absolute_positions(chunk_object_re
         del hits[codec.key(b"e", 1)]
     handle = _SchedulerHandle(hits)
     scheduler = UMBPStoreConnectorScheduler(_sonar_config({"lookup_async": lookup_async}), config, handle, codec)
-    pool = BlockPool(8, True, 16)
+    kv_cache_manager = make_kv_cache_manager(config, num_gpu_blocks=8)
+    pool = kv_cache_manager.block_pool
     for group_id in (0, 1):
         identity = make_block_hash_with_group_id(hashes[0], group_id)
         pool.cached_block_hash_to_block.insert(identity, pool.blocks[group_id + 1])
-    scheduler.bind_gpu_block_pool(pool)
+    scheduler.bind_kv_cache_manager(kv_cache_manager)
     request = make_request(
         "chunked",
         num_tokens=81,
@@ -404,14 +405,15 @@ def test_hybrid_external_hit_keeps_local_sparse_checkpoint(
         handle,
         codec,
     )
-    pool = BlockPool(8, True, 16)
+    kv_cache_manager = make_kv_cache_manager(config, num_gpu_blocks=8)
+    pool = kv_cache_manager.block_pool
     for block_id, (group_id, block_hash) in enumerate(
         [(0, b"a"), (0, b"b"), (2, b"b")],
         start=1,
     ):
         identity = make_block_hash_with_group_id(block_hash, group_id)
         pool.cached_block_hash_to_block.insert(identity, pool.blocks[block_id])
-    scheduler.bind_local_cache_lookup(lambda group_id, block_hash: bool(pool.get_cached_block(block_hash, [group_id])))
+    scheduler.bind_kv_cache_manager(kv_cache_manager)
     request = make_request(
         "hybrid",
         num_tokens=65,
@@ -624,8 +626,8 @@ def test_scheduler_accepts_only_computed_hash_aligned_tail(boundary, monkeypatch
         0,
     )
 
-    pool = BlockPool(8, True, 4)
-    scheduler.bind_gpu_block_pool(pool)
+    kv_cache_manager = make_kv_cache_manager(num_gpu_blocks=8)
+    scheduler.bind_kv_cache_manager(kv_cache_manager)
     assert not scheduler.register_finished_partial_tail(request, ([7],), [(0, 7, boundary)])
     metadata = scheduler.build_connector_meta(make_scheduler_output())
     assert isinstance(metadata, UMBPConnectorMetadata)
@@ -783,8 +785,9 @@ def test_finished_hybrid_tail_pins_full_pages_until_all_workers_finish():
         0,
     )
 
-    pool = BlockPool(16, True, 4)
-    scheduler.bind_gpu_block_pool(pool)
+    kv_cache_manager = make_kv_cache_manager(_hybrid_kv_cache_config(), num_gpu_blocks=16, hash_block_size=4)
+    pool = kv_cache_manager.block_pool
+    scheduler.bind_kv_cache_manager(kv_cache_manager)
     blocks = [pool.blocks[7], pool.blocks[9]]
     pool.touch(blocks)
     assert not scheduler.register_finished_partial_tail(
@@ -907,8 +910,9 @@ def test_hybrid_boundary_restores_every_byte(socket_dir, device, request_state):
         BlockIdentityCodec(UMBPNamespace("tail")),
     )
     worker = UMBPStoreConnectorWorker(runtime.create_worker_handle("tail", topology, descriptor), layout)
-    pool = BlockPool(8, True, 4)
-    scheduler.bind_gpu_block_pool(pool)
+    kv_cache_manager = make_kv_cache_manager(config, num_gpu_blocks=8, hash_block_size=4)
+    pool = kv_cache_manager.block_pool
+    scheduler.bind_kv_cache_manager(kv_cache_manager)
     caches = {
         group.layer_names[0]: torch.zeros((8, group.page_size_bytes), dtype=torch.uint8, device=device)
         for group in groups
@@ -1149,8 +1153,15 @@ def test_divergent_hit_cannot_reuse_a_stale_window(range_aware, matched):
     codec = BlockIdentityCodec(UMBPNamespace("divergent"))
     handle = _SchedulerHandle({codec.key(b"c", g): True for g in range(3)})
     scheduler = UMBPStoreConnectorScheduler(_sonar_config({"range_aware_load": range_aware}), config, handle, codec)
-    cached = {(0, b"a"), (0, b"b"), (1, b"b")}
-    scheduler.bind_local_cache_lookup(lambda g, h: (g, h) in cached)
+    kv_cache_manager = make_kv_cache_manager(config, num_gpu_blocks=8)
+    pool = kv_cache_manager.block_pool
+    for block_id, (group_id, block_hash) in enumerate(
+        [(0, b"a"), (0, b"b"), (1, b"b")],
+        start=1,
+    ):
+        identity = make_block_hash_with_group_id(block_hash, group_id)
+        pool.cached_block_hash_to_block.insert(identity, pool.blocks[block_id])
+    scheduler.bind_kv_cache_manager(kv_cache_manager)
     req = make_request(num_tokens=64, block_hashes=[b"a", b"b", b"c"])
     try:
         assert scheduler.get_num_new_matched_tokens(req, 32)[0] == matched
