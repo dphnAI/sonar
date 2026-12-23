@@ -81,7 +81,7 @@ class MuseSandwichNormFusionPass(SonarFusionPatternMatcherPass):
     def __init__(self, config: SonarConfig) -> None:
         super().__init__(config, "muse_sandwich_norm_fusion_pass")
 
-        from sonar.model_executor.models.muse_glimmer import _text_config
+        from sonar.models.muse_glimmer.common.model import _text_config
 
         text_config = _text_config(config.model_config.hf_config)
         for fused_add in (True, False):

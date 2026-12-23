@@ -13,7 +13,7 @@ from PIL import Image
 from transformers import MuseGlimmerConfig
 
 import sonar.utils.gpu_sync_debug as gpu_sync_debug
-from sonar.model_executor.models.muse_glimmer import (
+from sonar.models.muse_glimmer.common.model import (
     MuseGlimmerForCausalLM,
     MuseGlimmerVisionEncoder,
 )
