@@ -73,7 +73,11 @@ from sonar.v1.kv_offload.base import (
     ReqContext,
     get_offload_block_hash,
 )
-from sonar.v1.kv_offload.config import OffloadAccessMode
+from sonar.v1.kv_offload.config import (
+    OffloadAccessMode,
+    check_bool_option,
+    get_bool_option,
+)
 from sonar.v1.kv_offload.tiering.base import (
     JobResult,
     ParentContext,
@@ -290,7 +294,7 @@ class KVCRSecondaryTierManager(SecondaryTierManager):
     @classmethod
     @override
     def build_metric_definitions(cls, extra_config: dict[str, Any]) -> dict[str, OffloadingMetricMetadata]:
-        if not extra_config.get("enable_telemetry", False):
+        if not get_bool_option(extra_config, "enable_telemetry", False):
             return {}
         return _kvcr_metric_definitions()
 
@@ -328,6 +332,7 @@ class KVCRSecondaryTierManager(SecondaryTierManager):
         )
         primary_kv_view = parent_ctx.kv_view
         selected_policy = _resolve_policy(policy)
+        check_bool_option("enable_telemetry", enable_telemetry)
         if (kvcr_service_socket_path is None) != (compatibility_digest is None):
             raise ValueError("kvcr_service_socket_path and compatibility_digest must be configured together")
         missing = _REQUIRED_ROUTER_CAPABILITIES - set(router_capabilities or ())

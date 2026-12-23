@@ -26,7 +26,11 @@ if TYPE_CHECKING:
     )
 
 from sonar.v1.kv_hints import KvHintsEnvelope
-from sonar.v1.kv_offload.config import OffloadAccessMode, OffloadingConfig
+from sonar.v1.kv_offload.config import (
+    OffloadAccessMode,
+    OffloadingConfig,
+    get_bool_option,
+)
 from sonar.v1.metrics.cache_hit_source import CacheHitSource
 
 # `OffloadKey` identifies an offloaded block. It combines a block hash with
@@ -954,7 +958,7 @@ class OffloadingSpec(ABC):
         self.async_init: bool = False
         self.kv_events_config = OffloadingKVEventsConfig(
             enable_kv_cache_events=config.enable_kv_cache_events,
-            self_describing_kv_events=bool(self.extra_config.get("self_describing_kv_events", False)),
+            self_describing_kv_events=get_bool_option(self.extra_config, "self_describing_kv_events", False),
         )
 
         # When to initiate KV offload stores (e.g. "on_compute", "on_preemption").
@@ -980,7 +984,7 @@ class OffloadingSpec(ABC):
         self.offload_prompt_only: bool = (
             False
             if StoreTrigger.ON_PREEMPTION in self.store_triggers
-            else bool(self.extra_config.get("offload_prompt_only", True))
+            else get_bool_option(self.extra_config, "offload_prompt_only", True)
         )
 
         # Direction(s) in which this connector's managers may transfer data.
