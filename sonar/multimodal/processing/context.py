@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, get_type_hints, overload
 
+import numpy as np
 import torch
 from huggingface_hub.errors import StrictDataclassError
 from PIL import Image as PILImage
@@ -19,8 +20,10 @@ from sonar.logger import init_logger
 from sonar.multimodal.parse import (
     DictEmbeddingItems,
     EmbeddingItems,
+    ImageProcessorItems,
     MultiModalDataItems,
     MultiModalDataParser,
+    VideoProcessorItems,
 )
 from sonar.tokenizers import TokenizerLike
 from sonar.transformers_utils.processor import cached_processor_from_config
@@ -515,6 +518,16 @@ class InputProcessingContext:
         return self._postprocess_output(output)
 
 
+def _has_non_uint8_pixels(item: object) -> bool:
+    if isinstance(item, (list, tuple)):
+        return any(map(_has_non_uint8_pixels, item))
+    if isinstance(item, np.ndarray):
+        return item.dtype != np.uint8
+    if isinstance(item, torch.Tensor):
+        return item.dtype != torch.uint8
+    return False
+
+
 class BaseProcessingInfo:
     """Base class to provide the information necessary for data processing."""
 
@@ -771,6 +784,15 @@ class BaseProcessingInfo:
                             modality,
                         )
                         continue
+                if (
+                    isinstance(items, (ImageProcessorItems, VideoProcessorItems))
+                    and mm_config.mm_device_do_normalize
+                    and _has_non_uint8_pixels(items.get_all())
+                ):
+                    raise SONARValidationError(
+                        f"You must set `--no-mm-device-do-normalize` to input non-uint8 {modality} arrays or tensors",
+                        parameter=modality,
+                    )
                 self.validate_num_input_items(
                     modality,
                     len(items),
