@@ -58,7 +58,7 @@ from sonar.distributed import (
     get_pp_group,
     get_tensor_model_parallel_world_size,
 )
-from sonar.inputs import MultiModalDataDict
+from sonar.inputs import ModalityData, MultiModalDataDict
 from sonar.model_executor.layers.activation import SiluAndMul
 from sonar.model_executor.layers.attention import Attention, MMEncoderAttention
 from sonar.model_executor.layers.fusion.fused_act_quant import maybe_fused_act_quant
@@ -86,6 +86,7 @@ from sonar.model_executor.models.interfaces import (
     SupportsPP,
 )
 from sonar.model_executor.models.module_mapping import MultiModelKeys
+from sonar.model_executor.models.qwen2_vl import Qwen2VLMultiModalDataParser
 from sonar.model_executor.models.utils import (
     AutoWeightsLoader,
     WeightsMapper,
@@ -105,8 +106,18 @@ from sonar.models.muse_glimmer.common.kernels import (
     scale_and_soft_cap,
 )
 from sonar.multimodal import MULTIMODAL_REGISTRY
-from sonar.multimodal.inputs import MultiModalFieldConfig, MultiModalKwargsItems
-from sonar.multimodal.parse import ImageSize, MultiModalDataItems, VideoProcessorItems
+from sonar.multimodal.inputs import (
+    MultiModalFieldConfig,
+    MultiModalKwargsItems,
+    VideoItem,
+)
+from sonar.multimodal.parse import (
+    DictEmbeddingItems,
+    ImageSize,
+    ModalityDataItems,
+    MultiModalDataItems,
+    VideoProcessorItems,
+)
 from sonar.multimodal.processing import (
     BaseDummyInputsBuilder,
     BaseMultiModalProcessor,
@@ -275,7 +286,62 @@ class MuseGlimmerVideoPixelInputs(TensorSchema):
     video_grid_thw: Annotated[torch.Tensor, TensorShape("nv", 3)]
 
 
+def _video_metadata_fields(
+    data: Mapping[str, torch.Tensor],
+) -> dict[str, MultiModalFieldConfig]:
+    grid = data.get("video_grid_thw", torch.empty((0, 3)))
+    return {
+        "video_grid_thw": MultiModalFieldConfig.batched("video", keep_on_cpu=True),
+        "video_group_timestamps": MultiModalFieldConfig.flat_from_sizes("video", grid[:, 0], keep_on_cpu=True),
+    }
+
+
+class MuseGlimmerMultiModalDataParser(Qwen2VLMultiModalDataParser):
+    embedding_fields = {
+        "image": {"image_grid_thw": "metadata"},
+        "video": {
+            "video_grid_thw": "metadata",
+            "video_group_timestamps": "metadata",
+        },
+    }
+
+    def _parse_video_data(
+        self,
+        data: dict[str, torch.Tensor] | ModalityData[VideoItem],
+    ) -> ModalityDataItems[Any, Any] | None:
+        if isinstance(data, dict):
+            return DictEmbeddingItems(
+                data,
+                modality="video",
+                required_fields=self.placeholder_metadata_fields("video"),
+                fields_factory=_video_metadata_fields,
+            )
+        return super()._parse_video_data(data)
+
+    def parse_mm_data(self, mm_data: MultiModalDataDict) -> MultiModalDataItems:
+        mm_items = super().parse_mm_data(mm_data)
+        for modality, items in mm_items.items():
+            data = items.get_passthrough_data()
+            if not data:
+                continue
+
+            fields = self.placeholder_metadata_fields(modality)
+            if not self.allow_missing_mm_embeddings or data.keys() != fields:
+                raise ValueError(f"Muse Glimmer expects only {sorted(fields)} on the EC consumer")
+        return mm_items
+
+
 class MuseGlimmerProcessingInfo(BaseProcessingInfo):
+    def get_data_parser(self):
+        config = self.get_hf_config()
+        if not _muse_glimmer_has_vision(config):
+            return super().get_data_parser()
+        return MuseGlimmerMultiModalDataParser(
+            config.vision_config.merge_size,
+            expected_hidden_size=self._get_expected_hidden_size(),
+            allow_missing_mm_embeddings=self.allow_missing_mm_embeddings,
+        )
+
     def get_supported_mm_limits(self) -> Mapping[str, int | None]:
         if not _muse_glimmer_has_vision(self.get_hf_config()):
             return {}
@@ -612,17 +678,12 @@ class MuseGlimmerMultiModalProcessor(BaseMultiModalProcessor[MuseGlimmerProcessi
     ) -> Mapping[str, MultiModalFieldConfig]:
         image_grid_thw = hf_inputs.get("image_grid_thw", torch.empty((0, 3)))
         video_grid_thw = hf_inputs.get("video_grid_thw", torch.empty((0, 3)))
-        fields = dict(
+        return dict(
             pixel_values=MultiModalFieldConfig.flat_from_sizes("image", image_grid_thw.prod(-1)),
             image_grid_thw=MultiModalFieldConfig.batched("image", keep_on_cpu=True),
             pixel_values_videos=MultiModalFieldConfig.flat_from_sizes("video", video_grid_thw.prod(-1)),
-            video_grid_thw=MultiModalFieldConfig.batched("video", keep_on_cpu=True),
+            **_video_metadata_fields(hf_inputs),
         )
-        if "video_group_timestamps" in hf_inputs:
-            fields["video_group_timestamps"] = MultiModalFieldConfig.flat_from_sizes(
-                "video", video_grid_thw[:, 0], keep_on_cpu=True
-            )
-        return fields
 
     def _get_prompt_updates(
         self,
