@@ -210,52 +210,9 @@ else()
   message(FATAL_ERROR "Can't find CUDA or HIP installation.")
 endif()
 
-
 if(SONAR_GPU_LANG STREQUAL "CUDA")
-  if(CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 12.8)
-    message(FATAL_ERROR
-      "Building Sonar from source requires CUDA Toolkit 12.8 or newer "
-      "(found ${CMAKE_CUDA_COMPILER_VERSION}).")
-  elseif(CMAKE_CUDA_COMPILER_VERSION VERSION_LESS 12.9)
-    message(DEPRECATION
-      "CUDA 12.8 support will be removed in a future release. "
-      "Upgrade to CUDA 12.9 or newer to build DeepGEMM, FlashMLA and DeepSelect.")
-  endif()
-
-  if(CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.4)
-    # Rubin can run SM100 family code and can also be targeted directly.
-    set(CUDA_SUPPORTED_ARCHS "7.5;8.0;8.6;8.7;8.9;9.0;10.0;10.7;11.0;12.0")
-  elseif(CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.0)
-    set(CUDA_SUPPORTED_ARCHS "7.5;8.0;8.6;8.7;8.9;9.0;10.0;11.0;12.0")
-  else()
-    set(CUDA_SUPPORTED_ARCHS "7.5;8.0;8.6;8.7;8.9;9.0;10.0;10.1;10.3;12.0;12.1")
-  endif()
-
-  #
-  # For cuda we want to be able to control which architectures we compile for on
-  # a per-file basis in order to cut down on compile time. So here we extract
-  # the set of architectures we want to compile for and remove the from the
-  # CMAKE_CUDA_FLAGS so that they are not applied globally.
-  #
-  # `+PTX` in TORCH_CUDA_ARCH_LIST is not preserved here. If a kernel really
-  # needs PTX, add `+PTX` to that kernel's component-specific arch list below.
-  #
-  clear_cuda_gencode_flags(CUDA_ARCH_FLAGS)
-  warn_if_ptx_arch_requested("${CUDA_ARCH_FLAGS}")
-  extract_unique_cuda_archs_ascending(CUDA_ARCHS "${CUDA_ARCH_FLAGS}")
-  message(STATUS "CUDA target architectures: ${CUDA_ARCHS}")
-  # Filter the target architectures by the supported supported archs
-  # since for some files we will build for all CUDA_ARCHS.
-  cuda_archs_loose_intersection(CUDA_ARCHS
-    "${CUDA_SUPPORTED_ARCHS}" "${CUDA_ARCHS}")
-  message(STATUS "CUDA supported target architectures: ${CUDA_ARCHS}")
-  if(NOT CUDA_ARCHS)
-    message(FATAL_ERROR
-      "No supported CUDA architectures; the build would produce a binary "
-      "with no usable kernels. Detected gencode flags: ${CUDA_ARCH_FLAGS}; "
-      "supported: ${CUDA_SUPPORTED_ARCHS}. "
-      "Set TORCH_CUDA_ARCH_LIST for your GPU (e.g. 12.0).")
-  endif()
+  sonar_check_cuda_toolchain()
+  sonar_configure_cuda_archs()
 else()
   #
   # For other GPU targets override the GPU architectures detected by cmake/torch
@@ -267,52 +224,39 @@ else()
     "${${SONAR_GPU_LANG}_SUPPORTED_ARCHS}")
 endif()
 
-#
-# Query torch for additional GPU compilation flags for the given
-# `SONAR_GPU_LANG`.
-# The final set of arches is stored in `SONAR_GPU_FLAGS`.
-#
+# Start with PyTorch's GPU compiler flags, then apply backend-specific options.
 get_torch_gpu_compiler_flags(SONAR_GPU_FLAGS ${SONAR_GPU_LANG})
-
-#
-# Set nvcc parallelism.
-#
-if(NVCC_THREADS AND SONAR_GPU_LANG STREQUAL "CUDA")
-  list(APPEND SONAR_GPU_FLAGS "--threads=${NVCC_THREADS}")
-endif()
-
-#
-# Set compression mode for CUDA >=13.x.
-#
-if(SONAR_GPU_LANG STREQUAL "CUDA" AND
-   CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.0)
-  list(APPEND SONAR_GPU_FLAGS "--compress-mode=size")
-endif()
-
-#
-# Compress the offloaded device binaries for ROCm.
-#
-# The 9-arch release build packed ~2 GiB of .hip_fatbin into _rocm_C.abi3.so
-# (whose kernels are now in _C_stable_libtorch.abi3.so), which pushed the
-# module past the 2 GiB reach of the 32-bit PC-relative relocations in
-# crtbegin's .text and made both mold and lld fail with
-# "relocation R_X86_64_PC32 against .eh_frame out of range". Every ROCm
-# extension has the same limit. --offload-compress keeps the device debug info
-# (so the RelWithDebInfo build type is unchanged) while shrinking the fatbin
-# ~20x (2103 MiB -> 95.8 MiB, module ~2200 MiB -> 125.9 MiB).
-#
-if(SONAR_GPU_LANG STREQUAL "HIP")
-  list(APPEND SONAR_GPU_FLAGS "--offload-compress")
-endif()
-
-#
-# Set CUDA include flags for CXX compiler.
-#
 if(SONAR_GPU_LANG STREQUAL "CUDA")
+  # Control parallelism within each nvcc invocation.
+  if(NVCC_THREADS)
+    list(APPEND SONAR_GPU_FLAGS "--threads=${NVCC_THREADS}")
+  endif()
+
+  # Favor smaller fatbins when building for multiple GPU architectures.
+  if(CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.0)
+    list(APPEND SONAR_GPU_FLAGS "--compress-mode=size")
+  endif()
+
+  # Host C++ sources also include CUDA headers. CUDA 13 moved CCCL headers
+  # into a separate include directory.
   set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -I${CUDA_TOOLKIT_ROOT_DIR}/include")
   if(CUDA_VERSION VERSION_GREATER_EQUAL 13.0)
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -I${CUDA_TOOLKIT_ROOT_DIR}/include/cccl")
   endif()
+elseif(SONAR_GPU_LANG STREQUAL "HIP")
+  #
+  # Compress the offloaded device binaries for ROCm.
+  #
+  # The 9-arch release build packed ~2 GiB of .hip_fatbin into _rocm_C.abi3.so
+  # (whose kernels are now in _C_stable_libtorch.abi3.so), which pushed the
+  # module past the 2 GiB reach of the 32-bit PC-relative relocations in
+  # crtbegin's .text and made both mold and lld fail with
+  # "relocation R_X86_64_PC32 against .eh_frame out of range". Every ROCm
+  # extension has the same limit. --offload-compress keeps the device debug info
+  # (so the RelWithDebInfo build type is unchanged) while shrinking the fatbin
+  # ~20x (2103 MiB -> 95.8 MiB, module ~2200 MiB -> 125.9 MiB).
+  #
+  list(APPEND SONAR_GPU_FLAGS "--offload-compress")
 endif()
 
 #
@@ -358,13 +302,6 @@ endif()
 # cumem_allocator extension
 #
 
-set(SONAR_CUMEM_EXT_SRC
-  "csrc/cumem_allocator.cpp")
-
-set_gencode_flags_for_srcs(
-  SRCS "${SONAR_CUMEM_EXT_SRC}"
-  CUDA_ARCHS "${CUDA_ARCHS}")
-
 if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
   message(STATUS "Enabling cumem allocator extension.")
   if(SONAR_GPU_LANG STREQUAL "CUDA")
@@ -390,7 +327,7 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
     cumem_allocator
     DESTINATION sonar
     LANGUAGE CXX
-    SOURCES ${SONAR_CUMEM_EXT_SRC}
+    SOURCES "csrc/cumem_allocator.cpp"
     LIBRARIES ${CUMEM_LIBS}
     USE_SABI 3.8
     WITH_SOABI)
@@ -507,37 +444,7 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
       "csrc/attention/dcp_utils/dcp_direct_kv_gather.cu"
       "csrc/attention/dcp_utils/dcp_direct_q_gather.cu")
 
-    SET(CUTLASS_ENABLE_HEADERS_ONLY ON CACHE BOOL "Enable only the header library")
-
-    # Set CUTLASS_REVISION. Used for FetchContent. Also fixes some bogus messages when building.
-    set(CUTLASS_REVISION "v4.8.1")
-
-    # Use the specified CUTLASS source directory for compilation if SONAR_CUTLASS_SRC_DIR is provided
-    if (DEFINED ENV{SONAR_CUTLASS_SRC_DIR})
-      set(SONAR_CUTLASS_SRC_DIR $ENV{SONAR_CUTLASS_SRC_DIR})
-    endif()
-
-    if(SONAR_CUTLASS_SRC_DIR)
-      if(NOT IS_ABSOLUTE SONAR_CUTLASS_SRC_DIR)
-        get_filename_component(SONAR_CUTLASS_SRC_DIR "${SONAR_CUTLASS_SRC_DIR}" ABSOLUTE)
-      endif()
-      message(STATUS "The SONAR_CUTLASS_SRC_DIR is set, using ${SONAR_CUTLASS_SRC_DIR} for compilation")
-      FetchContent_Declare(cutlass SOURCE_DIR ${SONAR_CUTLASS_SRC_DIR})
-    else()
-      FetchContent_Declare(
-          cutlass
-          GIT_REPOSITORY https://github.com/nvidia/cutlass.git
-          # Please keep this in sync with CUTLASS_REVISION line above.
-          GIT_TAG ${CUTLASS_REVISION}
-          GIT_PROGRESS TRUE
-
-          # Speed up CUTLASS download by retrieving only the specified GIT_TAG instead of the history.
-          # Important: If GIT_SHALLOW is enabled then GIT_TAG works only with branch names and tags.
-          # So if the GIT_TAG above is updated to a commit hash, GIT_SHALLOW must be set to FALSE
-          GIT_SHALLOW TRUE
-      )
-    endif()
-    FetchContent_MakeAvailable(cutlass)
+    include(cmake/external_projects/cutlass.cmake)
 
     list(APPEND SONAR_STABLE_EXT_SRC
       "csrc/quantization/w8a8/cutlass/scaled_mm_entry.cu"
@@ -545,20 +452,6 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
       "csrc/quantization/fp4/nvfp4_scaled_mm_entry.cu"
       "csrc/quantization/awq/gemm_kernels.cu"
       "csrc/minimax_reduce_rms_kernel.cu")
-
-    # Arch sets shared by the kernels below, see cuda_archs_for_compiler.
-    set(SM100_ARCHS
-      12.8: 10.0a 10.1a 10.3a
-      13.0: 10.0f 11.0f # 10.0f overrides 10.0a and 10.3a
-      13.4: 10.7f
-    )
-    set(SM120_ARCHS
-      12.8: 12.0a 12.1a
-      13.0: 12.0f # overrides 12.0a 12.1a
-    )
-    set(SM90_PLUS_ARCHS 12.8: 9.0a ${SM100_ARCHS} ${SM120_ARCHS})
-    set(SM80_SM90_ARCHS 8.0 9.0+PTX)
-    set(NVLINK_MULTICAST_ARCHS 9.0a 10.0a 10.3a 13.0: 10.0f 10.3f)
 
     #
     # Machete kernels (Hopper only)
@@ -610,7 +503,6 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
 
     # Marlin is also built for 9.0, since Machete does not support all of its
     # group sizes and shapes.
-    set(MARLIN_ARCHS 7.5 8.0+PTX)
     cuda_archs_for_compiler(MARLIN_OTHER_ARCHS "${CUDA_ARCHS}" ${MARLIN_ARCHS})
     if(MARLIN_OTHER_ARCHS)
       # Sources are generated for preselected input type pairs and schedules.
@@ -1252,22 +1144,14 @@ if(SONAR_GPU_LANG STREQUAL "CUDA")
   list(APPEND SONAR_MOE_EXT_SRC
     "csrc/moe/moe_wna16.cu"
     "csrc/moe/grouped_topk_kernels.cu"
-    "csrc/moe/fused_globalize_align_block_size.cu")
-endif()
+    "csrc/moe/fused_globalize_align_block_size.cu"
+    "csrc/moe/permute_unpermute_kernels/moe_permute_unpermute_kernel.cu"
+    "csrc/moe/moe_permute_unpermute_op.cu")
 
-if(SONAR_GPU_LANG STREQUAL "CUDA")
-  set(MOE_PERMUTE_SRC
-      "csrc/moe/permute_unpermute_kernels/moe_permute_unpermute_kernel.cu"
-      "csrc/moe/moe_permute_unpermute_op.cu")
+  set_gencode_flags_for_srcs(
+    SRCS "${SONAR_MOE_EXT_SRC}"
+    CUDA_ARCHS "${CUDA_ARCHS}")
 
-  list(APPEND SONAR_MOE_EXT_SRC "${MOE_PERMUTE_SRC}")
-endif()
-
-set_gencode_flags_for_srcs(
-  SRCS "${SONAR_MOE_EXT_SRC}"
-  CUDA_ARCHS "${CUDA_ARCHS}")
-
-if(SONAR_GPU_LANG STREQUAL "CUDA")
   # Prefer native FP32 warp-max on the SM100 family.
   optional_cuda_sources(muse_spark_routing
     ARCHS ALL
@@ -1479,18 +1363,6 @@ endif()
 # For CUDA and HIP builds also build the triton_kernels external package.
 if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
     include(cmake/external_projects/triton_kernels.cmake)
-endif()
-
-# DeepGEMM and DeepSelect host code uses C++20 <format>, which libstdc++
-# provides only from GCC 13 onward.
-if (SONAR_GPU_LANG STREQUAL "CUDA"
-    AND CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
-    AND CMAKE_CXX_COMPILER_VERSION VERSION_LESS "13")
-  message(FATAL_ERROR
-    "GCC >= 13 is required to build Sonar with CUDA (found ${CMAKE_CXX_COMPILER_VERSION}). "
-    "The DeepGEMM and DeepSelect dependencies use C++20 <format> in host code, "
-    "which libstdc++ does not provide before GCC 13. "
-    "See: https://github.com/vllm-project/vllm/issues/58158")
 endif()
 
 # For CUDA we also build and ship some external projects.
