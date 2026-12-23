@@ -35,7 +35,9 @@ from sonar.v1.attention.backend import AttentionMetadata
 from sonar.v1.core.kv_cache_utils import resolve_kv_cache_block_sizes
 from sonar.v1.core.sched.output import SchedulerOutput
 from sonar.v1.core.single_type_kv_cache_manager import (
+    CircularBufferManager,
     FullAttentionManager,
+    MambaManager,
     SlidingWindowManager,
 )
 from sonar.v1.metrics.cache_hit_source import CacheHitSource
@@ -279,6 +281,13 @@ class MultiConnector(KVConnectorBase_V1, SupportsHMA):
     @staticmethod
     def _build_child_config(parent: "KVTransferConfig", child: dict[str, Any]) -> "KVTransferConfig":
         cfg: dict[str, Any] = {"engine_id": parent.engine_id, **child}
+        if parent.kv_connector_extra_config.get("load_policy") == "range_aware":
+            # Another child's range may complete this child's prefix hit,
+            # including the windows at its end.
+            cfg["kv_connector_extra_config"] = {
+                **child.get("kv_connector_extra_config", {}),
+                "range_aware_load": True,
+            }
         return KVTransferConfig(**cfg)
 
     @classmethod
@@ -616,7 +625,12 @@ class MultiConnector(KVConnectorBase_V1, SupportsHMA):
         groups = self._kv_cache_config.kv_cache_groups
         full = {i for i, g in enumerate(groups) if issubclass(g.manager_cls, FullAttentionManager)}
         windows = set(range(len(groups))) - full
-        if any(not issubclass(groups[i].manager_cls, SlidingWindowManager) for i in windows):
+        # Like a window, a Mamba state or a ring buffer is restored whole at the
+        # end of the prefix, so it needs a full-attention range to end.
+        states = {i for i in windows if issubclass(groups[i].manager_cls, (MambaManager, CircularBufferManager))}
+        if (states and not full) or any(
+            not issubclass(groups[i].manager_cls, SlidingWindowManager) for i in windows - states
+        ):
             return None
         if any(
             not full.issubset(self._connectors[a.connector_index].get_loaded_kv_cache_group_ids(request))
@@ -673,7 +687,7 @@ class MultiConnector(KVConnectorBase_V1, SupportsHMA):
                 if group_id in windows
                 or not issubclass(
                     self._kv_cache_config.kv_cache_groups[group_id].manager_cls,
-                    SlidingWindowManager,
+                    (SlidingWindowManager, MambaManager, CircularBufferManager),
                 )
             )
         return RequestLoadPlan(
