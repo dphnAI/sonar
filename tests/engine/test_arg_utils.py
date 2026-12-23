@@ -14,6 +14,7 @@ from sonar.config import (
     AttentionConfig,
     CacheConfig,
     CompilationConfig,
+    LoggingConfig,
     ModelConfig,
     config,
 )
@@ -485,6 +486,14 @@ def test_mode_parser(args, expected):
     assert parsed_args.compilation_config.mode == expected
 
 
+def test_logging_config_dict():
+    """`EngineArgs(logging_config={...})` builds a `LoggingConfig`, like the
+    other config dicts, instead of failing later when logging is configured."""
+    args = EngineArgs(model="test", logging_config={"log_level": "DEBUG"})
+    assert args.logging_config == LoggingConfig(log_level="DEBUG")
+    assert args.create_logging_config().log_level == "DEBUG"
+
+
 def test_compilation_config():
     parser = EngineArgs.add_cli_args(FlexibleArgumentParser())
 
@@ -849,8 +858,11 @@ def test_human_readable_model_len():
 
 
 def test_human_readable_other_args():
+    # Test human-readable parsing for other integer args
+    # that were added to use human_readable_int parser
     parser = EngineArgs.add_cli_args(FlexibleArgumentParser(exit_on_error=False))
 
+    # Test max_num_scheduled_tokens
     args = parser.parse_args(["--max-num-scheduled-tokens", "1024"])
     assert args.max_num_scheduled_tokens == 1024
     args = parser.parse_args(["--max-num-scheduled-tokens", "2k"])
@@ -860,6 +872,7 @@ def test_human_readable_other_args():
     args = parser.parse_args(["--max-num-scheduled-tokens", "10.5k"])
     assert args.max_num_scheduled_tokens == 10500
 
+    # Test kv_cache_memory_bytes (existing human-readable arg)
     args = parser.parse_args(["--kv-cache-memory-bytes", "100000"])
     assert args.kv_cache_memory_bytes == 100000
     args = parser.parse_args(["--kv-cache-memory-bytes", "100k"])
@@ -869,6 +882,7 @@ def test_human_readable_other_args():
     args = parser.parse_args(["--kv-cache-memory-bytes", "1m"])
     assert args.kv_cache_memory_bytes == 1_000_000
 
+    # Test max_num_batched_tokens (existing human-readable arg)
     args = parser.parse_args(["--max-num-batched-tokens", "1024"])
     assert args.max_num_batched_tokens == 1024
     args = parser.parse_args(["--max-num-batched-tokens", "2k"])
