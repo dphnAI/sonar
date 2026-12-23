@@ -17,7 +17,7 @@ use axum::response::{IntoResponse, Response};
 use futures::{StreamExt as _, TryStreamExt as _, future, pin_mut};
 use thiserror_ext::AsReport as _;
 use tracing::{Instrument as _, error, info};
-use sonar_chat::multimodal::MultimodalInput;
+use sonar_chat::multimodal::{MultimodalInput, RawMedia};
 use sonar_engine_core_client::protocol::multimodal::MmFeatureSpec;
 use sonar_llm::FinishReason;
 use sonar_text::{
@@ -77,7 +77,7 @@ pub async fn generate(
         }
         media.preprocessed = features;
     }
-    media.raw = body.content_parts.take().unwrap_or_default();
+    media.raw = RawMedia::Unexpanded(body.content_parts.take().unwrap_or_default());
     let has_content_parts = !media.raw.is_empty();
     let mm_cache = state.chat.mm_cache_pins();
     let mm_features = state
