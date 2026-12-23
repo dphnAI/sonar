@@ -10,7 +10,7 @@ from collections.abc import Callable
 from fastapi import FastAPI
 
 from sonar import AsyncEngineArgs, envs
-from sonar.config import SonarConfig
+from sonar.config import CacheConfig, SonarConfig
 from sonar.logger import configure_logging_from_args, init_logger
 
 from ..app import build_app
@@ -90,6 +90,7 @@ def create_render_config(args: argparse.Namespace) -> SonarConfig:
     # by `verify_and_update_config` during SonarConfig construction.
     return SonarConfig(
         model_config=model_config,
+        cache_config=CacheConfig(enable_prefix_caching=args.enable_prefix_caching is not False),
         logging_config=engine_args.create_logging_config(),
         structured_outputs_config=engine_args.create_structured_outputs_config(),
     )
