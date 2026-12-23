@@ -34,6 +34,12 @@ else:
 logger = init_logger(__name__)
 
 
+def _inductor_supports_batch_invariant() -> bool:
+    from torch._inductor import config as inductor_config
+
+    return hasattr(inductor_config, "batch_invariant")
+
+
 class CompilationMode(enum.IntEnum):
     """The compilation approach used for torch.compile-based compilation of the
     model."""
@@ -217,7 +223,7 @@ class CUDAGraphMode(enum.Enum):
 # to use flashinfer fused allreduce.  Kept here rather than in
 # allreduce_rms_fusion.py (which never reads it back) so that config
 # resolution can look up the table without importing the fusion pass
-# module — importing it eagerly drags in flashinfer, whose import
+# module - importing it eagerly drags in flashinfer, whose import
 # initializes CUDA as a side effect.
 FI_ALLREDUCE_FUSION_MAX_SIZE_MB: dict[int, dict[int, float]] = {
     90: {
@@ -1103,6 +1109,11 @@ class CompilationConfig:
             # MRoPE is not an IR op yet; its fusion still matches the custom op.
             self.custom_ops.append("+rotary_embedding")
 
+        if envs.SONAR_BATCH_INVARIANT and _inductor_supports_batch_invariant():
+            # Pin generated reduction kernel configs instead of autotuning
+            # them on the device, which can pick a different config per run.
+            self.inductor_compile_config.setdefault("batch_invariant", True)
+
         if (
             "combo_kernels" not in self.inductor_compile_config
             and "benchmark_combo_kernel" not in self.inductor_compile_config
@@ -1118,7 +1129,8 @@ class CompilationConfig:
             deterministic = self.inductor_compile_config.get(
                 "deterministic", getattr(inductor_config, "deterministic", False)
             )
-            self.inductor_compile_config["benchmark_combo_kernel"] = not deterministic
+            batch_invariant = self.inductor_compile_config.get("batch_invariant", False)
+            self.inductor_compile_config["benchmark_combo_kernel"] = not (deterministic or batch_invariant)
 
         for op in self.custom_ops:
             if op not in {"all", "none"} and (len(op) < 2 or op[0] not in {"+", "-"}):
