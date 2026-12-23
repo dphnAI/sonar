@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-import contextlib
 import enum
 import functools
 import itertools
@@ -417,9 +416,7 @@ class Platform:
         try:
             import sonar._C  # noqa: F401
         except ImportError as e:
-            log_extension_import_failure("sonar._C", e)
-        with contextlib.suppress(ImportError):
-            import sonar._moe_C_stable_libtorch  # noqa: F401
+            logger.warning_once("Failed to import from sonar._C: %s", repr(e))
 
     @classmethod
     def register_triton_kernel_overrides(cls) -> None:

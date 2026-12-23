@@ -56,9 +56,9 @@ except ImportError as e:
 
 # import custom ops, trigger op registration
 try:
-    import sonar._C_stable_libtorch  # noqa: F401
+    import sonar._C  # noqa: F401
 except ImportError as e:
-    logger.warning("Failed to import from sonar._C_stable_libtorch with %r", e)
+    logger.warning("Failed to import from sonar._C with %r", e)
 
 # Models not supported by ROCm.
 _ROCM_UNSUPPORTED_MODELS: list[str] = []
@@ -667,15 +667,6 @@ class RocmPlatform(Platform):
         from sonar.model_executor.amd_kernels_routes import serving_transient_bytes
 
         return serving_transient_bytes(sonar_config.kernel_config.amd_kernels)
-
-    @classmethod
-    def import_kernels(cls) -> None:
-        """Import ROCm-specific kernels."""
-        import contextlib
-
-        # Not super().import_kernels(): sonar._C isn't built on ROCm.
-        with contextlib.suppress(ImportError):
-            import sonar._moe_C_stable_libtorch  # noqa: F401
 
     @classmethod
     def check_runner_kv_caches_multi_layer(cls) -> None:

@@ -130,7 +130,7 @@ def _lookup_key(v: KernelVariant) -> tuple:
 def _built_fields(op_name: str, fields: tuple[str, ...]) -> list[dict[str, int]]:
     """The entries of a table in _rocm_C as fields, by index."""
     with contextlib.suppress(ImportError):
-        import sonar._C_stable_libtorch  # noqa: F401
+        import sonar._C  # noqa: F401
     try:
         flat = getattr(torch.ops._rocm_C, op_name)()
     except (AttributeError, RuntimeError):

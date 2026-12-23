@@ -1069,8 +1069,6 @@ class precompiled_wheel_utils:
                             # CpuPlatform.import_kernels() selects one at runtime.
                             "sonar/_C_AVX512.abi3.so",
                             "sonar/_C_AVX2.abi3.so",
-                            "sonar/_C_stable_libtorch.abi3.so",
-                            "sonar/_moe_C_stable_libtorch.abi3.so",
                             "sonar/_flashmla_C.abi3.so",
                             "sonar/_flashkda_C.abi3.so",
                             "sonar/_sparse_flashmla_C.abi3.so",
@@ -1214,14 +1212,6 @@ def _is_cpu() -> bool:
 
 def _is_xpu() -> bool:
     return SONAR_TARGET_DEVICE == "xpu"
-
-
-def _is_metal() -> bool:
-    return SONAR_TARGET_DEVICE == "metal"
-
-
-def _build_custom_ops() -> bool:
-    return _is_cuda() or _is_hip() or _is_metal()
 
 
 def get_rocm_version():
@@ -1497,15 +1487,15 @@ if _is_cuda():
     # tml-fa4 is copied into an isolated sonar.third_party package.
     ext_modules.append(CMakeExtension(name="sonar.tml_fa4", optional=True))
 
+if _is_cpu() or _is_cuda() or _is_hip():
+    ext_modules.append(CMakeExtension(name="sonar._C"))
+
 if _is_cpu():
     import platform
 
     if platform.machine() in ("x86_64", "AMD64"):
-        ext_modules.append(CMakeExtension(name="sonar._C"))
         ext_modules.append(CMakeExtension(name="sonar._C_AVX512"))
         ext_modules.append(CMakeExtension(name="sonar._C_AVX2"))
-    else:
-        ext_modules.append(CMakeExtension(name="sonar._C"))
 
     if (
         platform.machine() in ("aarch64",)
@@ -1514,10 +1504,6 @@ if _is_cpu():
     ):
         ext_modules.append(CMakeExtension(name="sonar._C_SVE256"))
         ext_modules.append(CMakeExtension(name="sonar._C_SVE128"))
-
-if _build_custom_ops() and (_is_cuda() or _is_hip()):
-    ext_modules.append(CMakeExtension(name="sonar._C_stable_libtorch"))
-    ext_modules.append(CMakeExtension(name="sonar._moe_C_stable_libtorch"))
 
 package_data = {
     "sonar": [

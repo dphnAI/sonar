@@ -6,8 +6,6 @@ pynvml. However, it should not initialize cuda context.
 
 from __future__ import annotations
 
-import ctypes
-import ctypes.util
 import os
 import platform
 from collections.abc import Callable
@@ -20,25 +18,8 @@ from torch.distributed import PrefixStore, ProcessGroup
 from torch.distributed.distributed_c10d import is_nccl_available
 from typing_extensions import ParamSpec
 
-
-def _preload_cuda_driver() -> None:
-    driver = ctypes.util.find_library("cuda")
-    candidates = [driver, "libcuda.so.1"]
-    for candidate in candidates:
-        if not candidate:
-            continue
-        try:
-            ctypes.CDLL(candidate, mode=ctypes.RTLD_GLOBAL)
-            return
-        except OSError:
-            continue
-
-
-_preload_cuda_driver()
-
-# Import custom ops after preloading the CUDA driver so driver symbols such as
-# cuMemAddressFree are globally available during shared library resolution.
-import sonar._C_stable_libtorch  # noqa
+# import custom ops, trigger op registration
+import sonar._C  # noqa
 import sonar.envs as envs
 from sonar.logger import init_logger
 from sonar.utils.import_utils import import_pynvml
@@ -292,26 +273,6 @@ class CudaPlatformBase(Platform):
     @classmethod
     def is_confidential_compute(cls) -> bool:
         return _detect_confidential_compute()
-
-    @classmethod
-    def import_kernels(cls) -> None:
-        """Import CUDA kernel extensions.
-
-        Core ops now live in the upstream `*_stable_libtorch` extensions
-        (they register their ops under `torch.ops._C` / `torch.ops._moe_C`
-        via `STABLE_TORCH_LIBRARY` regardless of the `.so` filename). The
-        legacy fork `_C`/`_moe_C` extensions are intentionally NOT imported
-        here: they would double-register the same op schemas and collide.
-        Sonar's DRY and EXL3 ops also live in `_C_stable_libtorch`.
-        """
-        try:
-            import sonar._C_stable_libtorch  # noqa: F401
-        except ImportError as e:
-            logger.warning_once("Failed to import from sonar._C_stable_libtorch: %r", e)
-        try:
-            import sonar._moe_C_stable_libtorch  # noqa: F401
-        except ImportError as e:
-            logger.warning_once("Failed to import from sonar._moe_C_stable_libtorch: %r", e)
 
     @classmethod
     def check_runner_kv_caches_multi_layer(cls) -> None:

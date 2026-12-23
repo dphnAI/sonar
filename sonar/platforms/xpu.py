@@ -1,7 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
-import contextlib
 import os
 from datetime import timedelta
 from pathlib import Path
@@ -145,9 +144,8 @@ class XPUPlatformBase(Platform):
 
     @classmethod
     def import_kernels(cls) -> None:
-        # Do not import sonar._C
-        with contextlib.suppress(ImportError):
-            import sonar._moe_C  # noqa: F401
+        # vllm_xpu_kernels registers XPU ops at module import.
+        pass
 
     @classmethod
     def check_runner_kv_caches_multi_layer(cls) -> None:
@@ -482,7 +480,7 @@ class XPUPlatformBase(Platform):
         # check and update parallel config
         parallel_config = sonar_config.parallel_config
         # Only override worker_cls if it's still the default "auto"
-        # This allows custom workers (like sonar-omni workers) to be used on XPU
+        # This allows custom workers (like vllm-omni workers) to be used on XPU
         if parallel_config.worker_cls == "auto":
             parallel_config.worker_cls = "sonar.v1.worker.xpu_worker.XPUWorker"
 

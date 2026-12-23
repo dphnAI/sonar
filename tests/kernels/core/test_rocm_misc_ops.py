@@ -43,7 +43,7 @@ def test_rocm_extension_imports():
     Catches build/linking issues before runtime. If this fails, the ROCm
     build is broken and nothing else will work.
     """
-    import sonar._C_stable_libtorch  # noqa: F401
+    import sonar._C  # noqa: F401
 
 
 def test_aiter_ops_module_imports():
