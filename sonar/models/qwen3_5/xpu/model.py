@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
-# Copyright 2025 The Sonar team.
+# Copyright 2025 The vLLM team.
 # Copyright 2025 The Qwen Team.
 # Copyright 2025 The HuggingFace Inc. team.
 # All rights reserved.
@@ -114,17 +114,17 @@ from sonar.models.common.ops.sequence_parallel import (
     sp_reduce_scatter,
     sp_shard,
 )
+from sonar.models.common.ops.xpu.ag_gemm import get_ag_gemm
+from sonar.models.common.ops.xpu.gemm_rs import get_gemm_rs
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import MultiModalFeatureSpec
 from sonar.sequence import IntermediateTensors
 from sonar.tokenizers.registry import cached_tokenizer_from_config
 
-from .ops.ag_gemm import get_ag_gemm
-from .ops.gemm_rs import get_gemm_rs
 from .specialized_decode.hooks import initialize_specialized_decode
 
 if TYPE_CHECKING:
-    from sonar_xpu_kernels.moe_shared_fused_interface import XpuFusedMoeWithSharedExpert
+    from vllm_xpu_kernels.moe_shared_fused_interface import XpuFusedMoeWithSharedExpert
 
     from .specialized_decode.moe import FusedMoeDecode
 

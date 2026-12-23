@@ -18,8 +18,8 @@ from tests.utils import (
 from sonar.platforms import current_platform
 from sonar.utils.network_utils import get_open_port
 
-MODEL_ID = "sonar/Qwen3.5-0.8B-text-only"
-MOE_MODEL_ID = "sonar/Qwen3.5-35B-A3B-text-only"
+MODEL_ID = "vllm/Qwen3.5-0.8B-text-only"
+MOE_MODEL_ID = "vllm/Qwen3.5-35B-A3B-text-only"
 MOE_HF_OVERRIDES = {
     "num_hidden_layers": 4,
     "layer_types": ["linear_attention"] * 3 + ["full_attention"],
@@ -117,7 +117,7 @@ def _check_fp8_ag_gemm(
         OnlineQuantizationConfig,
     )
     from sonar.models.common.ops.sequence_parallel import sp_all_gather
-    from sonar.models.qwen3_5.xpu.ops.ag_gemm import Fp8BlockAgGemm, get_ag_gemm
+    from sonar.models.common.ops.xpu.ag_gemm import Fp8BlockAgGemm, get_ag_gemm
 
     os.environ["SONAR_STRICT_QUANT_SCHEME"] = str(int(strict_quant_scheme))
     device = torch.device(current_platform.device_type, rank)
@@ -233,7 +233,7 @@ def _check_mxfp8_ag_gemm(rank: int, tp_size: int, distributed_init_port: str, mo
         OnlineQuantizationConfig,
     )
     from sonar.models.common.ops.sequence_parallel import sp_all_gather
-    from sonar.models.qwen3_5.xpu.ops.ag_gemm import Mxfp8AgGemm, get_ag_gemm
+    from sonar.models.common.ops.xpu.ag_gemm import Mxfp8AgGemm, get_ag_gemm
 
     device = torch.device(current_platform.device_type, rank)
     torch.accelerator.set_device_index(device)
