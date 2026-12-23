@@ -7,7 +7,7 @@ use itertools::Itertools as _;
 use sonar_chat::{
     AssistantContentBlock, AssistantToolCall, ChatContent, ChatContentPart,
     ChatMessage as SonarChatMessage, ChatOptions, ChatRequest, ChatTool, ChatToolChoice,
-    GenerationPromptMode, ResolvedToolContext, SamplingParams,
+    GenerationPromptMode, OperatorRole, ResolvedToolContext, SamplingParams,
 };
 use sonar_text::BeamSearchParams;
 
@@ -362,10 +362,17 @@ pub(crate) fn convert_message(message: ChatMessage) -> Result<SonarChatMessage, 
             content,
             tools,
             name: _,
-        } => Ok(SonarChatMessage::developer(
-            convert_content(content)?,
-            convert_message_tools(tools)?,
-        )),
+        } => {
+            let content = convert_content(content)?;
+            Ok(match convert_message_tools(tools)? {
+                Some(tools) => SonarChatMessage::tool_declaration_with_text(
+                    tools,
+                    OperatorRole::Developer,
+                    content,
+                ),
+                None => SonarChatMessage::developer(content),
+            })
+        }
         ChatMessage::Custom { role, content } => {
             Ok(SonarChatMessage::custom(role, convert_content(content)?))
         }
@@ -528,7 +535,7 @@ mod tests {
     use sonar_chat::{
         AllowedToolsMode, AssistantContentBlock, AssistantToolCall, ChatContentPart,
         ChatMessage as SonarChatMessage, ChatRenderer, ChatTool as SonarChatTool, ChatToolChoice,
-        GenerationPromptMode, InputAudioFormat, KimiK3ChatRenderer, KimiK3Variant,
+        GenerationPromptMode, InputAudioFormat, KimiK3ChatRenderer, KimiK3Variant, OperatorRole,
         SamplingParams as SonarSamplingParams,
     };
     use sonar_text::{
@@ -1349,9 +1356,8 @@ mod tests {
 
         assert_eq!(
             prepared.chat_request.messages,
-            vec![SonarChatMessage::developer(
-                "hello",
-                Some(vec![SonarChatTool {
+            vec![SonarChatMessage::tool_declaration_with_text(
+                vec![SonarChatTool {
                     name: "get_weather".to_string(),
                     description: Some("Get weather".to_string()),
                     parameters: json!({
@@ -1360,7 +1366,9 @@ mod tests {
                     }),
                     strict: Some(true),
                     defer_loading: None,
-                }]),
+                }],
+                OperatorRole::Developer,
+                "hello"
             )]
         );
     }
@@ -1473,10 +1481,9 @@ mod tests {
 
         assert_eq!(
             prepared.chat_request.messages,
-            vec![SonarChatMessage::developer(
-                vec![ChatContentPart::image_url("https://example.com/image.png")],
-                None,
-            )]
+            vec![SonarChatMessage::developer(vec![
+                ChatContentPart::image_url("https://example.com/image.png")
+            ])]
         );
     }
 

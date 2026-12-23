@@ -46,8 +46,8 @@ pub use renderer::{
 };
 pub use request::{
     AllowedToolsMode, ChatContent, ChatContentPart, ChatDocument, ChatMessage, ChatOptions,
-    ChatRequest, ChatRole, ChatTool, ChatToolChoice, GenerationPromptMode, ResolvedToolContext,
-    SamplingParams,
+    ChatRequest, ChatRole, ChatTool, ChatToolChoice, GenerationPromptMode, OperatorRole,
+    OperatorText, ResolvedToolContext, SamplingParams,
 };
 pub use sonar_engine_core_client::protocol::multimodal::MmFeatures;
 pub use sonar_llm::FinishReason;
