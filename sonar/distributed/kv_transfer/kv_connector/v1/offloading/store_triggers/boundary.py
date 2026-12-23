@@ -117,7 +117,7 @@ def build_aligned_boundary_store_jobs(
             if block_id == 0 or boundary > max_boundary or boundary % group_config.tokens_per_chunk != 0:
                 continue
 
-            key = req_status.register_boundary_key(group_idx, boundary)
+            key = req_status.boundary_key(group_idx, boundary)
             store_output = sink.prepare_store([key], [boundary], req_status.make_req_context())
             if store_output is None or store_output.keys_to_retry:
                 # A boundary source is offered once, including a handoff the

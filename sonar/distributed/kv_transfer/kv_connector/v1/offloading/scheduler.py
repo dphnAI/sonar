@@ -14,7 +14,7 @@ from collections.abc import (
 from collections.abc import Set as AbstractSet
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import dataclass, field
-from typing import Any, NamedTuple
+from typing import Any
 
 from sonar.config import SonarConfig
 from sonar.distributed.kv_events import KVCacheEventType
@@ -39,6 +39,7 @@ from sonar.distributed.kv_transfer.kv_connector.v1.offloading.metrics import (
 from sonar.distributed.kv_transfer.kv_connector.v1.offloading.state import (
     CommittedLoadPlan,
     GroupOffloadConfig,
+    KeyBatch,
     LoadPlanInputs,
     RequestGroupState,
     RequestOffloadState,
@@ -95,11 +96,6 @@ _PRIMARY_ONLY = TierFilter(matchers=())
 _STORE_HANDLER_CLASSES: dict[StoreTrigger, type[StoreTriggerHandler]] = {
     cls.trigger: cls for cls in (OnComputeStoreHandler, OnPreemptionStoreHandler)
 }
-
-
-class _LoadKeys(NamedTuple):
-    keys: list[OffloadKey]
-    positions: list[int]
 
 
 @dataclass(slots=True)
@@ -203,7 +199,9 @@ class _StoreJobSink:
         *,
         drain: bool = False,
     ) -> PrepareStoreOutput | None:
-        manager = self._scheduler.manager
+        scheduler = self._scheduler
+        manager = scheduler.manager
+        scheduler._report_request_keys(scheduler._req_status[req_context.req_id])
         if drain:
             return manager.prepare_store(keys, positions, req_context, trigger=self._trigger, drain=True)
         return manager.prepare_store(keys, positions, req_context, trigger=self._trigger)
@@ -972,7 +970,7 @@ class OffloadingConnectorScheduler(OffloadingParent):
         req_context = req_status.make_req_context(probe.load_tier_filter)
         pending = bridge_pending
         for group_config in self.config.kv_group_configs:
-            key = req_status.register_boundary_key(group_config.group_idx, boundary)
+            key = req_status.boundary_key(group_config.group_idx, boundary)
             # The offload manager can report HIT as soon as the source chunk
             # is ready, while its earlier GPU load is still in flight.  Do
             # not schedule the same partial-tail transfer twice.
@@ -1141,6 +1139,13 @@ class OffloadingConnectorScheduler(OffloadingParent):
         sync_load = self._reserve_sync_load(req_status, num_computed_tokens, num_hit_tokens)
         return num_hit_tokens, bool(num_hit_tokens) and not sync_load
 
+    def _report_request_keys(self, req_status: RequestOffloadState) -> None:
+        """Report the keys the request gained to the manager. Call this before
+        the manager can start a job for them, and before the request finishes."""
+        batch = req_status.take_unreported_keys()
+        if batch.keys:
+            self.manager.on_request_keys(*batch, req_status.make_req_context())
+
     def _release_plan(self, req_status: RequestOffloadState) -> None:
         """Release any prior committed load plan for this request."""
         if req_status.load_sources:
@@ -1208,6 +1213,7 @@ class OffloadingConnectorScheduler(OffloadingParent):
             # Nothing to read from offloaded memory; prefill instead.
             return 0
 
+        self._report_request_keys(req_status)
         # Commit to the keys this load reads; None means they cannot all be served.
         committed = self.manager.commit_hits(keys, positions, req_status.make_req_context(probe.load_tier_filter))
         if committed is None and probe.load_tier_filter is not _PRIMARY_ONLY:
@@ -1367,7 +1373,7 @@ class OffloadingConnectorScheduler(OffloadingParent):
                 start_chunk_idx = max(start_chunk_idx, num_chunks - window)
             yield group_config, group_state, start_chunk_idx
 
-    def _keys_to_commit(self, req_status: RequestOffloadState, num_cached_tokens: int) -> _LoadKeys:
+    def _keys_to_commit(self, req_status: RequestOffloadState, num_cached_tokens: int) -> KeyBatch:
         """Return the keys and end tokens a load to num_cached_tokens reads."""
         keys: list[OffloadKey] = []
         positions: list[int] = []
@@ -1381,7 +1387,7 @@ class OffloadingConnectorScheduler(OffloadingParent):
             )
             keys.extend(group.keys)
             positions.extend(group.positions)
-        return _LoadKeys(keys, positions)
+        return KeyBatch(keys, positions)
 
     def _group_load_keys(
         self,
@@ -1390,7 +1396,7 @@ class OffloadingConnectorScheduler(OffloadingParent):
         group_state: RequestGroupState,
         num_cached_tokens: int,
         start_chunk_idx: int,
-    ) -> _LoadKeys:
+    ) -> KeyBatch:
         """Return one group's keys for a load from `start_chunk_idx` up to
         `num_cached_tokens`, ending with the partial tail's key if there is one."""
         partial_tail_boundary = req_status.partial_tail_boundary
@@ -1405,8 +1411,8 @@ class OffloadingConnectorScheduler(OffloadingParent):
         positions = list(range((start_chunk_idx + 1) * stride, (end_chunk_idx + 1) * stride, stride))
         if partial_tail_boundary is not None:
             positions.append(partial_tail_boundary)
-            keys.append(req_status.register_boundary_key(group_config.group_idx, partial_tail_boundary))
-        return _LoadKeys(keys, positions)
+            keys.append(req_status.register_boundary_key(group_config, partial_tail_boundary))
+        return KeyBatch(keys, positions)
 
     def _reserve_sync_load(
         self,
@@ -1922,6 +1928,7 @@ class OffloadingConnectorScheduler(OffloadingParent):
                 if req_id in self._draining_req_ids:
                     continue
                 req_status.finished_signaled = True
+                self._report_request_keys(req_status)
                 self.manager.on_request_finished(req_status.make_req_context())
                 if not req_status.transfer_jobs:
                     self._remove_request(req_id)
@@ -2264,6 +2271,7 @@ class OffloadingConnectorScheduler(OffloadingParent):
         for req_id, status in list(self._req_status.items()):
             if status.req.is_finished():
                 if not status.finished_signaled:
+                    self._report_request_keys(status)
                     self.manager.on_request_finished(status.make_req_context())
                 self._remove_request(req_id)
 

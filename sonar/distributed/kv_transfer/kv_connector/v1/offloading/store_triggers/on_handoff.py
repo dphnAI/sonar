@@ -124,9 +124,7 @@ class OnHandoffStoreHandler(StoreTriggerHandler):
                 for config_group_idx, group in enumerate(self._config.kv_group_configs)
             ):
                 continue
-            keys = [
-                req_status.register_boundary_key(group.group_idx, boundary) for group in self._config.kv_group_configs
-            ]
+            keys = [req_status.register_boundary_key(group, boundary) for group in self._config.kv_group_configs]
             block_ids = [
                 cow_blocks[group.group_idx]
                 if group.group_idx in self._cow_source_groups
