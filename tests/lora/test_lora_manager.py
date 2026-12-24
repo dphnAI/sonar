@@ -288,7 +288,7 @@ def test_dedup_shared_module_across_paths(
     `routed_input_transform` inside its runner, which does not match the
     target filter. The rewire therefore has to run before that filter, or
     the forward path through the alias silently bypasses LoRA
-    (sonar-project/sonar#70628).
+    (vllm-project/vllm#70628).
     """
     from tests.kernels.moe.utils import make_dummy_moe_config
     from sonar.model_executor.layers.linear import ReplicatedLinear
@@ -306,7 +306,6 @@ def test_dedup_shared_module_across_paths(
         def __init__(self, gate: nn.Module):
             super().__init__()
             self.gate = gate  # canonical path: "moe.gate"
-
             self.runner = _Runner(gate)
             if runner_first:
                 self._modules["gate"] = self._modules.pop("gate")
@@ -846,8 +845,10 @@ def test_lru_lora_model_manager(default_sonar_config, dist_init, dummy_model, de
     assert manager.lora_index_to_id[0] == 1
     assert manager.lora_index_to_id[1] == 2
 
-    # Add over capacity
+    # Checking membership must leave adapter 1 first in line for eviction.
+    assert manager.has_adapter(1)
     assert manager.add_adapter(model_lora3)
+    assert not manager.has_adapter(1)
     assert manager.add_adapter(model_lora4)
     assert manager.activate_adapter(3)
     assert manager.activate_adapter(4)
