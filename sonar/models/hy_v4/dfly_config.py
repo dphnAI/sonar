@@ -181,6 +181,7 @@ class HYV4DFlySpeculatorConfig(DFlySpeculatorConfig):
     # Resolved per platform by the `sonar.models.hy_v4` entry point.
     speculator_class = "sonar.models.hy_v4.HYV4DFlySpeculator"
     target_model_type = "hy_v4"
+    supports_adaptive_verification = True
 
     @classmethod
     def derive_draft_hf_config(cls, hf_config, *, target_config):

@@ -25,14 +25,20 @@ from typing import TYPE_CHECKING, ClassVar
 
 import torch
 
-from sonar.config import get_current_sonar_config
+from sonar.config import (
+    SonarConfig,
+    get_current_sonar_config,
+    get_current_sonar_config_or_none,
+)
 from sonar.logger import init_logger
 from sonar.platforms import current_platform
 from sonar.utils.flashinfer import has_flashinfer
+from sonar.v1.attention.backend import max_decode_query_len
 from sonar.v1.attention.backends.mla.flashmla_sparse import (
     FlashMLASparseBackend,
     FlashMLASparseImpl,
     FlashMLASparseMetadata,
+    FlashMLASparseMetadataBuilder,
 )
 from sonar.v1.attention.backends.mla.index_group import HiSparseMLAIndexGroup
 from sonar.v1.attention.ops.flashmla import (
@@ -49,6 +55,14 @@ if TYPE_CHECKING:
 logger = init_logger(__name__)
 
 
+class HYV4FlashMLASparseMetadataBuilder(FlashMLASparseMetadataBuilder):
+    require_uniform_decodes = False
+
+    @classmethod
+    def get_varlen_cudagraph_max_query_len(cls, sonar_config, kv_cache_spec):
+        return max_decode_query_len(sonar_config)
+
+
 class HYV4FlashMLASparseImpl(FlashMLASparseImpl):
     """FlashMLA sparse impl that applies HY V4's per-head learnable sink.
 
@@ -60,6 +74,13 @@ class HYV4FlashMLASparseImpl(FlashMLASparseImpl):
 
     # ShardQ computes every head for each rank's token slice.
     supports_shardq: ClassVar[bool] = True
+
+    def _compute_fp8_mixed_batch(self, num_heads: int, sonar_config: SonarConfig, sliding_window: int | None) -> bool:
+        spec = sonar_config.speculative_config
+        if spec is not None and spec.enable_adaptive_verification:
+            # The separate FP8 decode path reshapes queries using uniform lengths.
+            return True
+        return super()._compute_fp8_mixed_batch(num_heads, sonar_config, sliding_window)
 
     def __init__(
         self,
@@ -444,9 +465,21 @@ class HYV4FlashMLASparseImpl(FlashMLASparseImpl):
 class HYV4FlashMLASparseBackend(FlashMLASparseBackend):
     """`FLASHMLA_SPARSE` with attention-sink support for HY V4.
 
-    Keeps the parent's name, metadata and builder; only the impl class and the
-    sink capability differ. See the module docstring for why the name is reused.
+    Keeps the parent's name and metadata, with variable-length decode graphs.
+    See the module docstring for why the name is reused.
     """
+
+    @staticmethod
+    def get_builder_cls():
+        config = get_current_sonar_config_or_none()
+        if (
+            config is not None
+            and config.speculative_config is not None
+            and config.speculative_config.method == "dfly"
+            and config.speculative_config.enable_adaptive_verification
+        ):
+            return HYV4FlashMLASparseMetadataBuilder
+        return FlashMLASparseMetadataBuilder
 
     @staticmethod
     def get_impl_cls() -> type[HYV4FlashMLASparseImpl]:
