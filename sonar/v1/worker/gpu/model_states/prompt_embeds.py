@@ -5,6 +5,7 @@ from collections import deque
 import numpy as np
 import torch
 
+from sonar.platforms import current_platform
 from sonar.triton_utils import tl, triton
 from sonar.utils.platform_utils import is_pin_memory_available, is_uva_available
 from sonar.utils.torch_utils import async_tensor_h2d
@@ -83,8 +84,7 @@ class PromptEmbedsState:
             return async_tensor_h2d(x, device=self.device, dtype=dtype).contiguous()
         if not (x.is_pinned() and x.dtype == dtype and x.is_contiguous()):
             x = torch.empty(x.shape, dtype=dtype, pin_memory=True).copy_(x)
-        # With UVA, a pinned host pointer is also a valid device pointer.
-        return x
+        return current_platform.get_accelerator_view_from_cpu_tensor(x)
 
     def remove_request(self, req_id: str) -> None:
         tensors = self.tensors.pop(req_id, None)

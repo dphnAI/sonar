@@ -590,6 +590,10 @@ class CpuPlatform(Platform):
         return False
 
     @classmethod
+    def is_uva_available(cls) -> bool:
+        return True
+
+    @classmethod
     def get_punica_wrapper(cls) -> str:
         return "sonar.lora.punica_wrapper.punica_cpu.PunicaWrapperCPU"
 
