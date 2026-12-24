@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 # Adapted from
-# Copyright 2023 The Aphrodite team.
+# Copyright 2023 The Sonar team.
 # Copyright 2022 EleutherAI and the HuggingFace Inc. team. All rights reserved.
 #
 # This code is based on EleutherAI's GPT-NeoX library and the GPT-NeoX
@@ -37,6 +37,7 @@ from sonar.distributed import (
     get_pp_group,
     tensor_model_parallel_all_reduce,
 )
+from sonar.distributed.eplb.eplb_state import EplbState
 from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe import fused_moe_make_expert_params_mapping
 from sonar.model_executor.layers.layernorm import RMSNorm
@@ -47,7 +48,11 @@ from sonar.model_executor.layers.vocab_parallel_embedding import (
     VocabParallelEmbedding,
 )
 from sonar.model_executor.model_loader.weight_utils import default_weight_loader
-from sonar.model_executor.models.interfaces import SupportsLoRA, SupportsPP
+from sonar.model_executor.models.interfaces import (
+    MixtureOfExperts,
+    SupportsLoRA,
+    SupportsPP,
+)
 from sonar.model_executor.models.utils import (
     AutoWeightsLoader,
     PPMissingLayer,
@@ -173,6 +178,7 @@ class HYV4DecoderLayer(nn.Module):
                 config=config,
                 quant_config=quant_config,
                 prefix=f"{prefix}.mlp",
+                enable_eplb=sonar_config.parallel_config.enable_eplb,
                 reduce_results=not self.defer_reduction,
             )
             self.block_type = "moe"
@@ -535,8 +541,11 @@ class HYV4Model(nn.Module):
         param = params_dict[name]
         weight_loader = typing.cast(Callable[..., bool], param.weight_loader)
         loaded_local_expert = False
-        for expert_id in range(num_experts):
-            curr_expert_weight = loaded_weight[expert_id]
+        physical_to_logical_map = EplbState.build_initial_global_physical_to_logical_map(
+            num_experts, self.num_redundant_experts
+        )
+        for expert_id, logical_id in enumerate(physical_to_logical_map):
+            curr_expert_weight = loaded_weight[logical_id]
             success = weight_loader(
                 param,
                 curr_expert_weight,
@@ -631,7 +640,7 @@ class HYV4Model(nn.Module):
         return loaded_params
 
 
-class HYV4ForCausalLM(nn.Module, SupportsPP, SupportsLoRA):
+class HYV4ForCausalLM(nn.Module, SupportsPP, SupportsLoRA, MixtureOfExperts):
     model_cls = HYV4Model
 
     hf_to_sonar_mapper = HYV4_MLP_MAPPER | WeightsMapper(
@@ -644,6 +653,8 @@ class HYV4ForCausalLM(nn.Module, SupportsPP, SupportsLoRA):
 
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = ""):
         super().__init__()
+        if sonar_config.parallel_config.enable_elastic_ep:
+            raise NotImplementedError("HYV4 EPLB does not support Elastic EP.")
         config = sonar_config.model_config.hf_config
         quant_config = sonar_config.quant_config
         self.config = config
@@ -651,11 +662,17 @@ class HYV4ForCausalLM(nn.Module, SupportsPP, SupportsLoRA):
         if quant_config is not None:
             quant_config.packed_modules_mapping = self.packed_modules_mapping
 
-        parallel_config = sonar_config.parallel_config
-        eplb_config = parallel_config.eplb_config
-        self.num_redundant_experts = eplb_config.num_redundant_experts
-
         self.model = self.model_cls(sonar_config=sonar_config, prefix=maybe_prefix(prefix, "model"))
+        self.expert_weights = []
+        self.moe_layers = self.model.moe_layers
+        self.num_moe_layers = self.model.num_moe_layers
+        self.num_expert_groups = self.model.num_expert_groups
+        self.num_logical_experts = self.model.num_logical_experts
+        self.num_routed_experts = self.model.num_routed_experts
+        self.num_shared_experts = config.n_shared_experts
+        self.num_physical_experts = self.model.num_physical_experts
+        self.num_local_physical_experts = self.model.num_local_physical_experts
+        self.num_redundant_experts = self.model.num_redundant_experts
         if get_pp_group().is_last_rank:
             # The head stays in the model dtype; ``enable_lm_head_fp32`` is
             # surfaced as ``head_dtype`` on the config (see HYV4Config), which

@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 # Adapted from
-# Copyright 2023 The Aphrodite team.
+# Copyright 2023 The Sonar team.
 # Copyright 2022 EleutherAI and the HuggingFace Inc. team. All rights reserved.
 #
 # This code is based on EleutherAI's GPT-NeoX library and the GPT-NeoX
@@ -598,6 +598,10 @@ class HYV4ForCausalLM(nn.Module, SupportsPP, SupportsLoRA):
 
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = ""):
         super().__init__()
+        # TODO: Enable HYV4 EPLB on ROCm after integration and validation
+        # on AMD hardware.
+        if sonar_config.parallel_config.enable_eplb:
+            raise NotImplementedError("HYV4 EPLB is not supported on ROCm.")
         warn_if_aiter_triton_sparse_mla_disabled()
         config = sonar_config.model_config.hf_config
         quant_config = sonar_config.quant_config
