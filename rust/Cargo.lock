@@ -6092,6 +6092,7 @@ dependencies = [
  "pin-project-lite",
  "prost",
  "prost-types",
+ "regex",
  "rmp-serde",
  "rmpv",
  "serde",
