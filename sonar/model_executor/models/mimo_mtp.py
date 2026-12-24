@@ -4,7 +4,7 @@
 # Adapted from
 # https://github.com/vllm-project/vllm/blob/v0.7.3/vllm/model_executor/models/deepseek_mtp.py
 # Copyright 2025 Xiaomi Corporation.
-# Copyright 2023 The vLLM team.
+# Copyright 2023 The Sonar team.
 # Copyright 2024 DeepSeek-AI team.
 
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -94,6 +94,7 @@ class MiMoMultiTokenPredictor(nn.Module):
         self.embed_tokens = VocabParallelEmbedding(
             config.vocab_size,
             config.hidden_size,
+            prefix=maybe_prefix(prefix, "embed_tokens"),
         )
 
         self.mtp_layers = torch.nn.ModuleDict(

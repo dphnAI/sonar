@@ -587,7 +587,11 @@ class Step5Model(nn.Module):
         if config.tie_word_embeddings:
             raise NotImplementedError("Step5 does not tie word embeddings")
         if get_pp_group().is_first_rank:
-            self.embed_tokens = VocabParallelEmbedding(config.vocab_size, config.hidden_size)
+            self.embed_tokens = VocabParallelEmbedding(
+                config.vocab_size,
+                config.hidden_size,
+                prefix=maybe_prefix(prefix, "embed_tokens"),
+            )
         else:
             self.embed_tokens = PPMissingLayer()
         self.start_layer, self.end_layer, self.layers = make_layers(
