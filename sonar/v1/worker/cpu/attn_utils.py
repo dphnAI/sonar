@@ -16,9 +16,6 @@ from sonar.config import SonarConfig, get_layers_from_sonar_config
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.attention_layer_base import AttentionLayerBase
 from sonar.v1.attention.backend import CommonAttentionMetadata
-from sonar.v1.attention.backends.utils import (
-    create_fast_prefill_custom_backend,
-)
 from sonar.v1.kv_cache_interface import (
     KVCacheConfig,
     KVCacheLayerConfig,
@@ -150,7 +147,7 @@ def init_attn_backend(
             if envs.SONAR_BATCH_INVARIANT and not attn_backend.supports_batch_invariance():
                 raise RuntimeError(f"SONAR batch_invariant mode is not supported for {attn_backend.get_name()}.")
             if layer_name in fast_prefill_eligible_layers:
-                attn_backend = create_fast_prefill_custom_backend("FastPrefill", attn_backend)
+                attn_backend = attn_backend.get_fast_prefill_backend_cls()
 
             layer_kv_cache_spec = kv_cache_group_spec.kv_cache_specs[layer_name]
 
