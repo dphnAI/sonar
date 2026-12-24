@@ -8,8 +8,8 @@ import torch
 from sonar.model_executor.warmup.jit_warmup import kernel_launcher, zip_inputs
 from sonar.model_executor.warmup.jit_warmup_triton_helper import (
     LaunchSpec,
-    SonarTritonJitKernel,
     TritonWarmupTensor,
+    SonarTritonJitKernel,
     triton_scalar_specialization_rep,
 )
 from sonar.transformers_utils.deepseek_v4_utils import get_compress_ratios
@@ -88,11 +88,14 @@ class CompressedSlotMappingKernel(SonarTritonJitKernel["CompressedSlotMappingKer
             block_numbers = tl.load(
                 block_table_ptr + batch_idx * block_table_stride + block_ids,
                 mask=mask & is_valid,
+                other=0,
             )
             slot_ids = block_numbers.to(tl.int64) * block_size + (pos_after_compress % block_size)
 
-            # NOTE
-            slot_ids = tl.where(is_valid, slot_ids, PAD_ID)
+            # Block 0 is the reserved null block; dummy or padded rows whose
+            # block_table entry is 0 must map to PAD_ID rather than writing
+            # into overlaid physical block 0.
+            slot_ids = tl.where(is_valid & (block_numbers != 0), slot_ids, PAD_ID)
             tl.store(compressed_slot_mapping_ptr + query_start + offset, slot_ids, mask=mask)
 
     def dispatch(
