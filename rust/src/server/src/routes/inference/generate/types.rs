@@ -17,7 +17,9 @@ use super::features::MultiModalFeatures;
 use crate::routes::openai::utils::metrics::{
     SpeculativeDecodingMetrics, StreamingSpeculativeDecodingMetrics,
 };
-use crate::routes::openai::utils::types::{ChatLogProbs, StreamOptions, StringOrArray, Usage};
+use crate::routes::openai::utils::types::{
+    ChatLogProbs, PromptLogprobs, StreamOptions, StringOrArray, Usage,
+};
 
 /// Sampling parameters for the token-in/token-out generate API.
 ///
@@ -189,7 +191,7 @@ pub(super) struct GenerateResponse {
     pub usage: Usage,
     pub output_mode: GenerateOutputMode,
     pub choices: Vec<GenerateResponseChoice>,
-    pub prompt_logprobs: Option<Vec<Option<HashMap<u32, GenerateLogprob>>>>,
+    pub prompt_logprobs: Option<PromptLogprobs>,
     /// Base64 `.npy` float32 array, as Python `numpy2base64` encodes it.
     pub prompt_token_id_logprobs: Option<String>,
     pub prompt_token_ids: Option<Vec<u32>>,
@@ -253,14 +255,6 @@ pub(super) struct GenerateLogProb {
     pub token_id: u32,
     pub logprob: f64,
     pub rank: Option<u32>,
-}
-
-/// Mirrors the Python Sonar `Logprob` class used in prompt-logprobs payloads.
-#[derive(Debug, Clone, Serialize)]
-pub(super) struct GenerateLogprob {
-    pub logprob: f64,
-    pub rank: Option<u32>,
-    pub decoded_token: Option<String>,
 }
 
 #[cfg(test)]

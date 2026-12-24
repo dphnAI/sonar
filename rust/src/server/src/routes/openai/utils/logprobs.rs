@@ -101,13 +101,14 @@ pub fn decoded_prompt_logprobs_to_openai(
     })
 }
 
-/// Map decoded prompt logprobs into Sonar-style per-position maps.
+/// Map decoded prompt logprobs into vLLM-style per-position maps.
 ///
 /// Like Python's list, which starts with the first token's `None` and gets the
 /// scored positions once prefill completes, this is `[None]` when no prompt
 /// logprobs arrived: a one-token prompt has none to score, and a request that
 /// ended during prefill got none.
 pub fn prompt_logprobs_to_maps(prompt_logprobs: Option<&DecodedPromptLogprobs>) -> PromptLogprobs {
+    let detokenized = prompt_logprobs.is_some_and(|prompt_logprobs| prompt_logprobs.detokenized);
     let scored_positions =
         prompt_logprobs.map_or(&[][..], |prompt_logprobs| &prompt_logprobs.scored_positions);
     std::iter::once(None)
@@ -122,7 +123,7 @@ pub fn prompt_logprobs_to_maps(prompt_logprobs: Option<&DecodedPromptLogprobs>) 
                             PromptLogprob {
                                 logprob: clamp_logprob(entry.logprob),
                                 rank: entry.rank,
-                                decoded_token: entry.token.clone(),
+                                decoded_token: detokenized.then(|| entry.token.clone()),
                             },
                         )
                     })
@@ -178,7 +179,7 @@ pub fn append_openai_logprobs(mut prefix: LogProbs, suffix: LogProbs) -> LogProb
 /// Build the non-stream completions `logprobs` payload from collected text
 /// output.
 ///
-/// With `echoed_prompt_logprobs`, the returned payload matches Python Sonar's
+/// With `echoed_prompt_logprobs`, the returned payload matches Python vLLM's
 /// echoed completions behavior by concatenating prompt and completion logprobs
 /// into one OpenAI `LogProbs` object.
 pub fn collected_logprobs_to_openai(
@@ -297,6 +298,7 @@ mod tests {
         let prompt_logprobs = sonar_text::DecodedPromptLogprobs {
             first_token_id: 10,
             first_token: "first".to_string(),
+            detokenized: true,
             scored_positions: sample_logprobs().positions,
         };
 
@@ -323,6 +325,7 @@ mod tests {
         let prompt_logprobs = sonar_text::DecodedPromptLogprobs {
             first_token_id: 10,
             first_token: "first".to_string(),
+            detokenized: true,
             scored_positions,
         };
 
@@ -419,6 +422,7 @@ mod tests {
         let prompt_logprobs = sonar_text::DecodedPromptLogprobs {
             first_token_id: 10,
             first_token: "first".to_string(),
+            detokenized: true,
             scored_positions: colliding_logprobs().positions,
         };
 
