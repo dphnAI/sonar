@@ -18,8 +18,8 @@ class HYV4FlashDFlySpeculatorConfig(HYV4DFlySpeculatorConfig):
         spec.target_model_config.hf_text_config.verify_parallel_config(spec.target_parallel_config)
 
     @classmethod
-    def derive_draft_hf_config(cls, hf_config, *, target_config):
-        config = super().derive_draft_hf_config(hf_config, target_config=target_config)
+    def derive_draft_hf_config(cls, hf_config, *, target_config, model_path=None):
+        config = super().derive_draft_hf_config(hf_config, target_config=target_config, model_path=model_path)
         if config.model_type.startswith("dummy_"):
             return config
         config.rope_parameters = cls.target_rope_parameters(target_config.get_text_config(), config)

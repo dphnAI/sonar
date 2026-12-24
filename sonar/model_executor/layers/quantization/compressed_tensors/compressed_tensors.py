@@ -701,12 +701,6 @@ class CompressedTensorsConfig(QuantizationConfig):
         return is_weight_4_bits and is_activation_8_bits and is_token and is_symmetric and is_dynamic
 
     @classmethod
-    def _is_fp8_w4a8_sm90(cls, weight_quant: QuantizationArgs, input_quant: QuantizationArgs) -> bool:
-        return cls._check_scheme_supported(90, error=False, match_exact=True) and cls._is_fp8_w4a8(
-            weight_quant, input_quant
-        )
-
-    @classmethod
     def _is_fp8_w8a8_sm90(cls, weight_quant: QuantizationArgs, input_quant: QuantizationArgs) -> bool:
         return cls._check_scheme_supported(90, error=False, match_exact=True) and cls._is_fp8_w8a8(
             weight_quant, input_quant
@@ -858,7 +852,7 @@ class CompressedTensorsConfig(QuantizationConfig):
         if self._is_mxfp8(weight_quant):
             return CompressedTensorsW8A8Mxfp8()
 
-        if self._is_fp8_w4a8_sm90(weight_quant, input_quant):
+        if self._is_fp8_w4a8(weight_quant, input_quant):
             return CompressedTensorsW4A8Fp8(
                 num_bits=weight_quant.num_bits,
                 strategy=weight_quant.strategy,
@@ -1273,5 +1267,6 @@ class CompressedTensorsKVCacheMethod(BaseKVCacheMethod):
         layer._v_scale_float = _to_scalar(layer._v_scale)
         layer._q_scale_float = _to_scalar(layer._q_scale)
 
+        # Sync host (cpu) scale copies read by AITER fused kernels.
         layer._k_scale_cpu.fill_(layer._k_scale_float)
         layer._v_scale_cpu.fill_(layer._v_scale_float)
