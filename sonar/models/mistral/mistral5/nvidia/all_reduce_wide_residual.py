@@ -18,6 +18,10 @@ import torch
 
 import sonar.envs as envs
 from sonar.distributed import get_tp_group
+from sonar.distributed.device_communicators.nvlink_fabric import (
+    SymmetricMemoryTopology,
+    get_symmetric_memory_topology,
+)
 from sonar.distributed.parallel_state import (
     get_dcp_world_size_and_rank,
     model_parallel_is_initialized,
@@ -167,6 +171,14 @@ def _get_or_create_workspace(hidden_size: int, num_streams: int) -> "AllReduceWi
     ):
         return None
     if torch.cuda.is_current_stream_capturing():
+        return None
+    # A cross-node symmetric-memory rendezvous is only safe on a shared NVLink
+    # fabric; other multi-node groups keep the unfused all-reduce.
+    if get_symmetric_memory_topology(tp_group.cpu_group) is SymmetricMemoryTopology.UNSUPPORTED:
+        logger.warning(
+            "TP ranks share no symmetric-memory fabric; falling back to unfused all-reduce + Triton wide-residual."
+        )
+        _WORKSPACE_CACHE[key] = None
         return None
 
     from sonar.models.mistral.mistral5.nvidia import (
