@@ -11,7 +11,7 @@ from transformers import (
     Qwen2Config,
 )
 
-from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
+from sonar.config import ModelConfig, SpeechToTextConfig, SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.inputs import MultiModalDataDict, PromptType
@@ -48,6 +48,7 @@ from sonar.utils.tensor_schema import TensorSchema, TensorShape
 from .conformer_encoder import ConformerEncoder
 from .interfaces import (
     MultiModalEmbeddings,
+    SupportsEagle3,
     SupportsMultiModal,
     SupportsTranscription,
     _require_is_multimodal,
@@ -302,7 +303,7 @@ class FireRedASR2MultiModalProcessor(BaseMultiModalProcessor[FireRedASR2Processi
     info=FireRedASR2ProcessingInfo,
     dummy_inputs=FireRedASR2DummyInputsBuilder,
 )
-class FireRedASR2ForConditionalGeneration(nn.Module, SupportsTranscription, SupportsMultiModal):
+class FireRedASR2ForConditionalGeneration(nn.Module, SupportsTranscription, SupportsMultiModal, SupportsEagle3):
     packed_modules_mapping = {
         "self_attn.qkv_proj": [
             "self_attn.q_proj",
