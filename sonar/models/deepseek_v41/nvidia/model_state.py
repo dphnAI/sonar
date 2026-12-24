@@ -12,6 +12,7 @@ from sonar.compilation.breakable_cudagraph import is_breakable_cudagraph_enabled
 from sonar.config import CUDAGraphMode, SonarConfig
 from sonar.distributed.parallel_state import get_dp_group, get_pcp_group, get_pp_group
 from sonar.forward_context import BatchDescriptor, DPMetadata, create_forward_context
+from sonar.models.deepseek_v41.compressor import CompressorMetadataBuilder
 from sonar.models.deepseek_v41.decoder_replay_layers import (
     DecoderReplayLayers,
     ReplayBatch,
@@ -153,15 +154,23 @@ def _gather_replay_batch_kernel(
             )
 
 
-class ReplayAttnMetadata(ModelSpecificAttnMetadata):
-    """Hands the batch's replay starts to the sliding-window builders."""
+class DeepseekV41AttnMetadata(ModelSpecificAttnMetadata):
+    """Pass replay starts and the eager PCP segment limit to their builders."""
 
-    def __init__(self, replay_start: torch.Tensor) -> None:
+    def __init__(
+        self,
+        replay_start: torch.Tensor | None,
+        *,
+        pcp_max_num_segments: int | None = None,
+    ) -> None:
         self.replay_start = replay_start
+        self.pcp_max_num_segments = pcp_max_num_segments
 
     def get_extra_attn_kwargs(self, attn_metadata_builder: Any, num_reqs: int) -> dict[str, Any]:
-        if isinstance(attn_metadata_builder, DeepseekSparseSWAMetadataBuilder):
+        if self.replay_start is not None and isinstance(attn_metadata_builder, DeepseekSparseSWAMetadataBuilder):
             return {"replay_start": self.replay_start[:num_reqs]}
+        if self.pcp_max_num_segments is not None and isinstance(attn_metadata_builder, CompressorMetadataBuilder):
+            return {"pcp_max_num_segments": self.pcp_max_num_segments}
         return {}
 
 
@@ -411,8 +420,16 @@ class DeepseekV41ModelState(DefaultModelState):
                 slot_mappings[cacheable_groups] = get_pcp_group().all_gather(
                     local_slot_mappings[cacheable_groups], dim=1
                 )
+        pcp_max_num_segments = (
+            input_batch.pcp.max_num_segments
+            if input_batch.pcp is not None and cudagraph_mode == CUDAGraphMode.NONE and not for_capture
+            else None
+        )
+        if replay_start is not None or pcp_max_num_segments is not None:
             assert model_specific_attn_metadata is None
-            model_specific_attn_metadata = ReplayAttnMetadata(replay_start)
+            model_specific_attn_metadata = DeepseekV41AttnMetadata(
+                replay_start, pcp_max_num_segments=pcp_max_num_segments
+            )
         attn_metadata = self._build_attn_metadata(
             input_batch,
             cudagraph_mode,
@@ -600,7 +617,7 @@ class DeepseekV41ModelState(DefaultModelState):
             kept_slot_mappings,
             replay_groups,
             kv_cache_config,
-            model_specific_attn_metadata=ReplayAttnMetadata(self._kept_kv_start[:num_reqs]),
+            model_specific_attn_metadata=DeepseekV41AttnMetadata(self._kept_kv_start[:num_reqs]),
         )
         # The first replay layer wrote every row's window KV: its window starts
         # are the batch's.
@@ -612,7 +629,7 @@ class DeepseekV41ModelState(DefaultModelState):
             kept_slot_mappings,
             first_swa_groups,
             kv_cache_config,
-            model_specific_attn_metadata=ReplayAttnMetadata(replay_start),
+            model_specific_attn_metadata=DeepseekV41AttnMetadata(replay_start),
         )[first_swa]
         if self.pcp_size > 1:
             is_padding = kept_batch.is_padding

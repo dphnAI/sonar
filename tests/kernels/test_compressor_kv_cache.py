@@ -1480,6 +1480,7 @@ def test_v41_attention_joins_cache_writes_before_consumption(use_aux, use_graph)
 
 
 @pytest.mark.parametrize("pcp_size", [2, 4])
+@pytest.mark.parametrize("use_active_segments", [False, True])
 @pytest.mark.parametrize(
     "lengths,prefilling,starts",
     [
@@ -1488,7 +1489,9 @@ def test_v41_attention_joins_cache_writes_before_consumption(use_aux, use_graph)
         ([3, 1], [True, False], [1, 0]),
     ],
 )
-def test_v41_pcp_ring_links_match_request_positions(pcp_size, lengths, prefilling, starts, monkeypatch):
+def test_v41_pcp_ring_links_match_request_positions(
+    pcp_size, use_active_segments, lengths, prefilling, starts, monkeypatch
+):
     """Cross-chunk predecessors and open ring writes must belong to the request."""
     from sonar.models.deepseek_v41 import compressor as compressor_module
     from sonar.models.deepseek_v41.compressor import (
@@ -1511,7 +1514,8 @@ def test_v41_pcp_ring_links_match_request_positions(pcp_size, lengths, prefillin
     width = max(counts)
     capacity = 8
     blocks = [1, (1 << 20) + 2]
-    num_rows = min(width, 2 * len(lengths))
+    max_num_segments = max(map(len, segments)) if use_active_segments else None
+    num_rows = max_num_segments if max_num_segments is not None else min(width, 2 * len(lengths))
     metadata_by_rank = []
     positions_by_rank = []
     gathered_keys = []
@@ -1564,10 +1568,17 @@ def test_v41_pcp_ring_links_match_request_positions(pcp_size, lengths, prefillin
     ]
     for metadata, positions in zip(metadata_by_rank, positions_by_rank):
         num_reqs = metadata.query_start_loc.numel() - 1
-        CompressorMetadataBuilder._link_pcp_chunks(builder, metadata, num_reqs, positions)
+        CompressorMetadataBuilder._link_pcp_chunks(
+            builder,
+            metadata,
+            num_reqs,
+            positions,
+            pcp_max_num_segments=max_num_segments,
+        )
         assert metadata.prev_row_indices is not None
         assert metadata.gather_tokens is not None
         assert metadata.ring_write_slots is not None
+        assert metadata.gather_tokens.numel() == num_rows
         for row, token in enumerate(metadata.gather_tokens.tolist()):
             key = int(contributed_keys[-1][row])
             if key >= 0:
@@ -1590,7 +1601,7 @@ def test_v41_pcp_ring_links_match_request_positions(pcp_size, lengths, prefillin
     torch.testing.assert_close(torch.cat(contributed_keys), keys)
 
 
-def _build_pcp_ring_metadata(ranks, all_gather, spec, config, device, monkeypatch):
+def _build_pcp_ring_metadata(ranks, all_gather, spec, config, device, monkeypatch, max_num_segments):
     from sonar.models.deepseek_v41 import compressor as compressor_module
     from sonar.models.deepseek_v41.compressor import CompressorMetadataBuilder
 
@@ -1601,7 +1612,7 @@ def _build_pcp_ring_metadata(ranks, all_gather, spec, config, device, monkeypatc
     )
     for local in ranks:
         builder = CompressorMetadataBuilder(spec, ["ring"], config, device)
-        local.metadata = builder.build(0, local.common)
+        local.metadata = builder.build(0, local.common, pcp_max_num_segments=max_num_segments)
 
 
 @pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="Triton kernel")
@@ -1714,6 +1725,7 @@ def test_v41_pcp_compressor_preserves_pairs_and_decode_state(pcp_size, num_specu
                 )
             )
 
+        max_num_segments = max(map(len, segments))
         # Each rank's builder contributes its last-row candidates to a gather.
         candidates: list[torch.Tensor] = []
         _build_pcp_ring_metadata(
@@ -1723,6 +1735,7 @@ def test_v41_pcp_compressor_preserves_pairs_and_decode_state(pcp_size, num_specu
             config,
             device,
             monkeypatch,
+            max_num_segments,
         )
         _build_pcp_ring_metadata(
             ranks,
@@ -1731,6 +1744,7 @@ def test_v41_pcp_compressor_preserves_pairs_and_decode_state(pcp_size, num_specu
             config,
             device,
             monkeypatch,
+            max_num_segments,
         )
         gathered_rows = torch.cat([r.raw[r.metadata.gather_tokens] for r in ranks])
         monkeypatch.setattr(
