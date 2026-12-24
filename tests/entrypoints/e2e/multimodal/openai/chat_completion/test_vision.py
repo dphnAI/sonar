@@ -21,6 +21,8 @@ from sonar.multimodal.media import MediaWithBytes
 from sonar.multimodal.utils import encode_image_url, fetch_image
 from sonar.platforms import current_platform
 
+pytestmark = pytest.mark.skip_rust_frontend("does not support --media-io-kwargs")
+
 MODEL_NAME = "microsoft/Phi-3.5-vision-instruct"
 MAXIMUM_IMAGES = 2
 IMAGE_BUDGET_TEST_SIDE = 128

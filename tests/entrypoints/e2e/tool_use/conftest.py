@@ -71,7 +71,6 @@ def pytest_itemcollected(item):
     callspec = getattr(item, "callspec", None)
     if item.path.parent != Path(__file__).parent or callspec is None or "server_config" not in callspec.params:
         return
-    config = CONFIGS[callspec.params["server_config"]]
-    tests = config.get("rust_frontend_tests", ())
-    if tests != "all" and item.originalname not in tests:
-        item.add_marker(pytest.mark.skip_rust_frontend("not triaged yet with this model"))
+    reason = CONFIGS[callspec.params["server_config"]].get("rust_frontend_skip")
+    if reason is not None:
+        item.add_marker(pytest.mark.skip_rust_frontend(reason))

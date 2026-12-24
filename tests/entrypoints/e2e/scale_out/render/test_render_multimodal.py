@@ -10,8 +10,6 @@ import pytest_asyncio
 from tests.utils import RemoteOpenAIServer
 from sonar.multimodal.utils import encode_image_url
 
-pytestmark = pytest.mark.skip_rust_frontend("not triaged yet")
-
 VISION_MODEL_NAME = "Qwen/Qwen3-VL-2B-Instruct"
 
 
@@ -104,6 +102,7 @@ async def test_chat_completion_render_with_base64_image_url(
         assert p["length"] > 0
 
 
+@pytest.mark.skip_rust_frontend("its local media error does not name --allowed-local-media-path")
 @pytest.mark.asyncio
 async def test_chat_completion_render_rejects_local_file_when_disabled(
     vision_client,

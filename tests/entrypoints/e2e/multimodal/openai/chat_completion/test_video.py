@@ -12,6 +12,8 @@ from sonar.assets.base import SONAR_S3_BUCKET_URL
 from sonar.multimodal.utils import encode_video_url, fetch_video
 from sonar.platforms import current_platform
 
+pytestmark = pytest.mark.skip_rust_frontend("does not support --media-io-kwargs")
+
 MODEL_NAME = "llava-hf/llava-onevision-qwen2-0.5b-ov-hf"
 MAXIMUM_VIDEOS = 3
 
