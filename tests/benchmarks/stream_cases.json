@@ -404,14 +404,6 @@
    "text": "aa",
    "output_tokens": 2,
    "prompt_len": 100
-  },
-  "known_gap": {
-   "python": {
-    "pr": "#67537",
-    "got": {
-     "prompt_len": 0
-    }
-   }
   }
  },
  {
@@ -885,14 +877,6 @@
    "text": "aa",
    "output_tokens": 2,
    "prompt_len": 100
-  },
-  "known_gap": {
-   "python": {
-    "pr": "#67537",
-    "got": {
-     "prompt_len": 0
-    }
-   }
   }
  },
  {
@@ -1500,18 +1484,10 @@
    "text": "aa",
    "output_tokens": 2,
    "prompt_len": 100
-  },
-  "known_gap": {
-   "python": {
-    "pr": "#67537",
-    "got": {
-     "prompt_len": 0
-    }
-   }
   }
  },
  {
-  "name": "sonar/chat_length",
+  "name": "vllm/chat_length",
   "backend": "openai-chat",
   "source": "sonar serve Qwen2.5-1.5B (Sonar 0.32.1rc1.dev121, RTX 3080), temperature 0, raw bytes as received, one chunk per SSE message",
   "chunks": [
@@ -1536,7 +1512,7 @@
   }
  },
  {
-  "name": "sonar/chat_continuous",
+  "name": "vllm/chat_continuous",
   "backend": "openai-chat",
   "source": "sonar serve Qwen2.5-1.5B (Sonar 0.32.1rc1.dev121, RTX 3080), temperature 0, raw bytes as received, one chunk per SSE message",
   "chunks": [
@@ -1561,7 +1537,7 @@
   }
  },
  {
-  "name": "sonar/chat_no_usage",
+  "name": "vllm/chat_no_usage",
   "backend": "openai-chat",
   "source": "sonar serve Qwen2.5-1.5B (Sonar 0.32.1rc1.dev121, RTX 3080), temperature 0, raw bytes as received, one chunk per SSE message",
   "chunks": [
@@ -1585,7 +1561,7 @@
   }
  },
  {
-  "name": "sonar/comp_length",
+  "name": "vllm/comp_length",
   "backend": "openai",
   "source": "sonar serve Qwen2.5-1.5B (Sonar 0.32.1rc1.dev121, RTX 3080), temperature 0, raw bytes as received, one chunk per SSE message",
   "chunks": [
@@ -1609,7 +1585,7 @@
   }
  },
  {
-  "name": "sonar/comp_continuous",
+  "name": "vllm/comp_continuous",
   "backend": "openai",
   "source": "sonar serve Qwen2.5-1.5B (Sonar 0.32.1rc1.dev121, RTX 3080), temperature 0, raw bytes as received, one chunk per SSE message",
   "chunks": [
@@ -1633,7 +1609,7 @@
   }
  },
  {
-  "name": "sonar/resp_length",
+  "name": "vllm/resp_length",
   "backend": "openai-responses",
   "source": "sonar serve Qwen2.5-1.5B (Sonar 0.32.1rc1.dev121, RTX 3080), temperature 0, raw bytes as received, one chunk per SSE message",
   "chunks": [
