@@ -20,6 +20,8 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from tests.v1.ec_connector.unit.utils import create_ec_sonar_config
+from sonar import SamplingParams
 from sonar.distributed.ec_transfer.ec_connector.mooncake import (
     config as config_mod,
 )
@@ -37,9 +39,11 @@ from sonar.distributed.ec_transfer.ec_connector.mooncake.metadata import (
 from sonar.distributed.ec_transfer.ec_connector.mooncake.state import (
     SchedulerTransferState,
 )
+from sonar.multimodal.inputs import MultiModalFeatureSpec, PlaceholderRange
 from sonar.utils.network_utils import get_open_port
 from sonar.v1.core.sched.output import SchedulerOutput
 from sonar.v1.outputs import ECConnectorOutput
+from sonar.v1.request import Request
 
 pytestmark = pytest.mark.cpu_test
 
@@ -85,6 +89,12 @@ class _NoEvents:
         pass
 
 
+def mock_mooncake_transfer(monkeypatch):
+    for mod in (scheduler_mod, worker_mod):
+        monkeypatch.setattr(mod, "ensure_mooncake_available", lambda: None)
+    monkeypatch.setattr(worker_mod, "MooncakeTransfer", _FakeTransfer)
+
+
 @pytest.fixture
 def ec(monkeypatch):
     cfg = config_mod.MooncakeECConfig(
@@ -100,9 +110,7 @@ def ec(monkeypatch):
         pool_size=2 * SLOT,
     )
     monkeypatch.setattr(config_mod.MooncakeECConfig, "from_sonar_config", classmethod(lambda c, v: cfg))
-    for mod in (scheduler_mod, worker_mod):
-        monkeypatch.setattr(mod, "ensure_mooncake_available", lambda: None)
-    monkeypatch.setattr(worker_mod, "MooncakeTransfer", _FakeTransfer)
+    mock_mooncake_transfer(monkeypatch)
     monkeypatch.setattr(worker_mod, "get_ip", lambda: "127.0.0.1")
     sonar_config = SimpleNamespace(model_config=None)
 
@@ -179,9 +187,11 @@ def _request(request_id, *items):
     return SimpleNamespace(
         request_id=request_id,
         mm_features=[
-            SimpleNamespace(
+            MultiModalFeatureSpec(
+                data=None,
+                modality="image",
                 identifier=mm_hash,
-                mm_position=SimpleNamespace(offset=10 * i, length=10),
+                mm_position=PlaceholderRange(offset=10 * i, length=10),
             )
             for i, (mm_hash, _) in enumerate(items)
         ],
@@ -189,6 +199,87 @@ def _request(request_id, *items):
             "ec_items": [{"mm_hash": mm_hash, "transfer_id": transfer_id} for mm_hash, transfer_id in items]
         },
     )
+
+
+def _prompt_first_request(params):
+    return Request(
+        request_id="r",
+        prompt_token_ids=[1] * 13,
+        sampling_params=SamplingParams(extra_args={"ec_transfer_params": params}),
+        pooling_params=None,
+        mm_features=[
+            MultiModalFeatureSpec(
+                data=None,
+                modality="prompt_embeds",
+                identifier="local",
+                mm_position=PlaceholderRange(offset=0, length=3),
+            ),
+            MultiModalFeatureSpec(
+                data=None,
+                modality="image",
+                identifier="h",
+                mm_position=PlaceholderRange(offset=3, length=10),
+            ),
+        ],
+    )
+
+
+@pytest.mark.parametrize("abort", [True, False])
+def test_prompt_first_cancels_pending_image(ec, abort):
+    req = _prompt_first_request({"ec_items": [{"transfer_id": "t"}]})
+    assert not ec.sched.ensure_cache_available(req, 0)
+    record = ec.sched._transfers.get("t")
+    assert record is not None and record.state is SchedulerTransferState.WAITING_EVENT
+
+    if abort:
+        ec.sched.request_finished(req)
+    else:
+        ec.sched.update_state_after_free(req, 1)
+    assert record.state is SchedulerTransferState.CANCELLED
+
+
+@pytest.mark.parametrize("use_prefix", [True, False])
+def test_prompt_first_pushes_only_image(monkeypatch, use_prefix):
+    mock_mooncake_transfer(monkeypatch)
+    config = create_ec_sonar_config(ec_role="ec_producer")
+    params = {"transfer_id_prefix": "p"} if use_prefix else {"ec_items": [{"transfer_id": "t"}]}
+    req = _prompt_first_request({"consumer_zmq": "tcp://127.0.0.1:1234", **params})
+    sched = scheduler_mod.ECMooncakeScheduler(config)
+    try:
+        assert sched.ensure_cache_available(req, 0)
+        for index in range(len(req.mm_features)):
+            sched.update_state_after_alloc(req, index)
+        meta = sched.build_connector_meta(SchedulerOutput.make_empty())
+        assert isinstance(meta, ECMooncakeConnectorMetadata)
+        [push] = meta.pushes
+        assert push.mm_hash == "h"
+        assert push.transfer_id == ("p:1" if use_prefix else "t")
+        _, items = sched.request_finished(req)
+        assert items is not None and items["h"]["transfer_id"] == push.transfer_id
+        assert "transfer_id" not in items.get("local", {})
+    finally:
+        sched.close()
+
+
+def test_mixed_prompt_embeds_only_wait_for_image(ec):
+    req = _request("r", ("h", "t"))
+    req.mm_features.append(
+        MultiModalFeatureSpec(
+            data=None,
+            modality="prompt_embeds",
+            identifier="local",
+            mm_position=PlaceholderRange(offset=10, length=3),
+        )
+    )
+    assert not ec.sched.ensure_cache_available(req, 0)
+    ec.push("t", "h")
+    assert not ec.sched.ensure_cache_available(req, 0)
+    ec.step()
+    assert ec.sched.ensure_cache_available(req, 0)
+
+    # If cancelled before allocation, only the image needs to be dropped.
+    ec.sched.request_finished(req)
+    assert ec.step().dropped == ["h"]
 
 
 def test_request_failing_before_scheduling_frees_its_slots(ec):
