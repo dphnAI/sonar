@@ -24,6 +24,7 @@ from sonar.multimodal.utils import encode_image_url
 from sonar.renderers import ChatParams, TokenizeParams
 from sonar.renderers.inputs.preprocess import parse_model_prompt
 from sonar.renderers.mistral import MistralRenderer, safe_apply_chat_template
+from sonar.renderers.registry import renderer_from_config
 from sonar.tokenizers.mistral import MistralTokenizer
 
 MODEL_NAME = "mistralai/Mistral-7B-Instruct-v0.3"
@@ -328,3 +329,51 @@ def test_explicit_truncation_side_keeps_bos(truncation_side):
     # `.get`, as the result is typed as any `TokPrompt` and not every member of
     # that union has this key.
     assert result.get("prompt_token_ids") == expected["input_ids"]
+
+
+@pytest.mark.asyncio
+async def test_renderer_treats_developer_role_as_system():
+    """The OpenAI `developer` role must render like `system` for mistral-common."""
+    model_config = ModelConfig(MODEL_NAME, tokenizer_mode="mistral")
+    renderer = renderer_from_config(SonarConfig(model_config=model_config))
+    assert isinstance(renderer, MistralRenderer)
+
+    def make_messages(role: str) -> list[dict[str, Any]]:
+        return [
+            {"role": role, "content": "Answer in one word."},
+            {"role": "user", "content": "What colour is the sky?"},
+        ]
+
+    developer_messages = make_messages("developer")
+    _, developer_prompt = await renderer.render_messages_async(developer_messages, ChatParams())
+    _, system_prompt = await renderer.render_messages_async(make_messages("system"), ChatParams())
+
+    assert developer_prompt.get("prompt_token_ids")
+    assert developer_prompt == system_prompt
+    assert developer_messages == make_messages("developer")
+
+
+def test_mid_chat_developer_preserves_native_system_message_grouping():
+    """Role normalization must preserve Mistral's native mid-chat grouping."""
+    tokenizer = MistralTokenizer.from_pretrained(MODEL_NAME)
+    messages = [
+        {"role": "user", "content": "First question."},
+        {"role": "developer", "content": "Answer briefly."},
+        {"role": "user", "content": "Second question."},
+    ]
+    system_messages = [
+        messages[0].copy(),
+        {"role": "system", "content": "Answer briefly."},
+        messages[2].copy(),
+    ]
+    expected = tokenizer.apply_chat_template(system_messages)
+    actual = safe_apply_chat_template(tokenizer, messages)
+
+    assert actual == expected
+    rendered = tokenizer.mistral.decode(actual, special_token_policy=SpecialTokenPolicy.KEEP)
+    assert rendered.count("[INST]") == 2
+    assert messages == [
+        {"role": "user", "content": "First question."},
+        {"role": "developer", "content": "Answer briefly."},
+        {"role": "user", "content": "Second question."},
+    ]
