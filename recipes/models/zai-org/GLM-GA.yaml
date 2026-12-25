@@ -85,7 +85,7 @@ guide: |
 
   ```bash
   export SONAR_VIDEO_LOADER_BACKEND=glm4_6v
-  sonar run zai-org/GLM-GA \
+  sonar serve zai-org/GLM-GA \
        --tool-call-parser glm45 \
        --reasoning-parser glm45 \
        --enable-auto-tool-choice \
@@ -152,7 +152,7 @@ guide: |
 
   - **Long-context memory:** At 128K context, tune `--max-num-batched-tokens` and
     `--max-num-seqs` to prevent OOM.
-  - **Video loading errors:** Ensure OpenCV or PyAV is installed for video decoding.
+  - **Video loading errors:** Ensure OpenCV or TorchCodec is installed for video decoding.
 
   ## References
 

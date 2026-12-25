@@ -14,7 +14,7 @@ from sonar.utils import random_uuid
 
 class QuestionSpec(OpenAIBaseModel):
     type: str
-    instructions: Any = ""
+    instructions: Any = None
     criteria: Any = None
 
 
@@ -29,6 +29,7 @@ class StructuredDecisionRequest(OpenAIBaseModel):
     audio: list[str] | None = Field(default=None, description="Audio URLs or data URLs, for models that hear.")
     videos: list[str] | None = Field(default=None, description="Video URLs or data URLs, for models that see.")
     chat_template_kwargs: dict[str, Any] | None = None
+    read_kwargs: dict[str, Any] | None = Field(default=None, description="Options of the model's read strategy.")
     joint: StrictBool = Field(
         default=False,
         description="Answer the questions jointly; diffusion models only.",

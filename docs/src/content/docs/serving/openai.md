@@ -17,7 +17,12 @@ The value passed to `--served-model-name` is the model name that clients send.
 If you omit it, clients must use the model path or repository name that started
 the server.
 
-`--api-key` authenticates routes under `/v1`, `/v2`, `/inference`, and `/cohere`.
+Completions, Chat Completions, and Responses return HTTP 404 with
+`NotFoundError` for unknown models. Error messages truncate the requested name
+after 256 characters; lookup still uses the full name.
+
+`--api-key` authenticates routes under `/v1`, `/v2`, `/inference`, `/cohere`,
+and the Kobold `/api` prefix.
 Protect other routes separately at the network or proxy boundary.
 
 ## Check the service
@@ -28,9 +33,10 @@ curl http://127.0.0.1:2242/v1/models \
   -H "Authorization: Bearer $SONAR_API_KEY"
 ```
 
-Use `/health` for readiness checks. Use `/metrics` for Prometheus collection.
-Do not expose these routes to an untrusted network without an access-control
-layer.
+Use `/health` for liveness. The Python frontend provides `/health_generate`
+for generation readiness; Rust provides gRPC readiness probes. Use `/metrics`
+for Prometheus collection. Protect these routes with network access controls.
+See [production probes](/deployment/production/#health-and-readiness).
 
 ## Chat Completions
 
@@ -66,6 +72,17 @@ for event in stream:
         print(text, end="", flush=True)
 ```
 
+The Python frontend reserves `tokenize`, `padding`, `max_length`, and
+`tokenizer_kwargs` in `chat_template_kwargs` for its HF, Mistral,
+DeepSeek V3.2/V4/V4.1, and Kimi K3 renderers. HF and Kimi K3 also reserve
+`return_dict` and `return_tensors`. Supplying these keys returns HTTP 400.
+With the HF renderer, a non-empty top-level assistant `refusal` is rendered
+when `content` is null or empty; non-empty content takes precedence.
+
+With `--tokenizer-mode cohere`, configure templates at startup through
+`--chat-template`. Request-supplied template source is rejected even with
+`--trust-request-chat-template`.
+
 ## Responses
 
 Use `/v1/responses` with clients that use the OpenAI Responses API. Model
@@ -73,6 +90,10 @@ features such as reasoning and tool calls depend on the selected parser.
 
 Use Chat Completions when an existing client depends on its response schema.
 Use Responses when the client needs the newer response-item format.
+
+Responses also forwards sampling extensions such as `min_tokens`, `top_k`,
+and `min_p`. Tools supplied through developer `additional_tools` input items
+are appended to the top-level tools in input order.
 
 ## Completions
 
@@ -85,6 +106,12 @@ response = client.completions.create(
     max_tokens=64,
 )
 ```
+
+`suffix` requires a model with fill-in-the-middle rendering, such as DeepSeek
+V4. With the Python frontend, `echo=true` and prompt truncation echo only
+retained tokens. Tokenizer-added special tokens are omitted from echoed text
+and logprobs when a special-token mask is available, but remain in model input,
+usage, and returned token IDs.
 
 ## Embeddings
 
@@ -156,10 +183,14 @@ Limit input and output lengths at the application boundary. A server-wide
 `--max-model-len` limits the combined sequence length. Per-request token limits
 still control each response.
 
+`SONAR_MAX_COMPLETION_PROMPTS` defaults to 1024 and limits completion batches,
+the outer conversation list in `/v1/chat/completions/batch`, and pooling or
+scoring input lists. Split larger batches or change the positive limit at
+startup. Oversized chat batches fail before preprocessing.
+
 With `--scheduling-policy priority`, lower `priority` values run first.
 The body value and `X-Sonar-Priority` header use signed 32-bit integers.
-The header overrides the body. Python rejects out-of-range header values;
-the Rust frontend ignores such a header and uses the body value.
+The header overrides the body. Both frontends reject out-of-range values.
 
 ## Measure the deployed path
 

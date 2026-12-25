@@ -5,7 +5,7 @@ import importlib
 from abc import abstractmethod
 from collections.abc import Callable, Iterable, Sequence
 from functools import cached_property
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING
 
 from sonar.logger import init_logger
 from sonar.utils.collection_utils import is_list_of
@@ -357,7 +357,7 @@ class ReasoningParserManager:
             if isinstance(name, str):
                 names = [name]
             elif is_list_of(name, str):
-                names = cast(list[str], name)
+                names = name
             else:
                 names = [class_name]
 

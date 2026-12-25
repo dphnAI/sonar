@@ -117,6 +117,26 @@ Using readiness for a liveness probe can restart a deliberately paused engine.
 The gRPC interface is for trusted callers. Its `media_io_kwargs` supports
 `video.fps` without the HTTP per-request override flag; frame limits still apply.
 
+### Raw gRPC rendering
+
+`sonar-rs render MODEL --grpc-port 50051` enables `sonar.Render` alongside
+HTTP render routes. `Render.Render` accepts only `API_CHAT`, with the raw
+UTF-8 Chat Completions JSON in `body`. Choose tensors with the proto
+`mm_payload` field (`MM_PAYLOAD_TENSORS`, also the default), or
+`MM_PAYLOAD_NONE` for hashes/placeholders only. JSON output-mode fields do
+not control this RPC. Metadata-only mode is Python HTTP-only.
+
+The response includes prompt IDs, structured-output constraints, a reasoning
+gate, and selected media. It does not lower temperature, max tokens, stop
+strings, bad words, or sample count. Supply equivalent generation parameters
+separately to `Inference.Generate`. Media omitted with `MM_PAYLOAD_NONE`
+cannot be forwarded directly to generation.
+
+For a Rust frontend using a remote worker, set `--remote-generation-url` to
+the worker's gRPC address and explicitly set `--max-model-len` to that
+worker's effective context limit. Both sides must use the same model;
+their served-model aliases may differ.
+
 ## Check option compatibility
 
 Run this command from a source checkout:

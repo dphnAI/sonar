@@ -66,7 +66,7 @@ from sonar.v1.core.sched.output import (
     NewRequestData,
     SchedulerOutput,
 )
-from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheSpec
+from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheLayerConfig
 from sonar.v1.outputs import LogprobsTensors, ModelRunnerOutput
 from sonar.v1.sample.logits_processor import build_logitsprocs
 from sonar.v1.sample.metadata import SamplingMetadata
@@ -615,13 +615,9 @@ class MetalModelRunner:
             return False
         return all(pr.sampling_params.prompt_logprobs is None for pr in prefill_reqs)
 
-    def get_kv_cache_spec(self) -> dict[str, KVCacheSpec]:
-        """Get KV cache specification.
-
-        Returns:
-            Dictionary mapping attention layer names to KV cache specs
-        """
-        return self._cache_policy.get_kv_cache_spec()
+    def get_kv_cache_layer_configs(self) -> dict[str, KVCacheLayerConfig]:
+        """Get each layer's cache layout and allocation policy."""
+        return self._cache_policy.get_kv_cache_layer_configs()
 
     def initialize_kv_cache(self, kv_cache_config: KVCacheConfig) -> None:
         """Accept KV cache config from engine (no-op for MLX path).

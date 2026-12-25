@@ -5,7 +5,6 @@
 import torch
 from compressed_tensors.quantization import QuantizationArgs
 
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe import (
     RoutedExperts,
     SharedExperts,
@@ -34,8 +33,6 @@ from sonar.model_executor.utils import (
     retire_parameter,
     set_weight_attrs,
 )
-
-logger = init_logger(__name__)
 
 
 class CompressedTensorsW4A8Int8MoEMethod(CompressedTensorsMoEMethod):
@@ -225,6 +222,7 @@ class CompressedTensorsW4A8Int8MoEMethod(CompressedTensorsMoEMethod):
         x: torch.Tensor,
         router_logits: torch.Tensor,
         input_ids: torch.Tensor | None = None,
+        x_scale: torch.Tensor | None = None,
     ) -> torch.Tensor:
         assert self.is_monolithic
         assert self.moe_kernel is not None
@@ -242,6 +240,7 @@ class CompressedTensorsW4A8Int8MoEMethod(CompressedTensorsMoEMethod):
             e_score_correction_bias=layer.e_score_correction_bias,
             routed_scaling_factor=layer.routed_scaling_factor,
             routing_sink=layer.routing_sink,
+            a1q_scale=x_scale,
         )
 
     def apply(

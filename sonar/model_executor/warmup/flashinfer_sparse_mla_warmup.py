@@ -126,7 +126,7 @@ def _run_flashinfer_sparse_mla_decode_autotune(
     log_label = _flashinfer_sparse_mla_decode_label(runner, allowed_backends)
     if log_label is None:
         return False
-    if worker.sonar_config.kernel_config.enable_flashinfer_autotune is not True:
+    if not worker.sonar_config.kernel_config.enable_flashinfer_autotune:
         return False
     if not has_flashinfer() or not current_platform.is_device_capability_family(120):
         return False

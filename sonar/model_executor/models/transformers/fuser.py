@@ -23,6 +23,7 @@ from sonar.model_executor.models.transformers.fusers import (
     GLUFuser,
     MergedColumnParallelFuser,
     MLAFuser,
+    MMEncoderAttentionFuser,
     PackedQKVFuser,
     QKVFuser,
     RewriteFuser,
@@ -53,6 +54,7 @@ FUSERS: tuple[type[BaseFuser], ...] = (
     RMSNormFuser,
     # Put fusers that don't redefine forward after this comment
     AttentionFuser,
+    MMEncoderAttentionFuser,
 )
 """Every fuser, in priority order: those that redefine the forward first, then those
 that leave it alone. A new fuser is added here."""

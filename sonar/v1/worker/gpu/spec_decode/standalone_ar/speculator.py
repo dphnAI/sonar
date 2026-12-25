@@ -15,7 +15,7 @@ from sonar.triton_utils import tl, triton
 from sonar.utils.math_utils import next_power_of_2
 from sonar.v1.kv_cache_interface import KVCacheConfig
 from sonar.v1.worker.gpu.attn_utils import build_slot_mappings_by_layer
-from sonar.v1.worker.gpu.block_table import BlockTables
+from sonar.v1.worker.gpu.block_table import BlockTables, make_slot_mappings
 from sonar.v1.worker.gpu.cudagraph_utils import BatchExecutionDescriptor
 from sonar.v1.worker.gpu.dp_utils import DPSyncState, dispatch_cg_and_sync_dp
 from sonar.v1.worker.gpu.input_batch import InputBatch, InputBuffers
@@ -58,10 +58,16 @@ class StandaloneARSpeculator(AutoRegressiveSpeculator):
             self.sonar_config,
             self.device,
             cudagraph_mode,
-            self.sonar_config.get_decode_cudagraph_query_lens(self.num_speculative_steps + 2),
+            self.sonar_config.get_decode_cudagraph_query_lens(self.sonar_config.uniform_decode_query_len + 1),
             varlen_decode=self.enable_adaptive_verification,
         )
         super().init_cudagraph_manager(cudagraph_mode)
+
+    @property
+    def attn_sonar_config(self) -> SonarConfig:
+        if self.speculative_config.kv_cache_dtype is not None:
+            return self._draft_sonar_config
+        return self.sonar_config
 
     def set_attn(
         self,
@@ -70,6 +76,7 @@ class StandaloneARSpeculator(AutoRegressiveSpeculator):
         block_tables: BlockTables,
         target_input_buffers: InputBuffers,
         target_attn_groups: list[list[AttentionGroup]],
+        kernel_block_sizes: list[int],
     ) -> None:
         super().set_attn(
             model_state,
@@ -77,12 +84,12 @@ class StandaloneARSpeculator(AutoRegressiveSpeculator):
             block_tables,
             target_input_buffers,
             target_attn_groups,
+            kernel_block_sizes,
         )
-        self.expanded_slot_mappings = torch.empty(
+        self.expanded_slot_mappings = make_slot_mappings(
             block_tables.num_kv_cache_groups,
             self.max_num_tokens + self.max_num_reqs,
-            dtype=torch.int64,
-            device=self.device,
+            self.device,
         )
 
     def _prefill_capture_slot_mappings(self) -> torch.Tensor:
@@ -476,7 +483,7 @@ def _prepare_prefill_inputs_kernel(
     #   pre_existing = seq_len - query_len (draft KV before this round)
     #   expanded_query_len = query_len + 1 (adds correction token)
     #   seqlen_k = pre_existing + expanded_query_len = seq_len + 1
-    # num_rejected does NOT change seqlen_k — the expanded query always has
+    # num_rejected does NOT change seqlen_k - the expanded query always has
     # query_len+1 slots. Rejected positions write temporary KV entries that
     # are overwritten with valid tokens in a later round.
     new_seq_len = tl.minimum(seq_len + 1, max_model_len)

@@ -29,7 +29,7 @@ from sonar.platforms import current_platform
 from sonar.utils.torch_utils import set_random_seed
 from sonar.v1.attention.backends.utils import record_kv_cache_layout
 from sonar.v1.kv_cache_interface import (
-    FullAttentionSpec,
+    AttentionSpec,
     KVCacheLayout,
     MLAAttentionSpec,
     compute_layer_kv_cache_shape_bytes,
@@ -69,8 +69,8 @@ def _layer_stride_order(layout: KVCacheLayout, ndim: int) -> tuple[int, ...]:
     return stride_order
 
 
-def _main_spec() -> FullAttentionSpec:
-    return FullAttentionSpec(
+def _main_spec() -> AttentionSpec:
+    return AttentionSpec(
         block_size=BLOCK_SIZE,
         num_kv_heads=NUM_KV_HEADS,
         head_size=HEAD_DIM,
@@ -1334,8 +1334,8 @@ def test_flashinfer_indexer_impl_matches_triton(local_blocks, index_dtype, monke
     _assert_topk_indices_equal_unordered(fi_impl.topk_indices_buffer, triton_impl.topk_indices_buffer)
 
 
-# NVFP4 index cache (SM100/SM103): MSA Q8KV4 decode on the packed pages, FP8
-# gather + Q8KV8 prefill. Both rank pages from e4m3_rn_satfinite(e2m1 * scale).
+# NVFP4 index cache: MSA Q8KV4 decode on packed pages, FP8 gather + Q8KV8
+# prefill. SM107 decode keeps exact FP16 products; the other paths round to E4M3.
 _E2M1_VALUES = (0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0)
 _NVFP4_PAGE_WIDTH = HEAD_DIM // 2 + HEAD_DIM // 16
 _requires_q8_indexer = pytest.mark.skipif(
@@ -1359,8 +1359,8 @@ def _random_nvfp4_index_pages(num_pages: int, scale_max: float = 0.5, page_pad: 
     return raw[:, :page_bytes].view(num_pages, BLOCK_SIZE, _NVFP4_PAGE_WIDTH)
 
 
-def _dequant_nvfp4_index_pages(pages: torch.Tensor) -> torch.Tensor:
-    """Reference `[P, 128, 128]` e4m3: e2m1 * scale, clamped, rounded once."""
+def _dequant_nvfp4_index_pages(pages: torch.Tensor, *, exact_fp16: bool = False) -> torch.Tensor:
+    """Reference keys: E4M3 by default; exact FP16 products for SM107 decode."""
     num_pages = pages.shape[0]
     flat = pages.reshape(num_pages, -1)
     data = flat[:, : BLOCK_SIZE * HEAD_DIM // 2].view(num_pages, BLOCK_SIZE, -1)
@@ -1369,6 +1369,8 @@ def _dequant_nvfp4_index_pages(pages: torch.Tensor) -> torch.Tensor:
     magnitude = torch.tensor(_E2M1_VALUES, device="cuda")[(codes & 7).long()]
     value = torch.where(codes >= 8, -magnitude, magnitude)
     value = value * scale.float().view(num_pages, BLOCK_SIZE, -1).repeat_interleave(16, dim=-1)
+    if exact_fp16:
+        return value.to(torch.float16)
     return value.clamp_(-448.0, 448.0).to(torch.float8_e4m3fn)
 
 
@@ -1507,7 +1509,7 @@ def test_nvfp4_indexer_impl_matches_reference(num_idx_heads, decode_query_len, m
     with set_current_sonar_config(sonar_config):
         impl = MiniMaxM3IndexerNvfp4Impl(prefix="idx_nvfp4", **impl_kwargs)
         builder = MiniMaxM3IndexerNvfp4MetadataBuilder(spec, [impl.index_cache.prefix], sonar_config, device)
-    index_spec = impl.index_cache.get_kv_cache_spec(sonar_config)
+    index_spec = impl.index_cache.get_kv_cache_config(sonar_config).spec
     assert isinstance(index_spec, MLAAttentionSpec)
     assert index_spec.page_size_bytes == BLOCK_SIZE * _NVFP4_PAGE_WIDTH
     assert index_spec.dtype == torch.uint8
@@ -1529,8 +1531,10 @@ def test_nvfp4_indexer_impl_matches_reference(num_idx_heads, decode_query_len, m
     with set_forward_context({impl.index_cache.prefix: md}, sonar_config):
         assert impl(index_q) == (None, None)
 
-    # Reference: max over each history page's 128 tokens of q . k.
+    # SM107 decode preserves FP16 products; prefill gathers E4M3 keys.
+    # Widen the chosen operands to FP32 for the independent dot-product oracle.
     keys = _dequant_nvfp4_index_pages(index_cache).float()
+    decode_keys = _dequant_nvfp4_index_pages(index_cache, exact_fp16=current_platform.is_device_capability(107)).float()
     q = index_q.float().view(num_tokens, num_idx_heads, HEAD_DIM)
     max_pages = num_blocks
     scores = torch.full((num_tokens, num_idx_heads, max_pages), float("-inf"), device=device)
@@ -1538,7 +1542,8 @@ def test_nvfp4_indexer_impl_matches_reference(num_idx_heads, decode_query_len, m
     token = 0
     for req, (seq_len, q_len) in enumerate(zip(batch.seq_lens, batch.query_lens)):
         pages = (seq_len + BLOCK_SIZE - 1) // BLOCK_SIZE
-        k = keys[common.block_table_tensor[req, :pages].long()]
+        reference_keys = decode_keys if req < len(decode_seq_lens) else keys
+        k = reference_keys[common.block_table_tensor[req, :pages].long()]
         rows = slice(token, token + q_len)
         scores[rows, :, :pages] = torch.einsum("nhd,pkd->nhpk", q[rows], k).amax(dim=-1)
         positions = torch.arange(seq_len - q_len, seq_len, device=device)
@@ -1659,7 +1664,7 @@ def test_nvfp4_indexer_decode_cuda_graph_replay(decode_query_len, num_idx_heads,
     graph.replay()
 
     num_real = 3 * decode_query_len
-    keys = _dequant_nvfp4_index_pages(index_cache).float()
+    keys = _dequant_nvfp4_index_pages(index_cache, exact_fp16=current_platform.is_device_capability(107)).float()
     q = index_q[:num_real].float().view(num_real, num_idx_heads, HEAD_DIM)
     scores = torch.full((num_real, num_idx_heads, max_blocks), float("-inf"), device=device)
     lengths = torch.empty(num_real, dtype=torch.long, device=device)
@@ -2670,7 +2675,7 @@ def test_sparse_metadata_build_does_not_sync():
 
     device = torch.device(current_platform.device_type)
     sonar_config = create_sonar_config(block_size=BLOCK_SIZE, max_model_len=8192, max_num_batched_tokens=8192)
-    spec = FullAttentionSpec(
+    spec = AttentionSpec(
         block_size=BLOCK_SIZE,
         num_kv_heads=NUM_KV_HEADS,
         head_size=HEAD_DIM,
@@ -2712,7 +2717,7 @@ def test_aiter_sparse_pa_layout_contract(monkeypatch, layout):
 
     nb, h = 3, 1
     cache_dtype = current_platform.fp8_dtype()
-    spec = FullAttentionSpec(
+    spec = AttentionSpec(
         block_size=BLOCK_SIZE,
         num_kv_heads=h,
         head_size=HEAD_DIM,
@@ -3814,7 +3819,7 @@ def test_decode_wrong_layout_breaks_parity():
     # Physical HND storage [blocks, 2, heads, block, dim].
     phys = torch.randn((num_pages, 2, NUM_KV_HEADS, BLOCK_SIZE, HEAD_DIM), device="cuda", dtype=DTYPE)
     # Correct logical-NHD view (strided) vs. the same bytes mislabeled as a
-    # contiguous-NHD cache — same shape, different content mapping.
+    # contiguous-NHD cache - same shape, different content mapping.
     correct = phys.permute(0, 1, 3, 2, 4)
     wrong = phys.reshape(num_pages, 2, BLOCK_SIZE, NUM_KV_HEADS, HEAD_DIM)
 
@@ -3830,7 +3835,7 @@ def test_decode_wrong_layout_breaks_parity():
 
 def test_main_cache_byte_identical_through_production_allocator():
     """AC-2: drive the real allocator (`create_kv_cache_views`) for the M3 main
-    `FullAttentionSpec` under HND and assert the backend-visible view has the
+    `AttentionSpec` under HND and assert the backend-visible view has the
     same shape, stride, and storage offset as the packed-HND allocation."""
     nb = 4
     spec = _main_spec()
@@ -3857,7 +3862,7 @@ def test_padded_main_cache_is_flagged():
 
     stride_order = KVCacheLayout.LBHNC.layer_view_order
 
-    good = FullAttentionSpec(
+    good = AttentionSpec(
         block_size=BLOCK_SIZE,
         num_kv_heads=NUM_KV_HEADS,
         head_size=HEAD_DIM,
@@ -3866,7 +3871,7 @@ def test_padded_main_cache_is_flagged():
     )
     _require_unpadded_block_first(good, stride_order)  # passes
 
-    padded = FullAttentionSpec(
+    padded = AttentionSpec(
         block_size=BLOCK_SIZE,
         num_kv_heads=NUM_KV_HEADS,
         head_size=HEAD_DIM,

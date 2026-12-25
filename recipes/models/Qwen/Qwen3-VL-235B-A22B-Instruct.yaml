@@ -173,7 +173,7 @@ guide: |
 
   ### H100 (Image + Video, FP8)
   ```bash
-  sonar run Qwen/Qwen3-VL-235B-A22B-Instruct-FP8 \
+  sonar serve Qwen/Qwen3-VL-235B-A22B-Instruct-FP8 \
     --tensor-parallel-size 8 \
     --mm-encoder-tp-mode data \
     --enable-expert-parallel \
@@ -182,7 +182,7 @@ guide: |
 
   ### H100 (Image-Only, FP8, TP4)
   ```bash
-  sonar run Qwen/Qwen3-VL-235B-A22B-Instruct-FP8 \
+  sonar serve Qwen/Qwen3-VL-235B-A22B-Instruct-FP8 \
     --tensor-parallel-size 4 \
     --limit-mm-per-prompt.video 0 \
     --async-scheduling \
@@ -191,7 +191,7 @@ guide: |
 
   ### A100 & H100 (Image-Only, BF16)
   ```bash
-  sonar run Qwen/Qwen3-VL-235B-A22B-Instruct \
+  sonar serve Qwen/Qwen3-VL-235B-A22B-Instruct \
     --tensor-parallel-size 8 \
     --limit-mm-per-prompt.video 0 \
     --async-scheduling
@@ -199,7 +199,7 @@ guide: |
 
   ### A100 & H100 (Image + Video, BF16)
   ```bash
-  sonar run Qwen/Qwen3-VL-235B-A22B-Instruct \
+  sonar serve Qwen/Qwen3-VL-235B-A22B-Instruct \
     --tensor-parallel-size 8 \
     --max-model-len 128000 \
     --async-scheduling
@@ -207,7 +207,7 @@ guide: |
 
   ### H200 & B200
   ```bash
-  sonar run Qwen/Qwen3-VL-235B-A22B-Instruct \
+  sonar serve Qwen/Qwen3-VL-235B-A22B-Instruct \
     --tensor-parallel-size 8 \
     --mm-encoder-tp-mode data \
     --async-scheduling
@@ -222,7 +222,7 @@ guide: |
   export SONAR_ROCM_USE_AITER="1"
   export SONAR_ROCM_USE_AITER_MHA="1"
   export SONAR_ROCM_SHUFFLE_KV_CACHE_LAYOUT="1"
-  sonar run Qwen/Qwen3-VL-235B-A22B-Instruct \
+  sonar serve Qwen/Qwen3-VL-235B-A22B-Instruct \
     --tensor-parallel-size 8 \
     --mm-encoder-tp-mode data \
     --enable-expert-parallel \
@@ -242,7 +242,7 @@ guide: |
   export SONAR_ROCM_USE_AITER="1"
   export SONAR_ROCM_USE_AITER_MHA="1"
   export SONAR_ROCM_SHUFFLE_KV_CACHE_LAYOUT="1"
-  sonar run Qwen/Qwen3-VL-235B-A22B-Instruct-FP8 \
+  sonar serve Qwen/Qwen3-VL-235B-A22B-Instruct-FP8 \
     --tensor-parallel-size 8 \
     --mm-encoder-tp-mode data \
     --enable-expert-parallel \
@@ -273,7 +273,7 @@ guide: |
   export SONAR_ROCM_USE_AITER_RMSNORM="0"
   export SONAR_ROCM_SHUFFLE_KV_CACHE_LAYOUT="0"
 
-  sonar run Qwen/Qwen3-VL-235B-A22B-Instruct-FP8 \
+  sonar serve Qwen/Qwen3-VL-235B-A22B-Instruct-FP8 \
     --tensor-parallel-size 8 \
     --distributed-executor-backend mp \
     --enable-chunked-prefill \

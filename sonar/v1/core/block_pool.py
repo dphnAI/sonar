@@ -3,6 +3,7 @@
 import weakref
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
+from operator import attrgetter
 from typing import Any, Protocol
 
 from sonar.distributed.kv_events import (
@@ -34,6 +35,7 @@ from sonar.v1.core.kv_cache_utils import (
 from sonar.v1.request import Request
 
 logger = init_logger(__name__)
+_GET_BLOCK_ID = attrgetter("block_id")
 
 
 class CachedBlockEvictionPolicy(Protocol):
@@ -170,6 +172,10 @@ class BlockPool:
         # Cache for block lookup
         self.cached_block_hash_to_block: BlockHashToBlockMap = BlockHashToBlockMap(self.blocks)
         self.cached_block_hashes_by_block: dict[int, set[BlockHashWithGroupId]] = {}
+        # Physical blocks whose cached KV/state contents are populated by the
+        # current step (via CoW or forward()) and therefore not yet materialized
+        # on device before this step's forward pass starts.
+        self._unmaterialized_block_ids: set[int] = set()
 
         # To represent a placeholder block with block_id=0.
         # The ref_cnt of null_block is not maintained, needs special care to
@@ -222,6 +228,15 @@ class BlockPool:
             cached_blocks.append(block)
         return cached_blocks
 
+    def new_step_starts(self) -> None:
+        """Mark all blocks cached in prior steps as materialized on device."""
+        self._unmaterialized_block_ids.clear()
+
+    def is_block_unmaterialized(self, block: KVCacheBlock) -> bool:
+        """Whether `block` was newly cached in the current step and does not
+        yet hold materialized contents before forward()."""
+        return block.block_id in self._unmaterialized_block_ids
+
     def cache_full_blocks(
         self,
         request: Request,
@@ -232,6 +247,7 @@ class BlockPool:
         kv_cache_group_id: int,
         block_mask: list[bool] | None = None,
         preserve_existing_hashes: bool = False,
+        materialized: bool = False,
     ) -> None:
         """Cache a list of full blocks for prefix caching.
         This function takes a list of blocks that will have their block hash
@@ -259,6 +275,10 @@ class BlockPool:
             preserve_existing_hashes: Keep earlier prefix aliases when an
                 append-only attention page becomes full. Recurrent states
                 must replace aliases because their contents change in place.
+            materialized: Whether the blocks already hold committed KV/state
+                bytes on device from an earlier step (e.g. decode states cached
+                on free) and do not need to be treated as unmaterialized in the
+                current step.
 
         """
         if num_cached_blocks >= num_full_blocks:
@@ -275,8 +295,8 @@ class BlockPool:
         promoted: list[BlockHashWithGroupId] = []
         for i, blk in enumerate(new_full_blocks):
             # Some blocks may be null or masked out when enabling sparse attention
-            # like sliding window attention, or Mamba models with prefix-caching
-            # in align mode. We skip null blocks here.
+            # like sliding window attention, or Mamba models with prefix caching.
+            # We skip null blocks here.
             if blk.is_null or (block_mask is not None and not block_mask[i]):
                 continue
             block_hash = new_block_hashes[i]
@@ -289,8 +309,7 @@ class BlockPool:
                 # hash is partial->full promotion of the same cache block.
                 assert blk.block_hash_num_tokens is not None and blk.block_hash_num_tokens < num_hash_tokens
                 if preserve_existing_hashes:
-                    self.cached_block_hashes_by_block.setdefault(blk.block_id, set()).add(blk.block_hash)
-                    blk.reset_hash()
+                    self._preserve_primary_hash(blk)
                 else:
                     removed_hashes = self._remove_cached_block_hashes(blk)
                     with self.removing("replaced"):
@@ -301,10 +320,13 @@ class BlockPool:
                 blk,
                 num_tokens=num_hash_tokens,
             )
+            if not materialized:
+                self._unmaterialized_block_ids.add(blk.block_id)
             if new_hashes is not None:
                 new_hashes.append(maybe_convert_block_hash(block_hash))
-        with self.removing("replaced"):
-            self._notify_keys_removed(promoted)
+        if promoted:
+            with self.removing("replaced"):
+                self._notify_keys_removed(promoted)
 
         if new_hashes is not None:
             if num_cached_blocks == 0:
@@ -430,6 +452,12 @@ class BlockPool:
             )
         )
 
+    def _preserve_primary_hash(self, block: KVCacheBlock) -> None:
+        """Keep earlier recovery boundaries as aliases when extending an attention page."""
+        assert block.block_hash is not None
+        self.cached_block_hashes_by_block.setdefault(block.block_id, set()).add(block.block_hash)
+        block.reset_hash()
+
     def cache_partial_block(
         self,
         request: Request,
@@ -437,7 +465,10 @@ class BlockPool:
         num_tokens: int,
         kv_cache_group_id: int,
         block_size: int,
+        *,
         replace_existing_hashes: bool = False,
+        preserve_existing_hashes: bool = False,
+        materialized: bool = False,
     ) -> BlockHashWithGroupId | None:
         """Register a partial prefix-cache entry for an existing block.
 
@@ -465,9 +496,11 @@ class BlockPool:
                 entry hash itself is always the prefix-chain hash at
                 `num_tokens`; `block_size` must be a multiple of the hash
                 block size.
-            replace_existing_hashes: Whether the block contents were replaced
-                and all existing cache entries must be removed before the new
-                entry is registered.
+            replace_existing_hashes: Discard prior aliases when publishing a
+                different recurrent state in the same physical block.
+            preserve_existing_hashes: Keep earlier recovery boundaries on an
+                append-only attention page as its partial prefix grows.
+            materialized: The state is already committed on device.
 
         Returns:
             The hash key with group ID if a partial entry can be registered;
@@ -484,28 +517,27 @@ class BlockPool:
         already_cached = block.block_hash == block_hash_with_group_id or (
             self.cached_block_hash_to_block.contain(block_hash_with_group_id, block.block_id)
         )
+        newly_populated = not already_cached and (
+            block.block_hash_num_tokens is None or block.block_hash_num_tokens < num_tokens
+        )
         removed_hashes: list[BlockHashWithGroupId] = []
-        if replace_existing_hashes:
+        if preserve_existing_hashes and newly_populated and block.block_hash is not None:
+            self._preserve_primary_hash(block)
+        elif replace_existing_hashes or (block.block_hash is not None and newly_populated):
             removed_hashes = self._remove_cached_block_hashes(block)
             with self.removing("replaced"):
                 self._emit_block_removed_events(removed_hashes)
             already_cached = False
-        elif (
-            not already_cached
-            and block.block_hash is not None
-            and block.block_hash_num_tokens is not None
-            and block.block_hash_num_tokens < num_hash_blocks * self.hash_block_size
-        ):
-            removed_hashes = self._remove_cached_block_hashes(block)
-            with self.removing("replaced"):
-                self._emit_block_removed_events(removed_hashes)
         self._insert_block_hash(
             block_hash_with_group_id,
             block,
             num_tokens=num_hash_blocks * self.hash_block_size,
         )
-        with self.removing("replaced"):
-            self._notify_keys_removed(removed_hashes)
+        if removed_hashes:
+            with self.removing("replaced"):
+                self._notify_keys_removed(removed_hashes)
+        if not materialized and (newly_populated or replace_existing_hashes):
+            self._unmaterialized_block_ids.add(block.block_id)
         if self.enable_kv_cache_events and not already_cached:
             parent_hash, block_start = self._get_partial_block_parent_hash_and_start(request, num_tokens)
             parent_block_hash = maybe_convert_block_hash(parent_hash) if parent_hash is not None else None
@@ -660,8 +692,12 @@ class BlockPool:
         assert dst_block.block_hash is None
         assert dst_block.block_id not in self.cached_block_hashes_by_block
         num_tokens = src_block.block_hash_num_tokens
-        for block_hash in self._remove_cached_block_hashes(src_block):
+        moved_hashes = self._remove_cached_block_hashes(src_block)
+        for block_hash in moved_hashes:
+            # `num_tokens` only applies to the first (primary) insertion.
             self._insert_block_hash(block_hash, dst_block, num_tokens=num_tokens)
+        if moved_hashes:
+            self._unmaterialized_block_ids.add(dst_block.block_id)
 
     def get_new_blocks(self, num_blocks: int) -> list[KVCacheBlock]:
         """Get new blocks from the free block pool.
@@ -706,6 +742,10 @@ class BlockPool:
                 block.ref_cnt = 1
                 if self.metrics_collector:
                     self.metrics_collector.on_block_allocated(block)
+        # Return blocks in ascending block_id order so P/D KV transfers
+        # coalesce contiguous (+1, +1) ranges without changing evicted victims.
+        if len(ret) > 1:
+            ret.sort(key=_GET_BLOCK_ID)
         return ret
 
     def _notify_reuse(self, blocks: Iterable[KVCacheBlock]) -> None:
@@ -734,6 +774,21 @@ class BlockPool:
             if block.ref_cnt == 0:
                 released.append(block)
         self.free_block_queue.append_n(released)
+
+    def deprioritize_blocks(self, blocks: Iterable[KVCacheBlock]) -> None:
+        """Deprioritize free blocks belonging to this pool so they are evicted
+        after uncached blocks but before normal LRU-cached blocks, in FIFO
+        order.
+
+        Blocks still referenced (`ref_cnt > 0`) or not in the free queue are
+        left unchanged.
+        """
+        moved: list[KVCacheBlock] = []
+        for block in blocks:
+            if block.ref_cnt == 0 and block.prev_free_block is not None:
+                self.free_block_queue.remove(block)
+                moved.append(block)
+        self.free_block_queue.insert_before_cached(moved)
 
     def _maybe_evict_cached_block(self, block: KVCacheBlock) -> bool:
         """If a block is cached in `cached_block_hash_to_block`, we reset its hash
@@ -787,16 +842,13 @@ class BlockPool:
         """Return whether a block can be mutated by its sole owner."""
         return not block.is_null and block.ref_cnt == 1 and block.block_hash is None
 
-    def free_blocks(self, ordered_blocks: Iterable[KVCacheBlock], evict_first: bool = False) -> None:
+    def free_blocks(self, ordered_blocks: Iterable[KVCacheBlock]) -> None:
         """Free a list of blocks. The blocks should be ordered by their
         eviction priority, where the first block will be evicted first.
 
         Args:
             ordered_blocks: A list of blocks to free ordered by their eviction
                 priority.
-            evict_first: Also put freed cached blocks at the front of the free
-                queue, so they are evicted before other cached blocks. For
-                blocks whose contents another tier already holds.
 
         """
         # Identify blocks with hash (LRU cache) and without it (never match APC)
@@ -813,9 +865,8 @@ class BlockPool:
                 continue
             block.ref_cnt -= 1
             if block.ref_cnt == 0:
-                if block.block_hash is None or not self.enable_caching or evict_first:
-                    # LIFO reuse of non-cached blocks for better GPU locality,
-                    # and of cached ones when asked to evict them first.
+                if block.block_hash is None or not self.enable_caching:
+                    # LIFO reuse of non-cached blocks for better GPU locality.
                     blocks_to_evict_first.append(block)
                 else:
                     # FIFO reuse of cached blocks for LRU eviction behavior.
@@ -828,7 +879,7 @@ class BlockPool:
         if self.eviction_policy is not None and blocks_to_evict_last:
             self.eviction_policy.on_blocks_freed(blocks_to_evict_last)
         for pool, blocks in other_pools.items():
-            pool.free_blocks(blocks, evict_first=evict_first)
+            pool.free_blocks(blocks)
 
     def evict_blocks(self, block_ids: set[int]) -> None:
         """Evict blocks from the prefix cache by their block IDs.
@@ -872,12 +923,14 @@ class BlockPool:
         # new map created after the startup gc.freeze() would not be frozen.
         self.cached_block_hash_to_block.clear()
         self.cached_block_hashes_by_block.clear()
+        self._unmaterialized_block_ids.clear()
         if self._reuse_watchers:
             self._notify_reuse([self.blocks[block_id] for block_id in list(self._reuse_watchers)])
 
         # Remove all hashes from all blocks.
         for block in self.blocks:
             block.reset_hash()
+        self.free_block_queue.reset_cached_head()
 
         if self.metrics_collector:
             self.metrics_collector.reset()
@@ -897,6 +950,16 @@ class BlockPool:
 
         """
         return self.free_block_queue.num_free_blocks
+
+    def get_num_uncached_free_blocks(self, limit: int) -> int:
+        """Count, up to `limit`, the leading uncached free blocks that
+        `get_new_blocks` hands out before any cached prefix block."""
+        count = 0
+        for block in self.free_block_queue.iter_blocks_after(None):
+            if count >= limit or block.block_hash is not None:
+                break
+            count += 1
+        return count
 
     def get_usage(self) -> float:
         """Get the KV cache usage.

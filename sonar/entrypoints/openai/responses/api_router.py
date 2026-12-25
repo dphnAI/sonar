@@ -20,9 +20,6 @@ from sonar.entrypoints.serve.utils.api_utils import (
     validate_json_request,
     with_cancellation,
 )
-from sonar.logger import init_logger
-
-logger = init_logger(__name__)
 
 router = APIRouter()
 

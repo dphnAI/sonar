@@ -15,7 +15,6 @@ from typing import ClassVar
 import torch
 from flashinfer.msa_ops import msa_proxy_score, msa_topk_select
 
-from sonar.config import SonarConfig
 from sonar.forward_context import get_forward_context
 from sonar.models.minimax_m3.common.indexer import (
     MiniMaxM3IndexerBackend,
@@ -29,7 +28,6 @@ from sonar.v1.attention.backend import (
     CommonAttentionMetadata,
 )
 from sonar.v1.attention.backends.utils import split_decodes_and_prefills
-from sonar.v1.kv_cache_interface import AttentionSpec
 
 # KV page size == sparse block size == flashinfer's MSA block size.
 PAGE_SIZE = 128
@@ -57,25 +55,11 @@ class MiniMaxM3IndexerFlashInferMetadata(MiniMaxM3IndexerMetadata):
     proxy_max_seqlen_q: int = 0
     max_k_tiles: int = 0
     num_valid_pages: torch.Tensor | None = None  # [total_q] int32
-    # Trailing local window, forced into every token's own selection.
-    local_blocks: int = 0
 
 
 class MiniMaxM3IndexerFlashInferMetadataBuilder(MiniMaxM3IndexerMetadataBuilder):
     """Whole-batch metadata; the impl runs under the eager cudagraph break,
     so nothing here needs a stable address."""
-
-    def __init__(
-        self,
-        kv_cache_spec: AttentionSpec,
-        layer_names: list[str],
-        sonar_config: SonarConfig,
-        device: torch.device,
-    ) -> None:
-        super().__init__(kv_cache_spec, layer_names, sonar_config, device)
-        hf_config = sonar_config.model_config.hf_config
-        text_config = getattr(hf_config, "text_config", hf_config)
-        self.local_blocks = text_config.index_local_blocks
 
     def build(
         self,
@@ -118,7 +102,6 @@ class MiniMaxM3IndexerFlashInferMetadataBuilder(MiniMaxM3IndexerMetadataBuilder)
             proxy_max_seqlen_q=common_attn_metadata.max_query_len,
             max_k_tiles=(common_attn_metadata.max_seq_len + PAGE_SIZE - 1) // PAGE_SIZE,
             num_valid_pages=num_valid_pages,
-            local_blocks=self.local_blocks,
         )
 
 
@@ -173,7 +156,7 @@ class MiniMaxM3IndexerFlashInferImpl(MiniMaxM3IndexerImpl):
         assert md.num_valid_pages is not None
         # Both clamped so msa_topk_select's force-region checks cannot raise.
         force_begin = min(self.init_blocks, md.max_k_tiles, self.topk_blocks)
-        force_end = min(md.local_blocks, self.topk_blocks - force_begin)
+        force_end = min(self.local_blocks, self.topk_blocks - force_begin)
         msa_topk_select(
             scores,
             self.topk_blocks,

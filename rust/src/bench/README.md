@@ -3,7 +3,7 @@
 High-performance Rust benchmark client for Sonar serving endpoints. A drop-in replacement for `sonar bench serve` with near-instant startup, parallel dataset generation, and a fraction of the memory overhead — and no Python at runtime.
 
 ```bash
-sonar-bench --backend sonar --base-url http://127.0.0.1:8000 \
+sonar-bench --backend sonar --base-url http://127.0.0.1:2242 \
   --model <model> --dataset-name random \
   --random-input-len 1024 --random-output-len 128 \
   --num-prompts 1000 --max-concurrency 200
@@ -67,7 +67,7 @@ Point it at a running Sonar server and benchmark with synthetic prompts:
 ```bash
 sonar-bench \
   --backend sonar \
-  --base-url http://127.0.0.1:8000 \
+  --base-url http://127.0.0.1:2242 \
   --model <model-name> \
   --dataset-name random \
   --random-input-len 1024 \
@@ -89,7 +89,7 @@ Add `--save-result` to write a JSON file, or `--dry-run` to generate and inspect
 # Full production-style run with percentile metrics and result file
 sonar-bench \
   --backend sonar \
-  --base-url http://127.0.0.1:8000 \
+  --base-url http://127.0.0.1:2242 \
   --model nvidia/Kimi-K2.5-NVFP4 \
   --dataset-name random \
   --random-input-len 8192 \
@@ -101,10 +101,10 @@ sonar-bench \
   --max-concurrency 1400
 
 # Send token IDs instead of text (pure Sonar: skips server-side tokenization,
-# exact token counts, faster). Random dataset only.
+# exact token counts, faster). Random and speed-bench datasets.
 sonar-bench \
   --backend sonar \
-  --base-url http://127.0.0.1:8000 \
+  --base-url http://127.0.0.1:2242 \
   --model <model-name> \
   --dataset-name random \
   --random-input-len 1024 \
@@ -120,44 +120,44 @@ sonar-bench \
 ```bash
 # ShareGPT (auto-downloads from HuggingFace on first run, cached afterwards)
 sonar-bench \
-  --backend openai-chat --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend openai-chat --base-url http://127.0.0.1:2242 --model <model-name> \
   --dataset-name sharegpt --num-prompts 500 --save-result
 
 # ShareGPT with an explicit local file
 sonar-bench \
-  --backend openai-chat --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend openai-chat --base-url http://127.0.0.1:2242 --model <model-name> \
   --dataset-name sharegpt --dataset-path /path/to/ShareGPT_V3.json \
   --num-prompts 500 --save-result
 
 # Any HuggingFace dataset (downloads parquet shards into the standard HF hub
 # cache — shared with `hf download` and Python tooling — auto-detects columns)
 sonar-bench \
-  --backend openai-chat --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend openai-chat --base-url http://127.0.0.1:2242 --model <model-name> \
   --dataset-name hf --dataset-path allenai/WildChat-4.8M \
   --hf-split train --num-prompts 1000 --save-result
 
 # HuggingFace dataset with subset + fixed output length (LongBench)
 sonar-bench \
-  --backend openai-chat --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend openai-chat --base-url http://127.0.0.1:2242 --model <model-name> \
   --dataset-name hf --dataset-path THUDM/LongBench \
   --hf-subset narrativeqa --hf-split test --hf-output-len 512 --num-prompts 200
 
 # Gated HuggingFace dataset (auth via HF_TOKEN or the `hf auth login` token file).
 # Private datasets work too when the repo stores native parquet/json/jsonl files.
 HF_TOKEN=hf_xxx sonar-bench \
-  --backend openai-chat --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend openai-chat --base-url http://127.0.0.1:2242 --model <model-name> \
   --dataset-name hf --dataset-path lmsys/lmsys-chat-1m \
   --hf-split train --hf-output-len 256 --num-prompts 1000
 
 # SPEED-Bench for speculative decoding evaluation (auto-downloads, cached)
 sonar-bench \
-  --backend openai-chat --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend openai-chat --base-url http://127.0.0.1:2242 --model <model-name> \
   --dataset-name speed-bench --speed-bench-config qualitative \
   --num-prompts 200 --output-len 256 --save-result
 
 # SPEED-Bench throughput split with entropy category filter + input truncation
 sonar-bench \
-  --backend openai-chat --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend openai-chat --base-url http://127.0.0.1:2242 --model <model-name> \
   --dataset-name speed-bench --speed-bench-config throughput_16k \
   --speed-bench-max-input-len 10240 --speed-bench-category low_entropy \
   --num-prompts 500 --output-len 256 --max-concurrency 200 --save-result
@@ -171,7 +171,7 @@ sonar-bench \
 ```bash
 # One synthetic image per request
 sonar-bench \
-  --backend openai-chat --base-url http://127.0.0.1:8000 \
+  --backend openai-chat --base-url http://127.0.0.1:2242 \
   --model Qwen/Qwen2.5-VL-7B-Instruct \
   --dataset-name random-mm \
   --random-input-len 512 --random-output-len 128 --num-prompts 100 \
@@ -181,7 +181,7 @@ sonar-bench \
 
 # Multiple images per request, mixed resolutions
 sonar-bench \
-  --backend openai-chat --base-url http://127.0.0.1:8000 \
+  --backend openai-chat --base-url http://127.0.0.1:2242 \
   --model Qwen/Qwen2.5-VL-7B-Instruct \
   --dataset-name random-mm \
   --random-input-len 256 --random-output-len 128 --num-prompts 50 \
@@ -198,26 +198,26 @@ sonar-bench \
 ```bash
 # Text embedding
 sonar-bench \
-  --backend openai-embeddings --base-url http://127.0.0.1:8000 \
+  --backend openai-embeddings --base-url http://127.0.0.1:2242 \
   --model BAAI/bge-large-en-v1.5 \
   --dataset-name random --random-input-len 512 --num-prompts 1000 \
   --max-concurrency 200 --save-result
 
 # Chat-format embedding (supports multimodal content)
 sonar-bench \
-  --backend openai-embeddings-chat --base-url http://127.0.0.1:8000 \
+  --backend openai-embeddings-chat --base-url http://127.0.0.1:2242 \
   --model BAAI/bge-large-en-v1.5 \
   --dataset-name sharegpt --num-prompts 500 --save-result
 
 # Sonar native pooling endpoint
 sonar-bench \
-  --backend sonar-pooling --base-url http://127.0.0.1:8000 \
+  --backend sonar-pooling --base-url http://127.0.0.1:2242 \
   --model BAAI/bge-large-en-v1.5 \
   --dataset-name random --random-input-len 256 --num-prompts 1000 --save-result
 
 # Rerank (query from dataset, documents via --extra-body)
 sonar-bench \
-  --backend sonar-rerank --base-url http://127.0.0.1:8000 \
+  --backend sonar-rerank --base-url http://127.0.0.1:2242 \
   --model BAAI/bge-reranker-v2-m3 \
   --dataset-name sharegpt --num-prompts 500 \
   --extra-body '{"documents": ["document to rerank"]}' --save-result
@@ -231,7 +231,7 @@ sonar-bench \
 ```bash
 # Ramp from 10 → 100 RPS with goodput SLO tracking
 sonar-bench \
-  --backend sonar --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend sonar --base-url http://127.0.0.1:2242 --model <model-name> \
   --num-prompts 2000 \
   --ramp-up-strategy linear --ramp-up-start-rps 10 --ramp-up-end-rps 100 \
   --goodput ttft:200 e2el:5000 \
@@ -239,7 +239,7 @@ sonar-bench \
 
 # Fixed Poisson arrival rate at 50 RPS
 sonar-bench \
-  --backend sonar --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend sonar --base-url http://127.0.0.1:2242 --model <model-name> \
   --num-prompts 2000 --request-rate 50 --burstiness 1.0
 ```
 
@@ -251,13 +251,13 @@ sonar-bench \
 ```bash
 # Sweep over concurrency values
 sonar-bench \
-  --backend sonar --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend sonar --base-url http://127.0.0.1:2242 --model <model-name> \
   --num-prompts 500 \
   --sweep-max-concurrency 1,10,50,100,200,500,1000
 
 # Sweep over request rates
 sonar-bench \
-  --backend sonar --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend sonar --base-url http://127.0.0.1:2242 --model <model-name> \
   --num-prompts 500 \
   --sweep-request-rate 1,10,50,100,inf
 
@@ -265,7 +265,7 @@ sonar-bench \
 # (--sweep-num-prompts-factor sets num_prompts = concurrency * factor;
 #  --reset-prefix-cache requires SONAR_SERVER_DEV_MODE=1 on the server)
 sonar-bench \
-  --backend sonar --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend sonar --base-url http://127.0.0.1:2242 --model <model-name> \
   --sweep-max-concurrency 1,10,50,100 \
   --sweep-num-prompts-factor 20 \
   --reset-prefix-cache
@@ -279,7 +279,7 @@ sonar-bench \
 ```bash
 # Run 5 times, report mean/std/min/max with coefficient of variation
 sonar-bench \
-  --backend sonar --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend sonar --base-url http://127.0.0.1:2242 --model <model-name> \
   --num-prompts 1000 --max-concurrency 200 --num-runs 5
 
 # Compare two saved result files side-by-side (no server needed)
@@ -294,7 +294,7 @@ sonar-bench --compare baseline.json optimized.json
 ```bash
 # Synthetic multi-turn (controllable per-turn token lengths)
 sonar-bench \
-  --backend openai-chat --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend openai-chat --base-url http://127.0.0.1:2242 --model <model-name> \
   --dataset-name random --multi-turn --multi-turn-num-turns 5 \
   --random-input-len 512 --random-output-len 256 \
   --num-prompts 50 --multi-turn-concurrency 10 \
@@ -302,7 +302,7 @@ sonar-bench \
 
 # Variable turn count per conversation + per-turn input length for turns 1+
 sonar-bench \
-  --backend openai-chat --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend openai-chat --base-url http://127.0.0.1:2242 --model <model-name> \
   --dataset-name random --multi-turn \
   --multi-turn-min-turns 2 --multi-turn-max-turns 8 \
   --random-input-len 2048 --per-turn-input-len 256 --random-output-len 128 \
@@ -310,13 +310,13 @@ sonar-bench \
 
 # ShareGPT conversations (loads all turns, not just the first two)
 sonar-bench \
-  --backend openai-chat --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend openai-chat --base-url http://127.0.0.1:2242 --model <model-name> \
   --dataset-name sharegpt --multi-turn \
   --num-prompts 50 --multi-turn-concurrency 10 --save-result
 
 # Think time between turns
 sonar-bench \
-  --backend openai-chat --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend openai-chat --base-url http://127.0.0.1:2242 --model <model-name> \
   --multi-turn --multi-turn-num-turns 3 --multi-turn-delay-ms 500 \
   --num-prompts 100 --multi-turn-concurrency 20
 ```
@@ -331,7 +331,7 @@ sonar-bench \
 # --model stays the BASE model (tokenizer / readiness / /tokenize use it);
 # the per-request `model` field is rewritten to one of --lora-modules.
 sonar-bench \
-  --backend openai-chat --base-url http://127.0.0.1:8000 \
+  --backend openai-chat --base-url http://127.0.0.1:2242 \
   --model Qwen/Qwen3-30B-A3B \
   --lora-modules sql-lora-1 sql-lora-2 sql-lora-3 sql-lora-4 \
                  sql-lora-5 sql-lora-6 sql-lora-7 sql-lora-8 \
@@ -341,7 +341,7 @@ sonar-bench \
 
 # Deterministic round-robin assignment (request i -> adapter[i % N])
 sonar-bench \
-  --backend openai-chat --base-url http://127.0.0.1:8000 \
+  --backend openai-chat --base-url http://127.0.0.1:2242 \
   --model Qwen/Qwen3-30B-A3B \
   --lora-modules sql-lora-1 sql-lora-2 sql-lora-3 sql-lora-4 \
   --lora-assignment round-robin \
@@ -369,12 +369,12 @@ Set `--max-loras` ≥ number of adapter names to keep them all resident (clean s
 ```bash
 # Trigger Sonar server-side profiling (start before, stop after the benchmark)
 sonar-bench \
-  --backend sonar --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend sonar --base-url http://127.0.0.1:2242 --model <model-name> \
   --num-prompts 100 --profile
 
 # Defer profiling until the server batch is full, then capture for 10s
 sonar-bench \
-  --backend sonar --base-url http://127.0.0.1:8000 --model <model-name> \
+  --backend sonar --base-url http://127.0.0.1:2242 --model <model-name> \
   --num-prompts 2000 --max-concurrency 256 \
   --profile --profile-batch-threshold 200 --profile-duration 10
 
@@ -420,6 +420,8 @@ to measure a concurrent serving-style workload.
 | `sonar` / `openai` | `/v1/completions` | OpenAI-compatible completions (streaming) |
 | `openai-chat` | `/v1/chat/completions` | OpenAI-compatible chat completions (streaming, multimodal) |
 | `openai-responses` | `/v1/responses` | OpenAI Responses API (streaming; reasoning deltas count toward TTFT and ITL) |
+
+A completions or chat stream that ends without `data: [DONE]`, or that carries an `error` object, counts as a failed request. A server that never sends `[DONE]` gets 0% success here, while Python `sonar bench serve` still counts its requests as successful.
 
 ### Embedding / Pooling
 
@@ -478,7 +480,7 @@ Run `sonar-bench --help` for the authoritative list. Grouped reference below.
 | `--backend` | `openai` | Backend type (`sonar`, `openai`, `openai-chat`, `openai-responses`, `openai-embeddings`, `openai-embeddings-chat`, `sonar-pooling`, `sonar-rerank`) |
 | `--base-url` | — | Server base URL (overrides `--host`/`--port`) |
 | `--host` | `127.0.0.1` | Server host |
-| `--port` | `8000` | Server port |
+| `--port` | `2242` | Server port |
 | `--endpoint` | Auto | API endpoint path (auto-selected per backend) |
 | `--insecure` | `false` | Disable SSL certificate verification |
 
@@ -517,7 +519,7 @@ Run `sonar-bench --help` for the authoritative list. Grouped reference below.
 | `--random-output-len` | `128` | Output token length |
 | `--random-prefix-len` | `0` | Shared prefix length |
 | `--random-range-ratio` | `0.0` | Length jitter `r`, range `[0, 1)`. Lengths sampled uniformly from `[len×(1−r), len×(1+r)]`; `0.0` = exact target lengths. Also accepts `'{"input": r1, "output": r2}'` for independent input/output jitter |
-| `--prompt-token-ids` | `false` | Send prompts as token-ID arrays (skips server-side tokenization, exact counts). Random dataset only |
+| `--prompt-token-ids` | `false` | Send prompts as token-ID arrays (skips server-side tokenization, exact counts). `random` and `speed-bench` datasets with the `vllm`, `openai`, `openai-embeddings` and `vllm-pooling` backends; other combinations are rejected at startup. speed-bench encodes with special tokens, as the server tokenizes the text |
 | **Random multimodal** | | |
 | `--random-mm-base-items-per-request` | `1` | Base number of multimodal items (images) per request |
 | `--random-mm-num-mm-items-range-ratio` | `0.0` | Range ratio for varying item count per request |
@@ -844,6 +846,15 @@ The Rust implementation matches Python `sonar bench serve` in:
   `tests/benchmarks/test_rust_bench_cli_parity.py` in the repo root) with an
   explicit allowlist for the Python-only remainder — so `SONAR_USE_RUST_BENCH=1`
   delegation cannot silently reject documented flags
+- Stream handling: `tests/benchmarks/stream_cases.json` in the repo root holds
+  recorded SSE streams and the result both clients must report for each
+  (ITL sample count, text and token counts for a successful stream; for a
+  failed one, that it fails and part of the error). `test_stream_cases` in
+  `src/backends/mod.rs` and `tests/benchmarks/test_stream_conformance.py` run
+  the same file, handing the client's stream reader one read per fixture
+  chunk, and also over a local socket when the result does not depend on the
+  split. A case lists a client under `known_gap`, with the values that client
+  reports instead, until that client meets it
 
 ## Environment Variables
 

@@ -153,7 +153,7 @@ def get_wrapped_test_sizes(test_info: VLMTestInfo, test_type: VLMTestType) -> tu
     elif test_type in (VLMTestType.AUDIO, VLMTestType.CUSTOM_INPUTS):
         return tuple()
 
-    size_factors = test_info.image_size_factors if test_info.image_size_factors else []
+    size_factors = list(test_info.image_size_factors)
     fixed_sizes = test_info.image_sizes if test_info.image_sizes else []
 
     wrapped_factors = [ImageSizeWrapper(type=SizeType.SIZE_FACTOR, data=factor) for factor in size_factors]

@@ -94,13 +94,13 @@ guide: |
   21B on 1x80GB GPU:
 
   ```bash
-  sonar run baidu/ERNIE-4.5-21B-A3B-PT
+  sonar serve baidu/ERNIE-4.5-21B-A3B-PT
   ```
 
   300B on 8x80GB with Sonar FP8 online quantization:
 
   ```bash
-  sonar run baidu/ERNIE-4.5-300B-A47B-PT \
+  sonar serve baidu/ERNIE-4.5-300B-A47B-PT \
     --tensor-parallel-size 8 \
     --quantization fp8
   ```
@@ -108,13 +108,13 @@ guide: |
   300B on 16x80GB native BF16 (multi-node via Ray):
 
   ```bash
-  sonar run baidu/ERNIE-4.5-300B-A47B-PT --tensor-parallel-size 16
+  sonar serve baidu/ERNIE-4.5-300B-A47B-PT --tensor-parallel-size 16
   ```
 
   ERNIE-MTP speculative decoding (21B example):
 
   ```bash
-  sonar run baidu/ERNIE-4.5-21B-A3B-PT \
+  sonar serve baidu/ERNIE-4.5-21B-A3B-PT \
     --speculative-config '{"method":"ernie_mtp","model":"baidu/ERNIE-4.5-21B-A3B-PT","num_speculative_tokens":1}'
   ```
 
@@ -125,7 +125,7 @@ guide: |
   ## Benchmarking
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --model baidu/ERNIE-4.5-21B-A3B-PT \
     --dataset-name random \
     --random-input-len 8000 --random-output-len 1000 \

@@ -13,7 +13,7 @@ Per-call shape (one SigLIP layer of Gemma3): B=1, S=4096, num_q_heads=
 num_kv_heads=16, head_dim=72, dtype=bf16, is_causal=False. 27 layers / image.
 
 --backend selects the attention implementation, matching the values accepted
-by --mm-encoder-attn-backend in sonar run (TRITON_ATTN, TORCH_SDPA,
+by --mm-encoder-attn-backend in sonar serve (TRITON_ATTN, TORCH_SDPA,
 FLASH_ATTN, ROCM_AITER_FA).  The default "all" runs every backend in sequence
 and emits one JSON line per backend.
 

@@ -29,7 +29,7 @@ from sonar.metal.v1.cache_policy import WorkerCachePlanner
 from sonar.tasks import SupportedTask
 from sonar.utils.torch_utils import set_random_seed
 from sonar.v1.core.sched.output import GrammarOutput, SchedulerOutput
-from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheSpec
+from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheLayerConfig
 from sonar.v1.outputs import ModelRunnerOutput
 from sonar.v1.worker.worker_base import CompilationTimes, WorkerBase
 
@@ -239,13 +239,9 @@ class MetalWorker(WorkerBase):
         """
         return WorkerCachePlanner(self).determine_available_memory()
 
-    def get_kv_cache_spec(self) -> dict[str, KVCacheSpec]:
-        """Get KV cache specification.
-
-        Returns:
-            Dictionary mapping layer names to KV cache specs
-        """
-        return self.model_runner.get_kv_cache_spec()
+    def get_kv_cache_layer_configs(self) -> dict[str, KVCacheLayerConfig]:
+        """Get each layer's cache layout and allocation policy."""
+        return self.model_runner.get_kv_cache_layer_configs()
 
     def initialize_cache(self, num_gpu_blocks: int, num_cpu_blocks: int) -> None:
         """Initialize the KV cache.

@@ -13,14 +13,14 @@ from sonar.config import (
     SonarConfig,
     SpeculativeConfig,
 )
+from sonar.model_executor.layers.mamba.abstract import get_mamba_num_speculative_blocks
 from sonar.v1.core.sched.scheduler import Scheduler
 from sonar.v1.kv_cache_interface import (
-    FullAttentionSpec,
+    AttentionSpec,
     KVCacheConfig,
-    KVCacheGroupSpec,
 )
 from sonar.v1.structured_output import StructuredOutputManager
-from tests.v1.core.utils import create_requests
+from tests.v1.core.utils import create_requests, new_kv_cache_group
 
 DFLASH_TARGET_DIR = "Qwen/Qwen3-8B"
 DFLASH_DRAFT_DIR = "z-lab/Qwen3-8B-DFlash-b16"
@@ -31,12 +31,7 @@ NUM_SPECULATIVE_TOKENS = 3
 
 
 def _dflash_speculative_config(num_speculative_tokens: int, **kwargs) -> SpeculativeConfig:
-    model_config = ModelConfig(
-        model=DFLASH_TARGET_DIR,
-        runner="generate",
-        max_model_len=100,
-        trust_remote_code=True,
-    )
+    model_config = ModelConfig(model=DFLASH_TARGET_DIR, runner="generate", max_model_len=100)
     kwargs.setdefault("model", DFLASH_DRAFT_DIR)
     kwargs.setdefault("method", "dflash")
     return SpeculativeConfig(
@@ -63,7 +58,7 @@ def _create_dflash_scheduler(num_speculative_tokens: int, enable_prefix_caching:
         enable_prefix_caching=enable_prefix_caching,
     )
     kv_transfer_config = None
-    if speculative_config.prefill_context_kv_only:
+    if speculative_config.prefill_context_kv_only or speculative_config.prefill_skip_draft_verification:
         kv_transfer_config = KVTransferConfig(
             kv_connector="ExampleConnector",
             kv_role="kv_producer",
@@ -81,9 +76,9 @@ def _create_dflash_scheduler(num_speculative_tokens: int, enable_prefix_caching:
         num_blocks=NUM_BLOCKS,
         kv_cache_tensors=[],
         kv_cache_groups=[
-            KVCacheGroupSpec(
+            new_kv_cache_group(
                 ["layer"],
-                FullAttentionSpec(
+                AttentionSpec(
                     block_size=BLOCK_SIZE,
                     num_kv_heads=1,
                     head_size=1,
@@ -97,7 +92,7 @@ def _create_dflash_scheduler(num_speculative_tokens: int, enable_prefix_caching:
         sonar_config=sonar_config,
         kv_cache_config=kv_cache_config,
         block_size=BLOCK_SIZE,
-        log_stats=True,
+        collect_stats=True,
         structured_output_manager=StructuredOutputManager(sonar_config),
     )
 
@@ -125,9 +120,7 @@ def test_dflash_prefill_reserves_lookahead_blocks():
     ("prefill_context_kv_only", "num_spec_tokens", "num_blocks"),
     [(True, 0, 1), (False, NUM_SPECULATIVE_TOKENS, 2)],
 )
-def test_dflash_prefill_context_kv_only_schedules_no_drafts(
-    monkeypatch, prefill_context_kv_only, num_spec_tokens, num_blocks
-):
+def test_dflash_prefill_context_kv_only_schedules_no_drafts(prefill_context_kv_only, num_spec_tokens, num_blocks):
     # The drafter only stores its context K/V (MRV2): no drafts, and no
     # lookahead block past the prompt's.
     scheduler = _create_dflash_scheduler(NUM_SPECULATIVE_TOKENS, prefill_context_kv_only=prefill_context_kv_only)
@@ -144,13 +137,17 @@ def test_dflash_prefill_context_kv_only_schedules_no_drafts(
     assert len(output.scheduled_new_reqs[0].block_ids[0]) == num_blocks
 
 
-def test_prefill_context_kv_only_full_prefix_hit_is_not_padded():
-    # A full prefix-cache hit leaves one token to compute. With no drafts to
-    # verify, it isn't padded to 1 + K rows.
+@pytest.mark.parametrize(
+    ("context_kv_only", "skip_verification", "scratch", "lookahead"),
+    [(True, False, 3, 0), (False, True, 0, 4), (True, True, 0, 0)],
+)
+def test_prefill_full_prefix_hit_is_not_padded(context_kv_only, skip_verification, scratch, lookahead):
+    """DFlash context KV and target Mamba scratch are independent reservations."""
     scheduler = _create_dflash_scheduler(
         NUM_SPECULATIVE_TOKENS,
         enable_prefix_caching=True,
-        prefill_context_kv_only=True,
+        prefill_context_kv_only=context_kv_only,
+        prefill_skip_draft_verification=skip_verification,
     )
     first, second = create_requests(
         num_requests=2,
@@ -166,6 +163,8 @@ def test_prefill_context_kv_only_full_prefix_hit_is_not_padded():
 
     assert output.num_scheduled_tokens[second.request_id] == 1
     assert not output.scheduled_spec_decode_tokens
+    assert get_mamba_num_speculative_blocks(scheduler.sonar_config) == scratch
+    assert scheduler.num_lookahead_tokens == lookahead
 
 
 def test_prefill_context_kv_only_config():

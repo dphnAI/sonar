@@ -9,7 +9,7 @@ from collections.abc import Sequence
 from enum import Enum, auto
 from random import choices
 from string import ascii_letters, digits
-from typing import TYPE_CHECKING, Any, Literal
+from typing import TYPE_CHECKING, Any, Literal, cast
 
 import ijson
 import regex as re
@@ -413,9 +413,7 @@ class MistralParser(ParserEngine):
             ):
                 schema = self._build_guided_schema_pre_v11(request)
                 if schema is not None:
-                    request.structured_outputs = StructuredOutputsParams(  # type: ignore[call-arg]
-                        json=schema
-                    )
+                    request.structured_outputs = StructuredOutputsParams(json=schema)
                     request.response_format = None
             return request
 
@@ -429,9 +427,16 @@ class MistralParser(ParserEngine):
         template = grammar_factory.select_jinja_template()
 
         try:
+            # Pass `request.messages` directly (matching
+            # MistralTokenizer.apply_chat_template) instead of round-tripping
+            # through `model_dump()`, which triggers
+            # PydanticSerializationUnexpectedValue warnings on materialized
+            # `tool_calls` lists / post-processed dict arguments and
+            # re-serializes long histories.
             mistral_request = MistralChatCompletionRequest.from_openai(
+                messages=cast(Any, request.messages),
                 **request.model_dump(
-                    include={"messages", "tools", "tool_choice", "parallel_tool_calls"},
+                    include={"tools", "tool_choice", "parallel_tool_calls"},
                     exclude_none=True,
                 ),
                 response_format=response_format,
@@ -441,9 +446,7 @@ class MistralParser(ParserEngine):
             raise SonarValidationError(str(e)) from e
 
         if lark_grammar is not None:
-            request.structured_outputs = StructuredOutputsParams(  # type: ignore[call-arg]
-                grammar=lark_grammar
-            )
+            request.structured_outputs = StructuredOutputsParams(grammar=lark_grammar)
             request._grammar_from_parser = True
         return request
 

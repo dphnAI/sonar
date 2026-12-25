@@ -22,6 +22,7 @@ from sonar.distributed.utils import verify_group_size_divides_partition
 from sonar.logger import init_logger
 from sonar.model_executor.kernels.linear import (
     MPLinearLayerConfig,
+    TritonW4A16LinearKernel,
     choose_mp_linear_kernel,
 )
 from sonar.model_executor.layers.quantization.compressed_tensors.schemes import (
@@ -41,6 +42,7 @@ from sonar.model_executor.parameter import (
     PackedColumnParameter,
     PackedSonarParameter,
 )
+from sonar.platforms import current_platform
 
 logger = init_logger(__name__)
 
@@ -49,7 +51,6 @@ __all__ = ["CompressedTensorsWNA8Int"]
 
 class CompressedTensorsWNA8Int(CompressedTensorsScheme):
     _kernel_backends_being_used: set[str] = set()
-    _scheme_name = "WNA8Int"
 
     def __init__(
         self,
@@ -72,8 +73,7 @@ class CompressedTensorsWNA8Int(CompressedTensorsScheme):
 
         if num_bits not in WNA16_SUPPORTED_TYPES_MAP:
             raise ValueError(
-                f"Unsupported num_bits = {num_bits} for {self._scheme_name}; "
-                f"supported = {sorted(WNA16_SUPPORTED_TYPES_MAP)}"
+                f"Unsupported num_bits = {num_bits} for WNA8Int; supported = {sorted(WNA16_SUPPORTED_TYPES_MAP)}"
             )
 
         if not self.symmetric and num_bits not in WNA16_ZP_SUPPORTED_TYPES_MAP:
@@ -90,19 +90,16 @@ class CompressedTensorsWNA8Int(CompressedTensorsScheme):
         if input_quant is not None:
             if not input_quant.symmetric:
                 raise ValueError(
-                    f"{self._scheme_name} requires symmetric activation quantization, "
-                    f"got symmetric={input_quant.symmetric}"
+                    f"WNA8Int requires symmetric activation quantization, got symmetric={input_quant.symmetric}"
                 )
             if not input_quant.dynamic:
-                raise ValueError(
-                    f"{self._scheme_name} requires dynamic activation quantization, got dynamic={input_quant.dynamic}"
-                )
+                raise ValueError(f"WNA8Int requires dynamic activation quantization, got dynamic={input_quant.dynamic}")
             if input_quant.strategy not in (
                 QuantizationStrategy.TOKEN.value,
                 QuantizationStrategy.GROUP.value,
             ):
                 raise ValueError(
-                    f"{self._scheme_name} requires per-token or per-group activation "
+                    "WNA8Int requires per-token or per-group activation "
                     f"quantization, got strategy={input_quant.strategy}"
                 )
 
@@ -158,12 +155,13 @@ class CompressedTensorsWNA8Int(CompressedTensorsScheme):
         )
 
         kernel_type = choose_mp_linear_kernel(mp_config)
-        if kernel_type.__name__ not in self._kernel_backends_being_used:
-            logger.info(
-                "Using %s for CompressedTensors%s",
-                kernel_type.__name__,
-                self._scheme_name,
+        if current_platform.is_xpu() and kernel_type is TritonW4A16LinearKernel:
+            raise ValueError(
+                f"WNA8Int with {self.quant_type} weights is not supported on XPU: "
+                "TritonW4A16LinearKernel does not quantize activations."
             )
+        if kernel_type.__name__ not in self._kernel_backends_being_used:
+            logger.debug("Using %s for CompressedTensorsWNA8Int", kernel_type.__name__)
             self._kernel_backends_being_used.add(kernel_type.__name__)
 
         input_quant_config = self._build_input_quant_config()

@@ -312,13 +312,14 @@ class MiniMaxM3DSparkModel(Qwen3DSparkModel):
         hidden_size, eps = self.config.hidden_size, self.config.rms_norm_eps
         self.hidden_norm = _gemma_rms_norm(hidden_size, eps=eps)
         self.norm = _gemma_rms_norm(hidden_size, eps=eps)
-        # SONAR_ROCM_MINIMAX_M3_MONO_DRAFTER=1: supported draft steps run the draft
-        # layers as FlyDSL launches (MI355X)
         self._mono_drafter = None
-        if current_platform.is_rocm():
-            from sonar.models.minimax_m3.amd.mono.envs import envs as mono_envs
+        if current_platform.is_rocm() and sonar_config.kernel_config.monokernel:
+            from sonar.models.minimax_m3.amd.mono.selection import (
+                DRAFTER,
+                enabled_monokernels,
+            )
 
-            if mono_envs.MONO_DRAFTER:
+            if DRAFTER in enabled_monokernels(sonar_config):
                 from sonar.models.minimax_m3.amd.mono.drafter.dispatch import (
                     DrafterDecode,
                 )
@@ -396,6 +397,21 @@ class MiniMaxM3DSparkModel(Qwen3DSparkModel):
 
 class MiniMaxM3DSparkForCausalLM(Qwen3DSparkForCausalLM):
     model_cls = MiniMaxM3DSparkModel
+
+    def __init__(self, *, sonar_config: SonarConfig, prefix: str = "") -> None:
+        super().__init__(sonar_config=sonar_config, prefix=prefix)
+        extra = sonar_config.additional_config
+        if (
+            current_platform.is_cuda()
+            and isinstance(extra, dict)
+            and extra.get("decode_backend") == "latency_specialized"
+        ):
+            # The MiniMax-M3 specialized decode's drafter kernels.
+            from sonar.models.minimax_m3.nvidia.specialized_decode.drafter import (
+                attach_drafter,
+            )
+
+            attach_drafter(self, sonar_config)
 
     @staticmethod
     def _rename_checkpoint_weights(

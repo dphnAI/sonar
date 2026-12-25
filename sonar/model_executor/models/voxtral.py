@@ -22,7 +22,6 @@ from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.inputs import MultiModalDataDict, PromptType, TokensPrompt
-from sonar.logger import init_logger
 from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.model_executor.model_loader.weight_utils import default_weight_loader
 from sonar.model_executor.models import SupportsPP
@@ -64,8 +63,6 @@ from sonar.transformers_utils.processors.voxtral import (
 
 from .interfaces import SupportsLoRA, SupportsMultiModal, SupportsTranscription
 from .utils import init_sonar_registered_model, maybe_prefix
-
-logger = init_logger(__name__)
 
 ISO639_1_SUPPORTED_LANGS = {
     "ar": "Arabic",
@@ -286,9 +283,6 @@ class VoxtralMultiModalProcessor(BaseMultiModalProcessor[VoxtralProcessingInfo])
 )
 class VoxtralForConditionalGeneration(nn.Module, SupportsMultiModal, SupportsPP, SupportsLoRA, SupportsTranscription):
     supported_languages = ISO639_1_SUPPORTED_LANGS
-    # transformers' currently has limited support for MistralCommon backend
-    # and cached_get_processor. Let's skip until fixed
-    skip_warmup_audio_preprocessing = True
 
     packed_modules_mapping = {
         "qkv_proj": ["q_proj", "k_proj", "v_proj"],
@@ -425,7 +419,6 @@ class VoxtralForConditionalGeneration(nn.Module, SupportsMultiModal, SupportsPP,
         tokenizer = cached_tokenizer_from_config(model_config)
         audio = Audio(audio, int(stt_config.sample_rate), format="wav")  # lossless
         req = TranscriptionRequest(
-            model=model_config.model,
             audio=audio.to_base64(audio.format),
             language=language,
         )

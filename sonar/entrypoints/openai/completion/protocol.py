@@ -6,7 +6,7 @@
 import time
 from typing import Annotated, Any, ClassVar, Literal
 
-from pydantic import AliasChoices, Field, model_validator
+from pydantic import Field, PrivateAttr, model_validator
 
 import sonar.envs as envs
 from sonar.config import ModelConfig
@@ -14,20 +14,23 @@ from sonar.entrypoints.generate.base.protocol import (
     PRIORITY_MAX,
     PRIORITY_MIN,
     AnyResponseFormat,
+    BadWordsParam,
     MMPayload,
     PerRequestMetrics,
     StopParam,
+    StopTokenIdsParam,
     StreamOptions,
     resolve_return_mm_kwargs_alias,
     structured_outputs_from_response_format,
+    validate_beam_search_request,
     validate_cache_salt,
     validate_structural_tag_response_format,
     validate_structured_outputs_structural_tag,
 )
 from sonar.entrypoints.openai.extended_sampling import ExtendedSamplingRequest
+from sonar.entrypoints.openai.utils import validate_integer_input
 from sonar.entrypoints.serve.engine.protocol import OpenAIBaseModel, UsageInfo
 from sonar.exceptions import SonarValidationError
-from sonar.logger import init_logger
 from sonar.logprobs import Logprob
 from sonar.outputs import WeightVersionSpan
 from sonar.renderers import TokenizeParams
@@ -41,9 +44,6 @@ from sonar.sampling_params import (
 )
 from sonar.utils import random_uuid
 from sonar.utils.collection_utils import is_list_of
-
-logger = init_logger(__name__)
-
 
 _INT64_MIN = -(2**63)
 _INT64_MAX = 2**63 - 1
@@ -72,12 +72,12 @@ class CompletionRequest(ExtendedSamplingRequest):
 
     # --8<-- [start:completion-sampling-params]
     use_beam_search: bool = False
-    top_k: int | None = None
+    top_k: int | None = Field(None, le=_INT64_MAX)
     min_p: float | None = None
     repetition_penalty: float | None = None
     watermarking: bool | None = None
     length_penalty: float = 1.0
-    stop_token_ids: list[int] | None = []
+    stop_token_ids: StopTokenIdsParam = []
     include_stop_str_in_output: bool = False
     ignore_eos: bool = False
     min_tokens: int = 0
@@ -87,9 +87,11 @@ class CompletionRequest(ExtendedSamplingRequest):
     truncation_side: Literal["left", "right"] | None = Field(
         default=None,
         description=(
-            "Which side to truncate from when truncate_prompt_tokens is active. "
-            "'right' keeps the first N tokens. "
-            "'left' keeps the last N tokens."
+            "'left' truncates from the start. 'right' truncates from the end. "
+            "Special tokens that the tokenizer adds to a text prompt (such as BOS) "
+            "are kept and take slots within the truncate_prompt_tokens limit, "
+            "unless there are more of them than the limit. Token-ID and multimodal "
+            "prompts are sliced without this exception."
         ),
     )
     allowed_token_ids: list[int] | None = None
@@ -106,7 +108,7 @@ class CompletionRequest(ExtendedSamplingRequest):
             "Requires `logprobs` to be set."
         ),
     )
-    bad_words: list[str] = Field(default_factory=list)
+    bad_words: BadWordsParam = Field(default_factory=list)
     # --8<-- [end:completion-sampling-params]
 
     # --8<-- [start:completion-extra-params]
@@ -207,9 +209,12 @@ class CompletionRequest(ExtendedSamplingRequest):
         description=(
             "What the render response's `features` carry for multimodal "
             "items. 'tensors' serializes the processed tensors into "
-            "`kwargs_data` and `mm_metadata`. 'none' sets both to null for "
-            "callers that need only the token layout and item hashes, such as "
-            "cache-aware routers. Do not send a 'none' response to "
+            "`kwargs_data` and `mm_metadata`. 'metadata' sets `kwargs_data` to "
+            "null and keeps `mm_metadata` for prefill with "
+            "`ec_transfer_params`. 'none' sets both to null for callers that "
+            "need only the token layout and item hashes, such as cache-aware "
+            "routers. `mm_metadata` is null if any modality has no metadata, "
+            "which 'metadata' rejects. Do not send a 'none' response to "
             "`/inference/v1/generate` which reads a null `kwargs_data` as "
             "every item being cached. Only supported on the render endpoints. "
             "Ignored on regular generation endpoints."
@@ -247,7 +252,6 @@ class CompletionRequest(ExtendedSamplingRequest):
 
     sonar_xargs: dict[str, str | int | float | list[str | int | float]] | None = Field(
         default=None,
-        validation_alias=AliasChoices("sonar_xargs", "sonar_xargs"),
         description=(
             "Additional request parameters with (list of) string or numeric values, used by custom extensions."
         ),
@@ -272,7 +276,7 @@ class CompletionRequest(ExtendedSamplingRequest):
         ),
     )
 
-    stream_interval: Annotated[int, Field(ge=1)] | None = Field(
+    stream_interval: Annotated[int, Field(ge=1, le=_INT64_MAX)] | None = Field(
         default=None,
         description=(
             "Number of tokens to batch into each streamed chunk. Raises the "
@@ -283,6 +287,9 @@ class CompletionRequest(ExtendedSamplingRequest):
     )
 
     # --8<-- [end:completion-extra-params]
+
+    # Only generation consumes internal source spans for echoed logprobs.
+    _retain_echo_offsets: bool = PrivateAttr(default=False)
 
     def build_tok_params(self, model_config: ModelConfig) -> TokenizeParams:
         return TokenizeParams(
@@ -295,6 +302,7 @@ class CompletionRequest(ExtendedSamplingRequest):
             max_total_tokens_param="max_model_len",
             max_output_tokens_param="max_tokens",
             return_token_offsets=bool(self.return_token_offsets),
+            retain_token_offsets=self._retain_echo_offsets,
         )
 
     # Default sampling parameters for completion requests
@@ -493,11 +501,7 @@ class CompletionRequest(ExtendedSamplingRequest):
     def check_logprobs(cls, data):
         if not isinstance(data, dict):
             return data
-        if data.get("logprob_token_ids") and data.get("use_beam_search"):
-            raise SonarValidationError(
-                "`logprob_token_ids` is not supported with beam search.",
-                parameter="logprob_token_ids",
-            )
+        validate_beam_search_request(data)
 
         if data.get("use_beam_search") and data.get("echo") and data.get("logprobs") is not None:
             raise SonarValidationError(
@@ -524,14 +528,7 @@ class CompletionRequest(ExtendedSamplingRequest):
         # reach the comparisons below and raise TypeError -> HTTP 500. Reject
         # it here so the client gets a clean 400 instead.
         for field_name in ("prompt_logprobs", "logprobs"):
-            field_value = data.get(field_name)
-            if field_value is not None and not isinstance(field_value, (int, float)):
-                raise SonarValidationError(
-                    f"`{field_name}` must be an integer.",
-                    parameter=field_name,
-                    value=field_value,
-                )
-
+            validate_integer_input(data.get(field_name), field_name)
         if (prompt_logprobs := data.get("prompt_logprobs")) is not None:
             if data.get("stream") and (prompt_logprobs > 0 or prompt_logprobs == -1):
                 raise SonarValidationError(
@@ -620,7 +617,18 @@ class CompletionLogProbs(OpenAIBaseModel):
     text_offset: list[int] = Field(default_factory=list)
     token_logprobs: list[float | None] = Field(default_factory=list)
     tokens: list[str] = Field(default_factory=list)
-    top_logprobs: list[dict[str, float] | None] = Field(default_factory=list)
+    top_logprobs: list[dict[str, float] | None] = Field(
+        default_factory=list,
+        description=(
+            "Per position, the returned candidates keyed by their decoded text. "
+            "Candidates that decode to the same string share one entry, e.g. "
+            "byte-fallback tokens that each hold part of a multi-byte character "
+            '(Thai, CJK or emoji text) all decode to "". The entry keeps the '
+            "highest logprob among them (on a tie, the token at that position). "
+            "Set `return_tokens_as_token_ids` to get one entry per candidate, "
+            "keyed by `token_id:{id}`."
+        ),
+    )
 
 
 class CompletionResponseChoice(OpenAIBaseModel):

@@ -259,6 +259,9 @@ class DeepseekV4DecoderLayer(nn.Module):
 
 
 class DeepseekV4Model(nn.Module, EagleModelMixin):
+    # The shared LM wrapper uses column gathers only on specialized Ampere decode.
+    column_gathers = False
+
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = ""):
         super().__init__()
         install_identity_argument_check()
@@ -335,7 +338,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
 
         spec_config = sonar_config.speculative_config
         needs_mtp_hidden_states = spec_config is not None and (
-            spec_config.use_eagle() or spec_config.uses_draft_model()
+            spec_config.uses_target_hidden_states or spec_config.method == "draft_model"
         )
         if get_pp_group().is_last_rank and needs_mtp_hidden_states:
             self._mtp_hidden_buffer = torch.empty(

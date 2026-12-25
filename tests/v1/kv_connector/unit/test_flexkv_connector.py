@@ -19,8 +19,10 @@ import pytest
 import torch
 
 from sonar.config import KVTransferConfig, SonarConfig
-from sonar.config.kv_transfer import KVRole
+from sonar.config.kv_transfer import KVCacheAccess, KVRole
 from sonar.distributed.kv_transfer.kv_connector.v1 import KVConnectorRole
+from sonar.distributed.kv_transfer.kv_connector.v1.base import KVConnectorMetadata
+from sonar.distributed.kv_transfer.kv_connector.v1.metrics import KVConnectorStats
 from sonar.v1.kv_cache_interface import KVCacheConfig
 
 from .utils import create_sonar_config
@@ -28,6 +30,8 @@ from .utils import create_sonar_config
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+_FLEXKV_ADAPTER = "flexkv.integration.vllm.vllm_v1_adapter"
 
 
 def _make_sonar_config(
@@ -54,16 +58,16 @@ def _make_flexkv_module(
     when `FlexKVConnectorV1Impl` is instantiated."""
     flexkv_mod = types.ModuleType("flexkv")
     integration_mod = types.ModuleType("flexkv.integration")
-    integration_backend = types.ModuleType("flexkv.integration.aphrodite")
-    adapter_mod = types.ModuleType("flexkv.integration.aphrodite.aphrodite_v1_adapter")
+    integration_backend = types.ModuleType("flexkv.integration.vllm")
+    adapter_mod = types.ModuleType(_FLEXKV_ADAPTER)
 
     # Make FlexKVConnectorV1Impl() return our mock instance.
     FlexKVConnectorV1ImplCls = MagicMock(return_value=impl_mock)
     adapter_mod.FlexKVConnectorV1Impl = FlexKVConnectorV1ImplCls  # type: ignore[attr-defined]
 
     flexkv_mod.integration = integration_mod  # type: ignore[attr-defined]
-    integration_mod.aphrodite = integration_backend  # type: ignore[attr-defined]
-    integration_backend.aphrodite_v1_adapter = adapter_mod  # type: ignore[attr-defined]
+    integration_mod.vllm = integration_backend  # type: ignore[attr-defined]
+    integration_backend.vllm_v1_adapter = adapter_mod  # type: ignore[attr-defined]
 
     return flexkv_mod, adapter_mod
 
@@ -75,8 +79,8 @@ def _install_flexkv_mock(impl_mock: MagicMock):
     mods = {
         "flexkv": flexkv_mod,
         "flexkv.integration": flexkv_mod.integration,
-        "flexkv.integration.aphrodite": flexkv_mod.integration.aphrodite,
-        "flexkv.integration.aphrodite.aphrodite_v1_adapter": adapter_mod,
+        "flexkv.integration.vllm": flexkv_mod.integration.vllm,
+        _FLEXKV_ADAPTER: adapter_mod,
     }
     return patch.dict(sys.modules, mods)
 
@@ -105,15 +109,12 @@ class TestFlexKVConnectorImportError:
     """FlexKVConnectorV1 should fail with a helpful message when flexkv is
     absent."""
 
-    def test_import_error_message(self):
+    def test_import_error_message(self, monkeypatch):
         from sonar.distributed.kv_transfer.kv_connector.v1.flexkv_connector import (
             FlexKVConnectorV1,
         )
 
-        # Ensure flexkv is NOT in sys.modules
-        for key in list(sys.modules):
-            if key.startswith("flexkv"):
-                del sys.modules[key]
+        monkeypatch.setitem(sys.modules, _FLEXKV_ADAPTER, None)
 
         with pytest.raises(ImportError, match="(?i)flexkv") as exc_info:
             FlexKVConnectorV1(
@@ -229,3 +230,59 @@ class TestFlexKVConnectorDelegation:
         connector, impl = connector_and_impl
         connector.wait_for_layer_load("layer_0")
         impl.wait_for_layer_load.assert_called_once_with("layer_0")
+
+    def test_impl_gets_kv_cache_config(self):
+        """FlexKV reads vLLM's KV cache groups from the KV cache config."""
+        from sonar.distributed.kv_transfer.kv_connector.v1.flexkv_connector import (
+            FlexKVConnectorV1,
+        )
+
+        sonar_config = _make_sonar_config()
+        kv_cache_config = _make_kv_cache_config()
+        with _install_flexkv_mock(MagicMock()):
+            impl_cls = sys.modules[_FLEXKV_ADAPTER].FlexKVConnectorV1Impl
+            FlexKVConnectorV1(sonar_config, KVConnectorRole.WORKER, kv_cache_config)
+        impl_cls.assert_called_once_with(sonar_config, KVConnectorRole.WORKER, kv_cache_config)
+
+    def test_class_hooks_follow_flexkv(self):
+        """FlexKV answers what vLLM asks before building the connector, e.g. it
+        turns the extensible KV cache off, as it opens the KV cache via CUDA IPC."""
+        from sonar.distributed.kv_transfer.kv_connector.v1.flexkv_connector import (
+            FlexKVConnectorV1,
+        )
+
+        sonar_config = _make_sonar_config()
+        kv_transfer_config = sonar_config.kv_transfer_config
+        assert kv_transfer_config is not None
+        stats = KVConnectorStats()
+        prom_metrics = object()
+        with _install_flexkv_mock(MagicMock()):
+            impl_cls = sys.modules[_FLEXKV_ADAPTER].FlexKVConnectorV1Impl
+            impl_cls.supports_lookahead_block_hashes.return_value = False
+            impl_cls.kv_cache_access.return_value = KVCacheAccess.LEGACY_IPC
+            impl_cls.get_required_kvcache_layout.return_value = "LBNHC"
+            impl_cls.requires_piecewise_for_cudagraph.return_value = True
+            impl_cls.build_kv_connector_stats.return_value = stats
+            impl_cls.supports_sleep_mode.return_value = False
+            impl_cls.build_prom_metrics.return_value = prom_metrics
+
+            assert not FlexKVConnectorV1.supports_lookahead_block_hashes(kv_transfer_config)
+            assert kv_transfer_config.kv_cache_access() == KVCacheAccess.LEGACY_IPC
+            assert FlexKVConnectorV1.get_required_kvcache_layout(sonar_config) == ("LBNHC")
+            assert FlexKVConnectorV1.requires_piecewise_for_cudagraph({"use_layerwise": True})
+            assert FlexKVConnectorV1.build_kv_connector_stats({}) is stats
+            assert not FlexKVConnectorV1.supports_sleep_mode(kv_transfer_config)
+            assert FlexKVConnectorV1.build_prom_metrics(sonar_config, {}, [], {}) is prom_metrics
+
+    def test_connector_metadata_reaches_sonar_and_impl(self, connector_and_impl):
+        """Attention layers call `wait_for_layer_load` only while the connector
+        holds metadata, and FlexKV's layer-wise loads read it."""
+        connector, impl = connector_and_impl
+        metadata = KVConnectorMetadata()
+        connector.bind_connector_metadata(metadata)
+        assert connector.has_connector_metadata()
+        impl.bind_connector_metadata.assert_called_once_with(metadata)
+
+        connector.clear_connector_metadata()
+        assert not connector.has_connector_metadata()
+        impl.clear_connector_metadata.assert_called_once_with()

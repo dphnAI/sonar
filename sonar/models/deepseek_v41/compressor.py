@@ -12,6 +12,7 @@ from sonar.distributed import get_pcp_group
 from sonar.forward_context import get_forward_context
 from sonar.model_executor.layers.attention_layer_base import AttentionLayerBase
 from sonar.model_executor.layers.layernorm import RMSNorm
+from sonar.model_executor.layers.rotary_embedding.base import RotaryEmbedding
 from sonar.models.deepseek_v4.compressor import DeepseekV4CompressorKVScoreLinear
 from sonar.models.deepseek_v41.common.ops.fused_compress_quant_cache import (
     fused_save_compress_norm,
@@ -28,7 +29,8 @@ from sonar.v1.attention.backend import (
     MultipleOf,
     max_decode_query_len,
 )
-from sonar.v1.kv_cache_interface import CircularBufferSpec, KVCacheSpec
+from sonar.v1.core.single_type_kv_cache_manager import CircularBufferManager
+from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheLayerConfig, KVCacheSpec
 
 
 class CompressorBackend(AttentionBackend):
@@ -112,7 +114,7 @@ class CompressorMetadataBuilder(AttentionMetadataBuilder):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        assert isinstance(self.kv_cache_spec, CircularBufferSpec)
+        assert isinstance(self.kv_cache_spec, AttentionSpec)
         self.capacity = self.kv_cache_spec.block_size
         self.pcp_size = self.sonar_config.parallel_config.prefill_context_parallel_size
         max_num_batched_tokens = self.sonar_config.scheduler_config.max_num_batched_tokens
@@ -128,8 +130,11 @@ class CompressorMetadataBuilder(AttentionMetadataBuilder):
         common_prefix_len: int,
         common_attn_metadata: CommonAttentionMetadata,
         fast_build: bool = False,
+        *,
+        pcp_max_num_segments: int | None = None,
     ) -> CompressorMetadata:
-        num_tokens = common_attn_metadata.slot_mapping.numel() // self.pcp_size
+        pcp_size = self.pcp_size if common_attn_metadata.pcp_partitioned else 1
+        num_tokens = common_attn_metadata.slot_mapping.numel() // pcp_size
         positions = common_attn_metadata.positions
         assert positions is not None
         token_to_req_indices = common_attn_metadata.token_to_req_indices(self.token_to_req_indices)
@@ -151,19 +156,33 @@ class CompressorMetadataBuilder(AttentionMetadataBuilder):
             query_start_loc=common_attn_metadata.query_start_loc,
             token_to_req_indices=token_to_req_indices,
         )
-        if self.pcp_size > 1:
-            self._link_pcp_chunks(metadata, common_attn_metadata.num_reqs, positions)
+        if common_attn_metadata.pcp_partitioned:
+            self._link_pcp_chunks(
+                metadata,
+                common_attn_metadata.num_reqs,
+                positions,
+                pcp_max_num_segments=pcp_max_num_segments,
+            )
         return metadata
 
-    def _link_pcp_chunks(self, metadata: CompressorMetadata, num_reqs: int, positions: torch.Tensor) -> None:
+    def _link_pcp_chunks(
+        self,
+        metadata: CompressorMetadata,
+        num_reqs: int,
+        positions: torch.Tensor,
+        *,
+        pcp_max_num_segments: int | None = None,
+    ) -> None:
         """Link ratio-2 groups split across PCP chunks and pick the ring writes.
 
         Gather chunk tails to find predecessors and the newest ring rows. With
         speculative decoding, retain a full ring so rejected tokens can roll back.
         """
         num_tokens = metadata.slot_mapping.numel()
-        # Equal on every rank, so the gathers line up.
         num_rows = min(num_tokens, 2 * self.sonar_config.scheduler_config.max_num_seqs)
+        if pcp_max_num_segments is not None:
+            assert num_reqs <= pcp_max_num_segments <= num_rows
+            num_rows = pcp_max_num_segments
         num_reqs = min(num_reqs, num_rows)
         query_start_loc = metadata.query_start_loc.long()
         starts = query_start_loc[:num_reqs].clamp(max=num_tokens - 1)
@@ -230,9 +249,9 @@ class CompressorStateCache(torch.nn.Module, AttentionLayerBase):
         # [B, H=1, N, C] -> [B, N, C]
         self.kv_cache = kv_cache.squeeze(1)
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec:
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
         del sonar_config
-        return CircularBufferSpec(
+        spec = AttentionSpec(
             block_size=self.block_size,
             num_kv_heads=1,
             max_tp_shards=1,
@@ -240,6 +259,7 @@ class CompressorStateCache(torch.nn.Module, AttentionLayerBase):
             head_size_v=0,
             dtype=self.dtype,
         )
+        return CircularBufferManager.layer_config(spec)
 
     def forward(self): ...
 
@@ -256,6 +276,10 @@ class DeepseekCompressor(nn.Module):
     one Triton kernel. The emitted latent feeds independent main-cache and
     indexer K kernels, which the attention layer can schedule concurrently.
     """
+
+    # ROCm DeepSeek-V4.1 amd_kernels route `compressor` (amd/akr_attn), set at
+    # load
+    akr: Any = None
 
     def __init__(
         self,
@@ -277,7 +301,6 @@ class DeepseekCompressor(nn.Module):
         self.compress_ratio = compress_ratio
         self.hidden_size = hidden_size
         self.head_dim = head_dim
-        self.rotate = rotate
         self.prefix = prefix
         self.k_cache_prefix = k_cache_prefix
         self.pcp_size = sonar_config.parallel_config.prefill_context_parallel_size
@@ -326,6 +349,7 @@ class DeepseekCompressor(nn.Module):
         kv_score: torch.Tensor,
         # [num_tokens]
         positions: torch.Tensor,
+        rotary_emb: RotaryEmbedding | None = None,
     ) -> torch.Tensor | None:
         """Save states and return the BF16 latent for cache insertion and indexing.
 
@@ -336,12 +360,20 @@ class DeepseekCompressor(nn.Module):
         attn_metadata = get_forward_context().attn_metadata
         if not isinstance(attn_metadata, dict):
             return None
+        if self.akr is not None:
+            from sonar.models.deepseek_v41.amd import akr_attn
+
+            # amd_kernels route `compressor` (attention.compressor_insert): one
+            # launch saves the state and inserts the main and indexer keys
+            if akr_attn.compress_insert(self, kv_score, positions, attn_metadata):
+                return None
 
         prev_rows = prev_row_indices = ring_write_slots = None
         if self.state_cache is None:
             state_cache = query_start_loc = token_to_req_indices = None
-            slot_mapping = cast(Any, attn_metadata[self.k_cache_prefix]).slot_mapping
-            if self.pcp_size > 1:
+            cache_metadata = cast(Any, attn_metadata[self.k_cache_prefix])
+            slot_mapping = cache_metadata.slot_mapping
+            if cache_metadata.pcp_partitioned:
                 slot_mapping = slot_mapping.chunk(self.pcp_size)[self.pcp_rank]
         else:
             state_metadata = cast(CompressorMetadata, attn_metadata[self.state_cache.prefix])
@@ -349,11 +381,20 @@ class DeepseekCompressor(nn.Module):
             slot_mapping = state_metadata.slot_mapping
             query_start_loc = state_metadata.query_start_loc
             token_to_req_indices = state_metadata.token_to_req_indices
-            if self.pcp_size > 1:
-                assert state_metadata.gather_tokens is not None
+            if state_metadata.gather_tokens is not None:
                 prev_rows = get_pcp_group().all_gather(kv_score[state_metadata.gather_tokens], dim=0)
                 prev_row_indices = state_metadata.prev_row_indices
                 ring_write_slots = state_metadata.ring_write_slots
+
+        kv_cache = kv_slot_mapping = cos_sin_cache = None
+        if rotary_emb is not None:
+            cache_metadata = cast(Any, attn_metadata[self.k_cache_prefix])
+            if not cache_metadata.pcp_partitioned:
+                main_cache = self._static_forward_context[self.k_cache_prefix].kv_cache
+                main_slots = cache_metadata.slot_mapping
+                if main_cache.dtype == torch.uint8 and main_cache.shape[-1] == 584:
+                    kv_cache, kv_slot_mapping = main_cache, main_slots
+                    cos_sin_cache = rotary_emb.cos_sin_cache
 
         latent = torch.empty(
             kv_score.shape[0],
@@ -374,10 +415,15 @@ class DeepseekCompressor(nn.Module):
             latent,
             prev_rows=prev_rows,
             prev_row_indices=prev_row_indices,
+            kv_cache=kv_cache,
+            kv_slot_mapping=kv_slot_mapping,
+            cos_sin_cache=cos_sin_cache,
         )
         if prev_rows is not None:
             assert state_cache is not None and ring_write_slots is not None
             save_ring_rows(prev_rows, ring_write_slots, state_cache)
+        if rotary_emb is not None and kv_cache is None:
+            self.insert_cache(latent, positions, rotary_emb)
         return latent
 
     def insert_cache(

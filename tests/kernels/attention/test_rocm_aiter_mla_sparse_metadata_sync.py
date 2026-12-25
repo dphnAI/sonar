@@ -28,6 +28,7 @@ if not is_aiter_found_and_supported():
 from sonar.config import SonarConfig
 from sonar.v1.attention.backend import CommonAttentionMetadata
 from sonar.v1.attention.backends.mla import rocm_aiter_mla_sparse as sparse_mod
+from sonar.v1.attention.backends.mla.sparse_utils import SparseMLAPrefillRoute
 
 
 class _FakeAiter(ModuleType):
@@ -137,7 +138,10 @@ def _make_builder(max_num_batched_tokens: int = 8):
     topk_tokens = 4
 
     builder.device = torch.device("cpu")
-    builder.sonar_config = SimpleNamespace(parallel_config=SimpleNamespace(decode_context_parallel_size=1))
+    builder.sonar_config = SimpleNamespace(
+        attention_config=SimpleNamespace(hisparse_config=None),
+        parallel_config=SimpleNamespace(decode_context_parallel_size=1),
+    )
     builder.kv_cache_spec = SimpleNamespace(block_size=1)
     builder.model_dtype = torch.bfloat16
     builder.kv_cache_dtype = "fp8"
@@ -147,6 +151,7 @@ def _make_builder(max_num_batched_tokens: int = 8):
     builder.cp_kv_cache_interleave_size = 1
     builder.use_pcp = False
     builder.use_shardq = False
+    builder.dcp_shardq = None
     builder._prefill_backend = None
 
     builder._build_req_id_per_token = _cpu_token_to_req  # type: ignore[method-assign]
@@ -285,7 +290,14 @@ def _construct_builder(monkeypatch, impl: SimpleNamespace, cache_dtype: str):
         attention_config=defaults.attention_config,
         speculative_config=None,
         compilation_config=SimpleNamespace(
-            static_forward_context={"layers.0": SimpleNamespace(impl=impl, prefill_backend=None)}
+            static_forward_context={
+                "layers.0": SimpleNamespace(
+                    impl=impl,
+                    kv_cache_dtype=cache_dtype,
+                    prefill_backend=None,
+                    get_attn_backend=lambda: sparse_mod.ROCMAiterMLASparseBackend,
+                )
+            }
         ),
     )
     fake_aiter = _FakeAiter("aiter")
@@ -496,7 +508,7 @@ def test_dense_prefill_builds_sparse_metadata_for_decode_subset(monkeypatch):
         num_decode_tokens=1,
         seq_lens=seq_lens,
         prefill_max_seq_len=4,
-        prefill=SimpleNamespace(use_dense_mha=True),
+        prefill=SimpleNamespace(route=SparseMLAPrefillRoute.DENSE_MHA),
     )
 
     monkeypatch.setattr(
@@ -579,7 +591,7 @@ def test_long_prefill_shares_full_sparse_metadata_with_decode(monkeypatch):
         num_decode_tokens=1,
         seq_lens=seq_lens,
         prefill_max_seq_len=5,
-        prefill=SimpleNamespace(use_dense_mha=False),
+        prefill=SimpleNamespace(route=SparseMLAPrefillRoute.SPARSE_MQA),
     )
 
     monkeypatch.setattr(
@@ -640,6 +652,7 @@ def test_forward_mqa_slices_full_batch_metadata_to_query_tokens(monkeypatch):
     impl.topk_indices_buffer = torch.arange(48, dtype=torch.int32).view(12, 4)
     impl.owns_indexer = True
     impl.index_epoch = 0
+    impl.dcp_world_size = 1
     expected_output = torch.zeros(2, 4, 512, dtype=torch.bfloat16)
     forward_mla = Mock(return_value=(expected_output, None))
     monkeypatch.setattr(impl, "_forward_mla", forward_mla)
@@ -651,6 +664,7 @@ def test_forward_mqa_slices_full_batch_metadata_to_query_tokens(monkeypatch):
         paged_kv_indices=torch.zeros(8, dtype=torch.int32),
         block_size=1,
         topk_tokens=4,
+        topk_start=0,
     )
     query = torch.zeros(2, 4, 576, dtype=torch.bfloat16)
     captured = {}
@@ -685,6 +699,7 @@ def test_forward_mqa_slices_decode_subset_for_bf16_and_fp8(monkeypatch, kv_cache
     impl.topk_indices_buffer = torch.arange(48, dtype=torch.int32).view(12, 4)
     impl.owns_indexer = True
     impl.index_epoch = 0
+    impl.dcp_world_size = 1
     expected_output = torch.zeros(2, 4, 512, dtype=torch.bfloat16)
     forward_mla = Mock(return_value=(expected_output, None))
     monkeypatch.setattr(impl, "_forward_mla", forward_mla)
@@ -696,6 +711,7 @@ def test_forward_mqa_slices_decode_subset_for_bf16_and_fp8(monkeypatch, kv_cache
         paged_kv_indices=torch.zeros(8, dtype=torch.int32),
         block_size=1,
         topk_tokens=4,
+        topk_start=0,
     )
     query = torch.zeros(2, 4, 576, dtype=torch.bfloat16)
     kv_cache = torch.zeros(1, 1, 576, dtype=torch.uint8)
@@ -797,7 +813,11 @@ def test_sparse_metadata_workload_length_dtype_matrix(
         num_decode_tokens=num_decodes,
         seq_lens=seq_lens,
         prefill_max_seq_len=prefill_len if num_prefills else 0,
-        prefill=SimpleNamespace(use_dense_mha=not is_long) if num_prefills else None,
+        prefill=(
+            SimpleNamespace(route=SparseMLAPrefillRoute.SPARSE_MQA if is_long else SparseMLAPrefillRoute.DENSE_MHA)
+            if num_prefills
+            else None
+        ),
     )
     monkeypatch.setattr(
         sparse_mod.SparseMLACommonMetadataBuilder,

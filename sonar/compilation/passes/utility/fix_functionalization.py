@@ -173,15 +173,6 @@ class FixFunctionalizationPass(SonarInductorPass):
                 )
                 self.defunctionalize(graph, node, mutated_args=mutated_args, args=args)
             elif (
-                hasattr(torch.ops.sonar, "fused_rope_and_unified_kv_cache_update")
-                and at_target == torch.ops.sonar.fused_rope_and_unified_kv_cache_update.default
-            ):
-                mutated_args = {
-                    1: "query",
-                    2: "key",
-                }
-                self.defunctionalize(graph, node, mutated_args=mutated_args)
-            elif (
                 hasattr(torch.ops.sonar, "fused_rope_unified_mla_kv_cache_update")
                 and at_target == torch.ops.sonar.fused_rope_unified_mla_kv_cache_update.default
             ):

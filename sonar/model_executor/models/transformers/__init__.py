@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
-# Copyright 2024 The vLLM team.
+# Copyright 2024 The Sonar team.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -18,11 +18,17 @@
 
 from typing import TYPE_CHECKING
 
+import torch
 import torch.nn.functional as F
 from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS
 
-from sonar.model_executor.models.transformers.base import SONAR_ATTN_ATTR
 from sonar.model_executor.models.transformers.causal import CausalMixin
+from sonar.model_executor.models.transformers.fusers.attention import (
+    SONAR_ATTN_ATTR,
+    SONAR_ATTN_IMPL,
+    SONAR_MLA_ATTN_IMPL,
+    SONAR_MM_ENCODER_ATTN_IMPL,
+)
 from sonar.model_executor.models.transformers.legacy import LegacyMixin
 from sonar.model_executor.models.transformers.moe import MoEMixin
 from sonar.model_executor.models.transformers.mtp import MTPMixin
@@ -42,8 +48,6 @@ from sonar.model_executor.models.transformers.transcription import (
 from sonar.multimodal import MULTIMODAL_REGISTRY
 
 if TYPE_CHECKING:
-    import torch
-
     from sonar.model_executor.layers.attention import Attention, MLAAttention
 
 
@@ -125,8 +129,32 @@ def sonar_mla_attention_forward(
     return attn_output, None
 
 
-ALL_ATTENTION_FUNCTIONS.register("sonar", sonar_attention_forward)
-ALL_ATTENTION_FUNCTIONS.register("sonar_mla", sonar_mla_attention_forward)
+def sonar_mm_encoder_attention_forward(
+    # Transformers args
+    module: "torch.nn.Module",
+    query: "torch.Tensor",
+    key: "torch.Tensor",
+    value: "torch.Tensor",
+    attention_mask: "torch.Tensor",
+    cu_seq_lens_q: "torch.Tensor",
+    max_length_q: int,
+    **kwargs,
+):
+    """Variable-length attention for encoders that batch images by `cu_seqlens`."""
+    query, key, value = (x.transpose(1, 2) for x in (query, key, value))
+    attn_output = getattr(module, SONAR_ATTN_ATTR)(
+        query,
+        key,
+        value,
+        cu_seqlens=cu_seq_lens_q,
+        max_seqlen=torch.tensor(max_length_q, dtype=torch.int32),
+    )
+    return attn_output, None
+
+
+ALL_ATTENTION_FUNCTIONS.register(SONAR_ATTN_IMPL, sonar_attention_forward)
+ALL_ATTENTION_FUNCTIONS.register(SONAR_MLA_ATTN_IMPL, sonar_mla_attention_forward)
+ALL_ATTENTION_FUNCTIONS.register(SONAR_MM_ENCODER_ATTN_IMPL, sonar_mm_encoder_attention_forward)
 
 
 # Text only models

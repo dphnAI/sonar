@@ -155,7 +155,7 @@ guide: |
   FP8 default (2xB200 / 2xH200):
 
   ```bash
-  sonar run mistralai/Mistral-Small-4-119B-2603 \
+  sonar serve mistralai/Mistral-Small-4-119B-2603 \
     --max-model-len 262144 \
     --tensor-parallel-size 2 \
     --tool-call-parser mistral --enable-auto-tool-choice \
@@ -166,7 +166,7 @@ guide: |
   NVFP4 variant (single B200, or 2xB200 for full 256K context):
 
   ```bash
-  sonar run mistralai/Mistral-Small-4-119B-2603-NVFP4 \
+  sonar serve mistralai/Mistral-Small-4-119B-2603-NVFP4 \
     --max-model-len 262144 \
     --tensor-parallel-size 2 \
     --tool-call-parser mistral --enable-auto-tool-choice \
@@ -185,7 +185,7 @@ guide: |
   `spec_decoding` feature (or pass `--speculative-config` directly):
 
   ```bash
-  sonar run mistralai/Mistral-Small-4-119B-2603 \
+  sonar serve mistralai/Mistral-Small-4-119B-2603 \
     --max-model-len 262144 \
     --tensor-parallel-size 2 \
     --tool-call-parser mistral --enable-auto-tool-choice \

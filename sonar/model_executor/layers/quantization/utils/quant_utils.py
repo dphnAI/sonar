@@ -4,6 +4,7 @@
 
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from enum import Enum, auto
 from types import MappingProxyType
 from typing import TYPE_CHECKING, ClassVar, Literal, NamedTuple
 
@@ -11,12 +12,16 @@ import numpy
 import torch
 from torch import fx
 
+import sonar.envs as envs
 from sonar.distributed.parallel_state import get_ep_group, get_tp_group
+from sonar.logger import init_logger
 from sonar.platforms import current_platform
 from sonar.scalar_type import ScalarType, scalar_types
 
 if TYPE_CHECKING:
     from sonar.model_executor.layers.linear import LinearBase
+
+logger = init_logger(__name__)
 
 FP8_DTYPE = current_platform.fp8_dtype()
 FP4_DTYPE = torch.uint8
@@ -137,7 +142,18 @@ GroupShape.PER_TOKEN = GroupShape(1, -1)
 GroupShape.PER_CHANNEL = GroupShape(-1, 1)
 
 
-@dataclass(frozen=True)
+class ScaleLayout(Enum):
+    """How block scales are laid out in memory.
+
+    Deliberately not part of ScaleDesc/QuantKey, which describe the
+    numerics: one quantization scheme can be stored in several layouts.
+    """
+
+    # (M, K // group_size), contiguous.
+    ROW_MAJOR = auto()
+
+
+@dataclass(frozen=True, slots=True)
 class ScaleDesc:
     """Class for describing a single quantization scaling factor.
     dtype: data type of the scale
@@ -160,7 +176,7 @@ class ScaleDesc:
         return f"{_dtype_abbr(self.dtype)},{'static' if self.static else 'dynamic'},{group_shape}"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class QuantKey:
     """Class for identifying the type of quantization.
     dtype: quantized data type
@@ -288,6 +304,8 @@ kInt8StaticTensorAsym = QuantKey(torch.int8, kStaticTensorScale, symmetric=False
 kInt8DynamicTensorAsym = QuantKey(torch.int8, kDynamicTensorScale, symmetric=False)
 kDynamic32Scale = ScaleDesc(torch.float32, False, GroupShape(1, 32))
 kInt8Dynamic32Sym = QuantKey(torch.int8, kDynamic32Scale, symmetric=True)
+kStatic32Scale = ScaleDesc(torch.float32, True, GroupShape(1, 32))
+kInt8Static32Sym = QuantKey(torch.int8, kStatic32Scale, symmetric=True)
 
 # LUT-B: 3-bit indices into an E4M3 codebook per 8x64 weight tile (Rubin).
 kLutBStaticCodebook = ScaleDesc(torch.float8_e4m3fn, True, GroupShape(8, 64))
@@ -325,6 +343,34 @@ def create_fp8_quant_key(
 ) -> QuantKey:
     scale_desc = ScaleDesc(scale_dtype, static, group_shape)
     return QuantKey(FP8_DTYPE, scale_desc, symmetric=symmetric)
+
+
+def check_activation_quant_fallback(
+    kernel: str,
+    requested_key: QuantKey | None,
+    executed_key: QuantKey | None,
+) -> str | None:
+    """Check a kernel that runs `executed_key` activations for a layer that
+    requests `requested_key`.
+
+    Running a requested activation quantization as a different one (e.g.
+    Marlin running W8A8 as W8A16) is a fallback. Adding activation
+    quantization to an unquantized request is not.
+
+    Returns:
+        Why SONAR_STRICT_QUANT_SCHEME rejects the fallback, or None if the kernel
+        may be used. Warns once for an allowed fallback, so call this only once
+        the kernel is otherwise selectable.
+
+    """
+    if requested_key is None or executed_key == requested_key:
+        return None
+    executed = "unquantized" if executed_key is None else str(executed_key)
+    msg = f"{kernel} runs {requested_key} activations as {executed}"
+    if envs.SONAR_STRICT_QUANT_SCHEME:
+        return f"{msg}, which SONAR_STRICT_QUANT_SCHEME=1 forbids"
+    logger.warning_once("%s. Set SONAR_STRICT_QUANT_SCHEME=1 to forbid this fallback.", msg)
+    return None
 
 
 # Normalize the group_shape to the full extent for any dims that are -1
@@ -487,6 +533,9 @@ def get_attribute_fallback(obj, attributes: list[str]):
 def get_and_maybe_dequant_weights(layer: "LinearBase", out_dtype: torch.dtype = torch.float32):
     """Return layer's unquantized weights in [out, in] layout."""
     from sonar.model_executor.layers.linear import UnquantizedLinearMethod
+    from sonar.model_executor.layers.quantization.dequant_linear import (
+        DequantLinearMethod,
+    )
     from sonar.model_executor.layers.quantization.fp8 import Fp8LinearMethod
     from sonar.model_executor.layers.quantization.online.fp8 import (
         Fp8PerTensorOnlineLinearMethod,
@@ -500,8 +549,8 @@ def get_and_maybe_dequant_weights(layer: "LinearBase", out_dtype: torch.dtype = 
 
     weight = get_attribute_fallback(layer, ["weight", "qweight", "weight_packed"])
 
-    # Unquantized layer: just return base weights
-    if layer.quant_method is None or isinstance(layer.quant_method, UnquantizedLinearMethod):
+    # Unquantized layer (or one dequantized after loading): its weights
+    if layer.quant_method is None or isinstance(layer.quant_method, (UnquantizedLinearMethod, DequantLinearMethod)):
         return weight.to(out_dtype)
 
     # Simple Fp8 case: rescale with tensor or block weight scales

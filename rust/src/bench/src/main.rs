@@ -14,7 +14,7 @@ use sonar_tracing::{LogFormatter, LogLevel};
 #[command(
     name = "sonar-bench",
     about = "Benchmark online serving throughput and offline multimodal preprocessing",
-    version = sonar_build_info::VERSION
+    version = sonar_build_info::version()
 )]
 struct Cli {
     #[command(flatten)]

@@ -241,8 +241,8 @@ def default_pooling_type(
     """Decorator to set `SonarModelForPooling.default_*_pooling_type`."""
 
     def func(model: _T) -> _T:
-        model.default_seq_pooling_type = seq_pooling_type  # type: ignore
-        model.default_tok_pooling_type = tok_pooling_type  # type: ignore
+        model.default_seq_pooling_type = seq_pooling_type
+        model.default_tok_pooling_type = tok_pooling_type
         return model
 
     return func
@@ -264,7 +264,7 @@ def attn_type(attn_type: AttnTypeStr):
     """Decorator to set `SonarModelForPooling.attn_type`."""
 
     def func(model: _T) -> _T:
-        model.attn_type = attn_type  # type: ignore
+        model.attn_type = attn_type
         return model
 
     return func

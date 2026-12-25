@@ -5,25 +5,27 @@ from importlib import import_module
 from typing import Any, Literal
 
 from .base import (
-    PYNVVIDEOCODEC_DEFAULT_HW_DECODERS,
     PYNVVIDEOCODEC_VIDEO_BACKEND,
+    SampledFramesCharge,
     VideoSourceMetadata,
     VideoTargetMetadata,
+    charge_frame_copies,
+    charge_sampled_frames,
+    charging_sampled_frames,
     check_frame_pixel_limit,
 )
 
-VideoDecoderBackend = Literal["opencv", "pyav", "torchcodec", "pynvvideocodec", "deepstream"]
+VideoDecoderBackend = Literal["opencv", "torchcodec", "pynvvideocodec", "deepstream"]
 
 _BACKEND_OPTION_DEFAULTS: dict[str, dict[str, Any]] = {
     "opencv": {},
-    "pyav": {},
     "torchcodec": {
         "num_ffmpeg_threads": 0,
         "seek_mode": "exact",
         "device": "cpu",
     },
     PYNVVIDEOCODEC_VIDEO_BACKEND: {
-        "hw_decoders": PYNVVIDEOCODEC_DEFAULT_HW_DECODERS,
+        "hw_decoders": None,
         "max_width": None,
         "max_height": None,
         "keyframe_sampling": None,
@@ -106,11 +108,14 @@ def decode_video(
 
 
 __all__ = [
-    "PYNVVIDEOCODEC_DEFAULT_HW_DECODERS",
     "PYNVVIDEOCODEC_VIDEO_BACKEND",
+    "SampledFramesCharge",
     "VideoDecoderBackend",
     "VideoSourceMetadata",
     "VideoTargetMetadata",
+    "charge_frame_copies",
+    "charge_sampled_frames",
+    "charging_sampled_frames",
     "check_frame_pixel_limit",
     "decode_video",
     "incompatible_backend_options",

@@ -16,7 +16,7 @@ from sonar.triton_utils import tl, triton
 
 from .index import prepare_chunk_indices
 from .op import make_tensor_descriptor
-from .utils import input_guard, is_amd, is_tma_supported
+from .utils import input_guard, is_amd, is_cdna3, is_tma_supported
 
 FLA_TRIL_PRECISION = os.environ.get("FLA_TRIL_PRECISION", "ieee")
 ALLOWED_TRIL_PRECISIONS = ["ieee", "tf32"] if is_amd else ["ieee", "tf32", "tf32x3"]
@@ -206,13 +206,17 @@ def merge_16x16_to_32x32_inverse_kernel(
         desc_o.store([i_t * BT + 16, 16], b_Ai_22.to(desc_o.dtype, fp_downcast_rounding="rtne"))
 
 
+_MERGE_64_STOCK = [
+    triton.Config({}, num_warps=num_warps, num_stages=num_stages)
+    for num_warps in [2, 4, 8]
+    for num_stages in [2, 3, 4, 5]
+]
+_MERGE_64_CONFIGS = [triton.Config({}, num_warps=2, num_stages=5)] if is_cdna3 else _MERGE_64_STOCK
+
+
 @triton.heuristics({"IS_VARLEN": lambda args: args["cu_seqlens"] is not None})
 @triton.autotune(
-    configs=[
-        triton.Config({}, num_warps=num_warps, num_stages=num_stages)
-        for num_warps in [2, 4, 8]
-        for num_stages in [2, 3, 4, 5]
-    ],
+    configs=_MERGE_64_CONFIGS,
     key=["H", "BT", "IS_VARLEN"],
 )
 @triton.jit(do_not_specialize=["T"])

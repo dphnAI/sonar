@@ -75,7 +75,7 @@ def _cleanup_processes(processes: list[BaseProcess]) -> list[str]:
     return failures
 
 
-@dataclass
+@dataclass(slots=True)
 # Use a typed container so the test covers the real Sonar path where tensor IPC
 # handles are encoded and decoded as fields nested inside larger msgpack payloads.
 class TensorEnvelope:
@@ -725,7 +725,7 @@ def test_ipc_disabled_mode():
         assert tensor_queues[0].empty(), "Tensor queue should be empty for CUDA tensor when IPC is disabled"
 
 
-@dataclass
+@dataclass(slots=True)
 class MultiTensorMessage:
     """Message with multiple tensors to test multi-tensor IPC."""
 

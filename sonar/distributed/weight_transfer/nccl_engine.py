@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """NCCL-based (dense) weight transfer engine."""
 
-from collections.abc import Iterable, Iterator, Mapping, Sequence
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
 from functools import partial
@@ -26,8 +26,13 @@ from sonar.distributed.weight_transfer.base import (
     WeightTransferUpdateInfo,
 )
 from sonar.distributed.weight_transfer.nccl_common import (
+    Manifest,
     NCCLWeightTransferInitInfo,
+    build_manifest,
     build_worker_init_payload,
+    check_manifest,
+    metadata_payload,
+    parse_metadata,
     run_trainer_rendezvous,
     worker_init_process_group,
 )
@@ -37,6 +42,7 @@ from sonar.distributed.weight_transfer.nccl_common import (
 from sonar.distributed.weight_transfer.packed_tensor import (
     DEFAULT_PACKED_BUFFER_SIZE_BYTES,
     DEFAULT_PACKED_NUM_BUFFERS,
+    dtype_name,
     packed_nccl_broadcast_consumer,
     packed_nccl_broadcast_producer,
 )
@@ -93,8 +99,8 @@ class NCCLTrainerInitInfo(TrainerInitInfo):
     every trainer rank before contacting the workers. The check stays until
     re-init, even if planning failed and the workers fell back to
     `load_weights`. The inference server
-    must run with `SONAR_RELOAD_MODE=direct` and without EPLB; the workers
-    refuse otherwise at init."""
+    must reload directly (the default with weight updates) and run without
+    EPLB; the workers refuse otherwise at init."""
 
 
 @dataclass
@@ -124,44 +130,6 @@ class NCCLWeightTransferUpdateInfo(WeightTransferUpdateInfo):
             raise ValueError(
                 f"`shapes` should be of the same size as `names`: got {len(self.shapes)} and {len(self.names)}"
             )
-
-
-# name -> (dtype, shape) of the tensors a load plan is built for
-Manifest = Mapping[str, tuple[torch.dtype, tuple[int, ...]]]
-
-
-def _manifest(metadata: Iterable[ParamMeta]) -> Manifest:
-    return {m.name: (m.dtype, tuple(m.shape)) for m in metadata}
-
-
-def _dtype_name(dtype: torch.dtype) -> str:
-    """The wire name of `dtype` (`torch.bfloat16` -> `"bfloat16"`)."""
-    return str(dtype).split(".")[-1]
-
-
-def _check_manifest(manifest: Manifest, sent: Iterable[tuple[str, torch.dtype, Sequence[int]]]) -> None:
-    """Every sent (name, dtype, shape) must be in the manifest sent at init; a
-    subset is fine (a broadcaster sends only its own). The trainer checks
-    before an update; the worker checks again for trainers that drive it out
-    of band."""
-    for name, dtype, shape in sent:
-        declared = manifest.get(name)
-        if declared == (dtype, tuple(shape)):
-            continue
-        if declared is None:
-            problem = "was not declared in the metadata sent at init"
-        else:
-            problem = f"was declared at init as ({declared[0]}, {list(declared[1])})"
-        raise ValueError(
-            f"NCCL weight transfer: {name!r} sent as ({dtype}, {list(shape)}) "
-            f"{problem}; with use_load_plan, re-init the engine to re-plan"
-        )
-
-
-def _metadata_payload(
-    metadata: Iterable[ParamMeta],
-) -> list[tuple[str, str, list[int]]]:
-    return [(m.name, _dtype_name(m.dtype), list(m.shape)) for m in metadata]
 
 
 class NCCLWeightTransferEngine(WeightTransferEngine[NCCLWeightTransferInitInfo, NCCLWeightTransferUpdateInfo]):
@@ -216,6 +184,7 @@ class NCCLWeightTransferEngine(WeightTransferEngine[NCCLWeightTransferInitInfo, 
         """
         from sonar.model_executor.model_loader.reload import check_plannable
 
+        self.shutdown()
         self.rank_offset = init_info.rank_offset
         self.packed = init_info.packed
         self.packed_buffer_size_bytes = init_info.packed_buffer_size_bytes
@@ -233,15 +202,12 @@ class NCCLWeightTransferEngine(WeightTransferEngine[NCCLWeightTransferInitInfo, 
                         "NCCL weight transfer: use_load_plan needs the trainer's metadata in the init info"
                     )
                 check_plannable(self._default_model)
-                self._plan_metadata = [
-                    ParamMeta(name, getattr(torch, dtype_name), tuple(shape))
-                    for name, dtype_name, shape in init_info.metadata
-                ]
+                self._plan_metadata = parse_metadata(init_info.metadata)
             except Exception:
                 self._plan_metadata = None
                 self.shutdown()
                 raise
-            self._plan_manifest = _manifest(self._plan_metadata)
+            self._plan_manifest = build_manifest(self._plan_metadata)
 
     def start_weight_update(self) -> None:
         """Begin reloading the incoming checkpoint weights; with
@@ -274,7 +240,12 @@ class NCCLWeightTransferEngine(WeightTransferEngine[NCCLWeightTransferInitInfo, 
         """Finish reloading after all weights have been received."""
         from sonar.model_executor.model_loader.reload import finish_reload
 
-        finish_reload(self.model, self.model_config, self.device)
+        finish_reload(
+            self.model,
+            self.model_config,
+            self.device,
+            allow_partial=self.config.allow_partial_updates,
+        )
         # Release the cached receive buffers and post-load temporaries so memory
         # allocated outside torch (NCCL, other processes on the GPU) can use it.
         torch.accelerator.empty_cache()
@@ -288,7 +259,7 @@ class NCCLWeightTransferEngine(WeightTransferEngine[NCCLWeightTransferInitInfo, 
         encoded.
 
         With a load plan, a target update checks the update against the
-        metadata sent at init (`_check_manifest`) and writes through
+        metadata sent at init (`check_manifest`) and writes through
         `load_planned`; draft updates use `load_weights`.
 
         Args:
@@ -312,7 +283,7 @@ class NCCLWeightTransferEngine(WeightTransferEngine[NCCLWeightTransferInitInfo, 
         plan = self._plan if self.model is self._default_model else None
         if plan is not None:
             assert self._plan_manifest is not None
-            _check_manifest(
+            check_manifest(
                 self._plan_manifest,
                 (
                     (name, getattr(torch, dtype_name), shape)
@@ -342,7 +313,7 @@ class NCCLWeightTransferEngine(WeightTransferEngine[NCCLWeightTransferInitInfo, 
             for name, dtype_name, shape in zip(update_info.names, update_info.dtype_names, update_info.shapes):
                 dtype = getattr(torch, dtype_name)
                 weight = torch.empty(shape, dtype=dtype, device=self.device)
-                self.model_update_group.broadcast(weight, src=src, stream=torch.cuda.current_stream())
+                self.model_update_group.broadcast(weight, src=src, stream=torch.accelerator.current_stream())
                 load_weights([(name, weight)])
                 del weight
 
@@ -406,7 +377,7 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
             packed_buffer_size_bytes=init_info.packed_buffer_size_bytes,
             packed_num_buffers=init_info.packed_num_buffers,
             use_load_plan=init_info.use_load_plan,
-            metadata=None if metadata is None else _metadata_payload(metadata),
+            metadata=None if metadata is None else metadata_payload(metadata),
         )
 
     def _open_trainer_endpoint(self, init_info: NCCLTrainerInitInfo) -> None:
@@ -481,9 +452,10 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
             packed_buffer_size_bytes=init_info.packed_buffer_size_bytes,
             packed_num_buffers=init_info.packed_num_buffers,
         )
+        engine._apply_pause_config(init_info)
         plan_meta = source.metadata if init_info.use_load_plan else None
         if plan_meta is not None:
-            engine._plan_manifest = _manifest(plan_meta)
+            engine._plan_manifest = build_manifest(plan_meta)
         if engine.rank not in group_ranks:
             # Ranks that broadcast nothing stay out of the transfer group; they
             # only join the trainer-side gathers in send_weights.
@@ -500,10 +472,11 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
             payload = cls._build_worker_init_payload(init_info, metadata=plan_meta)
         payload["rank_offset"] = len(group_ranks)
         try:
-            run_trainer_rendezvous(
-                init_worker=lambda: engine.client.init_weight_transfer_engine(payload),
-                init_trainer=lambda: engine._open_trainer_endpoint(init_info),
-            )
+            with engine._pause_for_init():
+                run_trainer_rendezvous(
+                    init_worker=lambda: engine.client.init_weight_transfer_engine(payload),
+                    init_trainer=lambda: engine._open_trainer_endpoint(init_info),
+                )
         except BaseException:
             engine.shutdown()  # init failed (e.g. the workers refused): free the group
             raise
@@ -511,7 +484,7 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
         return engine
 
     def send_weights(self) -> None:
-        assert self.source is not None  # guaranteed by trainer_init / __init__
+        assert self.source is not None
         source = self.source
 
         # Metadata is declared without gathering. For Megatron it is itself a
@@ -520,7 +493,7 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
         if self._plan_manifest is not None:
             # Before any RPC or broadcast, on every rank alike: a worker that
             # refused mid-broadcast would leave the trainer waiting.
-            _check_manifest(self._plan_manifest, ((m.name, m.dtype, m.shape) for m in meta))
+            check_manifest(self._plan_manifest, ((m.name, m.dtype, m.shape) for m in meta))
         group_ranks, slices = self._broadcast_plan(meta)
 
         if self.rank not in group_ranks:
@@ -532,17 +505,22 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
             return
 
         reuse = self.is_sender and meta == self._sent_meta
-        if self.is_sender:
-            self.client.start_weight_update()
-        for broadcaster, metas in slices:
-            src = group_ranks.index(broadcaster)
+        with self._pause_for_update():
             if self.is_sender:
-                self._send_update(metas, src, reuse)
-            else:
-                self._broadcast(metas, src)
-        if self.is_sender:
-            self.client.finish_weight_update()
-            self._sent_meta = meta
+                if not reuse:
+                    # the workers keep this update's metadata even if it fails:
+                    # a failed update must not let the next one reuse older ones
+                    self._sent_meta = None
+                self.client.start_weight_update()
+            for broadcaster, metas in slices:
+                src = group_ranks.index(broadcaster)
+                if self.is_sender:
+                    self._send_update(metas, src, reuse)
+                else:
+                    self._broadcast(metas, src)
+            if self.is_sender:
+                self._sent_meta = meta  # what the workers hold, even if finish fails
+                self.client.finish_weight_update()
         self._post_send_sync()
 
     def _send_update(self, meta: list[ParamMeta], src: int, reuse: bool) -> None:
@@ -553,7 +531,7 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
         else:
             update_info = NCCLWeightTransferUpdateInfo(
                 names=[m.name for m in meta],
-                dtype_names=[_dtype_name(m.dtype) for m in meta],
+                dtype_names=[dtype_name(m.dtype) for m in meta],
                 shapes=[list(m.shape) for m in meta],
                 src=src,
             )
@@ -562,7 +540,7 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
             # Keep single-broadcaster payloads readable by older servers.
             del payload["src"]
         # update_weights (workers receive) must run concurrently with the
-        # trainer-side broadcast — both rendezvous inside the same NCCL calls.
+        # trainer-side broadcast - both rendezvous inside the same NCCL calls.
         exe = ThreadPoolExecutor(max_workers=1)
         try:
             future = exe.submit(self.client.update_weights, payload)
@@ -602,7 +580,7 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
                 num_buffers=self.packed_num_buffers,
             )
         else:
-            stream = torch.cuda.current_stream()
+            stream = torch.accelerator.current_stream()
             for _name, tensor in pairs:
                 # NCCL sends `numel` elements straight from `data_ptr()`, so a
                 # non-contiguous view would ship whatever follows its base
@@ -626,7 +604,7 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
                 device=device,
             )
         else:
-            stream = torch.cuda.current_stream()
+            stream = torch.accelerator.current_stream()
             for m in meta:
                 weight = torch.empty(m.shape, dtype=m.dtype, device=device)
                 self.model_update_group.broadcast(weight, src=src, stream=stream)
@@ -636,8 +614,8 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
         """Yield the sender's pairs, checking each against what the worker was
         told to expect.
 
-        The worker sizes its receive buffers — and in packed mode cuts its chunk
-        boundaries — from the update info, which is built from `metadata`. If
+        The worker sizes its receive buffers - and in packed mode cuts its chunk
+        boundaries - from the update info, which is built from `metadata`. If
         iteration disagrees with it, the two sides split the stream differently
         and the transfer hangs in NCCL or loads garbage. Checking here costs one
         comparison per parameter and turns that into an error naming the first

@@ -56,6 +56,7 @@ def _run_prepare(
     use_global_cache_positions: bool = False,
     cached_tokens: list[int] | None = None,
     groups: list[tuple[torch.Tensor, int]] | None = None,
+    max_model_len: int = MAX_MODEL_LEN,
 ):
     context_positions = [
         torch.arange(100, 120, device=DEVICE),
@@ -133,7 +134,7 @@ def _run_prepare(
         num_speculative_steps=NUM_SPECULATIVE_STEPS,
         max_num_reqs=MAX_NUM_REQS,
         max_num_tokens=MAX_NUM_TOKENS,
-        max_model_len=MAX_MODEL_LEN,
+        max_model_len=max_model_len,
         cp_size=cp_size,
         cp_rank=cp_rank,
         cp_interleave=cp_interleave,
@@ -194,23 +195,20 @@ def test_dflash_slot_mapping_matches_dcp_layout(cp_size: int, cp_interleave: int
 
             query_start = req * NUM_QUERY_PER_REQ
             query_slots = result.query_slot_mapping[query_start : query_start + NUM_QUERY_PER_REQ]
-            if cp_size == 1:
-                last_valid_pos = int(context_positions[-1 - int(result.num_rejected[req])])
-                query_positions = torch.arange(
-                    last_valid_pos + 1,
-                    last_valid_pos + 1 + NUM_QUERY_PER_REQ,
-                    device=DEVICE,
-                )
-                expected_query_slots = _ref_slots(
-                    query_positions,
-                    result.block_table[req],
-                    cp_size,
-                    cp_rank,
-                    cp_interleave,
-                )
-                torch.testing.assert_close(query_slots, expected_query_slots, rtol=0, atol=0)
-            else:
-                assert (query_slots == PAD_SLOT_ID).all()
+            last_valid_pos = int(context_positions[num_valid - 1])
+            query_positions = torch.arange(
+                last_valid_pos + 1,
+                last_valid_pos + 1 + NUM_QUERY_PER_REQ,
+                device=DEVICE,
+            )
+            expected_query_slots = _ref_slots(
+                query_positions,
+                result.block_table[req],
+                cp_size,
+                cp_rank,
+                cp_interleave,
+            )
+            torch.testing.assert_close(query_slots, expected_query_slots, rtol=0, atol=0)
 
 
 @pytest.mark.parametrize("cp_size,cp_interleave", [(2, 1), (4, 1), (4, 8)])
@@ -291,3 +289,24 @@ def test_one_launch_prepares_every_draft_group_like_its_own_launch(use_global_ca
         "seeds",
     ):
         assert torch.equal(getattr(together, name), getattr(last, name)), name
+
+
+@pytest.mark.parametrize("use_global_cache_positions", [False, True])
+def test_restored_prefix_preserves_max_model_len_cap(use_global_cache_positions: bool):
+    cached = [64, 0, 32]
+    max_model_len = 120
+    result = _run_prepare(
+        1,
+        0,
+        1,
+        use_global_cache_positions=use_global_cache_positions,
+        cached_tokens=cached,
+        max_model_len=max_model_len,
+    )
+    for req, positions in enumerate(result.context_positions):
+        last_valid = int(positions[-1 - int(result.num_rejected[req])])
+        omitted = 0 if use_global_cache_positions else cached[req]
+        expected = max(min(last_valid + 1 + NUM_QUERY_PER_REQ, max_model_len) - omitted, NUM_QUERY_PER_REQ)
+        assert int(result.input_buffers.seq_lens[req]) == expected
+    query_positions = result.input_buffers.positions[: result.num_reqs * NUM_QUERY_PER_REQ]
+    assert int(query_positions.max()) < max_model_len

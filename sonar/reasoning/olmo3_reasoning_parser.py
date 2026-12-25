@@ -23,7 +23,7 @@ class Olmo3ReasoningState(enum.Enum):
     CONTENT = 2
 
 
-@dt.dataclass(frozen=True)
+@dt.dataclass(frozen=True, slots=True)
 class Indices:
     start: int
     end: int
@@ -73,10 +73,10 @@ def string_overlap(a: str, b: str) -> tuple[Indices | None, Indices | None]:
     return None, None
 
 
-@dt.dataclass
+@dt.dataclass(slots=True)
 class Olmo3ReasoningBuffer:
-    think_start: str = "<think>"
-    think_end: str = "</think>"
+    think_start: str = r"<think>"
+    think_end: str = r"</think>"
     buffer: str = ""
 
     # we start in reasoning state to support cases where we hardcode

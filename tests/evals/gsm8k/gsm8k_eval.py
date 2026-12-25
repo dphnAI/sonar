@@ -11,6 +11,7 @@ import os
 import tempfile
 import time
 from collections.abc import Generator
+from typing import Any
 
 import aiohttp
 import numpy as np
@@ -232,7 +233,7 @@ def evaluate_gsm8k(
     model: str | None = None,
     use_chat_completions: bool = False,
     host: str = "http://127.0.0.1",
-    port: int = 8000,
+    port: int = 2242,
     temperature: float | None = 0.0,
     seed: int | None = 42,
     request_timeout_seconds: float = 600,
@@ -373,7 +374,7 @@ def main() -> None:
     )
     parser.add_argument("--max-tokens", type=int, default=256, help="Max tokens for generation")
     parser.add_argument("--host", type=str, default="http://127.0.0.1", help="Host URL")
-    parser.add_argument("--port", type=int, default=8000, help="Port number")
+    parser.add_argument("--port", type=int, default=2242, help="Port number")
     parser.add_argument(
         "--temperature",
         type=float,
@@ -421,7 +422,7 @@ def main() -> None:
     if temperature is None and not args.use_chat_completions:
         temperature = 0.0
 
-    result = evaluate_gsm8k(
+    result: dict[str, Any] = evaluate_gsm8k(
         num_questions=args.num_questions,
         num_shots=args.num_shots,
         max_tokens=args.max_tokens,
@@ -451,22 +452,19 @@ def main() -> None:
     # Optional file saving
     if args.save_results:
         # None means the field was not sent and the server default applied.
-        saved_result = {
-            **result,
-            "request_params": {
-                "endpoint": "chat" if args.use_chat_completions else "completions",
-                "model": args.model,
-                "temperature": temperature,
-                "top_p": args.top_p,
-                "top_k": args.top_k,
-                "seed": args.seed,
-                "stop": None if args.use_chat_completions else ["Question", "Assistant:", "<|separator|>"],
-                "reasoning_effort": args.reasoning_effort,
-                "chat_template_kwargs": args.chat_template_kwargs,
-            },
+        result["request_params"] = {
+            "endpoint": "chat" if args.use_chat_completions else "completions",
+            "model": args.model,
+            "temperature": temperature,
+            "top_p": args.top_p,
+            "top_k": args.top_k,
+            "seed": args.seed,
+            "stop": None if args.use_chat_completions else ["Question", "Assistant:", "<|separator|>"],
+            "reasoning_effort": args.reasoning_effort,
+            "chat_template_kwargs": args.chat_template_kwargs,
         }
         with open(args.save_results, "w") as f:
-            json.dump(saved_result, f, indent=2)
+            json.dump(result, f, indent=2)
         print(f"Results saved to {args.save_results}")
 
 

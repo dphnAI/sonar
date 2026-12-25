@@ -1,12 +1,5 @@
 // Sonar EXL3 op registrations in the libtorch stable ABI extension.
-//
-// Upstream vLLM registers core/quant ops in the _C_stable_libtorch extension
-// Sonar keeps these fork-only kernels in the torch.ops._C namespace so
-// Python callers remain unchanged. The heavy kernels live in their own
-// translation units; here we only adapt scalar argument types and register.
-//
-// Currently built: EXL3 quantization (CUDA). The other
-// fork kernels (exl2/aqlm/vptq/gguf/quip/...) remain in csrc but are not built.
+// Kernel implementations live in their own translation units.
 
 #include <torch/csrc/stable/library.h>
 

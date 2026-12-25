@@ -6,6 +6,7 @@ Each test runs one retained Sonar example in its own process from the examples
 directory. Upstream-only example layouts are not part of this checkout.
 """
 
+import os
 import shlex
 import subprocess
 import sys
@@ -49,9 +50,13 @@ def test_offline_example(commands: list[str]):
             examples directory, followed by its arguments.
 
     """
+    # Multi-modal examples download large images (e.g. 21 MB lion.jpg) from S3,
+    # which can exceed the default 5 s image fetch timeout (10 s total deadline).
+    env = {"SONAR_IMAGE_FETCH_TIMEOUT": "60", **os.environ}
     for command in commands:
         subprocess.run(
             [sys.executable, *shlex.split(command)],
             cwd=EXAMPLES_DIR,
+            env=env,
             check=True,
         )

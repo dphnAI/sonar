@@ -25,18 +25,62 @@ The principal routes are:
 Start a model with the runner and task required by that model. Check `/docs` on
 a running server for the installed version's exact request schema.
 
+Pooling APIs accept `cache_salt` and multimodal preprocessing options.
+Non-empty online `media_io_kwargs` or `mm_processor_kwargs` require
+`--trust-request-mm-kwargs`. Input lists are limited by
+`SONAR_MAX_COMPLETION_PROMPTS` (1024 by default).
+An `input_text` length error requires shortening or splitting the text even
+when token truncation is enabled.
+
+Reranking includes the original documents by default. Set
+`return_documents: false` for indices and scores only.
+Sentence Transformers cross-encoders now honor the saved `activation_fn`.
+An `Identity` setting produces raw logits instead of sigmoid scores without
+changing their ranking. To retain sigmoid scores, explicitly set
+`--hf-overrides '{"sbert_ce_default_activation_function":"torch.nn.modules.activation.Sigmoid"}'`.
+
+### Structured decisions
+
+`/v1/decisions` and `/v1/systemone` use model-specific decision strategies.
+Score levels retain request order and return a probability-weighted average
+of their zero-based indices. Choice limits depend on the strategy.
+`baselabs/mammoth-1` and `baselabs/elephant-1` accept up to 255 choices and
+default to a 16384-token context. They use `TRITON_ATTN`, disable chunked
+prefill, and reject media, speculation, KV connectors, context parallelism,
+microbatching, and custom schedulers. Their prefix-cache path requires
+FlashInfer GatedDeltaNet prefill on supported NVIDIA hardware.
+
+### Rollout artifacts
+
+The token API and offline API can return MoE routing rows for training.
+Keep training deployments single-tenant. With an auxiliary output
+`object_key_prefix`, rows go to a shared object store and final token-API
+responses list `aux_objects` rather than inline rows. OpenAI routes and the
+Rust frontend do not return these listings.
+
+Use a fresh prefix on every deployment or restart. `cache_salt` becomes a
+visible object-key scope, not a tenant secret. Use one scope per trajectory
+or sample group, route it consistently, and retain its objects until every
+sample settles. Never reuse a released scope. Responses can precede writes;
+the trainer must wait within the write deadline and mask samples with missing
+rows. A shared store needs atomic, first-write-wins, non-evicting objects and
+capacity for every in-flight sample; use a separate Mooncake pool from KV.
+
+This mode requires prefix caching and rejects prefix replay, PP, adaptive
+verification, stop strings, and streaming input. Send one sample per request.
+P/D and LMCache-family connectors are unsupported. DeepSeek-V4 requires
+`--no-swa-bounded-replay`. After recomputation or concurrent replicas, the
+first stored rows can differ from the latest computation; use the
+[upstream artifact contract](https://docs.vllm.ai/en/latest/training/rollout_artifacts/aux_outputs/)
+when implementing trainer splicing and release.
+
 ## Tokenization
 
 Use `/tokenize` to convert text to token IDs. Use `/detokenize` for the reverse
 operation. These endpoints use the tokenizer loaded by the server.
 
-To serve only a model's tokenizer, run `sonar tokenizer <model>`. It loads
-the tokenizer and model config without weights, an engine, or a GPU, and serves
-`/tokenize` and `/detokenize` with the same request and response formats as
-`sonar serve`, including chat `messages`. It also serves `/v1/models`,
-`/health`, `/version`, and `/metrics`. Pass `--enable-tokenizer-info-endpoint`
-to expose `/tokenizer_info`. It accepts the `sonar serve` options for the
-tokenizer, chat template, host, port, and API key.
+For tokenization without model weights or a GPU, use `sonar launch render <model>`.
+The render server also provides `/tokenize` and `/detokenize`.
 
 ## Render and derender
 
@@ -71,13 +115,21 @@ Configure the same parsers, chat template, template kwargs, and response role
 on render and derender servers. Forward every stream chunk, including finish
 and usage-only chunks.
 
+Parser replay runs off the event loop. `renderer_num_workers` defaults to
+four for async serving and one for pooling models. Size the pool for parser
+concurrency; long reasoning traces repeatedly transport and parse state.
+
 `return_tokens_as_token_ids` on the original request overrides the derender
 server's setting, including an explicit `false`. It changes logprob token
 representation, not decoded response text.
 
-On `/inference/v1/generate`, Python accepts `X-Sonar-Priority` as an override
-for body `priority`; both must fit signed 32-bit integers. Rust uses only the
-body priority on this route.
+On `/inference/v1/generate`, both frontends accept `X-Sonar-Priority` as an
+override for body `priority`; both must fit signed 32-bit integers.
+`bad_words` requires a tokenizer and returns HTTP 400 in tokenizer-free modes.
+
+Inline derender returns the reasoning parser's summed
+`usage.completion_tokens_details.reasoning_tokens`, including when reasoning
+is hidden. In streams it appears in final usage, not continuous chunk usage.
 
 ### Multimodal Render Features
 
@@ -95,11 +147,45 @@ should split those fields:
 - Encode requests keep `kwargs_data`.
 - Prefill requests may omit `kwargs_data` and send `mm_metadata` only when
   `ec_transfer_params` is also set, so embeddings are loaded by the EC
-  connector. Omitting `kwargs_data` without `ec_transfer_params` is rejected.
+  connector.
+- Decode workers may instead receive `mm_metadata` with
+  `kv_transfer_params` containing `do_remote_prefill: true`. The worker must
+  be a multimodal KV consumer. Do not forward EC parameters or media tensors
+  for that handoff. Missing encoder input fails if remote KV does not cover it.
 - Legacy clients that ignore `mm_metadata` and keep sending `kwargs_data`
   continue to work.
 
-#### Example
+The Python render request's `mm_payload` selects `tensors` (default),
+`metadata`, or `none`. Metadata mode retains `mm_metadata` but omits processed
+tensors, for EC/remote-prefill handoffs. If the model cannot supply metadata
+for every modality, that mode returns HTTP 400. Use `tensors` instead.
+`none` keeps hashes and placeholder ranges only, for routing. Do not send it
+directly to `/inference/v1/generate`; forward the original media request.
+
+With `return_token_ids`, generation also returns `mm_hashes`. Pass those
+keys back unchanged for cached-media reuse. After eviction or with processor
+caching disabled, resend the tensors. Rust still requires `kwargs_data` for
+this workflow.
+
+### Processed tensors in object storage
+
+The Python frontend accepts per-item `features.kwargs_refs` for trusted
+clients. Each reference supplies `uri`, `format: "safetensors-v1"`, `nbytes`,
+and a SHA-256 `digest`. The object must contain the exact named tensors,
+dtypes, and batch dimensions produced by the server's processor.
+References parallel `mm_hashes`; an item cannot also contain `kwargs_data`.
+
+Enable references with `--mm-tensor-refs-config` and an
+`s3_allowed_uri_prefix` or `azure_allowed_uri_prefix`. S3 uses `s3://` URIs
+and boto3; Azure uses `az://` and the `azure-storage-blob`/`azure-identity`
+packages. Credentials and endpoints come only from the server environment.
+Defaults limit each object and request to 1 GiB, reserve up to 8 GiB per API
+server, and allow 32 concurrent download requests. Each request reserves
+twice its declared bytes until completion. Size/digest/access failures return
+HTTP 422. The server never deletes objects. See
+[storage isolation](/deployment/security/#isolate-tenants).
+
+### Render and generation example
 
 The example below shows how a disaggregated encode / prefill coordinator can
 split a multimodal render response. The render step returns both
@@ -264,6 +350,14 @@ speaker-attributed segments for supported models, including
 }
 ```
 
+With `stream=true`, diarized transcription emits one `transcript.text.delta`
+and one `transcript.text.segment` per finalized segment, linked by
+`segment_id`/`id`. These are segment-level, not token-level, deltas.
+Their concatenation matches the final `transcript.text.done`, which includes
+token usage. The Transformers backend emits segments after generation
+finishes. A malformed transcript can terminate the stream with an error after
+earlier valid segments.
+
 Long-form single-pass models need `--max-model-len` large enough for both audio
 and transcript. Above 600 seconds, raise `SONAR_MAX_AUDIO_DECODE_DURATION_S`;
 long recordings may also need a larger `SONAR_MAX_AUDIO_DECODE_BYTES`.
@@ -278,6 +372,8 @@ For `nvidia/canary-1b-v2`, pass `language` because the model cannot detect it.
 
 Use `--launch-kobold-api` to enable the Kobold-compatible routes. Check the
 generated [server arguments](/reference/server-arguments/) for related options.
+When `--api-key` is configured, Kobold `/api` requests must include
+`Authorization: Bearer <key>`, just like OpenAI-compatible requests.
 
 ## Health and metrics
 

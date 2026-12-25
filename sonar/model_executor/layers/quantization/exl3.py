@@ -1145,7 +1145,6 @@ class Exl3MoEMethod(FusedMoEMethodBase):
 
         topk_ids = topk_ids.to(torch.long)
         topk_weights = topk_weights.to(torch.float16)
-        total_assignments = x_2d.shape[0] * topk_ids.shape[-1]
 
         if x_2d.shape[0] == 1:
             return self._apply_single_token(
@@ -1195,11 +1194,9 @@ class Exl3MoEMethod(FusedMoEMethodBase):
         if x_2d.shape[0] <= layer.exl3_moe_short_token_threshold:
             fused_max_tokens = layer.exl3_moe_short_max_tokens_per_expert
         if capturing:
-            expert_count_list = None
             num_active = -1
         else:
-            expert_count_list = expert_count.tolist()
-            num_active = sum(0 < count <= fused_max_tokens for count in expert_count_list[: layer.local_num_experts])
+            num_active = torch.count_nonzero(expert_count[: layer.local_num_experts]).item()
 
         if not hasattr(torch.ops._C, "exl3_moe"):
             raise RuntimeError("EXL3 MoE kernel is not available. Rebuild Sonar.")
@@ -1236,142 +1233,6 @@ class Exl3MoEMethod(FusedMoEMethodBase):
             0.0,
             num_active,
         )
-
-        if capturing:
-            if output.dtype != original_dtype:
-                output = output.to(original_dtype)
-            return output.reshape(*x.shape[:-1], output.shape[-1])
-
-        if total_assignments <= fused_max_tokens:
-            if output.dtype != original_dtype:
-                output = output.to(original_dtype)
-            return output.reshape(*x.shape[:-1], output.shape[-1])
-
-        assert expert_count_list is not None
-        max_fallback_count = max(expert_count_list[: layer.local_num_experts])
-        if max_fallback_count <= fused_max_tokens:
-            if output.dtype != original_dtype:
-                output = output.to(original_dtype)
-            return output.reshape(*x.shape[:-1], output.shape[-1])
-
-        expert_offsets_list = [0]
-        for count in expert_count_list:
-            expert_offsets_list.append(expert_offsets_list[-1] + count)
-
-        hidden_size = layer.hidden_size
-        intermediate_size = layer.exl3_intermediate_size_per_partition
-        input_had = torch.empty(
-            (2, max_fallback_count, hidden_size),
-            dtype=torch.float16,
-            device=x_2d.device,
-        )
-        gate_up = torch.empty(
-            (2, max_fallback_count, intermediate_size),
-            dtype=torch.float16,
-            device=x_2d.device,
-        )
-        intermediate = torch.empty(
-            (max_fallback_count, intermediate_size),
-            dtype=torch.float16,
-            device=x_2d.device,
-        )
-        expert_output = torch.empty(
-            (max_fallback_count, hidden_size),
-            dtype=torch.float32,
-            device=x_2d.device,
-        )
-        weight = torch.empty(
-            (hidden_size, intermediate_size),
-            dtype=torch.float16,
-            device=x_2d.device,
-        )
-
-        for expert_id in range(layer.local_num_experts):
-            start = expert_offsets_list[expert_id]
-            end = expert_offsets_list[expert_id + 1]
-            count = end - start
-            if count <= fused_max_tokens:
-                continue
-
-            token_pos = token_sorted[start:end]
-            route_weight = weight_sorted[start:end].unsqueeze(-1)
-            expert_input = x_2d.index_select(0, token_pos)
-
-            gate_key = (expert_id, "w1")
-            up_key = (expert_id, "w3")
-            down_key = (expert_id, "w2")
-            gate = gate_up[0, :count]
-            up = gate_up[1, :count]
-            gate_had = input_had[0, :count]
-            up_had = input_had[1, :count]
-            ops.exl3_had_r_128_dual(
-                expert_input,
-                gate_had,
-                layer.w13_suh.exl3_tensors[gate_key],
-                None,
-                expert_input,
-                up_had,
-                layer.w13_suh.exl3_tensors[up_key],
-                None,
-                1.0,
-            )
-            ops.exl3_reconstruct(
-                weight,
-                layer.w13_trellis.exl3_tensors[gate_key],
-                layer.exl3_moe_k_gate,
-                layer.exl3_gate_mcg,
-                layer.exl3_gate_mul1,
-            )
-            ops.exl3_hgemm(gate_had, weight, gate)
-            ops.exl3_reconstruct(
-                weight,
-                layer.w13_trellis.exl3_tensors[up_key],
-                layer.exl3_moe_k_up,
-                layer.exl3_up_mcg,
-                layer.exl3_up_mul1,
-            )
-            ops.exl3_hgemm(up_had, weight, up)
-            ops.exl3_had_r_128_dual(
-                gate,
-                gate,
-                None,
-                layer.w13_svh.exl3_tensors[gate_key],
-                up,
-                up,
-                None,
-                layer.w13_svh.exl3_tensors[up_key],
-                1.0,
-            )
-            activated = intermediate[:count]
-            ops.silu_mul(activated, gate, up)
-
-            down_had = gate_up[0, :count]
-            ops.exl3_had_r_128(
-                activated,
-                down_had,
-                layer.w2_suh.exl3_tensors[down_key],
-                None,
-                1.0,
-            )
-            down_weight = weight.view(intermediate_size, hidden_size)
-            ops.exl3_reconstruct(
-                down_weight,
-                layer.w2_trellis.exl3_tensors[down_key],
-                layer.exl3_moe_k_down,
-                layer.exl3_down_mcg,
-                layer.exl3_down_mul1,
-            )
-            current_output = expert_output[:count]
-            ops.exl3_hgemm(down_had, down_weight, current_output)
-            ops.exl3_had_r_128(
-                current_output,
-                current_output,
-                None,
-                layer.w2_svh.exl3_tensors[down_key],
-                1.0,
-            )
-            current_output.mul_(route_weight)
-            output.index_add_(0, token_pos, current_output)
 
         if output.dtype != original_dtype:
             output = output.to(original_dtype)

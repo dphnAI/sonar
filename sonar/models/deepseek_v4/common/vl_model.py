@@ -18,6 +18,7 @@ Thin multimodal wrapper around the text-only `DeepseekV4ForCausalLM`:
 """
 
 from collections.abc import Iterable
+from typing import TYPE_CHECKING
 
 import torch
 from torch import nn
@@ -38,6 +39,11 @@ from sonar.model_executor.models.utils import (
 )
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import MultiModalKwargsItem
+from sonar.utils.math_utils import round_down
+from sonar.v1.worker.gpu.model_states.default import DefaultModelState
+
+if TYPE_CHECKING:
+    from sonar.v1.core.sched.output import NewRequestData
 
 from .mm_preprocess import (
     COMPRESS_PAD_TO,
@@ -76,6 +82,21 @@ def _make_deepseek_v4_vl_weights_mapper(text_mapper: WeightsMapper, image_enable
     )
 
 
+class DeepseekV4VLModelState(DefaultModelState):
+    """Shifts image spans past the leading compressor pad and preserves spans
+    wider than the sliding window (widened in-kernel by sparse-SWA)."""
+
+    def get_mm_prefix_ranges(self, new_req_data: "NewRequestData") -> list[tuple[int, int]]:
+        ranges: list[tuple[int, int]] = []
+        for mm_feature in new_req_data.mm_features:
+            if mm_feature.modality not in ("image", "video"):
+                continue
+            pos = mm_feature.mm_position
+            start = round_down(pos.offset, COMPRESS_PAD_TO) + COMPRESS_PAD_TO - 1
+            ranges.append((start, pos.offset + pos.length - 1))
+        return ranges
+
+
 @MULTIMODAL_REGISTRY.register_processor(
     DeepseekV4VLMultiModalProcessor,
     info=DeepseekV4VLProcessingInfo,
@@ -101,10 +122,11 @@ class DeepseekV4ForConditionalGeneration(nn.Module, SupportsMultiModal, Supports
     # (borrowed reserved ids, see common/mm_preprocess.py) and apply bias_vl.
     requires_raw_input_tokens = True
     supports_tower_connector_lora = True
-    # Image spans widen the sparse-SWA window in-kernel and the placeholder
-    # starts with a compressor-alignment pad
-    mm_prefix_clamp_sliding_window = True
-    mm_prefix_span_leading_pad_modulus = COMPRESS_PAD_TO
+    supports_mm_device_do_normalize = True
+
+    @staticmethod
+    def get_model_state_cls() -> type[DeepseekV4VLModelState]:
+        return DeepseekV4VLModelState
 
     @classmethod
     def get_placeholder_str(cls, modality: str, i: int) -> str | None:
@@ -144,6 +166,8 @@ class DeepseekV4ForConditionalGeneration(nn.Module, SupportsMultiModal, Supports
                     )
                 self.vision.to(dtype=model_config.dtype)
                 self.aligner.to(dtype=model_config.dtype)
+                if self.multimodal_config.mm_device_do_normalize:
+                    self.vision.enable_mm_device_normalize()
 
         with self._mark_language_model(sonar_config):
             # The arch convertor routes any config with a vision tower to
@@ -197,7 +221,6 @@ class DeepseekV4ForConditionalGeneration(nn.Module, SupportsMultiModal, Supports
         perm: torch.Tensor,
     ) -> tuple[torch.Tensor, ...]:
         assert self.vision is not None and self.aligner is not None
-        patches = patches.to(self.aligner.w1.weight.dtype)
 
         image_embeds = encode_images(self.vision, self.aligner, patches, vit_grid.tolist())
         # Reorder into the N-layout block order used in the prompt.

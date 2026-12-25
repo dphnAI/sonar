@@ -8,7 +8,8 @@ import torch
 import torch.nn as nn
 
 from sonar.config import SonarConfig
-from sonar.v1.kv_cache_interface import CrossAttentionSpec, KVCacheConfig
+from sonar.v1.core.single_type_kv_cache_manager import CrossAttentionManager
+from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheGroup
 from sonar.v1.worker.cpu.attn_utils import build_attn_metadata
 from sonar.v1.worker.cpu.encoder_cache import EncoderCache
 from sonar.v1.worker.cpu.input_batch import InputBatch
@@ -106,7 +107,9 @@ class EncoderDecoderModelState(ModelState):
     ) -> dict[str, Any]:
         num_reqs = input_batch.num_reqs
         num_tokens = input_batch.num_tokens
-        enc_dec_attn_metadata = EncoderDecoderAttnMetadata(self._get_encoder_seq_lens(input_batch.req_ids, attn_groups))
+        enc_dec_attn_metadata = EncoderDecoderAttnMetadata(
+            self._get_encoder_seq_lens(input_batch.req_ids, kv_cache_config.kv_cache_groups)
+        )
 
         max_query_len = input_batch.num_scheduled_tokens.max().item()
         seq_lens_cpu_upper_bound = input_batch.seq_lens_cpu_upper_bound
@@ -131,7 +134,7 @@ class EncoderDecoderModelState(ModelState):
     def _get_encoder_seq_lens(
         self,
         req_ids: list[str],
-        attn_groups: list[list[AttentionGroup]],
+        kv_cache_groups: list[KVCacheGroup],
     ) -> dict[int, tuple[torch.Tensor, np.ndarray]]:
         num_reqs = len(req_ids)
         encoder_seq_lens_np = self.encoder_seq_lens_np[:num_reqs]
@@ -142,9 +145,8 @@ class EncoderDecoderModelState(ModelState):
 
         seq_lens_by_group: dict[int, tuple[torch.Tensor, np.ndarray]] = {}
         encoder_seq_lens = self.encoder_seq_lens[:num_reqs]
-        for kv_cache_group_idx, groups in enumerate(attn_groups):
-            has_cross_attn = any(isinstance(attn_group.kv_cache_spec, CrossAttentionSpec) for attn_group in groups)
-            if has_cross_attn:
+        for kv_cache_group_idx, kv_cache_group in enumerate(kv_cache_groups):
+            if issubclass(kv_cache_group.manager_cls, CrossAttentionManager):
                 seq_lens_by_group[kv_cache_group_idx] = (
                     encoder_seq_lens,
                     encoder_seq_lens_np,

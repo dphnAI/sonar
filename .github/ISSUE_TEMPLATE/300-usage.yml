@@ -14,13 +14,11 @@ body:
     description: |
       Please run the following and paste the output below.
       ```sh
-      wget https://raw.githubusercontent.com/dphnAI/sonar/main/env.py
-      # For security purposes, please check the contents of env.py before running it.
-      python env.py
+      sonar collect-env
       ```
     value: |
       ```text
-      The output of `python env.py`
+      The output of `sonar collect-env`
       ```
   validations:
     required: true

@@ -11,6 +11,7 @@ import pytest
 from sonar import SamplingParams
 from sonar import logger as sonar_logger
 from sonar.config import SonarConfig, WatermarkConfig
+from sonar.lora.dp_manager import DPLoRAManager
 from sonar.renderers import BaseRenderer
 from sonar.sampling_params import BeamSearchParams
 from sonar.v1.engine import EngineCoreRequest
@@ -37,6 +38,7 @@ def _input_processor(server_uses_watermarking: bool = True, enforce: bool = Fals
     renderer = MagicMock(spec=BaseRenderer)
     renderer.tokenizer = None
     renderer._executor = None
+    renderer._mm_executor = None
     return InputProcessor(config, renderer)
 
 
@@ -197,6 +199,7 @@ def test_direct_engine_trace_replay_warns_and_disables(caplog_sonar, monkeypatch
         )
 
     assert "trace replay requests will run without watermarking" in caplog_sonar.text
+    assert request.sampling_params is not None
     assert request.sampling_params.watermarking is False
     assert request.sampling_params._watermarking_skipped is True
     assign_request_id.assert_called_once_with(request)
@@ -218,6 +221,7 @@ def test_direct_engine_request_uses_embedded_opt_out(monkeypatch):
         SamplingParams(temperature=0),
     )
 
+    assert request.sampling_params is not None
     assert request.sampling_params._watermarking_skipped is False
     assign_request_id.assert_called_once_with(request)
 
@@ -229,6 +233,7 @@ def test_direct_async_engine_trace_replay_warns_and_disables(caplog_sonar, monke
         shutdown=lambda **kwargs: None,
         add_request_async=AsyncMock(),
     )
+    engine._dp_lora_manager = DPLoRAManager(engine.engine_core)
     engine.output_handler = None
     engine.input_processor = _input_processor()
     engine.sonar_config = engine.input_processor.sonar_config
@@ -248,6 +253,7 @@ def test_direct_async_engine_trace_replay_warns_and_disables(caplog_sonar, monke
         asyncio.run(add_request())
 
     assert "trace replay requests will run without watermarking" in caplog_sonar.text
+    assert request.sampling_params is not None
     assert request.sampling_params.watermarking is False
     assert request.sampling_params._watermarking_skipped is True
 
@@ -261,6 +267,7 @@ def test_direct_async_engine_greedy_request_warns_and_disables_watermarking(
         shutdown=lambda **kwargs: None,
         add_request_async=AsyncMock(),
     )
+    engine._dp_lora_manager = DPLoRAManager(engine.engine_core)
     engine.output_handler = None
     engine.input_processor = _input_processor()
     engine.sonar_config = engine.input_processor.sonar_config
@@ -280,6 +287,7 @@ def test_direct_async_engine_greedy_request_warns_and_disables_watermarking(
         asyncio.run(add_request())
 
     assert "subsequent greedy requests will use ordinary greedy sampling" in (caplog_sonar.text)
+    assert request.sampling_params is not None
     assert request.sampling_params.watermarking is False
     assert request.sampling_params._watermarking_skipped is True
 
@@ -376,6 +384,7 @@ def _preprocess_in_engine_core(params: SamplingParams, watermark_config: Waterma
     core.prefix_hash_config = None
     request = _engine_core_request(params)
     core.preprocess_add_request(request)
+    assert request.sampling_params is not None
     return request.sampling_params
 
 
@@ -412,7 +421,7 @@ def test_parallel_opt_out_stats_use_resolved_watermarking(enforce):
     request = _engine_core_request(params)
     request.external_req_id = request.request_id
     parent = ParentRequest(request)
-    output_processor = OutputProcessor(None, log_stats=True)
+    output_processor = OutputProcessor(None, collect_stats=True)
 
     for index in range(params.n):
         child = copy(request)

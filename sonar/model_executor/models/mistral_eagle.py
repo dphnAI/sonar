@@ -9,7 +9,6 @@ import torch.nn as nn
 
 from sonar.compilation.decorators import support_torch_compile
 from sonar.config import SonarConfig
-from sonar.logger import init_logger
 from sonar.model_executor.layers.layernorm import RMSNorm
 from sonar.model_executor.layers.linear import RowParallelLinear
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
@@ -30,9 +29,6 @@ from sonar.model_executor.models.utils import (
     get_draft_quant_config,
     maybe_prefix,
 )
-
-logger = init_logger(__name__)
-
 
 if TYPE_CHECKING:
 

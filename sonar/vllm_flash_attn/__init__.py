@@ -14,9 +14,7 @@ if os.path.islink(_cute_dir) and "flash_attn" not in sys.modules:
     _fa_mod = types.ModuleType("flash_attn")
     _fa_mod.__path__ = [os.path.dirname(os.path.realpath(_cute_dir))]
     _fa_mod.__package__ = "flash_attn"
-    _fa_mod.__spec__ = importlib.machinery.ModuleSpec(
-        "flash_attn", None, is_package=True
-    )
+    _fa_mod.__spec__ = importlib.machinery.ModuleSpec("flash_attn", None, is_package=True)
     _fa_mod.__spec__.submodule_search_locations = _fa_mod.__path__
     sys.modules["flash_attn"] = _fa_mod
 

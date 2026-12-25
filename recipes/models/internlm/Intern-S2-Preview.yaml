@@ -115,7 +115,7 @@ guide: |
   ### Recommended — with MTP speculative decoding
 
   ```bash
-  sonar run internlm/Intern-S2-Preview \
+  sonar serve internlm/Intern-S2-Preview \
     --trust-remote-code \
     --tensor-parallel-size 2 \
     --reasoning-parser qwen3 \
@@ -127,7 +127,7 @@ guide: |
   ### Basic serving (no MTP)
 
   ```bash
-  sonar run internlm/Intern-S2-Preview \
+  sonar serve internlm/Intern-S2-Preview \
     --trust-remote-code \
     --tensor-parallel-size 2 \
     --reasoning-parser qwen3 \
@@ -141,7 +141,7 @@ guide: |
   override the RoPE config to enable YaRN:
 
   ```bash
-  sonar run internlm/Intern-S2-Preview \
+  sonar serve internlm/Intern-S2-Preview \
     --trust-remote-code \
     --tensor-parallel-size 2 \
     --max-model-len 512000 \

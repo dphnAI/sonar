@@ -174,7 +174,7 @@ class DphnHTTPMiddleware:
     """Reject inference surfaces without the per-choice receipt contract.
 
     Installed only when --dphn-network is enabled. Operational, model-listing,
-    tokenization, and rendering endpoints do not execute model inference.
+    tokenization, and rendering endpoints do not return generated text.
     """
 
     def __init__(self, app: ASGIApp):
@@ -194,11 +194,8 @@ class DphnHTTPMiddleware:
             path
             in (
                 "/v1/models",
-                "/v1/capacity",
                 "/v1/fault_tolerance/apply",
                 "/v1/fault_tolerance/status",
-                "/v1/tokenize",
-                "/v1/detokenize",
                 "/v1/load_lora_adapter",
                 "/v1/unload_lora_adapter",
                 "/v1/messages/count_tokens",
