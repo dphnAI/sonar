@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import functools
+from typing import TYPE_CHECKING, cast
 
 import torch
 
@@ -11,6 +12,7 @@ from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.v1.attention.backend import (
     AttentionBackend,
     AttentionCGSupport,
+    AttentionMetadata,
     AttentionMetadataBuilder,
     CommonAttentionMetadata,
     subclass_attention_backend,
@@ -19,11 +21,19 @@ from sonar.v1.attention.backends.utils import (
     make_local_attention_virtual_batches,
 )
 from sonar.v1.attention.selector import get_attn_backend
+from sonar.v1.core.single_type_kv_cache_manager import ChunkedLocalAttentionManager
 from sonar.v1.kv_cache_interface import (
-    ChunkedLocalAttentionSpec,
+    AttentionSpec,
+    KVCacheLayerConfig,
     KVCacheSpec,
     get_kv_quant_mode,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    class _ChunkedMetadata(AttentionMetadata):
+        make_virtual_batches_block_table: Callable[[torch.Tensor], torch.Tensor]
 
 
 @functools.lru_cache
@@ -33,10 +43,13 @@ def create_chunked_local_attention_backend(
 ) -> type[AttentionBackend]:
     prefix = f"ChunkedLocalAttention_{attention_chunk_size}_"
 
-    underlying_builder = underlying_attn_backend.get_builder_cls()
-    assert issubclass(underlying_builder, AttentionMetadataBuilder)
+    if TYPE_CHECKING:
+        from sonar.v1.attention.backend import _BackendBuilder as UnderlyingBuilder
+    else:
+        UnderlyingBuilder = underlying_attn_backend.get_builder_cls()
+        assert issubclass(UnderlyingBuilder, AttentionMetadataBuilder)
 
-    class ChunkedLocalAttentionBuilder(underlying_builder):  # type: ignore
+    class ChunkedLocalAttentionBuilder(UnderlyingBuilder):
         @classmethod
         def get_cudagraph_support(
             cls: type["AttentionMetadataBuilder"],
@@ -44,7 +57,6 @@ def create_chunked_local_attention_backend(
             kv_cache_spec: KVCacheSpec,
         ) -> AttentionCGSupport:
             # Explicit override in case the underlying builder specialized this getter.
-            # @override omitted only because of mypy limitation due to type variable.
             return AttentionCGSupport.NEVER
 
         def build(
@@ -58,7 +70,7 @@ def create_chunked_local_attention_backend(
                 common_attn_metadata,
                 self.kv_cache_spec.block_size,
             )
-            metadata = super().build(common_prefix_len, cm, fast_build)
+            metadata = cast("_ChunkedMetadata", super().build(common_prefix_len, cm, fast_build))
             metadata.make_virtual_batches_block_table = make_virtual_batches_block_table
             return metadata
 
@@ -112,13 +124,13 @@ class ChunkedLocalAttention(Attention):
             attn_backend=attn_backend,
         )
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec:
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
         assert self.attention_chunk_size
-        return ChunkedLocalAttentionSpec(
+        spec = AttentionSpec(
             block_size=sonar_config.cache_config.block_size,
             num_kv_heads=self.num_kv_heads,
             head_size=self.head_size,
             dtype=self.kv_cache_torch_dtype,
             kv_quant_mode=get_kv_quant_mode(self.kv_cache_dtype),
-            attention_chunk_size=self.attention_chunk_size,
         )
+        return ChunkedLocalAttentionManager.layer_config(spec, attention_chunk_size=self.attention_chunk_size)

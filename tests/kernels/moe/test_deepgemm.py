@@ -6,6 +6,7 @@ Compare DeepGEMM path against the Triton fallback inside Sonar's fused_experts.
 
 import importlib
 import math
+from contextlib import nullcontext
 
 import pytest
 import torch
@@ -36,6 +37,7 @@ from sonar.model_executor.layers.fused_moe.experts.triton_deep_gemm_moe import (
 from sonar.model_executor.layers.fused_moe.fused_moe import fused_experts
 from sonar.model_executor.layers.quantization.utils.fp8_utils import (
     per_token_group_quant_fp8,
+    silu_mul_quant_fp8_packed_triton,
 )
 from sonar.utils.deep_gemm import (
     calc_diff,
@@ -97,6 +99,43 @@ def test_ep_gather_uses_64_bit_output_row_offsets():
     torch.testing.assert_close(output, torch.ones_like(output), rtol=0, atol=0)
 
 
+def test_grouped_output_uses_64_bit_row_offsets():
+    inputs = torch.ones((3, 128), device="cuda", dtype=torch.bfloat16)
+    output = torch.empty_strided(inputs.shape, ((1 << 30) + 128, 1), device="cuda", dtype=inputs.dtype)
+    ids = torch.zeros((3, 1), device="cuda", dtype=torch.int64)
+    weights = torch.ones((3, 1), device="cuda")
+    ep_gather(inputs, ids, weights, None, None, output)
+    torch.testing.assert_close(output, inputs, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("num_rows", [3, 511, 512, 8193])
+@pytest.mark.parametrize("relu2", [False, True], ids=["silu", "relu2"])
+def test_grouped_activation_quantization_skips_nan_padding(num_rows, relu2):
+    inputs = torch.randn(num_rows, 256, device="cuda", dtype=torch.bfloat16)
+    ids = torch.zeros(num_rows + 1, device="cuda", dtype=torch.int32)[1:]
+    ids[::3] = -1
+    inputs[ids < 0] = float("nan")
+    sanitized = torch.where((ids >= 0)[:, None], inputs, 0)
+    reference_q, reference_scales = silu_mul_quant_fp8_packed_triton(sanitized, relu2=relu2)
+    actual_q, actual_scales = silu_mul_quant_fp8_packed_triton(inputs, expert_ids=ids, relu2=relu2)
+    torch.testing.assert_close(actual_q.float(), reference_q.float(), rtol=0, atol=0)
+    torch.testing.assert_close(actual_scales, reference_scales, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("num_rows", [3, 8193])
+def test_grouped_output_weights_rows_without_reading_nan_padding(num_rows):
+    inputs = torch.randn(num_rows + 1, 128, device="cuda", dtype=torch.bfloat16)[1:]
+    ids = torch.zeros(num_rows + 1, 1, device="cuda", dtype=torch.int64)[1:]
+    ids[::2] = -1
+    weights = torch.full((num_rows, 1), 0.25, device="cuda")
+    inputs[ids[:, 0] < 0] = float("nan")
+    weights[ids[:, 0] < 0] = float("nan")
+    output = torch.empty_like(inputs)
+    ep_gather(inputs, ids, weights, None, None, output)
+    expected = torch.where(ids >= 0, inputs.float() * weights, 0).to(inputs.dtype)
+    torch.testing.assert_close(output, expected, rtol=0, atol=0)
+
+
 @pytest.mark.parametrize("workspace_dtype", [torch.float16, torch.bfloat16])
 @pytest.mark.parametrize("num_columns", [2048, 6144, 6145])
 def test_fp8_workspace_shape(workspace_dtype, num_columns):
@@ -108,6 +147,49 @@ def test_fp8_workspace_shape(workspace_dtype, num_columns):
 
     assert allocated_bytes >= required_bytes
     assert allocated_bytes - required_bytes < num_rows * workspace_dtype.itemsize
+
+
+@pytest.mark.parametrize("fp4", [False, True])
+@pytest.mark.parametrize("scale_format", ["FLOAT32", "FLOAT32_CEIL_UE8M0", "UE8M0"])
+def test_generic_activation_preserves_scale_oracle(monkeypatch, fp4, scale_format):
+    from types import SimpleNamespace
+
+    from sonar.model_executor.layers.fused_moe.experts.deep_gemm_moe import (
+        DeepGemmExperts,
+        DeepGemmFP4Experts,
+    )
+    from sonar.model_executor.layers.quantization.utils import fp8_utils
+    from sonar.utils.deep_gemm import DeepGemmQuantScaleFMT
+
+    fmt = DeepGemmQuantScaleFMT[scale_format]
+    monkeypatch.setattr(DeepGemmQuantScaleFMT, "_oracle_cache", fmt, raising=False)
+    monkeypatch.setattr(fp8_utils, "is_deep_gemm_e8m0_used", lambda: True)
+    experts: DeepGemmFP4Experts | DeepGemmExperts
+    if fp4:
+        experts = object.__new__(DeepGemmFP4Experts)
+    else:
+        experts = object.__new__(DeepGemmExperts)
+    experts.quant_config = SimpleNamespace(block_shape=[128, 128])
+    experts.activation_config = None
+    x = torch.randn((32, 512), device="cuda", dtype=torch.bfloat16)
+    activation = MoEActivation.GELU
+    activated = torch.empty((32, 256), device=x.device, dtype=x.dtype)
+    experts.activation(activation, activated, x)
+    output = torch.empty_like(activated, dtype=torch.float8_e4m3fn)
+    actual, actual_scales = experts._act_mul_quant(x, output, activation)
+    if fmt == DeepGemmQuantScaleFMT.UE8M0:
+        expected, expected_scales = fp8_utils.per_token_group_quant_fp8_packed_for_deepgemm(
+            activated, 128, use_ue8m0=True
+        )
+    else:
+        expected, expected_scales = fp8_utils.per_token_group_quant_fp8(
+            activated,
+            128,
+            column_major_scales=True,
+            use_ue8m0=fmt == DeepGemmQuantScaleFMT.FLOAT32_CEIL_UE8M0,
+        )
+    torch.testing.assert_close(actual.float(), expected.float(), atol=0, rtol=0)
+    torch.testing.assert_close(actual_scales, expected_scales, atol=0, rtol=0)
 
 
 @pytest.mark.skipif(not is_deep_gemm_supported(), reason="Requires deep_gemm kernels")
@@ -380,6 +462,14 @@ def run_single_case(m, n, k, topk, num_experts, block_size):
     assert diff < 0.001, f"Diff exceeded 1%: {diff}"
 
 
+@pytest.mark.skipif(not is_deep_gemm_supported(), reason="Requires deep_gemm kernels")
+def test_deepgemm_triton_fallback_workspace(disable_deepgemm_ue8m0, workspace_init):
+    # The gated w1 width is 1024, but w2's width of 512 selects Triton.
+    # DeepGEMM's FP8 scratch is too small for the BF16 activation.
+    torch.manual_seed(0)
+    run_single_case(1025, 512, 512, 2, 16, BLOCK_SIZE)
+
+
 # Note: N <= 512 will disable the deepgemm path due to performance issues.
 MNKs = [
     (1024, 768, 128),
@@ -444,19 +534,19 @@ def make_mxfp4_weights(
     """Generate (w1, w2) expert weights in MXFP4 packed format with float32 scales,
     plus BF16 reference weights for validation.
 
-      w1 shape: (E, 2N, K//2) uint8    — packed FP4
-      w2 shape: (E, K, N//2)  uint8    — packed FP4
-      w1_s shape: (E, 2N, K//32) float32  — per-row block-32 scales
-      w2_s shape: (E, K, N//32)  float32  — per-row block-32 scales
-      w1_bf16: (E, 2N, K)   — original BF16 for reference
-      w2_bf16: (E, K, N)    — original BF16 for reference
+      w1 shape: (E, 2N, K//2) uint8    - packed FP4
+      w2 shape: (E, K, N//2)  uint8    - packed FP4
+      w1_s shape: (E, 2N, K//32) float32  - per-row block-32 scales
+      w2_s shape: (E, K, N//32)  float32  - per-row block-32 scales
+      w1_bf16: (E, 2N, K)   - original BF16 for reference
+      w2_bf16: (E, K, N)    - original BF16 for reference
     """
     from deep_gemm.utils.math import per_token_cast_to_fp4
 
     dtype = torch.bfloat16
     gran_k = 32  # MXFP4 block size
 
-    # bf16 reference weights — scale by 1/sqrt(dim) for numerical stability
+    # bf16 reference weights - scale by 1/sqrt(dim) for numerical stability
     w1_bf16 = torch.randn(e, 2 * n, k, device="cuda", dtype=dtype) * (k**-0.5)
     w2_bf16 = torch.randn(e, k, n, device="cuda", dtype=dtype) * (n**-0.5)
 
@@ -620,12 +710,17 @@ def test_deepgemm_fp4_vs_triton(m, n, k, topk, num_experts, monkeypatch, workspa
         )
 
 
-@pytest.mark.skipif(not _fp4_supported(), reason="Requires DeepGEMM FP4 kernels")
-def test_compressed_tensors_mxfp4_uses_deepgemm_weight_format():
-    """Compressed-tensors MXFP4 weights reach DeepGEMM without Marlin repacking."""
-    from types import SimpleNamespace
-
-    from sonar.config import SonarConfig, set_current_sonar_config
+@pytest.mark.parametrize(
+    "strict,override",
+    [
+        pytest.param(False, False, id="default"),
+        pytest.param(True, False, id="strict_checkpoint_activation"),
+        pytest.param(True, True, id="strict_block_fp8_override"),
+    ],
+)
+def test_compressed_tensors_mxfp4_uses_deepgemm_weight_format(default_sonar_config, monkeypatch, strict, override):
+    """An explicit DeepGEMM choice uses block FP8 when strictness allows it."""
+    from sonar.config.quantization import QuantizationConfigArgs, QuantSpec
     from sonar.model_executor.layers.fused_moe.expert_map_manager import (
         ExpertMapManager,
     )
@@ -643,6 +738,14 @@ def test_compressed_tensors_mxfp4_uses_deepgemm_weight_format():
     from sonar.model_executor.layers.quantization.compressed_tensors.compressed_tensors_moe.compressed_tensors_moe_w4a4_mxfp4 import (  # noqa: E501
         CompressedTensorsW4A4Mxfp4MoEMethod,
     )
+    from sonar.model_executor.layers.quantization.online.base import (
+        OnlineQuantizationConfig,
+    )
+
+    reject = strict and not override
+    if not reject and not _fp4_supported():
+        pytest.skip("Requires DeepGEMM FP4 kernels")
+    monkeypatch.setenv("SONAR_STRICT_QUANT_SCHEME", str(int(strict)))
 
     weights = {
         "num_bits": 4,
@@ -672,6 +775,11 @@ def test_compressed_tensors_mxfp4_uses_deepgemm_weight_format():
             },
         }
     )
+    layer_name = "model.layers.0.ffn.experts"
+    if override:
+        quant_config.online_quantization_config = OnlineQuantizationConfig(
+            QuantizationConfigArgs(targets={layer_name: QuantSpec(activation="fp8_per_block_dynamic")})
+        )
     moe_config = make_dummy_moe_config(
         num_experts=2,
         hidden_dim=128,
@@ -689,19 +797,25 @@ def test_compressed_tensors_mxfp4_uses_deepgemm_weight_format():
         enable_eplb=False,
     )
 
-    sonar_config = SonarConfig()
-    sonar_config.model_config = SimpleNamespace(quantization_config=None)
-    with torch.device("cuda"), set_current_sonar_config(sonar_config):
-        layer = RoutedExperts(
-            "model.layers.0.ffn.experts",
-            torch.bfloat16,
-            moe_config,
-            quant_config,
-            expert_map_manager,
-            ckpt_gate_proj_name="w1",
-            ckpt_down_proj_name="w2",
-            ckpt_up_proj_name="w3",
-        )
+    outcome = (
+        pytest.raises(ValueError, match="moe_backend='deep_gemm' does not support activation=")
+        if reject
+        else nullcontext()
+    )
+    with torch.device("cpu" if reject else "cuda"):
+        with outcome:
+            layer = RoutedExperts(
+                layer_name,
+                torch.bfloat16,
+                moe_config,
+                quant_config,
+                expert_map_manager,
+                ckpt_gate_proj_name="w1",
+                ckpt_down_proj_name="w2",
+                ckpt_up_proj_name="w3",
+            )
+        if reject:
+            return
         method = layer.quant_method
         assert isinstance(method, CompressedTensorsW4A4Mxfp4MoEMethod)
         assert method.mxfp4_backend is Mxfp4MoeBackend.DEEPGEMM_MXFP4
@@ -714,6 +828,7 @@ def test_compressed_tensors_mxfp4_uses_deepgemm_weight_format():
 
         expected = convert_weight_to_mxfp4_moe_kernel_format(
             mxfp4_backend=Mxfp4MoeBackend.DEEPGEMM_MXFP4,
+            experts_cls=DeepGemmFP4Experts,
             layer=layer,
             w13_weight=layer.w13_weight_packed,
             w2_weight=layer.w2_weight_packed,
@@ -724,6 +839,9 @@ def test_compressed_tensors_mxfp4_uses_deepgemm_weight_format():
         method.process_weights_after_loading(layer)
 
     assert method.moe_kernel is not None and isinstance(method.moe_kernel.fused_experts, DeepGemmFP4Experts)
+    assert method.moe_quant_config is not None
+    assert method.moe_quant_config.quant_dtype == torch.float8_e4m3fn
+    assert method.moe_quant_config.block_shape == BLOCK_SIZE
     torch.testing.assert_close(layer.w13_weight_scale, expected[2], rtol=0, atol=0)
     torch.testing.assert_close(layer.w2_weight_scale, expected[3], rtol=0, atol=0)
 
@@ -752,7 +870,7 @@ def _make_decode_meta(m: int, device: torch.device) -> mk.ExpertTokensMetadata:
 
     Exact per-expert counts are not synced in that mode, so both
     expert_num_tokens fields are None and M_sum falls back to the worst-case
-    bound — which is what makes the padding this suite poisons appear.
+    bound - which is what makes the padding this suite poisons appear.
     psum_recv_per_rank is unread by the DeepGEMM path but is populated here to
     match what the real dispatch emits.
     """
@@ -888,3 +1006,44 @@ def test_deepgemm_fp4_padded_decode_padding_robust(m, n, k, topk, num_experts, m
 
         assert torch.isfinite(out_poison).all(), "padding garbage leaked into output"
         torch.testing.assert_close(out_poison, out_clean, rtol=0, atol=0)
+
+
+@pytest.mark.parametrize("num_rows", [3, 8193])
+@pytest.mark.parametrize("with_expert_map", [False, True])
+def test_expanded_preparation_masks_padding_and_builds_live_expert_bounds(num_rows, with_expert_map):
+    from sonar.model_executor.layers.fused_moe.deep_gemm_utils import (
+        prepare_expanded_deepgemm_input,
+    )
+
+    torch.manual_seed(42)
+    # Offset, strided inputs exercise the last partial tile and pointer arithmetic.
+    ids = torch.randint(-1, 48, (num_rows + 1, 2), device="cuda")[1:, :1]
+    scales = torch.rand((num_rows + 1, 320), device="cuda")[1:, ::2]
+    counts = torch.arange(48, device="cuda", dtype=torch.int64) % 7
+    counts[::3] = 0
+    expert_map = torch.arange(48, device="cuda", dtype=torch.int32).flip(0) if with_expert_map else None
+    mapped = ids[:, 0] if expert_map is None else expert_map[ids[:, 0].clamp_min(0)]
+    expected_ids = torch.where(ids[:, 0] >= 0, mapped, -1).to(torch.int32)
+    scales[ids[:, 0] < 0] = float("nan")
+    expected_scales = torch.where((expected_ids >= 0)[:, None], scales, 1)
+    padded = (counts + 127) // 128 * 128
+    expected_ends = (padded.cumsum(0) - padded + counts).to(torch.int32)
+
+    actual_scales, actual_ids, actual_ends = prepare_expanded_deepgemm_input(ids, scales, counts, expert_map, 128)
+    torch.testing.assert_close(actual_ids, expected_ids, rtol=0, atol=0)
+    torch.testing.assert_close(actual_scales, expected_scales, rtol=0, atol=0)
+    torch.testing.assert_close(actual_ends, expected_ends, rtol=0, atol=0)
+
+
+def test_expanded_preparation_uses_64_bit_id_row_offsets():
+    from sonar.model_executor.layers.fused_moe.deep_gemm_utils import (
+        prepare_expanded_deepgemm_input,
+    )
+
+    ids = torch.empty_strided((3, 1), (1 << 30, 1), device="cuda", dtype=torch.int64)
+    ids[:, 0].copy_(torch.arange(3, device="cuda"))
+    scales = torch.ones((3, 40), device="cuda")
+    counts = torch.zeros(48, device="cuda", dtype=torch.int32)
+    counts[:3] = 1
+    _, actual_ids, _ = prepare_expanded_deepgemm_input(ids, scales, counts, None, 128)
+    torch.testing.assert_close(actual_ids, torch.arange(3, device="cuda", dtype=torch.int32), rtol=0, atol=0)

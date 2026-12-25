@@ -54,15 +54,22 @@ from sonar.entrypoints.openai.models.serving import OpenAIServingModels
 from sonar.entrypoints.serve.engine.protocol import ErrorInfo, ErrorResponse, UsageInfo
 from sonar.entrypoints.serve.exception_handling.utils import sanitize_message
 from sonar.entrypoints.serve.utils.request_logger import RequestLogger
+from sonar.exceptions import SonarValidationError
+from sonar.inputs import EngineInput
 from sonar.logger import init_logger
-from sonar.renderers.chat_utils import ChatTemplateContentFormatOption
-from sonar.renderers.hf import HfRenderer, resolve_chat_template
+from sonar.renderers.chat_utils.types import ConversationMessage
+from sonar.renderers.hf import HfRenderer
 from sonar.renderers.inputs.preprocess import (
     extract_prompt_components,
     parse_dec_only_prompt,
 )
 from sonar.renderers.online_renderer import OnlineRenderer
-from sonar.renderers.params import ChatParams, TokenizeParams
+from sonar.renderers.params import (
+    RawChatParams,
+    TokenizeParams,
+    apply_max_tokenize_tokens,
+    resolve_max_tokenize_tokens,
+)
 
 logger = init_logger(__name__)
 
@@ -81,7 +88,10 @@ class _CountTokensChatRequest(ChatCompletionRequest):
     """Chat request rendered by count_tokens, which counts prompts longer than
     max_model_len instead of rejecting them, like /tokenize."""
 
-    def build_tok_params(self, model_config: ModelConfig) -> TokenizeParams:
+    def build_tok_params(
+        self,
+        model_config: ModelConfig,
+    ) -> TokenizeParams:
         return TokenizeParams(
             max_total_tokens=None,
             max_output_tokens=0,
@@ -191,6 +201,9 @@ class DisabledThinkingEffortResolver:
             "between_tools",
         ):
             return "none"
+        return await self._resolve()
+
+    async def _resolve(self) -> AnthropicDisabledThinkingEffort:
         if self._effort is None:
             self._effort = await self._probe()
             logger.info(
@@ -198,6 +211,19 @@ class DisabledThinkingEffortResolver:
                 self._effort,
             )
         return self._effort
+
+    async def rendered_effort(self) -> AnthropicDisabledThinkingEffort:
+        """The effort in use, as far as the prompt shows it.
+
+        `none` when the effort renders the probe prompt as `none` does, so two
+        servers that render alike report the same value whichever effort each
+        picked. The render fingerprint records it.
+        """
+        effort = await self._resolve()
+        if effort == "none":
+            return "none"
+        rendered = await self._render_probe_prompt(effort)
+        return "none" if rendered == await self._render_probe_prompt("none") else effort
 
     async def _probe(self) -> AnthropicDisabledThinkingEffort:
         """Use `low` if the renderer rejects or ignores `none`.
@@ -243,19 +269,13 @@ class AnthropicServingMessages(OpenAIServingChat):
         *,
         online_renderer: "OnlineRenderer",
         request_logger: RequestLogger | None,
-        chat_template: str | None,
-        chat_template_content_format: ChatTemplateContentFormatOption,
         return_tokens_as_token_ids: bool = False,
-        reasoning_parser: str = "",
-        enable_auto_tools: bool = False,
-        tool_parser: str | None = None,
-        tool_strict_level: str | None = None,
         enable_prompt_tokens_details: bool = False,
         enable_force_include_usage: bool = False,
         enable_log_outputs: bool = False,
         enable_log_deltas: bool = True,
-        default_chat_template_kwargs: dict[str, Any] | None = None,
         disabled_thinking_effort: AnthropicDisabledThinkingEffortOption = "auto",
+        max_tokenize_tokens: int | None = None,
     ):
         super().__init__(
             engine_client=engine_client,
@@ -263,22 +283,19 @@ class AnthropicServingMessages(OpenAIServingChat):
             response_role=response_role,
             online_renderer=online_renderer,
             request_logger=request_logger,
-            chat_template=chat_template,
-            chat_template_content_format=chat_template_content_format,
             return_tokens_as_token_ids=return_tokens_as_token_ids,
-            reasoning_parser=reasoning_parser,
-            enable_auto_tools=enable_auto_tools,
-            tool_strict_level=tool_strict_level,
-            tool_parser=tool_parser,
             enable_prompt_tokens_details=enable_prompt_tokens_details,
             enable_force_include_usage=enable_force_include_usage,
             enable_log_outputs=enable_log_outputs,
             enable_log_deltas=enable_log_deltas,
-            default_chat_template_kwargs=default_chat_template_kwargs,
         )
         self._merge_inline_system = self._should_merge_inline_system(online_renderer)
         self.disabled_thinking_effort_resolver = DisabledThinkingEffortResolver(
             online_renderer, disabled_thinking_effort
+        )
+        self.max_tokenize_tokens = resolve_max_tokenize_tokens(
+            max_tokenize_tokens,
+            self.model_config.max_model_len,
         )
 
     @classmethod
@@ -295,15 +312,7 @@ class AnthropicServingMessages(OpenAIServingChat):
             merge = not cls._renderer_keeps_inline_system(online_renderer)
         else:
             merge = any(
-                cls._detect_merge_inline_system(
-                    resolve_chat_template(
-                        renderer.tokenizer,
-                        online_renderer.chat_template,
-                        tools,
-                        model_config=online_renderer.model_config,
-                    )
-                )
-                for tools in tool_variants
+                cls._detect_merge_inline_system(renderer.resolve_chat_template(tools)) for tools in tool_variants
             )
         if merge:
             hint = (
@@ -365,14 +374,18 @@ class AnthropicServingMessages(OpenAIServingChat):
             {"role": role, "content": marker} for role, marker in zip(("system", "user") * 2, markers)
         ]
         renderer = online_renderer.renderer
-        params = ChatParams(
-            chat_template=online_renderer.chat_template,
-            chat_template_content_format=online_renderer.chat_template_content_format,
-            chat_template_kwargs={"add_generation_prompt": True},
-        ).with_defaults(online_renderer.default_chat_template_kwargs)
+        # Always probe a new assistant turn, regardless of template defaults.
+        probe_chat_params = renderer.resolve_chat_params(
+            RawChatParams(
+                chat_template_kwargs={
+                    "add_generation_prompt": True,
+                    "continue_final_message": False,
+                }
+            ),
+        )
 
         def render(msgs: list[Any]) -> str:
-            _, prompt = renderer.render_messages(msgs, params)
+            _, prompt = renderer.render_messages(msgs, probe_chat_params)
             text, token_ids, _ = extract_prompt_components(renderer.model_config, parse_dec_only_prompt(prompt))
             if text is None:
                 text = renderer.get_tokenizer().decode(token_ids or [])
@@ -524,7 +537,7 @@ class AnthropicServingMessages(OpenAIServingChat):
                     openai_messages.append({"role": "system", "content": text})
                 continue
 
-            openai_msg: dict[str, Any] = {"role": msg.role}  # type: ignore
+            openai_msg: dict[str, Any] = {"role": msg.role}
 
             if isinstance(msg.content, str):
                 openai_msg["content"] = msg.content
@@ -560,13 +573,13 @@ class AnthropicServingMessages(OpenAIServingChat):
             openai_msg["reasoning"] = "".join(reasoning_parts)
 
         if tool_calls:
-            openai_msg["tool_calls"] = tool_calls  # type: ignore
+            openai_msg["tool_calls"] = tool_calls
 
         if content_parts:
             if len(content_parts) == 1 and content_parts[0]["type"] == "text":
                 openai_msg["content"] = content_parts[0]["text"]
             else:
-                openai_msg["content"] = content_parts  # type: ignore
+                openai_msg["content"] = content_parts
         elif not tool_calls and not reasoning_parts:
             return
 
@@ -1280,13 +1293,18 @@ class AnthropicServingMessages(OpenAIServingChat):
             merge_inline_system=self._merge_inline_system,
             disabled_thinking_effort=disabled_thinking_effort,
         )
-        result = await self.render_chat_request(chat_req)
+        result = await self.render_chat_request(
+            chat_req,
+            enforce_max_tokenize_tokens=True,
+            skip_mm_cache=True,
+        )
+
         if isinstance(result, ErrorResponse):
             return result
 
         _, engine_inputs = result
 
-        input_tokens = sum(  # type: ignore
+        input_tokens = sum(
             len(engine_input["prompt_token_ids"])  # type: ignore[typeddict-item, misc]
             for engine_input in engine_inputs
             if "prompt_token_ids" in engine_input
@@ -1298,3 +1316,21 @@ class AnthropicServingMessages(OpenAIServingChat):
         )
 
         return response
+
+    async def render_chat_request(
+        self,
+        request: ChatCompletionRequest,
+        tok_params: TokenizeParams | None = None,
+        enforce_max_tokenize_tokens: bool = False,
+        *,
+        skip_mm_cache: bool = False,
+    ) -> tuple[list[ConversationMessage], list[EngineInput]] | ErrorResponse:
+        if enforce_max_tokenize_tokens:
+            try:
+                tok_params = apply_max_tokenize_tokens(
+                    request.build_tok_params(self.model_config),
+                    self.max_tokenize_tokens,
+                )
+            except SonarValidationError as e:
+                return self.create_error_response(str(e))
+        return await super().render_chat_request(request, tok_params=tok_params, skip_mm_cache=skip_mm_cache)

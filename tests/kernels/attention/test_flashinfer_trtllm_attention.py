@@ -68,8 +68,8 @@ def make_nvfp4_kv_cache(kv_bf16_hnd: torch.Tensor, block_size: int, head_size: i
     kv_scale_val = (kv_bf16_hnd.abs().amax() / 448.0).item()
     kv_scale_tensor = torch.tensor(kv_scale_val, dtype=torch.float32, device=kv_bf16_hnd.device)
 
-    # layout: (B, 2*H, N, full_dim) where K heads occupy the first H heads and
-    # V heads occupy the second H heads.
+    # layout: (B, 2*H, N, full_dim)
+    #   where K heads occupy the first H heads and V heads occupy the second H heads.
     full_dim = nvfp4_kv_cache_full_dim(head_size)
     kv_cache_hnd = torch.zeros(
         (num_blocks, 2 * num_kv_heads, block_size, full_dim),
@@ -79,7 +79,7 @@ def make_nvfp4_kv_cache(kv_bf16_hnd: torch.Tensor, block_size: int, head_size: i
     kv_cache_nhd = kv_cache_hnd.permute(0, 2, 1, 3)
     k_view_nhd, v_view_nhd = kv_cache_nhd.split(num_kv_heads, dim=-2)
 
-    # Flatten input KV -> token tensors [B*N, H, head_size] for the kernel.
+    # Flatten input KV → token tensors [B*N, H, head_size] for the kernel.
     num_tokens = num_blocks * block_size
     k_tokens = kv_bf16_hnd[:, 0].permute(0, 2, 1, 3).reshape(num_tokens, num_kv_heads, head_size)
     v_tokens = kv_bf16_hnd[:, 1].permute(0, 2, 1, 3).reshape(num_tokens, num_kv_heads, head_size)
@@ -681,6 +681,7 @@ def test_flashinfer_dcp_prefill_trtllm_context(
             window_left=-1,
             logits_soft_cap=None,
             q_data_type=dtype,
+            model_dtype=dtype,
             kv_cache_dtype=dtype,
             prefill_fixed_split_size=-1,
             # Split-KV scratch for the native pass would not fit the workspace.

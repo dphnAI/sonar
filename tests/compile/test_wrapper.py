@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 
+import functools
 import os
 from contextlib import nullcontext
 
@@ -35,7 +36,7 @@ class MyWrapper(TorchCompileWithNoGuardsWrapper):
         self.model = model
         super().__init__()
 
-    def forward(self, x: torch.Tensor):  # type: ignore[override]
+    def forward(self, x: torch.Tensor):
         # this is the function to be compiled
         return self.model(x)
 
@@ -99,18 +100,39 @@ def test_torch_compile_wrapper(use_bytecode_hook, monkeypatch):
         expected2 = torch.tensor([100, 200, 300])
         assert torch.allclose(result2, expected2), f"Expected {expected2}, got {result2}"
 
-    # NO_COMPILATION level not supported.
-    sonar_config.compilation_config.mode = None
-    torch._dynamo.reset()
+
+def _args_only_decorator(fn):
+    @functools.wraps(fn)
+    def wrapped(*args, **kwargs):
+        return fn(*args, **kwargs)
+
+    return wrapped
+
+
+class ArgsOnlyDecoratedWrapper(MyWrapper):
+    @_args_only_decorator
+    def forward(self, x: torch.Tensor):
+        return self.model(x)
+
+
+def test_bytecode_hook_with_args_only_decorated_forward(monkeypatch):
+    """A `forward` wrapped in a `(*args, **kwargs)` decorator, like Transformers'
+    `deprecate_kwarg`, has no `self` local in its frame. The bytecode hook must
+    still find the instance and keep the compiled bytecode."""
+    monkeypatch.setenv("SONAR_USE_BYTECODE_HOOK", "1")
+    sonar_config = SonarConfig()
+    sonar_config.compilation_config = CompilationConfig()
+    sonar_config.compilation_config.mode = CompilationMode.DYNAMO_TRACE_ONCE
+    sonar_config.compilation_config.backend = "inductor"
+
     with set_current_sonar_config(sonar_config):
         torch._dynamo.reset()
-        mod = MyMod()
-
-        try:
-            wrapper = MyWrapper(mod)
-        except Exception:
-            return
-        raise AssertionError("expected an exception to be raised")
+        wrapper = ArgsOnlyDecoratedWrapper(MyMod())
+        x = torch.tensor([1, 2, 3, 4])
+        torch._dynamo.mark_dynamic(x, 0)
+        assert torch.equal(wrapper(x), x * 2)
+        assert wrapper._compiled_bytecode is not None
+        assert torch.equal(wrapper(torch.tensor([1, 2, 3])), torch.tensor([2, 4, 6]))
 
 
 def test_compile_model_with_stock_torch(monkeypatch):
@@ -150,13 +172,13 @@ def test_compile_model_with_stock_torch(monkeypatch):
 
 
 class BufferAssignWrapper(MyWrapper):
-    def forward(self, x: torch.Tensor):  # type: ignore[override]
+    def forward(self, x: torch.Tensor):
         self.model.buffer = self.model.buffer * 2
         return x
 
 
 class KwargsUpdateWrapper(MyWrapper):
-    def forward(self, x: torch.Tensor, **kwargs):  # type: ignore[override]
+    def forward(self, x: torch.Tensor, **kwargs):
         kwargs["scale"] = 2
         return x * kwargs["scale"]
 

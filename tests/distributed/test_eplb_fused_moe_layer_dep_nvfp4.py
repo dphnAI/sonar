@@ -29,7 +29,7 @@ from tests.kernels.moe.utils import make_test_quant_config
 from .eplb_utils import distributed_run, set_env_vars_and_device
 
 
-@dataclass
+@dataclass(slots=True)
 class TestConfig:
     num_layers: int
     num_experts: int

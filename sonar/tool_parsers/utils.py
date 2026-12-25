@@ -18,6 +18,7 @@ from openai.types.responses import (
     NamespaceTool,
     ToolChoiceCustom,
     ToolChoiceFunction,
+    ToolSearchTool,
 )
 from openai.types.responses.tool import Tool as ResponsesTool
 from partial_json_parser.core.options import Allow
@@ -49,7 +50,7 @@ def custom_tool_parameters() -> dict[str, Any]:
         "properties": {
             CUSTOM_TOOL_INPUT_KEY: {
                 "type": "string",
-                "description": "The freeform text payload for this tool.",
+                "description": "The text payload for this tool.",
             }
         },
         "required": [CUSTOM_TOOL_INPUT_KEY],
@@ -58,11 +59,54 @@ def custom_tool_parameters() -> dict[str, Any]:
 
 
 def custom_tool_as_function_dict(tool: CustomTool) -> dict[str, Any]:
+    """A `custom` tool shown to the model as a single-string function.
+
+    `format` describes the input to the model, so a grammar is written into
+    the description.
+    """
+    description = tool.description
+    if tool.format is not None and tool.format.type == "grammar":
+        guidance = (
+            f"The `{CUSTOM_TOOL_INPUT_KEY}` argument must match this "
+            f"{tool.format.syntax} grammar:\n{tool.format.definition}"
+        )
+        description = f"{description}\n\n{guidance}" if description else guidance
     return {
         "type": "function",
         "name": tool.name,
-        "description": tool.description,
+        "description": description,
         "parameters": custom_tool_parameters(),
+        "defer_loading": tool.defer_loading,
+    }
+
+
+# Name of the function a client-executed `tool_search` tool is shown as.
+TOOL_SEARCH_TOOL_NAME = "tool_search"
+# Tool types a `tool_search_output` can load; others are ignored.
+TOOL_SEARCH_LOADABLE_TYPES = frozenset({"function", "custom", "namespace"})
+
+
+def is_client_tool_search(tool: Any) -> bool:
+    return isinstance(tool, ToolSearchTool) and tool.execution == "client"
+
+
+def tool_search_as_function_dict(tool: ToolSearchTool) -> dict[str, Any]:
+    """The function shim a client-executed `tool_search` tool is shown as."""
+    return {
+        "type": "function",
+        "name": TOOL_SEARCH_TOOL_NAME,
+        "description": tool.description or "Search for tools that are not loaded yet and load the matching ones.",
+        "parameters": tool.parameters
+        or {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "What to search the available tools for.",
+                }
+            },
+            "required": ["query"],
+        },
     }
 
 
@@ -199,7 +243,7 @@ def consume_space(i: int, s: str) -> int:
 _NAMESPACE_TOOL_SEPARATOR = "__"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class ResponsesToolCallName:
     name: str
     namespace: str | None = None
@@ -216,25 +260,31 @@ def get_function_tools(
 
     This is the single source for both the chat template's tool list and the
     tools a tool-call grammar constrains, so the two cannot drift apart.
-    Namespace functions are flattened to `<namespace>__<name>`; custom tools
-    become a single-string function shim. Other Responses tool types are never
+    Namespace members are flattened to `<namespace>__<name>`; custom tools
+    become a single-string function shim, and a client-executed `tool_search`
+    tool becomes a `tool_search` function. Other Responses tool types are never
     rendered for the model and are dropped.
     """
     function_tools: list[ChatCompletionToolsParam | FunctionTool] = []
     for tool in tools:
         if isinstance(tool, NamespaceTool):
-            function_tools.extend(
-                FunctionTool.model_validate(
-                    {
-                        **namespaced_tool.model_dump(by_alias=True),
-                        "name": flat_namespace_tool_name(tool.name, namespaced_tool.name),
-                    }
+            for namespaced_tool in tool.tools:
+                if isinstance(namespaced_tool, CustomTool):
+                    function = custom_tool_as_function_dict(namespaced_tool)
+                else:
+                    function = namespaced_tool.model_dump(by_alias=True)
+                function_tools.append(
+                    FunctionTool.model_validate(
+                        {
+                            **function,
+                            "name": flat_namespace_tool_name(tool.name, namespaced_tool.name),
+                        }
+                    )
                 )
-                for namespaced_tool in tool.tools
-                if namespaced_tool.type == "function"
-            )
         elif isinstance(tool, CustomTool):
             function_tools.append(FunctionTool.model_validate(custom_tool_as_function_dict(tool)))
+        elif is_client_tool_search(tool):
+            function_tools.append(FunctionTool.model_validate(tool_search_as_function_dict(tool)))
         elif isinstance(tool, (FunctionTool, ChatCompletionToolsParam)):
             function_tools.append(tool)
     return function_tools
@@ -287,8 +337,6 @@ def build_responses_tool_call_name_map(
             continue
         namespace = tool.name
         for namespaced_tool in tool.tools:
-            if namespaced_tool.type != "function":
-                continue
             flat_name = flat_namespace_tool_name(namespace, namespaced_tool.name)
             name_map[flat_name] = ResponsesToolCallName(
                 name=namespaced_tool.name,
@@ -331,7 +379,7 @@ def find_tool_properties(
     if not tools:
         return {}
     for tool in tools:
-        if isinstance(tool, (FunctionTool, NamespaceTool, CustomTool)):
+        if isinstance(tool, (FunctionTool, NamespaceTool, CustomTool, ToolSearchTool)):
             for name, params in iter_response_function_tool_info(tool):
                 if name == tool_name:
                     return (params or {}).get("properties", {})
@@ -352,7 +400,7 @@ def find_tool_name(
     if not tools:
         return False
     for tool in tools:
-        if isinstance(tool, (FunctionTool, NamespaceTool, CustomTool)):
+        if isinstance(tool, (FunctionTool, NamespaceTool, CustomTool, ToolSearchTool)):
             for name, _ in iter_response_function_tool_info(tool):
                 if name == tool_name:
                     return True
@@ -510,16 +558,13 @@ def get_parameter_value(val: ast.expr) -> Any:
         )
         raise UnexpectedAstError("Tool call arguments must be JSON values")
     elif isinstance(val, ast.Dict):
-        if not all(isinstance(k, ast.Constant) for k in val.keys):
-            logger.warning(
-                "Dict argument keys are not all literals: %s",
-                ast.dump(val),
-            )
-            raise UnexpectedAstError("Dict tool call arguments must have literal keys")
-        return {
-            k.value: get_parameter_value(v)  # type: ignore
-            for k, v in zip(val.keys, val.values)
-        }
+        result = {}
+        for key, value in zip(val.keys, val.values):
+            if not isinstance(key, ast.Constant):
+                logger.warning("Dict argument keys are not all literals: %s", ast.dump(val))
+                raise UnexpectedAstError("Dict tool call arguments must have literal keys")
+            result[get_parameter_value(key)] = get_parameter_value(value)
+        return result
     elif isinstance(val, ast.List):
         return [get_parameter_value(v) for v in val.elts]
     elif isinstance(val, ast.Tuple):
@@ -531,15 +576,14 @@ def get_parameter_value(val: ast.expr) -> Any:
         # JSON has no set type either; a set argument (e.g.
         # ``tags={'a', 'b'}``) is treated as a list, preserving source order.
         return [get_parameter_value(v) for v in val.elts]
-    elif isinstance(val, ast.JoinedStr) and all(isinstance(part, ast.Constant) for part in val.values):
-        # An f-string without placeholders (``f'hello'``) is a plain string
-        # constant, but Python parses it as JoinedStr rather than Constant;
-        # without this branch the whole call is dropped. F-strings with real
-        # placeholders still fall through to the raise below.
-        return "".join(
-            str(part.value)  # type: ignore
-            for part in val.values
-        )
+    elif isinstance(val, ast.JoinedStr):
+        # A placeholder-free f-string is a literal, parsed as JoinedStr.
+        parts = []
+        for part in val.values:
+            if not isinstance(part, ast.Constant):
+                raise UnexpectedAstError("Tool call arguments must be literals")
+            parts.append(str(part.value))
+        return "".join(parts)
     elif isinstance(val, ast.Name) and val.id in _JSON_NAME_LITERALS:
         return _JSON_NAME_LITERALS[val.id]
     elif isinstance(val, ast.UnaryOp) and isinstance(val.op, (ast.USub, ast.UAdd)):
@@ -586,7 +630,7 @@ def _ast_callable_dotted_name(node: ast.expr) -> str:
     return ".".join(reversed(parts))
 
 
-def handle_single_tool(call: ast.Call) -> ToolCall:
+def handle_single_tool(call: ast.expr) -> ToolCall:
     """Convert a single AST function call node into a ToolCall object.
 
     Accepts both bare names (`foo(...)`) and dotted attribute chains
@@ -598,6 +642,8 @@ def handle_single_tool(call: ast.Call) -> ToolCall:
             nor a chain of attribute accesses bottoming out in a name.
 
     """
+    if not isinstance(call, ast.Call):
+        raise UnexpectedAstError("Tool output must be a list of function calls")
     if not isinstance(call.func, (ast.Name, ast.Attribute)):
         logger.warning(
             "Tool call has non-simple function name: %s",
@@ -622,8 +668,8 @@ def escape_ctrl_chars_in_strings(text: str) -> str:
 
     Models emitting pythonic tool calls frequently place raw newlines inside a
     string argument (e.g. `exec(command='line1\\nline2')` written with a real
-    line break). That is invalid Python — `ast.parse` fails with "unterminated
-    string literal" — so the call would be dropped even though the intent is
+    line break). That is invalid Python - `ast.parse` fails with "unterminated
+    string literal" - so the call would be dropped even though the intent is
     unambiguous. A NUL byte is worse: `ast.parse` rejects it anywhere in the
     source with `ValueError`. Escaping `\\n`/`\\r`/`\\t`/`\\x00` only
     *inside* string literals makes the text parseable while preserving the
@@ -669,7 +715,7 @@ _RESERVED_KW_SUFFIX = "_pyreservedkw_"
 def rename_reserved_kwargs(text: str) -> tuple[str, bool]:
     """Rename Python-keyword parameter names so pythonic tool text parses.
 
-    Tools legitimately name parameters `from`, `in`, `class` — but
+    Tools legitimately name parameters `from`, `in`, `class` - but
     `memory_get(from=1)` is a Python `SyntaxError`, so the whole call
     would be dropped. Rename `from=` to `from_pyreservedkw_=` (outside
     string literals only, and only in keyword-argument position: preceded by
@@ -819,8 +865,8 @@ def escape_nested_quotes_in_strings(text: str) -> tuple[str, bool]:
     """Close a broken string literal at the only closing quote that works.
 
     Models emitting shell commands frequently nest unescaped same-style
-    quotes inside a string argument — `command='sed -n '360,450p' f.py'`,
-    or a quoted `python3 -c` payload that itself contains quoted strings —
+    quotes inside a string argument - `command='sed -n '360,450p' f.py'`,
+    or a quoted `python3 -c` payload that itself contains quoted strings -
     which Python reads as juxtaposed garbage, so the call is dropped even
     though the intent is unambiguous. A string is treated as broken when
     its first unescaped quote cannot syntactically close it (what follows
@@ -828,13 +874,13 @@ def escape_nested_quotes_in_strings(text: str) -> tuple[str, bool]:
     every syntactically plausible closing quote is tried: interior quotes
     escaped, the rest of the text kept verbatim, and the result (with
     control chars escaped) validated with `ast.parse`. Exactly one
-    candidate parsing means recovery — the decoded value is exactly the
+    candidate parsing means recovery - the decoded value is exactly the
     text the model wrote. Zero or several parsing candidates means the
     nesting is genuinely ambiguous and the text is returned unchanged
     rather than guessed at.
 
     Returns (rewritten_text, changed); run the result through
-    escape_ctrl_chars_in_strings before parsing — quotes chosen here can
+    escape_ctrl_chars_in_strings before parsing - quotes chosen here can
     move raw control chars inside the string.
     """
 
@@ -941,7 +987,7 @@ def _is_escaped(text: str, index: int) -> bool:
     A character is escaped iff it is preceded by an *odd* number of consecutive
     backslashes. Checking only the single preceding character is wrong for even
     runs: in `'ab\\'` the closing quote follows an escaped backslash (`\\\\`)
-    and is therefore NOT escaped — it closes the string. Common in regex/code
+    and is therefore NOT escaped - it closes the string. Common in regex/code
     arguments such as `r'\\\\b'`.
     """
     backslashes = 0
@@ -1021,12 +1067,12 @@ def make_valid_python(text: str) -> tuple[str, str] | None:
 
     # Streaming partial text can land in shapes the bracket-counting
     # heuristics above don't catch. Two failure modes:
-    #   1. Mid-key inside a dict (`..., "k`) closes to `..., "k"}` — a
+    #   1. Mid-key inside a dict (`..., "k`) closes to `..., "k"}` - a
     #      syntactically invalid mixed dict/set.
-    #   2. A bare string inside a dict (`{"k`) closes to `{"k"}` — valid
+    #   2. A bare string inside a dict (`{"k`) closes to `{"k"}` - valid
     #      Python but a *set* literal that is really a truncated dict.
     # Validate the candidate parses and has a body, and treat Set nodes as
-    # incomplete — but only when this completion added a `}` itself; a set
+    # incomplete - but only when this completion added a `}` itself; a set
     # already closed in the model text is a genuine set argument, not an
     # artifact. Callers whose models emit raw control chars inside string
     # arguments must escape them (see escape_ctrl_chars_in_strings) before

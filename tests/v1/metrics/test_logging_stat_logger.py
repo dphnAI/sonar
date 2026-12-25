@@ -7,11 +7,17 @@ import logging
 import pytest
 import regex as re
 
-from sonar.config import SonarConfig
+from sonar.compilation.cuda_graph import CUDAGraphLogging, CUDAGraphStat
+from sonar.config import CompilationConfig, CUDAGraphMode, SonarConfig
 from sonar.config.device import DeviceConfig
 from sonar.v1.engine import FinishReason
 from sonar.v1.metrics.loggers import LoggingStatLogger, StatLoggerManager
-from sonar.v1.metrics.stats import FinishedRequestStats, IterationStats, SchedulerStats
+from sonar.v1.metrics.stats import (
+    FinishedRequestStats,
+    IterationStats,
+    SchedulerIterationDetails,
+    SchedulerStats,
+)
 
 LOGGER_NAME = "sonar.v1.metrics.loggers"
 
@@ -106,13 +112,32 @@ def test_scheduler_values_reflect_latest_snapshot(manager, caplog_sonar):
     assert "Waiting: 2 reqs" in line
 
 
+def test_iteration_lines_have_an_elapsed_time_only_when_timed(manager, caplog_sonar):
+    caplog_sonar.set_level(logging.INFO, logger=LOGGER_NAME)
+    records = [
+        SchedulerIterationDetails(0, 1, 8, 2, 2, elapsed_ms=1.5),
+        SchedulerIterationDetails(1, 0, 0, 2, 2),
+        SchedulerIterationDetails(2, 0, 0, 0, 0, is_dummy=True),
+        SchedulerIterationDetails(3, 0, 0, 0, 0, elapsed_ms=0.0, is_dummy=True),
+    ]
+    manager.record(SchedulerStats(iteration_records=records), None)
+
+    lines = [record.getMessage() for record in caplog_sonar.records]
+    lines = [line for line in lines if "Iteration(" in line]
+    assert [line.split("generation tokens")[1] for line in lines] == [
+        ", iteration elapsed time: 1.50 ms, CPU KV cache usage: 0.0%",
+        ", CPU KV cache usage: 0.0%",
+        " (dummy), CPU KV cache usage: 0.0%",
+        ", iteration elapsed time: 0.00 ms (dummy), CPU KV cache usage: 0.0%",
+    ]
+
+
 def test_preemptions_and_corrupted_render(manager, caplog_sonar, monkeypatch):
     caplog_sonar.set_level(logging.DEBUG, logger=LOGGER_NAME)
     monkeypatch.setattr("sonar.v1.metrics.loggers.envs.SONAR_COMPUTE_NANS_IN_LOGITS", True)
     it = _iteration(gen_tokens=10)
-    it.num_preempted_reqs = 5
     it.num_corrupted_reqs = 2
-    manager.record(None, it)
+    manager.record(SchedulerStats(num_preempted_reqs=5), it)
 
     line = _log_and_capture(manager, caplog_sonar).getMessage()
     assert "Preemptions: 5" in line
@@ -185,3 +210,53 @@ def test_request_metrics_remain_the_default(monkeypatch, caplog_sonar):
     assert "Decode: 20 tokens (10.0 tokens/s)" in caplog_sonar.text
     assert "Cache hits: 40 tokens (40.0%)" in caplog_sonar.text
     assert "Avg prompt throughput" not in caplog_sonar.text
+
+
+def test_cudagraph_summary_groups_steps_by_mode_and_batch():
+    """Each interval summarizes steps per (mode, batch kind) with their share,
+    tokens and padding, and counts the eager steps that no prefill graph could
+    hold, the case raising max_prefill_cudagraph_capture_tokens fixes."""
+    cudagraph_logging = CUDAGraphLogging(
+        CompilationConfig(
+            cudagraph_mode=CUDAGraphMode.FULL_AND_PIECEWISE,
+            max_prefill_cudagraph_capture_tokens=512,
+            max_decode_cudagraph_capture_requests=128,
+            max_decode_cudagraph_capture_tokens=512,
+        )
+    )
+    steps = [(120, 128, "FULL", True)] * 3 + [
+        (300, 320, "PIECEWISE", False),
+        (700, 700, "NONE", False),
+        (400, 400, "NONE", False),
+    ]
+    for unpadded, padded, mode, is_decode in steps:
+        cudagraph_logging.observe(CUDAGraphStat(unpadded, padded, padded - unpadded, mode, is_decode))
+    assert cudagraph_logging.summary().splitlines() == [
+        (
+            "CUDA graphs: 6 steps, 33.3% eager (configured FULL_AND_PIECEWISE, "
+            "PIECEWISE prefill graphs up to 512 tokens, FULL decode graphs up to "
+            "128 requests within 512 tokens):"
+        ),
+        "| Mode      | Batch   | Steps | Share | Avg tokens | Max tokens | Padding |",
+        "| --------- | ------- | ----- | ----- | ---------- | ---------- | ------- |",
+        "| FULL      | decode  | 3     | 50.0% | 120        | 120        | 6.2%    |",
+        "| PIECEWISE | prefill | 1     | 16.7% | 300        | 300        | 6.2%    |",
+        "| NONE      | prefill | 2     | 33.3% | 550        | 700        | 0.0%    |",
+        ("1 of 2 eager steps had more tokens than max_prefill_cudagraph_capture_tokens=512."),
+    ]
+
+
+def test_cudagraph_summary_shared_routine_has_no_request_limit():
+    """FULL mode captures no request-keyed decode graphs: decode batches replay
+    the token-keyed graphs, so only the token limit applies to them."""
+    cudagraph_logging = CUDAGraphLogging(
+        CompilationConfig(
+            cudagraph_mode=CUDAGraphMode.FULL,
+            max_prefill_cudagraph_capture_tokens=512,
+            max_decode_cudagraph_capture_requests=128,
+        )
+    )
+    cudagraph_logging.observe(CUDAGraphStat(120, 128, 8, "FULL", True))
+    assert cudagraph_logging.summary().splitlines()[0] == (
+        "CUDA graphs: 1 steps, 0.0% eager (configured FULL, FULL graphs for decode and prefill up to 512 tokens):"
+    )

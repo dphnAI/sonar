@@ -83,6 +83,7 @@ from sonar.models.common.ops.sequence_parallel import (
 )
 from sonar.platforms import current_platform
 from sonar.sequence import IntermediateTensors
+from sonar.utils.math_utils import cdiv
 from sonar.v1.attention.backend import AttentionBackend, AttentionType
 
 from ..common.config import (
@@ -104,8 +105,7 @@ logger = init_logger(__name__)
 
 def _can_fuse_decode_aux(metadata, runtime_mode: CUDAGraphMode) -> bool:
     # BCG prefill reuses captured projections/norms. Keep decode-only state
-    # mutations out of those PIECEWISE segments. MRV2 captures FULL graphs
-    # with runtime_mode=NONE, which is also the eager/warmup mode.
+    # mutations out of those PIECEWISE segments.
     return (
         runtime_mode != CUDAGraphMode.PIECEWISE
         and metadata is not None
@@ -168,7 +168,7 @@ def step5_swa_attention_with_output(
     value: torch.Tensor,
     output: torch.Tensor,
     layer_name: str,
-    gate: torch.Tensor,
+    gate: torch.Tensor | None,
 ) -> None:
     metadata, layer, kv_cache, _ = get_attention_context(layer_name)
     typing.cast(Any, layer.impl).forward_with_headwise_gate(layer, query, key, value, kv_cache, metadata, output, gate)
@@ -300,14 +300,14 @@ def _verify_step5_dsa_kv_transfer_compatibility(sonar_config: SonarConfig) -> No
         children = config.kv_connector_extra_config["connectors"]
         configs = [KVTransferConfig(**child) for child in children]
     if not all(
-        c.kv_connector == "MooncakeStoreConnector"
+        c.kv_connector in ("MooncakeStoreConnector", "LMCacheMPConnector")
         or (c.kv_connector == "NixlConnector" and c.kv_buffer_device == "cuda")
         for c in configs
     ):
         raise ValueError(
             "Step5 DSA sparse summaries are only transferred by "
-            "MooncakeStoreConnector, or by NixlConnector with CUDA buffers, "
-            "directly or under a MultiConnector."
+            "MooncakeStoreConnector, LMCacheMPConnector, or NixlConnector "
+            "with CUDA buffers, directly or under a MultiConnector."
         )
 
 
@@ -706,13 +706,13 @@ def _step5_use_sequence_parallel(sonar_config: SonarConfig) -> bool:
     )
 
 
-def _step5_sp_padding(hidden_states: torch.Tensor) -> torch.Tensor:
+def _step5_sp_padding(positions: torch.Tensor) -> torch.Tensor:
     padding = None
     if envs.SONAR_MOE_SKIP_PADDING and is_forward_context_available():
         padding = get_forward_context().is_padding
         if padding is not None:
-            padding = padding[: hidden_states.shape[0]]
-    return sp_padding_mask(padding, hidden_states)
+            padding = padding[: positions.shape[0]]
+    return sp_padding_mask(padding, positions)
 
 
 class Step5MLP(nn.Module):
@@ -806,7 +806,7 @@ class Step5Attention(nn.Module):
         rope_theta: float | list[float] | None = 10000,
         cache_config: CacheConfig | None = None,
         quant_config: QuantizationConfig | None = None,
-        rope_scaling: dict[str, Any] | None = None,
+        rope_parameters: dict[str, Any] | None = None,
         prefix: str = "",
         attn_type: str = AttentionType.DECODER,
         sliding_window: int | None = None,
@@ -828,7 +828,7 @@ class Step5Attention(nn.Module):
         self.total_num_heads = num_heads
         tp_size = get_tensor_model_parallel_world_size()
         self.layer_idx = extract_layer_index(prefix)
-        sparse_indexer_base_rope_parameters = dict(rope_scaling) if rope_scaling is not None else {}
+        sparse_indexer_base_rope_parameters = dict(rope_parameters) if rope_parameters is not None else {}
         default_layer_type = "sliding_attention" if self.layer_idx % 2 == 0 else "full_attention"
         layer_type = _per_layer_value(
             layer_types,
@@ -838,7 +838,7 @@ class Step5Attention(nn.Module):
         )
         enable_sliding_window = layer_type == "sliding_attention"
         if yarn_only_types and layer_type not in yarn_only_types:
-            rope_scaling = None
+            rope_parameters = None
 
         if sliding_window is not None and enable_sliding_window:
             if swa_num_attention_heads is not None:
@@ -955,7 +955,10 @@ class Step5Attention(nn.Module):
             _verify_step5_dsa_kv_transfer_compatibility(sonar_config)
             capability = current_platform.get_device_capability()
             if capability is None or not (Step5DSAAttentionBackend.supports_compute_capability(capability)):
-                raise NotImplementedError(f"Step5 DSA requires SM90, SM100 or SM103; got {capability}.")
+                raise NotImplementedError(
+                    f"Step5 {sonar_config.kernel_config.step5_attention_backend} "
+                    f"DSA does not support GPU capability {capability}."
+                )
             if self.head_dim not in (128, 192):
                 raise ValueError(f"Step5 DSA supports attention head dimensions 128 or 192, got {self.head_dim}.")
             if sonar_config.parallel_config.use_ubatching:
@@ -1024,7 +1027,7 @@ class Step5Attention(nn.Module):
             prefix=f"{prefix}.o_proj",
         )
 
-        rope_parameters: dict[str, Any] = dict(rope_scaling) if rope_scaling is not None else {}
+        rope_parameters = dict(rope_parameters) if rope_parameters is not None else {}
         rope_parameters.setdefault("rope_type", "default")
         if rope_theta is not None:
             rope_parameters["rope_theta"] = rope_theta
@@ -1080,9 +1083,16 @@ class Step5Attention(nn.Module):
         if self.use_dsa_backend:
             attn_backend = Step5DSAAttentionBackend
         else:
-            from .sparse_attention import Step5SplitKVFlashAttentionBackend
+            from .sparse_attention import (
+                Step5PrimsTSSWABackend,
+                Step5SplitKVFlashAttentionBackend,
+            )
 
-            attn_backend = Step5SplitKVFlashAttentionBackend
+            attn_backend = (
+                Step5PrimsTSSWABackend
+                if sonar_config is not None and sonar_config.kernel_config.step5_attention_backend == "prims_ts"
+                else Step5SplitKVFlashAttentionBackend
+            )
         sparse_impl_args: dict[str, Any] = {}
         if self.use_dsa_backend:
             dsa_sonar_config = typing.cast(SonarConfig, sonar_config)
@@ -1130,7 +1140,7 @@ class Step5Attention(nn.Module):
             # The sparse indexer uses weighted ReLU instead of scalable softmax,
             # so this checkpoint tensor is intentionally unused. Keep it
             # registered so weight loading accounts for every model parameter.
-            self.ssmax_s = Parameter(
+            self.ssmax_s = Parameter(  # unref: ignore[unused-attribute]
                 torch.zeros(self.total_num_heads, dtype=torch.float32),
                 requires_grad=False,
             )
@@ -1168,6 +1178,7 @@ class Step5Attention(nn.Module):
             and current_platform.is_device_capability(103)
             and typing.cast(Any, self.attn.impl).supports_fused_swa_decode()
         )
+        self.prims_ts_attention = getattr(self.attn.impl, "use_prims_ts", False)
 
     def forward(
         self,
@@ -1185,7 +1196,14 @@ class Step5Attention(nn.Module):
             qkzg = None
             extra_dims = None
 
-        if self.fuse_swa_gate and extra_dims is None:
+        # PrimTS also covers DSA and ungated layers. DSA gets its gate from
+        # qkzg; only gated SWA may need a separate projection here.
+        if (
+            (self.fuse_swa_gate or self.prims_ts_attention)
+            and not self.use_dsa_backend
+            and self.use_head_wise_attn_gate
+            and extra_dims is None
+        ):
             extra_dims, _ = self.g_proj(hidden_states)
 
         attn_metadata, _, kv_cache, slot_mapping = get_attention_context(self.attn.layer_name)
@@ -1203,6 +1221,11 @@ class Step5Attention(nn.Module):
         prepared_indexer = None
         if slot_mapping is not None and kv_cache.numel() > 0:
             key_cache, value_cache = typing.cast(Any, self.attn.impl)._split_kv_cache(kv_cache)
+            q_dtype = (
+                torch.float8_e4m3fn
+                if self.prims_ts_attention and key_cache.dtype in (torch.uint8, torch.float8_e4m3fn)
+                else None
+            )
             if (
                 self.sparse_attn is not None
                 and self.sparse_attn.fuse_qkv_preparation
@@ -1218,6 +1241,7 @@ class Step5Attention(nn.Module):
                     key_cache,
                     value_cache,
                     decode_slots,
+                    q_dtype=q_dtype,
                 )
             else:
                 q, k, v = ops.fused_qknorm_rope_cache(
@@ -1235,9 +1259,11 @@ class Step5Attention(nn.Module):
                     self.rotary_dim if self.use_rope else 0,
                     self.q_norm.variance_epsilon,
                     float(self.zero_centered),
-                    self.attn.kv_cache_dtype,
-                    self.attn._k_scale,
-                    self.attn._v_scale,
+                    q_dtype=q_dtype,
+                    kv_cache_dtype=self.attn.kv_cache_dtype,
+                    q_scale=self.attn._q_scale_float,
+                    k_scale=self.attn._k_scale,
+                    v_scale=self.attn._v_scale,
                 )
             kv_cache_dummy_dep = q.new_empty(0)
         else:
@@ -1263,8 +1289,7 @@ class Step5Attention(nn.Module):
                 decode_slots=decode_slots,
                 prepared_indexer=prepared_indexer,
             )
-        elif self.fuse_swa_gate:
-            assert extra_dims is not None
+        elif self.fuse_swa_gate or self.prims_ts_attention:
             key = k.view(-1, self.num_kv_heads, self.head_dim)
             value = v.view(-1, self.num_kv_heads, self.head_dim)
             if (
@@ -1273,9 +1298,10 @@ class Step5Attention(nn.Module):
                 and self.attn.kv_sharing_target_layer_name is None
             ):
                 unified_kv_cache_update(key, value, self.attn.layer_name)
+            # Q may be FP8; K/V retain the model activation dtype for output.
             attn_output = torch.empty(
                 (q.shape[0], self.num_heads, self.head_dim),
-                dtype=q.dtype,
+                dtype=k.dtype,
                 device=q.device,
             )
             step5_swa_attention_with_output(
@@ -1296,7 +1322,12 @@ class Step5Attention(nn.Module):
             extra_dims, _ = self.g_proj(hidden_states)
 
         # SWA (fuse_swa_gate) and DSA attention apply the gate themselves.
-        if self.use_head_wise_attn_gate and not self.fuse_swa_gate and self.sparse_attn is None:
+        if (
+            self.use_head_wise_attn_gate
+            and not self.fuse_swa_gate
+            and not self.prims_ts_attention
+            and self.sparse_attn is None
+        ):
             assert extra_dims is not None
             attn_output = headwise_sigmoid_gate(attn_output, extra_dims, slot_mapping=decode_slots)
         output, _ = self.o_proj(attn_output)
@@ -1338,6 +1369,8 @@ class Step5SparseAttention:
         key_cache,
         value_cache,
         decode_slots,
+        *,
+        q_dtype=None,
     ):
         from .ops.qkv_indexer_norm_rope import qkv_indexer_norm_rope
 
@@ -1378,6 +1411,8 @@ class Step5SparseAttention:
             decode_ring=impl.csa_ring if cache is not None else None,
             decode_z=index_z if cache is not None else None,
             decode_slots=decode_slots,
+            q_dtype=q_dtype,
+            q_scale=owner.attn._q_scale_float,
         )
         return (q, k, v), (
             index_q,
@@ -1443,9 +1478,10 @@ class Step5SparseAttention:
     ) -> torch.Tensor:
         attn = self.owner.attn
         hidden_size = attn.num_heads * attn.head_size_v
+        # Q may be FP8; K/V retain the model activation dtype for output.
         output = torch.empty(
             (query.shape[0], hidden_size),
-            dtype=query.dtype,
+            dtype=key.dtype,
             device=query.device,
         )
 
@@ -1747,7 +1783,7 @@ class Step5DecoderLayer(nn.Module):
                 head_dim=head_dim if head_dim else getattr(config, "head_dim", None),
                 cache_config=cache_config,
                 quant_config=quant_config,
-                rope_scaling=getattr(config, "rope_scaling", None),
+                rope_parameters=getattr(config, "rope_parameters", None),
                 sliding_window=sliding_window,
                 use_head_wise_attn_gate=getattr(config, "use_head_wise_attn_gate", False),
                 layer_types=layer_types,
@@ -1895,6 +1931,7 @@ class Step5Model(nn.Module):
             self.embed_tokens = VocabParallelEmbedding(
                 self.vocab_size,
                 config.hidden_size,
+                prefix=maybe_prefix(prefix, "embed_tokens"),
             )
         else:
             self.embed_tokens = PPMissingLayer()
@@ -1924,8 +1961,12 @@ class Step5Model(nn.Module):
         # The residual stream stays FP32 across pipeline stages.
         if self.fp32_residual_connection:
             dtype = torch.float32
+        # With sequence parallelism, each TP rank receives its own rows.
+        rows = batch_size
+        if self.use_sequence_parallel:
+            rows = cdiv(batch_size, get_tensor_model_parallel_world_size())
         return IntermediateTensors(
-            {"hidden_states": torch.zeros((batch_size, self.config.hidden_size), dtype=dtype, device=device)}
+            {"hidden_states": torch.zeros((rows, self.config.hidden_size), dtype=dtype, device=device)}
         )
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
@@ -1954,16 +1995,16 @@ class Step5Model(nn.Module):
         hidden_states = self._cast_for_residual(hidden_states)
         padding = None
         if self.use_sequence_parallel:
-            padding = _step5_sp_padding(hidden_states)
-            hidden_states = sp_shard(hidden_states)
+            padding = _step5_sp_padding(positions)
+            # Later stages receive this TP rank's rows.
+            if get_pp_group().is_first_rank:
+                hidden_states = sp_shard(hidden_states)
         residual = None
         for i in range(self.start_layer, self.end_layer):
             layer = self.layers[i]
             hidden_states, residual = layer(positions, hidden_states, residual, padding=padding)
         if residual is not None:
             hidden_states = layer._add_for_residual(hidden_states, residual)
-        if self.use_sequence_parallel:
-            hidden_states = sp_all_gather(hidden_states)[: positions.shape[0]]
 
         if not get_pp_group().is_last_rank:
             return IntermediateTensors(
@@ -1971,6 +2012,9 @@ class Step5Model(nn.Module):
                     "hidden_states": hidden_states,
                 }
             )
+
+        if self.use_sequence_parallel:
+            hidden_states = sp_all_gather(hidden_states)[: positions.shape[0]]
 
         return hidden_states
 
@@ -1986,24 +2030,22 @@ class Step5Model(nn.Module):
 
         params_dict = dict(self.named_parameters())
         loaded_params: set[str] = set()
-        # Quantized expert wrappers insert base_layer into parameter names.
-        base_layer = "base_layer." if any(".base_layer." in name for name in params_dict) else ""
         # Packed 3D format: .moe.gate_proj.weight [num_experts, out, in]. Each
         # entry is a substring of its scale names (weight_scale_inv, ...), so
         # it maps those too.
         expert_params_mapping = [
             (
-                f".moe.experts.routed_experts.{base_layer}w13_weight",
+                ".moe.experts.routed_experts.w13_weight",
                 ".moe.gate_proj.weight",
                 "w1",
             ),
             (
-                f".moe.experts.routed_experts.{base_layer}w13_weight",
+                ".moe.experts.routed_experts.w13_weight",
                 ".moe.up_proj.weight",
                 "w3",
             ),
             (
-                f".moe.experts.routed_experts.{base_layer}w2_weight",
+                ".moe.experts.routed_experts.w2_weight",
                 ".moe.down_proj.weight",
                 "w2",
             ),

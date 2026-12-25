@@ -5,6 +5,7 @@
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, NamedTuple, TypeAlias, TypedDict, overload
 
+from sonar.exceptions import SonarValidationError
 from sonar.inputs import (
     EmbedsPrompt,
     EngineInput,
@@ -14,6 +15,7 @@ from sonar.inputs import (
     TextPrompt,
     TokensPrompt,
 )
+from sonar.lora.request import LoRARequest
 from sonar.utils import length_from_prompt_token_ids_or_embeds
 from sonar.utils.collection_utils import is_list_of
 
@@ -60,6 +62,21 @@ def conversation_to_seq(
         return [conversation_or_conversations]  # type: ignore[list-item]
 
     return conversation_or_conversations  # type: ignore[return-value]
+
+
+def lora_request_to_seq(
+    lora_request: LoRARequest | None | Sequence[LoRARequest | None],
+    num_requests: int,
+) -> Sequence[LoRARequest | None]:
+    if isinstance(lora_request, Sequence):
+        if len(lora_request) != num_requests:
+            raise SonarValidationError(
+                f"The lengths of prompts ({num_requests}) and lora_request ({len(lora_request)}) must be the same."
+            )
+
+        return lora_request
+
+    return [lora_request] * num_requests
 
 
 DecoderOnlyDictPrompt: TypeAlias = TextPrompt | TokensPrompt | EmbedsPrompt
@@ -221,11 +238,23 @@ class PromptComponents(NamedTuple):
 
 
 def extract_target_prompt(model_config: "ModelConfig", prompt: object):
-    return (
-        parse_enc_dec_prompt(prompt)["encoder_prompt"]
-        if model_config.is_encoder_decoder
-        else parse_dec_only_prompt(prompt)
-    )
+    if not model_config.is_encoder_decoder:
+        return parse_dec_only_prompt(prompt)
+
+    enc_dec_prompt = parse_enc_dec_prompt(prompt)
+    enc_prompt = enc_dec_prompt["encoder_prompt"]
+    dec_prompt = enc_dec_prompt["decoder_prompt"]
+
+    # `build_enc_dec_input` moves a text-only input to the decoder
+    if (
+        isinstance(prompt, dict)
+        and prompt.get("type") == "enc_dec"
+        and dec_prompt is not None
+        and enc_prompt.get("prompt_token_ids") == []
+    ):
+        return dec_prompt
+
+    return enc_prompt
 
 
 def extract_prompt_components(

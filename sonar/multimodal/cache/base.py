@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-import operator
 import sys
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
@@ -12,7 +11,7 @@ from typing_extensions import override
 from sonar.config import ModelConfig
 from sonar.logger import init_logger
 from sonar.utils.cache import CacheInfo, LRUCache
-from sonar.utils.jsontree import json_count_leaves, json_map_leaves, json_reduce_leaves
+from sonar.utils.jsontree import json_count_leaves, json_iter_leaves
 from sonar.utils.mem_constants import GiB_bytes
 from sonar.utils.mem_utils import format_gib
 
@@ -122,7 +121,7 @@ class MultiModalCache:
             leaf,
             (MultiModalKwargsItems, MultiModalKwargsItem, MultiModalFieldElem),
         ):
-            return cls.get_item_size(leaf.data)  # type: ignore
+            return sum(map(cls.get_leaf_size, json_iter_leaves(leaf.data)))
 
         # sys.getsizeof doesn't work for tensors
         if isinstance(leaf, torch.Tensor):
@@ -137,7 +136,7 @@ class MultiModalCache:
         *,
         debug: bool = False,
     ) -> int:
-        size = json_reduce_leaves(operator.add, json_map_leaves(cls.get_leaf_size, value))
+        size = sum(map(cls.get_leaf_size, json_iter_leaves(value)))
 
         if debug:
             leaf_count = json_count_leaves(value)
@@ -149,22 +148,6 @@ class MultiModalCache:
             )
 
         return size
-
-    @classmethod
-    def get_item_complexity(cls, value: MultiModalCacheValue) -> int:
-        """Get the number of leaf elements in a multi-modal cache value.
-
-        This provides a measure of structural complexity that can be useful
-        for debugging cache performance and understanding data patterns.
-
-        Args:
-            value: The multi-modal cache value to analyze.
-
-        Returns:
-            The number of leaf elements in the nested structure.
-
-        """
-        return json_count_leaves(value)
 
     @classmethod
     def get_lru_cache(
@@ -233,7 +216,7 @@ class BaseMultiModalCache(ABC, Generic[_I, _O]):
         self,
         mm_items: Sequence[_I],
         mm_hashes: list[str],
-    ) -> list[_O]:
+    ) -> Sequence[_O]:
         """Possibly update a sequence of multi-modal items based on whether they
         are in the underlying cache.
 
@@ -343,6 +326,11 @@ class BaseMultiModalProcessorCache(
         payload, so they return `None`.
         """
         return None
+
+    def get_cached_prompt_updates(self, mm_hash: str) -> Sequence["ResolvedPromptUpdate"]:
+        """Return cached prompt updates without changing eviction order or stats."""
+        cached_item = self.get_cached_item(mm_hash)
+        return cached_item[1] if cached_item is not None else ()
 
     def invalidate(self, mm_hash: str) -> None:
         """Drop `mm_hash` from this P0 shadow cache to recover from P0/P1 drift.
@@ -463,15 +451,50 @@ class BaseMultiModalReceiverCache(BaseMultiModalCache[MultiModalKwargsItem | Non
         identifier for backward compatibility).
         """
         for feature in mm_features:
+            if feature.skip_mm_cache:
+                continue
             cache_key = feature.mm_hash or feature.identifier
             self.touch_receiver_cache_item(cache_key, feature.data)
 
+        cached_features = [
+            (feature.mm_hash or feature.identifier, feature) for feature in mm_features if not feature.skip_mm_cache
+        ]
+        # Read request-local hits before inserts so an insert cannot evict
+        # an unread hit. For keys carrying a payload, preserve feature order
+        # and defer only copies seen before that payload.
+        request_payloads = {
+            cache_key: feature.data for cache_key, feature in cached_features if feature.data is not None
+        }
+        ordered = [item for item in cached_features if item[0] not in request_payloads]
+        payload_processed = set[str]()
+        deferred = dict[str, list[tuple[str, MultiModalFeatureSpec]]]()
+        for item in cached_features:
+            cache_key, feature = item
+            if cache_key not in request_payloads:
+                continue
+            if feature.data is None and cache_key not in payload_processed:
+                deferred.setdefault(cache_key, []).append(item)
+                continue
+            ordered.append(item)
+            if feature.data is not None:
+                payload_processed.add(cache_key)
+                ordered.extend(deferred.pop(cache_key, ()))
+
         missing_mm_hashes: list[str] = []
-        for feature in mm_features:
-            cache_key = feature.mm_hash or feature.identifier
+        # P0 walks its modalities one group at a time while P1 orders the
+        # features by position in the prompt, so a data=None copy can arrive
+        # after the request's other inserts already evicted its key. The
+        # payload is still in this request, so serve the copy from it rather
+        # than report drift that does not exist.
+        for cache_key, feature in ordered:
+            payload = feature.data
             try:
-                feature.data = self.get_and_update_item(feature.data, cache_key)
+                feature.data = self.get_and_update_item(payload, cache_key)
             except MultiModalCacheMissError as e:
+                request_payload = request_payloads.get(cache_key)
+                if payload is None and request_payload is not None:
+                    feature.data = request_payload
+                    continue
                 # Collect every drifted hash in this request before raising, so the
                 # engine can have P0 invalidate them all at once -- otherwise a
                 # request with k drifted items needs k client retries (each resend

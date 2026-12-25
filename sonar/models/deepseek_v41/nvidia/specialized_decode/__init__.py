@@ -50,10 +50,9 @@ WIDE_LOW_LATENCY_MAX_ROWS = 48
 MIN_FLASHINFER_VERSION = "0.7.2"
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DecodeConfig:
-    # Tune the executor's FlashInfer GEMMs at build
-    # (kernel_config.enable_flashinfer_autotune is not False).
+    # Tune the executor's FlashInfer GEMMs at build.
     autotune: bool
     # Compile the mHC pre-norm kernels of the executor's row counts.
     jit_warmup: bool
@@ -106,9 +105,7 @@ def unsupported(sonar_config: SonarConfig) -> list[str]:
             and attention.indexer_sparse_logits
         ),
         "FULL CUDA graphs for decode batches only (FULL_AND_PIECEWISE or FULL_DECODE_ONLY)": (
-            cudagraph_mode is not None
-            and cudagraph_mode.decode_mode() == CUDAGraphMode.FULL
-            and cudagraph_mode.mixed_mode() != CUDAGraphMode.FULL
+            cudagraph_mode.decode_mode() == CUDAGraphMode.FULL and cudagraph_mode.mixed_mode() != CUDAGraphMode.FULL
         ),
         # The decode loop runs in forward; a compiled forward would trace it.
         "no torch.compile of the model": (compilation.mode != CompilationMode.STOCK_TORCH_COMPILE),
@@ -147,7 +144,7 @@ def specialized_decode_config(sonar_config: SonarConfig) -> DecodeConfig | None:
     if decode_backend(sonar_config) == "auto":
         return None
     missing = unsupported(sonar_config)
-    supported = torch.tensor([0 if missing else 1], dtype=torch.int32)
+    supported = torch.tensor([0 if missing else 1], dtype=torch.int32, device="cpu")
     # The NVLink multicast check is rank-local (the custom all-reduce catches a
     # failed setup on each rank), and ranks that disagree would hang.
     dist.all_reduce(supported, op=dist.ReduceOp.MIN, group=get_tp_group().cpu_group)
@@ -160,8 +157,25 @@ def specialized_decode_config(sonar_config: SonarConfig) -> DecodeConfig | None:
     )
     kernel = sonar_config.kernel_config
     return DecodeConfig(
-        autotune=kernel.enable_flashinfer_autotune is not False,
+        autotune=kernel.enable_flashinfer_autotune,
         jit_warmup=bool(kernel.enable_jit_warmup),
+    )
+
+
+def records_decode_metadata(sonar_config: SonarConfig) -> bool:
+    """Whether SM80 records the attention metadata builds of FULL
+    decode steps (`runtime/metadata_graphs.py`): with FULL decode CUDA
+    graphs, without micro-batching or context parallelism."""
+    from .ampere import is_ampere
+
+    parallel = sonar_config.parallel_config
+    cudagraph_mode = sonar_config.compilation_config.cudagraph_mode
+    return (
+        is_ampere()
+        and cudagraph_mode.decode_mode() == CUDAGraphMode.FULL
+        and not parallel.use_ubatching
+        and parallel.decode_context_parallel_size == 1
+        and parallel.prefill_context_parallel_size == 1
     )
 
 

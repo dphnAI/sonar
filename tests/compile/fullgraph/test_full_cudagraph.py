@@ -10,7 +10,6 @@ from sonar import LLM, SamplingParams
 from sonar.config import CompilationConfig, CUDAGraphMode
 from sonar.outputs import RequestOutput
 from sonar.platforms import current_platform
-from sonar.utils.torch_utils import is_torch_equal_or_newer
 from sonar.v1.attention.backends.registry import AttentionBackendEnum
 from tests.utils import wait_for_gpu_memory_to_clear
 from tests.v1.attention.utils import full_cg_backend_configs as backend_configs
@@ -50,8 +49,6 @@ for backend_config in other_backend_configs:
 @pytest.fixture(scope="class")
 def llm_pair(request):
     model, backend_config, use_inductor_graph_partition = request.param
-    if use_inductor_graph_partition and not is_torch_equal_or_newer("2.9.0.dev"):
-        pytest.skip("Inductor graph partition only supported in torch>=2.9")
 
     backend = AttentionBackendEnum[backend_config.attention_config["backend"]]
     if current_platform.is_rocm() and backend not in (
@@ -80,7 +77,6 @@ def llm_pair(request):
         full = LLM(
             model=model,
             gpu_memory_utilization=0.43,
-            trust_remote_code=True,
             max_model_len=1024,
             max_num_seqs=128,
             attention_config=backend_config.attention_config,
@@ -94,7 +90,6 @@ def llm_pair(request):
         piecewise = LLM(
             model=model,
             gpu_memory_utilization=0.43,
-            trust_remote_code=True,
             max_model_len=1024,
             max_num_seqs=128,
             attention_config=backend_config.attention_config,

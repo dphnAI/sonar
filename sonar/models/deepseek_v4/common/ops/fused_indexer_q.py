@@ -77,7 +77,7 @@ def _quantize_mxfp4_pair(x_lo, x_hi):
 
 
 class FusedIndexerQRopeQuantTritonKernel(SonarTritonJitKernel["FusedIndexerQRopeQuantTritonKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         dtype: torch.dtype
         num_heads: int
@@ -198,7 +198,7 @@ class FusedIndexerQRopeQuantTritonKernel(SonarTritonJitKernel["FusedIndexerQRope
             index_weights,
         )
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         dtype: torch.dtype,
@@ -312,7 +312,7 @@ def _indexer_weights_out_dtypes(sonar_config: Any) -> tuple[torch.dtype, ...]:
 
 
 class FusedIndexerQRopeMxFp4TritonKernel(SonarTritonJitKernel["FusedIndexerQRopeMxFp4TritonKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         dtype: torch.dtype
         weights_out_dtype: torch.dtype
@@ -416,7 +416,7 @@ class FusedIndexerQRopeMxFp4TritonKernel(SonarTritonJitKernel["FusedIndexerQRope
             index_weights,
         )
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         dtype: torch.dtype,
@@ -531,7 +531,6 @@ def fused_indexer_q_rope_quant(
     index_weights_head_scale: float,
     use_fp4: bool = False,
     weights_out_dtype: torch.dtype = torch.float32,
-    output_buffers: tuple[torch.Tensor, ...] | None = None,
 ) -> tuple[
     torch.Tensor | tuple[torch.Tensor, torch.Tensor],
     torch.Tensor,
@@ -573,37 +572,23 @@ def fused_indexer_q_rope_quant(
     num_index_q_heads = index_q.shape[1]
     index_q_head_dim = index_q.shape[2]
 
-    if output_buffers is None:
-        index_weights_out = torch.empty_like(index_weights, dtype=weights_out_dtype)
-    else:
-        expected_num_buffers = 3 if use_fp4 else 2
-        assert len(output_buffers) == expected_num_buffers
-        index_weights_out = output_buffers[-1]
-        assert index_weights_out.shape == index_weights.shape
-        assert index_weights_out.dtype == weights_out_dtype
+    index_weights_out = torch.empty_like(index_weights, dtype=weights_out_dtype)
 
     if use_fp4:
         assert index_q_head_dim % MXFP4_BLOCK_SIZE == 0, (
             f"head_dim={index_q_head_dim} must be a multiple of MXFP4 block size {MXFP4_BLOCK_SIZE}"
         )
         num_scale_blocks = index_q_head_dim // MXFP4_BLOCK_SIZE
-        packed_shape = (num_tokens, num_index_q_heads, index_q_head_dim // 2)
-        scale_shape = (num_tokens, num_index_q_heads, num_scale_blocks)
-        if output_buffers is None:
-            index_q_packed = torch.empty(
-                packed_shape,
-                dtype=torch.uint8,
-                device=index_q.device,
-            )
-            index_q_scale = torch.empty(
-                scale_shape,
-                dtype=torch.uint8,
-                device=index_q.device,
-            )
-        else:
-            index_q_packed, index_q_scale, _ = output_buffers
-        assert index_q_packed.shape == packed_shape
-        assert index_q_scale.shape == scale_shape
+        index_q_packed = torch.empty(
+            (num_tokens, num_index_q_heads, index_q_head_dim // 2),
+            dtype=torch.uint8,
+            device=index_q.device,
+        )
+        index_q_scale = torch.empty(
+            (num_tokens, num_index_q_heads, num_scale_blocks),
+            dtype=torch.uint8,
+            device=index_q.device,
+        )
         if has_cutedsl():
             # lazily import, otherwise some tests fail due to CUDA driver init failure.
             from sonar.models.deepseek_v4.nvidia.ops.fused_indexer_q_cutedsl import (
@@ -661,11 +646,7 @@ def fused_indexer_q_rope_quant(
     fp8_dtype = current_platform.fp8_dtype()
     use_fnuz = fp8_dtype == torch.float8_e4m3fnuz
     fp8_max = 224.0 if use_fnuz else 448.0
-    if output_buffers is None:
-        index_q_fp8 = torch.empty_like(index_q, dtype=fp8_dtype)
-    else:
-        index_q_fp8, _ = output_buffers
-        assert index_q_fp8.shape == index_q.shape
+    index_q_fp8 = torch.empty_like(index_q, dtype=fp8_dtype)
     if has_cutedsl():
         # lazily import, otherwise some tests fail due to CUDA driver init failure.
         from sonar.models.deepseek_v4.nvidia.ops.fused_indexer_q_cutedsl import (

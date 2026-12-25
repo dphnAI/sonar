@@ -147,14 +147,8 @@ def _call_fused(
     bs,
     apply_q_norm=None,
 ):
-    q_out = torch.empty(
-        (q_in.shape[0], q_head_padded, q_in.shape[2]),
-        dtype=q_in.dtype,
-        device=q_in.device,
-    )
     args = (
         q_in,
-        q_out,
         kv,
         k_cache,
         slot_mapping,
@@ -442,10 +436,8 @@ def test_kv_path_mxfp8_record_matches_reference(num_tokens: int, block_size: int
 
     k_cache_fused = torch.zeros_like(k_cache_ref)
     q_dummy = torch.zeros(num_tokens, 1, HEAD_DIM, dtype=dtype, device=device)
-    q_out = torch.empty((num_tokens, 64, HEAD_DIM), dtype=dtype, device=device)
     torch.ops._C.fused_deepseek_v4_qnorm_rope_kv_rope_quant_insert(
         q_dummy,
-        q_out,
         kv,
         k_cache_fused,
         slot_mapping,
@@ -516,10 +508,8 @@ def test_q_interleaved_pads_without_rope(num_tokens: int, n_heads: int, q_head_p
     slot_mapping = torch.arange(num_tokens, dtype=torch.int64, device=device)
     k_cache = torch.zeros(num_blocks, block_size * V41_HEAD_BYTES, dtype=torch.uint8, device=device)
 
-    q_out = torch.empty((num_tokens, q_head_padded, HEAD_DIM), dtype=dtype, device=device)
     q_out = torch.ops._C.fused_deepseek_v4_qnorm_rope_kv_rope_quant_insert(
         q,
-        q_out,
         kv,
         k_cache,
         slot_mapping,
@@ -567,12 +557,10 @@ def test_q_interleaved_survives_graph_replay(n_heads: int):
     num_blocks = (num_tokens + block_size - 1) // block_size + 1
     slot_mapping = torch.arange(num_tokens, dtype=torch.int64, device=device)
     k_cache = torch.zeros(num_blocks, block_size * V41_HEAD_BYTES, dtype=torch.uint8, device=device)
-    q_buffer = torch.empty((num_tokens, q_head_padded, HEAD_DIM), dtype=dtype, device=device)
 
     def prepare():
         return torch.ops._C.fused_deepseek_v4_qnorm_rope_kv_rope_quant_insert(
             q,
-            q_buffer,
             kv,
             k_cache,
             slot_mapping,
@@ -635,10 +623,8 @@ def test_q_interleaved_is_orthogonal_to_norm_and_rope(n_heads: int, apply_q_norm
 
     def run(q_in, is_q_interleaved):
         cache = torch.zeros(num_blocks, block_size * V41_HEAD_BYTES, dtype=torch.uint8, device=device)
-        q_out = torch.empty((num_tokens, q_head_padded, HEAD_DIM), dtype=dtype, device=device)
         out = torch.ops._C.fused_deepseek_v4_qnorm_rope_kv_rope_quant_insert(
             q_in,
-            q_out,
             kv,
             cache,
             slot_mapping,
@@ -687,10 +673,8 @@ def test_q_interleaved_pad_copy_matches_fused_insert(num_tokens: int, dp_pad: in
 
     def insert(pad_to: int):
         cache = torch.zeros(num_blocks, block_size * V41_HEAD_BYTES, dtype=torch.uint8, device=device)
-        q_out = torch.empty((total, pad_to, HEAD_DIM), dtype=dtype, device=device)
         out = torch.ops._C.fused_deepseek_v4_qnorm_rope_kv_rope_quant_insert(
             q,
-            q_out,
             kv,
             cache,
             slot_mapping,

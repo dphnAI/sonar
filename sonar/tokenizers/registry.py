@@ -52,15 +52,21 @@ _SONAR_TOKENIZERS = {
     "deepseek_v32": ("deepseek_v32", "DeepseekV32Tokenizer"),
     "deepseek_v4": ("deepseek_v4", "DeepseekV4Tokenizer"),
     "deepseek_v41": ("deepseek_v41", "DeepseekV41Tokenizer"),
+    "ergo": ("ergo", "ErgoTokenizer"),
     "hf": ("hf", "CachedHfTokenizer"),
     "glm5_next": ("hf", "CachedHfTokenizer"),
+    "hy_v4": ("hf", "CachedHfTokenizer"),
     "kimi_audio": ("kimi_audio", "KimiAudioTokenizer"),
     "kimi_k3": ("hf", "CachedHfTokenizer"),
     "mistral": ("mistral", "MistralTokenizer"),
+    "qwen4": ("hf", "CachedHfTokenizer"),
     # Inkling uses the plain HF tokenizer for token operations; the "inkling"
     # mode exists to select the InklingRenderer, which renders chat to
     # token ids natively (Inkling has no Jinja chat template).
     "inkling": ("hf", "CachedHfTokenizer"),
+    # INTELLECT-4 likewise: the "intellect4" mode selects the
+    # Intellect4Renderer, which renders chat to token ids natively.
+    "intellect4": ("hf", "CachedHfTokenizer"),
 }
 
 
@@ -204,7 +210,7 @@ _T = TypeVar("_T", bound=TokenizerLike, default=TokenizerLike)
 def get_tokenizer(
     tokenizer_name: str | Path,
     *args,
-    tokenizer_cls: type[_T] = TokenizerLike,  # type: ignore[assignment]
+    tokenizer_cls: type[_T] | None = None,
     trust_remote_code: bool = False,
     revision: str | None = None,
     download_dir: str | None = None,
@@ -228,10 +234,12 @@ def get_tokenizer(
         **kwargs,
     )
 
-    if tokenizer_cls == TokenizerLike:
+    if tokenizer_cls is None or tokenizer_cls == TokenizerLike:
         tokenizer_cls_ = TokenizerRegistry.load_tokenizer_cls(tokenizer_mode)
+        use_registry = True
     else:
         tokenizer_cls_ = tokenizer_cls
+        use_registry = False
 
     # Ensure that, if the config were to come from sonar.transformers_utils.config, it is
     # registered with AutoConfig before the tokenizer is loaded. This is necessary since
@@ -256,7 +264,8 @@ def get_tokenizer(
     # Some models have an incorrect tokenizer_class on the hub.
     # For these model types, bypass AutoTokenizer and use TokenizersBackend directly.
     model_type = getattr(config, "model_type", None) if config else None
-    if model_type in _MODEL_TYPES_WITH_INCORRECT_TOKENIZER_CLASS:
+    override_hub_class = use_registry and model_type in _MODEL_TYPES_WITH_INCORRECT_TOKENIZER_CLASS
+    if override_hub_class:
         from transformers.tokenization_utils_tokenizers import TokenizersBackend
 
         logger.debug(
@@ -279,7 +288,7 @@ def get_tokenizer(
     # Report the Hub ID rather than the local snapshot it was loaded from
     if tokenizer_mode == "hf" and not envs.SONAR_USE_MODELSCOPE:
         cast(HfTokenizer, tokenizer).name_or_path = requested_name
-    if model_type in _MODEL_TYPES_WITH_INCORRECT_TOKENIZER_CLASS:
+    if override_hub_class:
         from sonar.tokenizers.hf import get_cached_tokenizer
 
         tokenizer = get_cached_tokenizer(tokenizer)
@@ -288,7 +297,9 @@ def get_tokenizer(
             "Using a slow tokenizer. This might cause a significant slowdown. Consider using a fast tokenizer instead."
         )
 
-    return tokenizer  # type: ignore
+    # Registry lookups default to TokenizerLike. Explicit factories retain
+    # their concrete type even though the protocol returns TokenizerLike.
+    return cast(_T, tokenizer)
 
 
 cached_get_tokenizer = lru_cache(get_tokenizer)

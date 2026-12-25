@@ -6,7 +6,9 @@ import weakref
 from collections.abc import Callable, Iterable
 from dataclasses import replace
 from itertools import islice
+from typing import Any
 
+import numpy as np
 import regex as re
 import torch
 import torch.nn as nn
@@ -15,11 +17,19 @@ import sonar.envs as envs
 from sonar._aiter_ops import rocm_aiter_ops
 from sonar.config import SonarConfig
 from sonar.distributed import (
+    get_ep_group,
     get_pp_group,
-    get_tensor_model_parallel_rank,
     get_tensor_model_parallel_world_size,
 )
+from sonar.distributed.eplb import initial_placement
 from sonar.logger import init_logger
+from sonar.model_executor.kernels.linear.mxfp8.aiter import (
+    AiterFlyDSLMxfp8LinearKernel,
+    AiterTritonMxfp8LinearKernel,
+)
+from sonar.model_executor.kernels.linear.mxfp8.rocm_native import (
+    RocmDotScaledMxfp8LinearKernel,
+)
 from sonar.model_executor.layers.activation import SiluAndMul, SiluAndMulWithClamp
 from sonar.model_executor.layers.fused_moe import (
     FusedMoEFactory,
@@ -33,11 +43,16 @@ from sonar.model_executor.layers.fused_moe.experts.rocm_aiter_moe import (
     mxfp4_w4a16_extra_kwargs,
     rocm_aiter_fused_experts,
 )
+from sonar.model_executor.layers.fused_moe.oracle.mxfp4 import Mxfp4MoeBackend
 from sonar.model_executor.layers.fused_moe.router.fused_topk_bias_router import (
     fused_topk_bias,
 )
 from sonar.model_executor.layers.fused_moe.utils import (
     resolve_layer_fused_shared_expert,
+)
+from sonar.model_executor.layers.fusion.quant_activation import (
+    QuantizedActivation,
+    get_input_quant_key,
 )
 from sonar.model_executor.layers.layernorm import RMSNorm
 from sonar.model_executor.layers.linear import (
@@ -55,12 +70,17 @@ from sonar.model_executor.layers.mhc import (
 )
 from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.model_executor.layers.quantization.mxfp4 import Mxfp4MoEMethod
+from sonar.model_executor.layers.quantization.utils.quant_utils import kMxfp8Dynamic
 from sonar.model_executor.layers.vocab_parallel_embedding import (
     ParallelLMHead,
     VocabParallelEmbedding,
 )
 from sonar.model_executor.model_loader.weight_utils import default_weight_loader
-from sonar.model_executor.models.interfaces import SupportsPP
+from sonar.model_executor.models.interfaces import (
+    EagleModelMixin,
+    SupportsEagle3,
+    SupportsPP,
+)
 from sonar.model_executor.models.utils import (
     AutoWeightsLoader,
     PPMissingLayer,
@@ -82,7 +102,9 @@ from sonar.models.deepseek_v4.amd.mega_moe import (
 )
 from sonar.models.deepseek_v4.amd.mono_decode import MonoDecodeLayer
 from sonar.models.deepseek_v4.amd.rocm import DeepseekV4ROCMAiterMLAAttention
+from sonar.models.deepseek_v4.amd.silu_and_mul_mxfp8 import silu_and_mul_mxfp8
 from sonar.models.deepseek_v4.common.spec_decode import needs_mtp_hidden_buffer
+from sonar.models.deepseek_v4.compressor import dsv4_swa_replay_enabled
 from sonar.platforms import current_platform
 from sonar.platforms.rocm import on_gfx950, on_gfx1250
 from sonar.sequence import IntermediateTensors
@@ -94,8 +116,45 @@ from ..common.mm_preprocess import IMAGE_SENTINEL_BASE_ID
 
 logger = init_logger(__name__)
 
+_MXFP8_INPUT_ATTR = "_rocm_mxfp8_input"
+
+
+def attach_mxfp8_input(x: torch.Tensor, qa: QuantizedActivation) -> None:
+    """Carry the MXFP8 copy of a sublayer input on the bf16 tensor itself.
+
+    Any reshape, slice or gather makes a new tensor without it, so a consumer
+    only ever sees the quantized copy of the exact rows it projects.
+    """
+    setattr(x, _MXFP8_INPUT_ATTR, qa)
+
+
+def mxfp8_input(x: torch.Tensor) -> QuantizedActivation | None:
+    return getattr(x, _MXFP8_INPUT_ATTR, None)
+
+
+def takes_rocm_mxfp8_input(linear: nn.Module) -> bool:
+    """Whether `linear` reads a pre-quantized MXFP8 activation with row-major
+    E8M0 scales as is (the quant key does not encode the scale layout)."""
+    kernel = getattr(getattr(linear, "quant_method", None), "kernel", None)
+    return (
+        get_input_quant_key(linear) == kMxfp8Dynamic
+        and isinstance(
+            kernel,
+            (
+                RocmDotScaledMxfp8LinearKernel,
+                AiterFlyDSLMxfp8LinearKernel,
+                AiterTritonMxfp8LinearKernel,
+            ),
+        )
+        and kernel.supports_quantized_input(linear)
+    )
+
 
 class DeepseekV4MLP(nn.Module):
+    # DeepSeek-V4.1 amd_kernels route `shared_expert` (akr_moe), set at load;
+    # it only serves the `mhc_ffn` epilogue, never `forward`.
+    akr: Any = None
+
     def __init__(
         self,
         hidden_size: int,
@@ -141,6 +200,9 @@ class DeepseekV4MLP(nn.Module):
         self._gateup = rocm_aiter_ops.is_enabled()
         # Block scale for the preshuffled gate_up weight; None = not preshuffled.
         self._gateup_scale: torch.Tensor | None = None
+        # Whether down_proj reads row-major MXFP8 as is; resolved on first use,
+        # after the weights are processed.
+        self._down_takes_mxfp8: bool | None = None
 
     def prepare_gateup_preshuffle(self) -> None:
         # B-preshuffle the gate_up_proj weight in place (single weight).
@@ -178,6 +240,7 @@ class DeepseekV4MLP(nn.Module):
 
     def forward(self, x):
         if self._gateup_scale is not None and x.dim() == 2:
+            # gate_up via fp8 group-quant (col-major) + B-preshuffle GEMM.
             x_fp8, x_scale = rocm_aiter_ops.group_fp8_quant(x, transpose_scale=True)
             gate_up = rocm_aiter_ops.gemm_a8w8_blockscale_bpreshuffle(
                 x_fp8,
@@ -187,8 +250,17 @@ class DeepseekV4MLP(nn.Module):
                 output_dtype=x.dtype,
             )
         else:
-            gate_up, _ = self.gate_up_proj(x)
-        x = self.act_fn(gate_up)
+            # The fused mHC seam may hand over x already quantized to MXFP8.
+            qa = mxfp8_input(x)
+            gate_up, _ = self.gate_up_proj(x if qa is None else qa)
+        if self._down_takes_mxfp8 is None:
+            self._down_takes_mxfp8 = self.down_proj.input_is_parallel and takes_rocm_mxfp8_input(self.down_proj)
+        if self._down_takes_mxfp8 and gate_up.dim() == 2 and gate_up.is_contiguous():
+            # One launch for the activation and down_proj's MXFP8 input quant.
+            values, scales = silu_and_mul_mxfp8(gate_up, getattr(self.act_fn, "swiglu_limit", None))
+            x = QuantizedActivation(values, scales, gate_up.dtype, values.shape, kMxfp8Dynamic)
+        else:
+            x = self.act_fn(gate_up)
         x, _ = self.down_proj(x)
         return x
 
@@ -388,7 +460,7 @@ class DeepseekV4HeterogeneousSharedRoutedExperts(RoutedExperts):
         quant_method = super()._get_quant_method(prefix, quant_config, moe_config)
         if not isinstance(quant_method, Mxfp4MoEMethod):
             raise ValueError("Heterogeneous fusion requires MXFP4 routed experts.")
-        return DeepseekV4HeterogeneousMxfp4MoEMethod(moe_config)
+        return DeepseekV4HeterogeneousMxfp4MoEMethod(moe_config, activation_key=quant_method.activation_key)
 
     @torch.no_grad()
     def prepare_heterogeneous_shared_expert(self) -> None:
@@ -461,9 +533,12 @@ class DeepseekV4HeterogeneousSharedRoutedExperts(RoutedExperts):
         ):
             raise RuntimeError("Heterogeneous shared weights were not prepared.")
 
+        quant_method = self.quant_method
+        assert isinstance(quant_method, DeepseekV4HeterogeneousMxfp4MoEMethod)
+        use_mxfp8 = quant_method.mxfp4_backend == Mxfp4MoeBackend.AITER_MXFP4_MXFP8
         if _use_heterogeneous_fhmoe(x.shape[0]):
             self._ensure_moe_quant_config_init()
-            quant_config = self.quant_method.moe_quant_config
+            quant_config = quant_method.moe_quant_config
             if quant_config is None:
                 raise RuntimeError("The routed MXFP4 config is unavailable.")
             return rocm_aiter_fused_experts(
@@ -484,7 +559,7 @@ class DeepseekV4HeterogeneousSharedRoutedExperts(RoutedExperts):
                 shared_w1_scale=self.shared_w1_scale,
                 shared_w2_scale=self.shared_w2_scale,
                 shared_expert_id=self.shared_expert_id,
-                **mxfp4_w4a16_extra_kwargs(quant_config, self.moe_config),
+                **mxfp4_w4a16_extra_kwargs(quant_config, self.moe_config, use_mxfp8=use_mxfp8),
             )
 
         shared_expert = self._shared_expert_ref()
@@ -508,12 +583,12 @@ class DeepseekV4HeterogeneousSharedRoutedExperts(RoutedExperts):
             quant_type=derive_aiter_quant_type(self._routed_quant_config),
             output_dtype=x.dtype,
             moe_sorting_dispatch_policy=rocm_aiter_ops.get_moe_dispatch_policy(),
-            **mxfp4_w4a16_extra_kwargs(self._routed_quant_config, self.moe_config),
+            **mxfp4_w4a16_extra_kwargs(self._routed_quant_config, self.moe_config, use_mxfp8=use_mxfp8),
         )
         return routed + shared_out
 
 
-def _validate_aiter_mega_moe_config(sonar_config: SonarConfig) -> None:
+def _validate_aiter_mega_moe_config(sonar_config: SonarConfig, supports_eplb: bool) -> None:
     parallel_config = sonar_config.parallel_config
     if not rocm_aiter_ops.is_fused_moe_enabled():
         raise ValueError(
@@ -540,14 +615,38 @@ def _validate_aiter_mega_moe_config(sonar_config: SonarConfig) -> None:
             "AITER MegaMoE runs on MoRI EPv1 shmem; add --all2all-backend mori (without SONAR_MORI_EP_V2=1)."
         )
     if parallel_config.enable_eplb:
-        raise NotImplementedError("AITER MegaMoE does not support EPLB.")
+        if not supports_eplb:
+            raise NotImplementedError("AITER MegaMoE supports EPLB only for DeepSeek V4.1.")
+        # Redundant slots are filled from EPLB's linear initial placement.
+        if parallel_config.expert_placement_strategy != "linear":
+            raise NotImplementedError("AITER MegaMoE with EPLB requires expert_placement_strategy='linear'.")
     if getattr(sonar_config.model_config.hf_config, "expert_dtype", "fp4") != "fp4":
         raise NotImplementedError("AITER MegaMoE only supports fp4 experts.")
+
+
+def _initial_placement_row(
+    parallel_config, prefix: str, num_logical: int, num_physical: int, ep_size: int
+) -> np.ndarray | None:
+    """The layer's row of the EPLB initial placement, None without one."""
+    plan = parallel_config.eplb_config.initial_placement
+    if not parallel_config.enable_eplb or not plan:
+        return None
+    return initial_placement.load(initial_placement.resolve(plan)).row(
+        extract_layer_index(prefix), num_logical, num_physical, ep_size
+    )
 
 
 class DeepseekV4MoE(nn.Module):
     # None: use the padding Sonar added.
     experts_intermediate_pad: int | None = None
+    # Whether the model registers this layer's MegaMoE experts with EPLB.
+    supports_eplb: bool = False
+    # DeepSeek-V4.1 amd_kernels routes `router` / `draft_router` (akr_moe):
+    # the `moe.prepare_router_topk` handle, set at load.
+    akr_router: Any = None
+    # Set at load while any of those MoE routes is on: the shared expert runs
+    # after the routed experts on the same stream.
+    akr_serial_shared: bool = False
 
     def __init__(
         self,
@@ -669,18 +768,36 @@ class DeepseekV4MoE(nn.Module):
                 prefix=f"{prefix}.shared_experts",
             )
 
-        self.tp_rank = get_tensor_model_parallel_rank()
         assert config.n_routed_experts % self.tp_size == 0
-
         self.n_local_experts = config.n_routed_experts // self.tp_size
-        self.experts_start_idx = self.tp_rank * self.n_local_experts
-        self.experts_end_idx = self.experts_start_idx + self.n_local_experts
 
         if self.use_mega_moe:
-            _validate_aiter_mega_moe_config(sonar_config)
+            parallel_config = sonar_config.parallel_config
+            _validate_aiter_mega_moe_config(sonar_config, self.supports_eplb)
+            ep_size = get_ep_group().world_size
+            self.n_logical_experts = config.n_routed_experts
+            self.n_redundant_experts = (
+                parallel_config.eplb_config.num_redundant_experts if parallel_config.enable_eplb else 0
+            )
+            self.n_physical_experts = self.n_logical_experts + self.n_redundant_experts
+            if self.n_physical_experts % ep_size != 0:
+                raise ValueError(
+                    f"AITER MegaMoE needs n_physical_experts="
+                    f"{self.n_physical_experts} divisible by ep_size={ep_size}; "
+                    "adjust num_redundant_experts."
+                )
+            self.n_local_physical_experts = self.n_physical_experts // ep_size
             self.experts = DeepseekV4AiterMegaMoEExperts(
                 sonar_config,
-                num_experts=config.n_routed_experts,
+                num_experts=self.n_physical_experts,
+                num_logical_experts=self.n_logical_experts,
+                phys2log=_initial_placement_row(
+                    parallel_config,
+                    prefix,
+                    self.n_logical_experts,
+                    self.n_physical_experts,
+                    ep_size,
+                ),
                 top_k=config.num_experts_per_tok,
                 hidden_size=config.hidden_size,
                 intermediate_size=config.moe_intermediate_size,
@@ -735,7 +852,12 @@ class DeepseekV4MoE(nn.Module):
             ),
         )
 
-    def forward(self, hidden_states: torch.Tensor, input_ids: torch.Tensor | None = None) -> torch.Tensor:
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        input_ids: torch.Tensor | None = None,
+        x_quant: QuantizedActivation | None = None,
+    ) -> torch.Tensor:
         if self.gate.tid2eid is not None and input_ids is None:
             raise ValueError("DeepSeek V4 hash MoE routing requires input_ids.")
         if self.gate.bias_vl is not None and input_ids is None:
@@ -743,7 +865,7 @@ class DeepseekV4MoE(nn.Module):
 
         org_shape = hidden_states.shape
         if self.use_mega_moe:
-            return self._forward_mega_moe(hidden_states, input_ids).view(org_shape)
+            return self._forward_mega_moe(hidden_states, input_ids, x_quant).view(org_shape)
         final_hidden_states = self.experts(
             hidden_states=hidden_states,
             router_logits=hidden_states,
@@ -752,16 +874,25 @@ class DeepseekV4MoE(nn.Module):
 
         return final_hidden_states.view(org_shape)
 
-    def _forward_mega_moe(self, hidden_states: torch.Tensor, input_ids: torch.Tensor | None) -> torch.Tensor:
+    def _forward_mega_moe(
+        self,
+        hidden_states: torch.Tensor,
+        input_ids: torch.Tensor | None,
+        x_quant: QuantizedActivation | None = None,
+    ) -> torch.Tensor:
         shared_experts = self.shared_experts
         if shared_experts is None:
-            return self._forward_mega_moe_routed(hidden_states, input_ids)
+            return self._forward_mega_moe_routed(hidden_states, input_ids, x_quant)
         events = self.shared_experts_events
-        if events is None or hidden_states.shape[0] > envs.SONAR_SHARED_EXPERTS_STREAM_TOKEN_THRESHOLD:
-            return self._forward_mega_moe_routed(hidden_states, input_ids) + shared_experts(hidden_states)
+        if (
+            events is None
+            or hidden_states.shape[0] > envs.SONAR_SHARED_EXPERTS_STREAM_TOKEN_THRESHOLD
+            or self.akr_serial_shared
+        ):
+            return self._forward_mega_moe_routed(hidden_states, input_ids, x_quant) + shared_experts(hidden_states)
         # The unfused shared expert overlaps router + MegaMoE in small steps.
         routed, shared = maybe_execute_in_parallel(
-            fn0=lambda: self._forward_mega_moe_routed(hidden_states, input_ids),
+            fn0=lambda: self._forward_mega_moe_routed(hidden_states, input_ids, x_quant),
             fn1=lambda: shared_experts(hidden_states),
             event0=events[0],
             event1=events[1],
@@ -769,22 +900,40 @@ class DeepseekV4MoE(nn.Module):
         )
         return routed + shared
 
-    def _forward_mega_moe_routed(self, hidden_states: torch.Tensor, input_ids: torch.Tensor | None) -> torch.Tensor:
-        router_logits, _ = self.gate(hidden_states)
-        topk_weights, topk_ids = fused_topk_bias(
-            hidden_states=hidden_states,
-            gating_output=router_logits,
-            scoring_func=self.scoring_func,
-            e_score_correction_bias=self.gate.e_score_correction_bias,
-            topk=self.n_activated_experts,
-            renormalize=self.renormalize,
-            input_tokens=input_ids,
-            hash_indices_table=self.gate.tid2eid,
-            routed_scaling_factor=self.routed_scaling_factor,
-            bias_vl=self.gate.bias_vl,
-            image_sentinel_lo=self.image_sentinel_lo,
-        )
-        return self.experts(hidden_states, topk_weights, topk_ids)
+    def _forward_mega_moe_routed(
+        self,
+        hidden_states: torch.Tensor,
+        input_ids: torch.Tensor | None,
+        x_quant: QuantizedActivation | None = None,
+    ) -> torch.Tensor:
+        topk = None
+        placed = False
+        if self.akr_router is not None:
+            from sonar.models.deepseek_v41.amd import akr_moe
+
+            # amd_kernels route `router` / `draft_router` (moe.router_topk)
+            routed = akr_moe.router_topk(self, hidden_states)
+            if routed is not None:
+                topk, placed = routed[:2], routed[2]
+        if topk is None:
+            router_logits, _ = self.gate(hidden_states)
+            topk = fused_topk_bias(
+                hidden_states=hidden_states,
+                gating_output=router_logits,
+                scoring_func=self.scoring_func,
+                e_score_correction_bias=self.gate.e_score_correction_bias,
+                topk=self.n_activated_experts,
+                renormalize=self.renormalize,
+                input_tokens=input_ids,
+                hash_indices_table=self.gate.tid2eid,
+                routed_scaling_factor=self.routed_scaling_factor,
+                bias_vl=self.gate.bias_vl,
+                image_sentinel_lo=self.image_sentinel_lo,
+            )
+        topk_weights, topk_ids = topk
+        if x_quant is None:
+            return self.experts(hidden_states, topk_weights, topk_ids, placed=placed)
+        return self.experts(hidden_states, topk_weights, topk_ids, x_quant, placed=placed)
 
 
 # Hidden sizes supported by AITER mhc_pre_big_fuse_rmsnorm.
@@ -1032,7 +1181,7 @@ class DeepseekV4DecoderLayer(nn.Module):
         return self._forward_fused_post_pre(x, positions, input_ids, post_mix, res_mix, residual)
 
 
-class DeepseekV4Model(nn.Module):
+class DeepseekV4Model(nn.Module, EagleModelMixin):
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = ""):
         super().__init__()
 
@@ -1162,7 +1311,19 @@ class DeepseekV4Model(nn.Module):
             hidden_states = intermediate_tensors["hidden_states"]
 
         residual, post_mix, res_mix = None, None, None
-        for layer in islice(self.layers, self.start_layer, self.end_layer):
+        # EAGLE3 / DSpark / DFlash aux hidden states: reconstructed (post-mhc)
+        # hidden state at the configured target layers, averaged over the
+        # hc_mult streams to [T, hidden_size]. Empty unless a draft model set
+        # aux_hidden_state_layers.
+        aux_hidden_states: list[torch.Tensor] = []
+        # On the fused path the final layer's hc_post output is reused below
+        # (avoids computing hc_post twice when the last layer is also an aux
+        # layer).
+        final_aux_recon: torch.Tensor | None = None
+        for idx, layer in enumerate(
+            islice(self.layers, self.start_layer, self.end_layer),
+            start=self.start_layer,
+        ):
             hidden_states, residual, post_mix, res_mix = layer(
                 hidden_states,
                 positions,
@@ -1171,8 +1332,23 @@ class DeepseekV4Model(nn.Module):
                 res_mix,
                 residual,
             )
+            if (idx + 1) in self.aux_hidden_state_layers:
+                # On the unfused path the layer already applied hc_post,
+                # so hidden_states is the reconstructed stream; on the fused
+                # path reconstruct it via hc_post before averaging.
+                if layer.use_fused_mhc:
+                    aux_recon = layer.hc_post(hidden_states, residual, post_mix, res_mix)
+                    final_aux_recon = aux_recon
+                else:
+                    aux_recon = hidden_states
+                aux_hidden_states.append(aux_recon.mean(dim=1))
         if layer is not None and layer.use_fused_mhc:
-            hidden_states = layer.hc_post(hidden_states, residual, post_mix, res_mix)
+            # Reuse the last layer's hc_post output if it was already computed
+            # for the aux hidden state above; otherwise compute it now.
+            if final_aux_recon is not None and self.end_layer in self.aux_hidden_state_layers:
+                hidden_states = final_aux_recon
+            else:
+                hidden_states = layer.hc_post(hidden_states, residual, post_mix, res_mix)
 
         if not get_pp_group().is_last_rank:
             return IntermediateTensors({"hidden_states": hidden_states})
@@ -1194,6 +1370,8 @@ class DeepseekV4Model(nn.Module):
             self.hc_eps,
         )
         hidden_states = self.norm(hidden_states)
+        if len(aux_hidden_states) > 0:
+            return hidden_states, aux_hidden_states
         return hidden_states
 
     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
@@ -1221,8 +1399,15 @@ class DeepseekV4Model(nn.Module):
         # Pre-compute expert mapping ONCE.
         expert_mapping = self.get_expert_mapping()
 
+        # Use each MoE's own per-layer fusion decision (computed with its prefix
+        # at init) as the single source of truth, so the redirect below cannot
+        # diverge from how the module was built if per-layer quantization ever
+        # mixes fused and non-fused layers.
         fuse_by_layer = self.fused_shared_expert_layers
         n_routed = self.config.n_routed_experts
+        # The redirect below maps the single shared-expert tensor group to one
+        # appended slot; multiple shared experts would need per-expert slicing
+        # (see deepseek_v2.py). DeepSeek-V4 has n_shared_experts == 1.
         if fuse_by_layer and self.config.n_shared_experts != 1:
             raise NotImplementedError(
                 "deepseek-v4 fused shared-expert loading supports only "
@@ -1230,6 +1415,10 @@ class DeepseekV4Model(nn.Module):
             )
 
         for name, loaded_weight in weights:
+            # Shared-expert fusion: redirect ``.ffn.shared_experts.w{1,2,3}``
+            # into appended routed-expert slot ``.ffn.experts.{n_routed}``
+            # so the MXFP4-quantized shared expert loads through the routed
+            # expert loader (grouped GEMM). Single shared expert only.
             name = _redirect_shared_expert_name(name, fuse_by_layer, n_routed)
 
             for param_name, weight_name, shard_id in stacked_params_mapping:
@@ -1296,6 +1485,9 @@ class DeepseekV4Model(nn.Module):
     def get_expert_mapping(self) -> list[tuple[str, str, int, str]]:
         # Params for weights, fp8 weight scales, fp8 activation scales
         # (param_name, weight_name, expert_id, shard_id)
+        # When fusing shared experts, include the appended slots
+        # (ids n_routed_experts .. n_routed_experts + n_shared - 1) so the
+        # redirected shared-expert weights route through the expert loader.
         n_shared = getattr(self.config, "n_shared_experts", 0) or 0
         num_experts = self.config.n_routed_experts + (n_shared if self.fused_shared_expert_layers else 0)
         return fused_moe_make_expert_params_mapping(
@@ -1370,7 +1562,13 @@ def _make_deepseek_v4_weights_mapper(expert_dtype: str, fuse_shared_experts: boo
     )
 
 
-class DeepseekV4ForCausalLM(nn.Module, SupportsPP):
+def _swa_replay_model_state_cls():
+    from sonar.models.deepseek_v41.nvidia.model_state import DeepseekV41ModelState
+
+    return DeepseekV41ModelState
+
+
+class DeepseekV4ForCausalLM(nn.Module, SupportsPP, SupportsEagle3):
     model_cls = DeepseekV4Model
 
     # Default mapper assumes the original FP4-expert checkpoint layout.
@@ -1405,6 +1603,14 @@ class DeepseekV4ForCausalLM(nn.Module, SupportsPP):
         self.make_empty_intermediate_tensors = (  # type: ignore[method-assign]
             self.model.make_empty_intermediate_tensors
         )
+        # SWA replay (UMBP on ROCm) needs the replay-aware model state: it
+        # passes replay_start to the SWA metadata and pads the replayed slots
+        # of the prefix-cached groups so their restored KV is not rewritten.
+        if dsv4_swa_replay_enabled(sonar_config):
+            self.get_model_state_cls = _swa_replay_model_state_cls
+
+    # No engram lookback; read by the replay model state.
+    token_lookback_depth = 0
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.model.embed_input_ids(input_ids)

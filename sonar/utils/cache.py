@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-from collections import UserDict
+from collections import OrderedDict, UserDict
 from collections.abc import Callable, Hashable, Iterator, KeysView, Mapping
 from types import MappingProxyType
 from typing import NamedTuple, TypeVar, cast, overload
@@ -49,6 +49,10 @@ class CacheInfo(NamedTuple):
 
 
 class LRUCache(cachetools.LRUCache[_K, _V]):
+    # cachetools exposes no public lookup that preserves recency.
+    _Cache__data: dict[_K, _V]
+    _LRUCache__order: OrderedDict[_K, None]
+
     def __init__(self, capacity: float, getsizeof: Callable[[_V], float] | None = None):
         super().__init__(capacity, getsizeof)
 
@@ -81,14 +85,14 @@ class LRUCache(cachetools.LRUCache[_K, _V]):
     def cache(self) -> Mapping[_K, _V]:
         """Return the internal cache dictionary in order (read-only)."""
         return _MappingOrderCacheView(
-            self._Cache__data,  # type: ignore
+            self._Cache__data,
             self.order,
         )
 
     @property
     def order(self) -> Mapping[_K, None]:
         """Return the internal order dictionary (read-only)."""
-        return MappingProxyType(self._LRUCache__order)  # type: ignore
+        return MappingProxyType(self._LRUCache__order)
 
     @property
     def capacity(self) -> float:
@@ -118,7 +122,7 @@ class LRUCache(cachetools.LRUCache[_K, _V]):
 
     def touch(self, key: _K) -> None:
         if key in self:
-            self._LRUCache__order.move_to_end(key)  # type: ignore
+            self._LRUCache__order.move_to_end(key)
 
     @overload
     def peek(self, key: _K, /) -> _V | None: ...
@@ -128,7 +132,7 @@ class LRUCache(cachetools.LRUCache[_K, _V]):
 
     def peek(self, key: _K, /, default: _V | _T | None = None) -> _V | _T | None:
         """Look up a value without copying the cache or updating order or stats."""
-        return self._Cache__data.get(key, default)  # type: ignore
+        return self._Cache__data.get(key, default)
 
     @overload
     def get(self, key: _K, /) -> _V | None: ...

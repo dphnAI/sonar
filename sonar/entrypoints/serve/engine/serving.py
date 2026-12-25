@@ -68,18 +68,19 @@ class BaseServing:
             if isinstance(load_result, ErrorResponse) and load_result.error.code == HTTPStatus.BAD_REQUEST.value:
                 error_response = load_result
 
+        model_name = request.model
+        if model_name and len(model_name) > 256:
+            model_name = model_name[:256] + "..."
         served_names = ", ".join(model.name for model in self.models.base_model_paths)
         return error_response or self.create_error_response(
-            message=(f"The model `{request.model}` does not exist. Valid aliases: {served_names}."),
+            message=(f"The model `{model_name}` does not exist. Valid aliases: {served_names}."),
             err_type="NotFoundError",
             status_code=HTTPStatus.NOT_FOUND,
             param="model",
         )
 
     def _is_model_supported(self, model_name: str | None) -> bool:
-        if not model_name:
-            return True
-        if envs.SONAR_SKIP_MODEL_NAME_VALIDATION:
+        if not model_name or self.models.skip_model_name_validation:
             return True
         return self.models.is_base_model(model_name)
 
@@ -129,6 +130,21 @@ class BaseServing:
             return req_id
 
         return random_uuid() if default is None else default
+
+    @staticmethod
+    def _get_data_parallel_rank(raw_request: Request | None) -> int | None:
+        """Pulls the data parallel rank from a header, if provided."""
+        if raw_request is None:
+            return None
+
+        rank_str = raw_request.headers.get("X-data-parallel-rank")
+        if rank_str is None:
+            return None
+
+        try:
+            return int(rank_str)
+        except ValueError:
+            return None
 
     def _get_message_types(self, request: AnyRequest | AnyPoolingRequest) -> set[str]:
         """Retrieve the set of types from message content dicts up

@@ -47,6 +47,7 @@ from sonar.distributed.device_communicators.shm_broadcast import (
 )
 from sonar.logger import init_logger
 from sonar.platforms import current_platform
+from sonar.utils.host_memory import register_host_range, unregister_host_range
 
 logger = init_logger(__name__)
 
@@ -212,8 +213,8 @@ class ShmTensorArena:
             buf = self.shared_memory.buf
             assert buf is not None
             ptr = ctypes.addressof(ctypes.c_char.from_buffer(buf))
-            ret = current_platform.cudart().cudaHostRegister(ptr, self.total_bytes, 0)
-            self._pinned = int(ret) == 0
+            ret = register_host_range(ptr, self.total_bytes)
+            self._pinned = ret == 0
             if self._pinned:
                 self._pinned_ptr = ptr
             logger.info(
@@ -233,7 +234,7 @@ class ShmTensorArena:
             return
         self._pinned = False
         with suppress(Exception):
-            current_platform.cudart().cudaHostUnregister(self._pinned_ptr)
+            unregister_host_range(self._pinned_ptr)
 
     def get_tensor(self, idx: int, nbytes: int, dtype: torch.dtype, shape: tuple[int, ...]) -> torch.Tensor:
         """Zero-copy view of a slot as a tensor. The slot is queued for

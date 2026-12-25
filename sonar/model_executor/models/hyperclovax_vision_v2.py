@@ -21,6 +21,7 @@ from sonar.config import SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.forward_context import set_forward_context
 from sonar.inputs import MultiModalDataDict
+from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import (
     MultiModalFieldConfig,
@@ -356,6 +357,8 @@ class HCXVisionV2ForCausalLM(nn.Module, SupportsMultiModal, SupportsPP):
     Uses Qwen2.5 Vision Transformer as the vision encoder.
     """
 
+    supports_mm_device_do_normalize = True
+
     packed_modules_mapping = {
         "qkv_proj": ["q_proj", "k_proj", "v_proj"],
         "gate_up_proj": ["gate_proj", "up_proj"],
@@ -417,6 +420,7 @@ class HCXVisionV2ForCausalLM(nn.Module, SupportsMultiModal, SupportsPP):
         with self._mark_tower_model(sonar_config, {"image", "video"}):
             self.visual = Qwen2_5_VisionTransformer(
                 vision_config=vision_config,
+                input_norm=build_mm_input_norm(sonar_config.model_config),
                 norm_eps=getattr(config, "rms_norm_eps", 1e-6),
                 quant_config=quant_config,
                 prefix=maybe_prefix(prefix, "visual"),

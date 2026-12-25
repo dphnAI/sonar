@@ -113,7 +113,7 @@ def test_ag_rs_dispatch_and_combine_use_dp_pcp_sizes(monkeypatch, enable_ep):
         lambda: SimpleNamespace(dp_metadata=metadata),
     )
     with metadata.sp_local_sizes(1, pcp_size=2, use_ep=enable_ep):
-        hidden_states, _, _ = manager.dispatch(
+        hidden_states, *_ = manager.dispatch(
             torch.tensor(local_tokens),
             torch.ones(len(local_tokens)),
             torch.zeros(len(local_tokens)),
@@ -126,16 +126,21 @@ def test_ag_rs_dispatch_and_combine_use_dp_pcp_sizes(monkeypatch, enable_ep):
 
 @pytest.mark.parametrize("slots", [[3, 4], [3, 4, -1, -1, -1, -1]])
 @pytest.mark.parametrize("rope_width", [0, 1])
-def test_decode_cache_write_ignores_dp_padding(slots, rope_width):
+def test_decode_cache_write_ignores_dp_padding(monkeypatch, slots, rope_width):
+    def unexpected_gather():
+        pytest.fail("non-partitioned forward must not gather PCP cache inputs")
+
+    monkeypatch.setattr("sonar.v1.attention.ops.pcp.get_pcp_group", unexpected_gather)
     kv = torch.arange(12).reshape(6, 2)
     pe = torch.arange(6 * rope_width).reshape(6, 1, rope_width)
     slots = torch.tensor(slots)
     cache_kv, cache_pe, cache_slots = maybe_gather_mla_latent_cache_inputs(
-        kv, pe, slots, num_decode_tokens=2, use_pcp=True
+        kv, pe, slots, num_decode_tokens=2, pcp_partitioned=False
     )
-    torch.testing.assert_close(cache_kv, kv[:2])
-    torch.testing.assert_close(cache_pe, pe[:2])
-    torch.testing.assert_close(cache_slots, slots[:2])
+    expected_len = slots.shape[0]
+    torch.testing.assert_close(cache_kv, kv[:expected_len])
+    torch.testing.assert_close(cache_pe, pe[:expected_len])
+    torch.testing.assert_close(cache_slots, slots)
 
 
 @pytest.mark.parametrize("rope_width", [0, 1])
@@ -154,9 +159,10 @@ def test_expanded_slot_mapping_keeps_pcp_prefill_padding(monkeypatch, rope_width
     pe = torch.zeros(3, 1, rope_width)
     slots = torch.tensor([3, 4, 8, 3, 4, -1])
     cache_kv, cache_pe, cache_slots = maybe_gather_mla_latent_cache_inputs(
-        kv, pe, slots, num_decode_tokens=2, use_pcp=True
+        kv, pe, slots, num_decode_tokens=2, pcp_partitioned=True
     )
     assert calls == [1, 1]
     assert cache_kv.shape == (4, 2)
     assert cache_pe.shape == (4, 1, rope_width)
+    assert cache_slots is not None
     assert cache_slots.tolist() == [3, 4, 8, -1]

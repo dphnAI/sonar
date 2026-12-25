@@ -949,7 +949,7 @@ guide: |
   ```bash
   export SONAR_ROCM_USE_AITER=1
 
-  sonar run deepseek-ai/DeepSeek-V4-Pro \
+  sonar serve deepseek-ai/DeepSeek-V4-Pro \
     --host localhost \
     --port 8001 \
     --dtype auto \
@@ -1005,7 +1005,7 @@ guide: |
     `mooncake_master` coordinates the pool; across 2+ instances, GPU workers share it for
     cross-instance prefix reuse. Install from the extra-install block above; see the [Mooncake docs](https://kvcache-ai.github.io/Mooncake/).
   - **LMCache** — `LMCacheMPConnector`: a node-local KV pool served by a
-    companion `lmcache server` process, launched before `sonar run`.
+    companion `lmcache server` process, launched before `sonar serve`.
     Single-node strategies only. Install from the extra-install block above; see the [LMCache docs](https://docs.lmcache.ai/).
 
   ## Agentic serving on GB200/GB300 (DSpark)
@@ -1322,7 +1322,7 @@ guide: |
   export SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=1
   export SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=INT4
 
-  sonar run deepseek-ai/DeepSeek-V4-Pro \
+  sonar serve deepseek-ai/DeepSeek-V4-Pro \
     --port "${PORT:-8000}" \
     --tensor-parallel-size 8 \
     --data-parallel-size 1 \
@@ -1372,7 +1372,7 @@ guide: |
   ```bash
   CONC=32
 
-  sonar bench run \
+  sonar bench serve \
     --model deepseek-ai/DeepSeek-V4-Pro \
     --host localhost \
     --port "${PORT:-8000}" \

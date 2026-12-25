@@ -243,4 +243,4 @@ from sonar.platforms import current_platform  # noqa: E402
 if current_platform.is_cpu():
     import sonar.model_executor.layers.mamba.ops.cpu.mamba_ssm as cpu_mamba_ssm
 
-    _mamba_chunk_scan_combined_fwd = cpu_mamba_ssm._mamba_chunk_scan_combined_fwd_cpu  # type: ignore
+    _mamba_chunk_scan_combined_fwd = cpu_mamba_ssm._mamba_chunk_scan_combined_fwd_cpu

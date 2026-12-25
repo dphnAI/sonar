@@ -21,7 +21,7 @@ from sonar.v1.sample.logits_processor import LogitsProcessors
 from sonar.v1.sample.metadata import SamplingMetadata
 from sonar.v1.sample.ops import SamplingOps
 from sonar.v1.sample.ops.temperatures import apply_all_temperatures
-from sonar.v1.sample.ops.topk_topp_sampler import apply_top_k_top_p
+from sonar.v1.worker.gpu.sample.topk_topp_sampler import apply_top_k_top_p
 
 if TYPE_CHECKING:
     # Annotation-only: the standalone CPU runner reuses this module without

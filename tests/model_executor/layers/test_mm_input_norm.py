@@ -482,7 +482,6 @@ class TestFusedMMInputNormConstruction:
         config = SonarConfig(
             compilation_config=CompilationConfig(
                 mode=CompilationMode.SONAR_COMPILE,
-                compile_mm_encoder=True,
                 custom_ops=["none"],
             )
         )

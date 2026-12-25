@@ -43,7 +43,7 @@ from sonar.v1.attention.backends.utils import (
     resolve_kv_cache_layout,
 )
 from sonar.v1.kv_cache_interface import (
-    FullAttentionSpec,
+    AttentionSpec,
     KVCacheLayout,
     KVCacheTensor,
     compute_layer_kv_cache_shape_bytes,
@@ -227,7 +227,7 @@ def _create_backend_impl(
         kv_cache_dtype=config.kv_cache_dtype,
     )
 
-    kv_cache_spec = FullAttentionSpec(
+    kv_cache_spec = AttentionSpec(
         block_size=config.block_size,
         num_kv_heads=config.num_kv_heads,
         head_size=config.head_dim,
@@ -241,7 +241,7 @@ def _create_backend_impl(
 
 def _create_metadata_builder(
     backend_class,
-    kv_cache_spec: FullAttentionSpec,
+    kv_cache_spec: AttentionSpec,
     sonar_config: SonarConfig,
     device: torch.device,
     backend_name: str = "",
@@ -324,14 +324,14 @@ def _create_input_tensors(
     return q_list, k_list, v_list
 
 
-def _kv_cache_spec(config: BenchmarkConfig, dtype: torch.dtype) -> FullAttentionSpec:
+def _kv_cache_spec(config: BenchmarkConfig, dtype: torch.dtype) -> AttentionSpec:
     if config.kv_cache_dtype == "auto":
         cache_dtype = dtype
     elif config.kv_cache_dtype.startswith("fp8"):
         cache_dtype = current_platform.fp8_dtype()
     else:
         cache_dtype = STR_DTYPE_TO_TORCH_DTYPE[config.kv_cache_dtype]
-    return FullAttentionSpec(
+    return AttentionSpec(
         block_size=config.block_size,
         num_kv_heads=config.num_kv_heads,
         head_size=config.head_dim,
@@ -396,7 +396,11 @@ def _run_single_benchmark(
     """
     total_q = q_list[0].shape[0]
     v_dim = config.v_head_dim if config.v_head_dim is not None else config.head_dim
-    out = torch.empty(total_q, config.num_q_heads, v_dim, device=device, dtype=dtype)
+    # One output per layer, like the inputs: a single buffer rewritten by every
+    # layer would stay in the cache and its writes would not reach DRAM.
+    out_list = [
+        torch.empty(total_q, config.num_q_heads, v_dim, device=device, dtype=dtype) for _ in range(config.num_layers)
+    ]
 
     def benchmark_fn():
         for i in range(config.num_layers):
@@ -407,7 +411,7 @@ def _run_single_benchmark(
                 v_list[i],
                 cache_list[i],
                 attn_metadata,
-                output=out,
+                output=out_list[i],
             )
 
     if config.ncu_profile:

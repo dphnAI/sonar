@@ -32,7 +32,7 @@ import time
 import requests
 from openai import OpenAI
 
-BASE_URL = "http://localhost:8000"
+BASE_URL = "http://localhost:2242"
 MODEL_NAME = "facebook/opt-125m"
 PAUSE_DURATION = 3.0
 

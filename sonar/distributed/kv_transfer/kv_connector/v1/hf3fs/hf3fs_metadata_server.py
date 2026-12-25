@@ -7,11 +7,12 @@ import logging
 import threading
 from abc import ABC, abstractmethod
 from dataclasses import dataclass
+from typing import Any
 
-import orjson
+import meteorjson
 import requests
 from fastapi import FastAPI, HTTPException, Request, Response
-from fastapi.responses import ORJSONResponse
+from fastapi.responses import JSONResponse
 from requests.adapters import HTTPAdapter
 from urllib3.util.retry import Retry
 
@@ -19,7 +20,7 @@ logging.basicConfig(level=logging.INFO, format="%(asctime)s - %(levelname)s - %(
 logger = logging.getLogger(__name__)
 
 
-@dataclass
+@dataclass(slots=True)
 class RankFileMetadata:
     """Manages file page allocation for a single rank."""
 
@@ -47,7 +48,7 @@ class RankFileMetadata:
         return len(self.free_pages)
 
 
-@dataclass
+@dataclass(slots=True)
 class KeyMetadata:
     """Manages metadata for a single key across multiple ranks."""
 
@@ -227,18 +228,23 @@ class GlobalMetadataState:
             return results
 
 
+class _MetadataJSONResponse(JSONResponse):
+    def render(self, content: Any) -> bytes:
+        return meteorjson.dumps(content, option=meteorjson.OPT_NON_STR_KEYS | meteorjson.OPT_SERIALIZE_NUMPY)
+
+
 class Hf3fsMetadataServer:
     """HF3FS Metadata Server with improved key-based organization."""
 
     def __init__(self, persistence_path: str | None = None, save_interval: int = 60):
         self.state = GlobalMetadataState()
-        self.app = FastAPI(default_response_class=ORJSONResponse)
+        self.app = FastAPI(default_response_class=_MetadataJSONResponse)
         self._setup_routes()
 
     async def _read_json(self, request: Request) -> dict:
-        """Parse request JSON using orjson."""
+        """Parse the request body as JSON."""
         body = await request.body()
-        return orjson.loads(body)
+        return meteorjson.loads(body)
 
     def _setup_routes(self):
         """Setup FastAPI routes for new API design."""
@@ -256,11 +262,11 @@ class Hf3fsMetadataServer:
         num_pages = data.get("num_pages", 0)
 
         if role == "scheduler":
-            return ORJSONResponse({"message": "Scheduler role does not require initialization"})
+            return _MetadataJSONResponse({"message": "Scheduler role does not require initialization"})
 
         if role == "worker" and num_pages > 0:
             self.state.initialize_rank(rank, num_pages)
-            return ORJSONResponse({"message": f"Rank {rank} initialized with {num_pages} pages"})
+            return _MetadataJSONResponse({"message": f"Rank {rank} initialized with {num_pages} pages"})
         else:
             raise HTTPException(status_code=400, detail="Invalid initialization parameters")
 
@@ -280,7 +286,7 @@ class Hf3fsMetadataServer:
 
             # Convert results to response format
             response = {"rank": rank, "results": list(results.items())}
-            return ORJSONResponse(response)
+            return _MetadataJSONResponse(response)
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Allocation failed: {str(e)}") from e
 
@@ -317,7 +323,7 @@ class Hf3fsMetadataServer:
 
         try:
             exists_results = self.state.batch_key_exists(keys)
-            return ORJSONResponse({"exists": exists_results})
+            return _MetadataJSONResponse({"exists": exists_results})
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Key existence check failed: {str(e)}") from e
 
@@ -334,7 +340,7 @@ class Hf3fsMetadataServer:
         try:
             # Get key locations
             locations = self.state.get_key_locations(rank, keys)
-            return ORJSONResponse({"locations": locations})
+            return _MetadataJSONResponse({"locations": locations})
         except Exception as e:
             raise HTTPException(status_code=500, detail=f"Failed to get key locations: {str(e)}") from e
 
@@ -407,13 +413,13 @@ class Hf3fsGlobalMetadataClient(Hf3fsMetadataInterface):
         try:
             url = f"{self.base_url}/{endpoint}"
             headers = {"Content-Type": "application/json"}
-            payload = orjson.dumps(json_data)
+            payload = meteorjson.dumps(json_data)
             response = self._session.post(url, data=payload, headers=headers)
             response.raise_for_status()
 
             if response.status_code == 204 or not response.content:
                 return {}
-            return orjson.loads(response.content)
+            return meteorjson.loads(response.content)
         except requests.exceptions.RequestException as e:
             logger.error("Failed to POST to %s after retries: %s", endpoint, e)
             raise RuntimeError(f"Failed to connect to metadata server: {e}") from e

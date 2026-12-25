@@ -99,7 +99,7 @@ guide: |
   Basic TP4:
 
   ```bash
-  sonar run XiaomiMiMo/MiMo-V2-Flash \
+  sonar serve XiaomiMiMo/MiMo-V2-Flash \
     --host 0.0.0.0 --port 9001 --seed 1024 \
     --served-model-name mimo_v2_flash \
     --tensor-parallel-size 4 \
@@ -110,7 +110,7 @@ guide: |
   With tool calling + reasoning:
 
   ```bash
-  sonar run XiaomiMiMo/MiMo-V2-Flash \
+  sonar serve XiaomiMiMo/MiMo-V2-Flash \
     --tensor-parallel-size 4 --trust-remote-code \
     --tool-call-parser mimo \
     --reasoning-parser qwen3 \
@@ -121,7 +121,7 @@ guide: |
   DP + TP + EP:
 
   ```bash
-  sonar run XiaomiMiMo/MiMo-V2-Flash \
+  sonar serve XiaomiMiMo/MiMo-V2-Flash \
     --data-parallel-size 2 \
     --tensor-parallel-size 4 \
     --enable-expert-parallel \
@@ -134,7 +134,7 @@ guide: |
 
   ```bash
   export SONAR_ROCM_USE_AITER=0
-  sonar run XiaomiMiMo/MiMo-V2-Flash --tensor-parallel-size 4 \
+  sonar serve XiaomiMiMo/MiMo-V2-Flash --tensor-parallel-size 4 \
     --trust-remote-code --generation-config sonar
   ```
 
@@ -159,7 +159,7 @@ guide: |
   ## Benchmarking
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --model XiaomiMiMo/MiMo-V2-Flash \
     --dataset-name random --random-input-len 8000 --random-output-len 1000 \
     --request-rate 3 --num-prompts 1800 --ignore-eos

@@ -13,12 +13,13 @@ from sonar.config.compilation import (
 from sonar.config.device import DeviceConfig
 from sonar.config.diffusion import DiffusionConfig
 from sonar.config.dphn import DphnNetworkConfig
+from sonar.config.ec_events import ECEventsConfig
 from sonar.config.ec_manager_config import EncoderCacheManagerConfig
 from sonar.config.ec_transfer import ECTransferConfig
 from sonar.config.engram import EngramConfig
 from sonar.config.fault_tolerance import FaultToleranceConfig
 from sonar.config.kernel import KernelConfig
-from sonar.config.kv_events import KVEventsConfig
+from sonar.config.kv_events import KVEventsConfig, PublisherConfig
 from sonar.config.kv_transfer import KVTransferConfig
 from sonar.config.load import LoadConfig
 from sonar.config.logging import LoggingConfig
@@ -30,6 +31,7 @@ from sonar.config.model import (
     str_dtype_to_torch_dtype,
     try_match_architecture_defaults,
 )
+from sonar.config.model_share import ModelShareConfig
 from sonar.config.multimodal import MultiModalConfig
 from sonar.config.observability import ObservabilityConfig
 from sonar.config.offload import (
@@ -88,6 +90,8 @@ __all__ = [
     "DiffusionConfig",
     # From sonar.config.dphn
     "DphnNetworkConfig",
+    # From sonar.config.ec_events
+    "ECEventsConfig",
     # From sonar.config.ec_manager_config
     "EncoderCacheManagerConfig",
     # From sonar.config.ec_transfer
@@ -98,6 +102,7 @@ __all__ = [
     "KernelConfig",
     # From sonar.config.kv_events
     "KVEventsConfig",
+    "PublisherConfig",
     # From sonar.config.kv_transfer
     "KVTransferConfig",
     # From sonar.config.load
@@ -113,6 +118,8 @@ __all__ = [
     "iter_architecture_defaults",
     "str_dtype_to_torch_dtype",
     "try_match_architecture_defaults",
+    # From sonar.config.model_share
+    "ModelShareConfig",
     # From sonar.config.multimodal
     "MultiModalConfig",
     # From sonar.config.observability

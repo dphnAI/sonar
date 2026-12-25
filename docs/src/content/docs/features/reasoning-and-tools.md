@@ -24,6 +24,12 @@ sonar serve --help=reasoning-parser
 Test a known prompt and inspect both response fields before production use.
 Model template changes can alter delimiters that the parser expects.
 
+`--reasoning-effort-map` also applies to `/tokenize`, alongside Chat
+Completions, Responses, and Anthropic Messages. Unlisted effort values pass
+through. An effort supplied directly in `chat_template_kwargs` is not
+rewritten. Mapping to `none` disables thinking for templates that honor
+`enable_thinking`.
+
 ## Configure automatic tool choice
 
 ```bash

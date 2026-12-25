@@ -20,7 +20,7 @@ from transformers import AutoTokenizer, PythonBackend, TokenizersBackend
 AIOHTTP_TIMEOUT = aiohttp.ClientTimeout(total=6 * 60 * 60)
 
 
-@dataclass
+@dataclass(slots=True)
 class RequestFuncInput:
     prompt: str
     api_url: str
@@ -36,7 +36,7 @@ class RequestFuncInput:
     request_id: str | None = None
 
 
-@dataclass
+@dataclass(slots=True)
 class RequestFuncOutput:
     generated_text: str = ""
     success: bool = False
@@ -653,9 +653,3 @@ ASYNC_REQUEST_FUNCS = {
     "sglang": async_request_openai_completions,
     "llama.cpp": async_request_openai_completions,
 }
-
-OPENAI_COMPATIBLE_BACKENDS = [
-    k
-    for k, v in ASYNC_REQUEST_FUNCS.items()
-    if v in (async_request_openai_completions, async_request_openai_chat_completions)
-]

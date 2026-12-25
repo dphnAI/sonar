@@ -18,6 +18,7 @@ from sonar.config import CacheConfig, SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.inputs import MultiModalDataDict
 from sonar.model_executor.layers.activation import get_act_fn
+from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import (
@@ -493,6 +494,7 @@ class Blip2MultiModalProcessor(BaseMultiModalProcessor[Blip2ProcessingInfo]):
 )
 class Blip2ForConditionalGeneration(nn.Module, SupportsLoRA, SupportsMultiModal, SupportsPP, SupportsQuant):
     supports_tower_connector_lora = True
+    supports_mm_device_do_normalize = True
 
     @classmethod
     def get_placeholder_str(cls, modality: str, i: int) -> str | None:
@@ -519,6 +521,7 @@ class Blip2ForConditionalGeneration(nn.Module, SupportsLoRA, SupportsMultiModal,
         )
 
         with self._mark_tower_model(sonar_config, "image"):
+            self.input_norm = build_mm_input_norm(sonar_config.model_config, layout="bchw")
             self.vision_model = BlipVisionModel(vision_config, quant_config)
             self.query_tokens = nn.Parameter(torch.zeros(1, config.num_query_tokens, config.qformer_config.hidden_size))
             self.qformer = Blip2QFormerModel(
@@ -573,7 +576,7 @@ class Blip2ForConditionalGeneration(nn.Module, SupportsLoRA, SupportsMultiModal,
         return image_features
 
     def _process_image_pixels(self, inputs: Blip2ImagePixelInputs) -> torch.Tensor:
-        pixel_values = inputs["data"]
+        pixel_values = self.input_norm(inputs["data"], self.vision_model.embeddings.patch_embedding.weight.dtype)
 
         return self._image_pixels_to_features(self.vision_model, pixel_values)
 
@@ -673,14 +676,17 @@ class Blip2ForConditionalGeneration(nn.Module, SupportsLoRA, SupportsMultiModal,
         mm_kwargs: MultiModalKwargsItem | None,
         num_mm_embeds: int,
     ) -> tuple[int, int | None]:
-        del modality, mm_kwargs
+        del modality
         if num_mm_embeds <= 0:
             return 0, 0
-        assert num_mm_embeds % self.config.num_query_tokens == 0, (
-            "The number of image tokens must be a multiple of the number of query tokens."
-        )
-        num_images = num_mm_embeds // self.config.num_query_tokens
+        num_query_tokens = self.config.num_query_tokens
+        # A sizing budget can include leftover tokens that cannot fit an image.
+        if mm_kwargs is not None:
+            assert num_mm_embeds % num_query_tokens == 0, (
+                "The number of image tokens must be a multiple of the number of query tokens."
+            )
+        num_images = num_mm_embeds // num_query_tokens
         return (
             num_images * self._vision_tokens_per_image,
-            num_images * self.config.num_query_tokens,
+            num_images * num_query_tokens,
         )

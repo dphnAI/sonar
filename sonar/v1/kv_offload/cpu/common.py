@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 import numpy as np
@@ -15,6 +16,14 @@ class CPUOffloadingMetrics:
     CPU_ALLOCATION_SIZE = "sonar:kv_offload_cpu_allocation_size"
     CPU_CACHE_WRITE_USAGE_PERC = "sonar:kv_offload_cpu_cache_write_usage_perc"
     CPU_CACHE_READ_USAGE_PERC = "sonar:kv_offload_cpu_cache_read_usage_perc"
+    CPU_CACHE_RETAINED_PERC = "sonar:kv_offload_cpu_cache_retained_perc"
+    CPU_CACHE_RESIDENT_PERC = "sonar:kv_offload_cpu_cache_resident_perc"
+    HINT_ACTIONS = "sonar:kv_offload_hint_actions"
+    HINT_KEYS = "sonar:kv_offload_hint_keys"
+    CPU_CHUNK_IDLE_BEFORE_EVICT = "sonar:kv_offload_cpu_chunk_idle_before_evict_seconds"
+    CPU_CHUNK_LIFETIME = "sonar:kv_offload_cpu_chunk_lifetime_seconds"
+    CPU_CHUNK_EVICTIONS = "sonar:kv_offload_cpu_chunk_evictions"
+    CPU_CHUNK_TIME_TO_FIRST_DEMAND = "sonar:kv_offload_cpu_chunk_time_to_first_demand_seconds"
 
 
 class CPULoadStoreSpec(BlockIDsLoadStoreSpec):
@@ -29,8 +38,11 @@ class CPULoadStoreSpec(BlockIDsLoadStoreSpec):
     def chunk_ids(self) -> np.ndarray:
         return self.block_ids
 
+    def select_chunks(self, indices: Sequence[int]) -> "CPULoadStoreSpec":
+        return CPULoadStoreSpec(self.chunk_ids[list(indices)].tolist())
 
-@dataclass(frozen=True)
+
+@dataclass(frozen=True, slots=True)
 class CPUOffloadingInfo(ConfigInfo):
     """Static facts about the CPU offload tier."""
 

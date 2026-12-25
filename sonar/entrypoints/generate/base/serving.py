@@ -41,6 +41,7 @@ PRIORITY_HEADER = "X-Sonar-Priority"
 def build_per_request_timing_metrics(
     metrics: RequestStateStats | None,
     num_generation_tokens: int,
+    first_content_token_ts: float | None = None,
 ) -> PerRequestMetrics:
     """Build per-request timing metrics from `RequestStateStats`.
 
@@ -61,6 +62,7 @@ def build_per_request_timing_metrics(
     last_token_ts = metrics.last_token_ts
 
     time_to_first_token_ms: float | None = None
+    time_to_first_content_token_ms: float | None = None
     generation_time_ms: float | None = None
     queue_time_ms: float | None = None
     mean_itl_ms: float | None = None
@@ -68,6 +70,9 @@ def build_per_request_timing_metrics(
 
     if scheduled_ts > 0 and first_token_ts > 0:
         time_to_first_token_ms = (first_token_ts - scheduled_ts) * 1000
+
+    if scheduled_ts > 0 and first_content_token_ts is not None and first_content_token_ts > 0:
+        time_to_first_content_token_ms = (first_content_token_ts - scheduled_ts) * 1000
 
     if first_token_ts > 0 and last_token_ts > 0:
         generation_time_ms = (last_token_ts - first_token_ts) * 1000
@@ -86,6 +91,7 @@ def build_per_request_timing_metrics(
 
     return PerRequestMetrics(
         time_to_first_token_ms=time_to_first_token_ms,
+        time_to_first_content_token_ms=time_to_first_content_token_ms,
         generation_time_ms=generation_time_ms,
         queue_time_ms=queue_time_ms,
         mean_itl_ms=mean_itl_ms,
@@ -187,21 +193,6 @@ class GenerateBaseServing(BaseServing, BeamSearchOnlineMixin):
     def _convert_generation_error_to_streaming_response(self, e: GenerationError) -> str:
         """Convert GenerationError to streaming error response."""
         return self.create_streaming_error_response(e)
-
-    @staticmethod
-    def _get_data_parallel_rank(raw_request: Request | None) -> int | None:
-        """Pulls the data parallel rank from a header, if provided."""
-        if raw_request is None:
-            return None
-
-        rank_str = raw_request.headers.get("X-data-parallel-rank")
-        if rank_str is None:
-            return None
-
-        try:
-            return int(rank_str)
-        except ValueError:
-            return None
 
     @staticmethod
     def _get_session_id_from_headers(raw_request: Request | None) -> str | None:

@@ -205,7 +205,7 @@ if [[ -n "$base_commit" ]]; then
   commits=()
   while IFS= read -r commit; do
     commits+=("$commit")
-  done < <(git rev-list --reverse "${base_commit}..${target_commit}")
+  done < <(git rev-list --first-parent --reverse "${base_commit}..${target_commit}")
 else
   commits=("$target_commit")
 fi

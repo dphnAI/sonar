@@ -13,7 +13,7 @@ import shutil
 import subprocess
 from collections.abc import Callable
 from enum import Enum
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, ClassVar, NoReturn
 
 import regex as re
 import torch
@@ -26,6 +26,9 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
 from sonar.platforms import current_platform
 from sonar.utils.import_utils import has_deep_gemm
 from sonar.utils.math_utils import cdiv
+
+if TYPE_CHECKING:
+    from sonar.config import KernelConfig
 
 # Model type -> Blackwell device capability families to auto-disable DeepGemm on.
 _DEEPGEMM_BLACKWELL_EXCLUDED_MODEL_TYPES: dict[str, tuple[int, ...]] = {
@@ -59,6 +62,18 @@ def should_auto_disable_deep_gemm(model_type: str | None) -> bool:
     )
 
 
+def is_deep_gemm_fp8_linear_requested(kernel_config: "KernelConfig") -> bool:
+    """Check if the user selected DeepGemm for block-scaled FP8 linear layers.
+
+    An explicit `--linear-backend deep_gemm`, or `deep_gemm` for
+    `fp8_block_w8a8` in `kernel_config.linear_backend_per_quant`, overrides
+    the model auto-disable above.
+    """
+    overrides = kernel_config.linear_backend_per_quant or {}
+    backend = overrides.get("fp8_block_w8a8") or kernel_config.linear_backend
+    return backend == "deep_gemm"
+
+
 class DeepGemmQuantScaleFMT(Enum):
     # Float32 scales in Float32 tensor
     FLOAT32 = 0
@@ -70,6 +85,8 @@ class DeepGemmQuantScaleFMT(Enum):
     # element contains 4 scale values.
     UE8M0 = 2
 
+    _oracle_cache: ClassVar["DeepGemmQuantScaleFMT"]
+
     @classmethod
     def init_oracle_cache(cls) -> None:
         """Initialize the oracle decision and store it in the class cache."""
@@ -79,10 +96,10 @@ class DeepGemmQuantScaleFMT(Enum):
 
         use_e8m0 = envs.SONAR_USE_DEEP_GEMM_E8M0 and is_deep_gemm_supported() and (_fp8_gemm_nt_impl is not None)
         if not use_e8m0:
-            cls._oracle_cache = cls.FLOAT32  # type: ignore
+            cls._oracle_cache = cls.FLOAT32
             return
 
-        cls._oracle_cache = (  # type: ignore
+        cls._oracle_cache = (
             cls.UE8M0
             if (current_platform.is_device_capability_family(100) or current_platform.is_device_capability_family(120))
             else cls.FLOAT32_CEIL_UE8M0
@@ -103,7 +120,7 @@ class DeepGemmQuantScaleFMT(Enum):
         if cached is None:
             _lazy_init()
             cls.init_oracle_cache()
-            cached = cls._oracle_cache  # type: ignore[attr-defined]
+            cached = cls._oracle_cache
         return cached
 
 
@@ -200,7 +217,6 @@ def _missing(*_: Any, **__: Any) -> NoReturn:
     )
 
 
-_cublaslt_gemm_nt_impl: Callable[..., Any] | None = None
 _fp8_gemm_nt_impl: Callable[..., Any] | None = None
 _fp8_einsum_impl: Callable[..., Any] | None = None
 _grouped_impl: Callable[..., Any] | None = None
@@ -219,12 +235,10 @@ _bf16_mega_gate_impl: Callable[..., Any] | None = None
 _requantize_fp8_weights_for_sm90_mega_moe_impl: Callable[..., Any] | None = None
 _relayout_fp4_weights_for_sm90_mega_moe_impl: Callable[..., Any] | None = None
 _transform_fp4_sf_for_sm90_mega_moe_impl: Callable[..., Any] | None = None
-_get_mn_major_tma_aligned_tensor_impl: Callable[..., Any] | None = None
+_transform_fp8_block_sf_for_sm90_mega_moe_impl: Callable[..., Any] | None = None
 _get_mk_alignment_for_contiguous_layout_impl: Callable[..., Any] | None = None
 _get_theoretical_mk_alignment_for_contiguous_layout_impl: Callable[..., Any] | None = None
 _transform_sf_into_required_layout_impl: Callable[..., Any] | None = None
-_pack_ue8m0_to_int_impl: Callable[..., Any] | None = None
-_get_mn_major_tma_aligned_packed_ue8m0_tensor_impl: Callable[..., Any] | None = None
 _get_k_grouped_mn_major_tma_aligned_packed_ue8m0_tensor_impl: Callable[..., Any] | None = None
 
 
@@ -277,9 +291,23 @@ def _apply_pdl(mod, enable: bool = True) -> None:
         logger.warning_once("Failed to set DeepGEMM PDL on %s: %s", mod_name, e)
 
 
+_pdl_configured = False
+
+
+def _maybe_configure_pdl() -> None:
+    # set_pdl initializes CUDA, so only apply it once this process has done so.
+    global _pdl_configured
+    if _pdl_configured or not torch.cuda.is_initialized():
+        return
+    _pdl_configured = True
+    dg = _import_deep_gemm() if has_deep_gemm() else None
+    if dg is not None and current_platform.is_arch_support_pdl():
+        _apply_pdl(dg, True)
+
+
 def _lazy_init() -> None:
     """Import deep_gemm and resolve symbols on first use."""
-    global _cublaslt_gemm_nt_impl
+    _maybe_configure_pdl()
     global _fp8_gemm_nt_impl, _fp8_einsum_impl
     global _grouped_impl, _grouped_masked_impl, _grouped_fp4_impl
     global _fp8_fp4_mqa_logits_impl, _fp8_fp4_paged_mqa_logits_impl
@@ -292,17 +320,14 @@ def _lazy_init() -> None:
     global _requantize_fp8_weights_for_sm90_mega_moe_impl
     global _relayout_fp4_weights_for_sm90_mega_moe_impl
     global _transform_fp4_sf_for_sm90_mega_moe_impl
-    global _get_mn_major_tma_aligned_tensor_impl
+    global _transform_fp8_block_sf_for_sm90_mega_moe_impl
     global _get_mk_alignment_for_contiguous_layout_impl
     global _get_theoretical_mk_alignment_for_contiguous_layout_impl
     global _transform_sf_into_required_layout_impl
-    global _pack_ue8m0_to_int_impl
-    global _get_mn_major_tma_aligned_packed_ue8m0_tensor_impl
     global _get_k_grouped_mn_major_tma_aligned_packed_ue8m0_tensor_impl
     # fast path
     if (
-        _cublaslt_gemm_nt_impl is not None
-        or _fp8_gemm_nt_impl is not None
+        _fp8_gemm_nt_impl is not None
         or _fp8_einsum_impl is not None
         or _grouped_impl is not None
         or _grouped_masked_impl is not None
@@ -315,8 +340,6 @@ def _lazy_init() -> None:
         or _bf16_mega_gate_impl is not None
         or _get_mk_alignment_for_contiguous_layout_impl is not None
         or _transform_sf_into_required_layout_impl is not None
-        or _pack_ue8m0_to_int_impl is not None
-        or _get_mn_major_tma_aligned_packed_ue8m0_tensor_impl is not None
         or _get_k_grouped_mn_major_tma_aligned_packed_ue8m0_tensor_impl is not None
     ):
         return
@@ -333,10 +356,6 @@ def _lazy_init() -> None:
     if _dg is None:
         return
 
-    # Enable PDL for DeepGEMM on architectures that support it (SM90+).
-    if current_platform.is_arch_support_pdl():
-        _apply_pdl(_dg, True)
-    _cublaslt_gemm_nt_impl = getattr(_dg, "cublaslt_gemm_nt", None)
     _fp8_gemm_nt_impl = getattr(_dg, "fp8_gemm_nt", None)
     _fp8_einsum_impl = getattr(_dg, "fp8_einsum", None)
     _grouped_impl = getattr(_dg, "m_grouped_fp8_gemm_nt_contiguous", None)
@@ -363,16 +382,12 @@ def _lazy_init() -> None:
     _requantize_fp8_weights_for_sm90_mega_moe_impl = getattr(_dg, "requantize_fp8_weights_for_sm90_mega_moe", None)
     _relayout_fp4_weights_for_sm90_mega_moe_impl = getattr(_dg, "relayout_fp4_weights_for_sm90_mega_moe", None)
     _transform_fp4_sf_for_sm90_mega_moe_impl = getattr(_dg, "transform_fp4_sf_for_sm90_mega_moe", None)
-    _get_mn_major_tma_aligned_tensor_impl = getattr(_dg, "get_mn_major_tma_aligned_tensor", None)
+    _transform_fp8_block_sf_for_sm90_mega_moe_impl = getattr(_dg, "transform_fp8_block_sf_for_sm90_mega_moe", None)
     _get_mk_alignment_for_contiguous_layout_impl = getattr(_dg, "get_mk_alignment_for_contiguous_layout", None)
     _get_theoretical_mk_alignment_for_contiguous_layout_impl = getattr(
         _dg, "get_theoretical_mk_alignment_for_contiguous_layout", None
     )
     _transform_sf_into_required_layout_impl = getattr(_dg, "transform_sf_into_required_layout", None)
-    _pack_ue8m0_to_int_impl = getattr(_dg, "pack_ue8m0_to_int", None)
-    _get_mn_major_tma_aligned_packed_ue8m0_tensor_impl = getattr(
-        _dg, "get_mn_major_tma_aligned_packed_ue8m0_tensor", None
-    )
     _get_k_grouped_mn_major_tma_aligned_packed_ue8m0_tensor_impl = getattr(
         _dg, "get_k_grouped_mn_major_tma_aligned_packed_ue8m0_tensor", None
     )
@@ -465,59 +480,19 @@ def mk_alignment_scope(value: int):
         set_mk_alignment_for_contiguous_layout(prev)
 
 
-def get_col_major_tma_aligned_tensor(x: torch.Tensor) -> torch.Tensor:
-    """Wrapper for DeepGEMM's get_mn_major_tma_aligned_tensor."""
-    _lazy_init()
-    if _get_mn_major_tma_aligned_tensor_impl is None:
-        return _missing()
-    return _get_mn_major_tma_aligned_tensor_impl(x)
-
-
-def pack_ue8m0_to_int(x: torch.Tensor) -> torch.Tensor:
-    """Pack 4 UE8M0 (uint8) scales into one int32.
-
-    DeepGEMM's SM100/SM120 FP8/FP4 kernels accept either `float32` scales
-    (legacy format, 4 B/scale) or `int32` packed UE8M0 scales (1 B/scale
-    after 4:1 packing — 4× smaller than the legacy fp32 representation).
-    """
-    _lazy_init()
-    if _pack_ue8m0_to_int_impl is None:
-        return _missing()
-    return _pack_ue8m0_to_int_impl(x)
-
-
-def get_mn_major_tma_aligned_packed_ue8m0_tensor(x: torch.Tensor) -> torch.Tensor:
-    """Pack UE8M0 (uint8) → int32 with the MN-major TMA-aligned layout the
-    DeepGEMM kernels consume directly. 16× smaller than the fp32 legacy SF
-    format. Use for non-grouped 2D scale tensors.
-    """
-    _lazy_init()
-    if _get_mn_major_tma_aligned_packed_ue8m0_tensor_impl is None:
-        return _missing()
-    return _get_mn_major_tma_aligned_packed_ue8m0_tensor_impl(x)
-
-
 def get_k_grouped_mn_major_tma_aligned_packed_ue8m0_tensor(
     sf: torch.Tensor,
     ks_tensor: torch.Tensor,
     ks: list[int],
     gran_k: int,
 ) -> torch.Tensor:
-    """Grouped (3D, expert-batched) variant of
-    `get_mn_major_tma_aligned_packed_ue8m0_tensor`. Use for MoE weight
+    """Grouped (3D, expert-batched). Use for MoE weight
     scale tensors of shape `(num_experts, mn, k_scale)`.
     """
     _lazy_init()
     if _get_k_grouped_mn_major_tma_aligned_packed_ue8m0_tensor_impl is None:
         return _missing()
     return _get_k_grouped_mn_major_tma_aligned_packed_ue8m0_tensor_impl(sf, ks_tensor, ks, gran_k)
-
-
-def cublaslt_gemm_nt(*args, **kwargs):
-    _lazy_init()
-    if _cublaslt_gemm_nt_impl is None:
-        return _missing(*args, **kwargs)
-    return _cublaslt_gemm_nt_impl(*args, **kwargs)
 
 
 def bf16_mega_gate(
@@ -601,6 +576,14 @@ def transform_fp4_sf_for_sm90_mega_moe(sf: torch.Tensor, w: torch.Tensor | None 
     if _transform_fp4_sf_for_sm90_mega_moe_impl is None:
         return _missing()
     return _transform_fp4_sf_for_sm90_mega_moe_impl(sf, w)
+
+
+def transform_fp8_block_sf_for_sm90_mega_moe(w: torch.Tensor, sf: torch.Tensor, is_l1: bool) -> torch.Tensor:
+    """Lay out FP32 128x128 block scales of FP8 weights for SM90 MegaMoE."""
+    _lazy_init()
+    if _transform_fp8_block_sf_for_sm90_mega_moe_impl is None:
+        return _missing()
+    return _transform_fp8_block_sf_for_sm90_mega_moe_impl(w, sf, is_l1)
 
 
 def fp8_gemm_nt(*args, **kwargs):
@@ -705,7 +688,7 @@ def fp8_fp4_mqa_logits(
 ) -> torch.Tensor:
     """Compute MQA logits for a single sequence without KV paging.
 
-    Unified FP8/FP4 dispatch — the underlying DeepGEMM kernel takes
+    Unified FP8/FP4 dispatch - the underlying DeepGEMM kernel takes
     `q = (values, scales_or_None)`. SM100 takes MXFP8 or MXFP4 with packed
     UE8M0 block scales; SM90/SM120 also take FP8 Q with `q_scale=None`
     (per-token scale folded into `weights`).
@@ -807,7 +790,7 @@ def fp8_fp4_paged_mqa_logits(
 ) -> torch.Tensor:
     """Compute MQA logits using a paged KV-cache.
 
-    Unified FP8/FP4 dispatch — the underlying DeepGEMM kernel takes
+    Unified FP8/FP4 dispatch - the underlying DeepGEMM kernel takes
     `q = (values, scales_or_None)`; see `fp8_fp4_mqa_logits` for the
     per-architecture formats. SM100 requires the varlen form (`indices`
     with next_n == 1).
@@ -970,7 +953,7 @@ def fp8_fp4_sparse_mqa_logits(
         q: `(q_values, q_scale)`. q_values is [M, H, D] (packed FP4 viewed
             as int8, or FP8); q_scale is the packed UE8M0 scale tensor [M, H]
             int32 (mandatory, unlike the dense kernels).
-        kv: `(kv_values, kv_scale)` — the packed KV workspace with UE8M0
+        kv: `(kv_values, kv_scale)` - the packed KV workspace with UE8M0
             int32 scales.
         weights: [M, H] `torch.bfloat16` (the Q scale is NOT folded in).
         metadata: From `get_sparse_mqa_logits_metadata`.
@@ -1163,13 +1146,11 @@ __all__ = [
     "get_num_sms",
     "set_num_sms",
     "should_use_deepgemm_for_fp8_linear",
-    "get_col_major_tma_aligned_tensor",
     "get_mk_alignment_for_contiguous_layout",
     "get_theoretical_mk_alignment_for_contiguous_layout",
-    "pack_ue8m0_to_int",
     "requantize_fp8_weights_for_sm90_mega_moe",
     "relayout_fp4_weights_for_sm90_mega_moe",
     "transform_fp4_sf_for_sm90_mega_moe",
-    "get_mn_major_tma_aligned_packed_ue8m0_tensor",
+    "transform_fp8_block_sf_for_sm90_mega_moe",
     "get_k_grouped_mn_major_tma_aligned_packed_ue8m0_tensor",
 ]

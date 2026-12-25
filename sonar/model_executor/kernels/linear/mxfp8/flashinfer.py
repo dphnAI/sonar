@@ -3,6 +3,7 @@
 
 import torch
 
+from sonar.logger import init_logger
 from sonar.model_executor.layers.fusion.quant_activation import (
     QuantizedActivation,
     as_quantized_activation,
@@ -20,9 +21,13 @@ from sonar.model_executor.utils import replace_parameter
 from sonar.platforms import current_platform
 from sonar.utils import flashinfer as sonar_flashinfer
 from sonar.utils.flashinfer import has_flashinfer, has_flashinfer_cutedsl
+from sonar.utils.math_utils import round_up
+from sonar.utils.torch_utils import direct_register_custom_op, eager_bypass_custom_op
 
 from ._padding import pad_mxfp8_columns
 from .Mxfp8LinearKernel import Mxfp8LinearKernel, Mxfp8LinearLayerConfig
+
+logger = init_logger(__name__)
 
 
 def _check_mm_mxfp8_shape(weight_shape: tuple[int, int]) -> tuple[bool, str | None]:
@@ -39,8 +44,28 @@ def _check_mm_mxfp8_shape(weight_shape: tuple[int, int]) -> tuple[bool, str | No
     return True, None
 
 
+def _pad_n(
+    weight: torch.Tensor, weight_scale: torch.Tensor, multiple: int, kernel: str
+) -> tuple[torch.Tensor, torch.Tensor]:
+    """Zero-pad N, the rows of `weight` [N, K] and of its unswizzled scale
+    [N, K / 32], to a multiple of `multiple`. The padded rows compute zeros,
+    which the kernel slices off its output."""
+    n = weight.shape[0]
+    padded_n = round_up(n, multiple)
+    if padded_n == n:
+        return weight, weight_scale
+    logger.info_once("Padding N from %d to %d for the %s MXFP8 linear kernel.", n, padded_n, kernel)
+    padded_weight = weight.new_zeros((padded_n, weight.shape[1]))
+    padded_weight[:n] = weight
+    padded_scale = weight_scale.new_zeros((padded_n, weight_scale.shape[1]))
+    padded_scale[:n] = weight_scale
+    return padded_weight, padded_scale
+
+
 class FlashInferCutlassMxfp8LinearKernel(Mxfp8LinearKernel):
     """MXFP8 W8A8 GEMM via FlashInfer CUTLASS (SM100+)."""
+
+    backend = "flashinfer_cutlass"
 
     supports_pre_processed_weights = True
 
@@ -69,13 +94,17 @@ class FlashInferCutlassMxfp8LinearKernel(Mxfp8LinearKernel):
         # Activations use FlashInfer's F8_128x4 swizzled scale layout.
         return kMxfp8Dynamic
 
+    # The CUTLASS MXFP8 GEMM requires N (output features) to be a multiple of 32.
+    _N_ALIGNMENT = 32
+
     def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
         weight = layer.weight.data  # [N, K]
         N, K = weight.shape
 
         scale_k = K // MXFP8_BLOCK_SIZE
         weight_scale_2d = layer.weight_scale.data[:N, :scale_k].contiguous()
-        weight_scale_swizzled = swizzle_mxfp8_scale(weight_scale_2d, M=N, K=K)
+        weight, weight_scale_2d = _pad_n(weight, weight_scale_2d, self._N_ALIGNMENT, "FlashInfer CUTLASS")
+        weight_scale_swizzled = swizzle_mxfp8_scale(weight_scale_2d, M=weight.shape[0], K=K)
 
         replace_parameter(layer, "weight", weight.contiguous())
         replace_parameter(layer, "weight_scale", weight_scale_swizzled.contiguous())
@@ -86,9 +115,10 @@ class FlashInferCutlassMxfp8LinearKernel(Mxfp8LinearKernel):
         x: torch.Tensor | QuantizedActivation,
         bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        weight = layer.weight
+        weight = layer.weight  # [N padded to a multiple of 32, K]
         weight_scale = layer.weight_scale
-        N, K = weight.shape
+        padded_n, K = weight.shape
+        N = layer.output_size_per_partition
 
         qa = as_quantized_activation(x, self.input_quant_key())
         if qa is not None:
@@ -110,6 +140,8 @@ class FlashInferCutlassMxfp8LinearKernel(Mxfp8LinearKernel):
             out_dtype=out_dtype,
             backend="cutlass",
         )
+        if padded_n != N:
+            output = output[:, :N].contiguous()
 
         if bias is not None:
             output = output + bias
@@ -120,6 +152,8 @@ class FlashInferCutlassMxfp8LinearKernel(Mxfp8LinearKernel):
 
 class FlashInferCutedslMxfp8LinearKernel(Mxfp8LinearKernel):
     """MXFP8 W8A8 GEMM via FlashInfer CuTe-DSL (SM100/SM103/SM120)."""
+
+    backend = "flashinfer_cutedsl"
 
     supports_pre_processed_weights = True
 
@@ -150,13 +184,18 @@ class FlashInferCutedslMxfp8LinearKernel(Mxfp8LinearKernel):
         # Activations use FlashInfer's F8_128x4 swizzled scale layout.
         return kMxfp8Dynamic
 
+    # The CuTe-DSL MXFP8 GEMM stores its bf16/fp16 output with TMA, which needs
+    # 16-byte aligned rows, so N must be a multiple of 8.
+    _N_ALIGNMENT = 8
+
     def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
         weight = layer.weight.data  # [N, K]
         N, K = weight.shape
 
         scale_k = K // MXFP8_BLOCK_SIZE
         weight_scale_2d = layer.weight_scale.data[:N, :scale_k].contiguous()
-        weight_scale_swizzled = swizzle_mxfp8_scale(weight_scale_2d, M=N, K=K)
+        weight, weight_scale_2d = _pad_n(weight, weight_scale_2d, self._N_ALIGNMENT, "FlashInfer CuTe-DSL")
+        weight_scale_swizzled = swizzle_mxfp8_scale(weight_scale_2d, M=weight.shape[0], K=K)
         if current_platform.is_device_capability_family(120):
             padded_k = (K + 127) // 128 * 128
             weight, weight_scale_swizzled = pad_mxfp8_columns(weight, weight_scale_swizzled, padded_k)
@@ -171,9 +210,10 @@ class FlashInferCutedslMxfp8LinearKernel(Mxfp8LinearKernel):
         x: torch.Tensor | QuantizedActivation,
         bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        weight = layer.weight  # [K, N], column-major
+        weight = layer.weight  # [K, N padded to a multiple of 8], column-major
         weight_scale = layer.weight_scale
-        K, N = weight.shape
+        K, padded_n = weight.shape
+        N = layer.output_size_per_partition
         is_sm120 = current_platform.is_device_capability_family(120)
 
         qa = as_quantized_activation(x, self.input_quant_key())
@@ -188,15 +228,13 @@ class FlashInferCutedslMxfp8LinearKernel(Mxfp8LinearKernel):
             )
         if is_sm120:
             input_mxfp8, input_scale = pad_mxfp8_columns(input_mxfp8, input_scale, K, sanitize_scales=qa is not None)
-
-        output = sonar_flashinfer.mm_mxfp8(
-            input_mxfp8,
-            weight,
-            input_scale,
-            weight_scale,
-            out_dtype=out_dtype,
-            backend="b12x" if is_sm120 else "cute-dsl",
-        )
+            output = sonar_flashinfer.mm_mxfp8(
+                input_mxfp8, weight, input_scale, weight_scale, out_dtype=out_dtype, backend="b12x"
+            )
+        else:
+            output = _cutedsl_mxfp8_gemm_op(input_mxfp8, weight, input_scale, weight_scale, out_dtype)
+        if padded_n != N:
+            output = output[:, :N].contiguous()
 
         if bias is not None:
             output = output + bias
@@ -204,9 +242,79 @@ class FlashInferCutedslMxfp8LinearKernel(Mxfp8LinearKernel):
         output_shape = (*input_shape[:-1], N)
         return output.view(output_shape)
 
+    def autotune_small_m(self, layer: torch.nn.Module) -> None:
+        """Tune cutedsl_low_latency at M <= 8 and run this layer's shape on it.
+
+        Tuned, it is 7-34% faster than cute-dsl on B200 / B300 at K >= 2048;
+        at smaller K the gain is small and not on every shape.
+
+        This is a stop-gap: FlashInfer's own autotuner does not consider
+        cutedsl_low_latency for small M yet. Once it does, remove this method,
+        its warm-up call and `_cutedsl_mxfp8_gemm_op`, and call `mm_mxfp8`
+        directly again.
+        """
+        K = layer.weight.shape[0]
+        if current_platform.is_device_capability_family(120) or K < 2048 or K % 128 != 0:
+            return
+        x = torch.randn(8, K, dtype=layer.params_dtype, device=layer.weight.device)
+        x_mxfp8, x_scale = mxfp8_e4m3_quantize(x, is_sf_swizzled_layout=True)
+        with sonar_flashinfer.autotune(tuning_buckets=(1, 2, 4, 8)):
+            sonar_flashinfer.mm_mxfp8(
+                x_mxfp8,
+                layer.weight,
+                x_scale,
+                layer.weight_scale,
+                out_dtype=layer.params_dtype,
+                backend="cutedsl_low_latency",
+            )
+        _low_latency_shapes.add((*layer.weight.shape, layer.params_dtype))
+
+
+# (K, N, out dtype) of the weights tuned by `autotune_small_m`: untuned,
+# cutedsl_low_latency is slower than cute-dsl.
+_low_latency_shapes: set[tuple[int, int, torch.dtype]] = set()
+
+
+def _cutedsl_mxfp8_gemm_impl(
+    A: torch.Tensor,
+    B: torch.Tensor,
+    A_scale: torch.Tensor,
+    B_scale: torch.Tensor,
+    out_dtype: torch.dtype,
+) -> torch.Tensor:
+    low_latency = 0 < A.shape[0] <= 8 and A.is_contiguous() and (*B.shape, out_dtype) in _low_latency_shapes
+    return sonar_flashinfer.mm_mxfp8(
+        A,
+        B,
+        A_scale,
+        B_scale,
+        out_dtype=out_dtype,
+        backend="cutedsl_low_latency" if low_latency else "cute-dsl",
+    )
+
+
+def _cutedsl_mxfp8_gemm_fake(
+    A: torch.Tensor,
+    B: torch.Tensor,
+    A_scale: torch.Tensor,
+    B_scale: torch.Tensor,
+    out_dtype: torch.dtype,
+) -> torch.Tensor:
+    return A.new_empty((A.shape[0], B.shape[1]), dtype=out_dtype)
+
+
+direct_register_custom_op(
+    "cutedsl_mxfp8_gemm",
+    _cutedsl_mxfp8_gemm_impl,
+    fake_impl=_cutedsl_mxfp8_gemm_fake,
+)
+_cutedsl_mxfp8_gemm_op = eager_bypass_custom_op("cutedsl_mxfp8_gemm", _cutedsl_mxfp8_gemm_impl)
+
 
 class FlashInferTrtllmMxfp8LinearKernel(Mxfp8LinearKernel):
     """MXFP8 W8A8 GEMM via FlashInfer's TensorRT-LLM wrapper."""
+
+    backend = "flashinfer_trtllm"
 
     @classmethod
     def is_supported(cls, compute_capability: int | None = None) -> tuple[bool, str | None]:
@@ -233,22 +341,13 @@ class FlashInferTrtllmMxfp8LinearKernel(Mxfp8LinearKernel):
 
         scale_k = K // MXFP8_BLOCK_SIZE
         weight_scale = layer.weight_scale.data[:N, :scale_k].contiguous()
-        padded_n = ((N + 127) // 128) * 128
-        if padded_n != N:
-            padded_weight = weight.new_zeros((padded_n, K))
-            padded_weight[:N] = weight
-            weight = padded_weight
-
-            padded_scale = weight_scale.new_zeros((padded_n, scale_k))
-            padded_scale[:N] = weight_scale
-            weight_scale = padded_scale
-        else:
-            weight = weight.contiguous()
+        weight, weight_scale = _pad_n(weight, weight_scale, 128, "FlashInfer TRT-LLM")
+        padded_n = weight.shape[0]
 
         replace_parameter(
             layer,
             "weight",
-            shuffle_matrix_a(weight, 128).reshape(padded_n, K),
+            shuffle_matrix_a(weight.contiguous(), 128).reshape(padded_n, K),
         )
         replace_parameter(
             layer,

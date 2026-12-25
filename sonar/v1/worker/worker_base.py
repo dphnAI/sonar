@@ -9,6 +9,10 @@ import torch.nn as nn
 
 import sonar.ir
 from sonar.config import SonarConfig, set_current_sonar_config
+from sonar.distributed.kv_transfer import (
+    get_kv_transfer_group,
+    has_kv_transfer_group,
+)
 from sonar.distributed.kv_transfer.kv_connector.utils import get_current_attn_backends
 from sonar.logger import init_logger
 from sonar.lora.request import LoRARequest
@@ -20,12 +24,16 @@ from sonar.v1.attention.backends.utils import (
     get_supported_kv_cache_layouts,
     record_kv_cache_layout,
 )
-from sonar.v1.kv_cache_interface import KVCacheSpec
+from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheLayerConfig
 
 if TYPE_CHECKING:
+    from sonar.distributed.aux_output_connector.connector import (
+        AuxOutputConnectorMetadata,
+    )
     from sonar.v1.core.sched.output import GrammarOutput, SchedulerOutput
     from sonar.v1.outputs import AsyncModelRunnerOutput, ModelRunnerOutput
 else:
+    AuxOutputConnectorMetadata = object
     SchedulerOutput = object
     GrammarOutput = object
     AsyncModelRunnerOutput = object
@@ -101,9 +109,13 @@ class WorkerBase:
         sonar_config.kernel_config.ir_op_priority.set_default()
         sonar.ir.set_default_torch_wrap(sonar_config.compilation_config.ir_enable_torch_wrap)
 
-    def get_kv_cache_spec(self) -> dict[str, KVCacheSpec]:
+    def get_kv_cache_layer_configs(self) -> dict[str, KVCacheLayerConfig]:
         """Get specifications for KV cache implementation."""
         raise NotImplementedError
+
+    def set_mamba_block_size(self, mamba_block_size: int) -> None:
+        """Assign the Mamba block size resolved by the core."""
+        self.sonar_config.cache_config.mamba_block_size = mamba_block_size
 
     def get_supported_kv_cache_layouts(self) -> list[str]:
         """Layout names every attention backend supports, most preferred first."""
@@ -114,6 +126,10 @@ class WorkerBase:
         """Assign the KV cache layout and CP interleave size resolved by the core."""
         record_kv_cache_layout(self.sonar_config.cache_config, kv_cache_layout)
         self.sonar_config.parallel_config.cp_kv_cache_interleave_size = cp_kv_cache_interleave_size
+
+    def initialize_from_config(self, kv_cache_config: KVCacheConfig) -> None:
+        """Initialize the worker's KV cache with the layout selected by the engine."""
+        raise NotImplementedError
 
     def compile_or_warm_up_model(self) -> CompilationTimes:
         """Prepare model for execution through compilation/warmup.
@@ -140,6 +156,33 @@ class WorkerBase:
         """Basic health check (override for device-specific checks)."""
         return
 
+    def next_kv_transfer_poll_time(self) -> float | None:
+        """When `poll_kv_transfers()` is next due between RPCs
+        (`time.monotonic()`), or None if it isn't needed."""
+        return None
+
+    def poll_kv_transfers(self) -> None:
+        """Collect finished KV transfers for the next model output."""
+        return
+
+    def probe_forward(self) -> str | None:
+        """Readiness probe for `/health_generate`: run a dummy forward pass and
+        wait for it to complete on the device.
+
+        Returns:
+            None if the probe passed, else the error. Errors are returned, not
+            raised, so the executor reads every worker's reply and its reply
+            queues stay in step.
+
+        """
+        return f"{type(self).__name__} does not implement probe_forward"
+
+    def notify_kv_cache_ready(self) -> None:
+        """Finish startup device work before notifying the worker connector."""
+        if has_kv_transfer_group():
+            self.synchronize_device()
+            get_kv_transfer_group().on_kv_cache_ready()
+
     def synchronize_device(self) -> None:
         """Block until in-flight device work completes; backends outside
         `torch.accelerator` must override with their own wait."""
@@ -156,6 +199,12 @@ class WorkerBase:
         reset_fn = getattr(self.model_runner, "reset_mm_cache", None)
         if callable(reset_fn):
             reset_fn()
+
+    def flush_aux_output(self, metadata: AuxOutputConnectorMetadata) -> None:
+        connector = getattr(self.model_runner, "aux_output_connector", None)
+        if connector is not None:
+            connector.begin_step(metadata)
+            connector.flush()
 
     def release_late_interaction_query_cache(self, query_keys: list[str]) -> None:
         release_fn = getattr(self.model_runner, "release_late_interaction_query_cache", None)
@@ -432,19 +481,19 @@ class WorkerWrapperBase:
         kv_cache_config = kv_cache_configs[self.global_rank]
         assert self.sonar_config is not None
         with set_current_sonar_config(self.sonar_config):
-            self.worker.initialize_from_config(kv_cache_config)  # type: ignore
+            self.worker.initialize_from_config(kv_cache_config)
 
     def extend_kv_cache(self, num_blocks: int) -> None:
         # The KV connector created here reads the current config.
         assert self.sonar_config is not None
         with set_current_sonar_config(self.sonar_config):
-            self.worker.extend_kv_cache(num_blocks)  # type: ignore
+            self.worker.extend_kv_cache(num_blocks)
 
     def init_device(self):
         assert self.sonar_config is not None
         with set_current_sonar_config(self.sonar_config):
             # To make Sonar config available during device initialization
-            self.worker.init_device()  # type: ignore
+            self.worker.init_device()
             hook = getattr(self._worker_extension_cls, "init_worker_extension", None)
             if callable(hook):
                 hook(self.worker)

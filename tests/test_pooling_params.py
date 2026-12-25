@@ -18,7 +18,7 @@ from sonar.pooling_params import LateChunkingParams, LateInteractionParams
 from tests.models.utils import EmbedModelInfo
 
 EMBEDDING_MODELS = [
-    EmbedModelInfo("vllm-project/multilingual-e5-small", is_matryoshka=False),
+    EmbedModelInfo("vllm/multilingual-e5-small", is_matryoshka=False),
     EmbedModelInfo(
         "Snowflake/snowflake-arctic-embed-m-v1.5",
         is_matryoshka=True,
@@ -31,7 +31,7 @@ embed_parameters = ["dimensions", "use_activation"]
 step_pooling_parameters = ["step_tag_id", "returned_token_ids"]
 
 
-@dataclass()
+@dataclass(slots=True)
 class MockModelConfig:
     pooler_config: PoolerConfig
 
@@ -113,7 +113,7 @@ def test_embed_dimensions(model_info: EmbedModelInfo):
         pooling_params.verify(model_config)
 
 
-@dataclass()
+@dataclass(slots=True)
 class MockMatryoshkaModelConfig:
     pooler_config: PoolerConfig
     is_matryoshka: bool = True

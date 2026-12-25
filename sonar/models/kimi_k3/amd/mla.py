@@ -8,6 +8,7 @@ import torch
 
 from sonar._aiter_ops import rocm_aiter_ops
 from sonar.config import get_current_sonar_config
+from sonar.forward_context import in_piecewise_cudagraph
 from sonar.model_executor.layers.attention.attention import get_attention_context
 from sonar.model_executor.layers.attention.mla_attention import split_kv_b_proj
 from sonar.model_executor.layers.fusion.quant_activation import (
@@ -335,11 +336,14 @@ class KimiK3MultiHeadLatentAttentionWrapper(MultiHeadLatentAttentionWrapper):
         fuse = self._fused_qk_prep and not self.dcp_q_replicate
         if fuse:
             attn_metadata, layer, kv_cache, slot_mapping = get_attention_context(self.mla_attn.layer_name)
+            # PIECEWISE graphs replay any batch shape; this check only sees the
+            # decode-only capture batch.
             fuse = (
                 attn_metadata is not None
                 and slot_mapping is not None
                 and kv_cache.numel() > 0
                 and attn_metadata.num_actual_tokens == attn_metadata.num_decode_tokens
+                and not in_piecewise_cudagraph()
             )
 
         if fuse and self._fold_qb_uk and llama_4_scaling is None:

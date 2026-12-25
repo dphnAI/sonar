@@ -16,8 +16,8 @@ from sonar.model_executor.layers.fused_embed_norm import (
     fused_embed_norm,
 )
 
-# The model-local (untouched) eh-norm the replicate path must match.
-from sonar.models.deepseek_v32.common.kernels import fused_eh_norm
+# The (untouched) eh-norm the replicate path must match.
+from sonar.models.common.ops.fused_eh_norm import fused_eh_norm
 from sonar.platforms import current_platform
 from sonar.utils.torch_utils import set_random_seed
 
@@ -59,7 +59,7 @@ def test_fused_embed_norm_matches_reference():
 @torch.inference_mode()
 def test_fused_embed_eh_norm_matches_reference():
     """MTP fusion (folded gather) is bit-exact vs gathering the embeds and
-    feeding the untouched model-local `fused_eh_norm`."""
+    feeding the untouched `fused_eh_norm`."""
     set_random_seed(13)
     table = torch.randn(VOCAB, HIDDEN, dtype=DTYPE, device=DEVICE)
     ids = torch.randint(0, VOCAB, (NUM_TOKENS,), dtype=torch.int32, device=DEVICE)

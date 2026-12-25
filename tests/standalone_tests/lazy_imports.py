@@ -30,3 +30,15 @@ with patch.dict(sys.modules, dict.fromkeys(module_names)):
     import sonar  # noqa: F401
     import sonar.config  # noqa: F401
     import sonar.v1.structured_output  # noqa: F401
+
+    # Resolving config defaults must not import the allreduce fusion pass module:
+    # it eagerly imports `flashinfer.comm`, whose import initializes CUDA in the
+    # API server process and makes Sonar force the `spawn` multiprocessing method.
+    from sonar.config.compilation import PassConfig  # noqa
+
+    PassConfig().flashinfer_max_size(2)
+    _FUSION_PASS = "sonar.compilation.passes.fusion.allreduce_rms_fusion"
+    assert _FUSION_PASS not in sys.modules, (
+        "PassConfig.flashinfer_max_size() imported the allreduce fusion pass "
+        "module, which initializes CUDA as an import side effect"
+    )

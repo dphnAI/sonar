@@ -26,12 +26,6 @@ def verify(wheel: Path) -> None:
         if not mode & stat.S_IXUSR:
             missing.append(f"{rust_binary} (not executable)")
 
-    if not any(
-        name.startswith("sonar/_rust_tool_parser") and name.endswith(".so") and "/" not in name.removeprefix("sonar/")
-        for name in entries
-    ):
-        missing.append("sonar/_rust_tool_parser*.so")
-
     deepgemm_dir = "sonar/third_party/deep_gemm/"
     shim = f"{deepgemm_dir}_C.py"
     extension = f"{deepgemm_dir}_C_extension.abi3.so"

@@ -186,7 +186,7 @@ def _num_attention_heads(config: Step5Config, layer_type: str) -> int:
 
 
 def _rope_parameters(config: Step5Config, layer_idx: int) -> dict:
-    rope_parameters = dict(_rope_scaling(config, layer_idx) or {})
+    rope_parameters = dict(_layer_rope_parameters(config, layer_idx) or {})
     rope_parameters.setdefault("rope_type", "default")
     theta = config.rope_theta
     rope_parameters["rope_theta"] = theta[layer_idx] if isinstance(theta, list) else theta
@@ -309,12 +309,12 @@ def _is_sparse_layer(config: Step5Config, layer_idx: int) -> bool:
     return sparse is not None and layer_idx < len(layer_types) and layer_types[layer_idx] in sparse.apply_to_layer_types
 
 
-def _rope_scaling(config: Step5Config, layer_idx: int) -> dict | None:
+def _layer_rope_parameters(config: Step5Config, layer_idx: int) -> dict | None:
     yarn_only = getattr(config, "yarn_only_types", None)
     layer_types = _layer_types(config)
     if yarn_only and layer_types and layer_types[layer_idx] not in yarn_only:
         return None
-    return getattr(config, "rope_scaling", None)
+    return getattr(config, "rope_parameters", None)
 
 
 class Step5Attention(nn.Module):
@@ -587,7 +587,11 @@ class Step5Model(nn.Module):
         if config.tie_word_embeddings:
             raise NotImplementedError("Step5 does not tie word embeddings")
         if get_pp_group().is_first_rank:
-            self.embed_tokens = VocabParallelEmbedding(config.vocab_size, config.hidden_size)
+            self.embed_tokens = VocabParallelEmbedding(
+                config.vocab_size,
+                config.hidden_size,
+                prefix=maybe_prefix(prefix, "embed_tokens"),
+            )
         else:
             self.embed_tokens = PPMissingLayer()
         self.start_layer, self.end_layer, self.layers = make_layers(

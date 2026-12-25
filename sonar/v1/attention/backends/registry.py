@@ -49,8 +49,10 @@ class AttentionBackendEnum(Enum, metaclass=_AttentionBackendEnumMeta):
     ROCM_AITER_MLA = "sonar.v1.attention.backends.mla.rocm_aiter_mla.AiterMLABackend"
     ROCM_AITER_TRITON_MLA = "sonar.v1.attention.backends.mla.aiter_triton_mla.AiterTritonMLABackend"
     ROCM_AITER_FA = "sonar.v1.attention.backends.rocm_aiter_fa.AiterFlashAttentionBackend"
+    ROCM_AITER_FA_GLUON = "sonar.v1.attention.backends.rocm_aiter_fa_gluon.AiterFlashAttentionGluonBackend"
     ROCM_AITER_MLA_SPARSE = "sonar.v1.attention.backends.mla.rocm_aiter_mla_sparse.ROCMAiterMLASparseBackend"
     XPU_MLA_SPARSE = "sonar.v1.attention.backends.mla.xpu_mla_sparse.XPUMLASparseBackend"
+    XPU_ATTN = "sonar.v1.attention.backends.xpu_attn.XpuAttentionBackend"
     TORCH_SDPA = ""  # this tag is only used for ViT
     FLASHINFER = "sonar.v1.attention.backends.flashinfer.FlashInferBackend"
     FLASHINFER_TS = "sonar.v1.attention.backends.flashinfer_ts.FlashInferTSBackend"
@@ -93,6 +95,9 @@ class AttentionBackendEnum(Enum, metaclass=_AttentionBackendEnumMeta):
     CUTLASS_MSA = "sonar.models.minimax_m3.nvidia.sparse_attention_msa.MiniMaxM3SparseCutlassBackend"
     TRITON_MSA = "sonar.models.minimax_m3.nvidia.sparse_attention_msa.MiniMaxM3SparseTritonBackend"
     STEP5_DSA = "sonar.models.step5.nvidia.sparse_attention.Step5DSAAttentionBackend"
+    NEMOTRON_SHORTCUT_SDSA = "sonar.models.nemotron_shortcut.nvidia.sdsa.backend.SdsaAttentionBackend"
+    # FLASHINFER on FlashInfer's Cake FMHA kernels (see AttentionConfig).
+    CAKE = "sonar.v1.attention.backends.flashinfer.CakeBackend"
     KIMI_K3_KV_BALANCED_MLA = "sonar.models.kimi_k3.nvidia.kv_balanced_mla.backend.KimiK3KvBalancedMLABackend"
     NO_ATTENTION = "sonar.v1.attention.backends.no_attention.NoAttentionBackend"
     FLEX_ATTENTION = "sonar.v1.attention.backends.flex_attention.FlexAttentionBackend"
@@ -233,7 +238,6 @@ class MambaAttentionBackendEnum(Enum, metaclass=_AttentionBackendEnumMeta):
         logger.info("Registered new attention backend: %s -> %s", name, value)
         return member
 
-    MAMBA1 = "sonar.v1.attention.backends.mamba1_attn.Mamba1AttentionBackend"
     MAMBA2 = "sonar.v1.attention.backends.mamba2_attn.Mamba2AttentionBackend"
     SHORT_CONV = "sonar.v1.attention.backends.short_conv_attn.ShortConvAttentionBackend"
     LINEAR = "sonar.v1.attention.backends.linear_attn.LinearAttentionBackend"

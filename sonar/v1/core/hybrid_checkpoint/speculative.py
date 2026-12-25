@@ -40,10 +40,6 @@ def check_speculative_config(sonar_config: "SonarConfig") -> str | None:
     assert speculative is not None
     if not speculative.truncate_acceptance_at_stop:
         return "speculative_config.truncate_acceptance_at_stop"
-    if speculative.use_eagle_block_drop():
-        # A frontier is resumed at its exact length, which the block drop would
-        # cut back to a block boundary.
-        return "speculative_config.disable_eagle_block_drop"
     if sonar_config.parallel_config.pipeline_parallel_size != 1:
         # More than one step of a request may be in flight.
         return "pipeline parallel size 1 under speculative decoding"

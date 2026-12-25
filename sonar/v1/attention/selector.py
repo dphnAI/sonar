@@ -74,14 +74,14 @@ def get_attn_spec_kind(
 ) -> "KVCacheSpecKind":
     """Derive the KV-cache group kind a layer belongs to from its signals.
 
-    Mirrors `get_kv_cache_spec_kind` (which derives the kind from the
-    produced `KVCacheSpec`) so users can target groups by kind when
+    Mirrors `get_kv_cache_kind` (which derives the kind from the layer's
+    KV cache manager config and spec) so users can target groups by kind when
     setting `AttentionConfig.backend_per_kind`.
 
     `SINK_FULL_ATTENTION` is intentionally not derived here: it is produced
     only by the `StaticSinkAttention` layer, whereas a plain `Attention`
-    layer with attention sinks (e.g. gpt-oss) still yields a
-    `FullAttentionSpec`/`SlidingWindowSpec`. Sinks therefore do not change
+    layer with attention sinks (e.g. gpt-oss) still uses the full-attention or
+    sliding-window manager. Sinks therefore do not change
     the kind.
 
     Args:
@@ -141,16 +141,22 @@ def get_attn_backend(
     kv_transfer_config = sonar_config.kv_transfer_config
     use_kv_connector = kv_transfer_config is not None and kv_transfer_config.is_kv_transfer_instance
 
+    from sonar.compilation.backends import model_tag
+
     speculative_config = sonar_config.speculative_config
     use_adaptive_verification = speculative_config is not None and speculative_config.enable_adaptive_verification
     if use_adaptive_verification:
-        from sonar.compilation.backends import model_tag
-
         # The drafter always runs full-length blocks; only the verifier sees
         # the trimmed, device-decided query lengths.
         use_adaptive_verification = model_tag != "dspark_head"
 
     attn_type = attn_type or AttentionType.DECODER
+    # DFlash/DSpark drafts always run rank-local (never PCP-partitioned),
+    # mirroring check_attention_cp_compatibility's target-layer PCP check.
+    use_pcp = sonar_config.parallel_config.prefill_context_parallel_size > 1 and model_tag not in (
+        "dflash_head",
+        "dspark_head",
+    )
     attn_selector_config = AttentionSelectorConfig(
         head_size=head_size,
         dtype=dtype,
@@ -166,13 +172,15 @@ def get_attn_backend(
         use_non_causal=sonar_config.attention_config.use_non_causal,
         use_batch_invariant=envs.SONAR_BATCH_INVARIANT,
         use_kv_connector=use_kv_connector,
-        use_pcp=sonar_config.parallel_config.prefill_context_parallel_size > 1,
+        use_pcp=use_pcp,
         use_adaptive_verification=use_adaptive_verification,
         use_dcp=sonar_config.parallel_config.decode_context_parallel_size > 1,
         use_rswa=(sonar_config.model_config is not None and sonar_config.model_config.rswa_window is not None),
         use_hisparse=(use_sparse and sonar_config.attention_config.hisparse_config is not None),
     )
 
+    # A per-KV-group override (keyed by KVCacheSpecKind) takes precedence over
+    # the global backend; kinds not present in the map fall back to it.
     attention_config = sonar_config.attention_config
     backend = attention_config.backend
     if attention_config.backend_per_kind:
@@ -184,7 +192,7 @@ def get_attn_backend(
         backend = attention_config.backend_per_kind.get(kind.value, backend)
 
     # The KV cache layout is resolved across all of the model's backends at once
-    # in get_kv_cache_spec(); a single selection cannot see its peers.
+    # in the engine core; a single selection cannot see its peers.
     return _cached_get_attn_backend(
         backend=backend,
         attn_selector_config=attn_selector_config,
@@ -227,7 +235,7 @@ def get_mamba_attn_backend(
 def _cached_get_mamba_attn_backend(
     mamba_type: MambaAttentionBackendEnum,
 ) -> type[AttentionBackend]:
-    assert mamba_type and isinstance(mamba_type, MambaAttentionBackendEnum)
+    assert isinstance(mamba_type, MambaAttentionBackendEnum)
 
     mamba_attn_backend = mamba_type.get_class()
     if envs.SONAR_BATCH_INVARIANT and not mamba_attn_backend.supports_batch_invariance():

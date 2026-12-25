@@ -127,7 +127,7 @@ guide: |
 
   ```bash
   # node 0 (start Ray on both nodes first)
-  sonar run moonshotai/Kimi-K2-Instruct \
+  sonar serve moonshotai/Kimi-K2-Instruct \
     --trust-remote-code \
     --tokenizer-mode auto \
     --tensor-parallel-size 8 \
@@ -153,7 +153,7 @@ guide: |
 
   ```bash
   # node 0
-  sonar run moonshotai/Kimi-K2-Instruct \
+  sonar serve moonshotai/Kimi-K2-Instruct \
     --port 8000 --served-model-name kimi-k2 \
     --trust-remote-code \
     --data-parallel-size 16 \
@@ -167,7 +167,7 @@ guide: |
     --tool-call-parser kimi_k2
 
   # node 1
-  sonar run moonshotai/Kimi-K2-Instruct \
+  sonar serve moonshotai/Kimi-K2-Instruct \
     --headless \
     --data-parallel-start-rank 8 \
     --port 8000 --served-model-name kimi-k2 \
@@ -187,7 +187,7 @@ guide: |
 
   ```bash
   export SAFETENSORS_FAST_GPU=1
-  sonar run moonshotai/Kimi-K2-Instruct \
+  sonar serve moonshotai/Kimi-K2-Instruct \
     --tensor-parallel-size 8 \
     --trust-remote-code \
     --enable-auto-tool-choice \
@@ -207,7 +207,7 @@ guide: |
   ### FP8 Benchmark on 16xH800
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --model moonshotai/Kimi-K2-Instruct \
     --dataset-name random \
     --random-input-len 1000 \
@@ -221,7 +221,7 @@ guide: |
   ### FP8 Benchmark on 16xH200
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --model moonshotai/Kimi-K2-Instruct \
     --dataset-name random \
     --random-input-len 8000 \

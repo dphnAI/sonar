@@ -8,7 +8,6 @@ HF_HUB_OFFLINE=1 \
 SONAR_LOGGING_LEVEL=DEBUG \
 SONAR_CPU_KVCACHE_SPACE=2 \
 SONAR_HOST_IP=127.0.0.1 \
-SONAR_LOOPBACK_IP=127.0.0.1 \
 python3 -m sonar.entrypoints.cli.main serve Qwen/Qwen3-0.6B \
   --headless \
   --data-parallel-address 127.0.0.1 \
@@ -40,11 +39,6 @@ the tool constraint floor. The `hf` response-template parser is opt-in.
 Completed chat events retain engine lifecycle timestamps and KV/encoder
 transfer parameters. Multimodal stage timing is exposed through
 `mm_timing_layer` and `mm_request_span`.
-
-Sonar wheels retain the `sonar._rust_tool_parser` Python extension alongside
-the Rust frontend. Its `Tool` accepts optional `strict` and `defer_loading`
-fields; deferred tools remain callable and are only hidden from initial
-template rendering.
 
 IMPORTANT: Restart `sonar` each time you run the smoke test. The current headless
 engine cannot safely handle frontend reconnects after the client shuts down.

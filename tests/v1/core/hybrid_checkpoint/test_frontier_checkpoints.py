@@ -465,6 +465,21 @@ def test_dcp_attention_page_keeps_earlier_boundary_aliases(finish: int):
     assert admitted_at(scheduler, branch) == BLOCK
 
 
+def test_dcp_partial_page_growth_keeps_a_previous_chunks_checkpoint():
+    scheduler = make_scheduler(dcp_world_size=4, max_num_batched_tokens=128)
+    first = add_request(scheduler, "first", prompt(1, 200), max_tokens=1)
+    run(scheduler, first)
+
+    # The first chunk ends at 128. The prompt's detached checkpoint at 192
+    # extends the same 256-token attention page, without completing the page.
+    pool = scheduler.kv_cache_manager.block_pool
+    earlier = pool.get_cached_block(first.block_hashes[1], [0])
+    assert earlier is not None
+    assert pool.get_cached_block(first.block_hashes[2], [0]) == earlier
+    branch = add_request(scheduler, "branch", list(first.all_token_ids[:128]) + prompt(2, 40), max_tokens=1)
+    assert admitted_at(scheduler, branch) == 128
+
+
 def test_dcp_mid_decode_boundaries_have_attention_aliases():
     scheduler = make_scheduler(dcp_world_size=4, prefix_cache_eviction="gds", prefill_cost_coefficients=(1.0, 0.0))
     first = add_request(scheduler, "first", prompt(1, 100), max_tokens=200)

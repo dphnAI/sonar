@@ -18,6 +18,7 @@ from sonar.distributed.parallel_state import get_tp_group, graph_capture
 from sonar.platforms import current_platform
 
 from ..utils import (
+    cuda_communicator,
     ensure_model_parallel_initialized,
     init_test_distributed_environment,
     multi_process_parallel,
@@ -193,11 +194,11 @@ def _all_reduce_mhc(monkeypatch, tp_size, pp_size, rank, distributed_init_port):
         # Both protocols give the same bits.
         for n in (6, 16, 200):
             x = contribution(n)
-            inputs = mhc_inputs(n)
+            residual, post, comb, pre, weight = mhc_inputs(n)
             op.bt_min_rows = n + 1
-            ll = op(x, *inputs, 1e-6)
+            ll = op(x, residual, post, comb, pre, weight, 1e-6)
             op.bt_min_rows = n
-            bt = op(x, *inputs, 1e-6)
+            bt = op(x, residual, post, comb, pre, weight, 1e-6)
             assert torch.equal(ll[0], bt[0])
             assert torch.equal(ll[1], bt[1])
 
@@ -410,6 +411,31 @@ def test_cross_node_mnnvl_all_gather_and_reduce_scatter_remain_eligible(custom_a
 
     assert custom_allreduce.should_custom_all_gather(inp)
     assert custom_allreduce.should_custom_reduce_scatter(inp)
+
+
+def test_cross_node_without_nvlink_skips_custom_allreduce(monkeypatch):
+    process_group = object()
+    mnnvl_capability_probe = Mock()
+    monkeypatch.setattr(car, "custom_ar", True)
+    monkeypatch.setattr(car.dist, "get_backend", lambda _group: car.dist.Backend.GLOO)
+    monkeypatch.setattr(car.dist, "get_rank", lambda *, group: 0)
+    monkeypatch.setattr(car.dist, "get_world_size", lambda *, group: 2)
+    monkeypatch.setattr(
+        car,
+        "get_symmetric_memory_topology",
+        lambda _group: car.SymmetricMemoryTopology.UNSUPPORTED,
+    )
+    monkeypatch.setattr(
+        car,
+        "_supports_mnnvl_multimem_reduce_scatter",
+        mnnvl_capability_probe,
+    )
+
+    communicator = car.CustomAllreduce(process_group, torch.device("cuda:0"))
+
+    assert communicator.disabled
+    assert communicator.mnnvl_only
+    mnnvl_capability_probe.assert_not_called()
 
 
 @pytest.mark.parametrize("batch_invariant", [False, True])
@@ -686,6 +712,7 @@ def test_mnnvl_multimem_reduce_scatter_warns_on_rendezvous_failure(monkeypatch):
     communicator.disabled = True
     communicator._ptr = 0
     communicator.group = type("Group", (), {"group_name": "test"})()
+    communicator.symm_mem_group = communicator.group
     communicator.device = torch.device("cuda:0")
     communicator.max_mnnvl_multimem_reduce_scatter_size = 64 * 1024 * 1024
     communicator.mnnvl_multimem_rs_supported = True
@@ -740,6 +767,7 @@ def test_mnnvl_multimem_reduce_scatter_initializes_signals(monkeypatch):
     communicator.disabled = True
     communicator._ptr = 0
     communicator.group = type("Group", (), {"group_name": "test"})()
+    communicator.symm_mem_group = communicator.group
     communicator.device = torch.device("cpu")
     communicator.max_mnnvl_multimem_reduce_scatter_size = 129
     communicator.mnnvl_multimem_rs_supported = True
@@ -761,6 +789,19 @@ def test_mnnvl_multimem_reduce_scatter_initializes_signals(monkeypatch):
     assert communicator.mnnvl_multimem_rs_buffer_size == 129
     assert communicator.mnnvl_multimem_rs_local_ptr == buffers[0].data_ptr() + 128
     assert communicator.mnnvl_multimem_rs_multicast_ptr == 0x3080
+
+
+def _sonar_custom_allreduce(device: torch.device) -> car.CustomAllreduce:
+    """The TP group's Sonar CustomAllreduce. When AITER's all-reduce serves the
+    group on ROCm, the group has none, so build one on it directly."""
+    comm = cuda_communicator(get_tp_group())
+    if comm.ca_comm is None and comm.aiter_ar_comm is not None:
+        fa = car.CustomAllreduce(get_tp_group().cpu_group, device)
+    else:
+        assert comm.ca_comm is not None
+        fa = comm.ca_comm
+    assert not fa.disabled, "custom all-reduce is disabled"
+    return fa
 
 
 @ray.remote(num_gpus=1, max_calls=1)
@@ -843,7 +884,7 @@ def eager_allreduce(
         # communicate independently
         num_communication = rank // tp_size + 1
         sz = 1024
-        fa = get_tp_group().device_communicator.ca_comm
+        fa = _sonar_custom_allreduce(device)
         inp = torch.ones(sz, dtype=torch.float32, device=device)
         out = inp
         for _ in range(num_communication):
@@ -876,7 +917,7 @@ def chunked_allreduce(
         init_test_distributed_environment(tp_size, pp_size, rank, distributed_init_port)
         ensure_model_parallel_initialized(tp_size, pp_size)
         group = get_tp_group().device_group
-        fa = get_tp_group().device_communicator.ca_comm
+        fa = _sonar_custom_allreduce(device)
 
         # Two full chunks plus a partial one.
         dtype = torch.bfloat16
@@ -967,8 +1008,7 @@ def one_and_two_stage_allreduce(
         device = torch.device(f"cuda:{rank}")
         torch.accelerator.set_device_index(device)
         init_test_distributed_environment(tp_size, pp_size, rank, distributed_init_port)
-        fa = get_tp_group().device_communicator.ca_comm
-        assert fa is not None and not fa.disabled, "custom all-reduce is disabled"
+        fa = _sonar_custom_allreduce(device)
 
         # Sizes are counts of 16-byte packed elements. They straddle the
         # 512 KiB 1-stage/2-stage threshold, and all but one leave a remainder

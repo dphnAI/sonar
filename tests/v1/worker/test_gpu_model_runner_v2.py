@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 import contextlib
-from collections.abc import Iterator
+from collections.abc import Generator
 from dataclasses import dataclass
 from functools import partial
 from types import SimpleNamespace
@@ -15,6 +15,7 @@ import sonar.distributed.aux_output_connector.worker as aux_output_worker
 import sonar.v1.worker.gpu.model_runner as model_runner_module
 from sonar.config import (
     AttentionConfig,
+    AuxOutputConfig,
     CacheConfig,
     KernelConfig,
     LoadConfig,
@@ -25,24 +26,30 @@ from sonar.config import (
     SonarConfig,
     SpeculativeConfig,
 )
+from sonar.config.compilation import CUDAGraphMode
 from sonar.model_executor.warmup.jit_warmup import JitWarmupRegistry
 from sonar.v1.attention.backends.registry import AttentionBackendEnum
-from sonar.v1.core.sched.output import SchedulerOutput
+from sonar.v1.core.sched.output import NewRequestData, SchedulerOutput
+from sonar.v1.core.single_type_kv_cache_manager import (
+    CircularBufferManager,
+    MambaManager,
+)
 from sonar.v1.kv_cache_interface import (
-    CircularBufferSpec,
-    FullAttentionSpec,
+    AttentionSpec,
     KVCacheConfig,
-    KVCacheGroupSpec,
     MambaSpec,
-    UniformTypeKVCacheSpecs,
 )
 from sonar.v1.worker.gpu.async_utils import async_copy_to_np
 from sonar.v1.worker.gpu.block_table import BlockTables
+from sonar.v1.worker.gpu.cudagraph_utils import BatchExecutionDescriptor
+from sonar.v1.worker.gpu.ec_connector import NO_OP_EC_CONNECTOR
+from sonar.v1.worker.gpu.input_batch import InputBuffers
 from sonar.v1.worker.gpu.mm.encoder_cache import EncoderCache
 from sonar.v1.worker.gpu.model_runner import ExecuteModelState, GPUModelRunner
 from sonar.v1.worker.gpu.model_states.default import DefaultModelState
 from sonar.v1.worker.gpu.spec_decode.standalone_ar import speculator as ar_module
 from sonar.v1.worker.gpu.spec_decode.utils import get_drafter_hidden_states
+from tests.v1.core.utils import new_kv_cache_group
 
 
 @pytest.mark.parametrize("eligible,expected_bound", [(True, 8), (False, None)])
@@ -72,6 +79,99 @@ def test_prompt_tail_keeps_decode_graph_bound(monkeypatch, eligible, expected_bo
     assert dispatch.call_args.kwargs["max_query_len"] == expected_bound
 
 
+class _StopAfterDummyBatch(Exception):
+    pass
+
+
+def _build_dummy_batch(monkeypatch, batch_desc, tokens_per_req, max_model_len, max_num_reqs, **kwargs):
+    runner = Mock(
+        lora_config=None,
+        is_encoder_decoder=False,
+        pcp_manager=None,
+        max_model_len=max_model_len,
+        max_num_reqs=max_num_reqs,
+        input_buffers=InputBuffers(
+            max_num_reqs=max_num_reqs,
+            max_num_tokens=batch_desc.num_tokens,
+            device=torch.device("cpu"),
+        ),
+    )
+    runner.gather_batch_req_state = partial(GPUModelRunner.gather_batch_req_state, runner)
+    dummy_batches = []
+
+    def stop(input_batch, *args):
+        dummy_batches.append(input_batch)
+        raise _StopAfterDummyBatch
+
+    runner.prepare_dummy_attn.side_effect = stop
+    monkeypatch.setattr(
+        model_runner_module,
+        "dispatch_cg_and_sync_dp",
+        Mock(return_value=(batch_desc, None)),
+    )
+    scheduler_output = SchedulerOutput.make_empty()
+    scheduler_output.num_scheduled_tokens = {f"_dummy_req_{i}": n for i, n in enumerate(tokens_per_req)}
+    scheduler_output.total_num_scheduled_tokens = sum(tokens_per_req)
+
+    with pytest.raises(_StopAfterDummyBatch):
+        GPUModelRunner.execute_model(runner, scheduler_output, dummy_run=True, **kwargs)
+
+    (batch,) = dummy_batches
+    return batch
+
+
+@pytest.mark.parametrize(
+    "padded_tokens,max_model_len,max_num_reqs,expected_num_reqs",
+    [
+        (1024, 1024, 8, 1),
+        (1025, 1024, 8, 2),
+        (8190, 1536, 32, 6),
+        # max_num_batched_tokens > max_num_seqs * max_model_len, which
+        # SchedulerConfig only warns about: stay within the request buffers.
+        (16384, 2048, 4, 4),
+    ],
+)
+def test_idle_dp_dummy_batch_respects_max_model_len(
+    monkeypatch, padded_tokens, max_model_len, max_num_reqs, expected_num_reqs
+):
+    """An idle DP rank schedules one dummy request, which the DP sync pads to
+    the token count its peers agreed on. Kept as one request past
+    max_model_len, its attention reads past its block-table row."""
+    # A PIECEWISE descriptor leaves num_reqs to the caller.
+    padded_desc = BatchExecutionDescriptor(cg_mode=CUDAGraphMode.PIECEWISE, num_tokens=padded_tokens, num_reqs=None)
+    # What GPUWorker.execute_dummy_batch schedules: one request, one token.
+    batch = _build_dummy_batch(monkeypatch, padded_desc, [1], max_model_len, max_num_reqs)
+    seq_lens = batch.seq_lens.tolist()
+    assert sum(seq_lens) == padded_tokens
+    assert max(seq_lens) <= max(max_model_len, -(-padded_tokens // max_num_reqs))
+    assert batch.num_reqs == len(seq_lens) == expected_num_reqs
+
+
+@pytest.mark.parametrize("tokens_per_req", [[2], [3, 4], [4, 4]])
+def test_dummy_batch_covers_full_graph_rows(monkeypatch, tokens_per_req):
+    """Adaptive verification times a FULL graph with fewer requests than it was
+    captured with. The replay still reads every captured row, so a row left out
+    of the batch keeps its capture-time length and indexes past the tokens."""
+    num_tokens = sum(tokens_per_req)
+    graph_desc = BatchExecutionDescriptor(
+        cg_mode=CUDAGraphMode.FULL,
+        num_tokens=num_tokens,
+        num_reqs=num_tokens,
+        max_query_len=4,
+    )
+    batch = _build_dummy_batch(
+        monkeypatch,
+        graph_desc,
+        tokens_per_req,
+        max_model_len=1024,
+        max_num_reqs=8,
+        num_dummy_reqs=len(tokens_per_req),
+    )
+    padding = [0] * (num_tokens - len(tokens_per_req))
+    assert batch.num_reqs == len(tokens_per_req)
+    assert batch.seq_lens.tolist() == tokens_per_req + padding
+
+
 def test_non_last_pp_rank_uses_global_batch_for_sample_feedback(monkeypatch):
     runner = GPUModelRunner.__new__(GPUModelRunner)
     runner.is_last_pp_rank = False
@@ -90,7 +190,10 @@ def test_non_last_pp_rank_uses_global_batch_for_sample_feedback(monkeypatch):
     monkeypatch.setattr(runner, "postprocess_num_computed_tokens", postprocess_num_computed_tokens)
     postprocess_state = Mock()
     runner.model_state = SimpleNamespace(postprocess_state=postprocess_state)
-    runner.kv_connector = SimpleNamespace(post_forward=Mock(return_value=None))
+    runner.kv_connector = SimpleNamespace(
+        post_forward=Mock(return_value=None),
+        add_kv_checksums=lambda output: output,
+    )
     runner.eplb = SimpleNamespace(step=Mock())
     runner.execute_model_state = ExecuteModelState(
         input_batch=local_batch,
@@ -182,7 +285,7 @@ def test_profile_run_creates_aux_output_connector_before_forward(monkeypatch, en
     capturer = object()
     model = torch.nn.Module()
     sonar_config = SimpleNamespace(
-        aux_output_config=SimpleNamespace(enabled=enabled),
+        aux_output_config=AuxOutputConfig(enable_return_routed_experts=enabled),
         max_concurrent_batches=1,
         scheduler_config=SimpleNamespace(max_num_batched_tokens=8),
     )
@@ -212,6 +315,7 @@ def test_profile_run_creates_aux_output_connector_before_forward(monkeypatch, en
     runner.max_num_tokens = 8
     runner.encoder_cache = None
     runner.pooling_runner = None
+    runner.ec_connector = NO_OP_EC_CONNECTOR
     monkeypatch.setattr(runner, "_dummy_run", dummy_run)
 
     runner.profile_run()
@@ -222,6 +326,52 @@ def test_profile_run_creates_aux_output_connector_before_forward(monkeypatch, en
         assert connector is not None and connector._capturer is capturer
     else:
         assert connector is None
+
+
+@pytest.mark.parametrize(
+    "max_num_tokens,max_num_reqs,max_model_len,spec,expected",
+    [
+        # max_num_batched_tokens > max_num_reqs * max_model_len, as after
+        # auto-fit (first case) or when set explicitly (second case).
+        (2048, 1, 32, None, [32]),
+        (8192, 2, 2048, None, [2048, 2048]),
+        # No cap applies, so the split is unchanged.
+        (2048, 4, 2048, None, [512] * 4),
+        (10, 4, 2048, None, [2, 2, 3, 3]),
+        # Draft model (num_query_per_req, draft_slots): each request also
+        # reserves a draft slot, leaving one token per request.
+        (256, 256, 256, (1, 1), [1] * 128),
+        (256, 200, 256, (1, 1), [1] * 128),
+        # DFlash-style query rows with no draft slots.
+        (512, 512, 512, (4, 0), [4] * 128),
+    ],
+)
+def test_dummy_run_requests_fit_in_budget(max_num_tokens, max_num_reqs, max_model_len, spec, expected):
+    """Dummy requests must fit in max_model_len (the block table row) and,
+    with their draft slots, in max_num_batched_tokens."""
+    scheduled = []
+    runner = GPUModelRunner.__new__(GPUModelRunner)
+    runner.max_num_tokens = max_num_tokens
+    runner.max_num_reqs = max_num_reqs
+    runner.max_model_len = max_model_len
+    runner.num_speculative_steps = 0
+    runner.speculator = None
+    if spec is not None:
+        num_query_per_req, draft_slots = spec
+        runner.speculator = SimpleNamespace(num_query_per_req=num_query_per_req)
+        runner.speculative_config = SimpleNamespace(max_num_new_slots_for_drafting=draft_slots)
+    runner.lora_config = None
+    runner.is_first_pp_rank = True
+    runner.is_last_pp_rank = False
+    runner.kv_connector = Mock()
+    runner.eplb = Mock()
+    runner.execute_model = lambda scheduler_output, **kwargs: scheduled.append(
+        list(scheduler_output.num_scheduled_tokens.values())
+    )
+
+    runner._dummy_run(max_num_tokens)
+
+    assert scheduled == [expected]
 
 
 def test_qsa_circular_group_uses_custom_slot_mapping(monkeypatch):
@@ -239,7 +389,7 @@ def test_qsa_circular_group_uses_custom_slot_mapping(monkeypatch):
     runner.parallel_config = parallel_config
     runner.sonar_config = SimpleNamespace(
         parallel_config=parallel_config,
-        cache_config=SimpleNamespace(mamba_cache_mode="none"),
+        cache_config=SimpleNamespace(enable_prefix_caching=False),
     )
     runner.jit_warmup_registry = JitWarmupRegistry(runner.sonar_config)
     runner.model_state = SimpleNamespace(
@@ -255,13 +405,10 @@ def test_qsa_circular_group_uses_custom_slot_mapping(monkeypatch):
     runner.max_num_tokens = 2
     runner.device = torch.device("cuda")
 
-    raw_spec = CircularBufferSpec(
-        block_size=8,
-        num_kv_heads=1,
-        head_size=128,
-        dtype=torch.bfloat16,
+    raw_layer = CircularBufferManager.layer_config(
+        AttentionSpec(block_size=8, num_kv_heads=1, head_size=128, dtype=torch.bfloat16)
     )
-    compressed_spec = FullAttentionSpec(
+    compressed_spec = AttentionSpec(
         block_size=262144,
         num_kv_heads=1,
         head_size=128,
@@ -271,14 +418,8 @@ def test_qsa_circular_group_uses_custom_slot_mapping(monkeypatch):
         num_blocks=1,
         kv_cache_tensors=[],
         kv_cache_groups=[
-            KVCacheGroupSpec(
-                layer_names=["raw"],
-                kv_cache_spec=UniformTypeKVCacheSpecs(
-                    block_size=8,
-                    kv_cache_specs={"raw": raw_spec},
-                ),
-            ),
-            KVCacheGroupSpec(layer_names=["compressed"], kv_cache_spec=compressed_spec),
+            new_kv_cache_group(["raw"], raw_layer),
+            new_kv_cache_group(["compressed"], compressed_spec),
         ],
     )
 
@@ -317,15 +458,15 @@ def test_qsa_circular_group_uses_custom_slot_mapping(monkeypatch):
 
 
 @pytest.mark.parametrize(
-    ("mamba_cache_mode", "num_speculative_blocks", "expected"),
+    ("enable_prefix_caching", "num_speculative_blocks", "expected"),
     [
-        pytest.param("align", 0, 65_536, id="align-prefix-cache"),
-        pytest.param("none", 7, 8, id="no-prefix-cache-with-speculation"),
+        pytest.param(True, 0, 65_536, id="prefix-cache"),
+        pytest.param(False, 7, 8, id="no-prefix-cache-with-speculation"),
     ],
 )
 def test_initialize_kv_cache_does_not_dcp_shard_mamba_block_table(
     monkeypatch,
-    mamba_cache_mode: str,
+    enable_prefix_caching: bool,
     num_speculative_blocks: int,
     expected: int,
 ):
@@ -334,7 +475,7 @@ def test_initialize_kv_cache_does_not_dcp_shard_mamba_block_table(
     attention_block_size = 1_536
     mamba_block_size = 16
     dcp_size = 8
-    full_attention_spec = FullAttentionSpec(
+    full_attention_spec = AttentionSpec(
         block_size=attention_block_size,
         num_kv_heads=1,
         head_size=1,
@@ -344,15 +485,17 @@ def test_initialize_kv_cache_does_not_dcp_shard_mamba_block_table(
         shapes=((1,),),
         dtypes=(torch.bfloat16,),
         block_size=mamba_block_size,
-        mamba_cache_mode=mamba_cache_mode,
+    )
+    mamba_config = MambaManager.config(
+        enable_prefix_caching=enable_prefix_caching,
         num_speculative_blocks=num_speculative_blocks,
     )
     kv_cache_config = KVCacheConfig(
         num_blocks=1,
         kv_cache_tensors=[],
         kv_cache_groups=[
-            KVCacheGroupSpec(["attention"], full_attention_spec),
-            KVCacheGroupSpec(["kda"], mamba_spec),
+            new_kv_cache_group(["attention"], full_attention_spec),
+            new_kv_cache_group(["kda"], mamba_spec, mamba_config),
         ],
     )
     parallel_config = SimpleNamespace(
@@ -361,7 +504,7 @@ def test_initialize_kv_cache_does_not_dcp_shard_mamba_block_table(
     )
     sonar_config = SimpleNamespace(
         parallel_config=parallel_config,
-        cache_config=SimpleNamespace(mamba_cache_mode=mamba_cache_mode),
+        cache_config=SimpleNamespace(enable_prefix_caching=enable_prefix_caching),
     )
     runner = SimpleNamespace(
         max_model_len=max_model_len,
@@ -381,7 +524,7 @@ def test_initialize_kv_cache_does_not_dcp_shard_mamba_block_table(
             raise _CapturedWidths
         return max_num_blocks
 
-    monkeypatch.setattr(model_runner_module, "get_block_table_width", capture_width)
+    monkeypatch.setattr("sonar.v1.kv_cache_interface.get_block_table_width", capture_width)
 
     with pytest.raises(_CapturedWidths):
         GPUModelRunner.initialize_kv_cache(runner, kv_cache_config)
@@ -420,7 +563,7 @@ def test_append_block_ids_rejects_write_past_row_capacity():
 
 
 @contextlib.contextmanager
-def _no_dummy_loras(lora_config: LoRAConfig | None, remove_lora: bool = True) -> Iterator[None]:
+def _no_dummy_loras(lora_config: LoRAConfig | None, remove_lora: bool = True) -> Generator[None]:
     """No-op stand-in for LoRAModelRunnerMixin.maybe_setup_dummy_loras."""
     yield
 
@@ -445,6 +588,7 @@ def _make_capture_runner(monkeypatch: pytest.MonkeyPatch, captured: bool) -> GPU
     runner.input_buffers = object()
     runner.pcp_manager = None
     runner.intermediate_tensors = None
+    runner.pp_handler = None
     runner.block_tables = object()
     runner.attn_groups = object()
     runner.kv_cache_config = object()
@@ -576,7 +720,7 @@ def test_async_copy_to_np_does_not_alias_reused_buffer():
 def test_standalone_draft_kv_dtype_override(
     monkeypatch, draft_dtype, expected_dtype, data_parallel_index, draft_moe, draft_attn
 ):
-    @dataclass
+    @dataclass(slots=True)
     class Config:
         cache_config: CacheConfig
         parallel_config: ParallelConfig
@@ -600,10 +744,13 @@ def test_standalone_draft_kv_dtype_override(
         kv_cache_dtype=draft_dtype,
         moe_backend=draft_moe,
         attention_backend=draft_attn,
+        draft_enable_eplb=True,
+        resolved_draft_num_redundant_experts=None,
         draft_parallel_config=ParallelConfig(),
         draft_model_config=speculator.draft_model_config,
     )
     spec.apply_draft_overrides = partial(SpeculativeConfig.apply_draft_overrides, spec)
+    spec.apply_draft_eplb_overrides = partial(SpeculativeConfig.apply_draft_eplb_overrides, spec)
     speculator.speculative_config = spec
     get_model = Mock(return_value=object())
     monkeypatch.setattr(ar_module, "get_model", get_model)
@@ -696,3 +843,30 @@ def test_encoder_decoder_attention_preserves_capture_query_bound(monkeypatch, ca
     )
     assert build.call_args.kwargs["max_query_len"] == expected
     assert build.call_args.kwargs["max_seq_len"] == 64
+
+
+def test_speculator_request_hooks(gpu_model_runner_for_requests):
+    runner = gpu_model_runner_for_requests
+    slots = runner.req_states.req_id_to_index
+    events: list[tuple[str, str]] = []
+
+    class RecordingSpeculator:
+        def add_request(self, req_index, new_req_data):
+            events.append(("add", new_req_data.req_id))
+
+        # A hook called after its slot is freed records nothing.
+        def on_requests_finished(self, req_ids):
+            events.extend(("finished", r) for r in req_ids if r in slots)
+
+    runner.speculator = RecordingSpeculator()
+
+    scheduler_output = SchedulerOutput.make_empty()
+    scheduler_output.scheduled_new_reqs = [
+        NewRequestData(r, [1], [], None, None, ([0],), 0, None, prefill_token_ids=[1]) for r in ("a", "b")
+    ]
+    runner.add_requests(scheduler_output)
+    scheduler_output.finished_req_ids = {"a"}
+    scheduler_output.preempted_req_ids = {"b"}
+    runner.finish_requests(scheduler_output)
+
+    assert events == [("add", "a"), ("add", "b"), ("finished", "a")]

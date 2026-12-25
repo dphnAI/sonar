@@ -8,9 +8,18 @@ from torch import nn
 from sonar.config import ModelConfig, SonarConfig
 from sonar.config.load import LoadConfig
 from sonar.logger import init_logger
-from sonar.model_executor.model_loader.base_loader import BaseModelLoader
+from sonar.model_executor.model_loader.base_loader import (
+    BaseModelLoader,
+    bind_model_loader,
+)
 from sonar.model_executor.model_loader.default_loader import DefaultModelLoader
 from sonar.model_executor.model_loader.dummy_loader import DummyModelLoader
+from sonar.model_executor.model_loader.ipc_weight_cache_loader import (
+    IpcWeightCacheLoader,
+)
+from sonar.model_executor.model_loader.model_share_loader import (
+    ModelShareLoader,
+)
 from sonar.model_executor.model_loader.modelexpress_loader import (
     ModelExpressModelLoader,
 )
@@ -24,7 +33,9 @@ from sonar.model_executor.model_loader.utils import (
     get_model_architecture,
     get_model_cls,
 )
-from sonar.model_executor.model_loader.weight_cache.ipc_loader import IpcModelLoader
+
+# Keep the original package-level import available to callers.
+IpcModelLoader = IpcWeightCacheLoader
 
 logger = init_logger(__name__)
 
@@ -32,13 +43,13 @@ logger = init_logger(__name__)
 # if a new load format is added here
 LoadFormats = Literal[
     "auto",
-    "bitsandbytes",
     "hf",
     "dummy",
     "fastsafetensors",
     "instanttensor",
     "ipc_cache",
     "mistral",
+    "model_share",
     "modelexpress",
     "npcache",
     "pt",
@@ -54,8 +65,9 @@ _LOAD_FORMAT_TO_MODEL_LOADER: dict[str, type[BaseModelLoader]] = {
     "dummy": DummyModelLoader,
     "fastsafetensors": DefaultModelLoader,
     "instanttensor": DefaultModelLoader,
-    "ipc_cache": IpcModelLoader,
+    "ipc_cache": IpcWeightCacheLoader,
     "mistral": DefaultModelLoader,
+    "model_share": ModelShareLoader,
     "modelexpress": ModelExpressModelLoader,
     "npcache": DefaultModelLoader,
     "pt": DefaultModelLoader,
@@ -118,16 +130,17 @@ def register_model_loader(load_format: str):
     return _wrapper
 
 
-def get_model_loader(load_config: LoadConfig) -> BaseModelLoader:
-    """Get a model loader based on the load format."""
+def get_model_loader_cls(load_config: LoadConfig) -> type[BaseModelLoader]:
+    """Get the model loader class for the load format."""
     load_format = load_config.load_format
-    if load_format == "bitsandbytes" and load_format not in _LOAD_FORMAT_TO_MODEL_LOADER:
-        from sonar.model_executor.model_loader.bitsandbytes_loader import BitsAndBytesModelLoader
-
-        return BitsAndBytesModelLoader(load_config)
     if load_format not in _LOAD_FORMAT_TO_MODEL_LOADER:
         raise ValueError(f"Load format `{load_format}` is not supported")
-    return _LOAD_FORMAT_TO_MODEL_LOADER[load_format](load_config)
+    return _LOAD_FORMAT_TO_MODEL_LOADER[load_format]
+
+
+def get_model_loader(load_config: LoadConfig) -> BaseModelLoader:
+    """Get a model loader based on the load format."""
+    return get_model_loader_cls(load_config)(load_config)
 
 
 def get_model(
@@ -144,8 +157,10 @@ def get_model(
 
 
 __all__ = [
+    "bind_model_loader",
     "get_model",
     "get_model_loader",
+    "get_model_loader_cls",
     "get_architecture_class_name",
     "get_model_architecture",
     "get_model_cls",
@@ -155,6 +170,8 @@ __all__ = [
     "DefaultModelLoader",
     "DummyModelLoader",
     "IpcModelLoader",
+    "IpcWeightCacheLoader",
+    "ModelShareLoader",
     "RunaiModelStreamerLoader",
     "ShardedStateLoader",
     "TensorizerLoader",

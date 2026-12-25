@@ -6,7 +6,7 @@ import math
 from dataclasses import replace
 from fractions import Fraction
 from functools import partial
-from typing import ClassVar, Protocol
+from typing import TYPE_CHECKING, ClassVar, Protocol
 
 import torch
 import torch.nn.functional as F
@@ -29,6 +29,7 @@ from sonar.v1.attention.backend import (
     AttentionBackend,
     AttentionCGSupport,
     AttentionMetadata,
+    AttentionMetadataBuilder,
     AttentionType,
     CommonAttentionMetadata,
     subclass_attention_backend_with_overrides,
@@ -38,7 +39,8 @@ from sonar.v1.attention.backends.flash_attn import FlashAttentionBackend
 from sonar.v1.attention.backends.rocm_attn import RocmAttentionBackend
 from sonar.v1.attention.backends.triton_attn import TritonAttentionBackend
 from sonar.v1.attention.selector import get_attn_backend
-from sonar.v1.kv_cache_interface import AttentionSpec, SlidingWindowSpec
+from sonar.v1.core.single_type_kv_cache_manager import SlidingWindowManager
+from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheLayerConfig
 
 from .utils import make_layers
 
@@ -121,17 +123,24 @@ class WhisperCausalConv1d(nn.Conv1d):
 def create_whisper_attention_backend_with_block_pooling(
     underlying_attn_backend: type[AttentionBackend],
     block_pool_size: int,
-    sliding_window: int | None = None,
 ) -> type[AttentionBackend]:
     prefix = "WhisperCausalAttentionWithBlockPooling_"
-    underlying_builder = underlying_attn_backend.get_builder_cls()
+    underlying_builder: type[AttentionMetadataBuilder[AttentionMetadata]] = underlying_attn_backend.get_builder_cls()
     underlying_impl = underlying_attn_backend.get_impl_cls()
 
-    class WhisperCausalAttentionWithBlockPoolingBuilder(underlying_builder):  # type: ignore
+    # Each backend supplies a concrete builder with this shared interface.
+    if TYPE_CHECKING:
+        BuilderBase = AttentionMetadataBuilder[AttentionMetadata]
+    else:
+        BuilderBase = underlying_builder
+
+    class WhisperCausalAttentionWithBlockPoolingBuilder(BuilderBase):
         # Full cudagraphs only for uniform single-token decode: capture bakes in
         # tensor addresses, so `build` writes metadata into persistent buffers
         # (below). Prefill/mixed batches fall back to piecewise.
-        _cudagraph_support: ClassVar[AttentionCGSupport] = AttentionCGSupport.UNIFORM_SINGLE_TOKEN_DECODE
+        _cudagraph_support: ClassVar[  # unref: ignore[unused-attribute]
+            AttentionCGSupport
+        ] = AttentionCGSupport.UNIFORM_SINGLE_TOKEN_DECODE
         # Disable the update_block_table fast path: it would bypass block pooling
         # by splicing the raw slot_mapping/block_table into cached metadata.
         supports_update_block_table: bool = False
@@ -148,13 +157,6 @@ def create_whisper_attention_backend_with_block_pooling(
                 block_size=kv_cache_spec.block_size * block_pool_size,
                 tokens_per_state=1,
             )
-            if isinstance(kv_cache_spec, SlidingWindowSpec):
-                # The manager keeps `sliding_window` in pooled units; the kernel
-                # runs on the expanded sequence, so give it the model's window in
-                # unpooled units (`get_kv_cache_spec` sizes the pooled window so
-                # this window always stays resident).
-                assert sliding_window is not None
-                kv_cache_spec = replace(kv_cache_spec, sliding_window=sliding_window)
             super().__init__(kv_cache_spec, layer_names, sonar_config, device)
             # Override model_config-derived values with the actual
             # encoder values from kv_cache_spec
@@ -243,11 +245,14 @@ def create_whisper_attention_backend_with_block_pooling(
                 max_seq_len=cm.max_seq_len * block_pool_size,
                 slot_mapping=slot_buf,
             )
-            return super().build(
+            attn_metadata = underlying_builder.build(
+                self,
                 common_prefix_len * block_pool_size,
                 new_common_attn_metadata,
                 fast_build,
             )
+            attn_metadata.slot_mapping = slot_buf  # type: ignore[attr-defined]
+            return attn_metadata
 
     # NOTE: We need a custom impl so we can use the transformed slot_mapping
     # computed by `WhisperCausalAttentionWithBlockPoolingBuilder` instead of
@@ -366,9 +371,7 @@ class WhisperCausalAttentionWithBlockPooling(Attention):
             kv_cache_dtype,
             attn_type=attn_type,
         )
-        attn_backend = create_whisper_attention_backend_with_block_pooling(
-            underlying_attn_backend, block_pool_size, per_layer_sliding_window
-        )
+        attn_backend = create_whisper_attention_backend_with_block_pooling(underlying_attn_backend, block_pool_size)
 
         super().__init__(
             num_heads=num_heads,
@@ -387,22 +390,23 @@ class WhisperCausalAttentionWithBlockPooling(Attention):
             **extra_impl_args,
         )
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig):
-        kv_cache_spec = super().get_kv_cache_spec(sonar_config)
-        assert isinstance(kv_cache_spec, AttentionSpec)
-        kv_cache_spec = replace(
-            kv_cache_spec,
-            tokens_per_state=Fraction(1, self.block_pool_size),
-        )
-        if isinstance(kv_cache_spec, SlidingWindowSpec):
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
+        config = super().get_kv_cache_config(sonar_config)
+        assert config is not None
+        assert isinstance(config.spec, AttentionSpec)
+        spec = replace(config.spec, tokens_per_state=Fraction(1, self.block_pool_size))
+        config = replace(config, spec=spec)
+        sw_config = config.manager_config
+        if isinstance(sw_config.params, SlidingWindowManager.Params):
             # The manager counts blocks in pooled units, so express the window in
             # pooled units to avoid reserving `block_pool_size`x too many blocks.
             # The `+1` is an eviction margin: block-aligned eviction only keeps
             # `pooled - 1` pooled tokens, so this guarantees the kernel's full
             # (unpooled) window still stays resident.
-            pooled = cdiv(kv_cache_spec.sliding_window, self.block_pool_size) + 1
-            kv_cache_spec = replace(kv_cache_spec, sliding_window=pooled)
-        return kv_cache_spec
+            pooled = cdiv(sw_config.params.sliding_window, self.block_pool_size) + 1
+            sw_config = sw_config.replace_params(sliding_window=pooled)
+            config = replace(config, manager_config=sw_config)
+        return config
 
 
 class WhisperCausalAttention(nn.Module):

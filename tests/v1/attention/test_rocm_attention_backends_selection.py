@@ -11,8 +11,11 @@ import torch
 from sonar.config.attention import AttentionConfig
 from sonar.config.parallel import ParallelConfig
 from sonar.platforms import current_platform
+from sonar.v1.attention.backend import CommonAttentionMetadata
 from sonar.v1.attention.backends.registry import AttentionBackendEnum
 from sonar.v1.attention.selector import AttentionSelectorConfig
+from sonar.v1.kv_cache_interface import AttentionSpec
+from tests.config_utils import create_test_sonar_config
 
 # ROCm-specific attention backend selection tests
 pytestmark = pytest.mark.skipif(not current_platform.is_rocm(), reason="ROCm-specific tests")
@@ -98,6 +101,36 @@ def test_aiter_unified_attention_uses_dedicated_metadata_builder():
     assert RocmAiterUnifiedAttentionBackend.get_builder_cls() is RocmAiterUnifiedAttentionMetadataBuilder
 
 
+def test_rocm_attn_graph_capture_keeps_batch_shape():
+    """FULL graphs read every row of the live input buffers, so building capture
+    metadata must keep the active rows' lengths and leave unused rows empty."""
+    from sonar.v1.attention.backends.rocm_attn import RocmAttentionMetadataBuilder
+    from sonar.v1.worker.gpu.input_batch import InputBatch, InputBuffers
+
+    device = torch.device("cpu")
+    buffers = InputBuffers(max_num_reqs=16, max_num_tokens=32, device=device)
+    batch = InputBatch.make_dummy(num_reqs=2, num_tokens=32, input_buffers=buffers)
+    spec = AttentionSpec(block_size=16, num_kv_heads=4, head_size=64, dtype=torch.half)
+    builder = RocmAttentionMetadataBuilder(spec, [], create_test_sonar_config(), device)
+    builder.build_for_cudagraph_capture(
+        CommonAttentionMetadata(
+            query_start_loc=batch.query_start_loc,
+            query_start_loc_cpu=batch.query_start_loc.clone(),
+            seq_lens=batch.seq_lens,
+            num_reqs=2,
+            num_actual_tokens=32,
+            max_query_len=16,
+            max_seq_len=16,
+            block_table_tensor=torch.zeros((2, 1), dtype=torch.int32),
+            slot_mapping=torch.zeros(32, dtype=torch.int64),
+        )
+    )
+
+    expected = [16, 16] + [0] * 14
+    assert buffers.query_start_loc.diff().tolist() == expected
+    assert buffers.seq_lens.tolist() == expected
+
+
 def test_rocm_backends_do_not_support_mm_prefix():
     """Regression test: ROCm backends must not claim mm_prefix support.
 
@@ -150,7 +183,7 @@ def test_segmented_attention_admits_unified_fallback_features(monkeypatch, slidi
         RocmSegmentedAttentionImpl,
     )
 
-    monkeypatch.setattr(rocm, "on_gfx1x", lambda: True)
+    monkeypatch.setattr(rocm, "on_rdna", lambda: True)
     monkeypatch.setattr(rocm, "on_gfx12x", lambda: True)
     sinks = torch.zeros(8) if has_sinks else None
 
@@ -190,7 +223,7 @@ def test_segmented_attention_requires_rocm_rdna(monkeypatch, platform, rdna):
         assert platform == "rocm", "Must not probe ROCm on another platform"
         return rdna
 
-    monkeypatch.setattr(rocm, "on_gfx1x", on_rdna)
+    monkeypatch.setattr(rocm, "on_rdna", on_rdna)
     reason = segmented.RocmSegmentedAttentionBackend.supports_combination(
         128,
         torch.bfloat16,
@@ -222,7 +255,7 @@ def test_segmented_triton_cache_survives_standalone_compilation(monkeypatch, tmp
         RocmSegmentedAttentionImpl,
     )
 
-    monkeypatch.setattr(rocm, "on_gfx1x", lambda: True)
+    monkeypatch.setattr(rocm, "on_rdna", lambda: True)
     monkeypatch.setenv("SONAR_CACHE_ROOT", str(tmp_path))
     monkeypatch.delenv("TRITON_CACHE_DIR", raising=False)
     monkeypatch.delenv("TORCHINDUCTOR_CACHE_DIR", raising=False)
@@ -244,7 +277,7 @@ def test_segmented_attention_is_opt_in(monkeypatch):
 
     assert AttentionBackendEnum.ROCM_SEGMENTED_ATTN not in _get_backend_priorities(use_mla=False, use_sparse=False)
 
-    monkeypatch.setattr(rocm, "on_gfx1x", lambda: True)
+    monkeypatch.setattr(rocm, "on_rdna", lambda: True)
     monkeypatch.setattr(rocm, "on_gfx12x", lambda: True)
     config = AttentionSelectorConfig(
         head_size=128,
@@ -265,7 +298,7 @@ def test_segmented_attention_rejects_mm_prefix_at_selection(monkeypatch):
     from sonar.platforms import rocm
     from sonar.platforms.rocm import RocmPlatform
 
-    monkeypatch.setattr(rocm, "on_gfx1x", lambda: True)
+    monkeypatch.setattr(rocm, "on_rdna", lambda: True)
     config = AttentionSelectorConfig(
         head_size=128,
         dtype=torch.bfloat16,
@@ -281,6 +314,38 @@ def test_segmented_attention_rejects_mm_prefix_at_selection(monkeypatch):
         )
 
 
+def test_rdna4_octave_advertises_only_the_supported_head_size(monkeypatch):
+    from sonar.platforms import rocm
+    from sonar.v1.attention.backends.rocm_octave_attn import (
+        RocmOctaveAttentionBackend,
+    )
+
+    monkeypatch.setattr(rocm, "on_rdna4", lambda: True)
+    assert RocmOctaveAttentionBackend.get_supported_head_sizes() == [256]
+
+
+@pytest.mark.parametrize("head_dim,rope_dim", [(128, 32), (256, 32), (256, 128)])
+def test_qsa_octave_spec_selection_rejects_unsupported_geometry(monkeypatch, head_dim, rope_dim):
+    """QSA cache selection must reject an unsupported Octave D/R pair early."""
+    from sonar.models.qwen4_exp.amd import model as _qwen4_exp_model  # noqa: F401
+    from sonar.models.qwen4_exp.amd.qsa import Qwen4ExpQSABackend
+    from sonar.platforms import rocm
+    from sonar.v1.attention.ops import rocm_octave
+    from sonar.v1.kv_cache_interface import AttentionSpec, get_kv_quant_mode
+
+    monkeypatch.setattr(rocm, "on_rdna4", lambda: True)
+    monkeypatch.setattr(rocm_octave, "registered_rope_dim", lambda _: rope_dim)
+    spec = AttentionSpec(
+        block_size=16,
+        num_kv_heads=2,
+        head_size=head_dim,
+        dtype=torch.uint8,
+        kv_quant_mode=get_kv_quant_mode("octave_k3v4"),
+    )
+    with pytest.raises(ValueError, match="only head dimension 256 with 64 RoPE"):
+        Qwen4ExpQSABackend.customize_spec(spec)
+
+
 def test_segmented_attention_forward_uses_dedicated_dispatch(monkeypatch):
     from sonar.config import KernelConfig
     from sonar.platforms import rocm
@@ -288,7 +353,7 @@ def test_segmented_attention_forward_uses_dedicated_dispatch(monkeypatch):
         RocmSegmentedAttentionImpl,
     )
 
-    monkeypatch.setattr(rocm, "on_gfx1x", lambda: True)
+    monkeypatch.setattr(rocm, "on_rdna", lambda: True)
     impl = RocmSegmentedAttentionImpl(8, 128, 128**-0.5, 2, None, None, "auto")
     impl._segmented_attention_config = SimpleNamespace(
         kernel_config=KernelConfig(),
@@ -422,11 +487,13 @@ def test_standard_attention_backend_selection(
 ):
     """Standard ROCm backends remain selectable without DCP and reject DCP."""
     # These cases describe Sonar's default order; gfx1201 and gfx1100 swap
-    # ROCM_ATTN and TRITON_ATTN (covered by test_rdna_prefers_triton_attn).
+    # ROCM_ATTN and TRITON_ATTN (covered by test_rdna_prefers_triton_attn), and
+    # gfx1150..gfx1153 put ROCM_RDNA_ATTN first.
     import sonar.platforms.rocm as rocm
 
     monkeypatch.setattr(rocm, "on_gfx1201", lambda: False)
     monkeypatch.setattr(rocm, "on_gfx1100", lambda: False)
+    monkeypatch.setattr(rocm, "on_gfx115x", lambda: False)
     # Set environment variables
     for key, value in env_vars.items():
         monkeypatch.setenv(key, value)
@@ -522,6 +589,7 @@ def test_rdna_prefers_triton_attn(
     monkeypatch.setattr(rocm, "on_gfx1201", lambda: arch == "gfx1201")
     monkeypatch.setattr(rocm, "on_gfx1100", lambda: arch == "gfx1100")
     monkeypatch.setattr(rocm, "on_rdna4", lambda: arch in ("gfx1200", "gfx1201"))
+    monkeypatch.setattr(rocm, "on_gfx115x", lambda: False)
     config = AttentionSelectorConfig(**{**_AUTO_KV, **selector_kwargs})
     backend_path = rocm.RocmPlatform.get_attn_backend_cls(
         selected_backend=selected_backend, attn_selector_config=config
@@ -685,11 +753,11 @@ def test_mla_backend_selection(
             assert backend_path == expected_backend_path
 
 
+@pytest.mark.parametrize("has_sink", [False, True])
 @pytest.mark.parametrize("use_dcp", [False, True])
 @pytest.mark.parametrize("selected_backend", [None, AttentionBackendEnum.ROCM_AITER_MLA_SPARSE])
-def test_sparse_mla_backend_supports_dcp(selected_backend, use_dcp):
-    """Sparse MLA is selectable with and without DCP; the impl enforces the
-    fp8_ds_mla, no-sink requirement of its DCP path."""
+def test_sparse_mla_backend_dcp_support(selected_backend, use_dcp, has_sink):
+    """Sparse MLA supports DCP unless sinks leave it without a mergeable LSE."""
     from sonar.platforms.rocm import RocmPlatform
 
     selector_config = AttentionSelectorConfig(
@@ -698,12 +766,64 @@ def test_sparse_mla_backend_supports_dcp(selected_backend, use_dcp):
         kv_cache_dtype="auto",
         block_size=16,
         use_mla=True,
+        has_sink=has_sink,
         use_sparse=True,
         use_dcp=use_dcp,
     )
+    if use_dcp and has_sink:
+        with pytest.raises(ValueError, match="DCP not supported"):
+            RocmPlatform.get_attn_backend_cls(selected_backend, selector_config)
+        return
     assert RocmPlatform.get_attn_backend_cls(selected_backend, selector_config) == (
         AttentionBackendEnum.ROCM_AITER_MLA_SPARSE.get_path()
     )
+
+
+@pytest.mark.parametrize("kv_cache_dtype", ["auto", "bfloat16", "fp8"])
+def test_sparse_mla_backend_pcp_dcp_requires_fp8_kv(kv_cache_dtype):
+    """PCP+DCP with a BF16 KV cache produces wrong outputs, so reject it."""
+    from sonar.platforms.rocm import RocmPlatform
+
+    selector_config = AttentionSelectorConfig(
+        head_size=576,
+        dtype=torch.bfloat16,
+        kv_cache_dtype=kv_cache_dtype,
+        block_size=16,
+        use_mla=True,
+        use_sparse=True,
+        use_pcp=True,
+        use_dcp=True,
+    )
+    if kv_cache_dtype != "fp8":
+        with pytest.raises(ValueError, match="requires an fp8 KV cache"):
+            RocmPlatform.get_attn_backend_cls(None, selector_config)
+        return
+    assert RocmPlatform.get_attn_backend_cls(None, selector_config) == (
+        AttentionBackendEnum.ROCM_AITER_MLA_SPARSE.get_path()
+    )
+
+
+@pytest.mark.parametrize("use_pcp", [False, True])
+def test_sparse_mla_backend_fp8_ds_mla_dcp_support(use_pcp):
+    """fp8_ds_mla DCP runs the packed-row path, which has no PCP+DCP KV gather."""
+    from sonar.platforms.rocm import RocmPlatform
+
+    selector_config = AttentionSelectorConfig(
+        head_size=576,
+        dtype=torch.bfloat16,
+        kv_cache_dtype="fp8_ds_mla",
+        block_size=64,
+        use_mla=True,
+        use_sparse=True,
+        use_pcp=use_pcp,
+        use_dcp=True,
+    )
+    backend = AttentionBackendEnum.ROCM_AITER_MLA_SPARSE
+    if use_pcp:
+        with pytest.raises(ValueError, match="fp8_ds_mla"):
+            RocmPlatform.get_attn_backend_cls(backend, selector_config)
+        return
+    assert RocmPlatform.get_attn_backend_cls(backend, selector_config) == (backend.get_path())
 
 
 @pytest.mark.parametrize("use_dcp", [False, True])
@@ -808,6 +928,42 @@ def test_turboquant_boundary_selection_is_not_cached_from_ordinary_run(
     assert ordinary_backend is AttentionBackendEnum.ROCM_ATTN.get_class()
     assert quantized_backend is AttentionBackendEnum.TURBOQUANT.get_class()
     assert get_supported_kv_cache_layouts([boundary_backend, quantized_backend]) == [KVCacheLayout.LBNHC]
+
+
+def test_ultraquant_boundary_selection_shares_a_layout(
+    cleared_attention_selector_cache,
+    monkeypatch,
+):
+    """Automatic selection for an ultraquant_4bit run must give the native-dtype
+    boundary layers a backend whose KV layout ULTRAQUANT can share; otherwise
+    get_supported_kv_cache_layouts() fails at engine startup."""
+    import sonar.platforms.rocm as rocm
+
+    monkeypatch.setattr(rocm, "on_gfx1201", lambda: False)
+    monkeypatch.setattr(rocm, "on_gfx1100", lambda: False)
+    from sonar.config import CacheConfig, SonarConfig, set_current_sonar_config
+    from sonar.v1.attention.backends.utils import get_supported_kv_cache_layouts
+    from sonar.v1.attention.selector import get_attn_backend
+
+    ultraquant_config = SonarConfig(cache_config=CacheConfig(cache_dtype="ultraquant_4bit"))
+    backend_priorities = [
+        AttentionBackendEnum.ROCM_ATTN,
+        AttentionBackendEnum.TRITON_ATTN,
+        AttentionBackendEnum.ULTRAQUANT,
+    ]
+    with (
+        patch(
+            "sonar.platforms.rocm._get_backend_priorities",
+            return_value=backend_priorities,
+        ),
+        set_current_sonar_config(ultraquant_config),
+    ):
+        boundary_backend = get_attn_backend(128, torch.bfloat16, "auto")
+        quantized_backend = get_attn_backend(128, torch.bfloat16, "ultraquant_4bit")
+
+    assert quantized_backend is AttentionBackendEnum.ULTRAQUANT.get_class()
+    assert boundary_backend is not AttentionBackendEnum.ROCM_ATTN.get_class()
+    assert get_supported_kv_cache_layouts([boundary_backend, quantized_backend])
 
 
 def test_turboquant_run_does_not_mask_unsupported_selected_backend(
@@ -1013,3 +1169,18 @@ def test_unified_attn_drops_lhbnc_with_kv_connector():
 
     assert layouts
     assert all(layout.is_block_compact for layout in layouts)
+
+
+def test_ultraquant_starts_with_automatic_backend_selection(sonar_runner):
+    """ultraquant_4bit without --attention-backend: the boundary layers must get a
+    backend whose KV layout UltraQuant can share, so the engine starts and answers.
+    Before the fix startup failed with "No KV cache layout satisfies every
+    supported set"."""
+    with sonar_runner(
+        "Qwen/Qwen3-0.6B",
+        kv_cache_dtype="ultraquant_4bit",
+        max_model_len=1024,
+        enforce_eager=True,
+    ) as llm:
+        outputs = llm.generate_greedy(["The capital of France is"], max_tokens=8)
+    assert "Paris" in outputs[0][1]

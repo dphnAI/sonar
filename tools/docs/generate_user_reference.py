@@ -301,7 +301,9 @@ def server_arguments() -> str:
             if action.choices:
                 choices = ", ".join(f"`{choice}`" for choice in action.choices)
                 description += f"\n\nChoices: {choices}."
-            if action.default is not None and action.default is not argparse.SUPPRESS:
+            if action.dest == "mm_shm_cache_buffer_name":
+                description += "\n\nDefault: a unique name generated at startup."
+            elif action.default is not None and action.default is not argparse.SUPPRESS:
                 description += f"\n\nDefault: `{action.default}`."
             lines.append(f"### `{heading}`\n\n")
             lines.append(f"`{names}`\n\n")

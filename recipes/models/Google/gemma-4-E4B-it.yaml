@@ -157,13 +157,13 @@ guide: |
 
   ### Quick Start (Single GPU)
   ```bash
-  sonar run google/gemma-4-E4B-it \
+  sonar serve google/gemma-4-E4B-it \
     --max-model-len 32768
   ```
 
   ### With Audio Support
   ```bash
-  sonar run google/gemma-4-E4B-it \
+  sonar serve google/gemma-4-E4B-it \
     --max-model-len 8192 \
     --limit-mm-per-prompt '{"image": 4, "audio": 1}'
   ```
@@ -171,7 +171,7 @@ guide: |
   ### Full-Featured Server Launch
   Enables text, image, audio, thinking, and tool calling:
   ```bash
-  sonar run google/gemma-4-E4B-it \
+  sonar serve google/gemma-4-E4B-it \
     --max-model-len 16384 \
     --enable-auto-tool-choice \
     --reasoning-parser gemma4 \
@@ -283,7 +283,7 @@ guide: |
 
   ### Thinking Mode
   ```bash
-  sonar run google/gemma-4-E4B-it \
+  sonar serve google/gemma-4-E4B-it \
     --max-model-len 16384 \
     --reasoning-parser gemma4 \
     --tool-call-parser gemma4 \
@@ -302,7 +302,7 @@ guide: |
 
   ## Quantized Variant
 
-  [`RedHatAI/gemma-4-E4B-it-FP8-dynamic`](https://huggingface.co/RedHatAI/gemma-4-E4B-it-FP8-dynamic) is a pre-quantized FP8 (E4M3) checkpoint — linear weights with dynamic per-token activation quantization, vision/audio encoders kept in BF16. Runs on Hopper and Blackwell. Pick the **fp8** variant above, or pass the repo id directly to `sonar run`.
+  [`RedHatAI/gemma-4-E4B-it-FP8-dynamic`](https://huggingface.co/RedHatAI/gemma-4-E4B-it-FP8-dynamic) is a pre-quantized FP8 (E4M3) checkpoint — linear weights with dynamic per-token activation quantization, vision/audio encoders kept in BF16. Runs on Hopper and Blackwell. Pick the **fp8** variant above, or pass the repo id directly to `sonar serve`.
 
   ## Speculative Decoding (MTP)
 

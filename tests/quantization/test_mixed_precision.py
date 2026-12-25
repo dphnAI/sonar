@@ -9,39 +9,16 @@ Run `pytest tests/quantization/test_mixed_precision.py`.
 import importlib
 import importlib.metadata
 import importlib.util
-from dataclasses import dataclass
 
+import lm_eval
 import pytest
 from packaging import version
 
-from tests.quantization.lm_eval_utils import evaluate_sonar
-from tests.utils import (
-    multi_gpu_only,
-)
+from tests.utils import RemoteOpenAIServer, multi_gpu_only
 
 QUARK_MXFP4_AVAILABLE = importlib.util.find_spec("quark") is not None and version.parse(
     importlib.metadata.version("amd-quark")
 ) >= version.parse("0.8.99")
-
-
-@dataclass
-class ModelCase:
-    model_id: str
-    tp: int
-
-
-@dataclass
-class EvaluationConfig:
-    model_name: str
-
-    def get_model_args(self) -> dict:
-        return {
-            "pretrained": self.model_name,
-            "tensor_parallel_size": 4,
-            "dtype": "auto",
-            "gpu_memory_utilization": 0.8,
-            "trust_remote_code": False,
-        }
 
 
 TEST_CONFIGS = {
@@ -61,11 +38,18 @@ TEST_CONFIGS = {
 @pytest.mark.skipif(not QUARK_MXFP4_AVAILABLE, reason="amd-quark>=0.9 is not available")
 @multi_gpu_only(num_gpus=4)
 def test_mixed_precision_model_accuracies(model_name: str, accuracy_numbers: dict):
-    results = evaluate_sonar(
-        EvaluationConfig(model_name).get_model_args(),
-        tasks=list(accuracy_numbers.keys()),
-        batch_size=8,
-    )
+    server_args = ["--tensor-parallel-size", "4", "--gpu-memory-utilization", "0.8"]
+    with RemoteOpenAIServer(model_name, server_args, seed=1234, max_wait_seconds=1200) as server:
+        results = lm_eval.simple_evaluate(
+            model="local-completions",
+            model_args={
+                "model": model_name,
+                "base_url": server.url_for("v1/completions"),
+                "tokenizer_backend": "huggingface",
+                "num_concurrent": 8,
+            },
+            tasks=list(accuracy_numbers),
+        )
 
     rtol = 0.05
 

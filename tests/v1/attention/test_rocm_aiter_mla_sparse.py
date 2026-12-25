@@ -6,7 +6,10 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from sonar._aiter_ops import is_aiter_found_and_supported
+from sonar._aiter_ops import (
+    is_aiter_found_and_supported,
+    rocm_aiter_ops,
+)
 from sonar.platforms import current_platform
 
 if not current_platform.is_rocm() or not is_aiter_found_and_supported():
@@ -15,7 +18,6 @@ if not current_platform.is_rocm() or not is_aiter_found_and_supported():
         allow_module_level=True,
     )
 
-from sonar._aiter_ops import rocm_aiter_ops
 from sonar.v1.attention.ops import rocm_aiter_mla_sparse as sparse_mod
 
 
@@ -28,6 +30,7 @@ def test_rocm_fp8_mqa_logits_disables_clean_logits(monkeypatch):
         return expected
 
     monkeypatch.setattr(sparse_mod, "_ON_GFX942", False)
+    monkeypatch.setattr(sparse_mod, "get_cdna_version", lambda: 0)
     monkeypatch.setattr(rocm_aiter_ops, "is_enabled", lambda: True)
     monkeypatch.setattr(
         sparse_mod,

@@ -141,10 +141,12 @@ class Mamba2AttentionMetadataBuilder(BaseMambaAttentionMetadataBuilder[Mamba2Att
         device: torch.device,
     ):
         super().__init__(kv_cache_spec, layer_names, sonar_config, device)
+        if torch.device(device).type == "cuda":
+            self.mamba_aligned_state_indices: torch.Tensor | None = None
         chunk_size = sonar_config.model_config.get_mamba_chunk_size()
         assert chunk_size is not None, "chunk_size needs to be set in the model config for Mamba2 models"
         self.chunk_size: int = chunk_size
-        self.checkpoint_builder = MambaPrefillCheckpointBuilder(sonar_config, kv_cache_spec)
+        self.checkpoint_builder = MambaPrefillCheckpointBuilder(sonar_config, self.checkpoint_alignment)
 
     def build(
         self,
@@ -221,12 +223,5 @@ class Mamba2AttentionMetadataBuilder(BaseMambaAttentionMetadataBuilder[Mamba2Att
         blk_table: torch.Tensor,
         slot_mapping: torch.Tensor,
     ) -> Mamba2AttentionMetadata:
-        new_metadata = super().update_block_table(metadata, blk_table, slot_mapping)
-        if metadata.checkpoint_meta is None:
-            return new_metadata
-        # Checkpoint destinations are block-table entries, so each group
-        # re-gathers its own rather than writing into the source group's.
-        return replace(
-            new_metadata,
-            checkpoint_meta=metadata.checkpoint_meta.regather_state_indices(blk_table),
-        )
+        assert metadata.checkpoint_meta is None
+        return super().update_block_table(metadata, blk_table, slot_mapping)

@@ -10,6 +10,7 @@ import pytest
 
 from sonar.engine.protocol import StreamingInput
 from sonar.exceptions import SonarValidationError
+from sonar.lora.dp_manager import DPLoRAManager
 from sonar.outputs import STREAM_FINISHED, RequestOutput
 from sonar.sampling_params import RequestOutputKind, SamplingParams
 from sonar.v1.engine.async_llm import AsyncLLM
@@ -194,6 +195,7 @@ async def test_generate_with_async_generator():
 @pytest.mark.asyncio
 async def test_empty_input_stream_finishes_without_engine_request(monkeypatch):
     llm = AsyncLLM.__new__(AsyncLLM)
+    llm._dp_lora_manager = DPLoRAManager(MagicMock())
     monkeypatch.setattr(llm, "_validate_streaming_input_sampling_params", MagicMock())
     monkeypatch.setattr(llm, "get_supported_tasks", AsyncMock(return_value=("generate",)))
     monkeypatch.setattr(llm, "_run_output_handler", MagicMock())
@@ -222,6 +224,7 @@ async def test_empty_input_stream_finishes_without_engine_request(monkeypatch):
 
 def _make_streaming_llm(monkeypatch: pytest.MonkeyPatch, num_chunks: int, has_request: bool = True):
     llm = AsyncLLM.__new__(AsyncLLM)
+    llm._dp_lora_manager = DPLoRAManager(MagicMock())
     monkeypatch.setattr(llm, "_validate_streaming_input_sampling_params", MagicMock())
     monkeypatch.setattr(llm, "_validate_resumable_request", MagicMock())
     monkeypatch.setattr(llm, "get_supported_tasks", AsyncMock(return_value=("generate",)))

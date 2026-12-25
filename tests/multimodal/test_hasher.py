@@ -33,12 +33,17 @@ def test_hash_algorithm(algorithm: MMHasherAlgorithm):
     assert MultiModalHasher.hash_kwargs(algorithm, value="test") == hasher.hexdigest()
 
 
+def test_hash_algorithm_required():
+    with pytest.raises(TypeError, match="algorithm"):
+        MultiModalHasher.hash_kwargs(value="test")  # type: ignore[call-arg]
+
+
 def test_hash_single_item_different_shape():
     x1 = torch.zeros(())
     x2 = torch.zeros((1,))
 
     hasher = MultiModalHasher
-    assert hasher.hash_kwargs(x=x1) != hasher.hash_kwargs(x=x2)
+    assert hasher.hash_kwargs("blake3", x=x1) != hasher.hash_kwargs("blake3", x=x2)
 
 
 def test_hash_key_order_invariant():
@@ -46,7 +51,7 @@ def test_hash_key_order_invariant():
     y = torch.ones((5, 10))
 
     hasher = MultiModalHasher
-    assert hasher.hash_kwargs(x=x, y=y) == hasher.hash_kwargs(y=y, x=x)
+    assert hasher.hash_kwargs("blake3", x=x, y=y) == hasher.hash_kwargs("blake3", y=y, x=x)
 
 
 # NOTE: Images that are the same visually are allowed to have the same hash
@@ -57,7 +62,7 @@ def test_hash_collision_image_mode(mode_pair):
     image2 = Image.new(mode2, size=(10, 10), color=1)
 
     hasher = MultiModalHasher
-    assert hasher.hash_kwargs(image=image1) != hasher.hash_kwargs(image=image2)
+    assert hasher.hash_kwargs("blake3", image=image1) != hasher.hash_kwargs("blake3", image=image2)
 
 
 def test_hash_collision_image_palette():
@@ -66,7 +71,7 @@ def test_hash_collision_image_palette():
     image2 = Image.open(ASSETS_DIR / "image2.png")
 
     hasher = MultiModalHasher
-    assert hasher.hash_kwargs(image=image1) != hasher.hash_kwargs(image=image2)
+    assert hasher.hash_kwargs("blake3", image=image1) != hasher.hash_kwargs("blake3", image=image2)
 
 
 def test_hash_collision_image_transpose():
@@ -77,7 +82,7 @@ def test_hash_collision_image_transpose():
     ImageDraw.Draw(image2).line([(0, 0), (0, 10)])
 
     hasher = MultiModalHasher
-    assert hasher.hash_kwargs(image=image1) != hasher.hash_kwargs(image=image2)
+    assert hasher.hash_kwargs("blake3", image=image1) != hasher.hash_kwargs("blake3", image=image2)
 
 
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
@@ -87,7 +92,7 @@ def test_hash_collision_tensor_shape(dtype):
     arr2 = torch.zeros((10, 20, 5, 3), dtype=dtype)
 
     hasher = MultiModalHasher
-    assert hasher.hash_kwargs(data=arr1) != hasher.hash_kwargs(data=arr2)
+    assert hasher.hash_kwargs("blake3", data=arr1) != hasher.hash_kwargs("blake3", data=arr2)
 
 
 def test_hash_collision_array_shape():
@@ -96,7 +101,7 @@ def test_hash_collision_array_shape():
     arr2 = np.zeros((10, 20, 5, 3))
 
     hasher = MultiModalHasher
-    assert hasher.hash_kwargs(data=arr1) != hasher.hash_kwargs(data=arr2)
+    assert hasher.hash_kwargs("blake3", data=arr1) != hasher.hash_kwargs("blake3", data=arr2)
 
 
 def test_hash_collision_video_num_frames():
@@ -118,7 +123,35 @@ def test_hash_collision_video_num_frames():
         return items.get_all_items_for_hash()[0]
 
     hasher = MultiModalHasher
-    assert hasher.hash_kwargs(video=item_for_hash(2)) != hasher.hash_kwargs(video=item_for_hash(4))
+    assert hasher.hash_kwargs("blake3", video=item_for_hash(2)) != hasher.hash_kwargs("blake3", video=item_for_hash(4))
+
+
+def test_hash_video_raw_frames_include_metadata():
+    """Raw-frame videos, which keep their metadata in a side list, hash that
+    metadata too, like videos wrapped with their original bytes already do."""
+    frames = np.zeros((4, 8, 8, 3), dtype=np.uint8)
+
+    def item_for_hash(fps: float):
+        metadata = {
+            "total_num_frames": 4,
+            "fps": fps,
+            "duration": 4.0 / fps,
+            "video_backend": "opencv",
+            "frames_indices": [0, 1, 2, 3],
+            "do_sample_frames": False,
+        }
+        items = MultiModalDataParser()._parse_video_data([(frames, metadata)])
+        assert items is not None
+        return items.get_all_items_for_hash()[0]
+
+    hasher = MultiModalHasher
+    assert hasher.hash_kwargs("blake3", video=item_for_hash(2.0)) != hasher.hash_kwargs(
+        "blake3", video=item_for_hash(1.0)
+    )
+    # The same metadata still gives a stable key.
+    assert hasher.hash_kwargs("blake3", video=item_for_hash(2.0)) == hasher.hash_kwargs(
+        "blake3", video=item_for_hash(2.0)
+    )
 
 
 def test_hash_video_tensor_frames():
@@ -149,6 +182,37 @@ def test_hash_video_tensor_frames():
     )
 
 
+def test_hash_video_io_config():
+    """Decode settings that altered the frames must change a video's hash even
+    when the encoded bytes are identical, and must survive parsing."""
+    source = b"x" * 100
+    frames = np.zeros((4, 8, 8, 3), dtype=np.uint8)
+    metadata = {
+        "total_num_frames": 4,
+        "fps": 2.0,
+        "duration": 2.0,
+        "video_backend": "opencv",
+        "frames_indices": [0, 1, 2, 3],
+        "do_sample_frames": False,
+    }
+
+    def item_for_hash(io_config):
+        video = MediaWithBytes((frames, metadata), source, io_config)
+        items = MultiModalDataParser()._parse_video_data([video])
+        assert items is not None
+        return items.get_all_items_for_hash()[0]
+
+    hasher = MultiModalHasher
+    eight = hasher.hash_kwargs("blake3", video=item_for_hash({"num_frames": 8}))
+    thirty_two = hasher.hash_kwargs("blake3", video=item_for_hash({"num_frames": 32}))
+    same = hasher.hash_kwargs("blake3", video=item_for_hash({"num_frames": 8}))
+    plain = hasher.hash_kwargs("blake3", video=item_for_hash(None))
+
+    assert eight != thirty_two
+    assert eight == same
+    assert eight != plain
+
+
 def test_hash_non_contiguous_array():
     arr = np.arange(24).reshape(4, 6).T
     assert not arr.flags.c_contiguous
@@ -158,7 +222,7 @@ def test_hash_non_contiguous_array():
 
     hasher = MultiModalHasher
     # Both should be hashable and produce the same hashes
-    assert hasher.hash_kwargs(data=arr) == hasher.hash_kwargs(data=arr_c)
+    assert hasher.hash_kwargs("blake3", data=arr) == hasher.hash_kwargs("blake3", data=arr_c)
 
 
 def test_hash_image_exif_id():
@@ -173,9 +237,9 @@ def test_hash_image_exif_id():
 
     hasher = MultiModalHasher
     # first image has UUID in ImageID, so it should hash to that UUID
-    assert hasher.hash_kwargs(image=image1) == hasher.hash_kwargs(image=id.bytes)
+    assert hasher.hash_kwargs("blake3", image=image1) == hasher.hash_kwargs("blake3", image=id.bytes)
     # second image has non-UUID in ImageID, so it should hash to the image data
-    assert hasher.hash_kwargs(image=image2) == hasher.hash_kwargs(image=image2a)
+    assert hasher.hash_kwargs("blake3", image=image2) == hasher.hash_kwargs("blake3", image=image2a)
 
 
 def test_hash_image_malformed_exif():
@@ -228,9 +292,9 @@ def test_hash_collision_media_io_config(png_bytes):
     keep = ImageMediaIO(image_mode=None).load_bytes(data)
 
     hasher = MultiModalHasher
-    assert hasher.hash_kwargs(image=white) != hasher.hash_kwargs(image=black)
-    assert hasher.hash_kwargs(image=white) != hasher.hash_kwargs(image=keep)
-    assert hasher.hash_kwargs(image=white) == hasher.hash_kwargs(image=white2)
+    assert hasher.hash_kwargs("blake3", image=white) != hasher.hash_kwargs("blake3", image=black)
+    assert hasher.hash_kwargs("blake3", image=white) != hasher.hash_kwargs("blake3", image=keep)
+    assert hasher.hash_kwargs("blake3", image=white) == hasher.hash_kwargs("blake3", image=white2)
 
 
 def test_hash_media_io_noop_config_preserves_hash():

@@ -1,3 +1,4 @@
 disallowed-types = [
     { path = "prometheus_client::metrics::histogram::Histogram", reason = "it locks on every observation; use `sonar_metrics::Histogram`" },
+    { path = "axum::Json", reason = "its rejections lose error locations behind `#[serde(flatten)]` and bypass `ApiError`; use `sonar_server`'s `crate::utils::Json`" },
 ]
