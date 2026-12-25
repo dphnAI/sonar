@@ -23,17 +23,24 @@
 # =============================================================================
 
 ARG CUDA_VERSION=13.2.1
-ARG PYTHON_VERSION=3.12
+ARG PYTHON_VERSION=3.14
 ARG UBUNTU_VERSION=22.04
 ARG INSTALL_RUBIN_PRERELEASE=false
-ARG TRITON_INSTALL_FROM_SOURCE_REPO=
-ARG TRITON_INSTALL_FROM_SOURCE_REVISION=
 # DeepEPv2 requires NCCL >= 2.30.4 (GIN backend).
 # This version is used for CUDA 12+ builds to keep the DeepEP build and
 # runtime NCCL versions compatible.
 # DeepEPv2 GDA over EFA requires NCCL 2.31.x or later.
-ARG NCCL_VERSION=2.31.2
-# AWS EFA userspace (libfabric, aws-ofi-nccl), installed with the KV connectors.
+# NCCL >= 2.32.3 fixes P2P IPC registration reuse across multi-segment VMM
+# allocations under expandable_segments (NVIDIA/nccl#2362).
+ARG NCCL_VERSION=2.32.3
+# cuBLAS bug 6854729: under concurrent GPU load, some GEMMs with beta != 0 can
+# return wrong results on Blackwell, Blackwell Ultra and Rubin (introduced in
+# 12.8.3, fixed in 13.6.3 and 13.8.2). torch pins an older nvidia-cublas as a
+# transitive dep, so override it for CUDA 13+ builds. Set empty to disable.
+# https://docs.nvidia.com/cuda/cublas-patch-release-notes/index.html
+ARG CUBLAS_VERSION=13.8.2.12
+# AWS EFA userspace (libfabric, aws-ofi-nccl), installed with the KV connectors
+# in the release image and in the CUDA 13 x86_64 test image.
 ARG EFA_INSTALLER_VERSION=1.51.0
 ARG EFA_INSTALLER_SHA256=83993044fa4df3dc2f8b5c2f7051d61b9689441be023a2c92ea51d3f53f2465c
 
@@ -101,11 +108,9 @@ ARG INSTALL_KV_CONNECTORS=false
 
 #################### BASE BUILD IMAGE ####################
 # prepare basic build environment
-FROM ${BUILD_BASE_IMAGE} AS base
+FROM ${BUILD_BASE_IMAGE} AS toolchain
 
 ARG TARGETPLATFORM
-ARG INSTALL_RUBIN_PRERELEASE
-ARG CUDA_VERSION
 ARG PYTHON_VERSION
 ARG USE_SCCACHE
 ARG SCCACHE_DOWNLOAD_URL
@@ -152,7 +157,7 @@ RUN apt-get update -y \
     && ln -s /opt/venv/bin/pip /usr/bin/pip \
     && python3 --version && python3 -m pip --version
 
-# Install sccache once in base so Rust and CMake/CUDA builds share the same
+# Install sccache once in the toolchain so Rust and CMake/CUDA builds share the same
 # binary and remote cache configuration.
 RUN if [ "$USE_SCCACHE" = "1" ]; then \
         echo "Installing sccache..." \
@@ -192,63 +197,71 @@ RUN gcc --version
 # See: https://docs.nvidia.com/deploy/cuda-compatibility/
 ENV SONAR_ENABLE_CUDA_COMPATIBILITY=0
 
-# ============================================================
-# SLOW-CHANGING DEPENDENCIES BELOW
-# These are the expensive layers that we want to cache
-# ============================================================
-
-# Install PyTorch and core CUDA dependencies
-# This is ~2GB and rarely changes
-ARG PYTORCH_CUDA_INDEX_BASE_URL
 
 WORKDIR /workspace
+
+#################### STAGE: requirement-pins ####################
+# Extract pins so each stage copies only the versions it needs.
+FROM toolchain AS requirement-pins
+ARG CUDA_VERSION
+ARG INSTALL_RUBIN_PRERELEASE
+COPY requirements/cuda.txt /tmp/cuda.txt
+# flashinfer.txt also carries the pins of the FlashInfer dependencies that
+# requirements/cuda.txt pins, so they are installed once, at the pinned version.
+RUN mkdir /pins \
+    && if [ "$(echo $CUDA_VERSION | cut -d. -f1)" = "12" ]; then \
+        sed -i 's/^nvidia-cutlass-dsl\[cu13\]/nvidia-cutlass-dsl/' /tmp/cuda.txt; \
+    fi \
+    && grep -E '^(torch|torchaudio|torchvision)==' /tmp/cuda.txt \
+        | sed 's/[[:space:]]*#.*$//' > /pins/torch.txt \
+    && test "$(wc -l < /pins/torch.txt)" -eq 3 \
+    && grep -E '^(flashinfer-python|nvidia-cutlass-dsl(\[cu13\])?|apache-tvm-ffi|nvidia-cudnn-frontend)[=<>!~]' /tmp/cuda.txt \
+        | sed 's/[[:space:]]*#.*$//' > /pins/flashinfer.txt \
+    && test "$(wc -l < /pins/flashinfer.txt)" -eq 4
+# Keep this file empty for builds that don't use Rubin pins.
+COPY requirements/rubin-prerelease.txt /tmp/rubin-prerelease.txt
+RUN if [ "${INSTALL_RUBIN_PRERELEASE}" = "true" ]; then \
+        cp /tmp/rubin-prerelease.txt /pins/rubin-prerelease.txt; \
+    else \
+        : > /pins/rubin-prerelease.txt; \
+    fi
+# Extract only the uv settings that affect test dependencies.
+COPY pyproject.toml tools/ci/extract_uv_config.py /tmp/
+RUN python3 /tmp/extract_uv_config.py /tmp/pyproject.toml /pins/uv-pyproject.toml
+
+#################### STAGE: base ####################
+# Install PyTorch here and defer other runtime dependencies until after compilation.
+FROM toolchain AS base
+
+ARG INSTALL_RUBIN_PRERELEASE
+ARG CUDA_VERSION
+ARG PYTORCH_CUDA_INDEX_BASE_URL
 
 # We can specify the standard or nightly build of PyTorch
 ARG PYTORCH_NIGHTLY
 
-# Install build and runtime dependencies, including PyTorch
-# Check whether to install torch nightly instead of release for this build
-COPY requirements/common.txt requirements/common.txt
-COPY requirements/cuda.txt requirements/cuda.txt
 COPY tools/use_existing_torch.py tools/use_existing_torch.py
-COPY pyproject.toml pyproject.toml
+COPY --from=requirement-pins /pins/rubin-prerelease.txt /tmp/sonar-requirements/rubin-prerelease.txt
+# setup.py reads this path when packaging the compiled extensions.
+COPY --from=requirement-pins /pins/torch.txt requirements/cuda.txt
 RUN --mount=type=cache,target=/opt/uv/cache \
-    --mount=type=bind,source=requirements/rubin-prerelease.txt,target=/tmp/sonar-requirements/rubin-prerelease.txt,ro \
-    if [ "${INSTALL_RUBIN_PRERELEASE}" = "true" ] && \
-        [ ! -f /tmp/sonar-requirements/rubin-prerelease.txt ]; then \
-        echo "INSTALL_RUBIN_PRERELEASE=true requires requirements/rubin-prerelease.txt" >&2; \
-        exit 1; \
-    fi \
-    && if [ "$(echo $CUDA_VERSION | cut -d. -f1)" = "12" ]; then \
-        sed -i 's/^nvidia-cutlass-dsl\[cu13\]/nvidia-cutlass-dsl/' requirements/cuda.txt; \
-        sed -i 's/^humming-kernels\[cu13\]/humming-kernels[cu12]/' requirements/cuda.txt; \
-    fi \
-    && if [ "${INSTALL_RUBIN_PRERELEASE}" = "true" ]; then \
-        echo "Installing Rubin prerelease requirements..." \
-        && /opt/venv/bin/python3 tools/use_existing_torch.py --prefix \
-        && uv pip install --python /opt/venv/bin/python3 \
-            --prerelease=allow --index-strategy unsafe-first-match \
-            -r /tmp/sonar-requirements/rubin-prerelease.txt \
-        && uv pip install --python /opt/venv/bin/python3 \
-            -r requirements/cuda.txt \
+    if [ "${INSTALL_RUBIN_PRERELEASE}" = "true" ]; then \
+        echo "Installing Rubin prerelease PyTorch..." \
         && uv pip install --python /opt/venv/bin/python3 \
             --prerelease=allow --index-strategy unsafe-first-match \
             -r /tmp/sonar-requirements/rubin-prerelease.txt; \
     elif [ "${PYTORCH_NIGHTLY}" = "1" ]; then \
         echo "Installing torch nightly..." \
         && uv pip install --python /opt/venv/bin/python3 torch torchaudio torchvision --pre \
-        --index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/nightly/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
-        && echo "Installing other requirements..." \
-        && /opt/venv/bin/python3 tools/use_existing_torch.py --prefix \
-        && uv pip install --python /opt/venv/bin/python3 -r requirements/cuda.txt \
-        --extra-index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/nightly/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.'); \
+        --index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/nightly/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.'); \
     else \
-        # Keep the CUDA-specific PyTorch index first. Using it as an extra
-        # index with unsafe-best-match can select a higher, incompatible
-        # torch build from the base image (for example cu130 in a cu129 image).
+        # uv searches --extra-index-url before --index-url, so the CUDA-specific
+        # PyTorch index goes in --extra-index-url to be searched first. With
+        # unsafe-first-match, PyTorch packages then come from that index rather
+        # than PyPI's default CUDA build (for example cu130 in a cu132 image).
         uv pip install --python /opt/venv/bin/python3 -r requirements/cuda.txt \
-        --index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
-        --extra-index-url https://pypi.org/simple \
+        --index-url https://pypi.org/simple \
+        --extra-index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
         --index-strategy unsafe-first-match; \
     fi
 
@@ -260,11 +273,12 @@ RUN --mount=type=cache,target=/opt/uv/cache \
     && TORCH_LIB_VERSIONS=$(cat torch_lib_versions.txt | xargs) \
     && echo "Installed torch libs: ${TORCH_LIB_VERSIONS}"
 
-# CUDA arch list used by torch
-# Explicitly set the list to avoid issues with torch 2.2
-# See https://github.com/pytorch/pytorch/pull/123243
-# From versions.json: .torch.cuda_arch_list
-ARG torch_cuda_arch_list='7.5 8.0 8.6 8.9 9.0 10.0 11.0 12.0+PTX'
+# CUDA arch list used by torch. Keep this explicit so GPU-less container builds
+# do not depend on PyTorch's changing common-architecture fallback.
+# Do not add +PTX here: Sonar filters torch's top-level PTX flag when it
+# converts global gencode flags into per-kernel arch lists. If a specific
+# kernel needs PTX, add +PTX to that kernel's CMake arch list instead.
+ARG torch_cuda_arch_list='7.5 8.0 8.6 8.9 9.0 10.0 11.0 12.0'
 ENV TORCH_CUDA_ARCH_LIST=${torch_cuda_arch_list}
 #################### BUILD BASE IMAGE ####################
 
@@ -305,7 +319,7 @@ COPY rust/proto /rust-input/sonar/rust/proto
 COPY rust/src /rust-input/sonar/rust/src
 COPY tools/build_rust.py /rust-input/sonar/tools/build_rust.py
 
-FROM base AS rust-build
+FROM toolchain AS rust-build
 ARG USE_SCCACHE
 ARG SCCACHE_ENDPOINT
 
@@ -368,9 +382,6 @@ RUN --mount=type=cache,id=sonar-cuda-cargo-registry,target=/root/.cargo/registry
 FROM base AS extensions-build
 ARG CUDA_VERSION
 ARG TARGETARCH
-ARG TRITON_INSTALL_FROM_SOURCE_REPO
-ARG TRITON_INSTALL_FROM_SOURCE_REVISION
-ARG max_jobs
 
 # This timeout (in seconds) is necessary when installing some dependencies via uv since it's likely to time out
 ENV UV_HTTP_TIMEOUT=500
@@ -398,7 +409,7 @@ RUN --mount=type=cache,target=/opt/uv/cache \
     if [ "$(printf '%s\n' 12.9 "$CUDA_VERSION" | sort -V | head -n1)" = 12.9 ]; then \
         DEEPEP_ARCH_LIST="$DEEPEP_ARCH_LIST 10.3a"; \
     fi && \
-    if [ "${INSTALL_RUBIN_PRERELEASE}" = "true" ]; then \
+    if nvcc --list-gpu-code | grep -Fx 'sm_107a' >/dev/null; then \
         DEEPEP_ARCH_LIST="$DEEPEP_ARCH_LIST 10.7a"; \
     fi && \
     export TORCH_CUDA_ARCH_LIST="$DEEPEP_ARCH_LIST" && \
@@ -408,50 +419,6 @@ RUN --mount=type=cache,target=/opt/uv/cache \
         ${DEEPEP_COMMIT_HASH:+--deepep-ref "$DEEPEP_COMMIT_HASH"} \
         ${NVSHMEM_VER:+--nvshmem-ver "$NVSHMEM_VER"} && \
     find /tmp/ep_kernels_workspace/nvshmem -name '*.a' -delete
-
-# Build Triton from source when a repository is configured. Triton 3.8 pins
-# ptxas-blackwell 13.3, which cannot assemble SM107. Rubin CUDA 13.4 and 13.5
-# builds use their SM107-capable system ptxas during the wheel build and at
-# runtime.
-COPY tools/build_triton_from_source.sh /tmp/build_triton_from_source.sh
-RUN --mount=type=cache,target=/opt/uv/cache \
-    --mount=type=cache,id=triton-source-${TARGETARCH},target=/root/.triton,sharing=locked \
-    --mount=type=cache,id=triton-source-ccache-${TARGETARCH},target=/root/.cache/ccache,sharing=locked \
-    set -eux; \
-    TRITON_WORKSPACE=/tmp/triton_from_source_workspace; \
-    if [ "${INSTALL_RUBIN_PRERELEASE}" = "true" ] \
-        && [ -z "${TRITON_INSTALL_FROM_SOURCE_REPO}" ]; then \
-        echo "Rubin prerelease builds require TRITON_INSTALL_FROM_SOURCE_REPO" >&2; \
-        exit 1; \
-    elif [ -z "${TRITON_INSTALL_FROM_SOURCE_REPO}" ] \
-        && [ -n "${TRITON_INSTALL_FROM_SOURCE_REVISION}" ]; then \
-        echo "TRITON_INSTALL_FROM_SOURCE_REVISION requires TRITON_INSTALL_FROM_SOURCE_REPO" >&2; \
-        exit 1; \
-    elif [ -n "${TRITON_INSTALL_FROM_SOURCE_REPO}" ]; then \
-        apt-get update -y; \
-        apt-get install -y --no-install-recommends zlib1g-dev; \
-        rm -rf /var/lib/apt/lists/*; \
-        CUDA_MAJOR_MINOR=$(echo "${CUDA_VERSION}" | cut -d. -f1,2); \
-        if [ "${INSTALL_RUBIN_PRERELEASE}" = "true" ]; then \
-            case "${CUDA_MAJOR_MINOR}" in \
-                13.4|13.5) \
-                    export TRITON_PTXAS_BLACKWELL_PATH=/usr/local/cuda/bin/ptxas \
-                    ;; \
-                *) \
-                    echo "Unsupported Rubin CUDA version: ${CUDA_MAJOR_MINOR}" >&2; \
-                    exit 1 \
-                    ;; \
-            esac; \
-        fi; \
-        TRITON_WORKSPACE="${TRITON_WORKSPACE}" \
-        MAX_JOBS="${max_jobs:-}" \
-            bash /tmp/build_triton_from_source.sh; \
-    else \
-        mkdir -p "${TRITON_WORKSPACE}/dist"; \
-        printf '%s\n' disabled > "${TRITON_WORKSPACE}/dist/build-state"; \
-        (cd "${TRITON_WORKSPACE}/dist" \
-            && sha256sum build-state > wheel.sha256); \
-    fi
 #################### EXTENSIONS BUILD IMAGE ####################
 
 #################### WHEEL BUILD IMAGE ####################
@@ -487,13 +454,16 @@ RUN --mount=type=cache,target=/opt/uv/cache \
         && python3 tools/use_existing_torch.py --prefix \
         && uv pip install --python /opt/venv/bin/python3 -r requirements/build/cuda.txt \
         && echo "Installing torch nightly..." \
-        && uv pip install --python /opt/venv/bin/python3 $(cat torch_lib_versions.txt | grep -i "^torch=" | xargs) --pre \
-        --index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/nightly/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.'); \
+        && grep -i "^torch=" torch_lib_versions.txt > /tmp/torch-only.txt \
+        && test -s /tmp/torch-only.txt \
+        && uv pip install --python /opt/venv/bin/python3 -r /tmp/torch-only.txt --pre \
+        --index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/nightly/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
+        && rm -f /tmp/torch-only.txt; \
     else \
         echo "Installing build requirements..." \
         && uv pip install --python /opt/venv/bin/python3 -r requirements/build/cuda.txt \
-        --index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
-        --extra-index-url https://pypi.org/simple \
+        --index-url https://pypi.org/simple \
+        --extra-index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
         --index-strategy unsafe-first-match; \
     fi
 
@@ -502,9 +472,8 @@ WORKDIR /workspace
 COPY . .
 
 # setup.py packages these separately built Rust artifacts as-is.
-RUN rm -f sonar/sonar-rs sonar/_rust_*.so
+RUN rm -f sonar/sonar-rs
 COPY --from=rust-build /workspace/sonar/sonar-rs sonar/sonar-rs
-COPY --from=rust-build /workspace/sonar/_rust_*.so sonar/
 
 ARG GIT_REPO_CHECK=0
 RUN --mount=type=bind,source=.git,target=.git \
@@ -514,7 +483,7 @@ ARG sonar_target_device="cuda"
 ARG SONAR_VERSION_OVERRIDE=""
 ARG max_jobs=2
 ARG nvcc_threads=8
-ARG python_abi_tag=cp38
+ARG python_abi_tag=cp311
 ARG USE_SCCACHE
 ARG SCCACHE_ENDPOINT
 ENV SONAR_TARGET_DEVICE=${sonar_target_device}
@@ -545,6 +514,7 @@ RUN --mount=type=cache,id=sonar-wheel-uv,target=/opt/uv/cache \
         export RUSTC_WRAPPER=sccache; \
         sccache --show-stats; \
     fi \
+    && SONAR_RS_BUILD_VERSION="${SONAR_VERSION_OVERRIDE}" python3 tools/build_rust.py --stamp sonar/sonar-rs \
     && python3 setup.py bdist_wheel --dist-dir=dist --py-limited-api=${python_abi_tag} \
     && if [ "$USE_SCCACHE" = "1" ]; then \
         sccache --show-stats; \
@@ -572,32 +542,46 @@ ENV UV_LINK_MODE=copy
 # Install libnuma-dev, required by fastsafetensors (fixes #20384)
 RUN apt-get update && apt-get install -y --no-install-recommends libnuma-dev && rm -rf /var/lib/apt/lists/*
 
-
-# We can specify the standard or nightly build of PyTorch
-ARG PYTORCH_NIGHTLY
+# Install the full runtime requirements (base carries PyTorch only).
+COPY requirements/common.txt requirements/common.txt
+COPY requirements/cuda.txt requirements/cuda.txt
+COPY pyproject.toml pyproject.toml
+RUN --mount=type=cache,target=/opt/uv/cache \
+    if [ "$(echo $CUDA_VERSION | cut -d. -f1)" = "12" ]; then \
+        sed -i 's/^nvidia-cutlass-dsl\[cu13\]/nvidia-cutlass-dsl/' requirements/cuda.txt; \
+        sed -i 's/^humming-kernels\[cu13\]/humming-kernels[cu12]/' requirements/cuda.txt; \
+    fi \
+    && if [ "${INSTALL_RUBIN_PRERELEASE}" = "true" ] || [ "${PYTORCH_NIGHTLY}" = "1" ]; then \
+        /opt/venv/bin/python3 tools/use_existing_torch.py --prefix \
+        && uv pip install --python /opt/venv/bin/python3 -r requirements/cuda.txt; \
+    else \
+        uv pip install --python /opt/venv/bin/python3 -r requirements/cuda.txt \
+        --index-url https://pypi.org/simple \
+        --extra-index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
+        --index-strategy unsafe-first-match; \
+    fi
 
 # Install development dependencies
 COPY requirements/lint.txt requirements/lint.txt
+COPY requirements/test/cuda.in requirements/test/cuda.in
+COPY requirements/test/cuda.txt requirements/test/cuda.txt
 COPY requirements/dev.txt requirements/dev.txt
-# uv reads `[tool.uv] exclude-dependencies` from here when recompiling below.
-COPY pyproject.toml pyproject.toml
-COPY tools/use_existing_torch.py tools/use_existing_torch.py
-COPY --from=base /workspace/torch_lib_versions.txt torch_lib_versions.txt
 RUN --mount=type=cache,target=/opt/uv/cache \
     if [ "${PYTORCH_NIGHTLY}" = "1" ]; then \
         echo "Installing dev requirements plus torch nightly..." \
         && python3 tools/use_existing_torch.py --prefix \
+        && test -s torch_lib_versions.txt \
         && cat torch_lib_versions.txt >> requirements/test/cuda.in \
         && uv pip compile --generate-hashes requirements/test/cuda.in -o requirements/test/cuda.txt --index-strategy unsafe-best-match \
         --extra-index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/nightly/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
-        && uv pip install --python /opt/venv/bin/python3 $(cat torch_lib_versions.txt | xargs) --pre \
+        && uv pip install --python /opt/venv/bin/python3 -r torch_lib_versions.txt --pre \
         -r requirements/dev.txt \
         --extra-index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/nightly/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.'); \
     else \
         echo "Installing dev requirements..." \
         && uv pip install --python /opt/venv/bin/python3 -r requirements/dev.txt \
-        --index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
-        --extra-index-url https://pypi.org/simple \
+        --index-url https://pypi.org/simple \
+        --extra-index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
         --index-strategy unsafe-first-match; \
     fi
 
@@ -612,6 +596,7 @@ ARG max_jobs=2
 ARG CUDA_VERSION
 ARG PYTHON_VERSION
 ARG NCCL_VERSION
+ARG CUBLAS_VERSION
 ARG DEADSNAKES_MIRROR_URL
 ARG DEADSNAKES_GPGKEY_URL
 ARG GET_PIP_URL
@@ -620,7 +605,7 @@ ENV DEBIAN_FRONTEND=noninteractive
 WORKDIR /sonar-workspace
 
 
-# Python version string for paths (e.g., "312" for 3.12)
+# Python version string for paths (e.g., "314" for 3.14)
 RUN PYTHON_VERSION_STR=$(echo ${PYTHON_VERSION} | sed 's/\.//g') && \
     echo "export PYTHON_VERSION_STR=${PYTHON_VERSION_STR}" >> /etc/environment
 
@@ -632,6 +617,8 @@ RUN apt-get update -y \
         curl \
         sudo \
         ffmpeg \
+        libturbojpeg \
+        libwebp7 \
         libsm6 \
         libxext6 \
         libgl1 \
@@ -684,10 +671,23 @@ RUN CUDA_VERSION_DASH=$(echo $CUDA_VERSION | cut -d. -f1,2 | tr '.' '-') && \
         cuda-nvrtc-dev-${CUDA_VERSION_DASH} \
         cuda-cuobjdump-${CUDA_VERSION_DASH} \
         libcurand-dev-${CUDA_VERSION_DASH} \
-        libcublas-${CUDA_VERSION_DASH} \
+        libcublas-dev-${CUDA_VERSION_DASH} \
         # Required by fastsafetensors (fixes #20384)
-        libnuma-dev && \
-    rm -rf /var/lib/apt/lists/*
+        libnuma-dev \
+        # numactl CLI for NUMA binding at runtime
+        numactl && \
+    rm -rf /var/lib/apt/lists/* && \
+    # Drop six large CUDA static archives (~1.2 GB) that Sonar and FlashInfer
+    # runtime JIT do not link (they link the shared CUDA libraries instead).
+    # Exact filenames, NOT a *_static.a wildcard: nvcc links libcudart_static.a
+    # by default and -rdc device linking needs libcudadevrt.a, so both stay.
+    # CUDA packages vary by version, so some archives may be absent.
+    rm -f /usr/local/cuda/lib64/libcublas_static.a \
+          /usr/local/cuda/lib64/libcublasLt_static.a \
+          /usr/local/cuda/lib64/libcurand_static.a \
+          /usr/local/cuda/lib64/libnvrtc_static.a \
+          /usr/local/cuda/lib64/libnvrtc-builtins_static.a \
+          /usr/local/cuda/lib64/libnvptxcompiler_static.a
 
 # Ensures nvcc/ptxas (installed above, needed at runtime for FlashInfer/
 # DeepGEMM/EP kernel JIT compilation) are reachable on PATH. Harmless no-op
@@ -713,7 +713,7 @@ RUN if [ "${TARGETPLATFORM}" = "linux/amd64" ] \
 
 ENV CRIU_CUDA_PLUGIN_DIR=/usr/local/lib/criu
 # Install uv for faster pip installs
-RUN python3 -m pip install uv
+RUN python3 -m pip install --no-cache-dir uv
 
 # Environment for uv
 ENV UV_HTTP_TIMEOUT=500
@@ -730,11 +730,14 @@ RUN mkdir -p "${UV_PYTHON_INSTALL_DIR}" "${UV_CACHE_DIR}" \
 # an older version as a transitive dep; this override forces uv to use our
 # pinned version whenever nvidia-nccl-cu* is resolved.
 RUN CUDA_MAJOR=$(echo $CUDA_VERSION | cut -d. -f1) && \
+    : > /etc/uv-overrides.txt && \
     if [ -n "$NCCL_VERSION" ]; then \
         echo "nvidia-nccl-cu${CUDA_MAJOR}==${NCCL_VERSION}" \
-            > /etc/uv-overrides.txt; \
-    else \
-        touch /etc/uv-overrides.txt; \
+            >> /etc/uv-overrides.txt; \
+    fi && \
+    if [ -n "$CUBLAS_VERSION" ] && [ "$CUDA_MAJOR" -ge 13 ]; then \
+        echo "nvidia-cublas==${CUBLAS_VERSION}" \
+            >> /etc/uv-overrides.txt; \
     fi
 ENV UV_OVERRIDE=/etc/uv-overrides.txt
 
@@ -742,36 +745,64 @@ ENV UV_OVERRIDE=/etc/uv-overrides.txt
 # Only needed for datacenter/professional GPUs with older drivers.
 # See: https://docs.nvidia.com/deploy/cuda-compatibility/
 ENV SONAR_ENABLE_CUDA_COMPATIBILITY=0
-# The final image's compat libraries, which can be newer than torch's CUDA
-# (Rubin: CUDA 13.5 image with cu134 torch).
+# The final image's compat libraries, which can be newer than torch's CUDA.
 ENV SONAR_CUDA_COMPATIBILITY_PATH=/usr/local/cuda/compat
 
-# ============================================================
-# SLOW-CHANGING DEPENDENCIES BELOW
-# These are the expensive layers that we want to cache
-# ============================================================
-
-# Install PyTorch and core CUDA dependencies
-# This is ~2GB and rarely changes
+# The three installs below go from largest and rarest to change to smallest
+# and most often changed, so a routine dependency bump reruns only the last
+# one and hosts do not pull PyTorch or the FlashInfer kernels again.
 ARG PYTORCH_CUDA_INDEX_BASE_URL
+
+# 1. PyTorch and its CUDA libraries. Reruns only when a PyTorch pin changes.
+COPY --from=requirement-pins /pins/torch.txt /tmp/pins/torch.txt
+COPY --from=requirement-pins /pins/rubin-prerelease.txt /tmp/sonar-requirements/rubin-prerelease.txt
+RUN --mount=type=cache,target=/opt/uv/cache \
+    if [ "${INSTALL_RUBIN_PRERELEASE}" = "true" ]; then \
+        uv pip install --system \
+            --prerelease=allow --index-strategy unsafe-first-match \
+            -r /tmp/sonar-requirements/rubin-prerelease.txt; \
+    else \
+        # The CUDA-specific index goes in --extra-index-url, which uv ranks
+        # above --index-url: see the same install in the base stage.
+        uv pip install --system \
+            -r /tmp/pins/torch.txt \
+            --index-url https://pypi.org/simple \
+            --extra-index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
+            --index-strategy unsafe-first-match; \
+    fi
+
+# 2. FlashInfer with its precompiled kernels for all GPU architectures (the
+# default). Keep the installed torch and CUDA bindings: resolving FlashInfer
+# alone can replace the CUDA 13 torch wheel with a CUDA 12 build.
+# `sonar download-kernels` wraps this command but Sonar is only installed in later
+# stages, and running it there would rebuild this large layer for every wheel.
+COPY --from=requirement-pins /pins/flashinfer.txt /tmp/pins/flashinfer.txt
+RUN --mount=type=cache,target=/opt/uv/cache \
+    --mount=type=cache,target=/opt/pip/cache \
+    uv pip freeze --system > /tmp/pins/installed.txt \
+    && if ! grep -q '^torch==' /tmp/pins/installed.txt; then \
+        echo "Expected an installed torch version before installing FlashInfer" >&2; \
+        exit 1; \
+    fi \
+    && grep -E '^(torch|cuda-bindings)==' /tmp/pins/installed.txt > /tmp/pins/constraints.txt \
+    && uv pip install --system -c /tmp/pins/constraints.txt \
+        -r /tmp/pins/flashinfer.txt \
+        --index-url https://pypi.org/simple \
+        --extra-index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
+        --index-strategy unsafe-first-match \
+    && PIP_CACHE_DIR=/opt/pip/cache flashinfer download-kernels
+
+# 3. Every other runtime requirement. The packages installed above already
+# satisfy their pins, so this adds only the rest.
 COPY requirements/common.txt /tmp/common.txt
 COPY requirements/cuda.txt /tmp/requirements-cuda.txt
 RUN --mount=type=cache,target=/opt/uv/cache \
-    --mount=type=bind,source=requirements/rubin-prerelease.txt,target=/tmp/sonar-requirements/rubin-prerelease.txt,ro \
-    if [ "${INSTALL_RUBIN_PRERELEASE}" = "true" ] && \
-        [ ! -f /tmp/sonar-requirements/rubin-prerelease.txt ]; then \
-        echo "INSTALL_RUBIN_PRERELEASE=true requires requirements/rubin-prerelease.txt" >&2; \
-        exit 1; \
-    fi && \
     if [ "$(echo $CUDA_VERSION | cut -d. -f1)" = "12" ]; then \
         sed -i 's/^nvidia-cutlass-dsl\[cu13\]/nvidia-cutlass-dsl/' /tmp/requirements-cuda.txt; \
         sed -i 's/^humming-kernels\[cu13\]/humming-kernels[cu12]/' /tmp/requirements-cuda.txt; \
     fi && \
     if [ "${INSTALL_RUBIN_PRERELEASE}" = "true" ]; then \
-        uv pip install --system \
-            --prerelease=allow --index-strategy unsafe-first-match \
-            -r /tmp/sonar-requirements/rubin-prerelease.txt \
-        && sed -Ei '/^[[:space:]]*(torch|torchvision|torchaudio)[[:space:]]*==/Id' \
+        sed -Ei '/^[[:space:]]*(torch|torchvision|torchaudio)[[:space:]]*==/Id' \
             /tmp/requirements-cuda.txt \
         && uv pip install --system -r /tmp/requirements-cuda.txt \
         && uv pip install --system \
@@ -780,17 +811,28 @@ RUN --mount=type=cache,target=/opt/uv/cache \
     else \
         uv pip install --system \
             -r /tmp/requirements-cuda.txt \
-            --index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
-            --extra-index-url https://pypi.org/simple \
+            --index-url https://pypi.org/simple \
+            --extra-index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
             --index-strategy unsafe-first-match; \
     fi && \
-    rm /tmp/requirements-cuda.txt /tmp/common.txt
+    rm -r /tmp/requirements-cuda.txt /tmp/common.txt /tmp/sonar-requirements /tmp/pins
 
-# Install FlashInfer's precompiled kernels for all GPU architectures (the default).
-# `sonar download-kernels` wraps this command but Sonar is only installed in later
-# stages, and running it there would rebuild this large layer for every wheel.
-RUN --mount=type=cache,target=/opt/pip/cache \
-    PIP_CACHE_DIR=/opt/pip/cache flashinfer download-kernels
+# FlashInfer's PyPI wheel leaves out the sources of its experimental kernels.
+# Sonar JIT-compiles one of them, the Cake NVFP4 MLA decode (`nvfp4` KV cache on
+# MLA), which needs CUDA 13.4+. Copy its sources from the same release's sdist
+# into the installed package, where FlashInfer looks for them. pip does not
+# track these files, so rerun this after changing FlashInfer in a derived image.
+RUN if [ "$(printf '%s\n' 13.4 "${CUDA_VERSION}" | sort -V | head -n1)" = "13.4" ]; then \
+        src=flashinfer/experimental/cake_mla_nvfp4_paged_decode/csrc \
+        && ver=$(python3 -c 'from importlib.metadata import version; print(version("flashinfer-python"))') \
+        && site=$(python3 -c 'from importlib.metadata import distribution; print(distribution("flashinfer-python").locate_file(""))') \
+        && curl -fsSL --retry 3 -o /tmp/flashinfer-sdist.tar.gz \
+            "https://files.pythonhosted.org/packages/source/f/flashinfer-python/flashinfer_python-${ver}.tar.gz" \
+        && rm -rf "${site:?}/${src}" \
+        && tar -xzf /tmp/flashinfer-sdist.tar.gz --no-same-owner -C "${site}" --strip-components=1 \
+            "flashinfer_python-${ver}/${src}" \
+        && rm /tmp/flashinfer-sdist.tar.gz; \
+    fi
 
 # ============================================================
 # OPENAI API SERVER DEPENDENCIES
@@ -849,20 +891,8 @@ ARG PYTORCH_NIGHTLY
 COPY --from=base /workspace/torch_lib_versions.txt torch_lib_versions.txt
 RUN --mount=type=bind,from=build,src=/workspace/dist,target=/sonar-workspace/dist \
     --mount=type=cache,target=/opt/uv/cache \
-    if [ "${PYTORCH_NIGHTLY}" = "1" ]; then \
-        echo "Installing torch nightly..." \
-        && uv pip install --system $(cat torch_lib_versions.txt | xargs) --pre \
-        --index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/nightly/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
-        && echo "Installing Sonar..." \
-        && uv pip install --system dist/*.whl --verbose \
-        --extra-index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/nightly/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.'); \
-    else \
-        echo "Installing Sonar..." \
-        && uv pip install --system dist/*.whl --verbose \
-        --index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
-        --extra-index-url https://pypi.org/simple \
-        --index-strategy unsafe-first-match; \
-    fi
+    --mount=type=bind,source=tools/uv_install_cuda.sh,target=/tmp/uv_install_cuda.sh,ro \
+    bash /tmp/uv_install_cuda.sh "${PYTORCH_NIGHTLY}" "${CUDA_VERSION}" "${PYTORCH_CUDA_INDEX_BASE_URL}" dist/*.whl
 
 # Expose the Rust frontend bundled in the wheel on the container's PATH.
 RUN ln -s "$(python3 -c 'import sysconfig; print(sysconfig.get_path("platlib"))')/sonar/sonar-rs" /usr/local/bin/sonar-rs \
@@ -878,10 +908,8 @@ ENV LD_LIBRARY_PATH=/usr/local/cuda/lib64:$LD_LIBRARY_PATH
 # Install EP kernels directly from their build stage; wheel-only builds do not need them.
 RUN --mount=type=bind,from=extensions-build,src=/tmp/ep_kernels_workspace/dist,target=/sonar-workspace/ep_kernels/dist \
     --mount=type=cache,target=/opt/uv/cache \
-    uv pip install --system ep_kernels/dist/*.whl --verbose \
-        --index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
-        --extra-index-url https://pypi.org/simple \
-        --index-strategy unsafe-first-match
+    --mount=type=bind,source=tools/uv_install_cuda.sh,target=/tmp/uv_install_cuda.sh,ro \
+    bash /tmp/uv_install_cuda.sh 0 "${CUDA_VERSION}" "${PYTORCH_CUDA_INDEX_BASE_URL}" ep_kernels/dist/*.whl
 
 # CUDA image changed from /usr/local/nvidia to /usr/local/cuda in 12.8 but will
 # return to /usr/local/nvidia in 13.0 to allow container providers to mount drivers
@@ -921,10 +949,13 @@ RUN apt-get update -y \
 ARG PYTORCH_NIGHTLY
 
 # Install development dependencies (for testing)
+COPY requirements/common.txt requirements/common.txt
 COPY requirements/lint.txt requirements/lint.txt
+COPY requirements/test/cuda.in requirements/test/cuda.in
+COPY requirements/test/cuda.txt requirements/test/cuda.txt
 COPY requirements/dev.txt requirements/dev.txt
-# uv reads `[tool.uv] exclude-dependencies` from here when recompiling below.
-COPY pyproject.toml pyproject.toml
+# Use the extracted uv settings when installing test dependencies.
+COPY --from=requirement-pins /pins/uv-pyproject.toml pyproject.toml
 COPY tools/use_existing_torch.py tools/use_existing_torch.py
 COPY --from=base /workspace/torch_lib_versions.txt torch_lib_versions.txt
 RUN --mount=type=cache,target=/opt/uv/cache \
@@ -933,18 +964,22 @@ RUN --mount=type=cache,target=/opt/uv/cache \
         if [ "${PYTORCH_NIGHTLY}" = "1" ]; then \
             echo "Installing dev requirements plus torch nightly..." \
             && python3 tools/use_existing_torch.py --prefix \
+            && test -s torch_lib_versions.txt \
             && cat torch_lib_versions.txt >> requirements/test/cuda.in \
             && uv pip compile --generate-hashes requirements/test/cuda.in -o requirements/test/cuda.txt --index-strategy unsafe-best-match \
             --extra-index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/nightly/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
-            && uv pip install --system $(cat torch_lib_versions.txt | xargs) --pre \
+            && uv pip install --system -r torch_lib_versions.txt --pre \
             -r requirements/dev.txt \
             --extra-index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/nightly/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.'); \
         else \
             echo "Installing dev requirements..." \
+            && if [ "$TARGETPLATFORM" = "linux/arm64" ]; then \
+                echo "Recompiling test requirements for arm64..." \
+                && uv pip compile --generate-hashes requirements/test/cuda.in -o requirements/test/cuda.txt --index-strategy unsafe-best-match \
+                --extra-index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.'); \
+            fi \
             && uv pip install --system -r requirements/dev.txt \
-            --index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.') \
-            --extra-index-url https://pypi.org/simple \
-            --index-strategy unsafe-first-match; \
+            --extra-index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu$(echo $CUDA_VERSION | cut -d. -f1,2 | tr -d '.'); \
         fi \
     fi
 
@@ -969,6 +1004,37 @@ RUN --mount=type=cache,target=/opt/uv/cache \
             exit 1; \
         fi \
         && rm -f /tmp/kv-before.txt /tmp/kv-after.txt /tmp/kv-new.txt; \
+    fi
+
+# AWS EFA userspace (libfabric, aws-ofi-nccl) for the multi-node P/D and NCCL
+# suites that run on EFA hosts. NIXL's LIBFABRIC plugin, installed just above,
+# loads libfabric at runtime and silently falls back to another backend
+# without it. Same gate as the KV connector layer, which install_efa.sh relies
+# on to find the NIXL plugin. NCCL_NET_PLUGIN is deliberately left unset so
+# single-node GPU jobs keep NCCL's built-in transports.
+ARG EFA_INSTALLER_VERSION
+ARG EFA_INSTALLER_SHA256
+RUN --mount=type=bind,source=tools/install_efa.sh,target=/tmp/install_efa.sh,ro \
+    if [ "${CUDA_VERSION%%.*}" = "13" ] && [ "${PYTORCH_NIGHTLY}" != "1" ] \
+        && [ "$TARGETPLATFORM" != "linux/arm64" ]; then \
+        bash /tmp/install_efa.sh "${EFA_INSTALLER_VERSION}" "${EFA_INSTALLER_SHA256}"; \
+    fi
+
+# torchao and conch for the Quantization steps, which put /opt/quantization-deps on
+# PYTHONPATH. Kept out of site-packages so other jobs never see them (see
+# requirements/test/quantization_deps.in): importing torchao initializes CUDA, which
+# breaks tests that fork, and an installed conch changes Sonar's kernel choice.
+COPY requirements/test/quantization_deps_cuda.txt requirements/test/quantization_deps_cuda.txt
+RUN --mount=type=cache,target=/opt/uv/cache \
+    if [ "${CUDA_VERSION%%.*}" = "13" ] && [ "$TARGETPLATFORM" != "linux/arm64" ]; then \
+        # The NCCL UV_OVERRIDE would enter --require-hashes as an unhashed requirement.
+        env -u UV_OVERRIDE uv pip install --python python3 --require-hashes --no-deps \
+            --target /opt/quantization-deps -r requirements/test/quantization_deps_cuda.txt \
+            --extra-index-url ${PYTORCH_CUDA_INDEX_BASE_URL}/cu132; \
+    fi \
+    && if ! python3 -c "import importlib.util, sys; sys.exit(any(importlib.util.find_spec(m) for m in ('torchao', 'conch')))"; then \
+        echo "torchao or conch is importable from the default path; keep them in /opt/quantization-deps only" >&2; \
+        exit 1; \
     fi
 
 # Prebuilt hybrid-model test extensions. --no-deps --offline: their dependencies
@@ -1017,69 +1083,33 @@ ARG PIP_EXTRA_INDEX_URL UV_EXTRA_INDEX_URL
 ENV UV_HTTP_TIMEOUT=500
 
 # install kv_connectors if requested
-ARG torch_cuda_arch_list='7.5 8.0 8.6 8.9 9.0 10.0 11.0 12.0+PTX'
+# Do not add +PTX here; see the main TORCH_CUDA_ARCH_LIST comment above.
+ARG torch_cuda_arch_list='7.5 8.0 8.6 8.9 9.0 10.0 11.0 12.0'
 ENV TORCH_CUDA_ARCH_LIST=${torch_cuda_arch_list}
-COPY tools/install_kv_connectors.sh /tmp/install_kv_connectors.sh
 RUN --mount=type=cache,target=/opt/uv/cache \
     --mount=type=bind,source=requirements/kv_connectors.txt,target=/tmp/sonar-requirements/kv_connectors.txt,ro \
     --mount=type=bind,source=requirements/kv_connectors_cu12.txt,target=/tmp/sonar-requirements/kv_connectors_cu12.txt,ro \
-    set -eu; \
-    CUDA_VERSION_DASH=$(echo $CUDA_VERSION | cut -d. -f1,2 | tr '.' '-'); \
-    CUDA_HOME=/usr/local/cuda; \
-    # LMCache source builds require CUDA development libraries.
-    BUILD_PKGS="libcusparse-dev-${CUDA_VERSION_DASH} \
-                libcublas-dev-${CUDA_VERSION_DASH} \
-                libcusolver-dev-${CUDA_VERSION_DASH}"; \
+    --mount=type=bind,source=requirements/test/kv_connectors_cuda.overrides,target=/tmp/sonar-requirements/test/kv_connectors_cuda.overrides,ro \
+    --mount=type=bind,source=tools/install_kv_connectors.sh,target=/tmp/install_kv_connectors.sh,ro \
     if [ "$INSTALL_KV_CONNECTORS" = "true" ]; then \
-        UV_NO_BUILD=true bash /tmp/install_kv_connectors.sh /tmp/sonar-requirements || ( \
-            apt-get update -y && \
-            apt-get install -y --no-install-recommends --allow-change-held-packages ${BUILD_PKGS} && \
-            UV_NO_BUILD_ISOLATION=true bash /tmp/install_kv_connectors.sh /tmp/sonar-requirements && \
-            apt-get purge -y ${BUILD_PKGS} && \
-            rm -rf /var/lib/apt/lists/* \
-        ); \
+        bash /tmp/install_kv_connectors.sh /tmp/sonar-requirements --image; \
     fi
 
 # Install the AWS EFA userspace with the KV connectors: NIXL's LIBFABRIC plugin
 # and Mooncake's EFA transport load libfabric at runtime.
-RUN if [ "$INSTALL_KV_CONNECTORS" = "true" ]; then \
-        set -eux; \
-        EFA_INSTALLER_ARCHIVE="/tmp/aws-efa-installer-${EFA_INSTALLER_VERSION}.tar.gz"; \
-        curl -fsSL --retry 3 --retry-all-errors \
-            "https://efa-installer.amazonaws.com/aws-efa-installer-${EFA_INSTALLER_VERSION}.tar.gz" \
-            -o "${EFA_INSTALLER_ARCHIVE}"; \
-        echo "${EFA_INSTALLER_SHA256}  ${EFA_INSTALLER_ARCHIVE}" | sha256sum -c -; \
-        tar -xzf "${EFA_INSTALLER_ARCHIVE}" -C /tmp; \
-        # The installer apt-installs dependencies; earlier layers purged the lists.
-        apt-get update -y; \
-        # Minimal install: libfabric, aws-ofi-nccl and hwloc only. --build-ngc
-        # implies --skip-kmod --skip-limit-conf --no-verify.
-        (cd /tmp/aws-efa-installer && \
-            ./efa_installer.sh --skip-mpi --skip-rdma-core --build-ngc); \
-        test -x /opt/amazon/efa/bin/fi_info; \
-        /opt/amazon/efa/bin/fi_info --version; \
-        # `-l` lists providers without EFA hardware, so this works in a build.
-        /opt/amazon/efa/bin/fi_info -l | grep -q '^efa:'; \
-        EFA_NIXL_PLUGIN=$(find /usr/local/lib -name libplugin_LIBFABRIC.so \
-            -print -quit); \
-        test -n "${EFA_NIXL_PLUGIN}"; \
-        ldd "${EFA_NIXL_PLUGIN}" | grep -q 'libfabric\.so\.1 => /opt/amazon/efa/lib/'; \
-        # Plugins that NCCL_NET_PLUGIN=ofi and NCCL_TUNER_PLUGIN=ofi resolve to.
-        ldconfig -p | grep -q '/opt/amazon/ofi-nccl/lib/libnccl-net-ofi\.so$'; \
-        ldconfig -p | grep -q '/opt/amazon/ofi-nccl/lib/libnccl-tuner-ofi\.so$'; \
-        apt-get clean; \
-        rm -rf "${EFA_INSTALLER_ARCHIVE}" /tmp/aws-efa-installer \
-            /var/lib/apt/lists/*; \
-    fi
+RUN --mount=type=bind,source=tools/install_efa.sh,target=/tmp/install_efa.sh,ro \
+    if [ "$INSTALL_KV_CONNECTORS" = "true" ]; then bash /tmp/install_efa.sh "${EFA_INSTALLER_VERSION}" "${EFA_INSTALLER_SHA256}"; fi
 # Mooncake registers GPU memory for RDMA via nvidia-peermem by default. Hosts
 # without that module loaded (e.g. GB200) must pass WITH_NVIDIA_PEERMEM=0 at run
 # time; see docs/features/mooncake_connector_usage.md. Deliberately not an ENV
 # here so the image does not override mooncake's own default.
 
-# Install Rubin prerelease dependencies when explicitly requested. Keep this
-# after the public Sonar and KV connector dependency pins installed above.
+# Install Rubin prerelease dependencies when explicitly requested. Keep this the
+# last install that resolves dependencies: it restores the torch nightly and the
+# Triton it requires after the Sonar and KV connector installs above. Only the
+# nixl-cu12 cleanup below may follow it.
 RUN --mount=type=cache,target=/opt/uv/cache \
-    --mount=type=bind,source=requirements/rubin-prerelease.txt,target=/tmp/sonar-requirements/rubin-prerelease.txt,ro \
+    --mount=type=bind,from=requirement-pins,source=/pins/rubin-prerelease.txt,target=/tmp/sonar-requirements/rubin-prerelease.txt,ro \
     if [ "${INSTALL_RUBIN_PRERELEASE}" = "true" ]; then \
         echo "Installing Rubin prerelease requirements..." \
         && uv pip install --system \
@@ -1087,39 +1117,21 @@ RUN --mount=type=cache,target=/opt/uv/cache \
             -r /tmp/sonar-requirements/rubin-prerelease.txt; \
     fi
 
-# Install source-built Triton last so dependency resolution cannot restore the
-# previously installed version.
-COPY --from=extensions-build \
-    /tmp/triton_from_source_workspace/dist/wheel.sha256 \
-    /tmp/triton-source-wheel.sha256
-COPY tools/install_triton_from_source.sh /tmp/install_triton_from_source.sh
+# The nixl meta-package depends on both nixl-cu12 and nixl-cu13 and imports the
+# one matching torch's CUDA major, so on CUDA 13 nixl-cu12 is unused. Drop it,
+# as the CI image does (kv_connectors_cuda.txt omits nixl-cu12). This runs after
+# every install that resolves nixl's dependencies: both the KV connector and the
+# Rubin prerelease requirements pin nixl, and either would reinstall nixl-cu12.
+# Both wheels install the same example scripts and asio.pc, which the uninstall
+# removes, so reinstall nixl-cu13 to restore them.
 RUN --mount=type=cache,target=/opt/uv/cache \
-    --mount=type=bind,from=extensions-build,source=/tmp/triton_from_source_workspace/dist,target=/tmp/triton-source-dist,ro \
-    if [ -n "${TRITON_INSTALL_FROM_SOURCE_REPO}" ]; then \
-        CUDA_MAJOR_MINOR=$(echo "${CUDA_VERSION}" | cut -d. -f1,2); \
-        if [ "${INSTALL_RUBIN_PRERELEASE}" = "true" ]; then \
-            case "${CUDA_MAJOR_MINOR}" in \
-                13.4|13.5) \
-                    TRITON_SYSTEM_PTXAS_PATH=/usr/local/cuda/bin/ptxas \
-                    TRITON_EXPECTED_PTXAS_VERSION="${CUDA_MAJOR_MINOR}" \
-                        bash /tmp/install_triton_from_source.sh \
-                            /tmp/triton-source-dist \
-                            /tmp/triton-source-wheel.sha256 \
-                    ;; \
-                *) \
-                    echo "Unsupported Rubin CUDA version: ${CUDA_MAJOR_MINOR}" >&2; \
-                    exit 1 \
-                    ;; \
-            esac; \
-        else \
-            bash /tmp/install_triton_from_source.sh \
-                /tmp/triton-source-dist \
-                /tmp/triton-source-wheel.sha256; \
-        fi; \
-    fi \
-    && rm -f \
-        /tmp/install_triton_from_source.sh \
-        /tmp/triton-source-wheel.sha256
+    set -eu; \
+    NIXL_CU12_VERSION=$(python3 -c "import importlib.metadata as m; print(m.version('nixl-cu12'))" 2>/dev/null || true); \
+    NIXL_CU13_VERSION=$(python3 -c "import importlib.metadata as m; print(m.version('nixl-cu13'))" 2>/dev/null || true); \
+    if [ "${CUDA_VERSION%%.*}" = "13" ] && [ -n "${NIXL_CU12_VERSION}" ] && [ -n "${NIXL_CU13_VERSION}" ]; then \
+        uv pip uninstall --system nixl-cu12; \
+        uv pip install --system --no-deps --reinstall "nixl-cu13==${NIXL_CU13_VERSION}"; \
+    fi
 
 ENV SONAR_USAGE_SOURCE production-docker-image
 
@@ -1132,7 +1144,7 @@ ENTRYPOINT ["./sagemaker-entrypoint.sh"]
 
 FROM sonar-openai-base AS sonar-openai
 
-ENTRYPOINT ["sonar", "run"]
+ENTRYPOINT ["sonar", "serve"]
 #################### OPENAI API SERVER ####################
 
 #################### MAIN WHEEL EXPORT ####################

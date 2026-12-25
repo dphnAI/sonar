@@ -31,7 +31,7 @@ def print_response(name: str, prompt: dict, response: requests.Response) -> None
 def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument("--host", type=str, default="localhost")
-    parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--port", type=int, default=2242)
     parser.add_argument("--model", type=str, default="jinaai/jina-reranker-v3")
     return parser.parse_args()
 

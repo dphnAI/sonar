@@ -1,13 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-import threading
 from collections.abc import Iterator
 from unittest.mock import MagicMock
 
 import pytest
 
-from sonar import LLM
-from sonar.config import KVTransferConfig
 from sonar.distributed.kv_events import BlockStored
 from sonar.distributed.kv_transfer.kv_connector.v1.base import KVConnectorMetadata
 from sonar.distributed.kv_transfer.kv_connector.v1.lmcache_connector import (
@@ -794,22 +791,11 @@ def test_legacy_layerwise_engine_does_not_reuse_storers_on_empty_steps():
     assert connector._lmcache_engine.layerwise_storers == []
 
 
-def test_engine_shutdown_stops_lmcache_threads(monkeypatch):
-    """LMCache starts non-daemon threads. If engine shutdown does not stop
-    them, the EngineCore process cannot exit and is force-killed."""
-    pytest.importorskip("lmcache")
-    monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
-    monkeypatch.setenv("LMCACHE_MAX_LOCAL_CPU_SIZE", "1")
-    threads_before = set(threading.enumerate())
+def test_shutdown_does_not_close_native_adapter_on_connector_thread():
+    """LMCache owns its socket threads; the connector must not tear them down."""
+    connector = LMCacheConnectorV1.__new__(LMCacheConnectorV1)
+    connector._lmcache_engine = MagicMock()
 
-    llm = LLM(
-        model="Qwen/Qwen3-0.6B",
-        enforce_eager=True,
-        gpu_memory_utilization=0.3,
-        max_model_len=128,
-        kv_transfer_config=KVTransferConfig(kv_connector="LMCacheConnectorV1", kv_role="kv_both"),
-    )
-    llm.llm_engine.engine_core.shutdown()
+    connector.shutdown()
 
-    leftover = [t.name for t in threading.enumerate() if not t.daemon and t not in threads_before]
-    assert leftover == []
+    connector._lmcache_engine.shutdown.assert_not_called()

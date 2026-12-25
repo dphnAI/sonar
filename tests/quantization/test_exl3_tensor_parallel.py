@@ -209,3 +209,78 @@ def test_lora_on_sharded_exl3_matches_unsharded(default_sonar_config, monkeypatc
         delta = torch.cat([x.float() @ a.float().T @ b[columns].float().T for a, b in zip(lora_a, lora_b)], dim=-1)
         assert delta.abs().max() > 0.5
         torch.testing.assert_close(actual.float(), base.float() + delta, rtol=1e-2, atol=5e-2)
+
+
+@pytest.mark.parametrize("scratch_tokens", [1, 4])
+def test_moe_graph_replay_handles_expert_overflow(scratch_tokens):
+    """A graph must process routes that outgrow one expert's scratch tile."""
+    from sonar.model_executor.layers.fused_moe.activation import MoEActivation
+    from sonar.model_executor.layers.quantization.exl3 import Exl3MoEMethod
+
+    torch.manual_seed(11)
+    num_experts, topk, num_tokens = 8, 2, 17
+    layer = SimpleNamespace(
+        local_num_experts=num_experts,
+        top_k=topk,
+        hidden_size=IN_FEATURES,
+        exl3_intermediate_size_per_partition=IN_FEATURES,
+        activation=MoEActivation.SILU,
+        expert_map=None,
+        apply_router_weight_on_input=False,
+    )
+    for prefix, shards in (("w13", ("w1", "w3")), ("w2", ("w2",))):
+        stores: dict[str, dict[tuple[int, str], torch.Tensor]] = {
+            name: {} for name in ("trellis", "suh", "svh", "mcg", "mul1")
+        }
+        for expert in range(num_experts):
+            for shard in shards:
+                tensors = _random_exl3(IN_FEATURES, expert * 3 + int(shard[1]))
+                for name, tensor in tensors.items():
+                    stores[name][expert, shard] = tensor
+                stores["mcg"][expert, shard] = torch.empty(0, device="cuda")
+        for name, store in stores.items():
+            setattr(layer, f"{prefix}_{name}", _tensors(store))
+    Exl3MoEMethod._setup_fused_moe_kernel(layer, torch.device("cuda"))
+    layer.exl3_moe_max_tokens_per_expert = scratch_tokens
+    layer.exl3_moe_short_token_threshold = 0
+    layer.exl3_small_batch_threshold = 0
+    method = Exl3MoEMethod.__new__(Exl3MoEMethod)
+    x = torch.randn(num_tokens, IN_FEATURES, device="cuda", dtype=torch.float16) * 0.1
+    ids = torch.arange(num_tokens, device="cuda")[:, None]
+    ids = (ids + torch.arange(topk, device="cuda")[None, :]) % num_experts
+    weights = torch.rand(num_tokens, topk, device="cuda")
+    weights /= weights.sum(dim=-1, keepdim=True)
+    reference_capacity = num_tokens * topk
+    for name in ("state_g", "state_u", "intermediate_g", "intermediate_u"):
+        buffer = getattr(layer, f"exl3_temp_{name}")
+        setattr(
+            layer,
+            f"exl3_temp_{name}",
+            buffer.new_empty((buffer.shape[0], reference_capacity, buffer.shape[2])),
+        )
+
+    def apply():
+        return method.apply(layer, x, weights, ids, None, None)
+
+    layer.exl3_moe_max_tokens_per_expert = reference_capacity
+    expected = apply().clone()
+    assert expected.abs().max() > 1
+    layer.exl3_moe_max_tokens_per_expert = scratch_tokens
+    torch.testing.assert_close(apply(), expected, atol=0, rtol=0)
+    torch.cuda.synchronize()
+    layer.exl3_moe_max_tokens_per_expert = reference_capacity
+    baseline_graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(baseline_graph):
+        baseline_output = apply()
+    layer.exl3_moe_max_tokens_per_expert = scratch_tokens
+    graph = torch.cuda.CUDAGraph()
+    with torch.cuda.graph(graph):
+        captured = apply()
+    for route_pair in ((0, 1), (5, 6), (2, 3), (7, 7)):
+        # Change populated experts and include repeated routes to one expert.
+        ids.copy_(torch.tensor(route_pair, device="cuda").expand_as(ids))
+        x.mul_(0.9)
+        baseline_graph.replay()
+        expected = baseline_output.clone()
+        graph.replay()
+        torch.testing.assert_close(captured, expected, atol=0, rtol=0)

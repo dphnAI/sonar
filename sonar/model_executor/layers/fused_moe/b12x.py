@@ -31,6 +31,7 @@ from sonar.model_executor.utils import set_weight_attrs
 from sonar.platforms import current_platform
 from sonar.utils.b12x import (
     B12X_BLOCK_CODECS,
+    B12X_PRQ_CODECS,
     B12xPreparationUnit,
     B12xWarmupUnit,
     B12xWorkload,
@@ -40,16 +41,18 @@ from sonar.utils.b12x import (
     set_b12x_preparation_provider,
 )
 
+_B12X_A16_CODECS = (*B12X_BLOCK_CODECS, *B12X_PRQ_CODECS)
+
 _B12X_MOE_MODES: dict[
     tuple[torch.dtype | str | None, torch.dtype | str | None],
     tuple[str, str, str],
 ] = {
-    **{(codec, None): ("a16", codec, "w31") for codec in B12X_BLOCK_CODECS},
+    **{(codec, None): ("a16", codec, "w31") for codec in _B12X_A16_CODECS},
     ("mxfp4", "mxfp8"): ("a8", "fp4_e8m0_k32", "w31"),
     ("mxfp4", None): ("a16", "fp4_e8m0_k32", "w31"),
-    ("nvfp4", "nvfp4"): ("a4", "modelopt_nvfp4", "w31"),
-    ("nvfp4", "mxfp8"): ("a8", "modelopt_nvfp4", "w31"),
-    ("nvfp4", None): ("a16", "modelopt_nvfp4", "w31"),
+    ("nvfp4", "nvfp4"): ("a4", "modelopt_nvfp4", "w13"),
+    ("nvfp4", "mxfp8"): ("a8", "modelopt_nvfp4", "w13"),
+    ("nvfp4", None): ("a16", "modelopt_nvfp4", "w13"),
 }
 
 
@@ -294,6 +297,39 @@ def _normalize_expert_scale(scale: torch.Tensor) -> torch.Tensor:
     return scale.to(dtype=torch.float32).contiguous()
 
 
+# Expansion targets of the compressed CSF scales, shared by all layers of one
+# shape. b12x rewrites the routed experts' scales before each call, so sharing
+# is safe while layers run one at a time on one stream.
+_CSF_SCALE_SCRATCH: dict[tuple[Any, ...], tuple[torch.Tensor, torch.Tensor]] = {}
+
+
+def _csf_scale_scratch(w1_scale: torch.Tensor, w2_scale: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
+    key = (w1_scale.device, w1_scale.dtype, w1_scale.shape, w2_scale.shape)
+    if key not in _CSF_SCALE_SCRATCH:
+        _CSF_SCALE_SCRATCH[key] = (
+            torch.zeros_like(w1_scale),
+            torch.zeros_like(w2_scale),
+        )
+    return _CSF_SCALE_SCRATCH[key]
+
+
+def _csf_scale_planes(swizzled: torch.Tensor) -> Any:
+    """Compress 128x4-swizzled expert block scales into b12x CSF planes."""
+    from flashinfer.quantization import encode_csf_scales
+
+    experts, rows, cols = swizzled.shape
+    logical = (
+        swizzled.view(experts, rows // 128, cols // 4, 32, 4, 4).permute(0, 1, 4, 3, 2, 5).reshape(experts, rows, cols)
+    )
+    csf = encode_csf_scales(logical)
+    bounds = csf.exc_offsets[:: rows // 16].tolist()
+    exceptions = csf.exceptions.cpu()
+    return _require_b12x_fused_moe().CsfScalePlanes(
+        tuple(csf.fixed.cpu()),
+        tuple(exceptions[a:b] for a, b in zip(bounds, bounds[1:])),
+    )
+
+
 def _canonicalize_fp4_zero_signs_(packed: torch.Tensor) -> None:
     """Clear sign bits from packed FP4 zero values in place."""
     packed = packed.view(torch.uint8)
@@ -305,16 +341,37 @@ def _canonicalize_fp4_zero_signs_(packed: torch.Tensor) -> None:
 class B12xExperts(mk.FusedMoEExpertsModular):
     """FP4 MoE experts backed by the b12x SM12x planned API."""
 
+    @staticmethod
+    def prepare_mxfp4_weights(
+        layer: torch.nn.Module,
+        w13_weight: torch.Tensor,
+        w2_weight: torch.Tensor,
+        w13_weight_scale: torch.Tensor,
+        w2_weight_scale: torch.Tensor,
+        w13_bias: torch.Tensor | None,
+        w2_bias: torch.Tensor | None,
+        activation_key: QuantKey | None,
+    ) -> mk.Mxfp4MoEWeights:
+        return (
+            w13_weight.data,
+            w2_weight.data,
+            w13_weight_scale.data,
+            w2_weight_scale.data,
+            w13_bias,
+            w2_bias,
+        )
+
     def __init__(
         self,
         moe_config: mk.FusedMoEConfig,
         quant_config: FusedMoEQuantConfig,
+        csf_scales: bool = False,
     ):
         super().__init__(moe_config, quant_config)
         if quant_config.weight_quant_dtype not in (
             "mxfp4",
             "nvfp4",
-            *B12X_BLOCK_CODECS,
+            *_B12X_A16_CODECS,
         ):
             raise ValueError(f"unsupported b12x MoE weight format: {quant_config.weight_quant_dtype}")
         scheme = (
@@ -325,6 +382,7 @@ class B12xExperts(mk.FusedMoEExpertsModular):
             self._activation_mode, self._source_format, self._w13_layout = _B12X_MOE_MODES[scheme]
         except KeyError as exc:
             raise ValueError(f"unsupported b12x MoE quantization scheme {scheme}") from exc
+        self._csf_scales = csf_scales
         self._prepared_experts: Any | None = None
         self._source_parameters_released = False
         self._unit_scales: dict[torch.device, torch.Tensor] = {}
@@ -406,10 +464,22 @@ class B12xExperts(mk.FusedMoEExpertsModular):
         if _is_current_stream_capturing():
             raise RuntimeError("b12x MoE weights must be prepared before CUDA graph capture")
         fused_moe = _require_b12x_fused_moe()
-        block_size = B12X_BLOCK_CODECS[self._source_format][0] if self._source_format in B12X_BLOCK_CODECS else 2
+        if self._source_format in B12X_PRQ_CODECS:
+            assert self.w1_scale is not None and self.w2_scale is not None
+            group_size = w2.shape[1] // self.w1_scale.shape[2]
+            source = fused_moe.PackedSource(
+                format="prq2",
+                prq2_group_size=group_size,
+                prq_codec=B12X_PRQ_CODECS[self._source_format],
+            )
+            intermediate_size = self.w2_scale.shape[2] * group_size
+        else:
+            source = fused_moe.PackedSource(format=self._source_format, w13_layout=self._w13_layout)
+            block_size = B12X_BLOCK_CODECS[self._source_format][0] if self._source_format in B12X_BLOCK_CODECS else 2
+            intermediate_size = int(w2.shape[2]) * block_size
         limit, alpha, beta = self._swiglu_params(activation)
         weight_plan = fused_moe.plan_weights(
-            source=fused_moe.PackedSource(format=self._source_format, w13_layout=self._w13_layout),
+            source=source,
             activation=fused_moe.ActivationSpec(
                 mode=self._activation_mode,
                 nonlinearity=_b12x_activation_name(activation),
@@ -421,7 +491,7 @@ class B12xExperts(mk.FusedMoEExpertsModular):
             geometry=fused_moe.MoEGeometry(
                 num_experts=int(w1.shape[0]),
                 hidden_size=int(w2.shape[1]),
-                intermediate_size=int(w2.shape[2]) * block_size,
+                intermediate_size=intermediate_size,
             ),
         )
         if self._source_format in B12X_BLOCK_CODECS:
@@ -432,8 +502,33 @@ class B12xExperts(mk.FusedMoEExpertsModular):
         if self.w1_scale is None or self.w2_scale is None:
             raise ValueError("b12x MoE requires w1 and w2 block scales")
 
+        if self._source_format in B12X_PRQ_CODECS:
+            weights = fused_moe.PRQ2Weights(
+                w13_seeds=w1,
+                w13_scales=self.w1_scale,
+                w2_seeds=w2,
+                w2_scales=self.w2_scale,
+                w13_weight_scale_2=_normalize_expert_scale(self.g1_alphas),
+                w2_weight_scale_2=_normalize_expert_scale(self.g2_alphas),
+            )
+            return fused_moe.prepare_weights(plan=weight_plan, weights=weights)
         _canonicalize_fp4_zero_signs_(w1)
         _canonicalize_fp4_zero_signs_(w2)
+        if self._csf_scales and self._source_format == "fp4_e8m0_k32":
+            from sonar.model_executor.layers.quantization.utils.mxfp4_csf import (
+                encode_mxfp4_csf_scales,
+            )
+
+            w1_scratch, w2_scratch = _csf_scale_scratch(self.w1_scale, self.w2_scale)
+            weights = fused_moe.Mxfp4CsfWeights(
+                w13=w1,
+                w2=w2,
+                w13_scales=fused_moe.CsfScalePlanes(*encode_mxfp4_csf_scales(self.w1_scale)),
+                w2_scales=fused_moe.CsfScalePlanes(*encode_mxfp4_csf_scales(self.w2_scale)),
+                w13_scale_scratch=w1_scratch,
+                w2_scale_scratch=w2_scratch,
+            )
+            return fused_moe.prepare_weights(plan=weight_plan, weights=weights)
 
         num_experts = int(w1.shape[0])
         unit_scale = self._unit_scale(w1.device, num_experts)
@@ -450,6 +545,25 @@ class B12xExperts(mk.FusedMoEExpertsModular):
         else:
             a1_gscale = unit_scale
             a2_gscale = unit_scale
+
+        if self._csf_scales:
+            w1_scratch, w2_scratch = _csf_scale_scratch(self.w1_scale, self.w2_scale)
+            weights = fused_moe.Nvfp4CsfWeights(
+                packed=fused_moe.PackedWeights(
+                    w13=w1,
+                    w2=w2,
+                    w13_block_scales=w1_scratch,
+                    w2_block_scales=w2_scratch,
+                    w13_global_scales=w1_global_scale,
+                    w2_global_scales=w2_global_scale,
+                    input_scale=a1_gscale,
+                    intermediate_scale=a2_gscale,
+                    immutable_input_scales=True,
+                ),
+                w13_scales=_csf_scale_planes(self.w1_scale),
+                w2_scales=_csf_scale_planes(self.w2_scale),
+            )
+            return fused_moe.prepare_weights(plan=weight_plan, weights=weights)
 
         return fused_moe.prepare_weights(
             plan=weight_plan,
@@ -471,7 +585,7 @@ class B12xExperts(mk.FusedMoEExpertsModular):
             return
         self.quant_config._w1.scale = layer.w13_weight_scale
         self.quant_config._w2.scale = layer.w2_weight_scale
-        if self._source_format != "modelopt_nvfp4":
+        if self._source_format != "modelopt_nvfp4" and self._source_format not in B12X_PRQ_CODECS:
             return
 
         self.quant_config._w1.alpha_or_gscale = layer.w13_weight_scale_2
@@ -480,7 +594,7 @@ class B12xExperts(mk.FusedMoEExpertsModular):
             self.quant_config._a1.alpha_or_gscale = 1.0 / layer.w13_input_scale
             self.quant_config._a2.alpha_or_gscale = 1.0 / layer.w2_input_scale
 
-    def _release_source_parameters(self, layer: torch.nn.Module) -> None:
+    def _release_source_parameters(self, layer: torch.nn.Module, weights: bool = True) -> None:
         if self._source_parameters_released:
             return
         w1_scale = _replace_parameter_with_empty(layer, "w13_weight_scale")
@@ -489,8 +603,9 @@ class B12xExperts(mk.FusedMoEExpertsModular):
             self.quant_config._w1.scale = w1_scale
         if w2_scale is not None:
             self.quant_config._w2.scale = w2_scale
-        _replace_parameter_with_empty(layer, "w13_weight")
-        _replace_parameter_with_empty(layer, "w2_weight")
+        if weights:
+            _replace_parameter_with_empty(layer, "w13_weight")
+            _replace_parameter_with_empty(layer, "w2_weight")
         self._source_parameters_released = True
 
     @torch.inference_mode()
@@ -511,6 +626,9 @@ class B12xExperts(mk.FusedMoEExpertsModular):
         self._apply_router_weight_on_input = layer.apply_router_weight_on_input
         if self._apply_router_weight_on_input and self._activation_mode != "a16":
             raise ValueError("b12x MoE supports apply_router_weight_on_input only with W4A16")
+        if self._csf_scales and hasattr(layer, "_b12x_prepared_experts"):
+            # Captured graphs read the compressed storage of the first load.
+            raise NotImplementedError("b12x MoE with compressed CSF scales does not support weight reloading")
         self._source_parameters_released = False
         self._refresh_quant_config(layer)
         prepared = self._prepare_experts(
@@ -520,8 +638,9 @@ class B12xExperts(mk.FusedMoEExpertsModular):
             params_dtype=self.moe_config.in_dtype,
         )
         prepared = self._reuse_prepared_storage(layer, prepared)
-        if prepared._impl.plan.discards_source_parameters:
-            self._release_source_parameters(layer)
+        discards_weights = prepared._impl.plan.discards_source_parameters
+        if discards_weights or self._csf_scales:
+            self._release_source_parameters(layer, weights=discards_weights)
         layer.b12x_warmup_provider = self
         if self._native_preparation:
             set_b12x_preparation_provider(layer, self)
@@ -534,8 +653,6 @@ class B12xExperts(mk.FusedMoEExpertsModular):
         activation_key: QuantKey | None,
         activation_format: mk.FusedMoEActivationFormat,
     ) -> tuple[bool, str | None]:
-        if moe_config.has_bias:
-            return False, "kernel does not support expert biases"
         if moe_config.in_dtype not in (torch.float16, torch.bfloat16):
             return (
                 False,
@@ -545,7 +662,10 @@ class B12xExperts(mk.FusedMoEExpertsModular):
             moe_config.activation_situ_beta != 4.0 or moe_config.activation_situ_linear_beta != 25.0
         ):
             return False, "kernel supports only SiTU beta=4 and linear_beta=25"
-        if activation_key is not None and moe_config.activation == MoEActivation.SWIGLUOAI_UNINTERLEAVE:
+        if (
+            cls.executed_activation_key(weight_key, activation_key) is not None
+            and moe_config.activation == MoEActivation.SWIGLUOAI_UNINTERLEAVE
+        ):
             return (
                 False,
                 "kernel does not support swigluoai_uninterleave with W4A8",
@@ -569,6 +689,17 @@ class B12xExperts(mk.FusedMoEExpertsModular):
                     False,
                     ("MXFP4 W4A8 requires hidden size divisible by 256 and per-rank intermediate size divisible by 32"),
                 )
+            # This size is repacked to compact N64 weights (see _prepare_experts).
+            if moe_config.intermediate_size_per_partition % 128 == 64 and (
+                moe_config.in_dtype != torch.bfloat16 or moe_config.activation != MoEActivation.SILU
+            ):
+                return (
+                    False,
+                    (
+                        "compact N64 MXFP4 W4A8 (per-rank intermediate size 64 "
+                        "modulo 128) supports only BF16 input and SiLU"
+                    ),
+                )
         return mk.FusedMoEExperts.is_supported_config(cls, moe_config, weight_key, activation_key, activation_format)
 
     @staticmethod
@@ -583,6 +714,41 @@ class B12xExperts(mk.FusedMoEExpertsModular):
     @staticmethod
     def _supports_no_act_and_mul() -> bool:
         return True
+
+    @staticmethod
+    def supports_csf_scales(moe_config: mk.FusedMoEConfig) -> bool:
+        """Whether NVFP4 W4A4 experts can keep `csf` scales compressed."""
+        # b12x expands CSF scales into 128-row tiles of the hidden dimension.
+        return moe_config.is_act_and_mul and moe_config.hidden_dim % 128 == 0
+
+    @staticmethod
+    def supports_mxfp4_csf_scales(moe_config: mk.FusedMoEConfig) -> bool:
+        """Whether MXFP4 W4A8 can use CSF without padded scale storage."""
+        hidden = moe_config.hidden_dim
+        intermediate = moe_config.intermediate_size_per_partition
+        return (
+            moe_config.is_act_and_mul
+            and hidden % 256 == 0
+            and (
+                intermediate % 128 == 0
+                or (
+                    intermediate % 128 == 64
+                    and moe_config.activation == MoEActivation.SILU
+                    and moe_config.in_dtype == torch.bfloat16
+                )
+            )
+            and 1 <= hidden // 32 <= 255
+            and 1 <= intermediate // 32 <= 255
+        )
+
+    @staticmethod
+    def executed_activation_key(
+        weight_key: QuantKey | None,
+        activation_key: QuantKey | None,
+    ) -> QuantKey | None:
+        if weight_key == kNvfp4Static and envs.SONAR_B12X_MOE_FP4_FORCE_A16:
+            return None
+        return activation_key
 
     @staticmethod
     def _supports_quant_scheme(
@@ -643,7 +809,7 @@ class B12xExperts(mk.FusedMoEExpertsModular):
         w2: torch.Tensor,
         topk_ids: torch.Tensor,
     ) -> tuple[int, int, int, int, int]:
-        if w1.numel() and w2.numel() and self._source_format not in B12X_BLOCK_CODECS:
+        if w1.numel() and w2.numel() and self._source_format not in _B12X_A16_CODECS:
             return super().moe_problem_size(a1, w1, w2, topk_ids)
         prepared = self._prepared()
         tokens = int(a1.shape[0] if a1.ndim == 2 else a1.shape[1])

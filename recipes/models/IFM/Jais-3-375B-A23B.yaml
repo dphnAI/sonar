@@ -81,7 +81,7 @@ guide: |
   ## Launch Commands
 
   ```bash
-  sonar run IFM/Jais-3-375B-A23B \
+  sonar serve IFM/Jais-3-375B-A23B \
     --tensor-parallel-size 8 \
     --trust-remote-code \
     --chat-template-content-format string \
@@ -101,7 +101,7 @@ guide: |
   export SONAR_ROCM_USE_AITER=1
   export NCCL_MIN_NCHANNELS=112
 
-  sonar run IFM/Jais-3-375B-A23B \
+  sonar serve IFM/Jais-3-375B-A23B \
     --tensor-parallel-size 8 \
     --trust-remote-code \
     --chat-template-content-format string \

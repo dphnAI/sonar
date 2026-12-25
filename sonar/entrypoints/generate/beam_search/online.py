@@ -39,6 +39,7 @@ class BeamSearchOnlineMixin(ABC):
         trace_headers: Mapping[str, str] | None = None,
         session_id: str | None = None,
         priority: int = 0,
+        data_parallel_rank: int | None = None,
     ) -> AsyncGenerator[RequestOutput, None]:
         beam_width = params.beam_width
         max_tokens = params.max_tokens
@@ -104,12 +105,21 @@ class BeamSearchOnlineMixin(ABC):
                             trace_headers=trace_headers,
                             session_id=session_id,
                             priority=priority,
+                            data_parallel_rank=data_parallel_rank,
                         )
                     )
                 )
                 tasks.append(task)
 
-            output = [x[0] for x in await asyncio.gather(*tasks)]
+            try:
+                output = [x[0] for x in await asyncio.gather(*tasks)]
+            except BaseException:
+                # gather does not cancel siblings when one candidate fails.
+                # Wait for their cleanup so engine requests are aborted too.
+                for task in tasks:
+                    task.cancel()
+                await asyncio.gather(*tasks, return_exceptions=True)
+                raise
 
             for result in output:
                 # check for error finish reason and abort beam search
@@ -210,6 +220,10 @@ class BeamSearchOnlineMixin(ABC):
                     )
                 )
 
+            # Finished hypotheses never change score. Keep only the ones that
+            # could still be returned, preserving insertion order on ties.
+            if len(completed) > beam_width:
+                completed = sorted(completed, key=sort_beams_key, reverse=True)[:beam_width]
             all_beams = new_beams
             if not all_beams:
                 break
@@ -218,29 +232,27 @@ class BeamSearchOnlineMixin(ABC):
         sorted_completed = sorted(completed, key=sort_beams_key, reverse=True)
         best_beams = sorted_completed[:beam_width]
 
-        for beam in best_beams:
-            if beam.tokens[-1] in eos_token_ids and not ignore_eos:
-                # Skip the eos token in the text.
-                tokens = beam.tokens[tokenized_length:-1]
-            else:
-                tokens = beam.tokens[tokenized_length:]
-            beam.text = tokenizer.decode(tokens, skip_special_tokens=params.skip_special_tokens)
-
-        yield RequestOutput(
-            request_id=request_id,
-            prompt=prompt_text,
-            outputs=[
+        outputs = []
+        for i, beam in enumerate(best_beams):
+            token_ids = beam.tokens[tokenized_length:]
+            # Keep the EOS ID in the output but omit it from the decoded text.
+            tokens = token_ids[:-1] if token_ids and token_ids[-1] in eos_token_ids and not ignore_eos else token_ids
+            outputs.append(
                 CompletionOutput(
-                    text=beam.text,  # type: ignore
+                    text=tokenizer.decode(tokens, skip_special_tokens=params.skip_special_tokens),
                     cumulative_logprob=beam.cum_logprob,
-                    token_ids=beam.tokens[tokenized_length:],
+                    token_ids=token_ids,
                     index=i,
                     logprobs=beam.logprobs,
                     finish_reason=beam.finish_reason if beam.finish_reason is not None else "length",
                     stop_reason=beam.stop_reason,
                 )
-                for (i, beam) in enumerate(best_beams)
-            ],
+            )
+
+        yield RequestOutput(
+            request_id=request_id,
+            prompt=prompt_text,
+            outputs=outputs,
             finished=True,
             prompt_token_ids=prompt_token_ids,
             prompt_logprobs=None,

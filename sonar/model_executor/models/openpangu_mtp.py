@@ -1,6 +1,6 @@
 #
 # Copyright (c) 2025 Huawei Technologies Co., Ltd. All Rights Reserved.
-# Copyright 2023 The vLLM team.
+# Copyright 2023 The Sonar team.
 #
 # This file is a part of the vllm-ascend project.
 #
@@ -88,6 +88,7 @@ class OpenPanguMultiTokenPredictor(DeepSeekMultiTokenPredictor):
         self.embed_tokens = VocabParallelEmbedding(
             config.vocab_size,
             config.hidden_size,
+            prefix=maybe_prefix(prefix, "embed_tokens"),
         )
         self.logits_processor = LogitsProcessor(config.vocab_size)
 

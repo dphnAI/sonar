@@ -28,22 +28,12 @@ from sonar.distributed.kv_transfer.kv_connector.v1.base import (
 from sonar.v1.kv_cache_interface import (
     AttentionSpec,
     KVCacheConfig,
-    KVCacheGroupSpec,
     KVCacheSpec,
     KVCacheTensor,
-    UniformTypeKVCacheSpecs,
     compute_layer_kv_cache_shape_bytes,
     compute_layout_strides,
 )
 from sonar.v1.kv_cache_layout import KVCacheLayout
-
-
-def _layer_specs(group: KVCacheGroupSpec) -> dict[str, KVCacheSpec]:
-    """Map each layer of a cache group to the spec describing its own pages."""
-    spec = group.kv_cache_spec
-    if isinstance(spec, UniformTypeKVCacheSpecs):
-        return {name: spec.kv_cache_specs[name] for name in group.layer_names}
-    return dict.fromkeys(group.layer_names, spec)
 
 
 def _page_segments(
@@ -82,18 +72,17 @@ def _page_segments(
 def tp_replicated_group_ids(config: KVCacheConfig, topology: RankTopology) -> frozenset[int]:
     """Groups whose blocks are byte-identical on every TP rank.
 
-    Every layer must declare a single TP shard (`max_tp_shards=1`, e.g. MLA
-    latents and sparse indexers); context parallelism shards them, so it opts
-    out.
+    Every layer across PP stages must declare a single TP shard
+    (`max_tp_shards=1`, e.g. MLA latents and sparse indexers); context
+    parallelism shards them, so it opts out.
     """
     if topology.tp_size == 1 or topology.pcp_size > 1 or topology.dcp_size > 1:
         return frozenset()
     return frozenset(
         group_id
-        for group_id, group in enumerate(config.kv_cache_groups)
-        if group.enable_kv_transfer
-        and group.layer_names
-        and all(isinstance(spec, AttentionSpec) and spec.max_tp_shards == 1 for spec in _layer_specs(group).values())
+        for group_id in config.prefix_cacheable_group_ids
+        if (specs := config.global_kv_cache_groups[group_id].kv_cache_specs)
+        and all(isinstance(spec, AttentionSpec) and spec.max_tp_shards == 1 for spec in specs.values())
     )
 
 
@@ -124,7 +113,7 @@ def _model_fingerprint(model_config: Any) -> dict[str, Any]:
     }
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class RankTopology:
     """Model-parallel ranks that participate in one KV object."""
 
@@ -221,7 +210,7 @@ def _engine_may_load_foreign_kv(sonar_config: Any) -> bool:
     return kv_connector_may_load_foreign_kv(engine_config)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class UMBPNamespace:
     """Compatibility namespace for objects stored outside the engine."""
 
@@ -246,8 +235,8 @@ class UMBPNamespace:
     ) -> UMBPNamespace:
         """Derive the namespace from a worker's per-layer KV cache config.
 
-        The scheduler's config flattens UniformTypeKVCacheSpecs groups, so the
-        scheduler adopts the namespace its workers report instead.
+        The scheduler holds a single worker's config, so it adopts the
+        namespace its workers report instead.
         """
         if (configured := cls.configured(sonar_config)) is not None:
             return configured
@@ -276,8 +265,9 @@ class UMBPNamespace:
             "groups": [
                 {
                     "layers": group.layer_names,
-                    "block_size": group.kv_cache_spec.block_size,
-                    "layer_specs": {name: _spec_fingerprint(spec) for name, spec in _layer_specs(group).items()},
+                    "block_size": group.block_size,
+                    "kind": repr(group.manager_config),
+                    "layer_specs": {name: _spec_fingerprint(spec) for name, spec in group.kv_cache_specs.items()},
                 }
                 for group in kv_cache_config.kv_cache_groups
             ],
@@ -298,6 +288,17 @@ class UMBPNamespace:
         payload = json.dumps(fields, sort_keys=True, separators=(",", ":"), default=str).encode()
         return cls(hashlib.sha256(payload).hexdigest()[:32])
 
+    @classmethod
+    def for_pipeline(cls, stage_namespaces: Sequence[str]) -> UMBPNamespace:
+        """Combine the namespaces derived by each pipeline stage, in stage order.
+
+        A stage derives its namespace from its own layers, so stages disagree.
+        Keys already carry the PP rank; the engine-wide namespace fingerprints
+        every stage's layers and is identical on all stages.
+        """
+        payload = "pp:" + ",".join(stage_namespaces)
+        return cls(hashlib.sha256(payload.encode()).hexdigest()[:32])
+
 
 @dataclass(frozen=True)
 class UMBPHandshakeMetadata(KVConnectorHandshakeMetadata):
@@ -307,7 +308,7 @@ class UMBPHandshakeMetadata(KVConnectorHandshakeMetadata):
     replicated_groups: tuple[int, ...] = ()
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BlockIdentityCodec:
     """Build stable rank-local keys from Sonar block hashes.
 
@@ -371,7 +372,7 @@ class BlockIdentityCodec:
         return topology.rank_count
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class KVRegion:
     """One deterministic region in a rank-local KV object."""
 
@@ -397,7 +398,7 @@ class KVRegion:
             )
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class KVLayoutDescriptor:
     """Backend-neutral description of one rank-local KV object layout."""
 
@@ -435,7 +436,7 @@ class KVLayoutPlanner:
             layer: (group_id, spec)
             for group_id, group in enumerate(config.kv_cache_groups)
             if group.enable_kv_transfer
-            for layer, spec in _layer_specs(group).items()
+            for layer, spec in group.kv_cache_specs.items()
         }
         layout = config.kv_cache_layout
         regions: list[KVRegion] = []
@@ -647,7 +648,7 @@ class KVRange(NamedTuple):
     object_offset: int
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class BlockTransferPlan:
     """One complete logical block transfer."""
 
@@ -749,7 +750,7 @@ class BlockStoreBatch(Sequence[BlockTransferPlan]):
         return replace(self, keys=keys)
 
 
-@dataclass
+@dataclass(slots=True)
 class LoadSpec:
     """Scheduler decision for one externally loaded prefix."""
 
@@ -763,7 +764,7 @@ class LoadSpec:
         return max(self.external_tokens - self.local_tokens, 0)
 
 
-@dataclass
+@dataclass(slots=True)
 class RequestTracker:
     """Core request state shared by every runtime mode."""
 
@@ -816,7 +817,7 @@ class TransferJobStatus(StrEnum):
     CANCELLED = "cancelled"
 
 
-@dataclass
+@dataclass(slots=True)
 class TransferJobState:
     """Per-key completion state; one failed key does not fail its siblings."""
 
@@ -895,7 +896,7 @@ class UMBPConnectorMetadata(KVConnectorMetadata):
         yield from self.store_requests.values()
 
 
-@dataclass
+@dataclass(slots=True)
 class StoreEventResult:
     """Number of workers that finished one store event."""
 

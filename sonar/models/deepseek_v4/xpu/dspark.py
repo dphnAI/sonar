@@ -27,6 +27,7 @@ from sonar.model_executor.layers.vocab_parallel_embedding import (
     ParallelLMHead,
     VocabParallelEmbedding,
 )
+from sonar.model_executor.model_loader.reload import weight_update_active
 from sonar.model_executor.model_loader.weight_utils import default_weight_loader
 from sonar.model_executor.models.qwen3_dspark import (
     DSparkConfidenceHead,
@@ -37,6 +38,7 @@ from sonar.platforms import current_platform
 
 from .model import (
     DeepseekV4DecoderLayer,
+    DeepseekV4ForCausalLM,
     make_deepseek_v4_expert_params_mapping,
 )
 
@@ -242,6 +244,8 @@ class DSparkDeepseekV4ForCausalLM(nn.Module):
     has_own_lm_head = False
     draft_id_to_target_id = None
 
+    packed_modules_mapping = DeepseekV4ForCausalLM.packed_modules_mapping
+
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = "") -> None:
         super().__init__()
         assert sonar_config.speculative_config is not None
@@ -405,7 +409,8 @@ class DSparkDeepseekV4ForCausalLM(nn.Module):
                 weight_loader(param, loaded_weight)
                 loaded_params.add(name)
 
-        if self.model.confidence_head is not None and not loaded_confidence_head:
+        # During a weight update one call may hold only part of the checkpoint.
+        if self.model.confidence_head is not None and not loaded_confidence_head and not weight_update_active():
             self.model.confidence_head = None
         logger.info_once("DSpark XPU draft model loaded: %d params", len(loaded_params))
         return loaded_params

@@ -38,7 +38,7 @@ WHOLE, FFN = "whole", "ffn"
 K3_SHAPES = (7168, 896, 96, 128, 4)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DecodeConfig:
     # rows per request: 1 for regular decode, or num_speculative_tokens + 1
     q: int
@@ -313,7 +313,7 @@ def piecewise_graphs_only(sonar_config) -> bool:
     from sonar.config import CUDAGraphMode
 
     mode = sonar_config.compilation_config.cudagraph_mode
-    if mode is None or mode == CUDAGraphMode.NONE:
+    if mode == CUDAGraphMode.NONE:
         return False
     return mode.decode_mode() != CUDAGraphMode.FULL
 

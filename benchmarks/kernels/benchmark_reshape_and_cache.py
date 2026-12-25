@@ -8,11 +8,11 @@ from tabulate import tabulate
 
 from sonar import _custom_ops as ops
 from sonar.logger import init_logger
-from sonar.platforms import current_platform
 from sonar.utils.argparse_utils import FlexibleArgumentParser
 from sonar.utils.torch_utils import (
     STR_DTYPE_TO_TORCH_DTYPE,
     create_kv_caches_with_random,
+    set_random_seed,
 )
 
 logger = init_logger(__name__)
@@ -35,7 +35,7 @@ def run_benchmark(
     if kv_cache_dtype == "fp8" and head_size % 16:
         raise ValueError("fp8 kv-cache requires head_size to be a multiple of 16.")
 
-    current_platform.seed_everything(42)
+    set_random_seed(42)
     torch.set_default_device(device)
 
     # create random key / value tensors [T, H, D].

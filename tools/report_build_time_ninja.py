@@ -19,7 +19,6 @@ Typical output looks like this:
            2.6 weighted s to build ...torch_bindings.cpp.o (31.5 s elapsed time)
            3.2 weighted s to build ...torch_bindings.cpp.o (38.5 s elapsed time)
     Longest build steps for .so (linking):
-           0.1 weighted s to build _moe_C.abi3.so (1.0 s elapsed time)
            0.5 weighted s to build ...flash_attn_c.abi3.so (1.1 s elapsed time)
            6.2 weighted s to build _C.abi3.so (6.2 s elapsed time)
     Longest build steps for .cu.o:
@@ -105,8 +104,8 @@ def ReadTargets(log, show_all):
     """Reads all targets from .ninja_log file |log_file|, sorted by duration.
 
     The result is a list of Target objects."""
-    # header = log.readline()
-    # assert header == "# ninja log v5\n", f"unrecognized ninja log version {header!r}"
+    header = log.readline()
+    assert header == "# ninja log v5\n", f"unrecognized ninja log version {header!r}"
     targets_dict = {}
     last_end_seen = 0.0
     for line in log:

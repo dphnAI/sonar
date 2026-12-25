@@ -6,6 +6,7 @@ import pytest
 from sonar import SamplingParams
 from sonar.platforms import current_platform
 from sonar.v1.kv_cache_interface import MambaSpec
+from tests.v1.core.utils import uniform_spec
 
 from ...utils import large_gpu_mark
 
@@ -83,7 +84,6 @@ def test_mtp_speculative_mixed_batch_short_prefill(sonar_runner, model_name, ena
         kv_cache_memory_bytes=QWEN_KV_CACHE_BYTES if model_name == QWEN_MODEL else None,
         enforce_eager=True,
         tensor_parallel_size=1,
-        trust_remote_code=True,
         enable_chunked_prefill=True,
         enable_prefix_caching=enable_prefix_caching,
     ) as llm:
@@ -116,9 +116,9 @@ def test_mtp_speculative_mixed_batch_short_prefill(sonar_runner, model_name, ena
 def _get_mamba_block_size(llm) -> int:
     scheduler = llm.llm_engine.engine_core.engine_core.scheduler
     block_sizes = {
-        group.kv_cache_spec.block_size
+        group.block_size
         for group in scheduler.kv_cache_config.kv_cache_groups
-        if isinstance(group.kv_cache_spec, MambaSpec)
+        if isinstance(uniform_spec(group), MambaSpec)
     }
     assert len(block_sizes) == 1
     block_size = block_sizes.pop()
@@ -186,7 +186,9 @@ def test_qwen_mtp_mamba_prefix_cache_hit_is_bounded(sonar_runner, monkeypatch):
         cold_outputs = llm.generate(wave2_prompts, cold_params)
 
     cached_tokens = [output.num_cached_tokens for output in warm_outputs]
-    assert max(cached_tokens) == block_size
+    # Wave 1 decodes past 2 * block_size, and the Mamba state at the last
+    # boundary crossed in decode is cached, so wave 2 resumes there.
+    assert max(cached_tokens) == 2 * block_size
 
     for arm, outputs in (("warm", warm_outputs), ("cold", cold_outputs)):
         missed = [i for i, (code, output) in enumerate(zip(codes, outputs)) if code not in output.outputs[0].text]

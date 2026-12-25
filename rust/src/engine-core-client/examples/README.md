@@ -8,7 +8,6 @@ HF_HUB_OFFLINE=1 \
 SONAR_LOGGING_LEVEL=DEBUG \
 SONAR_CPU_KVCACHE_SPACE=2 \
 SONAR_HOST_IP=127.0.0.1 \
-SONAR_LOOPBACK_IP=127.0.0.1 \
 python3 -m sonar.entrypoints.cli.main serve Qwen/Qwen3-0.6B \
   --headless \
   --enable-sleep-mode \

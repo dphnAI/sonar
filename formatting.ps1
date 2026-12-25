@@ -132,12 +132,6 @@ Write-Host 'Sonar isort: Done'
 # Clang-format section
 $CLANG_FORMAT_EXCLUDES = @(
     'kernels/moe/softmax.cu',
-    'kernels/punica/bgmv/bgmv_bf16_bf16_bf16.cu',
-    'kernels/punica/bgmv/bgmv_config.h',
-    'kernels/punica/bgmv/bgmv_impl.cuh',
-    'kernels/punica/bgmv/vec_dtypes.cuh',
-    'kernels/punica/punica_ops.cu',
-    'kernels/punica/type_convert.h',
     'kernels/quantization/gguf/ggml-common.h',
     'kernels/quantization/gguf/dequantize.cuh',
     'kernels/quantization/gguf/vecdotq.cuh',

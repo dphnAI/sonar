@@ -2,12 +2,13 @@
 // SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 use std::collections::BTreeSet;
-use std::fs;
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use serde_with::{DefaultOnError, serde_as};
 use sonar_engine_core_client::protocol::dtype::ModelDtype;
+use sonar_tokenizer::read_checkpoint_json;
 use thiserror_ext::AsReport as _;
 
 use crate::error::{Error, Result};
@@ -152,6 +153,9 @@ impl HfSpecialTokens {
 pub struct ModelConfig {
     model_type: Option<String>,
     vocab_size: Option<u32>,
+    /// Real vocabulary size when `vocab_size` is the padded embedding size
+    /// (Inkling).
+    unpadded_vocab_size: Option<u32>,
     eos_token_id: Option<OneOrManyTokenIds>,
     num_experts: Option<OneOrManyExpertCount>,
     moe_num_experts: Option<OneOrManyExpertCount>,
@@ -168,11 +172,20 @@ pub struct ModelConfig {
     text_config: Option<Box<ModelConfig>>,
 }
 
-/// Minimal subset of `generation_config.json`.
+/// `generation_config.json`: EOS ids typed, everything else kept raw so
+/// overrides can merge over it before [`SamplingDefaults`] parses the result.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(super) struct GenerationConfig {
     pub eos_token_id: Option<OneOrManyTokenIds>,
+    #[serde(flatten)]
+    pub sampling: Map<String, Value>,
+}
+
+/// Sampling keys of a merged generation config.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(super) struct SamplingDefaults {
     pub temperature: Option<f32>,
     pub top_p: Option<f32>,
     #[serde(deserialize_with = "deserialize_top_k")]
@@ -182,6 +195,7 @@ pub(super) struct GenerationConfig {
     pub presence_penalty: Option<f32>,
     pub frequency_penalty: Option<f32>,
     pub max_new_tokens: Option<u32>,
+    pub skip_special_tokens: Option<bool>,
 }
 
 /// Deserialize a generation-config `top_k` into the text sampling model.
@@ -276,8 +290,11 @@ impl ModelConfig {
 
     /// Return the effective model vocabulary size, following the same
     /// simplified text-config selection as `model_type`.
+    ///
+    /// `unpadded_vocab_size` wins over `vocab_size`, like Python's
+    /// `get_vocab_size`: rows past it pad the embedding and are not tokens.
     pub fn vocab_size(&self) -> Result<u32> {
-        if let Some(vocab_size) = self.vocab_size {
+        if let Some(vocab_size) = self.unpadded_vocab_size.or(self.vocab_size) {
             Ok(vocab_size)
         } else if let Some(text_config) = self.text_config.as_deref() {
             text_config.vocab_size()
@@ -348,53 +365,24 @@ pub fn load_tokenizer_config(path: Option<&Path>) -> Result<HfTokenizerConfig> {
     read_json_file(path)
 }
 
-/// Load the generation-side EOS metadata if a config file is present.
+/// Load `generation_config.json`, if present.
 pub(super) fn load_generation_config(path: Option<&Path>) -> Result<GenerationConfig> {
     read_json_file(path)
+}
+
+/// Parse merged generation-config JSON into its sampling defaults.
+pub(super) fn parse_sampling_defaults(config: Map<String, Value>) -> Result<SamplingDefaults> {
+    serde_json::from_value(Value::Object(config)).map_err(|error| {
+        Error::Tokenizer(format!(
+            "failed to parse generation config: {}",
+            error.as_report()
+        ))
+    })
 }
 
 /// Load the model-side config (`config.json`) if present.
 pub fn load_model_config(path: Option<&Path>) -> Result<ModelConfig> {
     read_json_file(path)
-}
-
-/// Load the whole model config (`config.json`), or `null` without one.
-pub(super) fn load_model_config_json(path: Option<&Path>) -> Result<serde_json::Value> {
-    read_json_file(path)
-}
-
-/// Name the decision model a checkpoint serves as, like Python's
-/// `Qwen3_5ModelArchConfigConvertor` and
-/// `Qwen3OmniMoeModelArchConfigConvertor`: a Qwen3.5 backbone with a
-/// `decision_config.json` is a Decision 3.0 model, and a Qwen3.5 or
-/// Qwen3-Omni checkpoint with a `joint_head_config.json` is a Clef joint
-/// schema model. The head's config is kept under its file's name.
-pub(super) fn apply_decision_head(
-    config: &mut serde_json::Value,
-    decision_config: Option<&Path>,
-    joint_head_config: Option<&Path>,
-) -> Result<()> {
-    let architectures = config.get("architectures").and_then(serde_json::Value::as_array);
-    let architecture = match architectures.map(Vec::as_slice) {
-        Some([architecture]) => architecture.as_str(),
-        _ => None,
-    };
-    let (architecture, key, path) = match (architecture, decision_config, joint_head_config) {
-        (Some("Qwen3_5ForConditionalGeneration"), _, Some(path)) => {
-            ("ClefFlashForJointSchema", "joint_head_config", path)
-        }
-        (Some("Qwen3_5Model"), Some(path), _) => {
-            ("D3ForSequenceClassification", "decision_config", path)
-        }
-        (Some("Qwen3OmniMoeForConditionalGeneration"), _, Some(path)) => {
-            ("ClefOmniForJointSchema", "joint_head_config", path)
-        }
-        _ => return Ok(()),
-    };
-    let head: serde_json::Value = read_json_file(Some(path))?;
-    config["architectures"] = serde_json::json!([architecture]);
-    config[key] = head;
-    Ok(())
 }
 
 fn read_json_file<T>(path: Option<&Path>) -> Result<T>
@@ -404,25 +392,35 @@ where
     let Some(path) = path else {
         return Ok(T::default());
     };
-    let content = fs::read_to_string(path).map_err(|error| {
-        Error::Tokenizer(format!(
-            "failed to read {}: {}",
-            path.display(),
-            error.as_report()
-        ))
-    })?;
-    serde_json::from_str(&content).map_err(|error| {
-        Error::Tokenizer(format!(
-            "failed to parse {}: {}",
-            path.display(),
-            error.as_report()
-        ))
-    })
+    read_checkpoint_json(path).map_err(|error| Error::Tokenizer(error.to_report_string()))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{GenerationConfig, HfTokenizerConfig, ModelConfig, ModelDtype};
+    use super::{HfTokenizerConfig, ModelConfig, ModelDtype, SamplingDefaults};
+
+    #[test]
+    fn config_json_reads_bare_constants_as_null() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("config.json");
+        std::fs::write(
+            &path,
+            r#"{"time_step_limit": [0.0, Infinity], "low": -Infinity, "nan": NaN,
+                "max": {"__float__": "Infinity"}, "text": "a \"NaN\" b"}"#,
+        )
+        .unwrap();
+        let config: serde_json::Value = super::read_json_file(Some(&path)).unwrap();
+        assert_eq!(
+            config,
+            serde_json::json!({
+                "time_step_limit": [0.0, null],
+                "low": null,
+                "nan": null,
+                "max": {"__float__": "Infinity"},
+                "text": "a \"NaN\" b",
+            })
+        );
+    }
 
     #[test]
     fn tokenizer_config_reads_single_and_named_chat_templates() {
@@ -464,12 +462,12 @@ mod tests {
             (r#"{"top_k":0}"#, None),
             (r#"{"top_k":20}"#, Some(20)),
         ] {
-            let config: GenerationConfig = serde_json::from_str(input).unwrap();
+            let config: SamplingDefaults = serde_json::from_str(input).unwrap();
             assert_eq!(config.top_k, expected, "input={input}");
         }
 
         for input in [r#"{"top_k":-2}"#, r#"{"top_k":4294967296}"#] {
-            assert!(serde_json::from_str::<GenerationConfig>(input).is_err());
+            assert!(serde_json::from_str::<SamplingDefaults>(input).is_err());
         }
     }
 
@@ -560,6 +558,22 @@ mod tests {
         assert_eq!(config.num_experts(), 8);
         assert_eq!(config.model_type(), Some("top_level"));
         assert!(config.is_moe());
+    }
+
+    #[test]
+    fn model_config_prefers_unpadded_vocab_size() {
+        // Inkling-Small's `config.json`: `vocab_size` is the padded embedding size.
+        let config: ModelConfig = serde_json::from_str(
+            r#"{
+                "text_config": {
+                    "vocab_size": 201024,
+                    "unpadded_vocab_size": 200058
+                }
+            }"#,
+        )
+        .unwrap();
+
+        assert_eq!(config.vocab_size().unwrap(), 200058);
     }
 
     #[test]
@@ -705,46 +719,5 @@ mod tests {
 
         assert_eq!(config.num_experts(), 0);
         assert!(!config.is_moe());
-    }
-
-    #[test]
-    fn decision_heads_name_their_architecture() {
-        let dir = tempfile::tempdir().unwrap();
-        let head = dir.path().join("head.json");
-        std::fs::write(&head, r#"{"codes": ["A", "B"]}"#).unwrap();
-        let rewrite = |architecture: &str, decision: bool, joint: bool| {
-            let mut config = serde_json::json!({"architectures": [architecture]});
-            super::apply_decision_head(
-                &mut config,
-                decision.then_some(head.as_path()),
-                joint.then_some(head.as_path()),
-            )
-            .unwrap();
-            config
-        };
-        assert_eq!(
-            rewrite("Qwen3_5Model", true, false),
-            serde_json::json!({
-                "architectures": ["D3ForSequenceClassification"],
-                "decision_config": {"codes": ["A", "B"]},
-            })
-        );
-        assert_eq!(
-            rewrite("Qwen3_5ForConditionalGeneration", false, true)["architectures"],
-            serde_json::json!(["ClefFlashForJointSchema"])
-        );
-        assert_eq!(
-            rewrite("Qwen3OmniMoeForConditionalGeneration", false, true)["joint_head_config"],
-            serde_json::json!({"codes": ["A", "B"]})
-        );
-        // Only the backbone Python rewrites takes each head.
-        assert_eq!(
-            rewrite("Qwen3_5ForConditionalGeneration", true, false),
-            serde_json::json!({"architectures": ["Qwen3_5ForConditionalGeneration"]})
-        );
-        assert_eq!(
-            rewrite("Qwen3_5Model", false, true),
-            serde_json::json!({"architectures": ["Qwen3_5Model"]})
-        );
     }
 }

@@ -5,12 +5,13 @@ import os
 from copy import deepcopy
 from functools import partial
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
 from sonar.config import ParallelConfig
 from sonar.config.utils import hash_config
+from sonar.platforms import current_platform
 from sonar.utils import numa_utils
 
 
@@ -72,7 +73,9 @@ def _make_config(**parallel_kwargs):
         * parallel_config.prefill_context_parallel_size
         * parallel_config.pipeline_parallel_size
     )
-    parallel_config.get_local_gpu_index = partial(ParallelConfig.get_local_gpu_index, parallel_config)
+    parallel_config.get_local_gpu_index = partial(
+        ParallelConfig.get_local_gpu_index, cast(ParallelConfig, parallel_config)
+    )
     return SimpleNamespace(parallel_config=parallel_config)
 
 
@@ -606,6 +609,51 @@ def _patch_auto_numa(monkeypatch, start_method, detect, visible_gpus=1, node_cpu
     monkeypatch.setattr(numa_utils.Path, "read_text", read_text)
 
 
+@pytest.mark.skipif(
+    current_platform.is_xpu(),
+    reason="XPU forces shutdown_timeout > 0, so direct launch is not used",
+)
+def test_direct_launch_leaves_automatic_binding_to_manager(monkeypatch, tmp_path):
+    from transformers import GPT2Config
+
+    from sonar.config import SonarConfig
+    from sonar.entrypoints.cli import serve
+    from sonar.entrypoints.common.cli_args import make_arg_parser
+    from sonar.utils.argparse_utils import FlexibleArgumentParser
+
+    class ManagedLaunch(Exception):
+        pass
+
+    _patch_auto_numa(monkeypatch, "spawn", lambda: [0])
+    monkeypatch.setenv("SONAR_USE_RUST_FRONTEND", "1")
+    monkeypatch.setattr(numa_utils.subprocess, "run", _fake_numactl_run([]))
+    config = SonarConfig(parallel_config=ParallelConfig(distributed_executor_backend="uni"))
+    GPT2Config(
+        n_layer=1,
+        n_head=1,
+        n_embd=8,
+        vocab_size=16,
+        bos_token_id=1,
+        eos_token_id=2,
+    ).save_pretrained(tmp_path)
+    args = make_arg_parser(FlexibleArgumentParser()).parse_args(["--model", str(tmp_path), "--skip-tokenizer-init"])
+    args.api_server_count = 0
+    engine_args = serve.sonar.AsyncEngineArgs.from_cli_args(args)
+    monkeypatch.setattr(serve.sonar.AsyncEngineArgs, "from_cli_args", lambda args: engine_args)
+    monkeypatch.setattr(engine_args, "create_engine_config", lambda **kwargs: config)
+    monkeypatch.setattr(serve.signal, "signal", lambda *args: None)
+
+    def select_manager(**kwargs):
+        raise ManagedLaunch
+
+    monkeypatch.setattr(serve, "CoreEngineProcManager", select_manager)
+    with pytest.raises(ManagedLaunch):
+        serve.run_headless(args)
+
+    assert config.parallel_config.numa_bind is True
+    assert config.parallel_config.numa_bind_nodes == [0]
+
+
 @pytest.mark.parametrize("nodes", [[0], [0, 1]])
 def test_configure_subprocess_auto_binds_and_records_result(monkeypatch, nodes):
     """Default mode resolves once in the launcher and stores the result, so
@@ -954,3 +1002,66 @@ def test_auto_numa_checks_cpu_affinity(monkeypatch, affinity):
         raising=False,
     )
     assert numa_utils._is_auto_numa_available(verbose=False, require_unbound_process=True) is (affinity == [3, 2, 1, 0])
+
+
+class _StopBeforeWorkerStart(Exception):
+    pass
+
+
+def _worker_start_mode(monkeypatch, sonar_config):
+    """Run MultiprocExecutor._init_executor up to its choice of worker start
+    mode and return (concurrent, numa_bind seen by that choice).
+
+    It stops at the start-mode branch by raising _StopBeforeWorkerStart. If
+    _init_executor starts using an executor attribute this helper does not set
+    before that branch, the test fails loudly with an AttributeError instead."""
+    from sonar.v1.executor import multiproc_executor
+    from sonar.v1.executor.multiproc_executor import MultiprocExecutor
+
+    parallel_config = sonar_config.parallel_config
+    parallel_config.world_size = parallel_config.local_world_size
+    parallel_config.node_rank_within_dp = 1  # headless: no broadcast queue
+    monkeypatch.setattr(multiproc_executor, "set_multiprocessing_worker_envs", lambda n: None)
+    seen = {}
+    real_check = MultiprocExecutor._can_start_workers_concurrently
+
+    def check(self, inherited_fds):
+        seen["numa_bind"] = self.parallel_config.numa_bind
+        seen["concurrent"] = real_check(self, inherited_fds)
+        raise _StopBeforeWorkerStart
+
+    monkeypatch.setattr(MultiprocExecutor, "_can_start_workers_concurrently", check)
+    executor = object.__new__(MultiprocExecutor)
+    executor.sonar_config = sonar_config
+    executor.parallel_config = parallel_config
+    with pytest.raises(_StopBeforeWorkerStart):
+        executor._init_executor()
+    return seen["concurrent"], seen["numa_bind"]
+
+
+def test_auto_numa_bind_disables_concurrent_worker_start(monkeypatch):
+    """With automatic binding (numa_bind=None), the executor must resolve it
+    before choosing concurrent worker start: each worker's configure_subprocess
+    swaps the process-wide multiprocessing executable, so threads would race
+    (#67851)."""
+    _patch_auto_numa(monkeypatch, "spawn", lambda: [0, 0, 1, 1], visible_gpus=4)
+    monkeypatch.setattr("sonar.platforms.current_platform.is_cpu", lambda: False)
+    sonar_config = _make_config(numa_bind=None, tensor_parallel_size=4)
+
+    concurrent, numa_bind = _worker_start_mode(monkeypatch, sonar_config)
+
+    assert numa_bind is True
+    assert not concurrent
+    assert sonar_config.parallel_config._numa_bind_auto is True
+
+
+def test_unavailable_auto_numa_keeps_concurrent_worker_start(monkeypatch):
+    monkeypatch.setenv("SONAR_WORKER_MULTIPROC_METHOD", "spawn")
+    monkeypatch.setattr("shutil.which", lambda name: None)  # no numactl
+    monkeypatch.setattr("sonar.platforms.current_platform.is_cpu", lambda: False)
+    sonar_config = _make_config(numa_bind=None, tensor_parallel_size=4)
+
+    concurrent, numa_bind = _worker_start_mode(monkeypatch, sonar_config)
+
+    assert numa_bind is False
+    assert concurrent

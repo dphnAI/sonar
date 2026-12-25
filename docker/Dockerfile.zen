@@ -20,7 +20,7 @@
 #                    --target sonar-zen-test -t <out>:<tag> .
 
 ARG BASE_IMAGE
-ARG PYTHON_VERSION=3.12
+ARG PYTHON_VERSION=3.14
 ARG ZENTORCH_VERSION
 
 ######################### ZEN OPENAI IMAGE #########################
@@ -53,7 +53,7 @@ LABEL ai.sonar.build.target-arch="${TARGETARCH}"
 LABEL ai.sonar.build.python-version="${PYTHON_VERSION}"
 LABEL ai.sonar.build.zentorch-version="${ZENTORCH_VERSION:-unpinned}"
 
-ENTRYPOINT ["sonar", "run"]
+ENTRYPOINT ["sonar", "serve"]
 
 ######################### ZEN TEST IMAGE #########################
 FROM sonar-openai-zen AS sonar-zen-test

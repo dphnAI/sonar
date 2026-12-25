@@ -55,8 +55,6 @@ MODEL=meta-llama/Llama-3.3-70B-Instruct SYSTEM=TPU TP=8 DOWNLOAD_DIR='' INPUT_LE
 
 **Note**: The default `NUM_SEQS_LIST` and `NUM_BATCHED_TOKENS_LIST` are set for medium-sized inputs/outputs. For very short contexts (e.g., 20 input, 20 output tokens), you may need to test larger values for `max-num-seqs`.
 
-The script uses `sonar run` and `sonar bench run`, accesses health/reset endpoints at `0.0.0.0:8004`, and enables profiling with `SONAR_TORCH_PROFILER_DIR`. It does not require hostname discovery.
-
 ## How to Run
 
 1. **Configure**: Edit the script and set the variables in the [Configuration](#configuration) section.
@@ -118,7 +116,7 @@ After the script finishes, you will find the results in a new, timestamped direc
 
 - **Log Files**: The directory (`$BASE/auto-benchmark/YYYY_MM_DD_HH_MM/`) contains detailed logs for each run:
     - `sonar_log_...txt`: The log output from the Sonar server for each parameter combination.
-    - `bm_log_...txt`: The log output from the `sonar bench run` command for each benchmark run.
+    - `bm_log_...txt`: The log output from the `sonar bench serve` command for each benchmark run.
 
 - **Final Result Summary**: A file named `result.txt` is created in the log directory. It contains a summary of each tested combination and concludes with the overall best parameters found.
 

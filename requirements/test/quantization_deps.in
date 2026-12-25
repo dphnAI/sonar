@@ -1,0 +1,6 @@
+# Optional quantization test packages. Install with --no-deps --target into an
+# isolated directory and set PYTHONPATH only for the corresponding tests.
+# torchao initializes CUDA at import; conch changes kernel selection.
+# ROCm already includes conch in requirements/rocm.txt.
+torchao==0.18.0
+conch-triton-kernels==1.3

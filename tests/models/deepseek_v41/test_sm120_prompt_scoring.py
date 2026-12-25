@@ -24,6 +24,7 @@ def state():
     # Request bookkeeping and real CED buffers, without loading model weights.
     state = DeepseekV41ModelState.__new__(DeepseekV41ModelState)
     state.rope_state = None
+    state.mm_prefix_ranges = None
     state.prompt_embeds_state = None
     state.decoder_replay_layers = None
     state._replay_start_np = np.zeros(2, dtype=np.int32)

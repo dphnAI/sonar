@@ -23,6 +23,11 @@ from sonar.model_executor.layers.fused_moe.config import (
     FusedMoEParallelConfig,
     RoutingMethodType,
 )
+from sonar.model_executor.layers.linear import (
+    LinearBase,
+    ReplicatedLinear,
+    UnquantizedLinearMethod,
+)
 from sonar.model_executor.layers.quantization.auto_gptq import (
     AutoGPTQConfig,
     AutoGPTQLinearMethod,
@@ -33,6 +38,7 @@ from sonar.model_executor.layers.quantization.utils.gptq_utils import (
     is_moe_layer_gptq_quantized,
     override_config,
 )
+from sonar.model_executor.layers.quantization.utils.quant_utils import gptq_pack
 from sonar.platforms import current_platform
 from tests.quantization.utils import (
     is_quant_method_supported,
@@ -165,7 +171,7 @@ def test_moe_layer_quantized_only_when_its_experts_are_in_the_checkpoint():
     assert is_moe_layer_gptq_quantized("mtp.layers.0.mlp.experts", ["mlp.experts.0.down_proj"])
     # Configs that never mention experts carry no information about them.
     assert is_moe_layer_gptq_quantized("mtp.layers.0.mlp.experts", ["mtp.layers.0.self_attn.q_proj"])
-    # The runtime prefix may be the experts' parent (DBRX's `...ffn`).
+    # The runtime prefix may be the experts' parent.
     assert is_moe_layer_gptq_quantized("transformer.blocks.0.ffn", ["transformer.blocks.0.ffn.experts.mlp.w1"])
     assert not is_moe_layer_gptq_quantized("transformer.blocks.1.ffn", ["transformer.blocks.0.ffn.experts.mlp.w1"])
 
@@ -264,6 +270,62 @@ def test_auto_gptq_moe_quant_method_follows_checkpoint(marlin_supported, monkeyp
         config.get_quant_method(layer, "mtp.layers.0.mlp.experts"),
         UnquantizedFusedMoEMethod,
     )
+
+
+def test_auto_gptq_negative_dynamic_rule_excludes_matching_linears(monkeypatch):
+    """`-:` rules keep matching linears unquantized.
+
+    Block-relative `modules_in_block_to_quantize` entries also match inside the
+    excluded prefixes, so only the rule can tell those layers apart.
+    """
+    from sonar.model_executor.layers.quantization import auto_gptq
+
+    monkeypatch.setattr(auto_gptq, "verify_marlin_supported", lambda **kwargs: None)
+    layer = object.__new__(LinearBase)
+    # Block-relative names match inside the MTP prefixes too, so only the
+    # dynamic rule can tell the draft layers apart.
+    config = _gptq_config(
+        dynamic={r"-:.*mtp.*": {}},
+        modules_in_block_to_quantize=[
+            "layers.0.self_attn.q_proj",
+            "layers.0.mlp.shared_expert.gate_proj",
+        ],
+    )
+
+    for prefix in (
+        "mtp.layers.0.self_attn.q_proj",
+        "mtp.layers.0.mlp.shared_expert.gate_proj",
+    ):
+        assert isinstance(config.get_quant_method(layer, prefix), UnquantizedLinearMethod)
+    assert isinstance(
+        config.get_quant_method(layer, "model.layers.0.self_attn.q_proj"),
+        AutoGPTQLinearMethod,
+    )
+
+
+def test_auto_gptq_drops_redundant_qzeros_before_kernel_processing(monkeypatch, dist_init, workspace_init):
+    """Symmetric GPTQ uses bias 8 regardless of checkpoint zero-point values."""
+    monkeypatch.setenv("SONAR_BATCH_INVARIANT", "0")
+    size_k, size_n = 256, 128
+    config = AutoGPTQConfig(4, 128, False, True, False, {}, {})
+    with torch.device(current_platform.device_type):
+        layer = ReplicatedLinear(size_k, size_n, bias=False, params_dtype=torch.float16, quant_config=config)
+        weight = torch.full((size_k, size_n), 9, dtype=torch.int32)
+        x = torch.ones((1, size_k), dtype=torch.float16)
+    with torch.no_grad():
+        layer.qweight.copy_(gptq_pack(weight, 4, size_k, size_n))
+        layer.scales.fill_(0.125)
+        layer.qzeros.zero_()
+
+    method = layer.quant_method
+    assert isinstance(method, AutoGPTQLinearMethod)
+    assert method.kernel is not None
+    assert not method.kernel.config.zero_points
+
+    method.process_weights_after_loading(layer)
+
+    output, _ = layer(x)
+    torch.testing.assert_close(output, output.new_full((1, size_n), 32), rtol=0, atol=0)
 
 
 def test_auto_gptq_moe_creates_zero_initialized_expert_biases():

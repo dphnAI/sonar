@@ -11,9 +11,6 @@ from sonar.triton_utils import HAS_TRITON
 from sonar.v1.worker.cpu.gumbel import gumbel_sample
 from sonar.v1.worker.cpu.sampler import CPUSamplingStates
 
-if current_platform.is_cpu():
-    import sonar._C  # noqa: F401
-
 pytestmark = pytest.mark.skipif(
     not current_platform.is_cpu() or HAS_TRITON or current_platform.get_cpu_architecture() == CpuArchEnum.X86,
     reason="requires a non-x86 CPU platform without Triton",

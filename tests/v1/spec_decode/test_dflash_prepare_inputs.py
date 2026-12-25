@@ -13,6 +13,7 @@ from sonar.platforms import current_platform
 from sonar.v1.attention.backends.utils import PAD_SLOT_ID
 from sonar.v1.worker.gpu.spec_decode.dflash.speculator import (
     DFlashSpeculator,
+    _concat_columns,
     _prepare_dflash_inputs_kernel,
 )
 
@@ -32,6 +33,7 @@ def _run_prepare(
     draft_dcp_size: int | None = None,
     num_scheduled_tokens: int = 4,
     attn_groups: list | None = None,
+    draft_temperature: float | None = None,
 ):
     device = torch.device(current_platform.device_type)
     max_num_reqs = 4
@@ -67,7 +69,11 @@ def _run_prepare(
     sample_idx_mapping = torch.full(sample_indices.shape, -1, dtype=torch.int32, device=device)
     temperature = torch.zeros(max_num_reqs, dtype=torch.float32, device=device)
     seeds = torch.zeros(max_num_reqs, dtype=torch.int64, device=device)
-    input_temperature = torch.tensor([0.0, 0.0, 1.0, 0.0], dtype=torch.float32, device=device)
+    input_temperature = torch.tensor(
+        [0.0, 0.0, 1.0 if draft_temperature is None else draft_temperature, 0.0],
+        dtype=torch.float32,
+        device=device,
+    )
     input_seeds = torch.tensor([0, 0, 17, 0], dtype=torch.int64, device=device)
     last_sampled = torch.tensor([0, 0, 99, 0], dtype=torch.int64, device=device)
     next_prefill_tokens = torch.zeros_like(last_sampled)
@@ -88,6 +94,7 @@ def _run_prepare(
         seeds=seeds,
         hidden_states=torch.zeros(4, 1, device=device),
         prepare_context_anchor=lambda *args: None,
+        model_state=SimpleNamespace(),
         query_cudagraph_manager=None,
         dp_size=1,
         dp_rank=0,
@@ -146,8 +153,21 @@ def _run_prepare(
         sample_pos=sample_pos.cpu(),
         sample_idx_mapping=sample_idx_mapping.cpu(),
         temperature=temperature.cpu(),
+        input_temperature=input_temperature.cpu(),
         seeds=seeds.cpu(),
     )
+
+
+@pytest.mark.parametrize("draft_temperature", [0.0, 0.5])
+def test_prepare_dflash_inputs_copies_resolved_draft_temperature(draft_temperature):
+    out = _run_prepare(
+        target_positions=[10, 11, 12, 13],
+        block_table_values=[0, 0, 7, 8, 9, 10, 11, 12],
+        draft_temperature=draft_temperature,
+    )
+
+    assert out.temperature[2].item() == draft_temperature
+    assert out.input_temperature[2].item() == draft_temperature
 
 
 @pytest.mark.parametrize("cp_rank,cp_size", [(0, 1), (0, 2), (1, 2)])
@@ -194,9 +214,7 @@ def test_prepare_dflash_inputs_excludes_rejected_context_suffix_with_dcp():
 
     assert out.context_positions[:4].tolist() == [10, 11, 0, 0]
     assert out.context_slot_mapping[:4].tolist() == [28, 29, PAD_SLOT_ID, PAD_SLOT_ID]
-    # Query positions must follow the accepted prefix, not the rejected suffix.
-    # DCP attention handles query K/V separately from cached context; its query
-    # cache-write policy is covered by test_dflash_dcp_slot_mapping.py.
+    assert out.query_slot_mapping[:3].tolist() == [PAD_SLOT_ID, PAD_SLOT_ID, 30]
     assert out.input_buffers.input_ids[:3].cpu().tolist() == [99, 123, 123]
     assert out.input_buffers.positions[:3].cpu().tolist() == [12, 13, 14]
     assert out.input_buffers.seq_lens[0].item() == 15
@@ -237,6 +255,18 @@ def test_prepare_dflash_inputs_never_writes_the_null_block():
     ]
 
 
+def test_prepare_dflash_inputs_never_writes_past_the_context_limit():
+    # The block table ends at the 128-token context limit. The last query row
+    # is at position 128; a clamped block lookup would give it slot 160, which
+    # holds the KV of position 124.
+    out = _run_prepare(
+        target_positions=[124, 125, 126, 127],
+        block_table_values=list(range(9, 41)),
+    )
+
+    assert out.query_slot_mapping[:3].tolist() == [162, 163, PAD_SLOT_ID]
+
+
 def test_prepare_dflash_inputs_compiles_once_for_all_query_lengths():
     def compiled_variants() -> set:
         return {key for caches in _prepare_dflash_inputs_kernel.device_caches.values() for key in caches[0]}
@@ -246,3 +276,19 @@ def test_prepare_dflash_inputs_compiles_once_for_all_query_lengths():
     warmed = compiled_variants()
     _run_prepare(**kwargs, num_scheduled_tokens=300)
     assert compiled_variants() == warmed
+
+
+def test_concat_columns_is_a_view_only_for_adjacent_columns():
+    """DSpark aux hidden states staged as column slices of one buffer are
+    concatenated without a copy; other inputs match `torch.cat`."""
+    buf = torch.arange(40.0).reshape(4, 10)
+    parts = [buf[:3, 0:3], buf[:3, 3:6], buf[:3, 6:9]]
+    merged = _concat_columns(parts)
+    assert merged.data_ptr() == buf.data_ptr()
+    assert torch.equal(merged, torch.cat(parts, dim=-1))
+    gap = [buf[:, 0:3], buf[:, 4:7]]
+    out = _concat_columns(gap)
+    assert out.data_ptr() != buf.data_ptr()
+    assert torch.equal(out, torch.cat(gap, dim=-1))
+    loose = [torch.ones(2, 3), torch.zeros(2, 3)]
+    assert torch.equal(_concat_columns(loose), torch.cat(loose, dim=-1))

@@ -45,7 +45,7 @@ class TestNCCLRendezvousValidation:
         # kw_only so a stale positional call fails loudly rather than silently
         # swapping fields once the rendezvous fields became optional.
         with pytest.raises(TypeError):
-            NCCLWeightTransferInitInfo(1, 3, "127.0.0.1", 12345)  # type: ignore[call-arg]
+            NCCLWeightTransferInitInfo(1, 3, "127.0.0.1", 12345)  # type: ignore[misc]
 
     def test_trainer_init_info_accepts_positional_fields(self):
         # NCCLTrainerInitInfo keeps positional subclass fields; only `rank`
@@ -225,7 +225,9 @@ def inference_receive_tensor(
     # receive_weights enters, since sonar_config here is a mock.
     import sonar.config as _sonar_config_mod
 
-    _sonar_config_mod.set_current_sonar_config = lambda cfg: contextlib.nullcontext()
+    _sonar_config_mod.set_current_sonar_config = (
+        lambda cfg: contextlib.nullcontext()  # type: ignore[misc]
+    )
 
     try:
         engine.init_transfer_engine(NCCLWeightTransferInitInfo(**init_info_dict))
@@ -291,6 +293,15 @@ def trainer_broadcast_tensor_uid(
 
         def finish_weight_update(self, weight_version=None):
             pass
+
+        def pause_generation(self, mode="keep", clear_cache=True):
+            pass
+
+        def resume_generation(self):
+            pass
+
+        def is_paused(self):
+            return False
 
     dtype = getattr(torch, tensor_dtype)
     model = torch.nn.Module()

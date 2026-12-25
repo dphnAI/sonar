@@ -16,6 +16,7 @@ from sonar.distributed.weight_transfer.base import (
 )
 from sonar.distributed.weight_transfer.clients import (
     HTTPSonarWeightSyncClient,
+    LLMWeightSyncClient,
     RaySonarWeightSyncClient,
 )
 from sonar.distributed.weight_transfer.factory import (
@@ -30,6 +31,7 @@ __all__ = [
     "WeightTransferTrainerFactory",
     "SonarWeightSyncClient",
     "HTTPSonarWeightSyncClient",
+    "LLMWeightSyncClient",
     "RaySonarWeightSyncClient",
     "ParamMeta",
     "Replicate",

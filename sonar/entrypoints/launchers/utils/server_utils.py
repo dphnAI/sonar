@@ -11,6 +11,10 @@ from sonar import envs
 from sonar.config.logging import LogFormatter
 from sonar.engine.protocol import EngineClient
 from sonar.logger import init_logger
+from sonar.plugins.endpoint_plugins.interface import (
+    start_endpoint_plugins,
+    stop_endpoint_plugins,
+)
 from sonar.utils.gc_utils import freeze_gc_heap
 
 logger = init_logger(__name__)
@@ -38,9 +42,7 @@ def get_uvicorn_log_config(args: Namespace) -> dict | None:
     """
     # First, try to load from file if specified
     logging_config = getattr(args, "logging_config", None)
-    log_config_file = (
-        logging_config.pylogging_config_file if logging_config is not None else getattr(args, "log_config_file", None)
-    )
+    log_config_file = logging_config.pylogging_config_file if logging_config is not None else None
     log_config = load_log_config(log_config_file)
     if log_config is not None:
         return log_config
@@ -79,21 +81,25 @@ async def lifespan(app: FastAPI):
         else:
             task = None
 
-        # Mark the startup heap as static so that it's ignored by GC.
-        # Reduces pause times of oldest generation collections.
-        freeze_gc_heap()
         try:
+            await start_endpoint_plugins(app.state)
+            # Mark the startup heap as static so that it's ignored by GC.
+            # Reduces pause times of oldest generation collections.
+            freeze_gc_heap()
             yield
         finally:
             if task is not None:
                 task.cancel()
-            for attr_name in (
-                "openai_serving_transcription",
-                "openai_serving_translation",
-            ):
-                serving = getattr(app.state, attr_name, None)
-                if serving is not None and hasattr(serving, "shutdown"):
-                    serving.shutdown()
+            try:
+                await stop_endpoint_plugins(app.state)
+            finally:
+                for attr_name in (
+                    "openai_serving_transcription",
+                    "openai_serving_translation",
+                ):
+                    serving = getattr(app.state, attr_name, None)
+                    if serving is not None and hasattr(serving, "shutdown"):
+                        serving.shutdown()
     finally:
         # Ensure app state including engine ref is gc'd
         del app.state

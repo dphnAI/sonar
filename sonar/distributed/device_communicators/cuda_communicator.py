@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+from collections.abc import Generator
+from contextlib import contextmanager
 
 import torch
 import torch.distributed as dist
@@ -135,8 +137,15 @@ class CudaCommunicator(DeviceCommunicatorBase):
         from sonar.distributed.device_communicators.quick_all_reduce import (
             QuickAllReduce,
         )
-        from sonar.distributed.device_communicators.symm_mem import SymmMemCommunicator
+        from sonar.distributed.device_communicators.symm_mem import (
+            SymmMemAllGather,
+            SymmMemCommunicator,
+            uses_nccl_symm_mem_backend,
+        )
 
+        # Created by symm_mem_all_gather(), which routes all_gather through it.
+        self.symm_mem_gather: SymmMemAllGather | None = None
+        self._all_gather_via_symm_mem = False
         self.pynccl_comm: PyNcclCommunicator | None = None
         if self.world_size > 1:
             self.pynccl_comm = PyNcclCommunicator(
@@ -160,10 +169,16 @@ class CudaCommunicator(DeviceCommunicatorBase):
         config = get_current_sonar_config_or_none()
         register = config is None or not config.use_cumem_cudagraph_pool
 
+        # PyTorch's NCCL symmetric-memory backend rendezvouses through the
+        # group's NCCL communicator, so it needs the device group, not Gloo's.
+        symm_mem_group = (
+            self.device_group if self.device_group is not None and uses_nccl_symm_mem_backend(self.device) else None
+        )
         if use_torch_symm_mem and current_platform.is_cuda():
             self.symm_mem_comm = SymmMemCommunicator(
                 group=self.cpu_group,
                 device=self.device,
+                symm_mem_group=symm_mem_group,
             )
 
         if self.use_pcie_pull_allreduce:
@@ -199,6 +214,7 @@ class CudaCommunicator(DeviceCommunicatorBase):
                 device=self.device,
                 symm_mem_enabled=(self.symm_mem_comm is not None and not self.symm_mem_comm.disabled),
                 register_graph_buffers=register,
+                symm_mem_group=symm_mem_group,
             )
 
         # AITER custom all-gather/reduce-scatter DP-attention dispatch/combine.
@@ -292,6 +308,10 @@ class CudaCommunicator(DeviceCommunicatorBase):
                     tcp_store_group,
                     device_group=self.device_group,
                 )
+            elif self.all2all_backend == "mooncake_ep":
+                from .mooncake_ep import MooncakeEPAll2AllManager
+
+                self.all2all_manager = MooncakeEPAll2AllManager(self.cpu_group, tcp_store_group)
             elif self.all2all_backend == "nixl_ep":
                 from .all2all import NixlEPAll2AllManager
 
@@ -395,6 +415,10 @@ class CudaCommunicator(DeviceCommunicatorBase):
             scope="global",
         )
 
+    @property
+    def supports_sharded_sequential_sampling(self) -> bool:
+        return self.pynccl_comm is not None and not self.pynccl_comm.disabled
+
     def all_reduce(self, input_):
         pcie_pull_ar_comm = self.pcie_pull_ar_comm
         if pcie_pull_ar_comm is not None and pcie_pull_ar_comm.should_use(input_):
@@ -440,13 +464,17 @@ class CudaCommunicator(DeviceCommunicatorBase):
             out = ca_comm.custom_all_reduce(input_)
             assert out is not None
             return out
-        if envs.SONAR_BATCH_INVARIANT and current_platform.is_rocm() and input_.is_floating_point():
-            # Integer sums are exact in any order and stay on RCCL.
+        if envs.SONAR_BATCH_INVARIANT and current_platform.is_cuda_alike() and input_.is_floating_point():
+            # Integer sums are exact in any order and stay on NCCL/RCCL.
             from sonar.model_executor.determinism.batch_invariant import (
                 all_reduce_batch_invariant,
             )
 
-            return all_reduce_batch_invariant(input_, self.device_group)
+            return all_reduce_batch_invariant(
+                input_,
+                self.device_group,
+                pynccl_comm=self.pynccl_comm if current_platform.is_cuda() else None,
+            )
         symm_mem_comm = self.symm_mem_comm
         if symm_mem_comm is not None and symm_mem_comm.should_use_symm_mem(input_):
             out = symm_mem_comm.all_reduce(input_)
@@ -480,11 +508,35 @@ class CudaCommunicator(DeviceCommunicatorBase):
             return None
         return ca_comm.custom_reduce_scatter(input_.contiguous())
 
+    @contextmanager
+    def symm_mem_all_gather(self, max_bytes: int) -> Generator[None]:
+        """Routes all_gather through symmetric memory inside the context, so the
+        all-gathers captured there launch no NCCL kernel, as a CUDA graph
+        conditional body requires. The first use allocates a buffer for max_bytes
+        of gathered output, collectively; later uses must fit in it."""
+        from sonar.distributed.device_communicators.symm_mem import SymmMemAllGather
+
+        if self.symm_mem_gather is None:
+            self.symm_mem_gather = SymmMemAllGather(self.cpu_group, self.device, max_bytes)
+        elif self.symm_mem_gather.max_bytes < max_bytes:
+            raise ValueError(
+                f"symm_mem_all_gather: {max_bytes} bytes requested, but the buffer "
+                f"holds {self.symm_mem_gather.max_bytes}."
+            )
+        previous, self._all_gather_via_symm_mem = self._all_gather_via_symm_mem, True
+        try:
+            yield
+        finally:
+            self._all_gather_via_symm_mem = previous
+
     def all_gather(self, input_: torch.Tensor, dim: int = -1) -> torch.Tensor:
+        if self._all_gather_via_symm_mem:
+            assert self.symm_mem_gather is not None
+            return self.symm_mem_gather.all_gather(input_, dim)
         # Route uniform dim-0 all-gathers through NVLS symmetric memory when
         # enabled (mirrors reduce_scatter); otherwise fall back to the
-        # base-class ring all-gather. Sequence parallelism's gather-before-GEMM
-        # uses dim=0 with tp-aligned (uniform) shards.
+        # PyNccl/base-class all-gather. Sequence parallelism's
+        # gather-before-GEMM uses dim=0 with tp-aligned (uniform) shards.
         if dim < 0:
             dim += input_.dim()
         pcie_pull_ar_comm = self.pcie_pull_ar_comm
@@ -492,6 +544,11 @@ class CudaCommunicator(DeviceCommunicatorBase):
             input_size = input_.size()
             output = pcie_pull_ar_comm.all_gather(input_).reshape((self.world_size,) + input_size).movedim(0, dim)
             return output.reshape(input_size[:dim] + (self.world_size * input_size[dim],) + input_size[dim + 1 :])
+        if dim == 0 and should_nccl_symm_mem_ag_rs():
+            return self._all_gather_symm_mem(input_.contiguous())
+        pynccl_comm = self.pynccl_comm
+        if pynccl_comm is None or pynccl_comm.disabled:
+            return super().all_gather(input_, dim)
         # On ROCm, the base-class all_gather (all_gather_into_tensor) is faster
         # than pynccl-based paths for TP forward passes.
         if current_platform.is_rocm():
@@ -499,9 +556,15 @@ class CudaCommunicator(DeviceCommunicatorBase):
             if out is not None:
                 return out
             return super().all_gather(input_, dim)
-        if dim == 0 and should_nccl_symm_mem_ag_rs():
-            return self._all_gather_symm_mem(input_.contiguous())
-        return super().all_gather(input_, dim)
+        input_size = input_.size()
+        output_size = (input_size[0] * self.world_size,) + input_size[1:]
+        output_tensor = torch.empty(output_size, dtype=input_.dtype, device=input_.device)
+        pynccl_comm.all_gather(output_tensor, input_.contiguous())
+        if dim == 0:
+            return output_tensor
+        output_tensor = output_tensor.reshape((self.world_size,) + input_size)
+        output_tensor = output_tensor.movedim(0, dim)
+        return output_tensor.reshape(input_size[:dim] + (self.world_size * input_size[dim],) + input_size[dim + 1 :])
 
     def _maybe_aiter_all_gather(self, input_: torch.Tensor, dim: int) -> torch.Tensor | None:
         aiter_comm = self.aiter_ar_comm
@@ -520,13 +583,20 @@ class CudaCommunicator(DeviceCommunicatorBase):
             if row * input_.element_size() % 16 != 0:
                 return None
             input_ = input_.view(-1, row)
-        output = aiter_comm.all_gather_unreg(input_, dim=0 if dim == 0 else -1)
+        # While a graph is captured this reads the input in place, so the graph
+        # records no copy into the registered buffer; otherwise it is the
+        # copy-in all-gather.
+        output = aiter_comm.custom_all_gather(input_, dim=0 if dim == 0 else -1)
+        if output is None:
+            return None
         return output.view(input_size[:dim] + (self.world_size * input_size[dim],) + input_size[dim + 1 :])
 
     def reduce_scatter(self, input_: torch.Tensor, dim: int = -1):
         world_size = self.world_size
         pynccl_comm = self.pynccl_comm
-        assert pynccl_comm is not None
+        if pynccl_comm is None or pynccl_comm.disabled:
+            # Fall back when pynccl is unavailable, e.g. an old NCCL version.
+            return super().reduce_scatter(input_, dim)
         if dim < 0:
             # Convert negative dim to positive.
             dim += input_.dim()
@@ -539,12 +609,16 @@ class CudaCommunicator(DeviceCommunicatorBase):
         chunk_size = input_tensor.shape[0] // world_size
         output_shape = (chunk_size,) + input_tensor.shape[1:]
 
-        if envs.SONAR_BATCH_INVARIANT and current_platform.is_rocm() and input_.is_floating_point():
+        if envs.SONAR_BATCH_INVARIANT and current_platform.is_cuda_alike() and input_.is_floating_point():
             from sonar.model_executor.determinism.batch_invariant import (
                 reduce_scatter_batch_invariant,
             )
 
-            output = reduce_scatter_batch_invariant(input_tensor, self.device_group)
+            output = reduce_scatter_batch_invariant(
+                input_tensor,
+                self.device_group,
+                pynccl_comm=pynccl_comm if current_platform.is_cuda() else None,
+            )
         elif should_nccl_symm_mem_ag_rs():
             output = self._reduce_scatter_symm_mem(input_tensor)
         else:
@@ -814,6 +888,10 @@ class CudaCommunicator(DeviceCommunicatorBase):
             self.pynccl_comm = None
         if self.ca_comm is not None:
             self.ca_comm = None
+        # Under PyTorch's NCCL symmetric-memory backend this buffer is
+        # deregistered through the device group's NCCL communicator.
+        self.symm_mem_comm = None
+        self.symm_mem_gather = None
         if self.aiter_ar_comm is not None:
             self.aiter_ar_comm.close()
             self.aiter_ar_comm = None

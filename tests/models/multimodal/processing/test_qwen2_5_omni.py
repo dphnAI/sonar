@@ -7,14 +7,17 @@ import pytest
 import torch
 from PIL import Image
 
+from sonar.config import SchedulerConfig, SonarConfig
 from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from sonar.multimodal import MULTIMODAL_REGISTRY
+from sonar.multimodal.encoder_budget import MultiModalBudget
 from sonar.platforms import current_platform
 
 from ...utils import build_model_context
 
 MODEL_ID = "Qwen/Qwen2.5-Omni-3B"
 VIDEO_PROMPT = "<|vision_bos|><|VIDEO|><|vision_eos|>"
+_SMALL_VIDEO_SIZE = {"videos_kwargs": {"size": {"shortest_edge": 3136, "longest_edge": 4096 * 28 * 28}}}
 
 
 def _create_video_processor(
@@ -56,9 +59,18 @@ def test_fps_sampled_video_fits_video_budget() -> None:
     assert _num_video_embeds(processed) <= budget["video"]
 
 
-@pytest.mark.parametrize("max_model_len", [4096, 16384, 24000])
-def test_dummy_video_fills_video_budget(max_model_len: int) -> None:
-    processor = _create_video_processor(max_model_len)
+@pytest.mark.parametrize(
+    ("max_model_len", "mm_processor_kwargs"),
+    [
+        (4096, None),
+        (16384, None),
+        (24000, None),
+        (1023, _SMALL_VIDEO_SIZE),
+        (2048, _SMALL_VIDEO_SIZE),
+    ],
+)
+def test_dummy_video_fills_video_budget(max_model_len: int, mm_processor_kwargs: dict[str, Any] | None) -> None:
+    processor = _create_video_processor(max_model_len, mm_processor_kwargs)
     budget = processor.info.get_mm_max_tokens_per_item(max_model_len, {"video": 1})
     num_embeds = _num_video_embeds(processor.get_dummy_mm_inputs({"video": 1}))
     assert budget["video"] - 768 < num_embeds <= budget["video"]
@@ -146,6 +158,38 @@ def test_image_budget_is_unchanged() -> None:
     budget = processor.info.get_mm_max_tokens_per_item(4096, {"image": 1})
     assert budget is not None
     assert budget["image"] == 16384
+
+
+@pytest.mark.parametrize(
+    "mm_processor_kwargs",
+    [{"use_audio_in_video": True}, {"videos_kwargs": {"use_audio_in_video": True}}],
+)
+def test_size_hints_skip_standalone_video_with_audio_in_video(
+    mm_processor_kwargs: dict[str, object],
+) -> None:
+    ctx = build_model_context(
+        MODEL_ID,
+        mm_processor_kwargs=mm_processor_kwargs,
+        model_config_kwargs={"max_model_len": 8192},
+        limit_mm_per_prompt={
+            "image": {"count": 1, "width": 512},
+            "video": 1,
+            "audio": 1,
+        },
+    )
+    scheduler_config = SchedulerConfig(
+        max_model_len=8192,
+        max_num_batched_tokens=8192,
+        is_encoder_decoder=False,
+    )
+    budget = MultiModalBudget(
+        SonarConfig(model_config=ctx.model_config, scheduler_config=scheduler_config),
+        MULTIMODAL_REGISTRY,
+        enable_cache=False,
+    )
+    profiles = budget.get_dummy_encoder_profile_modality_inputs(budget.get_dummy_encoder_profile_inputs())
+
+    assert [{modality for modality, _ in inputs} for inputs in profiles] == [{"audio"}]
 
 
 @pytest.mark.usefixtures("default_sonar_config")

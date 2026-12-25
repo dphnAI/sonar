@@ -91,7 +91,7 @@ def main(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--url", default="http://localhost:8000")
+    parser.add_argument("--url", default="http://localhost:2242")
     parser.add_argument("--model", default="intfloat/multilingual-e5-small")
     parser.add_argument("--chunk-size", type=int, default=16)
     parser.add_argument("--query", default="Which city has museums with art collections?")

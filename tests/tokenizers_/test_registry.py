@@ -9,7 +9,7 @@ import pytest
 from transformers import AutoConfig, Qwen3_5MoeConfig
 from transformers.models.auto.configuration_auto import CONFIG_MAPPING
 
-from sonar.tokenizers import TokenizerLike, registry
+from sonar.tokenizers import registry
 from sonar.tokenizers.registry import (
     TokenizerRegistry,
     cached_get_tokenizer,
@@ -21,7 +21,7 @@ from sonar.tokenizers.registry import (
 )
 
 
-class TestTokenizer(TokenizerLike):
+class _RegistryTokenizer:
     @classmethod
     def from_pretrained(
         cls,
@@ -31,12 +31,10 @@ class TestTokenizer(TokenizerLike):
         revision: str | None = None,
         download_dir: str | None = None,
         **kwargs,
-    ) -> "TestTokenizer":
-        return TestTokenizer(path_or_repo_id)  # type: ignore
+    ) -> "_RegistryTokenizer":
+        return cls(path_or_repo_id)
 
     def __init__(self, path_or_repo_id: str | Path) -> None:
-        super().__init__()
-
         self.path_or_repo_id = path_or_repo_id
 
     @property
@@ -91,17 +89,17 @@ def test_resolve_tokenizer_args_rejects_hf_mistral_format_true():
 
 
 def test_customized_tokenizer():
-    TokenizerRegistry.register("test_tokenizer", __name__, TestTokenizer.__name__)
+    TokenizerRegistry.register("test_tokenizer", __name__, _RegistryTokenizer.__name__)
 
     tokenizer = TokenizerRegistry.load_tokenizer("test_tokenizer", "abc")
-    assert isinstance(tokenizer, TestTokenizer)
+    assert isinstance(tokenizer, _RegistryTokenizer)
     assert tokenizer.path_or_repo_id == "abc"
     assert tokenizer.bos_token_id == 0
     assert tokenizer.eos_token_id == 1
     assert tokenizer.pad_token_id == 2
 
     tokenizer = get_tokenizer("abc", tokenizer_mode="test_tokenizer")
-    assert isinstance(tokenizer, TestTokenizer)
+    assert isinstance(tokenizer, _RegistryTokenizer)
     assert tokenizer.path_or_repo_id == "abc"
     assert tokenizer.bos_token_id == 0
     assert tokenizer.eos_token_id == 1

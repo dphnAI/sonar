@@ -17,7 +17,7 @@ from sonar.utils.math_utils import next_power_of_2
 
 
 class SavePartialStatesKernel(SonarTritonJitKernel["SavePartialStatesKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         head_size: int
         triton_block_size: int
@@ -82,7 +82,7 @@ class SavePartialStatesKernel(SonarTritonJitKernel["SavePartialStatesKernel.Comp
             mask=mask,
         )
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         head_size: int,

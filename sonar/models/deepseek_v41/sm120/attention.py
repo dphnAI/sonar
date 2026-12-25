@@ -36,7 +36,11 @@ from sonar.utils.b12x import (
     set_b12x_preparation_provider,
 )
 from sonar.utils.torch_utils import current_stream
-from sonar.v1.kv_cache_interface import MLAAttentionSpec, SlidingWindowMLASpec
+from sonar.v1.core.single_type_kv_cache_manager import (
+    FullAttentionManager,
+    SlidingWindowManager,
+)
+from sonar.v1.kv_cache_interface import KVCacheLayerConfig, MLAAttentionSpec
 from sonar.v1.worker.workspace import (
     current_workspace_manager,
     retain_cuda_graph_capture_resource,
@@ -115,7 +119,7 @@ class _Cache(nn.Module, AttentionLayerBase):
         # Keep allocator page stride: padding belongs to the allocator, not the ABI.
         self.kv_cache = cache.view(cache.shape[0], -1)
 
-    def get_kv_cache_spec(self, config):
+    def get_kv_cache_config(self, config) -> KVCacheLayerConfig:
         block_size = self.block_size
         if self.kind != "swa":
             block_size = (
@@ -133,17 +137,18 @@ class _Cache(nn.Module, AttentionLayerBase):
             dcp_sharded=False,
             max_tp_shards=1,
         )
+        spec = MLAAttentionSpec(**common)
         if self.kind == "swa":
             boundary = ced_decoder_start(config.model_config.hf_config)
             layer_id = int(re.search(r"layers\.(\d+)", self.prefix).group(1))
             bounded_replay = self.draft or (boundary is not None and layer_id >= boundary)
-            return SlidingWindowMLASpec(
-                **common,
+            return SlidingWindowManager.layer_config(
+                spec,
                 sliding_window=self.window,
                 extra_retained_tokens=int(self.draft),
                 bounded_replay=bounded_replay,
             )
-        return MLAAttentionSpec(**common)
+        return FullAttentionManager.layer_config(spec)
 
     def get_attn_backend(self):
         return DeepseekV41B12xBackend
@@ -481,7 +486,7 @@ class DeepseekV41B12xAttention(nn.Module, AttentionLayerBase):
     def get_attn_backend(self):
         return self.backend_cls
 
-    def get_kv_cache_spec(self, config):
+    def get_kv_cache_config(self, config) -> KVCacheLayerConfig | None:
         if not self.is_kv_source:
             return None
         block_size = (
@@ -489,7 +494,7 @@ class DeepseekV41B12xAttention(nn.Module, AttentionLayerBase):
             if self.compress_ratio and self.kv_cache.numel()
             else config.cache_config.block_size
         )
-        return MLAAttentionSpec(
+        spec = MLAAttentionSpec(
             block_size=block_size,
             num_kv_heads=1,
             head_size=512,
@@ -501,6 +506,7 @@ class DeepseekV41B12xAttention(nn.Module, AttentionLayerBase):
             dcp_sharded=False,
             max_tp_shards=1,
         )
+        return FullAttentionManager.layer_config(spec)
 
     def bind_kv_cache(self, cache):
         self.kv_cache = cache.view(cache.shape[0], -1)

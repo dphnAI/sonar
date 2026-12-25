@@ -149,7 +149,7 @@ guide: |
   ### Recommended — official FP8 checkpoint, TP=8
 
   ```bash
-  sonar run internlm/Intern-S2-397B-FP8 \
+  sonar serve internlm/Intern-S2-397B-FP8 \
     --trust-remote-code \
     --tensor-parallel-size 8 \
     --reasoning-parser qwen3 \
@@ -161,7 +161,7 @@ guide: |
   ### BF16 (8x H200)
 
   ```bash
-  sonar run internlm/Intern-S2-397B \
+  sonar serve internlm/Intern-S2-397B \
     --trust-remote-code \
     --tensor-parallel-size 8 \
     --reasoning-parser qwen3 \
@@ -173,7 +173,7 @@ guide: |
   ### With MTP speculative decoding
 
   ```bash
-  sonar run internlm/Intern-S2-397B-FP8 \
+  sonar serve internlm/Intern-S2-397B-FP8 \
     --trust-remote-code \
     --tensor-parallel-size 8 \
     --reasoning-parser qwen3 \

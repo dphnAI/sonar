@@ -63,8 +63,9 @@ def _top_level_index(funcdef: ast.FunctionDef, node: ast.AST) -> int:
 
 
 def _single_expand_call(funcdef: ast.FunctionDef, module: nn.Module, kv_b_proj_name: str) -> ast.Call:
-    """The KV expansion call `self.<method>(kv_c_normed, k_pe)`: the unique
-    two-argument call to a method of `module` with the expansion's signature.
+    """The KV expansion call `self.<method>(kv_c_normed, k_pe, ...)`: the unique
+    call with two positional arguments to a method of `module` with the
+    expansion's signature.
 
     The expansion is `kv_c_normed, k_pe -> key, value`: two inputs, every
     `return` a pair, and it applies `kv_b_proj` -- the projection `MLAAttention`
@@ -97,7 +98,6 @@ def _single_expand_call(funcdef: ast.FunctionDef, module: nn.Module, kv_b_proj_n
         and isinstance(node.func.value, ast.Name)
         and node.func.value.id == "self"
         and len(node.args) == 2
-        and not node.keywords
         and is_expansion_method(node.func.attr)
     ]
     if len(calls) != 1:
@@ -237,7 +237,14 @@ class MLAFuser(StackedFuser):
         replace_expr(funcdef, expand_call, ast.Tuple(elts=list(expand_call.args), ctx=ast.Load()))
         self.fused_forward = compile_forward(funcdef, fn)
 
-    def update_attrs(self, module: nn.Module, prefix: str, sonar_config: "SonarConfig"):
+    def update_attrs(
+        self,
+        module: nn.Module,
+        prefix: str,
+        sonar_config: "SonarConfig",
+        *,
+        tp_plan: dict[str, Style] | None = None,
+    ):
         quant_config = sonar_config.quant_config
 
         def replace_linear_by_name(name: str, style: Style):

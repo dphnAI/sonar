@@ -52,7 +52,7 @@ class DecoderReplayCudaGraphManager(CudaGraphManager):
         super().__init__(replay_config, device, CUDAGraphMode.PIECEWISE, {1: scheduler.max_num_seqs})
         self.layers = layers
         self.breakable_cg_runner: BreakableCUDAGraphWrapper = BreakableCUDAGraphWrapper(
-            layers.run_layers, replay_config
+            layers.run_layers, replay_config, runtime_mode=CUDAGraphMode.PIECEWISE
         )
         config, act = sonar_config.model_config.hf_config, sonar_config.model_config.dtype
         assert isinstance(act, torch.dtype)
@@ -83,7 +83,7 @@ class DecoderReplayCudaGraphManager(CudaGraphManager):
         if self.layers.has_early_aux():
             stream = None
 
-        def create_forward_fn(desc: BatchExecutionDescriptor, warmup: bool):
+        def create_forward_fn(desc: BatchExecutionDescriptor):
             prepare(desc)
             assert self.layers.replay_batch is not None
             context = self.layers.replay_batch.forward_context

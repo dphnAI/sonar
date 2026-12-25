@@ -58,6 +58,15 @@ class KVConnectorFactory:
                 f"Connector {connector_cls.__name__} does not support HMA but "
                 f"HMA is enabled. Please set `--disable-hybrid-kv-cache-manager`."
             )
+        if (
+            role == KVConnectorRole.SCHEDULER
+            and config.num_hash_lookahead_tokens
+            and not connector_cls.supports_lookahead_block_hashes(kv_transfer_config)
+        ):
+            logger.warning(
+                "%s does not support hash lookahead; spec decode acceptance may drop.",
+                connector_cls.__name__,
+            )
 
         logger.info(
             "Creating v1 connector with name: %s and engine_id: %s",
@@ -132,7 +141,15 @@ class KVConnectorFactory:
         """How the configured connector reaches the device KV cache, from its
         `kv_cache_access` classmethod."""
         connector_cls = cls.get_connector_class(kv_transfer_config)
-        return connector_cls.kv_cache_access(kv_transfer_config)
+        access = connector_cls.kv_cache_access(kv_transfer_config)
+        # Older LMCache releases use CUDA IPC but inherit the in-process default.
+        if (
+            kv_transfer_config.kv_connector == "LMCacheMPConnector"
+            and not kv_transfer_config.kv_connector_module_path
+            and next(c for c in connector_cls.__mro__ if "kv_cache_access" in vars(c)) is KVConnectorBaseType
+        ):
+            access = KVCacheAccess.LEGACY_IPC
+        return access
 
     @classmethod
     def supports_hma_config(cls, kv_transfer_config: "KVTransferConfig") -> bool:
@@ -229,9 +246,20 @@ KVConnectorFactory.register_connector(
 )
 
 KVConnectorFactory.register_connector(
+    "PrefillBenchConnector",
+    "sonar.distributed.kv_transfer.kv_connector.v1.prefill_bench_connector",
+    "PrefillBenchConnector",
+)
+
+KVConnectorFactory.register_connector(
     "MooncakeConnector",
     "sonar.distributed.kv_transfer.kv_connector.v1.mooncake.mooncake_connector",
     "MooncakeConnector",
+)
+KVConnectorFactory.register_connector(
+    "MooncakePullConnector",
+    "sonar.distributed.kv_transfer.kv_connector.v1.mooncake.mooncake_pull_connector",
+    "MooncakePullConnector",
 )
 KVConnectorFactory.register_connector(
     "MooncakeStoreConnector",

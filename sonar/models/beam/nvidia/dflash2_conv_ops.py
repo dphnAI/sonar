@@ -3,6 +3,7 @@
 
 import torch
 
+import sonar.envs as envs
 from sonar.triton_utils import tl, triton
 
 
@@ -66,7 +67,10 @@ def conv_residual_norm(
     """Finish grouped convolution and update the residual before RMSNorm."""
     rows, width = hidden.shape
     if num_warps is None:
-        num_warps = 16 if rows <= 256 else (8 if rows < 4096 else 4)
+        if envs.SONAR_BATCH_INVARIANT:
+            num_warps = 8
+        else:
+            num_warps = 16 if rows <= 256 else (8 if rows < 4096 else 4)
     output = torch.empty_like(hidden)
     if rows:
         _conv_residual_norm_kernel[(rows,)](

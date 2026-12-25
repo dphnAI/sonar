@@ -43,7 +43,7 @@ from sonar.v1.attention.backends.mla.sparse_utils import (
     prepare_sparse_mla_safe_lengths,
 )
 from sonar.v1.attention.ops.metadata import compute_token_to_req_indices
-from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheLayout, KVCacheSpec, is_quantized_kv_cache
+from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheSpec, is_quantized_kv_cache
 
 if TYPE_CHECKING:
     from sonar.model_executor.models.deepseek_v2 import Indexer
@@ -188,11 +188,6 @@ class FlashInferMLASparseTRTLLMBackend(_FlashInferMLASparseBackendBase):
 class FlashInferMLASparseSM120Backend(_FlashInferMLASparseBackendBase):
     """FlashInfer sparse MLA backend for SM120."""
 
-    @classmethod
-    def supported_kv_cache_layouts(cls) -> tuple[KVCacheLayout, ...]:
-        # The SM120 sparse launcher expects a compact packed-FP8 token pool.
-        return (KVCacheLayout.LBHNC,)
-
     supported_dtypes: ClassVar[list[torch.dtype]] = [torch.bfloat16]
     supported_kv_cache_dtypes: ClassVar[list[CacheDType]] = [
         "auto",
@@ -220,6 +215,10 @@ class FlashInferMLASparseSM120Backend(_FlashInferMLASparseBackendBase):
         )
 
         return FlashInferMLASparseSM120Impl
+
+    @staticmethod
+    def get_builder_cls() -> type["FlashInferMLASparseSM120MetadataBuilder"]:
+        return FlashInferMLASparseSM120MetadataBuilder
 
     @classmethod
     def supports_compute_capability(cls, capability: DeviceCapability) -> bool:
@@ -302,6 +301,21 @@ class FlashInferMLASparseMetadataBuilder(SparseMLACommonMetadataBuilder[FlashInf
                     sonar_config.scheduler_config.max_num_batched_tokens,
                 ),
             )
+
+
+class FlashInferMLASparseSM120MetadataBuilder(FlashInferMLASparseMetadataBuilder):
+    """Metadata builder for the SM120 sparse MLA kernel."""
+
+    @classmethod
+    def get_varlen_cudagraph_max_query_len(
+        cls,
+        sonar_config: SonarConfig,
+        kv_cache_spec: KVCacheSpec,
+    ) -> int | None:
+        # The SM120 impl runs each query token as its own one-token request, and
+        # its per-token request ids come from the device query_start_loc, so
+        # variable query lengths per request are graph-safe.
+        return max_decode_query_len(sonar_config)
 
 
 class FlashInferMLASparseTRTLLMMetadataBuilder(FlashInferMLASparseMetadataBuilder):
@@ -740,6 +754,7 @@ class FlashInferMLASparseImpl(SparseMLACommonImpl[FlashInferMLASparseMetadata]):
     supports_dcp: bool = True
     lse_base_on_e: bool = False
     supports_shardq: ClassVar[bool] = True
+    supports_dcp_shardq: ClassVar[bool] = True
     # fp8 query quantization is required when using fp8 kv_cache,
     # as the TRTLLM-GEN sparse MLA kernel requires matching dtypes
     # for query and kv_cache (mixed bf16+fp8 is not supported).

@@ -46,7 +46,7 @@ from sonar.v1.core.kv_cache_utils import (
     make_block_hash_with_group_id,
     maybe_convert_block_hash,
 )
-from sonar.v1.kv_cache_interface import CircularBufferSpec
+from sonar.v1.core.single_type_kv_cache_manager import CircularBufferManager
 from sonar.v1.request import RequestStatus
 
 if TYPE_CHECKING:
@@ -85,20 +85,20 @@ def layout_groups(
         elif type(manager) is MambaManager:
             states.append(group_id)
         elif type(manager) is CircularBufferManager:
-            spec = manager.kv_cache_spec
-            assert isinstance(spec, CircularBufferSpec)
-            if spec.resume_catchup is None:
+            params = manager.manager_config.params
+            assert isinstance(params, CircularBufferManager.Params)
+            if params.resume_catchup is None:
                 raise ValueError(
                     "mamba_frontier_checkpoint needs every indexer ring to "
                     f"declare resume_catchup; group {group_id} does not"
                 )
-            if speculative_decoding and spec.resume_catchup != "decode":
+            if speculative_decoding and params.resume_catchup != "decode":
                 # The prefill path would read the open group from a ring that
                 # also holds draft rows.
                 raise ValueError(
                     "mamba_frontier_checkpoint under speculative decoding needs "
                     "indexer rings that only the decode path reads; group "
-                    f"{group_id} declares resume_catchup {spec.resume_catchup!r}"
+                    f"{group_id} declares resume_catchup {params.resume_catchup!r}"
                 )
             rings.append(group_id)
         else:
@@ -122,7 +122,7 @@ def layout_groups(
             "mamba_frontier_checkpoint requires full-attention groups with the "
             "scheduler block size and uniform Mamba blocks dividing it"
         )
-    if any(managers[g].kv_cache_spec.dcp_sharded for g in states + rings):
+    if any(coordinator.kv_cache_config.kv_cache_groups[g].dcp_sharded for g in states + rings):
         raise ValueError("mamba_frontier_checkpoint requires unsharded recurrent state and indexer rings")
     return pages, states, rings
 
@@ -139,8 +139,8 @@ def check_frontier_checkpoint_config(
     cache = sonar_config.cache_config
     threshold = sonar_config.scheduler_config.long_prefill_token_threshold
     refusal = None
-    if not cache.enable_prefix_caching or cache.mamba_cache_mode != "align":
-        refusal = "prefix caching with mamba_cache_mode 'align'"
+    if not cache.enable_prefix_caching:
+        refusal = "prefix caching"
     elif not use_v2_model_runner:
         refusal = "Model Runner V2"
     elif cache.prefix_cache_retention_interval != 0:
@@ -212,11 +212,16 @@ class HybridCheckpointManager:
             managers[g]  # type: ignore[misc]
             for g in states
         ]
+        # FlashStates owns decode-boundary publication and superseded-state
+        # eviction; do not also pin the generic sparse-retention fallback.
+        for manager in self.mamba_managers:
+            manager.keep_decode_resume_state = False
         self.mamba_groups = frozenset(states)
         decode_rings = [
-            spec.group_size
+            params.compression_ratio or managers[g].group_block_size
             for g in rings
-            if isinstance(spec := managers[g].kv_cache_spec, CircularBufferSpec) and spec.resume_catchup == "decode"
+            if isinstance(params := managers[g].manager_config.params, CircularBufferManager.Params)
+            and params.resume_catchup == "decode"
         ]
         # A request resumed inside an open indexer group of this many tokens
         # takes one token per step until the group closes.
@@ -681,6 +686,7 @@ class HybridCheckpointManager:
                     kv_cache_group_id=manager.kv_cache_group_id,
                     block_size=manager.block_size,
                     replace_existing_hashes=True,
+                    materialized=True,
                 )
                 if published is not None:
                     self.state_cached(

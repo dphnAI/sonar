@@ -4,7 +4,7 @@ meta:
   provider: "MiniMax"
   description: "MiniMax M3 vision-language MoE (427B total / 26B active) for frontier coding, agent toolchains, and 1M-token reasoning via MSA sparse attention — native multimodal (image + video + computer use); BF16 plus MXFP8, NVIDIA Blackwell NVFP4, and AMD MI355X MXFP4 variants. Runs on NVIDIA (Hopper/Blackwell) and AMD CDNA4/CDNA3."
   date_added: 2026-06-12
-  date_updated: 2026-10-26
+  date_updated: 2026-11-17
   tasks:
     - text
     - multimodal
@@ -22,12 +22,7 @@ meta:
 
 model:
   model_id: "MiniMaxAI/MiniMax-M3"
-  # Opt in to SMG gRPC PD; parsing runs on the router, not Sonar.
-  smg_grpc:
-    reasoning_parser: minimax_m3
-    tool_call_parser: minimax_m3
   min_vllm_version: "0.24.0"
-  nightly_required: true
   docker_image:
     nvidia: "vllm/vllm-openai:minimax-m3"
     amd: "vllm/vllm-openai-rocm:nightly"
@@ -937,7 +932,7 @@ guide: |
   ### NVIDIA — TP8 (8x H200 / H20)
 
   ```bash
-  sonar run MiniMaxAI/MiniMax-M3 \
+  sonar serve MiniMaxAI/MiniMax-M3 \
     --tensor-parallel-size 8 \
     --block-size 128 \
     --tool-call-parser minimax_m3 \
@@ -948,7 +943,7 @@ guide: |
   #### TP8 + Expert Parallel
 
   ```bash
-  sonar run MiniMaxAI/MiniMax-M3 \
+  sonar serve MiniMaxAI/MiniMax-M3 \
     --tensor-parallel-size 8 \
     --enable-expert-parallel \
     --block-size 128 \
@@ -960,7 +955,7 @@ guide: |
   #### DP8 + Expert Parallel
 
   ```bash
-  sonar run MiniMaxAI/MiniMax-M3 \
+  sonar serve MiniMaxAI/MiniMax-M3 \
     --data-parallel-size 8 \
     --enable-expert-parallel \
     --block-size 128 \
@@ -985,7 +980,7 @@ guide: |
   #### TP8 (Text or Vision)
 
   ```bash
-  sonar run MiniMaxAI/MiniMax-M3 \
+  sonar serve MiniMaxAI/MiniMax-M3 \
     --tensor-parallel-size 8 \
     --block-size 128 \
     --attention-backend TRITON_ATTN \
@@ -1011,7 +1006,7 @@ guide: |
   export SONAR_ROCM_USE_AITER=1
   export SONAR_ROCM_USE_AITER_MOE=0
   
-  sonar run MiniMaxAI/MiniMax-M3 \
+  sonar serve MiniMaxAI/MiniMax-M3 \
     --tensor-parallel-size 8 \
     --block-size 128 \
     --attention-backend TRITON_ATTN \
@@ -1024,7 +1019,7 @@ guide: |
   #### TP8 + Expert Parallel
 
   ```bash
-  sonar run MiniMaxAI/MiniMax-M3 \
+  sonar serve MiniMaxAI/MiniMax-M3 \
     --tensor-parallel-size 8 \
     --enable-expert-parallel \
     --block-size 128 \
@@ -1039,7 +1034,7 @@ guide: |
   #### DP8 + Expert Parallel
 
   ```bash
-  sonar run MiniMaxAI/MiniMax-M3 \
+  sonar serve MiniMaxAI/MiniMax-M3 \
     --data-parallel-size 8 \
     --enable-expert-parallel \
     --block-size 128 \
@@ -1064,19 +1059,19 @@ guide: |
   `--max-model-len`:
 
   ```bash
-  sonar run MiniMaxAI/MiniMax-M3 \
+  sonar serve MiniMaxAI/MiniMax-M3 \
     --tensor-parallel-size 8 \
     --block-size 128 \
     --max-model-len 131072        # 128K instead of the full 1M
   ```
 
-  AMD ROCm notes: Native context is 512K. To go past it, supply a YaRN rope_scaling on the text config
+  AMD ROCm notes: Native context is 512K. To go past it, supply YaRN rope_parameters on the text config
   (a top-level override silently misses the decoder's config) and allow the long max length.
   TP=8 + fp8 KV is the practical combo at 1M:
 
   ```bash
   SONAR_ALLOW_LONG_MAX_MODEL_LEN=1 \
-    sonar run MiniMaxAI/MiniMax-M3 \
+    sonar serve MiniMaxAI/MiniMax-M3 \
     --block-size 128 \
     --kv-cache-dtype fp8 \
     --tensor-parallel-size 8 \
@@ -1087,7 +1082,7 @@ guide: |
     --tool-call-parser minimax_m3 \
     --enable-auto-tool-choice \
     --reasoning-parser minimax_m3 \
-    --hf-overrides '{"text_config":{"rope_scaling":{"rope_type":"yarn","factor":2.0,"original_max_position_embeddings":524288}}}'
+    --hf-overrides '{"text_config":{"rope_parameters":{"rope_type":"yarn","rope_theta":5000000,"factor":2.0,"original_max_position_embeddings":524288}}}'
   ```
 
   - Set `--max-model-len` to the longest prompt + output you actually serve
@@ -1161,7 +1156,7 @@ guide: |
   ## Benchmarking
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --backend sonar \
     --model MiniMaxAI/MiniMax-M3 \
     --endpoint /v1/completions \
@@ -1177,10 +1172,10 @@ guide: |
   [`MiniMaxAI/MiniMax-M3-MXFP8`](https://huggingface.co/MiniMaxAI/MiniMax-M3-MXFP8)
   is an MXFP8 checkpoint quantized by NVIDIA from the original FP16 weights —
   roughly half the VRAM of the BF16 release. Select the **mxfp8** variant above,
-  or pass the repo id directly to `sonar run`:
+  or pass the repo id directly to `sonar serve`:
 
   ```bash
-  sonar run MiniMaxAI/MiniMax-M3-MXFP8 \
+  sonar serve MiniMaxAI/MiniMax-M3-MXFP8 \
     --tensor-parallel-size 8 \
     --block-size 128 \
     --tool-call-parser minimax_m3 \
@@ -1204,7 +1199,7 @@ guide: |
   export NCCL_MIN_NCHANNELS="${NCCL_MIN_NCHANNELS:-112}"
   export GPU_MAX_HW_QUEUES="${GPU_MAX_HW_QUEUES:-2}"
 
-  sonar run MiniMaxAI/MiniMax-M3-MXFP8 \
+  sonar serve MiniMaxAI/MiniMax-M3-MXFP8 \
     --tensor-parallel-size 8 \
     --block-size 128 \
     --language-model-only \
@@ -1228,7 +1223,7 @@ guide: |
   export SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=1
   export SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=INT4
 
-  sonar run MiniMaxAI/MiniMax-M3-MXFP8 \
+  sonar serve MiniMaxAI/MiniMax-M3-MXFP8 \
     --tensor-parallel-size 8 \
     --block-size 128 \
     --attention-backend TRITON_ATTN \
@@ -1257,7 +1252,7 @@ guide: |
   export SONAR_ROCM_QUICK_REDUCE_CAST_BF16_TO_FP16=0
   export SONAR_ROCM_QUICK_REDUCE_QUANTIZATION_MIN_SIZE_KB=256
 
-  sonar run MiniMaxAI/MiniMax-M3-MXFP8 \
+  sonar serve MiniMaxAI/MiniMax-M3-MXFP8 \
     --tensor-parallel-size 4 \
     --block-size 128 \
     --language-model-only \
@@ -1289,7 +1284,7 @@ guide: |
 
   ```bash
   SONAR_FLOAT32_MATMUL_PRECISION=high \
-    sonar run nvidia/MiniMax-M3-NVFP4 \
+    sonar serve nvidia/MiniMax-M3-NVFP4 \
     --tensor-parallel-size 8 \
     --trust-remote-code \
     --block-size 128 \
@@ -1304,7 +1299,7 @@ guide: |
 
   ```bash
   SONAR_FLOAT32_MATMUL_PRECISION=high \
-    sonar run nvidia/MiniMax-M3-NVFP4 \
+    sonar serve nvidia/MiniMax-M3-NVFP4 \
     --tensor-parallel-size 8 \
     --trust-remote-code \
     --block-size 128 \
@@ -1317,7 +1312,7 @@ guide: |
 
   ```bash
   SONAR_FLOAT32_MATMUL_PRECISION=high \
-    sonar run nvidia/MiniMax-M3-NVFP4 \
+    sonar serve nvidia/MiniMax-M3-NVFP4 \
     --tensor-parallel-size 8 \
     --trust-remote-code \
     --block-size 128 \
@@ -1357,7 +1352,7 @@ guide: |
   or launch the tested TP8 baseline directly:
 
   ```bash
-  sonar run amd/MiniMax-M3-MXFP4 \
+  sonar serve amd/MiniMax-M3-MXFP4 \
     --tensor-parallel-size 8 \
     --trust-remote-code \
     --block-size 128 \

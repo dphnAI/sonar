@@ -23,6 +23,7 @@ from sonar.v1.worker.utils import (
     allocate_kv_cache,
 )
 from tests.v1.attention.utils import dense_kv_cache_views
+from tests.v1.core.utils import full_layer
 
 pytestmark = pytest.mark.cpu_test
 
@@ -98,11 +99,7 @@ def test_overlaid_zeroer_dedups_segments_with_max_span():
     from unittest.mock import MagicMock
 
     from sonar.v1.core.kv_cache_planning import get_kv_cache_config_from_groups
-    from sonar.v1.kv_cache_interface import (
-        KVCacheGroupSpec,
-        KVCacheLayout,
-        UniformTypeKVCacheSpecs,
-    )
+    from sonar.v1.kv_cache_interface import KVCacheGroup, KVCacheLayout
 
     def make_spec(head_size):
         return MLAAttentionSpec(block_size=64, num_kv_heads=1, head_size=head_size, dtype=torch.uint8)
@@ -110,14 +107,8 @@ def test_overlaid_zeroer_dedups_segments_with_max_span():
     g1_specs = {"g1.big": make_spec(512), "g1.small": make_spec(128)}
     g2_specs = {"g2.huge": make_spec(1024)}
     groups = [
-        KVCacheGroupSpec(
-            list(g1_specs),
-            UniformTypeKVCacheSpecs(block_size=64, kv_cache_specs=g1_specs),
-        ),
-        KVCacheGroupSpec(
-            list(g2_specs),
-            UniformTypeKVCacheSpecs(block_size=64, kv_cache_specs=g2_specs),
-        ),
+        KVCacheGroup.from_layers({name: full_layer(spec) for name, spec in specs.items()})
+        for specs in (g1_specs, g2_specs)
     ]
     from sonar.config import CacheConfig
 
@@ -126,7 +117,7 @@ def test_overlaid_zeroer_dedups_segments_with_max_span():
     sonar_config.cache_config.num_gpu_blocks_override = None
     sonar_config.cache_config.kv_cache_layout = "BLHNC"
     sonar_config.attention_config.hisparse_config = None
-    config = get_kv_cache_config_from_groups(sonar_config, groups, 8 * 1024 * 1024)
+    config = get_kv_cache_config_from_groups(sonar_config, groups, num_blocks=16)
     views = allocate_kv_cache(config, torch.device("cpu"), KVCacheLayout.BLHNC, None)
     buf_ptr = views["g1.big"].data_ptr()
 

@@ -15,10 +15,6 @@ import torch.nn as nn
 import torch.nn.functional as F
 from transformers import PreTrainedConfig
 
-from sonar.compilation.decorators import (
-    should_torch_compile_mm_encoder,
-    support_torch_compile,
-)
 from sonar.distributed import (
     divide,
     get_tensor_model_parallel_rank,
@@ -29,7 +25,7 @@ from sonar.distributed import (
 from sonar.model_executor.layers.activation import get_act_fn
 from sonar.model_executor.layers.attention import MMEncoderAttention
 from sonar.model_executor.layers.conv import Conv2dLayer
-from sonar.model_executor.layers.layernorm import RMSNorm
+from sonar.model_executor.layers.layernorm import LayerNorm, RMSNorm
 from sonar.model_executor.layers.linear import (
     ColumnParallelLinear,
     QKVParallelLinear,
@@ -41,8 +37,8 @@ from .utils import AutoWeightsLoader
 from .vision import is_vit_use_data_parallel, run_dp_sharded_vision_model
 
 NORM2FN = {
-    "rms_norm": RMSNorm,
-    "layer_norm": nn.LayerNorm,
+    "rms_norm": partial(RMSNorm, enforce_enable=True),
+    "layer_norm": partial(LayerNorm, enforce_enable=True),
 }
 
 
@@ -162,11 +158,13 @@ class InternParallelAttention(nn.Module):
                 self.dummy_dim,
                 eps=config.layer_norm_eps,
                 var_hidden_size=self.embed_dim,
+                enforce_enable=True,
             )
             self.k_norm = RMSNorm(
                 self.dummy_dim,
                 eps=config.layer_norm_eps,
                 var_hidden_size=self.embed_dim,
+                enforce_enable=True,
             )
 
         self.proj = RowParallelLinear(
@@ -246,11 +244,6 @@ class InternMLP(nn.Module):
         return hidden_states
 
 
-@support_torch_compile(
-    dynamic_arg_dims={"hidden_states": 0},
-    enable_if=should_torch_compile_mm_encoder,
-    is_encoder=True,
-)
 class InternVisionEncoderLayer(nn.Module):
     def __init__(
         self,
@@ -303,12 +296,27 @@ class InternVisionEncoderLayer(nn.Module):
     def forward(
         self,
         hidden_states: torch.Tensor,
+        residual: torch.Tensor | None = None,
+        residual_scale: torch.Tensor | None = None,
     ):
-        hidden_states = hidden_states + self.attn(self.norm1(hidden_states)) * self.ls1
+        if residual is None:
+            residual = hidden_states
+            normed = self.norm1(hidden_states)
+        elif isinstance(self.norm1, LayerNorm):
+            normed, residual = self.norm1(hidden_states, residual=residual, scale=residual_scale)
+        else:
+            if residual_scale is not None:
+                hidden_states = hidden_states * residual_scale
+            normed, residual = self.norm1(hidden_states, residual=residual)
 
-        hidden_states = hidden_states + self.mlp(self.norm2(hidden_states)) * self.ls2
+        attn_out = self.attn(normed)
+        if isinstance(self.norm2, LayerNorm):
+            normed, residual = self.norm2(attn_out, residual=residual, scale=self.ls1)
+        else:
+            normed, residual = self.norm2(attn_out * self.ls1, residual=residual)
 
-        return hidden_states
+        mlp_out = self.mlp(normed)
+        return mlp_out, residual, self.ls2
 
 
 class InternVisionEncoder(nn.Module):
@@ -346,9 +354,14 @@ class InternVisionEncoder(nn.Module):
 
     def forward(self, inputs_embeds: torch.Tensor):
         hidden_states = inputs_embeds
+        residual: torch.Tensor | None = None
+        residual_scale: torch.Tensor | None = None
         for encoder_layer in self.layers:
-            hidden_states = encoder_layer(hidden_states)
-
+            hidden_states, residual, residual_scale = encoder_layer(
+                hidden_states, residual=residual, residual_scale=residual_scale
+            )
+        if residual is not None:
+            hidden_states = residual + hidden_states * residual_scale
         return hidden_states
 
 

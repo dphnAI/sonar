@@ -3,7 +3,8 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 # Install optional KV connectors against the active PyTorch/CUDA stack.
-# Usage: tools/install_kv_connectors.sh [REQUIREMENTS_DIR]
+# Usage: tools/install_kv_connectors.sh [REQUIREMENTS_DIR] [--image]
+# --image permits installing temporary build packages in the release container.
 set -euo pipefail
 
 requirements_dir="${1:-$(dirname "${BASH_SOURCE[0]}")/../requirements}"
@@ -30,7 +31,27 @@ trap 'rm -rf "${constraints_dir}"' EXIT
 uv pip freeze "${uv_target[@]}" > "${constraints_dir}/installed.txt"
 grep -E '^(torch|torchaudio|torchvision|triton|cuda-bindings|cuda-python|cuda-toolkit)==' \
     "${constraints_dir}/installed.txt" > "${constraints_dir}/constraints.txt"
-uv pip install "${uv_target[@]}" -c "${constraints_dir}/constraints.txt" -r "${requirements_file}"
+install_args=("${uv_target[@]}" -c "${constraints_dir}/constraints.txt" -r "${requirements_file}")
+# Keep the image's NCCL and cuBLAS overrides alongside the OpenTelemetry overrides.
+if [[ -f "${requirements_dir}/test/kv_connectors_cuda.overrides" ]]; then
+    export UV_OVERRIDE="${UV_OVERRIDE:+${UV_OVERRIDE} }${requirements_dir}/test/kv_connectors_cuda.overrides"
+fi
+if [[ "${2:-}" == "--image" ]]; then
+    export CUDA_HOME=/usr/local/cuda
+    if ! uv pip install "${install_args[@]}" --no-build; then
+        # LMCache source builds need the solver and sparse headers. The image
+        # already ships libcublas-dev, so leave it installed for runtime JIT.
+        cuda_version_dash=$(echo "${CUDA_VERSION}" | cut -d. -f1,2 | tr '.' '-')
+        build_pkgs=("libcusparse-dev-${cuda_version_dash}" "libcusolver-dev-${cuda_version_dash}")
+        apt-get update -y
+        apt-get install -y --no-install-recommends --allow-change-held-packages "${build_pkgs[@]}"
+        uv pip install "${install_args[@]}" --no-build-isolation
+        apt-get purge -y "${build_pkgs[@]}"
+        rm -rf /var/lib/apt/lists/*
+    fi
+else
+    uv pip install "${install_args[@]}"
+fi
 
 metadata=$(python3 - <<'PY'
 import importlib.metadata as metadata

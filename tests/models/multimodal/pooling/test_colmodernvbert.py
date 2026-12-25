@@ -12,6 +12,8 @@ import torch
 
 from sonar.entrypoints.pooling.scoring.utils import compute_maxsim_score
 
+from ...utils import check_embeddings_close
+
 MODEL_NAME = "ModernVBERT/colmodernvbert-merged"
 COLBERT_DIM = 128
 DTYPE = "half"
@@ -100,3 +102,53 @@ def test_colmodernvbert_image_token_embed(colmodernvbert_model, image_assets):
     assert emb.shape[1] == COLBERT_DIM
     # Should have at least the image tokens (64 after pixel shuffle)
     assert emb.shape[0] >= 64
+
+
+def test_colmodernvbert_device_normalize(colmodernvbert_model, sonar_runner, image_assets):
+    """Device-side normalization, on by default, matches the HF processor's."""
+    inputs = colmodernvbert_model.get_inputs(
+        [""],
+        images=[image_assets[0].pil_image],
+    )
+
+    def token_embed(sonar_model, mm_device_do_normalize):
+        mm_config = sonar_model.llm.llm_engine.model_config.multimodal_config
+        assert mm_config.mm_device_do_normalize == mm_device_do_normalize
+        return sonar_model.token_embed(inputs)[0].tolist()
+
+    device_outputs = token_embed(colmodernvbert_model, True)
+    with sonar_runner(
+        MODEL_NAME,
+        runner="pooling",
+        dtype=DTYPE,
+        enforce_eager=True,
+        gpu_memory_utilization=0.5,
+        mm_device_do_normalize=False,
+    ) as cpu_normalize_model:
+        cpu_outputs = token_embed(cpu_normalize_model, False)
+
+    check_embeddings_close(
+        embeddings_0_lst=cpu_outputs,
+        embeddings_1_lst=device_outputs,
+        name_0="cpu_normalize",
+        name_1="device_normalize",
+    )
+
+
+@pytest.mark.parametrize("flag", [False, True])
+def test_colmodernvbert_scoped_normalize_kwargs(colmodernvbert_model, image_assets, flag):
+    """Normalization flags in `images_kwargs` must not make the HF processor
+    normalize pixels that the vision tower normalizes again."""
+    inputs = colmodernvbert_model.get_inputs(
+        [""],
+        images=[image_assets[0].pil_image],
+    )
+    images_kwargs = {"do_rescale": flag, "do_normalize": flag}
+    scoped_inputs = [{**prompt, "mm_processor_kwargs": {"images_kwargs": images_kwargs}} for prompt in inputs]
+
+    check_embeddings_close(
+        embeddings_0_lst=colmodernvbert_model.token_embed(inputs)[0].tolist(),
+        embeddings_1_lst=colmodernvbert_model.token_embed(scoped_inputs)[0].tolist(),
+        name_0="default",
+        name_1="scoped_kwargs",
+    )

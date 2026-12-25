@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import inspect
+from functools import cache
 
 import torch
 
@@ -11,6 +12,9 @@ from sonar._aiter_ops import is_aiter_found_and_supported
 from sonar.model_executor.custom_op import CustomOp
 from sonar.platforms import current_platform
 from sonar.utils.import_utils import has_tilelang
+
+if current_platform.is_xpu():
+    from sonar._xpu_ops import MHC_FUSED_NORM_SUPPORTED, xpu_ops
 
 
 def _has_tilelang_mhc() -> bool:
@@ -31,6 +35,7 @@ HAS_TILELANG_MHC = _has_tilelang_mhc()
 HAS_AITER_MHC = is_aiter_found_and_supported()
 
 
+@cache
 def _has_aiter_mhc_fused() -> bool:
     if not HAS_AITER_MHC:
         return False
@@ -41,6 +46,7 @@ def _has_aiter_mhc_fused() -> bool:
     return callable(mhc_fused_post_pre)
 
 
+@cache
 def _aiter_mhc_op_accepts_norm(op_name: str) -> bool:
     if not HAS_AITER_MHC:
         return False
@@ -68,9 +74,6 @@ def _has_aiter_mhc_fused_post_pre_delayed_rms_norm() -> bool:
     return on_gfx950()
 
 
-HAS_AITER_MHC_FUSED = _has_aiter_mhc_fused()
-HAS_AITER_MHC_PRE_NORM = _aiter_mhc_op_accepts_norm("mhc_pre")
-HAS_AITER_MHC_FUSED_NORM = _aiter_mhc_op_accepts_norm("mhc_fused_post_pre")
 HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM = _has_aiter_mhc_fused_post_pre_delayed_rms_norm()
 
 
@@ -111,6 +114,10 @@ class MHCPreOp(CustomOp):
     @classmethod
     def enabled(cls) -> bool:
         return True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._aiter_supports_norm = _aiter_mhc_op_accepts_norm("mhc_pre")
 
     def forward_cuda(
         self,
@@ -160,7 +167,7 @@ class MHCPreOp(CustomOp):
         if _aiter_mhc_supported(
             residual,
             norm_weight,
-            supports_norm=HAS_AITER_MHC_PRE_NORM,
+            supports_norm=self._aiter_supports_norm,
         ):
             return torch.ops.sonar.mhc_pre_aiter(
                 residual,
@@ -253,8 +260,9 @@ class MHCPreOp(CustomOp):
         n_splits: int = 1,
         norm_weight: torch.Tensor | None = None,
         norm_eps: float = 0.0,
+        fn_split: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
-        return torch.ops._xpu_C.mhc_pre(
+        post_mix, comb_mix, layer_input = xpu_ops.mhc_pre(
             residual,
             fn,
             hc_scale,
@@ -264,7 +272,13 @@ class MHCPreOp(CustomOp):
             hc_sinkhorn_eps,
             hc_post_mult_value,
             sinkhorn_repeat,
+            norm_weight=norm_weight,
+            norm_eps=norm_eps,
+            fn_split=fn_split,
         )
+        if norm_weight is not None and not MHC_FUSED_NORM_SUPPORTED:
+            layer_input = _apply_mhc_norm(layer_input, norm_weight, norm_eps)
+        return post_mix, comb_mix, layer_input
 
     def forward_cpu(
         self,
@@ -310,7 +324,9 @@ class MHCPreDelayedOp(CustomOp):
     applies the preceding post block, which lets AITER fold it into the pre
     projection and saves a launch. Returns residual, post_mix, comb_mix,
     layer_input, next_pre_mix; `residual` is the caller's own tensor when
-    no post is requested.
+    no post is requested. `fn_packed`, `fn` packed by
+    `rocm_aiter_ops.mega_mhc_pack_fn`, runs the fused ROCm seam as one
+    Mega-MHC launch; other paths ignore it.
     """
 
     # --8<-- [end:mhc_pre_delayed]
@@ -354,6 +370,7 @@ class MHCPreDelayedOp(CustomOp):
         sublayer_out: torch.Tensor | None = None,
         post_layer_mix: torch.Tensor | None = None,
         comb_res_mix: torch.Tensor | None = None,
+        fn_packed: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         residual = self._maybe_post(residual, sublayer_out, post_layer_mix, comb_res_mix)
         return residual, *torch.ops.sonar.mhc_pre_delayed_tilelang(
@@ -390,6 +407,7 @@ class MHCPreDelayedOp(CustomOp):
         sublayer_out: torch.Tensor | None = None,
         post_layer_mix: torch.Tensor | None = None,
         comb_res_mix: torch.Tensor | None = None,
+        fn_packed: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         # aiter's fused delayed seam: post-mix, gate projection, and the
         # collapse with the carried pre-mix and its RMSNorm. It always applies
@@ -401,9 +419,21 @@ class MHCPreDelayedOp(CustomOp):
             and _aiter_mhc_supported(residual, norm_weight, supports_norm=True)
         ):
             residual_out = torch.empty_like(residual) if sublayer_out is not None else None
-            rest = torch.ops.sonar.mhc_fused_post_pre_delayed_rms_norm_aiter(
+            if fn_packed is not None and norm_weight.dtype == torch.bfloat16:
+                from sonar._aiter_ops import rocm_aiter_ops
+
+                seam, weight = (
+                    rocm_aiter_ops.mhc_mega_post_pre_delayed_rms_norm,
+                    fn_packed,
+                )
+            else:
+                seam, weight = (
+                    torch.ops.sonar.mhc_fused_post_pre_delayed_rms_norm_aiter,
+                    fn,
+                )
+            rest = seam(
                 residual,
-                fn,
+                weight,
                 hc_scale,
                 hc_base,
                 rms_eps,
@@ -508,6 +538,7 @@ class MHCPreDelayedOp(CustomOp):
         sublayer_out: torch.Tensor | None = None,
         post_layer_mix: torch.Tensor | None = None,
         comb_res_mix: torch.Tensor | None = None,
+        fn_packed: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         residual = self._maybe_post(residual, sublayer_out, post_layer_mix, comb_res_mix)
         post_mix, comb_mix, layer_input, next_pre_mix = mhc_kernels.mhc_pre_delayed_torch(
@@ -596,12 +627,7 @@ class MHCPostOp(CustomOp):
         post_layer_mix: torch.Tensor,
         comb_res_mix: torch.Tensor,
     ) -> torch.Tensor:
-        return torch.ops._xpu_C.mhc_post(
-            x,
-            residual,
-            post_layer_mix,
-            comb_res_mix,
-        )
+        return xpu_ops.mhc_post(x, residual, post_layer_mix, comb_res_mix)
 
     def forward_cpu(
         self,
@@ -709,10 +735,8 @@ class HCHeadOp(CustomOp):
         hc_mult, hidden_size = hidden_states.shape[-2:]
         outer_shape = hidden_states.shape[:-2]
         hs_flat = hidden_states.view(-1, hc_mult, hidden_size)
-        num_tokens = hs_flat.shape[0]
 
-        out = torch.empty(num_tokens, hidden_size, dtype=torch.bfloat16, device=hidden_states.device)
-        torch.ops._xpu_C.hc_head_fused(hs_flat, hc_fn, hc_scale, hc_base, out, rms_norm_eps, hc_eps)
+        out = xpu_ops.hc_head_fused(hs_flat, hc_fn, hc_scale, hc_base, rms_norm_eps, hc_eps)
         return out.view(*outer_shape, hidden_size)
 
     def forward_cpu(
@@ -741,6 +765,11 @@ class MHCFusedPostPreOp(CustomOp):
     @classmethod
     def enabled(cls) -> bool:
         return True
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._use_aiter = _has_aiter_mhc_fused()
+        self._aiter_supports_norm = _aiter_mhc_op_accepts_norm("mhc_fused_post_pre")
 
     def forward_cuda(
         self,
@@ -799,10 +828,10 @@ class MHCFusedPostPreOp(CustomOp):
         norm_weight: torch.Tensor | None = None,
         norm_eps: float = 0.0,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        if HAS_AITER_MHC_FUSED and _aiter_mhc_supported(
+        if self._use_aiter and _aiter_mhc_supported(
             residual,
             norm_weight,
-            supports_norm=HAS_AITER_MHC_FUSED_NORM,
+            supports_norm=self._aiter_supports_norm,
         ):
             return torch.ops.sonar.mhc_fused_post_pre_aiter(
                 x,
@@ -918,8 +947,9 @@ class MHCFusedPostPreOp(CustomOp):
         tile_n: int = 1,
         norm_weight: torch.Tensor | None = None,
         norm_eps: float = 0.0,
+        fn_split: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        return torch.ops._xpu_C.mhc_fused_post_pre(
+        residual_out, post_mix, comb_mix, layer_input = xpu_ops.mhc_fused_post_pre(
             x,
             residual,
             post_layer_mix,
@@ -932,7 +962,13 @@ class MHCFusedPostPreOp(CustomOp):
             hc_sinkhorn_eps,
             hc_post_mult_value,
             sinkhorn_repeat,
+            norm_weight=norm_weight,
+            norm_eps=norm_eps,
+            fn_split=fn_split,
         )
+        if norm_weight is not None and not MHC_FUSED_NORM_SUPPORTED:
+            layer_input = _apply_mhc_norm(layer_input, norm_weight, norm_eps)
+        return residual_out, post_mix, comb_mix, layer_input
 
     def forward_cpu(
         self,

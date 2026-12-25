@@ -7,7 +7,7 @@ from collections.abc import Sequence
 from http import HTTPStatus
 from typing import Any
 
-import orjson
+import meteorjson
 from fastapi import Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
@@ -17,10 +17,7 @@ from starlette.background import BackgroundTask, BackgroundTasks
 from sonar.entrypoints.generate.base.protocol import StreamOptions
 from sonar.entrypoints.openai.models.protocol import LoRAModulePath
 from sonar.entrypoints.serve.engine.protocol import ErrorResponse
-from sonar.logger import init_logger
 from sonar.platforms import current_platform
-
-logger = init_logger(__name__)
 
 
 def create_json_response(
@@ -39,7 +36,7 @@ def create_json_response(
     else:
         content = [item.model_dump() for item in result]
     try:
-        body = orjson.dumps(content, option=orjson.OPT_NON_STR_KEYS | orjson.OPT_SERIALIZE_NUMPY)
+        body = meteorjson.dumps(content, option=meteorjson.OPT_NON_STR_KEYS | meteorjson.OPT_SERIALIZE_NUMPY)
     except TypeError:
         # Preserve JSONResponse support for integers outside the 64-bit range.
         return JSONResponse(content=content, status_code=status_code)

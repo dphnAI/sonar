@@ -166,14 +166,14 @@ guide: |
   ### Quick Start (Single GPU, BF16)
   The 12B fits comfortably on a single 40 GB+ GPU.
   ```bash
-  sonar run google/gemma-4-12B-it \
+  sonar serve google/gemma-4-12B-it \
     --max-model-len 32768
   ```
 
   ### Full-Featured Server Launch
   Enables text, image, audio, thinking, and tool calling:
   ```bash
-  sonar run google/gemma-4-12B-it \
+  sonar serve google/gemma-4-12B-it \
     --max-model-len 16384 \
     --enable-auto-tool-choice \
     --reasoning-parser gemma4 \
@@ -268,14 +268,14 @@ guide: |
   ### Audio
   Requires `uv pip install "sonar[audio]" --extra-index-url https://sonar.dphn.ai/whl/release/cuda/x86_64/simple --index-strategy first-index --torch-backend cu132`.
   ```bash
-  sonar run google/gemma-4-12B-it \
+  sonar serve google/gemma-4-12B-it \
     --max-model-len 8192 \
     --limit-mm-per-prompt '{"image": 4, "audio": 1}'
   ```
 
   ### Thinking Mode
   ```bash
-  sonar run google/gemma-4-12B-it \
+  sonar serve google/gemma-4-12B-it \
     --max-model-len 16384 \
     --enable-auto-tool-choice \
     --reasoning-parser gemma4 \

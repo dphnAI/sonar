@@ -95,7 +95,7 @@ guide: |
   ### 4-GPU Tensor Parallel
 
   ```bash
-  sonar run moonshotai/Kimi-Linear-48B-A3B-Instruct \
+  sonar serve moonshotai/Kimi-Linear-48B-A3B-Instruct \
     --port 8000 \
     --tensor-parallel-size 4 \
     --max-model-len 1048576 \
@@ -105,7 +105,7 @@ guide: |
   ### 8-GPU Tensor Parallel
 
   ```bash
-  sonar run moonshotai/Kimi-Linear-48B-A3B-Instruct \
+  sonar serve moonshotai/Kimi-Linear-48B-A3B-Instruct \
     --port 8000 \
     --tensor-parallel-size 8 \
     --max-model-len 1048576 \
@@ -116,7 +116,7 @@ guide: |
 
   ```bash
   export SAFETENSORS_FAST_GPU=1
-  sonar run moonshotai/Kimi-Linear-48B-A3B-Instruct \
+  sonar serve moonshotai/Kimi-Linear-48B-A3B-Instruct \
     --tensor-parallel-size 8 \
     --max-model-len auto \
     --trust-remote-code

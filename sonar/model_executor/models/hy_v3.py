@@ -3,7 +3,7 @@
 
 # coding=utf-8
 # Copyright 2026 The HY team.
-# Copyright 2023 The vLLM team.
+# Copyright 2023 The Sonar team.
 # Copyright 2022 EleutherAI and the HuggingFace Inc. team. All rights reserved.
 #
 # This code is based on EleutherAI's GPT-NeoX library and the GPT-NeoX
@@ -40,7 +40,6 @@ from sonar.distributed import (
     get_pp_group,
     get_tensor_model_parallel_world_size,
 )
-from sonar.logger import init_logger
 from sonar.model_executor.layers.activation import SiluAndMul
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.fused_moe import (
@@ -78,8 +77,6 @@ from .utils import (
     make_layers,
     maybe_prefix,
 )
-
-logger = init_logger(__name__)
 
 
 class HYV3FeedForward(nn.Module):
@@ -434,6 +431,7 @@ class HYV3Model(nn.Module, MixtureOfExperts):
         self.embed_tokens = VocabParallelEmbedding(
             config.vocab_size,
             config.hidden_size,
+            prefix=maybe_prefix(prefix, "embed_tokens"),
         )
 
         self.start_layer, self.end_layer, self.layers = make_layers(

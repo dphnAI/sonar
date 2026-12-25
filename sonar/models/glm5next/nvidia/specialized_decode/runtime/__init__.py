@@ -1,13 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""GLM-5.3-Flash specialized decode: a decode executor over the stock backbone for
-GB300 TP4, enabled by default; `decode_backend=stock` disables it.
+"""GLM-5.3-Flash specialized decode.
+
+Supported Blackwell and Hopper deployments use specialized decode by default.
+`decode_backend=stock` disables specialized decode.
 """
 
 from dataclasses import dataclass
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DecodeConfig:
     max_context: int
     # Tokens per request in a verify step (1 + draft tokens; 1 without speculation).
@@ -27,29 +29,21 @@ def specialized_decode_config(sonar_config) -> DecodeConfig | None:
         return None
     if backend not in ("auto", "latency_specialized"):
         raise ValueError("Supported decode_backend values are auto/stock/latency_specialized")
-    reasons = unsupported(sonar_config)
+    from ..policy import platform_policy, unsupported_platform
+
+    policy = dict(extra.get("policy", {}))
+    reasons = _unsupported_deployment(sonar_config) + unsupported_platform(sonar_config, policy)
     if reasons:
         if backend == "auto":
             return None
         raise ValueError("GLM-5.3-Flash specialized decode does not support " + "; ".join(reasons))
+    policy = platform_policy(sonar_config, policy, strict=backend == "latency_specialized")
     spec = sonar_config.speculative_config
     return DecodeConfig(
         max_context=sonar_config.model_config.max_model_len,
         q=1 + spec.num_speculative_tokens if spec is not None else 1,
         capture_sizes=tuple(sonar_config.compilation_config.cudagraph_capture_sizes or ()),
-        policy=tuple(extra.get("policy", {}).items()),
-    )
-
-
-def kda_dtypes(sonar_config):
-    """(conv, recurrent) KDA state dtypes the deployment's cache config selects."""
-    from sonar.model_executor.layers.mamba.mamba_utils import MambaStateDtypeCalculator
-
-    cache = sonar_config.cache_config
-    return MambaStateDtypeCalculator.kda_state_dtype(
-        sonar_config.model_config.dtype,
-        cache.mamba_cache_dtype,
-        cache.mamba_ssm_cache_dtype,
+        policy=tuple(policy.items()),
     )
 
 
@@ -78,21 +72,17 @@ GEOMETRY = {
 }
 
 
-def unsupported(sonar_config) -> list[str]:
-    """Every reason this deployment cannot run the specialized decode."""
+def _unsupported_deployment(sonar_config) -> list[str]:
+    """Deployment restrictions common to all specialized decode policies."""
     import torch
 
     from sonar.config import CompilationMode, CUDAGraphMode
-    from sonar.platforms import current_platform
     from sonar.utils.import_utils import has_cutedsl
-    from sonar.v1.attention.backends.registry import AttentionBackendEnum
 
     parallel, spec = sonar_config.parallel_config, sonar_config.speculative_config
-    model, cache = sonar_config.model_config, sonar_config.cache_config
+    model = sonar_config.model_config
     quant = sonar_config.quant_config
-    attention = sonar_config.attention_config
-    backend = attention.backend_per_kind.get("mla_attention", attention.backend)
-    text = sonar_config.model_config.hf_text_config
+    text = model.hf_text_config
     geometry = [
         f"{name}={getattr(text, name, None)} (expects {value})"
         for name, value in GEOMETRY.items()
@@ -100,8 +90,8 @@ def unsupported(sonar_config) -> list[str]:
     ]
     compilation = sonar_config.compilation_config
     graphs = compilation.cudagraph_mode
+    tp_sizes = (4, 8)
     checks = (
-        (not current_platform.is_device_capability_family(100), "this GPU (SM100/103)"),
         (not has_cutedsl(), "missing CuTe DSL"),
         (model.dtype != torch.bfloat16, "activation dtypes other than BF16"),
         (
@@ -113,7 +103,7 @@ def unsupported(sonar_config) -> list[str]:
         ),
         (bool(geometry), "this model geometry: " + ", ".join(geometry)),
         (not getattr(text, "mhc", False), "checkpoints without mHC"),
-        (parallel.tensor_parallel_size != 4, "TP other than 4"),
+        (parallel.tensor_parallel_size not in tp_sizes, f"TP outside {tp_sizes}"),
         (parallel.pipeline_parallel_size != 1, "pipeline parallelism"),
         (parallel.data_parallel_size != 1, "data parallelism"),
         (parallel.enable_expert_parallel, "expert parallelism"),
@@ -130,30 +120,15 @@ def unsupported(sonar_config) -> list[str]:
             graphs is None or graphs.decode_mode() != CUDAGraphMode.FULL,
             "deployments without FULL decode CUDA graphs (e.g. enforce-eager)",
         ),
-        (
-            cache.cache_dtype not in ("fp8", "fp8_e4m3"),
-            "KV cache dtypes other than FP8 E4M3",
-        ),
-        (bool(cache.kv_cache_dtype_skip_layers), "mixed KV cache dtypes"),
-        (
-            backend not in (None, AttentionBackendEnum.FLASHINFER_MLA_SPARSE),
-            "attention backends other than FLASHINFER_MLA_SPARSE",
-        ),
-        (attention.hisparse_config is not None, "HiSparse"),
         (spec is not None and spec.method != "mtp", "speculative methods but MTP"),
         (
             spec is not None and spec.num_speculative_tokens > 7,
             "more than 7 speculative tokens",
         ),
-        # The KDA decode keeps a BF16 conv state and an FP32 recurrent state in place;
-        # it maintains neither other cache dtypes nor ReplaySSM / RecoverSSM records.
+        # The KDA decode reads its projection weights directly as BF16.
         (
-            kda_dtypes(sonar_config) != (torch.bfloat16, torch.float32),
-            ("KDA cache dtypes other than a BF16 conv state and an FP32 recurrent state (mamba cache dtype)"),
-        ),
-        (
-            sonar_config.cache_config.use_replayssm or sonar_config.cache_config.use_kda_recoverssm,
-            "ReplaySSM / RecoverSSM (--use-replayssm)",
+            getattr(quant, "online_quantization_config", None) is not None,
+            "online quantization (--quantization-config)",
         ),
     )
     return [reason for failed, reason in checks if failed]

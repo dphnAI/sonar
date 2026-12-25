@@ -163,7 +163,6 @@ def _base_serve_args(
     all2all_backend: str = DEFAULT_ALL2ALL_BACKEND,
 ) -> list[str]:
     args = [
-        "--trust-remote-code",
         "--tensor-parallel-size",
         "1",
         "--gpu-memory-utilization",
@@ -217,12 +216,13 @@ def _base_serve_args(
             id="cuda_graphs_heavy",
         ),
         pytest.param(False, "heavy", "nixl_ep", id="cuda_graphs_heavy_nixl_ep"),
+        pytest.param(False, "heavy", "mooncake_ep", id="cuda_graphs_heavy_mooncake_ep"),
     ],
 )
 @multi_gpu_test(num_gpus=4)
 def test_elastic_ep_scaling(enforce_eager: bool, traffic_mode: str, all2all_backend: str):
     from sonar.distributed.eplb.eplb_communicator import has_nixl
-    from sonar.utils.import_utils import has_nixl_ep
+    from sonar.utils.import_utils import has_mooncake_ep, has_nixl_ep
 
     if not has_nixl():
         pytest.skip("Async EPLB with elastic EP requires NIXL (not installed)")
@@ -230,11 +230,23 @@ def test_elastic_ep_scaling(enforce_eager: bool, traffic_mode: str, all2all_back
         pytest.skip("Elastic EP with NIXL is not supported on XPU")
     if all2all_backend == "nixl_ep" and not has_nixl_ep():
         pytest.skip("NIXL EP is not installed")
+    if all2all_backend == "mooncake_ep" and not has_mooncake_ep():
+        pytest.skip("Mooncake EP is not installed")
 
     initial_dp_size = int(os.getenv("SONAR_TEST_ELASTIC_EP_INITIAL_DP", "2"))
     target_dp_size = int(os.getenv("SONAR_TEST_ELASTIC_EP_TARGET_DP", "4"))
     assert target_dp_size > initial_dp_size
     sonar_serve_args = _base_serve_args(initial_dp_size, target_dp_size, enforce_eager, all2all_backend)
+
+    if traffic_mode == "light":
+        # Exercise tiering startup while rank 0 continues serving.
+        sonar_serve_args += [
+            "--kv-transfer-config.kv_connector=OffloadingConnector",
+            "--kv-transfer-config.kv_role=kv_both",
+            "--kv-transfer-config.kv_connector_extra_config.spec_name",
+            "TieringOffloadingSpec",
+            "--kv-transfer-config.kv_connector_extra_config.cpu_bytes_to_use=64M",
+        ]
 
     with RemoteOpenAIServer(
         MODEL_NAME,
