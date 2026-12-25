@@ -22,8 +22,6 @@ mod seed_oss;
 mod step5;
 #[cfg(any(test, feature = "test-util"))]
 pub mod test_utils;
-use crate::utils;
-
 use std::collections::{BTreeMap, btree_map};
 
 pub use arguments::JsonStyle;
@@ -48,7 +46,6 @@ pub use qwen_coder::Qwen3CoderToolParser;
 pub use seed_oss::SeedOssToolParser;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use sonar_tokenizer::{DecodedText, DynTokenizer};
 pub use step5::Step5ToolParser;
 use sonar_tokenizer::{DecodedText, DynTokenizer};
 use xgrammar_structural_tag::ToolChoice;
@@ -57,6 +54,7 @@ use xgrammar_structural_tag::format::Format;
 use xgrammar_structural_tag::tool::{AllowedToolsMode, ToolChoiceValue};
 
 use crate::output_grammar::{self, OutputGrammarContext, ToolStrictLevel};
+use crate::utils;
 
 /// One function-style tool made available to the model.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

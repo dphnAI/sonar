@@ -3114,43 +3114,6 @@ async fn server_load(app: &axum::Router) -> u64 {
     value["server_load"].as_u64().expect("server_load")
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[serial]
-async fn capacity_requires_auth_and_preserves_unknown_cache() {
-    let (mut app, _engine_task) = test_app_with_api_keys(vec!["secret".to_string()]).await;
-    let response = app
-        .call(Request::builder().uri("/v1/capacity").body(Body::empty()).unwrap())
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
-    let response = app
-        .call(
-            Request::builder()
-                .uri("/v1/capacity")
-                .header("Authorization", "Bearer secret")
-                .body(Body::empty())
-                .unwrap(),
-        )
-        .await
-        .unwrap();
-    assert_eq!(response.status(), StatusCode::OK);
-    let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
-    let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    let ready = default_ready_response();
-    assert_eq!(
-        value,
-        json!({
-            "schema_version": 1, "scope": "connected_engines", "engines": [{
-                "dp_rank": ready.data_parallel_rank,
-                "max_model_len": ready.max_model_len,
-                "max_num_seqs": ready.max_num_seqs,
-                "kv_cache_capacity_tokens": null,
-                "estimated_concurrency_at_max_model_len": null,
-            }]
-        })
-    );
-}
-
 async fn health_status(app: &axum::Router) -> (StatusCode, Bytes) {
     let response = app
         .clone()
@@ -7807,6 +7770,14 @@ async fn render_reads_file_urls_only_under_allowed_local_media_path() {
         "{message}"
     );
 
+    #[cfg(unix)]
+    {
+        let link = root.join("linked.png");
+        std::os::unix::fs::symlink(base.join("outside.png"), &link).unwrap();
+        let (status, result) = render(&format!("file://{}", link.display())).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{result}");
+    }
+
     // Without the flag no local file is read.
     let (status, result) = post_json(
         &mut multimodal_render_app(),
@@ -9133,11 +9104,12 @@ async fn non_stream_chat_rejects_media_outside_allowed_media_domains() {
         b"engine-openai-mm-domain",
         default_stream_output_specs(),
         Arc::new(FakeChatBackend::with_multimodal_model_info(
-            qwen_multimodal_model_info_with(
+            qwen_multimodal_model_info_with_options(
                 std::collections::HashMap::new(),
+                Default::default(),
                 &sonar_chat::multimodal::MediaAccess {
                     allowed_domains: Some(vec!["images.example.com".to_string()]),
-                    allowed_local_media_path: None,
+                    ..Default::default()
                 },
             ),
         )),
@@ -19178,11 +19150,364 @@ async fn log_outputs_disabled_logs_nothing() {
     assert_eq!(logs, "");
 }
 
-/// Serve the OpenAI routes against a mock engine that expects the engine
-/// requests of one request's choices, one per entry of `outputs`, and
-/// finishes choice `i` with `outputs[i]`, counting choices by prompt (external
-/// request ID), then by sample. The receiver yields the engine requests the
-/// engine received, in arrival order.
+async fn test_dphn_app(
+    output_specs: Vec<(Vec<u32>, Option<EngineCoreFinishReason>)>,
+    choices: usize,
+    fail_proof: bool,
+) -> (axum::Router, MockEngineTask) {
+    let expected_ids: Vec<u32> =
+        output_specs.iter().flat_map(|(ids, _)| ids.iter().copied()).collect();
+    let mut ready = default_ready_response();
+    ready.dphn_network_enabled = true;
+    let (mut state, engine_task) = test_admin_state_with_backend_and_engine_script(
+        ready,
+        Arc::new(FakeChatBackend::with_model_id("Qwen/Qwen3-0.6B")),
+        |state| state,
+        move |dealer, push| {
+            boxed_test_future(async move {
+                // Barrier: no choice can finish until every choice has been submitted.
+                let mut requests = Vec::with_capacity(choices);
+                let mut expected_proofs = BTreeSet::new();
+                for _ in 0..choices {
+                    let add = recv_engine_message(dealer).await;
+                    assert_eq!(add[0].as_ref(), &[0x00]);
+                    let request: EngineCoreRequest =
+                        rmp_serde::from_slice(&add[1]).expect("request");
+                    let index: usize =
+                        request.request_id.rsplit('/').next().unwrap().parse().unwrap();
+                    assert!(index < choices);
+                    assert!(expected_proofs.insert(request.request_id.clone()));
+                    requests.push(request);
+                }
+                // Reverse engine output order to exercise global choice-index preservation.
+                for request in requests.into_iter().rev() {
+                    send_outputs(
+                        push,
+                        engine_outputs_for_request(&request.request_id, output_specs.clone()),
+                    )
+                    .await;
+                }
+                let mut calls = Vec::with_capacity(choices);
+                for _ in 0..choices {
+                    let utility = recv_engine_message(dealer).await;
+                    assert_eq!(utility[0].as_ref(), &[0x03]);
+                    let payload = decode_value(&utility[1]).expect("utility");
+                    let payload = payload.as_array().expect("utility array");
+                    assert_eq!(payload[2], Value::from("dphn_prove"));
+                    let args = payload[3].as_array().expect("utility args");
+                    assert!(expected_proofs.remove(args[0].as_str().unwrap()));
+                    assert_eq!(args[1], Value::from("test-nonce"));
+                    assert_eq!(args[2], rmpv::ext::to_value(&expected_ids).unwrap());
+                    calls.push(payload[1].as_u64().unwrap());
+                }
+                assert!(expected_proofs.is_empty());
+                // Second barrier: consumers must finalize concurrently, not one by one.
+                for call_id in calls.into_iter().rev() {
+                    let outputs = if fail_proof {
+                        UtilityCallOutput {
+                            output: UtilityOutput {
+                                call_id: call_id.into(),
+                                failure_message: Some("receipt unavailable".to_string()),
+                                result: None,
+                            },
+                            ..Default::default()
+                        }
+                        .into()
+                    } else {
+                        utility_outputs(
+                            call_id,
+                            utility_result_value(vec![json!({
+                                "rank": 0, "dp_rank": 0, "worker_id": "test-worker/dp/0/rank/0",
+                                "proof": "opaque-weight-only-envelope"
+                            })]),
+                        )
+                    };
+                    send_outputs(push, outputs).await;
+                }
+            })
+        },
+    )
+    .await;
+    let state_mut = Arc::get_mut(&mut state).expect("unshared mock state");
+    // Scale-out on: `/inference/v1/generate` is then registered and must still be refused.
+    state_mut.api_server_options.enable_scale_out = true;
+    state_mut.dphn_network_config = Some(crate::DphnNetworkConfig {
+        public_key: "test-public-key".to_string(),
+        worker_id: "test-worker".to_string(),
+        model_manifest_id: "test-manifest".to_string(),
+        ..Default::default()
+    });
+    (build_router(state), engine_task)
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial]
+async fn dphn_batched_completions_require_nonce_and_attach_each_choice() {
+    for stream in [false, true] {
+        let (mut app, engine_task) = test_dphn_app(default_stream_output_specs(), 4, false).await;
+        let body = json!({"prompt": ["first", "second"], "n": 2, "stream": stream});
+        let missing = app
+            .call(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/completions")
+                    .header("content-type", "application/json")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(missing.status(), StatusCode::BAD_REQUEST);
+        for path in [
+            "/inference/v1/generate",
+            "/v1/responses",
+            "/v1/embeddings",
+            "/pooling",
+            "/v1/decisions",
+            "/v1/systemone",
+        ] {
+            let response = app
+                .call(
+                    Request::builder()
+                        .method("POST")
+                        .uri(path)
+                        .header("content-type", "application/json")
+                        .body(Body::from("{}"))
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{path}");
+        }
+        let rpc = app
+            .call(
+                Request::builder()
+                    .method("POST")
+                    .uri("/collective_rpc")
+                    .header("content-type", "application/json")
+                    .body(Body::from("{}"))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rpc.status(), StatusCode::NOT_FOUND);
+        let response = app
+            .call(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/completions")
+                    .header("content-type", "application/json")
+                    .header("x-dphn-proof-nonce", "test-nonce")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let payloads = if stream {
+            let body = String::from_utf8(bytes.to_vec()).unwrap();
+            assert!(body.contains("data: [DONE]"));
+            sse_json_payloads(&body)
+        } else {
+            vec![serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()]
+        };
+        let mut completed: Vec<_> = payloads
+            .iter()
+            .flat_map(|p| p["choices"].as_array().unwrap())
+            .filter(|c| c.get("finish_reason").is_some_and(|v| !v.is_null()))
+            .collect();
+        assert_eq!(completed.len(), 4);
+        completed.sort_by_key(|choice| choice["index"].as_u64().unwrap());
+        for (index, choice) in completed.iter().enumerate() {
+            let proof = &choice["x_dphn_proof"];
+            assert_eq!(choice["index"], index);
+            assert_eq!(proof["version"], 2);
+            assert_eq!(proof["nonce"], "test-nonce");
+            assert_eq!(proof["output_token_ids"], json!([104, 105, 33]));
+            assert!(proof["request_id"].as_str().unwrap().ends_with(&format!("/choice/{index}")));
+            assert_eq!(proof["proofs"][0]["worker_id"], "test-worker/dp/0/rank/0");
+        }
+        engine_task.await.expect("proof engine");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial]
+async fn dphn_chat_preserves_raw_ids_through_reasoning_and_tool_parsing() {
+    let specs = weather_tool_call_output_specs();
+    let expected: Vec<u32> = specs.iter().flat_map(|(ids, _)| ids.iter().copied()).collect();
+    for stream in [false, true] {
+        let (mut app, engine_task) = test_dphn_app(specs.clone(), 1, false).await;
+        let rejected = app
+            .call(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/chat/completions")
+                    .header("content-type", "application/json")
+                    .header("x-dphn-proof-nonce", "test-nonce")
+                    .body(Body::from(
+                        json!({
+                            "messages": [{"role": "user", "content": "weather?"}],
+                            "stream": stream, "include_reasoning": false,
+                        })
+                        .to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(rejected.status(), StatusCode::BAD_REQUEST);
+        let error = to_bytes(rejected.into_body(), usize::MAX).await.unwrap();
+        assert!(std::str::from_utf8(&error).unwrap().contains("include_reasoning=false"));
+        let response = app.call(Request::builder().method("POST").uri("/v1/chat/completions")
+            .header("content-type", "application/json").header("x-dphn-proof-nonce", "test-nonce")
+            .body(Body::from(json!({
+                "messages": [{"role": "user", "content": "weather?"}],
+                "stream": stream, "include_reasoning": true,
+                "tools": [{"type": "function", "function": {
+                    "name": "get_weather", "parameters": {"type": "object", "properties": {}}
+                }}]
+            }).to_string())).unwrap()).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let payloads = if stream {
+            sse_json_payloads(std::str::from_utf8(&bytes).unwrap())
+        } else {
+            vec![serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()]
+        };
+        let terminal = payloads
+            .iter()
+            .flat_map(|p| p["choices"].as_array().unwrap())
+            .find(|c| c.get("finish_reason").is_some_and(|v| !v.is_null()))
+            .unwrap();
+        assert_eq!(
+            terminal["x_dphn_proof"]["output_token_ids"],
+            json!(expected)
+        );
+        engine_task.await.expect("proof engine");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial]
+async fn dphn_proof_failure_never_emits_successful_terminal_choice() {
+    for stream in [false, true] {
+        let (mut app, engine_task) = test_dphn_app(default_stream_output_specs(), 1, true).await;
+        let response = app
+            .call(
+                Request::builder()
+                    .method("POST")
+                    .uri("/v1/completions")
+                    .header("content-type", "application/json")
+                    .header("x-dphn-proof-nonce", "test-nonce")
+                    .body(Body::from(
+                        json!({"prompt": "hello", "stream": stream}).to_string(),
+                    ))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            response.status(),
+            if stream {
+                StatusCode::OK
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            }
+        );
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let body = std::str::from_utf8(&bytes).unwrap();
+        if stream {
+            assert!(!body.contains("[DONE]"));
+            let payloads = sse_json_payloads(body);
+            assert!(payloads.iter().any(|p| p.get("error").is_some()));
+            assert!(
+                !payloads
+                    .iter()
+                    .filter_map(|p| p["choices"].as_array())
+                    .flatten()
+                    .any(|c| c.get("finish_reason").is_some_and(|v| !v.is_null()))
+            );
+        }
+        engine_task.await.expect("proof engine");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial]
+async fn dphn_stream_submission_errors_are_http_errors_before_sse() {
+    let (mut app, engine_task) = test_dphn_app(default_stream_output_specs(), 1, false).await;
+    let prompt = vec![104_u32; default_ready_response().max_model_len as usize + 1];
+    let response = app
+        .call(
+            Request::builder()
+                .method("POST")
+                .uri("/v1/completions")
+                .header("content-type", "application/json")
+                .header("x-dphn-proof-nonce", "test-nonce")
+                .body(Body::from(
+                    json!({"prompt": prompt, "stream": true}).to_string(),
+                ))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::BAD_REQUEST);
+    assert!(
+        response
+            .headers()
+            .get("content-type")
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .starts_with("application/json")
+    );
+    engine_task.abort_and_join().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial]
+async fn dphn_rejects_greedy_sampling_with_multiple_choices_like_python() {
+    for (uri, body) in [
+        (
+            "/v1/completions",
+            json!({"prompt": "hello", "n": 2, "temperature": 0.0}),
+        ),
+        (
+            "/v1/chat/completions",
+            json!({"messages": [{"role": "user", "content": "hi"}], "n": 2, "temperature": 0.0}),
+        ),
+    ] {
+        let (mut app, engine_task) = test_dphn_app(default_stream_output_specs(), 2, false).await;
+        let response = app
+            .call(
+                Request::builder()
+                    .method("POST")
+                    .uri(uri)
+                    .header("content-type", "application/json")
+                    .header("x-dphn-proof-nonce", "test-nonce")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::BAD_REQUEST, "{uri}");
+        let bytes = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        assert!(
+            std::str::from_utf8(&bytes)
+                .unwrap()
+                .contains("n must be 1 when using greedy sampling, got 2."),
+            "{uri}"
+        );
+        engine_task.abort_and_join().await;
+    }
+}
+
+/// Serve the OpenAI routes against a mock engine that expects the child
+/// requests of one parallel-sampling request, one per entry of `outputs`, and
+/// finishes child `i` with `outputs[i]`. The receiver yields the child
+/// requests the engine received, in arrival order.
 async fn test_app_with_parallel_samples(
     outputs: Vec<Vec<(Vec<u32>, Option<EngineCoreFinishReason>)>>,
 ) -> (

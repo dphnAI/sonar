@@ -37,7 +37,6 @@ mod step3p5;
 use auto_impl::auto_impl;
 use thiserror::Error;
 use sonar_tokenizer::{DecodedText, DynTokenizer};
-use thiserror::Error;
 use xgrammar_structural_tag::format::Format;
 
 use crate::output_grammar::{self, OutputGrammarContext};

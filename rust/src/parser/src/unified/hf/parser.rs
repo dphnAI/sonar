@@ -23,6 +23,7 @@ use std::sync::Arc;
 
 use serde::Deserialize;
 use serde_json::{Map, Value};
+use thiserror_ext::AsReport as _;
 use sonar_tokenizer::{DecodedText, DynTokenizer, TokenAnchor, TokenAttribution};
 
 use super::pcre::MatchError;

@@ -12,6 +12,7 @@
 //! opaque tensor payloads before the request is handed to text generation.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -51,7 +52,6 @@ mod expand;
 mod image;
 mod input;
 mod item;
-mod local;
 mod models;
 pub(crate) mod preprocessed;
 mod registry;
@@ -142,6 +142,30 @@ pub struct MediaAccess {
     pub fetch_max_retries: u32,
 }
 
+impl MediaAccess {
+    /// Check that `allowed_local_media_path` names an existing directory, as
+    /// Python does at startup.
+    pub fn validate(&self) -> std::result::Result<(), String> {
+        let Some(path) = &self.allowed_local_media_path else {
+            return Ok(());
+        };
+        let shown = path.display();
+        match fs::metadata(path) {
+            Ok(metadata) if metadata.is_dir() => Ok(()),
+            Ok(_) => Err(format!(
+                "Invalid `--allowed-local-media-path`: The path {shown} must be a directory."
+            )),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(format!(
+                "Invalid `--allowed-local-media-path`: The path {shown} does not exist."
+            )),
+            Err(error) => Err(format!(
+                "Invalid `--allowed-local-media-path`: The path {shown} cannot be read: {}",
+                error.as_report()
+            )),
+        }
+    }
+}
+
 /// Resolved multimodal support for one loaded model.
 #[derive(Clone)]
 pub struct MultimodalModelInfo {
@@ -199,67 +223,6 @@ impl MmLimitSpec {
         match self {
             Self::Count(count) => Some(*count),
             Self::Options { count, .. } => *count,
-        }
-    }
-}
-
-/// Where request media may be loaded from, set by `--allowed-media-domains`
-/// and `--allowed-local-media-path`.
-///
-/// Remote media is also refused when its host names or resolves to a
-/// non-public address; this is checked on every redirect hop.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
-pub struct MediaAccess {
-    /// Host names remote media may be fetched from. `None` or an empty list
-    /// allows any host.
-    pub allowed_domains: Option<Vec<String>>,
-    /// Directory that `file://` media must resolve under. `None` refuses
-    /// local files.
-    pub allowed_local_media_path: Option<PathBuf>,
-}
-
-impl MediaAccess {
-    /// Check that `allowed_local_media_path` names an existing directory, as
-    /// Python does at startup.
-    pub fn validate(&self) -> std::result::Result<(), String> {
-        let Some(path) = &self.allowed_local_media_path else {
-            return Ok(());
-        };
-        let shown = path.display();
-        match fs::metadata(path) {
-            Ok(metadata) if metadata.is_dir() => Ok(()),
-            Ok(_) => Err(format!(
-                "Invalid `--allowed-local-media-path`: The path {shown} must be a directory."
-            )),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Err(format!(
-                "Invalid `--allowed-local-media-path`: The path {shown} does not exist."
-            )),
-            Err(error) => Err(format!(
-                "Invalid `--allowed-local-media-path`: The path {shown} cannot be read: {}",
-                error.as_report()
-            )),
-        }
-    }
-
-    /// The local media directory with symlinks and `..` resolved, the root
-    /// that `file://` media is confined to.
-    fn local_media_root(&self) -> Result<Option<Arc<Path>>> {
-        let Some(path) = &self.allowed_local_media_path else {
-            return Ok(None);
-        };
-        let root = fs::canonicalize(path).map_err(|error| {
-            let (path, error) = (path.display(), error.as_report());
-            multimodal!("invalid `--allowed-local-media-path` {path}: {error}")
-        })?;
-        Ok(Some(Arc::from(root)))
-    }
-
-    /// The connector checks remote hosts; `file://` media never reaches it
-    /// (see `local`).
-    fn connector_config(&self) -> MediaConnectorConfig {
-        MediaConnectorConfig {
-            allowed_domains: self.allowed_domains.clone(),
-            ..MediaConnectorConfig::default()
         }
     }
 }
@@ -1894,7 +1857,6 @@ mod tests {
             PreProcessorConfig::default(),
             PreProcessorConfig::default(),
             limit_mm_per_prompt,
-            media_access,
         )
     }
 
@@ -1914,13 +1876,7 @@ mod tests {
         config: serde_json::Value,
         tokenizer: TestTokenizer,
     ) -> MultimodalModelInfo {
-        test_info_with_limits(
-            model_type,
-            config,
-            tokenizer,
-            HashMap::new(),
-            &MediaAccess::default(),
-        )
+        test_info_with_limits(model_type, config, tokenizer, HashMap::new())
     }
 
     fn llama4_info() -> MultimodalModelInfo {
@@ -1945,6 +1901,62 @@ mod tests {
 
     pub(super) fn qwen3_vl_info() -> MultimodalModelInfo {
         test_info("qwen3_vl", qwen3_vl_config(), qwen3_vl_tokenizer())
+    }
+
+    #[tokio::test]
+    async fn from_paths_resolves_image_config_from_processor_config() {
+        let dir = tempfile::tempdir().unwrap();
+        let config_path = dir.path().join("config.json");
+        std::fs::write(
+            &config_path,
+            serde_json::json!({
+                "model_type": "qwen3_vl",
+                "image_token_id": QWEN3_IMAGE_PAD_ID,
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let processor_config_path = dir.path().join("processor_config.json");
+        std::fs::write(
+            &processor_config_path,
+            r#"{"image_processor":{"size":{"shortest_edge":64}}}"#,
+        )
+        .unwrap();
+
+        let info = MultimodalModelInfo::from_paths(
+            "qwen3-vl-test".to_string(),
+            Some("qwen3_vl".to_string()),
+            MultimodalConfigFiles {
+                config: Some(&config_path),
+                processor_config: Some(&processor_config_path),
+                ..Default::default()
+            },
+            Arc::new(qwen3_vl_tokenizer()),
+            Default::default(),
+            &HashMap::new(),
+            &MediaAccess::default(),
+            &models::test_helpers::builtin(),
+        )
+        .unwrap()
+        .unwrap();
+
+        let media = MediaContentPart::ImageUrl {
+            url: "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=".to_string().into(),
+            detail: None,
+            uuid: None,
+            max_long_side_pixel: None,
+        };
+        let mut token_ids = vec![QWEN3_IMAGE_PAD_ID];
+        let features = info
+            .prepare_multimodal(vec![media], &mut token_ids, ModelDtype::Float32, None, None)
+            .await
+            .unwrap();
+
+        // A one-pixel image rounds up to one merged patch with the configured
+        // minimum; the default minimum of 65,536 pixels would produce 64.
+        assert_eq!(features.len(), 1);
+        assert_eq!(features[0].mm_position.length, 1);
+        assert_eq!(token_ids, vec![QWEN3_IMAGE_PAD_ID]);
     }
 
     /// Renderer producing one `<|image_pad|>` placeholder for the request's
@@ -2158,7 +2170,6 @@ mod tests {
             video_config,
             PreProcessorConfig::default(),
             HashMap::new(),
-            &MediaAccess::default(),
         )
         .unwrap()
         .expect("GLM-5.3-Flash multimodal support")
@@ -2258,6 +2269,7 @@ mod tests {
         // defaults.
         assert_eq!(llama4_info().video_sampling_policy(), None);
     }
+
     #[test]
     fn qwen3_vl_resolves_image_and_video_support() {
         let info = qwen3_vl_info();
@@ -2400,7 +2412,6 @@ mod tests {
             PreProcessorConfig::default(),
             PreProcessorConfig::default(),
             HashMap::new(),
-            &MediaAccess::default(),
         )
         .unwrap()
         .expect("Nemotron-H Omni multimodal support")
@@ -3584,84 +3595,7 @@ mod tests {
             qwen3_vl_config(),
             qwen3_vl_tokenizer(),
             limit_mm_per_prompt,
-            &MediaAccess::default(),
         )
-    }
-
-    fn qwen3_vl_info_with_media_access(media_access: MediaAccess) -> MultimodalModelInfo {
-        test_info_with_limits(
-            "qwen3_vl",
-            qwen3_vl_config(),
-            qwen3_vl_tokenizer(),
-            HashMap::new(),
-            &media_access,
-        )
-    }
-
-    async fn prepare_image_url(info: &MultimodalModelInfo, url: String) -> Result<MmFeatures> {
-        let media = MediaContentPart::ImageUrl {
-            url,
-            detail: None,
-            uuid: None,
-            max_long_side_pixel: None,
-        };
-        let mut token_ids = vec![QWEN3_IMAGE_PAD_ID];
-        info.prepare_multimodal(vec![media], &mut token_ids, ModelDtype::Float32, None)
-            .await
-    }
-
-    /// The allow-list is checked by name before any lookup or connection, so
-    /// neither case needs the network.
-    #[tokio::test]
-    async fn allowed_media_domains_refuse_other_hosts() {
-        let info = qwen3_vl_info_with_media_access(MediaAccess {
-            allowed_domains: Some(vec![
-                "images.example.com".to_string(),
-                "127.0.0.1".to_string(),
-            ]),
-            allowed_local_media_path: None,
-        });
-
-        let error = prepare_image_url(&info, "https://evil.example/a.png".to_string())
-            .await
-            .unwrap_err()
-            .to_report_string();
-        assert!(
-            error.contains("media domain 'evil.example' is not in the allow list"),
-            "{error}"
-        );
-
-        // An allowed host passes the name check and reaches the address
-        // policy, which refuses loopback.
-        let error = prepare_image_url(&info, "http://127.0.0.1/a.png".to_string())
-            .await
-            .unwrap_err()
-            .to_report_string();
-        assert!(!error.contains("allow list"), "{error}");
-        assert!(error.contains("media host '127.0.0.1'"), "{error}");
-    }
-
-    #[tokio::test]
-    async fn allowed_local_media_path_serves_file_urls_under_it() {
-        use base64::Engine as _;
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("image.png");
-        let png = base64::engine::general_purpose::STANDARD
-            .decode("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=")
-            .unwrap();
-        std::fs::write(&path, png).unwrap();
-        let url = url::Url::from_file_path(&path).unwrap().to_string();
-
-        let info = qwen3_vl_info_with_media_access(MediaAccess {
-            allowed_domains: None,
-            allowed_local_media_path: Some(dir.path().to_path_buf()),
-        });
-        let features = prepare_image_url(&info, url.clone()).await.unwrap();
-        assert_eq!(features.len(), 1);
-
-        let error = prepare_image_url(&qwen3_vl_info(), url).await.unwrap_err();
-        assert!(error.is_request_validation_error(), "{error:?}");
     }
 
     #[test]

@@ -48,7 +48,7 @@ services, add `--grpc-port`. The HTTP listener remains on `--port`:
 
 ```bash
 SONAR_USE_RUST_FRONTEND=1 sonar serve Qwen/Qwen3-0.6B \
-  --host 127.0.0.1 --port 8000 --grpc-port 50051
+  --host 127.0.0.1 --port 2242 --grpc-port 50051
 ```
 
 The gRPC listener binds on `--host` like HTTP, or on `127.0.0.1` when HTTP uses
@@ -59,14 +59,12 @@ This also works with Python-supervised hybrid data parallelism. It requires a
 frontend process and cannot be combined with `--headless` or
 `--data-parallel-multi-port-external-lb`.
 
-The separate `sonar serve MODEL --grpc --port 50051` command launches the Python
-SMG `SonarEngine` gRPC server in place of HTTP. The Rust listener exposes the
+The Rust listener exposes the
 `sonar.Inference`, `sonar.Control`, and `sonar.KvEvents` services alongside HTTP.
 `sonar.KvEvents` streams the KV cache events of engines started with
-`--kv-events-config`; see [the protocol notes](proto/README.md#kv-cache-events). These are different
-gRPC APIs; `--grpc` and `--grpc-port` are mutually exclusive.
+`--kv-events-config`. See [the protocol notes](proto/README.md#kv-cache-events).
 
-### Sonar sampling and capacity
+### Sonar sampling
 
 The OpenAI chat/completion endpoints and gRPC generation requests preserve Sonar
 samplers, including dynamic temperature, DRY, XTC, top-a, tail-free, typical,
@@ -75,10 +73,6 @@ gRPC groups them in `GenerateRequest.sonar_sampling`. Omitted values use the
 Python engine's defaults. DRY string breakers are tokenized before submission.
 The engine's per-request phrase retry metadata remains in `extra_args`; it does
 not change the positional engine-output protocol.
-
-`GET /v1/capacity` reports initialized KV-cache and scheduler capacity for every
-connected data-parallel rank. It uses the same API-key authentication as the
-other inference routes, and supports the frontend's HTTP/TLS configuration.
 
 ### gRPC health checks
 
@@ -139,7 +133,7 @@ To build the `sonar-rs` in isolation:
 
 ### Hybrid and External DP Load Balancing
 
-Like `sonar serve` (see [Data Parallel Deployment](../docs/serving/data_parallel_deployment.md)), `sonar-rs serve` can run one Rust frontend per node that serves only the node's data parallel ranks, with an upstream load balancer spreading requests across nodes. Every node passes the global `--data-parallel-size`, the address of the node that owns rank 0 as `--data-parallel-address`, and the same explicit `--data-parallel-rpc-port`, because all engines join the handshake of the rank-0 frontend. For MoE models, the rank-0 frontend also runs the DP coordinator.
+Like `sonar serve`, `sonar-rs serve` can run one Rust frontend per node that serves only the node's data parallel ranks, with an upstream load balancer spreading requests across nodes. Every node passes the global `--data-parallel-size`, the address of the node that owns rank 0 as `--data-parallel-address`, and the same explicit `--data-parallel-rpc-port`, because all engines join the handshake of the rank-0 frontend. For MoE models, the rank-0 frontend also runs the DP coordinator.
 
 ```bash
 # Node 0: ranks 0-1
@@ -232,7 +226,7 @@ Tool-call and reasoning parsers use model-based auto-detection by default. Use
 unified parsers require the same selection for both options.
 
 ```bash
-curl http://127.0.0.1:8000/v1/chat/completions/render \
+curl http://127.0.0.1:2242/v1/chat/completions/render \
   -H "Content-Type: application/json" \
   -d '{
     "model": "Qwen/Qwen3-32B",
@@ -247,7 +241,7 @@ After either full-frontend startup path, you can use any OpenAI-compatible
 client against the inference endpoints:
 
 ```bash
-curl http://127.0.0.1:8000/v1/chat/completions \
+curl http://127.0.0.1:2242/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "Qwen/Qwen3-0.6B",

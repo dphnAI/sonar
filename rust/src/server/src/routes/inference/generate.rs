@@ -24,9 +24,6 @@ use sonar_text::{
     CollectedTextOutput, DecodedLogprobs, DecodedPositionLogprobs, DecodedTextEvent, Finished,
     SampledDelta, TextOutputStream, TextOutputStreamExt as _,
 };
-use thiserror_ext::AsReport as _;
-use tracing::{error, info};
-use tracing_futures::Instrument as _;
 
 use self::convert::{ResponseOptions, prepare_generate_request};
 pub(crate) use self::features::{MmPayload, MultiModalFeatures};

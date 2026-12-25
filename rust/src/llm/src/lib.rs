@@ -402,18 +402,6 @@ impl EngineCoreLlm {
         Ok(streams)
     }
 
-    /// Submit one tokenized pooling request and return its output stream.
-    pub async fn encode(&self, req: EncodeRequest) -> Result<GenerateOutputStream> {
-        let prepared = req.prepare(self.randomize_request_id)?;
-        self.submit(
-            prepared.engine_request,
-            &prepared.prompt_token_ids,
-            None,
-            None,
-        )
-        .await
-    }
-
     /// Submit one prepared engine request and track it until its stream drops.
     async fn submit(
         &self,

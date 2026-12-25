@@ -9,12 +9,13 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use serde_with::{DefaultOnNull, SerializeDisplay};
+use sonar_chat::ChatDocument;
+use sonar_engine_core_client::protocol::multimodal::MmModality;
 use sonar_engine_core_client::protocol::sampling::{
     RepetitionDetectionParams, SonarSamplingParams,
 };
 use sonar_llm::WeightVersionSpan;
 use sonar_text::TruncationSide;
-use validator::Validate;
 
 use crate::routes::inference::generate::MmPayload;
 use crate::routes::openai::utils::metrics::{PerRequestMetrics, StreamPerRequestMetrics};

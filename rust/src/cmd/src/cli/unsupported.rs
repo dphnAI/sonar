@@ -221,11 +221,6 @@ pub struct TopLevelUnsupportedArgs {
     /// options: https://docs.vllm.ai/en/latest/configuration/serve_args.html
     #[arg(long)]
     pub config: Option<Unsupported>,
-
-    /// Launch a gRPC server instead of the HTTP OpenAI-compatible server.
-    /// Requires sonar[grpc] from the Sonar wheel index.
-    #[arg(long, default_missing_value = "true", num_args = 0..=1)]
-    pub grpc: Option<Unsupported>,
 }
 
 /// Frontend-owned Python engine arguments that `sonar-rs` recognizes but does

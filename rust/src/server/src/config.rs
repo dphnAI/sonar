@@ -447,6 +447,14 @@ pub struct ServerConfig {
     /// Optional maximum number of top log probabilities accepted by the
     /// frontend. `None` delegates to the text layer default.
     pub max_logprobs: Option<i32>,
+    /// Explicit opt-in for sampled runtime-weight receipts.
+    #[educe(Debug(ignore))]
+    #[serde(skip_serializing)]
+    pub dphn_network: bool,
+    /// Resolved public configuration, absent unless explicitly enabled.
+    #[educe(Debug(ignore))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dphn_network_config: Option<crate::DphnNetworkConfig>,
     /// HTTP/API-server behavior switches.
     pub api_server_options: ApiServerOptions,
     /// What `system_fingerprint` reports on chat and completion responses.
@@ -520,20 +528,21 @@ pub struct EngineCoreConfig {
     /// Profiler mode that registers `/start_profile` and `/stop_profile`
     /// routes when present.
     pub profiler: Option<String>,
-    /// Explicit opt-in for sampled runtime-weight receipts.
-    #[educe(Debug(ignore))]
-    #[serde(skip_serializing)]
-    pub dphn_network: bool,
-    /// Resolved public configuration, absent unless explicitly enabled.
-    #[educe(Debug(ignore))]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dphn_network_config: Option<crate::DphnNetworkConfig>,
 }
 
 impl ServerConfig {
     /// Validate frontend configuration that can be checked before engine
     /// startup, resolving names against `registry`.
     pub fn validate(&self, registry: &ModelRegistry) -> Result<()> {
+        if self.dphn_network != self.dphn_network_config.is_some() {
+            bail!("dphn-network requires explicit opt-in and resolved configuration");
+        }
+        if let Some(config) = &self.dphn_network_config {
+            config.validate()?;
+            if self.grpc_listener_mode.is_some() {
+                bail!("dphn-network does not support the gRPC inference API");
+            }
+        }
         if self.api_server_options.log_outputs.logs_complete()
             && !self.api_server_options.enable_log_requests
         {

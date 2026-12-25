@@ -9,7 +9,6 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use openssl::error::ErrorStack;
 use openssl::hash::{MessageDigest, hash};
 use serde_json::Value;
-use sha2::{Digest, Sha256};
 use sonar_chat::ChatLlm;
 use sonar_engine_core_client::EngineCoreClient;
 use sonar_engine_core_client::protocol::multimodal::MmModality;
@@ -19,9 +18,7 @@ use tokio::runtime::Runtime;
 use tokio::time::{Duration, Instant, sleep_until};
 use tracing::warn;
 
-use crate::config::{
-    AccessLogConfig, ApiServerOptions, CorsConfig, DecisionsConfig, LoraModulePath,
-};
+use crate::config::{AccessLogConfig, ApiServerOptions, CorsConfig, LoraModulePath};
 use crate::lora::{
     LoadLoraError, LoadedLora, LoraDisabledError, LoraManager, LoraModelResolution, UnloadLoraError,
 };
@@ -72,11 +69,13 @@ pub struct AppState {
     /// Profiler mode that registers `/start_profile` and `/stop_profile`
     /// routes when present.
     pub profiler: Option<String>,
+    /// Public weight-receipt configuration; `None` leaves legacy serving unchanged.
+    pub(crate) dphn_network_config: Option<crate::DphnNetworkConfig>,
+    /// How `/v1/decisions` reads the model, when it serves the endpoint.
+    decisions: Option<NextTokenReads>,
     /// Whether the `Llm` is an [`EngineCoreLlm`] the server connected itself,
     /// so routes and services that drive its engine-core client are served.
     has_engine_core_client: bool,
-    /// How `/v1/decisions` reads the model, when it serves the endpoint.
-    decisions: Option<NextTokenReads>,
 }
 
 impl AppState {
@@ -107,8 +106,9 @@ impl AppState {
             model_path: None,
             request_runtime: OnceLock::new(),
             profiler: None,
-            has_engine_core_client: false,
+            dphn_network_config: None,
             decisions: None,
+            has_engine_core_client: false,
         }
     }
 
@@ -116,17 +116,6 @@ impl AppState {
     pub fn with_api_server_options(mut self, options: ApiServerOptions) -> Self {
         self.api_server_options = options;
         self
-    }
-
-    /// Serve `/v1/decisions` with these reads.
-    pub(crate) fn with_decisions(mut self, decisions: Option<NextTokenReads>) -> Self {
-        self.decisions = decisions;
-        self
-    }
-
-    /// How `/v1/decisions` reads the model, when it serves the endpoint.
-    pub(crate) fn decisions(&self) -> Option<&NextTokenReads> {
-        self.decisions.as_ref()
     }
 
     /// Set the `system_fingerprint` of chat and completion responses.
@@ -186,10 +175,15 @@ impl AppState {
         self
     }
 
-    /// Set how decisions read the model.
-    pub fn with_decisions_config(mut self, config: DecisionsConfig) -> Self {
-        self.decisions_config = config;
+    /// Serve `/v1/decisions` with these reads.
+    pub(crate) fn with_decisions(mut self, decisions: Option<NextTokenReads>) -> Self {
+        self.decisions = decisions;
         self
+    }
+
+    /// How `/v1/decisions` reads the model, when it serves the endpoint.
+    pub(crate) fn decisions(&self) -> Option<&NextTokenReads> {
+        self.decisions.as_ref()
     }
 
     /// Attach the runtime server information snapshot used by `/server_info`.

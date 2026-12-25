@@ -60,28 +60,7 @@ def rust_extensions(*, optional: bool = False) -> list[RustExtension]:
             binding=Binding.Exec,
             optional=optional,
         ),
-        RustExtension(
-            target="sonar._rust_tool_parser",
-            path="rust/src/parser/python/Cargo.toml",
-            features=["pyo3/abi3-py38"],
-            binding=Binding.PyO3,
-            optional=optional,
-            py_limited_api=True,
-        ),
     ]
-
-
-def rust_py_extension_module_names() -> list[str]:
-    module_names = []
-    for extension in rust_extensions():
-        if extension.binding != Binding.PyO3:
-            continue
-
-        for target_name in extension.target.values():
-            if target_name.startswith("sonar._rust_"):
-                module_names.append(target_name.rsplit(".", 1)[-1])
-
-    return module_names
 
 
 def build_binary(build_rust_args: list[str]) -> None:

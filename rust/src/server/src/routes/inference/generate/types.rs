@@ -11,7 +11,6 @@ use sonar_engine_core_client::protocol::output::{AuxObject, StopReason};
 use sonar_engine_core_client::protocol::request::ReasoningParserKwargs;
 use sonar_llm::WeightVersionSpan;
 use sonar_text::SamplingParams;
-use validator::Validate;
 
 use super::features::MultiModalFeatures;
 use crate::routes::openai::utils::metrics::{
@@ -117,7 +116,7 @@ pub(super) enum GenerateChoiceLogProbs {
     Text(ChatLogProbs),
 }
 
-/// Mirrors the Python Sonar `GenerateResponseChoice` class.
+/// Mirrors the Python vLLM `GenerateResponseChoice` class.
 ///
 /// Do not skip serializing `None` fields here: non-streaming response types
 /// should serialize `None` as explicit `null`.
@@ -220,7 +219,7 @@ pub(super) struct MmResponseInfo {
     pub mm_hashes: MultiModalHashes,
 }
 
-/// Mirrors the Python Sonar `PlaceholderRangeInfo` class.
+/// Mirrors the Python vLLM `PlaceholderRangeInfo` class.
 #[serde_with::skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PlaceholderRangeInfo {

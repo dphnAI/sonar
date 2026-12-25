@@ -11,8 +11,6 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail};
-use sonar_managed_engine::ManagedEngineHandle;
-use sonar_tracing::LogLevel;
 use thiserror_ext::AsReport as _;
 use tokio_util::sync::CancellationToken;
 use tracing::{error, info, warn};
@@ -189,11 +187,13 @@ async fn async_main(cli: Cli) -> Result<()> {
             sonar_bench::prepare_process();
             sonar_bench::run(bench_args).await
         }
-        Command::Frontend(args) => sonar_server::serve(args.into_config(), shutdown_signal()).await,
         Command::Serve(args) => {
             args.check_mm_shm_cache_support().map_err(anyhow::Error::msg)?;
             let registry = model_registry();
             let server_config = args.to_server_config();
+            if !args.headless {
+                server_config.validate(&registry).context("invalid frontend configuration")?;
+            }
             if let Some(url) = &args.remote_generation_url {
                 // Generation runs on a remote gRPC endpoint: no Python engine to
                 // launch and no engine-core handshake, so serve over a `GrpcLlm`.
@@ -251,11 +251,10 @@ async fn async_main(cli: Cli) -> Result<()> {
                 .map(Arc::new);
             let handshake_address =
                 client_handshake_address.unwrap_or_else(|| engine_config.handshake_address());
-            // Reject an invalid frontend configuration before starting the engine.
-            let frontend_config =
-                (!args.headless).then(|| args.to_frontend_config(handshake_address, &topology));
-            if let Some(config) = &frontend_config {
-                config.validate().context("invalid frontend configuration")?;
+            let frontend_engine_config =
+                (!args.headless).then(|| args.to_engine_core_config(handshake_address, &topology));
+            if let Some(config) = &frontend_engine_config {
+                config.validate(&server_config).context("invalid frontend engine configuration")?;
             }
 
             let shutdown = shutdown_signal();
@@ -271,7 +270,8 @@ async fn async_main(cli: Cli) -> Result<()> {
                     Ok(())
                 })
             } else {
-                let engine_core_config = args.to_engine_core_config(handshake_address, &topology);
+                let engine_core_config =
+                    frontend_engine_config.expect("non-headless frontend engine configuration");
                 let shutdown = shutdown.clone();
                 tokio::spawn(async move {
                     let result = Server::new(
@@ -318,7 +318,7 @@ async fn async_main(cli: Cli) -> Result<()> {
 
             // Wait for the API server to drain in-flight requests while the engine
             // keeps serving them, then stop the engine with the remaining budget, as
-            // `sonar serve` does. Data parallel engines that drain on their own exit
+            // `vllm serve` does. Data parallel engines that drain on their own exit
             // one by one, and the first exit would fail the requests still running
             // on the others.
             let serve_result = if matches!(shutdown_reason, ShutdownReason::Server(_)) {

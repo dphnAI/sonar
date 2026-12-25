@@ -21,22 +21,14 @@ const PROMPT_TOKEN_SOURCE_LOCAL_COMPUTE: &str = "local_compute";
 const PROMPT_TOKEN_SOURCE_LOCAL_CACHE_HIT: &str = "local_cache_hit";
 const PROMPT_TOKEN_SOURCE_EXTERNAL_KV_TRANSFER: &str = "external_kv_transfer";
 
-/// Env var mirroring Python's `SONAR_REQUEST_LEVEL_METRICS`.
-/// When truthy (the default), the frontend logs one line per finished request
-/// and suppresses the periodic aggregate log. When falsy, it emits only the
-/// aggregate log.
-const REQUEST_LEVEL_METRICS_ENV: &str = "SONAR_REQUEST_LEVEL_METRICS";
-
-/// Returns true when per-request metrics logging is enabled.
-///
-/// Matches Python's `envs.SONAR_REQUEST_LEVEL_METRICS` parsing: the env var
-/// is interpreted as an integer and any non-zero value enables the feature.
-/// Unset or unparsable values fall back to the Python default of `1` (enabled).
+/// Log completions instead of periodic engine summaries by default.
 pub(crate) fn request_level_metrics_enabled() -> bool {
     static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| match std::env::var(REQUEST_LEVEL_METRICS_ENV) {
-        Ok(raw) => raw.trim().parse::<i64>().map(|v| v != 0).unwrap_or(true),
-        Err(_) => true,
+    *CACHED.get_or_init(|| {
+        std::env::var("SONAR_REQUEST_LEVEL_METRICS")
+            .ok()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            != Some(0)
     })
 }
 

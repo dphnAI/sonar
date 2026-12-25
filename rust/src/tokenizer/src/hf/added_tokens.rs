@@ -10,8 +10,6 @@ use tracing::warn;
 
 use crate::{Result, read_checkpoint_json};
 
-use std::{fs, path::Path};
-
 /// Minimal `tokenizer.json` projection used to patch `added_tokens` while
 /// preserving the rest of the tokenizer definition verbatim.
 #[derive(Debug, Deserialize, Serialize)]

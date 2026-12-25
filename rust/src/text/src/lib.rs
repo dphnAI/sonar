@@ -28,7 +28,6 @@ pub use output::{
     TextOutputStreamExt, TokenAnchor, TokenAttribution,
 };
 pub use request::{Prompt, SamplingParams, TextRequest, normalize_top_k, validate_cache_salt};
-use trait_set::trait_set;
 use sonar_engine_core_client::protocol::structured_outputs::StructuredOutputBackend;
 pub use sonar_llm::FinishReason;
 use sonar_llm::{BoxGenerateOutputStream, GenerateRequest, Llm};
@@ -313,7 +312,7 @@ impl TextLlm {
 
     /// Tokenize if needed, lower to a generate request, and stream
     /// incrementally decoded text.
-    pub async fn generate(&self, request: TextRequest) -> Result<impl TextOutputStream> {
+    pub async fn generate(&self, request: TextRequest) -> Result<impl TextOutputStream + use<>> {
         let mut streams = self.generate_n(request, NonZeroU32::MIN).await?;
         Ok(streams.pop().expect("one output stream per sample"))
     }

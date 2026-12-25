@@ -66,15 +66,6 @@ use sonar_mm_cache::{MmCacheConfig, MmHandouts, MmProcessorShmCache};
 use sonar_text::tokenizer::DynTokenizer;
 use sonar_text::{Prompt, SamplingHints, TextBackend};
 use sonar_tokenizer::test_utils::{PanickingTokenizer, TestTokenizer};
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::TcpStream;
-use tokio_openssl::SslStream;
-use tonic::transport::{Channel, Endpoint, Server as TonicServer, Uri};
-use tonic_health::pb::HealthCheckRequest;
-use tonic_health::pb::health_check_response::ServingStatus as HealthServingStatus;
-use tonic_health::pb::health_client::HealthClient;
-use tonic_health::server::health_reporter;
-use tower::service_fn;
 use zeromq::prelude::{SocketRecv, SocketSend};
 use zeromq::{DealerSocket, PushSocket, ZmqMessage};
 
@@ -3394,7 +3385,7 @@ async fn control_reports_server_and_model_info() {
         )
         .await;
     let (channel, server_task) = start_grpc_test_server(
-        inference_service,
+        generate_service,
         control_service,
         engine_health,
         tokio_util::sync::CancellationToken::new(),
@@ -4145,39 +4136,6 @@ async fn grpc_health_transitions_to_not_serving_when_engine_becomes_unhealthy() 
     }
 
     server_task.abort();
-}
-
-#[test]
-fn kv_event_source_filters_and_exposes_zmq_publisher() {
-    let mut ready = default_ready_response();
-    ready.data_parallel_rank = 2;
-    ready.kv_events_config = Some(KvEventsConfig {
-        enable_kv_cache_events: false,
-        publisher: "null".to_string(),
-        endpoint: "tcp://*:5559".to_string(),
-        replay_endpoint: Some("tcp://*:5560".to_string()),
-        buffer_steps: 10_000,
-        hwm: 100_000,
-        max_queue_size: 100_000,
-        topic: "kv".to_string(),
-    });
-
-    assert!(kv_event_source(&ready).is_none());
-
-    let config = ready.kv_events_config.as_mut().unwrap();
-    config.enable_kv_cache_events = true;
-    config.publisher = "zmq".to_string();
-    let source = kv_event_source(&ready).expect("configured ZMQ event source");
-    assert_eq!(source.transport, "zmq");
-    assert_eq!(source.endpoint, "tcp://*:5559");
-    assert_eq!(source.topic, "kv");
-    assert_eq!(source.replay_endpoint, "tcp://*:5560");
-    assert_eq!(source.data_parallel_rank, Some(2));
-    assert_eq!(source.encoding, "msgpack");
-    assert_eq!(source.schema_version, 1);
-    assert_eq!(source.buffer_steps, 10_000);
-    assert_eq!(source.hwm, 100_000);
-    assert_eq!(source.max_queue_size, 100_000);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

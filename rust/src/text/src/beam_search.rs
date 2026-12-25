@@ -3,7 +3,7 @@
 
 //! Beam search over per-step generate requests, with the same request surface
 //! and results as Python's `BeamSearchOnlineMixin.beam_search`:
-//! <https://github.com/vllm-project/vllm/blob/main/sonar/entrypoints/generate/beam_search/online.py>
+//! <https://github.com/vllm-project/vllm/blob/main/vllm/entrypoints/generate/beam_search/online.py>
 //!
 //! Each step sends one request per live beam for a single token with the top
 //! `2 * beam_width` logprobs; prefix caching makes the repeated prompt cheap.
@@ -23,6 +23,7 @@ use parking_lot::Mutex;
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 use sonar_engine_core_client::protocol::output::StopReason;
+use sonar_engine_core_client::protocol::sampling::SonarSamplingParams;
 use sonar_llm::{
     CollectedGenerateOutput, FinishReason, GenerateOutput, GenerateOutputStreamExt as _,
     GeneratePromptInfo, GenerateRequest, Logprobs, PositionLogprobs, TokenLogprob,
@@ -407,6 +408,7 @@ pub fn validate_beam_search_request(
         structured_outputs,
         routed_experts_prompt_start,
         sonar_xargs,
+        sonar_sampling,
     } = sampling_params;
 
     let unsupported = [
@@ -470,6 +472,7 @@ pub fn validate_beam_search_request(
             "sonar_xargs",
             sonar_xargs.as_ref().is_some_and(|args| !args.is_empty()),
         ),
+        ("sonar_sampling", sonar_sampling != &SonarSamplingParams::default()),
         (
             "stop",
             (decode_options.stop_strings.as_ref()).is_some_and(|stops| !stops.is_empty()),
@@ -1093,6 +1096,13 @@ mod tests {
         let error = validate_beam_search_request(&request.sampling_params, &request.decode_options)
             .unwrap_err();
         expect!["`top_p` is not supported with beam search."].assert_eq(&error.to_string());
+
+        request.sampling_params.top_p = None;
+        request.sampling_params.sonar_sampling.xtc_probability = 0.2;
+        assert!(matches!(
+            validate_beam_search_request(&request.sampling_params, &request.decode_options),
+            Err(Error::UnsupportedWithBeamSearch { param: "sonar_sampling" })
+        ));
 
         let mut request = TextRequest::for_test();
         request.decode_options.stop_strings = Some(vec!["x".to_string()]);

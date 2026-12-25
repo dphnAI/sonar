@@ -68,14 +68,6 @@ pub use sonar_metrics::CustomHistogramBuckets;
 use sonar_metrics::METRICS;
 use sonar_mm_cache::MmHandouts;
 use sonar_text::TextLlm;
-use thiserror_ext::AsReport as _;
-use tokio::sync::watch;
-use tokio::time::{Instant, sleep_until};
-use tokio_util::sync::CancellationToken;
-use tonic::transport::Server as TonicServer;
-use tonic_health::server::health_reporter;
-use tower::ServiceExt as _;
-use tracing::{info, trace, warn};
 
 use crate::listener::{Listener, ListenerAddr, MaybeTlsListener};
 use crate::routes::build_router;
@@ -233,6 +225,9 @@ async fn build_state(
             )
         }
         LlmSource::Provided(llm) => {
+            if config.dphn_network {
+                bail!("dphn-network requires a directly connected engine-core LLM");
+            }
             // Its reader count comes from the engine-core handshake.
             if mm_processor_cache.is_some() {
                 bail!("the shm multimodal processor cache requires an engine-core `Llm`");
@@ -274,6 +269,7 @@ async fn build_state(
         .with_cors(config.cors.clone())
         .with_access_log(config.access_log.clone())
         .with_system_fingerprint(system_fingerprint)
+        .with_dphn_network_config(config.dphn_network_config.clone())
         .with_decisions(decisions);
     if let Some((engine_core, server_info)) = &engine_core {
         state = (state.with_engine_core_client())
@@ -328,6 +324,19 @@ async fn connect_engine_core(
     })
     .await
     .context("failed to connect to engine core")?;
+    if client
+        .ready_responses()
+        .into_iter()
+        .any(|ready| ready.dphn_network_enabled != config.dphn_network)
+    {
+        client
+            .shutdown()
+            .await
+            .context("failed to close client after dphn-network mode mismatch")?;
+        anyhow::bail!(
+            "dphn-network mode must agree between the frontend and every connected engine"
+        );
+    }
     let server_info = ServerInfoSnapshot::new(config, engine_core, &client);
 
     // The handshake is complete, so the engine world size (TP * PP) is known:
@@ -362,7 +371,7 @@ async fn connect_engine_core(
     Ok((llm, server_info))
 }
 
-/// Extra routes merged into the finalized Sonar router.
+/// Extra routes merged into the finalized vLLM router.
 type RouterExtension = Box<dyn FnOnce(Router) -> Router + Send>;
 
 /// Where the server's [`Llm`] comes from.
@@ -412,7 +421,7 @@ impl Server {
 
     /// Add an opt-in router extension.
     ///
-    /// The extension receives the finalized Sonar router and can merge additional
+    /// The extension receives the finalized vLLM router and can merge additional
     /// routes before the server starts accepting requests.
     pub fn router_extension(
         mut self,

@@ -9,7 +9,6 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
-use tracing::info;
 use sonar_engine_core_client::protocol::dtype::ModelDtype;
 use sonar_tokenizer::{
     DynTokenizer, HuggingFaceTokenizer, TekkenTokenizer, TiktokenOptions, TiktokenTokenizer,
@@ -58,13 +57,6 @@ pub struct HfTextBackend {
     model_vocab_size: usize,
     /// Model config (`config.json`).
     model_config: ModelConfig,
-    /// The whole `config.json`, for frontends that read fields the typed
-    /// config does not keep, with the architecture and config of a decision
-    /// head the checkpoint ships (`decision_config.json`,
-    /// `joint_head_config.json`).
-    hf_config: serde_json::Value,
-    /// The tokenizer config's padding token, when it resolves to an ID.
-    pad_token_id: Option<u32>,
 }
 
 impl HfTextBackend {
@@ -77,12 +69,6 @@ impl HfTextBackend {
     ) -> Result<Self> {
         let tokenizer_config = load_tokenizer_config(files.tokenizer_config_path.as_deref())?;
         let model_config = load_model_config(files.config_path.as_deref())?;
-        let mut hf_config = load_model_config_json(files.config_path.as_deref())?;
-        apply_decision_head(
-            &mut hf_config,
-            files.decision_config_path.as_deref(),
-            files.joint_head_config_path.as_deref(),
-        )?;
         let model_vocab_size = model_config.vocab_size()? as usize;
         let tokenizer = match &files.tokenizer {
             Some(tokenizer) => load_tokenizer(tokenizer, &model_config)?,
@@ -115,8 +101,6 @@ impl HfTextBackend {
             sampling_hints,
             model_vocab_size,
             model_config,
-            hf_config,
-            pad_token_id,
         })
     }
 
@@ -184,14 +168,6 @@ impl TextBackend for HfTextBackend {
         self.model_config.dtype()
     }
 
-    fn hf_config(&self) -> &serde_json::Value {
-        &self.hf_config
-    }
-
-    fn pad_token_id(&self) -> Option<u32> {
-        self.pad_token_id
-    }
-
     fn model_id(&self) -> &str {
         &self.model_id
     }
@@ -212,7 +188,7 @@ fn build_sampling_hints(
 ) -> Result<SamplingHints> {
     let mut sampling = match mode {
         GenerationConfigMode::Auto => model_sampling,
-        // `lower_sampling_params` applies Sonar fallback values instead.
+        // `lower_sampling_params` applies vLLM fallback values instead.
         GenerationConfigMode::Sonar => Map::new(),
     };
     sampling.extend(overrides.clone());

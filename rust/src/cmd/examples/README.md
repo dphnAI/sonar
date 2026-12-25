@@ -17,7 +17,7 @@ cargo run --bin sonar-rs -- serve \
 This launches:
 
 - a managed headless Python `sonar` engine
-- the Rust OpenAI-compatible frontend on `127.0.0.1:8000`
+- the Rust OpenAI-compatible frontend on `127.0.0.1:2242`
 
 All Python engine arguments must be placed after `--`. Arguments before `--` are parsed by the Rust
 frontend itself.
@@ -25,7 +25,7 @@ frontend itself.
 You can then send OpenAI-style requests to the Rust frontend:
 
 ```bash
-curl http://127.0.0.1:8000/v1/chat/completions \
+curl http://127.0.0.1:2242/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "Qwen/Qwen3-0.6B",

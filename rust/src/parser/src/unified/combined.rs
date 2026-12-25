@@ -10,8 +10,6 @@ use crate::output_grammar::{self, BuiltOutputGrammar, OutputGrammarContext, Tool
 use crate::reasoning::ReasoningParser;
 use crate::tool::{ToolParser, ToolParserOutput};
 
-use super::{Result, UnifiedParser, UnifiedParserError, UnifiedParserOutput};
-
 /// Unified parser that composes existing reasoning and tool parsers.
 pub struct CombinedParser {
     reasoning: Option<Box<dyn ReasoningParser>>,

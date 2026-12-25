@@ -24,13 +24,13 @@ use crate::utils::{
     resolve_session_id,
 };
 
-/// Default `max_tokens` when omitted or null, matching Python Sonar / OpenAI.
+/// Default `max_tokens` when omitted or null, matching Python vLLM / OpenAI.
 const DEFAULT_COMPLETION_MAX_TOKENS: u32 = 16;
 
 /// Lowered completion request plus the public response metadata carried by
 /// every SSE chunk.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct PreparedRequest {
+pub(crate) struct PreparedRequest {
     /// Stable OpenAI-style request ID, reused as the external text request ID
     /// of a single prompt.
     pub request_id: String,
@@ -48,7 +48,7 @@ pub(super) struct PreparedRequest {
 
 /// One prompt of a completion request.
 #[derive(Debug, Clone, PartialEq)]
-pub(super) struct PreparedPrompt {
+pub(crate) struct PreparedPrompt {
     /// Lowered text request for the shared `sonar-text` facade.
     pub text_request: TextRequest,
     /// Prompt text that should be echoed back northbound when `echo=true`.
@@ -346,7 +346,6 @@ mod tests {
         TextRequestProcessor, TruncationSide,
     };
     use sonar_tokenizer::test_utils::TestTokenizer;
-    use validator::Validate;
 
     use super::prepare_completion_request;
     use crate::lora::LoraModelResolution;
@@ -598,11 +597,11 @@ mod tests {
                 request,
                 &served(&["test-model"]),
                 ResolvedRequestContext::default(),
-                &test_processor(),
+                &test_processors(),
             )
             .expect("prepare Sonar samplers");
             assert_eq!(
-                prepared.text_request.sampling_params.sonar_sampling,
+                prepared.text_request().sampling_params.sonar_sampling,
                 expected
             );
         }

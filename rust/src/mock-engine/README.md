@@ -92,7 +92,7 @@ cargo run -p sonar-mock-engine -- \
 After either frontend is ready:
 
 ```bash
-curl http://127.0.0.1:8000/v1/chat/completions \
+curl http://127.0.0.1:2242/v1/chat/completions \
   -H "Content-Type: application/json" \
   -d '{
     "model": "Qwen/Qwen3-0.6B",

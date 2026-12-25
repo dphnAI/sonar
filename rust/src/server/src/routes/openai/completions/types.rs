@@ -13,7 +13,6 @@ use sonar_engine_core_client::protocol::sampling::{
 };
 use sonar_llm::WeightVersionSpan;
 use sonar_text::{Prompt, TruncationSide};
-use validator::Validate;
 
 use crate::routes::openai::utils::metrics::{PerRequestMetrics, StreamPerRequestMetrics};
 use crate::routes::openai::utils::types::{
@@ -81,7 +80,7 @@ pub struct CompletionRequest {
     pub logprobs: Option<i32>,
 
     /// The maximum number of tokens to generate (defaults to 16 when absent or
-    /// null during lowering, matching the Python Sonar / OpenAI API convention)
+    /// null during lowering, matching the Python vLLM / OpenAI API convention)
     pub max_tokens: Option<u32>,
 
     /// How many completions to generate for each prompt
@@ -258,7 +257,7 @@ pub struct CompletionRequest {
     pub other: Map<String, Value>,
 }
 
-/// Mirrors the Python Sonar `CompletionResponse` class.
+/// Mirrors the Python vLLM `CompletionResponse` class.
 ///
 /// Do not skip serializing `None` fields here: non-streaming response types
 /// should serialize `None` as explicit `null`.

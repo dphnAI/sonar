@@ -13,7 +13,7 @@ use sonar_managed_engine::data_parallel::DataParallelTopology;
 use sonar_server::{
     AdmissionLimits, DecisionsReadStrategy, EngineCoreConfig, FingerprintMode,
     GenerationConfigMode, HttpListenerMode, LoraModulePath, OutputLogConfig, OutputLogging,
-    ParserSelection, ReasoningEffort, RendererSelection,
+    ParserSelection, ReasoningEffort, RendererSelection, ServerConfig,
 };
 use sonar_text::backend::hf::{HfToken, ModelSource};
 use sonar_tracing::{LogFormatter, LogLevel};
@@ -130,9 +130,9 @@ fn bench_serve_args_parse_without_managed_engine_repartition() {
     assert!(args.request_rate.is_infinite());
 }
 
-/// `--dtype` takes Sonar's choices, including the `half` and `float` aliases.
+/// `--dtype` takes vLLM's choices, including the `half` and `float` aliases.
 #[test]
-fn render_dtype_accepts_sonar_choices() {
+fn render_dtype_accepts_vllm_choices() {
     use clap::ValueEnum as _;
 
     for (value, expected) in [
@@ -418,7 +418,7 @@ fn serve_args_forward_python_flags_with_separator() {
                 ServeArgs {
                     headless: false,
                     host: "127.0.0.1",
-                    port: 8000,
+                    port: 2242,
                     uds: None,
                     grpc_port: None,
                     remote_generation_url: None,
@@ -451,8 +451,6 @@ fn serve_args_forward_python_flags_with_separator() {
                         renderer: Auto,
                         language_model_only: false,
                         max_logprobs: None,
-                        logprobs_mode: RawLogprobs,
-                        diffusion_config: None,
                         stream_interval: 1,
                         max_num_queued_reqs: None,
                         max_num_queued_tokens: None,
@@ -1106,13 +1104,8 @@ fn frontend_takes_logging_config_flag() {
 
 #[test]
 fn serve_args_forward_disable_log_stats_to_managed_engine() {
-    let cli = Cli::try_parse_from([
-        "sonar-rs",
-        "serve",
-        "Qwen/Qwen3-0.6B",
-        "--disable-log-stats",
-    ])
-    .unwrap();
+    let cli = Cli::try_parse_from(["sonar-rs", "serve", "Qwen/Qwen3-0.6B", "--disable-log-stats"])
+        .unwrap();
 
     let Command::Serve(args) = cli.command else {
         panic!("expected serve args");
@@ -1267,63 +1260,6 @@ fn frontend_args_json_reads_python_structured_outputs_config() {
 }
 
 #[test]
-fn serve_args_read_and_forward_decision_engine_settings() {
-    let cli = Cli::try_parse_from([
-        "sonar-rs",
-        "serve",
-        "Qwen/Qwen3-0.6B",
-        "--logprobs-mode",
-        "processed_logprobs",
-        "--diffusion-config",
-        r#"{"canvas_length":64,"max_denoising_steps":8}"#,
-    ])
-    .unwrap();
-    let Command::Serve(args) = cli.command else {
-        panic!("expected serve args");
-    };
-    let frontend = args.to_frontend_config("tcp://127.0.0.1:0".into(), &topology(&args));
-    assert_eq!(frontend.logprobs_mode, LogprobsMode::ProcessedLogprobs);
-    assert_eq!(frontend.diffusion_canvas_length, Some(64));
-    let python_args = args.to_managed_engine_config(5555, &topology(&args), None).python_args;
-    let value = |flag: &str| {
-        let index = python_args.iter().position(|arg| arg == flag).expect(flag);
-        python_args[index + 1].clone()
-    };
-    assert_eq!(value("--logprobs-mode"), "processed_logprobs");
-    let forwarded: serde_json::Value = serde_json::from_str(&value("--diffusion-config")).unwrap();
-    assert_eq!(
-        forwarded,
-        serde_json::json!({"canvas_length": 64, "max_denoising_steps": 8})
-    );
-
-    // The Python supervisor passes them in the bootstrap JSON.
-    let args_json = serde_json::json!({
-        "model_tag": "Qwen/Qwen3-0.6B",
-        "logprobs_mode": "raw_logits",
-        "diffusion_config": {"canvas_length": 32},
-    });
-    let cli = Cli::try_parse_from([
-        "sonar-rs",
-        "frontend",
-        "--listen-fd",
-        "3",
-        "--input-listener-fd",
-        "999999",
-        "--output-listener-fd",
-        "999998",
-        "--args-json",
-        &args_json.to_string(),
-    ])
-    .unwrap();
-    let Command::Frontend(args) = cli.command else {
-        panic!("expected frontend args");
-    };
-    let config = args.into_config();
-    assert_eq!(config.logprobs_mode, LogprobsMode::RawLogits);
-    assert_eq!(config.diffusion_canvas_length, Some(32));
-}
-
-#[test]
 fn serve_args_tool_strict_level_requires_xgrammar() {
     let validate = |strict_level: &str, backend: &str| {
         let cli = Cli::try_parse_from([
@@ -1405,7 +1341,7 @@ fn queue_limits_reach_frontend_config() {
         }
     );
 
-    // `sonar serve` passes unset limits as JSON nulls.
+    // `vllm serve` passes unset limits as JSON nulls.
     let cli = Cli::try_parse_from([
         "sonar-rs",
         "frontend",
@@ -4050,14 +3986,8 @@ fn serve_args_reject_unsupported_modality_in_limit_mm_per_prompt() {
 
 #[test]
 fn serve_args_reject_flags_before_model() {
-    let error = Cli::try_parse_from([
-        "sonar-rs",
-        "serve",
-        "--python",
-        "python3",
-        "Qwen/Qwen3-0.6B",
-    ])
-    .unwrap_err();
+    let error = Cli::try_parse_from(["sonar-rs", "serve", "--python", "python3", "Qwen/Qwen3-0.6B"])
+        .unwrap_err();
 
     expect![[r#"
             error: the model must appear immediately after the command
@@ -4489,8 +4419,7 @@ fn serve_args_keep_python_multi_char_engine_aliases_after_separator() {
 
 #[test]
 fn serve_args_auto_forward_unknown_flags_without_separator() {
-    let cli =
-        Cli::try_parse_from(["sonar-rs", "serve", "Qwen/Qwen3-0.6B", "--foo", "bar"]).unwrap();
+    let cli = Cli::try_parse_from(["sonar-rs", "serve", "Qwen/Qwen3-0.6B", "--foo", "bar"]).unwrap();
 
     let Command::Serve(args) = cli.command else {
         panic!("expected serve args");
@@ -4550,7 +4479,7 @@ fn serve_args_accept_handshake_aliases() {
                 ServeArgs {
                     headless: false,
                     host: "127.0.0.1",
-                    port: 8000,
+                    port: 2242,
                     uds: None,
                     grpc_port: None,
                     remote_generation_url: None,
@@ -4583,8 +4512,6 @@ fn serve_args_accept_handshake_aliases() {
                         renderer: Auto,
                         language_model_only: false,
                         max_logprobs: None,
-                        logprobs_mode: RawLogprobs,
-                        diffusion_config: None,
                         stream_interval: 1,
                         max_num_queued_reqs: None,
                         max_num_queued_tokens: None,
@@ -4982,7 +4909,7 @@ fn serve_frontend_config_uses_dp_address_as_advertised_host() {
                 served_model_name: [],
                 listener_mode: BindTcp {
                     host: "127.0.0.1",
-                    port: 8000,
+                    port: 2242,
                 },
                 grpc_listener_mode: None,
                 tool_call_parser: Auto,
@@ -5150,7 +5077,7 @@ fn serve_frontend_config_keeps_tcp_transport_for_non_local_only_topology() {
                 served_model_name: [],
                 listener_mode: BindTcp {
                     host: "127.0.0.1",
-                    port: 8000,
+                    port: 2242,
                 },
                 grpc_listener_mode: None,
                 tool_call_parser: Auto,
@@ -5327,14 +5254,8 @@ fn frontend_config_trusts_request_chat_template_from_args_json() {
 
 #[test]
 fn root_path_reaches_config_from_serve_args_and_args_json() {
-    let cli = Cli::try_parse_from([
-        "sonar-rs",
-        "serve",
-        "Qwen/Qwen3-0.6B",
-        "--root-path",
-        "/llm",
-    ])
-    .unwrap();
+    let cli = Cli::try_parse_from(["sonar-rs", "serve", "Qwen/Qwen3-0.6B", "--root-path", "/llm"])
+        .unwrap();
     let Command::Serve(args) = cli.command else {
         panic!("expected serve args");
     };
@@ -5716,6 +5637,179 @@ fn serve_revision_reaches_frontend_and_managed_engine() {
 }
 
 #[test]
+fn tokens_only_implies_scale_out_and_skip_tokenizer_init() {
+    // An explicit `--enable-scale-out false` does not turn the routes off, as
+    // in Python's dedicated mode.
+    let cli = Cli::try_parse_from([
+        "sonar-rs",
+        "serve",
+        "Qwen/Qwen3-0.6B",
+        "--tokens-only",
+        "--enable-scale-out",
+        "false",
+    ])
+    .unwrap();
+    let Command::Serve(args) = cli.command else {
+        panic!("expected serve args");
+    };
+    let config = frontend_config(&args, "tcp://127.0.0.1:62100".to_string(), &topology(&args));
+    assert!(config.server.api_server_options.enable_scale_out);
+    assert!(config.server.skip_tokenizer_init);
+    let engine =
+        args.to_managed_engine_config(5555, &topology(&args), None, None, &crate::model_registry());
+    assert!(engine.python_args.iter().any(|arg| arg == "--skip-tokenizer-init"));
+    assert!(!engine.python_args.iter().any(|arg| arg == "--tokens-only"));
+
+    // The Python-supervised path receives `tokens_only` without
+    // `skip_tokenizer_init`, which Python sets on the model config only.
+    let cli = Cli::try_parse_from([
+        "sonar-rs",
+        "frontend",
+        "--listen-fd",
+        "3",
+        "--input-listener-fd",
+        "999999",
+        "--output-listener-fd",
+        "999998",
+        "--args-json",
+        r#"{"model_tag":"Qwen/Qwen3-0.6B","tokens_only":true,"skip_tokenizer_init":false}"#,
+    ])
+    .unwrap();
+    let Command::Frontend(args) = cli.command else {
+        panic!("expected frontend args");
+    };
+    let config = args.into_config().unwrap();
+    assert!(config.server.api_server_options.enable_scale_out);
+    assert!(config.server.skip_tokenizer_init);
+}
+
+#[test]
+fn mm_processor_kwargs_reach_frontend_engine_and_render() {
+    let kwargs = r#"{"images_kwargs":{"min_pixels":3136,"max_pixels":12544}}"#;
+    let expected: HashMap<String, serde_json::Value> = serde_json::from_str(kwargs).unwrap();
+    let cli = Cli::try_parse_from([
+        "sonar-rs",
+        "serve",
+        "Qwen/Qwen2-VL-2B-Instruct",
+        "--mm-processor-kwargs",
+        kwargs,
+    ])
+    .unwrap();
+    let Command::Serve(args) = cli.command else {
+        panic!("expected serve args")
+    };
+    let engine =
+        args.to_managed_engine_config(5555, &topology(&args), None, None, &crate::model_registry());
+    let forwarded = engine
+        .python_args
+        .windows(2)
+        .find(|args| args[0] == "--mm-processor-kwargs")
+        .unwrap();
+    assert_eq!(
+        serde_json::from_str::<HashMap<String, serde_json::Value>>(&forwarded[1]).unwrap(),
+        expected
+    );
+    assert_eq!(args.to_server_config().mm_processor_kwargs, expected);
+
+    let cli = Cli::try_parse_from([
+        "sonar-rs",
+        "render",
+        "Qwen/Qwen2-VL-2B-Instruct",
+        "--mm-processor-kwargs",
+        kwargs,
+    ])
+    .unwrap();
+    let Command::Render(args) = cli.command else {
+        panic!("expected render args")
+    };
+    assert_eq!(args.into_config().mm_processor_kwargs, expected);
+}
+
+/// Build the frontend config from `sonar-rs serve` flags.
+fn serve_config(flags: &[&str]) -> ServerConfig {
+    let cli =
+        Cli::try_parse_from(["sonar-rs", "serve", "Qwen/Qwen3-0.6B"].iter().chain(flags)).unwrap();
+    let Command::Serve(args) = cli.command else {
+        panic!("expected serve args");
+    };
+    args.to_server_config()
+}
+
+/// Build the frontend config from the JSON args the Python launcher sends.
+fn frontend_json_config(args_json: serde_json::Value) -> ServerConfig {
+    let cli = Cli::try_parse_from([
+        "sonar-rs",
+        "frontend",
+        "--listen-fd",
+        "3",
+        "--input-listener-fd",
+        "999999",
+        "--output-listener-fd",
+        "999998",
+        "--args-json",
+        &args_json.to_string(),
+    ])
+    .unwrap();
+    let Command::Frontend(args) = cli.command else {
+        panic!("expected frontend args");
+    };
+    args.into_config().unwrap().server
+}
+
+#[test]
+fn media_access_args_reach_frontend_config() {
+    let dir = env!("CARGO_MANIFEST_DIR");
+    let expected = sonar_chat::multimodal::MediaAccess {
+        allowed_domains: Some(vec!["a.example".to_string(), "b.example".to_string()]),
+        allowed_local_media_path: Some(dir.into()),
+        ..Default::default()
+    };
+
+    // Python's argparse takes the domains as `nargs="+"`.
+    let config = serve_config(&[
+        "--allowed-media-domains",
+        "a.example",
+        "b.example",
+        "--allowed-local-media-path",
+        dir,
+    ]);
+    assert_eq!(config.media_access, expected);
+    config.validate(&crate::model_registry()).unwrap();
+
+    // The Python launcher sends the parsed list and the path as JSON.
+    let config = frontend_json_config(serde_json::json!({
+        "model_tag": "Qwen/Qwen3-0.6B",
+        "allowed_media_domains": ["a.example", "b.example"],
+        "allowed_local_media_path": dir,
+    }));
+    assert_eq!(config.media_access, expected);
+    config.validate(&crate::model_registry()).unwrap();
+
+    // Like Python, an empty path allows no local files.
+    let config = serve_config(&["--allowed-local-media-path", ""]);
+    assert_eq!(config.media_access, Default::default());
+}
+
+#[test]
+fn allowed_local_media_path_must_be_an_existing_directory() {
+    let missing = concat!(env!("CARGO_MANIFEST_DIR"), "/missing-media-dir");
+    let file = concat!(env!("CARGO_MANIFEST_DIR"), "/Cargo.toml");
+    for (path, reason) in [(missing, "does not exist"), (file, "must be a directory")] {
+        let expected = format!("Invalid `--allowed-local-media-path`: The path {path} {reason}.");
+
+        let error = serve_config(&["--allowed-local-media-path", path]).validate(&crate::model_registry()).unwrap_err();
+        assert_eq!(error.to_string(), expected);
+
+        let config = frontend_json_config(serde_json::json!({
+            "model_tag": "Qwen/Qwen3-0.6B",
+            "allowed_local_media_path": path,
+        }));
+        assert_eq!(config.validate(&crate::model_registry()).unwrap_err().to_string(), expected);
+    }
+}
+
+
+#[test]
 fn dphn_requires_explicit_opt_in_and_forwards_public_config() {
     let config = r#"{"public_key":"public-key","worker_id":"worker-a","model_manifest_id":"manifest-a","key_id":"key-a","num_raw_terms":4,"raw_term_bytes":128}"#;
     let cli = Cli::try_parse_from([
@@ -5730,13 +5824,22 @@ fn dphn_requires_explicit_opt_in_and_forwards_public_config() {
     let Command::Serve(args) = cli.command else {
         panic!("serve");
     };
-    let config = frontend_config(&args, "tcp://127.0.0.1:62100".to_string(), &topology(&args));
-    assert!(config.server.api_server_options.enable_scale_out);
-    assert!(config.server.skip_tokenizer_init);
-    let engine =
-        args.to_managed_engine_config(5555, &topology(&args), None, None, &crate::model_registry());
-    assert!(engine.python_args.iter().any(|arg| arg == "--skip-tokenizer-init"));
-    assert!(!engine.python_args.iter().any(|arg| arg == "--tokens-only"));
+    let frontend = args.to_server_config();
+    assert!(frontend.dphn_network);
+    assert_eq!(
+        frontend.dphn_network_config.as_ref().unwrap().worker_id,
+        "worker-a"
+    );
+    assert_eq!(
+        frontend.dphn_network_config.as_ref().unwrap().num_raw_terms,
+        4
+    );
+    let engine = args.to_managed_engine_config(29550, &topology(&args), None, None, &crate::model_registry());
+    assert!(engine.python_args.iter().any(|a| a == "--dphn-network"));
+    let exported = engine.python_args.windows(2).find(|a| a[0] == "--dphn-network-config").unwrap();
+    let exported: serde_json::Value = serde_json::from_str(&exported[1]).unwrap();
+    assert_eq!(exported["model_manifest_id"], "manifest-a");
+    assert!(exported.get("private_key").is_none());
 
     assert!(
         Cli::try_parse_from([
@@ -5792,56 +5895,13 @@ fn frontend_dphn_capability_requires_enabled_runtime() {
         r#"{"model_tag":"Qwen/Qwen3-0.6B"}"#,
         r#"{"model_tag":"Qwen/Qwen3-0.6B","dphn_network":false}"#,
     ] {
-        let error = parse(json).expect_err("required receipt mode must not be ignored");
+        let error = parse(json).unwrap().frontend_config().expect_err("required receipt mode must not be ignored");
         assert!(error.to_string().contains("--require-dphn-network requires dphn_network=true"));
     }
     let cli = parse(r#"{"model_tag":"Qwen/Qwen3-0.6B","dphn_network":true,"dphn_network_config":{"public_key":"public-key","worker_id":"worker","model_manifest_id":"manifest"}}"#).unwrap();
     let Command::Frontend(args) = cli.command else {
         panic!("frontend");
     };
-    let config = args.into_config().unwrap();
-    assert!(config.server.api_server_options.enable_scale_out);
-    assert!(config.server.skip_tokenizer_init);
-}
-
-#[test]
-fn mm_processor_kwargs_reach_frontend_engine_and_render() {
-    let kwargs = r#"{"images_kwargs":{"min_pixels":3136,"max_pixels":12544}}"#;
-    let expected: HashMap<String, serde_json::Value> = serde_json::from_str(kwargs).unwrap();
-    let cli = Cli::try_parse_from([
-        "sonar-rs",
-        "serve",
-        "Qwen/Qwen2-VL-2B-Instruct",
-        "--mm-processor-kwargs",
-        kwargs,
-    ])
-    .unwrap();
-    let Command::Serve(args) = cli.command else {
-        panic!("expected serve args")
-    };
-    let engine =
-        args.to_managed_engine_config(5555, &topology(&args), None, None, &crate::model_registry());
-    let forwarded = engine
-        .python_args
-        .windows(2)
-        .find(|args| args[0] == "--mm-processor-kwargs")
-        .unwrap();
-    assert_eq!(
-        serde_json::from_str::<HashMap<String, serde_json::Value>>(&forwarded[1]).unwrap(),
-        expected
-    );
-    assert_eq!(args.to_server_config().mm_processor_kwargs, expected);
-
-    let cli = Cli::try_parse_from([
-        "sonar-rs",
-        "render",
-        "Qwen/Qwen2-VL-2B-Instruct",
-        "--mm-processor-kwargs",
-        kwargs,
-    ])
-    .unwrap();
-    let Command::Render(args) = cli.command else {
-        panic!("expected render args")
-    };
-    assert_eq!(args.into_config().mm_processor_kwargs, expected);
+    assert!(args.require_dphn_network);
+    assert!(args.into_config().unwrap().server.dphn_network);
 }

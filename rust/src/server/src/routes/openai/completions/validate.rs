@@ -117,6 +117,13 @@ pub(super) fn validate_prompt_count(
         Some(CompletionPrompt::TokenIds(token_ids)) => token_ids.len(),
         Some(CompletionPrompt::Single(_)) | None => return Ok(()),
     };
+    validate_batch_size(prompt_count, max_completion_prompts)
+}
+
+pub(crate) fn validate_batch_size(
+    prompt_count: usize,
+    max_completion_prompts: i64,
+) -> Result<(), ApiError> {
     if i64::try_from(prompt_count).map_or(true, |count| count > max_completion_prompts) {
         bail_invalid_request!(
             param = "prompt",

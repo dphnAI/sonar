@@ -4,9 +4,6 @@
 use std::sync::Arc;
 
 use serde_json::Value as JsonValue;
-use sonar_engine_core_client::EngineCoreClient;
-use sonar_engine_core_client::protocol::handshake::EngineCoreReadyResponse;
-use sonar_engine_core_client::protocol::utility::{PauseMode as EnginePauseMode, SleepLevel};
 use thiserror_ext::AsReport as _;
 use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;

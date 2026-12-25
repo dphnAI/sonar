@@ -30,6 +30,7 @@ pub use muse::MuseUnifiedParser;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use thiserror_ext::Macro;
+use sonar_tokenizer::{DecodedText, DynTokenizer};
 
 use crate::output_grammar::{self, BuiltOutputGrammar, OutputGrammarContext, ToolStrictLevel};
 use crate::reasoning::ReasoningError;

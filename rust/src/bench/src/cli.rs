@@ -169,7 +169,7 @@ pub struct BenchServeArgs {
     pub host: String,
 
     /// Server port.
-    #[arg(long, default_value_t = 8000)]
+    #[arg(long, default_value_t = 2242)]
     pub port: u16,
 
     /// API endpoint. Auto-selected based on --backend if not specified.

@@ -557,7 +557,7 @@ async fn tls_handshake_timeout_drops_silent_client() {
         matches!(read, Ok(0) | Err(_)),
         "server must drop a stalled TLS handshake (expected close, got {read:?})"
     );
-    // The close is the handshake deadline, not an earlier one
+    // The close is the handshake deadline, not an earlier one.
     assert!(
         start.elapsed() >= tls::TLS_HANDSHAKE_TIMEOUT,
         "closed too early to be the handshake deadline: {:?}",

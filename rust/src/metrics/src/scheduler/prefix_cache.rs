@@ -20,7 +20,7 @@ pub struct CacheHitSourceLabels {
 /// Stores cache hit statistics.
 ///
 /// Original Python definition:
-/// <https://github.com/vllm-project/vllm/blob/bc2c0c86efb28e77677a3cfb8687e976914a313a/sonar/v1/metrics/stats.py#L18-L32>
+/// <https://github.com/vllm-project/vllm/blob/bc2c0c86efb28e77677a3cfb8687e976914a313a/vllm/v1/metrics/stats.py#L18-L32>
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct BaseCacheStats {
     /// Whether the cache was reset.
@@ -76,7 +76,7 @@ impl CachedTokensBySource {
 /// - `queries`: Refers to the number of tokens that were queried.
 ///
 /// Original Python definition:
-/// <https://github.com/vllm-project/vllm/blob/bc2c0c86efb28e77677a3cfb8687e976914a313a/sonar/v1/metrics/stats.py#L114-L143>
+/// <https://github.com/vllm-project/vllm/blob/bc2c0c86efb28e77677a3cfb8687e976914a313a/vllm/v1/metrics/stats.py#L114-L143>
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct PrefixCacheStats {
     /// Embedded base cache counters and reset flag.
@@ -91,12 +91,16 @@ pub struct PrefixCacheStats {
     /// `hits` split by the cache tier that supplied them (connector stats only).
     #[serde(default)]
     pub hits_by_source: CachedTokensBySource,
+    /// Cached tokens served beyond the ordinary block-aligned prefix hit.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub frontier_hits: u64,
 }
 
 /// Prefix-cache counters, including the connector-backed external cache path.
 pub struct PrefixCacheMetrics {
     pub queries: Family<EngineLabels, U64Counter>,
     pub hits: Family<EngineLabels, U64Counter>,
+    pub frontier_hits: Family<EngineLabels, U64Counter>,
     pub external_queries: Family<EngineLabels, U64Counter>,
     pub external_hits: Family<EngineLabels, U64Counter>,
     pub prompt_tokens_cached_by_source: Family<CacheHitSourceLabels, U64Counter>,
@@ -121,6 +125,13 @@ impl PrefixCacheMetrics {
             hits.clone(),
         );
 
+        let frontier_hits = Family::default();
+        registry.register(
+            "sonar:prefix_cache_frontier_hits",
+            "Cached tokens served beyond the block-aligned hit by recurrent frontier checkpoints.",
+            frontier_hits.clone(),
+        );
+
         let external_queries = Family::default();
         registry.register(
             "sonar:external_prefix_cache_queries",
@@ -133,7 +144,7 @@ impl PrefixCacheMetrics {
         let prompt_tokens_cached_by_source = Family::default();
         registry.register(
             "sonar:prompt_tokens_cached_by_source",
-            "Prefix-cache hit tokens by the cache tier that supplied them: device (local HBM), host (offloaded to DRAM), disk, p2p (transferred from another Sonar instance) or external_unspecified. Counted at admission; sums to sonar:prefix_cache_hits + sonar:external_prefix_cache_hits.",
+            "Prefix-cache hit tokens by the cache tier that supplied them: device (local HBM), host (offloaded to DRAM), disk, p2p (transferred from another vLLM instance) or external_unspecified. Counted at admission; sums to sonar:prefix_cache_hits + sonar:external_prefix_cache_hits.",
             prompt_tokens_cached_by_source.clone(),
         );
         registry.register(
@@ -145,6 +156,7 @@ impl PrefixCacheMetrics {
         Self {
             queries,
             hits,
+            frontier_hits,
             external_queries,
             external_hits,
             prompt_tokens_cached_by_source,
@@ -157,6 +169,7 @@ impl PrefixCacheMetrics {
         PrefixCacheHandles {
             queries: self.queries.get_or_create_owned(labels),
             hits: self.hits.get_or_create_owned(labels),
+            frontier_hits: self.frontier_hits.get_or_create_owned(labels),
             external_queries: self.external_queries.get_or_create_owned(labels),
             external_hits: self.external_hits.get_or_create_owned(labels),
             prompt_tokens_cached_by_source: CachedTokensBySource::SOURCES.map(|source| {
@@ -175,6 +188,7 @@ impl PrefixCacheMetrics {
 pub struct PrefixCacheHandles {
     queries: U64Counter,
     hits: U64Counter,
+    frontier_hits: U64Counter,
     external_queries: U64Counter,
     external_hits: U64Counter,
     /// One handle per `CachedTokensBySource::SOURCES` entry.
@@ -187,6 +201,7 @@ impl PrefixCacheHandles {
     pub fn record(&self, local: &PrefixCacheStats, connector: Option<&PrefixCacheStats>) {
         self.queries.inc_by(local.base.queries);
         self.hits.inc_by(local.base.hits);
+        self.frontier_hits.inc_by(local.frontier_hits);
         // Local prefix-cache hits are the `device` tier.
         self.prompt_tokens_cached_by_source[0].inc_by(local.base.hits);
         self.recent.observe(&local.base);

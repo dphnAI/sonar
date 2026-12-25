@@ -15,6 +15,8 @@ use thiserror_ext::AsReport as _;
 use tonic::{Request, Response, Status};
 use tracing::{Instrument as _, Span, info, info_span, warn};
 use uuid::Uuid;
+use sonar_chat::multimodal::MmCachePins;
+use sonar_engine_core_client::protocol::sampling_mask::SamplingMask;
 
 use super::convert::{self, ResponseOpts};
 use super::{InferenceServer, pb};

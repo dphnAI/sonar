@@ -5,19 +5,20 @@ use std::ffi::CStr;
 use std::sync::LazyLock;
 
 const VERSION_SLOT_LEN: usize = 128;
+const VERSION_SLOT_MAGIC: [u8; 25] = *b"@@SONAR_RS_VERSION_SLOT@@";
 
 /// The slot that `tools/build_rust.py --stamp` fills after linking, so a
 /// cached binary can take a new version without relinking. The value is a
 /// NUL-terminated string, empty until stamped.
 #[repr(C)]
 struct VersionSlot {
-    magic: [u8; 24],
+    magic: [u8; VERSION_SLOT_MAGIC.len()],
     value: [u8; VERSION_SLOT_LEN],
 }
 
 #[used]
 static VERSION_SLOT: VersionSlot = VersionSlot {
-    magic: *b"@@SONAR_RS_VERSION_SLOT@@",
+    magic: VERSION_SLOT_MAGIC,
     value: [0; VERSION_SLOT_LEN],
 };
 

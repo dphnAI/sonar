@@ -86,6 +86,8 @@ async fn main() -> Result<()> {
         media_concurrency: NonZeroUsize::new(4).unwrap(),
         chat_template_content_format: ChatTemplateContentFormatOption::Auto,
         max_logprobs: None,
+        dphn_network: false,
+        dphn_network_config: None,
         api_server_options: ApiServerOptions::default(),
         fingerprint_mode: Default::default(),
         cors: CorsConfig::default(),
@@ -119,8 +121,6 @@ async fn main() -> Result<()> {
         disable_request_id_randomization: false,
         manages_engine: false,
         profiler: None,
-        dphn_network: false,
-        dphn_network_config: None,
     };
 
     let bind_address = format!("127.0.0.1:{port}");

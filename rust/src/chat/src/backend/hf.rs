@@ -3,14 +3,14 @@
 
 use std::sync::Arc;
 
+use thiserror_ext::AsReport as _;
+use tracing::{info, warn};
 use sonar_text::backend::hf::{
     HfTextBackend, ModelFileSources, ModelSource, ResolvedModelFiles, load_model_config,
     load_tokenizer_config,
 };
 use sonar_text::tokenizer::DynTokenizer;
 use sonar_text::{DynTextBackend, TextBackend as _};
-use thiserror_ext::AsReport as _;
-use tracing::{info, warn};
 
 use crate::backend::tokenizerless::TokenizerlessChatBackend;
 use crate::backend::{
@@ -231,11 +231,11 @@ mod tests {
     use std::collections::HashMap;
     use std::sync::Arc;
 
+    use tempfile::tempdir;
+    use thiserror_ext::AsReport as _;
     use sonar_text::Prompt;
     use sonar_text::tokenizer::DynTokenizer;
     use sonar_tokenizer::test_utils::TestTokenizer;
-    use tempfile::tempdir;
-    use thiserror_ext::AsReport as _;
 
     use super::HfChatBackend;
     use crate::backend::{ChatBackend, LoadModelBackendsOptions, NewChatOutputProcessorOptions};

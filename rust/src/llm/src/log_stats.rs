@@ -13,8 +13,6 @@ use sonar_metrics::{
     SchedulerLogStatsAccumulator, SchedulerLogStatsInterval, U64Counter, U64Gauge,
     WaitingReasonLabels,
 };
-use tokio_util::task::AbortOnDropHandle;
-use tracing::{debug, info};
 
 use crate::request_metrics::RequestSuccessCounters;
 
@@ -102,7 +100,9 @@ impl StatsLogger {
     /// Start the background stats logging task.
     pub(crate) fn start(model_name: String, engine_indices: Vec<u32>, interval: Duration) -> Self {
         let task = AbortOnDropHandle::new(tokio::spawn(async move {
-            run_stats_logger(model_name, engine_indices, interval).await;
+            if !crate::request_metrics::request_level_metrics_enabled() {
+                run_stats_logger(model_name, engine_indices, interval).await;
+            }
         }));
         Self { _task: task }
     }
@@ -197,21 +197,6 @@ fn resolve_engine_metrics(model_name: &str, engine_indices: &[u32]) -> Vec<Engin
 }
 
 async fn run_stats_logger(model_name: String, engine_indices: Vec<u32>, interval: Duration) {
-    // Sonar-specific: when per-request metrics logging is enabled (the
-    // default), suppress the periodic aggregated stats log — the per-request
-    // completion lines in `request_metrics` take its place. Aggregate prometheus
-    // metrics remain available on the /metrics endpoint regardless.
-    if crate::request_metrics::request_level_metrics_enabled() {
-        return;
-    }
-    run_periodic_stats_logger(model_name, engine_indices, interval).await;
-}
-
-async fn run_periodic_stats_logger(
-    model_name: String,
-    engine_indices: Vec<u32>,
-    interval: Duration,
-) {
     let engines = resolve_engine_metrics(&model_name, &engine_indices);
     let log_prefix = log_prefix(&engine_indices);
 
@@ -679,7 +664,7 @@ mod tests {
     async fn stats_logger_runs_with_zero_interval() {
         let result = tokio::time::timeout(
             Duration::from_millis(20),
-            run_periodic_stats_logger("model".to_string(), Vec::new(), Duration::ZERO),
+            run_stats_logger("model".to_string(), Vec::new(), Duration::ZERO),
         )
         .await;
         assert!(result.is_err(), "the stats logger runs until it is aborted");

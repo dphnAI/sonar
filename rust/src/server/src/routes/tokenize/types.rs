@@ -10,7 +10,6 @@ use serde_with::DefaultOnNull;
 use sonar_chat::{ChatDocument, ChatOptions, ChatRequest, ResolvedToolContext, SamplingParams};
 use sonar_text::output::TextDecodeOptions;
 use sonar_text::{Prompt, TextRequest};
-use validator::{Validate, ValidationErrors};
 
 use crate::error::ApiError;
 use crate::routes::openai::chat_completions::convert::{

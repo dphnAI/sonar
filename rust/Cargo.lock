@@ -4200,6 +4200,7 @@ dependencies = [
  "chrono",
  "clap",
  "dirs",
+ "fs-err",
  "futures",
  "hf-hub",
  "image",
@@ -4219,6 +4220,7 @@ dependencies = [
  "sonar-engine-core-client",
  "sonar-llm",
  "sonar-managed-engine",
+ "sonar-mm-cache",
  "sonar-text",
  "sonar-tracing",
  "thiserror 2.0.18",
@@ -4242,21 +4244,22 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "asynk-strim-attr",
- "base64 0.22.1",
  "bytes",
  "chrono",
  "clap",
  "easy-ext",
  "expect-test",
+ "fs-err",
  "futures",
  "half",
  "image",
+ "indexmap 2.13.0",
  "itertools 0.14.0",
  "llm-multimodal",
+ "memchr",
  "minijinja",
  "minijinja-contrib",
  "ndarray",
- "oss-harmony",
  "paste",
  "reqwest 0.13.4",
  "rmp-serde",
@@ -4264,10 +4267,11 @@ dependencies = [
  "serde-json-fmt",
  "serde_json",
  "serde_with",
- "serial_test",
+ "sonar-build-info",
  "sonar-engine-core-client",
  "sonar-llm",
  "sonar-metrics",
+ "sonar-mm-cache",
  "sonar-parser",
  "sonar-text",
  "sonar-tokenizer",
@@ -4282,7 +4286,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "trait-set",
- "url",
  "uuid",
  "xgrammar-structural-tag",
  "zeromq",
@@ -4297,8 +4300,11 @@ dependencies = [
  "educe",
  "expect-test",
  "itertools 0.14.0",
+ "libc",
  "mimalloc",
  "native-tls",
+ "reqwest 0.12.28",
+ "rlimit",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -4308,14 +4314,19 @@ dependencies = [
  "sonar-chat",
  "sonar-engine-core-client",
  "sonar-managed-engine",
+ "sonar-mm-cache",
+ "sonar-remote-llm",
  "sonar-server",
  "sonar-text",
  "sonar-tracing",
+ "tempfile",
+ "thiserror 2.0.18",
  "thiserror-ext",
  "tokio",
  "tokio-util",
  "tracing",
  "uuid",
+ "zeromq",
 ]
 
 [[package]]
@@ -4331,11 +4342,14 @@ dependencies = [
  "easy-ext",
  "enum-as-inner",
  "expect-test",
+ "foreign-types",
  "futures",
  "half",
  "hex",
  "itertools 0.14.0",
  "libc",
+ "openssl",
+ "openssl-sys",
  "parking_lot",
  "rmp-serde",
  "rmpv",
@@ -4345,7 +4359,6 @@ dependencies = [
  "serde_repr",
  "serde_tuple",
  "serde_with",
- "sha2",
  "socket2",
  "sonar-metrics",
  "task-local",
@@ -4377,6 +4390,7 @@ dependencies = [
  "serde_json",
  "sonar-engine-core-client",
  "sonar-metrics",
+ "sonar-mm-cache",
  "thiserror 2.0.18",
  "tokio",
  "tokio-util",
@@ -4395,6 +4409,7 @@ dependencies = [
  "expect-test",
  "libc",
  "serde_json",
+ "tempfile",
  "tokio",
  "tracing",
 ]
@@ -4406,8 +4421,28 @@ dependencies = [
  "expect-test",
  "itertools 0.14.0",
  "prometheus-client",
+ "rmp-serde",
+ "rmpv",
+ "rustix",
  "serde",
  "serde_json",
+ "serde_with",
+]
+
+[[package]]
+name = "sonar-mm-cache"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "parking_lot",
+ "rmp-serde",
+ "rmpv",
+ "sonar-engine-core-client",
+ "sonar-metrics",
+ "sonar-shm-object-storage",
+ "thiserror 2.0.18",
+ "tracing",
+ "uuid",
 ]
 
 [[package]]
@@ -4438,10 +4473,9 @@ dependencies = [
  "easy-ext",
  "educe",
  "expect-test",
- "futures",
- "openai-protocol",
- "regex-automata",
- "regex-syntax",
+ "pcre2",
+ "rand 0.9.5",
+ "regex",
  "serde",
  "serde_json",
  "serde_path_to_error",
@@ -4449,7 +4483,6 @@ dependencies = [
  "sonar-tokenizer",
  "thiserror 2.0.18",
  "thiserror-ext",
- "tool-parser",
  "tracing",
  "winnow",
  "xgrammar-structural-tag",
@@ -4457,7 +4490,7 @@ dependencies = [
 
 [[package]]
 name = "sonar-proto"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "prost",
  "prost-types",
@@ -4468,34 +4501,65 @@ dependencies = [
 ]
 
 [[package]]
+name = "sonar-remote-llm"
+version = "0.1.0"
+dependencies = [
+ "asynk-strim-attr",
+ "futures",
+ "serde_json",
+ "sonar-engine-core-client",
+ "sonar-llm",
+ "sonar-proto",
+ "thiserror-ext",
+ "tokio",
+ "tokio-util",
+ "tonic",
+ "tonic-health",
+ "tonic-types",
+ "tracing",
+ "uuid",
+]
+
+[[package]]
 name = "sonar-server"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "arc-swap",
+ "async-compression",
  "async-openai",
+ "async-trait",
  "asynk-strim-attr",
  "auto_enums",
  "axum",
  "base64 0.22.1",
  "bytes",
  "clap",
+ "criterion",
  "easy-ext",
  "educe",
  "expect-test",
  "futures",
  "http-body",
+ "http-body-util",
  "hyper",
  "hyper-util",
  "indexmap 2.13.0",
  "itertools 0.14.0",
  "libc",
  "llm-multimodal",
+ "mime",
+ "notify",
  "openssl",
+ "paste",
+ "pin-project-lite",
  "prost",
  "prost-types",
+ "regex",
  "rmp-serde",
  "rmpv",
  "serde",
+ "serde-json-fmt",
  "serde_json",
  "serde_path_to_error",
  "serde_with",
@@ -4507,9 +4571,12 @@ dependencies = [
  "sonar-engine-core-client",
  "sonar-llm",
  "sonar-metrics",
+ "sonar-mm-cache",
  "sonar-proto",
+ "sonar-remote-llm",
  "sonar-text",
  "sonar-tokenizer",
+ "sonar-tracing",
  "subtle",
  "tempfile",
  "thiserror 2.0.18",
@@ -4523,12 +4590,24 @@ dependencies = [
  "tower",
  "tower-http",
  "tracing",
- "tracing-futures",
  "tracing-subscriber",
+ "trait-set",
  "url",
  "uuid",
- "validator",
  "zeromq",
+]
+
+[[package]]
+name = "sonar-shm-object-storage"
+version = "0.1.0"
+dependencies = [
+ "memmap2",
+ "openssl",
+ "rustix",
+ "subtle",
+ "thiserror 2.0.18",
+ "thiserror-ext",
+ "tracing",
 ]
 
 [[package]]
@@ -4540,14 +4619,15 @@ dependencies = [
  "easy-ext",
  "enum-as-inner",
  "expect-test",
+ "fs-err",
  "futures",
  "hf-hub",
  "itertools 0.14.0",
+ "parking_lot",
  "reqwest 0.12.28",
  "serde",
  "serde_json",
  "serde_with",
- "serial_test",
  "sonar-engine-core-client",
  "sonar-llm",
  "sonar-metrics",
@@ -4556,8 +4636,10 @@ dependencies = [
  "thiserror 2.0.18",
  "thiserror-ext",
  "tokio",
+ "tokio-util",
  "tracing",
  "trait-set",
+ "uuid",
 ]
 
 [[package]]
@@ -4567,7 +4649,9 @@ dependencies = [
  "base64 0.22.1",
  "criterion",
  "fastokens",
+ "fs-err",
  "hf-hub",
+ "json5",
  "reqwest 0.12.28",
  "riptoken",
  "rustc-hash 1.1.0",
@@ -4582,18 +4666,6 @@ dependencies = [
  "tokenizers",
  "tokio",
  "tracing",
-]
-
-[[package]]
-name = "sonar-tool-parser-py"
-version = "0.1.0"
-dependencies = [
- "pyo3",
- "pythonize",
- "serde_json",
- "sonar-parser",
- "sonar-tokenizer",
- "thiserror-ext",
 ]
 
 [[package]]
@@ -4944,12 +5016,6 @@ dependencies = [
  "core-foundation-sys",
  "libc",
 ]
-
-[[package]]
-name = "target-lexicon"
-version = "0.13.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "adb6935a6f5c20170eeceb1a3835a49e12e19d792f6dd344ccc76a985ca5a6ca"
 
 [[package]]
 name = "task-local"
@@ -5730,499 +5796,6 @@ name = "version_check"
 version = "0.9.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
-
-[[package]]
-name = "vllm-bench"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "base64 0.22.1",
- "bytes",
- "chrono",
- "clap",
- "dirs",
- "fs-err",
- "futures",
- "hf-hub",
- "image",
- "indicatif",
- "mimalloc",
- "parquet",
- "rand 0.9.5",
- "rand_distr",
- "rayon",
- "reqwest 0.12.28",
- "rlimit",
- "rustc-hash 1.1.0",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "thiserror-ext",
- "tiktoken-rs",
- "tokenizers",
- "tokio",
- "tokio-stream",
- "tracing",
- "url",
- "uuid",
- "vllm-build-info",
- "vllm-chat",
- "vllm-engine-core-client",
- "vllm-llm",
- "vllm-managed-engine",
- "vllm-mm-cache",
- "vllm-text",
- "vllm-tracing",
-]
-
-[[package]]
-name = "vllm-build-info"
-version = "0.1.0"
-
-[[package]]
-name = "vllm-chat"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "asynk-strim-attr",
- "bytes",
- "chrono",
- "clap",
- "easy-ext",
- "expect-test",
- "fs-err",
- "futures",
- "half",
- "image",
- "indexmap 2.13.0",
- "itertools 0.14.0",
- "llm-multimodal",
- "memchr",
- "minijinja",
- "minijinja-contrib",
- "ndarray",
- "paste",
- "reqwest 0.13.4",
- "rmp-serde",
- "serde",
- "serde-json-fmt",
- "serde_json",
- "serde_with",
- "strum",
- "subenum",
- "tempfile",
- "thiserror 2.0.18",
- "thiserror-ext",
- "time",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "trait-set",
- "uuid",
- "vllm-build-info",
- "vllm-engine-core-client",
- "vllm-llm",
- "vllm-metrics",
- "vllm-mm-cache",
- "vllm-parser",
- "vllm-text",
- "vllm-tokenizer",
- "vllm-tracing",
- "xgrammar-structural-tag",
- "zeromq",
-]
-
-[[package]]
-name = "vllm-cmd"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "educe",
- "expect-test",
- "itertools 0.14.0",
- "libc",
- "mimalloc",
- "native-tls",
- "reqwest 0.12.28",
- "rlimit",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "serde_with",
- "tempfile",
- "thiserror 2.0.18",
- "thiserror-ext",
- "tokio",
- "tokio-util",
- "tracing",
- "uuid",
- "vllm-bench",
- "vllm-build-info",
- "vllm-chat",
- "vllm-engine-core-client",
- "vllm-managed-engine",
- "vllm-mm-cache",
- "vllm-remote-llm",
- "vllm-server",
- "vllm-text",
- "vllm-tracing",
- "zeromq",
-]
-
-[[package]]
-name = "vllm-engine-core-client"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arc-swap",
- "bytemuck",
- "byteorder",
- "bytes",
- "clap",
- "easy-ext",
- "enum-as-inner",
- "expect-test",
- "foreign-types",
- "futures",
- "half",
- "hex",
- "itertools 0.14.0",
- "libc",
- "openssl",
- "openssl-sys",
- "parking_lot",
- "rmp-serde",
- "rmpv",
- "serde",
- "serde_default",
- "serde_json",
- "serde_repr",
- "serde_tuple",
- "serde_with",
- "socket2",
- "task-local",
- "tempfile",
- "thiserror 2.0.18",
- "thiserror-ext",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "vllm-metrics",
- "zeromq",
-]
-
-[[package]]
-name = "vllm-llm"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "async-trait",
- "bytes",
- "clap",
- "easy-ext",
- "enum-as-inner",
- "expect-test",
- "futures",
- "parking_lot",
- "rmp-serde",
- "serde",
- "serde_json",
- "thiserror 2.0.18",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "uuid",
- "vllm-engine-core-client",
- "vllm-metrics",
- "vllm-mm-cache",
- "zeromq",
-]
-
-[[package]]
-name = "vllm-managed-engine"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "clap",
- "expect-test",
- "libc",
- "serde_json",
- "tempfile",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "vllm-metrics"
-version = "0.1.0"
-dependencies = [
- "expect-test",
- "itertools 0.14.0",
- "prometheus-client",
- "rmp-serde",
- "rmpv",
- "rustix",
- "serde",
- "serde_json",
- "serde_with",
-]
-
-[[package]]
-name = "vllm-mm-cache"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "parking_lot",
- "rmp-serde",
- "rmpv",
- "thiserror 2.0.18",
- "tracing",
- "uuid",
- "vllm-engine-core-client",
- "vllm-metrics",
- "vllm-shm-object-storage",
-]
-
-[[package]]
-name = "vllm-mock-engine"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "asynk-strim-attr",
- "clap",
- "futures",
- "rand 0.9.5",
- "rmpv",
- "serde",
- "tokio",
- "tokio-util",
- "tracing",
- "tracing-subscriber",
- "vllm-engine-core-client",
- "zeromq",
-]
-
-[[package]]
-name = "vllm-parser"
-version = "0.1.0"
-dependencies = [
- "auto_impl",
- "criterion",
- "easy-ext",
- "educe",
- "expect-test",
- "pcre2",
- "rand 0.9.5",
- "regex",
- "serde",
- "serde_json",
- "serde_path_to_error",
- "serde_with",
- "thiserror 2.0.18",
- "thiserror-ext",
- "tracing",
- "vllm-tokenizer",
- "winnow",
- "xgrammar-structural-tag",
-]
-
-[[package]]
-name = "vllm-proto"
-version = "0.8.0"
-dependencies = [
- "prost",
- "prost-types",
- "protox",
- "tonic",
- "tonic-prost",
- "tonic-prost-build",
-]
-
-[[package]]
-name = "vllm-remote-llm"
-version = "0.1.0"
-dependencies = [
- "asynk-strim-attr",
- "futures",
- "serde_json",
- "thiserror-ext",
- "tokio",
- "tokio-util",
- "tonic",
- "tonic-health",
- "tonic-types",
- "tracing",
- "uuid",
- "vllm-engine-core-client",
- "vllm-llm",
- "vllm-proto",
-]
-
-[[package]]
-name = "vllm-server"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "arc-swap",
- "async-compression",
- "async-openai",
- "async-trait",
- "asynk-strim-attr",
- "auto_enums",
- "axum",
- "base64 0.22.1",
- "bytes",
- "clap",
- "criterion",
- "easy-ext",
- "educe",
- "expect-test",
- "futures",
- "http-body",
- "http-body-util",
- "hyper",
- "hyper-util",
- "indexmap 2.13.0",
- "itertools 0.14.0",
- "libc",
- "llm-multimodal",
- "mime",
- "notify",
- "openssl",
- "paste",
- "pin-project-lite",
- "prost",
- "prost-types",
- "regex",
- "rmp-serde",
- "rmpv",
- "serde",
- "serde-json-fmt",
- "serde_json",
- "serde_path_to_error",
- "serde_with",
- "serial_test",
- "socket2",
- "subtle",
- "tempfile",
- "thiserror 2.0.18",
- "thiserror-ext",
- "tls-listener",
- "tokio",
- "tokio-openssl",
- "tokio-util",
- "tonic",
- "tonic-health",
- "tower",
- "tower-http",
- "tracing",
- "tracing-subscriber",
- "trait-set",
- "url",
- "uuid",
- "vllm-build-info",
- "vllm-chat",
- "vllm-engine-core-client",
- "vllm-llm",
- "vllm-metrics",
- "vllm-mm-cache",
- "vllm-proto",
- "vllm-remote-llm",
- "vllm-text",
- "vllm-tokenizer",
- "vllm-tracing",
- "zeromq",
-]
-
-[[package]]
-name = "vllm-shm-object-storage"
-version = "0.1.0"
-dependencies = [
- "memmap2",
- "openssl",
- "rustix",
- "subtle",
- "thiserror 2.0.18",
- "thiserror-ext",
- "tracing",
-]
-
-[[package]]
-name = "vllm-text"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "asynk-strim-attr",
- "easy-ext",
- "enum-as-inner",
- "expect-test",
- "fs-err",
- "futures",
- "hf-hub",
- "itertools 0.14.0",
- "parking_lot",
- "reqwest 0.12.28",
- "serde",
- "serde_json",
- "serde_with",
- "tempfile",
- "thiserror 2.0.18",
- "thiserror-ext",
- "tokio",
- "tokio-util",
- "tracing",
- "trait-set",
- "uuid",
- "vllm-engine-core-client",
- "vllm-llm",
- "vllm-metrics",
- "vllm-tokenizer",
-]
-
-[[package]]
-name = "vllm-tokenizer"
-version = "0.1.0"
-dependencies = [
- "base64 0.22.1",
- "criterion",
- "fastokens",
- "fs-err",
- "hf-hub",
- "json5",
- "reqwest 0.12.28",
- "riptoken",
- "rustc-hash 1.1.0",
- "serde",
- "serde_json",
- "smallvec",
- "tekken",
- "tempfile",
- "thiserror 2.0.18",
- "thiserror-ext",
- "tiktoken-rs",
- "tokenizers",
- "tokio",
- "tracing",
-]
-
-[[package]]
-name = "vllm-tracing"
-version = "0.1.0"
-dependencies = [
- "expect-test",
- "indexmap 2.13.0",
- "serde",
- "serde-json-fmt",
- "serde_json",
- "serde_with",
- "time",
- "tracing",
- "tracing-log",
- "tracing-subscriber",
-]
 
 [[package]]
 name = "walkdir"

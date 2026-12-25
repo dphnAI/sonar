@@ -13,8 +13,6 @@ use sonar_parser::tool::test_utils::collect_stream;
 use sonar_parser::tool::{Tool, ToolParser, ToolParserOutput};
 use sonar_tokenizer::test_utils::TestTokenizer;
 use sonar_tokenizer::{DecodedText, DynTokenizer};
-use tool_parser::traits::ToolParser as ExternalToolParser;
-pub(super) use unified::{attributed_chunks, feed_unified_parser};
 
 /// A tokenizer for parsers that do not resolve any tokens.
 pub(super) fn test_tokenizer() -> DynTokenizer {

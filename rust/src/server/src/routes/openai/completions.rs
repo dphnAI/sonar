@@ -5,6 +5,8 @@ pub(crate) mod convert;
 pub(crate) mod types;
 mod validate;
 
+pub(crate) use validate::validate_batch_size;
+
 use std::result::Result;
 use std::sync::Arc;
 
@@ -24,9 +26,6 @@ use sonar_text::{
     DecodedPromptLogprobs, DecodedTextEvent, FinishReason, SampledDelta, TextOutputStream,
     TextOutputStreamExt as _, TextRequest,
 };
-use thiserror_ext::AsReport as _;
-use tracing::{debug, error, info};
-use tracing_futures::Instrument as _;
 
 use self::convert::{PreparedPrompt, ResponseOptions, prepare_completion_request};
 pub(crate) use self::types::CompletionRequest;
@@ -281,9 +280,11 @@ pub(crate) async fn collect_completion(
     let collected = stream
         .collect_output()
         .await
-        .map_err(|error| server_error!("completion stream failed: {}", error.to_report_string()))?;
+        .map_err(|error| text_request_error("completion stream failed", error))?;
     render_completion(
         collected,
+        echo,
+        tokenizer,
         request_id,
         response_model,
         created,
@@ -294,7 +295,9 @@ pub(crate) async fn collect_completion(
 }
 
 pub(crate) fn render_completion(
-    collected: sonar_text::CollectedTextOutput,
+    mut collected: sonar_text::CollectedTextOutput,
+    echo: Option<String>,
+    tokenizer: DynTokenizer,
     request_id: String,
     response_model: String,
     created: u64,
@@ -322,10 +325,6 @@ pub(crate) fn render_completion(
 ) -> Result<CompletionResponse, ApiError> {
     let return_tokens_as_token_ids =
         return_tokens_as_token_ids.unwrap_or(default_return_tokens_as_token_ids);
-    let mut collected = stream
-        .collect_output()
-        .await
-        .map_err(|error| text_request_error("completion stream failed", error))?;
     if prompt_only {
         // The one token sampled for a prompt-only echo only drives the engine
         // to a finish, so everything downstream sees no output: like Python,

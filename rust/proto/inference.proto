@@ -68,9 +68,6 @@ message GenerateRequest {
   // from the first generated token.
   EngineReasoningGate engine_reasoning_gate = 18;
 
-  // Sonar sampler extensions. Omitted fields use the Python sampling defaults.
-  SonarSamplingParams sonar_sampling = 19;
-
   // Media loading options keyed by modality, as in the HTTP `media_io_kwargs`
   // request field. Only `video.fps` (frames sampled per second) is supported.
   google.protobuf.Struct media_io_kwargs = 19;
@@ -84,6 +81,10 @@ message GenerateRequest {
   // in the request's kv field override the corresponding kv_transfer_params or
   // ec_transfer_params entry in this object.
   optional string extra_args_json = 21;
+
+  // Keep Sonar extensions clear of upstream's sequential field numbers.
+  // Omitted sampler fields use the Python sampling defaults.
+  SonarSamplingParams sonar_sampling = 1000;
 }
 
 // Inputs to the engine's reasoning gate, which keeps a structured-output

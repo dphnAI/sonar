@@ -154,6 +154,8 @@ fn server_config(model_dir: &Path, socket: &Path) -> ServerConfig {
         media_concurrency: NonZeroUsize::MIN,
         chat_template_content_format: ChatTemplateContentFormatOption::Auto,
         max_logprobs: None,
+        dphn_network: false,
+        dphn_network_config: None,
         api_server_options: ApiServerOptions {
             server_dev_mode: true,
             ..ApiServerOptions::default()

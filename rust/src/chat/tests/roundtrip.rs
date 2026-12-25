@@ -551,6 +551,7 @@ impl RoundtripCase {
     fn hy_v4() -> Self {
         Self {
             model_id: "tencent/Hy4",
+            revision: None,
             assistant_stop_suffix: "<｜hy_end:opensource｜>",
             tool_call_parser: ParserSelection::Auto,
             reasoning_parser: ParserSelection::Auto,
@@ -631,6 +632,7 @@ impl RoundtripCase {
     fn gpt_oss() -> Self {
         Self {
             model_id: "openai/gpt-oss-20b",
+            revision: None,
             // Every fixture this case runs ends with a tool call.
             assistant_stop_suffix: "<|call|>",
             tool_call_parser: ParserSelection::Auto,
@@ -670,6 +672,7 @@ impl RoundtripCase {
     fn ergo() -> Self {
         Self {
             model_id: "Amazon-FMR/Ergo",
+            revision: None,
             assistant_stop_suffix: "<ctrl100>",
             tool_call_parser: ParserSelection::Auto,
             reasoning_parser: ParserSelection::Auto,
@@ -685,6 +688,7 @@ impl RoundtripCase {
     fn mistral_large4() -> Self {
         Self {
             model_id: "mistralai/Mistral-Large-4-1T-A52B",
+            revision: None,
             assistant_stop_suffix: "</s>",
             tool_call_parser: ParserSelection::Explicit("mistral".to_owned()),
             reasoning_parser: ParserSelection::Explicit("mistral".to_owned()),

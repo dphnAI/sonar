@@ -557,8 +557,6 @@ mod tests {
         Prompt, PromptTruncation, PromptTruncationLimit, TruncationSide, output::TextDecodeOptions,
     };
     use sonar_tokenizer::{Tokenizer, test_utils::TestTokenizer};
-    use thiserror_ext::AsReport as _;
-    use validator::Validate;
 
     use super::prepare_chat_request;
     use crate::lora::LoraModelResolution;

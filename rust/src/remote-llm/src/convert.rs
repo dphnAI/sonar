@@ -113,6 +113,36 @@ pub(crate) fn to_grpc_request(
             prompt_candidates: candidates_to_proto(sampling_params.prompt_logprobs, None),
             prompt_media: false,
         }),
+        sonar_sampling: Some(pb::SonarSamplingParams {
+            no_repeat_ngram_size: Some(sampling_params.sonar_sampling.no_repeat_ngram_size),
+            dynatemp_min: Some(sampling_params.sonar_sampling.dynatemp_min),
+            dynatemp_max: Some(sampling_params.sonar_sampling.dynatemp_max),
+            dynatemp_exponent: Some(sampling_params.sonar_sampling.dynatemp_exponent),
+            temperature_last: Some(sampling_params.sonar_sampling.temperature_last),
+            top_a: Some(sampling_params.sonar_sampling.top_a),
+            tfs: Some(sampling_params.sonar_sampling.tfs),
+            eta_cutoff: Some(sampling_params.sonar_sampling.eta_cutoff),
+            epsilon_cutoff: Some(sampling_params.sonar_sampling.epsilon_cutoff),
+            typical_p: Some(sampling_params.sonar_sampling.typical_p),
+            smoothing_factor: Some(sampling_params.sonar_sampling.smoothing_factor),
+            smoothing_curve: Some(sampling_params.sonar_sampling.smoothing_curve),
+            xtc_threshold: Some(sampling_params.sonar_sampling.xtc_threshold),
+            xtc_probability: Some(sampling_params.sonar_sampling.xtc_probability),
+            nsigma: Some(sampling_params.sonar_sampling.nsigma),
+            mirostat_mode: Some(sampling_params.sonar_sampling.mirostat_mode),
+            mirostat_tau: Some(sampling_params.sonar_sampling.mirostat_tau),
+            mirostat_eta: Some(sampling_params.sonar_sampling.mirostat_eta),
+            dry_multiplier: Some(sampling_params.sonar_sampling.dry_multiplier),
+            dry_base: Some(sampling_params.sonar_sampling.dry_base),
+            dry_allowed_length: Some(sampling_params.sonar_sampling.dry_allowed_length),
+            dry_range: Some(sampling_params.sonar_sampling.dry_range),
+            dry_max_ngram: Some(sampling_params.sonar_sampling.dry_max_ngram),
+            dry_max_occurrences: Some(sampling_params.sonar_sampling.dry_max_occurrences),
+            dry_early_exit_match_len: Some(sampling_params.sonar_sampling.dry_early_exit_match_len),
+            skew: Some(sampling_params.sonar_sampling.skew),
+            dry_sequence_breakers: sampling_params.sonar_sampling.dry_sequence_breakers.map(|values| pb::sonar_sampling_params::SequenceBreakers { values }),
+            dry_sequence_breaker_ids: sampling_params.sonar_sampling.dry_sequence_breaker_ids,
+        }),
         extra_args_json: (!extra_args.is_empty())
             .then(|| Value::Object(extra_args.into_iter().collect()).to_string()),
         priority: request.priority,
@@ -355,14 +385,23 @@ mod tests {
     #[test]
     fn template_kwargs_keep_exact_numbers() {
         let kwargs = json!({"nested": [u64::MAX, -9_007_199_254_740_993i64, 1.0]});
-        let request = GenerateRequest {
+        let mut request = GenerateRequest {
             reasoning_parser_kwargs: Some(ReasoningParserKwargs {
                 chat_template_kwargs: HashMap::from([("kwargs".to_string(), kwargs.clone())]),
             }),
             ..base_request()
         };
 
+        request.sampling_params.sonar_sampling.dry_sequence_breakers = Some(Vec::new());
+        request.sampling_params.sonar_sampling.dry_sequence_breaker_ids = vec![10, 58];
+        request.sampling_params.sonar_sampling.dynatemp_exponent = 1.5;
+        request.sampling_params.sonar_sampling.temperature_last = true;
         let grpc = to_grpc_request(Uuid::nil(), request).unwrap();
+        let sampling = grpc.sonar_sampling.as_ref().unwrap();
+        assert_eq!(sampling.dynatemp_exponent, Some(1.5));
+        assert_eq!(sampling.temperature_last, Some(true));
+        assert_eq!(sampling.dry_sequence_breaker_ids, [10, 58]);
+        assert_eq!(sampling.dry_sequence_breakers.as_ref().unwrap().values, Vec::<String>::new());
         let Some(pb::engine_reasoning_gate::ChatTemplateKwargsEncoding::ChatTemplateKwargsJson(
             json,
         )) = grpc.engine_reasoning_gate.unwrap().chat_template_kwargs_encoding

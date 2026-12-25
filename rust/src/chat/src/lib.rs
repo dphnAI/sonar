@@ -49,10 +49,10 @@ pub use request::{
     ChatRequest, ChatRole, ChatTool, ChatToolChoice, GenerationPromptMode, OperatorRole,
     OperatorText, ResolvedToolContext, SamplingParams,
 };
+pub use stream::{ChatEventStream, ChatEventStreamTrait, CollectedAssistantMessage};
 pub use sonar_engine_core_client::protocol::multimodal::MmFeatures;
 pub use sonar_llm::FinishReason;
 pub use sonar_text::GenerationConfigMode;
-pub use stream::{ChatEventStream, ChatEventStreamTrait, CollectedAssistantMessage};
 
 mod backend;
 mod beam_search;
@@ -81,7 +81,6 @@ use sonar_llm::Llm;
 use sonar_metrics::{METRICS, RenderRequestType};
 use sonar_text::tokenizer::DynTokenizer;
 use sonar_text::{Prompt, TextLlm, TextRequest, TextRequestProcessor};
-use tracing::warn;
 
 /// Chat request preparation shared by inference and render-only frontends.
 pub struct ChatRequestProcessor {

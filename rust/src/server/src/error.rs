@@ -10,8 +10,6 @@ use axum::response::{IntoResponse, Response};
 use regex::Regex;
 use thiserror_ext::{AsReport as _, Construct, Macro};
 use sonar_engine_core_client::protocol::output::RequestError;
-use thiserror_ext::AsReport as _;
-use thiserror_ext::{Construct, Macro};
 
 use crate::routes::openai::utils::types::{ErrorDetail, ErrorResponse};
 use crate::utils::Json;
@@ -46,12 +44,6 @@ pub enum ApiError {
         message: String,
         param: Option<String>,
     },
-    /// The request names media that cannot be processed, such as a URL the
-    /// origin answers with a client error.
-    UnprocessableEntity {
-        message: String,
-        param: Option<&'static str>,
-    },
     /// The requested operation conflicts with current server state.
     Conflict { message: String },
     /// The request body, encoded or decoded, exceeds the configured limit.
@@ -66,9 +58,6 @@ pub enum ApiError {
     ServerError { message: String },
     /// The engine rejected the request with a retryable error.
     ServiceUnavailable { message: String },
-    /// The server cannot serve the request, though another frontend or model
-    /// could.
-    NotImplemented { message: String },
 }
 
 impl ApiError {
@@ -82,9 +71,7 @@ impl ApiError {
             Self::UnprocessableEntity { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ServerError { .. } => StatusCode::INTERNAL_SERVER_ERROR,
             Self::JsonParseError { .. } | Self::InvalidQuery { .. } => StatusCode::BAD_REQUEST,
-            Self::UnprocessableEntity { .. } => StatusCode::UNPROCESSABLE_ENTITY,
             Self::ServiceUnavailable { .. } => StatusCode::SERVICE_UNAVAILABLE,
-            Self::NotImplemented { .. } => StatusCode::NOT_IMPLEMENTED,
         }
     }
 
@@ -138,7 +125,6 @@ impl ApiError {
             Self::ServiceUnavailable { message } => {
                 ("ServiceUnavailableError", message.clone(), None)
             }
-            Self::NotImplemented { message } => ("NotImplementedError", message.clone(), None),
         };
 
         ErrorResponse {
@@ -420,6 +406,10 @@ mod tests {
             ApiError::model_not_found("missing", vec!["base".to_string(), "alias".to_string()]),
             ApiError::not_found("No adapter found for /not/an/adapter"),
             ApiError::json_parse_error("expected value at line 1 column 1", None),
+            ApiError::unprocessable_entity(
+                "Failed to fetch media from URL: HTTP 404 error",
+                Some("image_url"),
+            ),
             ApiError::conflict("A profiling session is already active."),
             ApiError::payload_too_large("Failed to buffer the request body: length limit exceeded"),
             ApiError::unprocessable_entity("media fetch failed", None),

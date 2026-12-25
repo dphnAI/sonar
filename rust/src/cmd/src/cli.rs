@@ -29,10 +29,12 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use serde_with::{DefaultOnNull, OneOrMany, serde_as};
+use thiserror_ext::AsReport as _;
+use uuid::Uuid;
 use sonar_chat::GenerationConfigMode;
 use sonar_chat::ModelRegistry;
 use sonar_chat::ToolStrictLevel;
-use sonar_chat::multimodal::{MediaAccess, MmLimitPerPrompt};
+use sonar_chat::multimodal::MmLimitPerPrompt;
 use sonar_engine_core_client::TransportMode;
 use sonar_engine_core_client::protocol::dtype::ModelDtype;
 use sonar_engine_core_client::protocol::structured_outputs::StructuredOutputBackend;
@@ -52,8 +54,6 @@ use sonar_server::{
 };
 use sonar_text::backend::hf::{HfOverrides, ModelFileSources};
 use sonar_tracing::{LogFormatter, LogLevel};
-use thiserror_ext::AsReport as _;
-use uuid::Uuid;
 
 pub use crate::cli::args_json::ArgsJsonError;
 use crate::cli::args_json::parse_runtime_args_json;
@@ -139,11 +139,6 @@ fn validate_dphn_network_args(cli: &Cli) -> Result<(), clap::Error> {
         ))
     };
     match &cli.command {
-        Command::Frontend(frontend)
-            if frontend.require_dphn_network && !frontend.runtime.dphn_network =>
-        {
-            conflict("--require-dphn-network requires dphn_network=true in --args-json")
-        }
         Command::Serve(serve)
             if !serve.runtime.dphn_network && serve.runtime.dphn_network_config.is_some() =>
         {
@@ -172,14 +167,14 @@ fn validate_dphn_network_args(cli: &Cli) -> Result<(), clap::Error> {
     reason = "parsed once per process, so boxing the arguments would only burden callers"
 )]
 pub enum Command {
-    /// Run Sonar benchmarks.
-    #[command(subcommand)]
-    Bench(BenchCommand),
     /// Run the Rust OpenAI frontend as a Python-supervised worker.
     Frontend(FrontendArgs),
     /// Launch a managed Python headless engine, then run the Rust OpenAI
     /// frontend.
     Serve(ServeArgs),
+    /// Run Sonar benchmarks.
+    #[command(subcommand)]
+    Bench(BenchCommand),
     /// Run engine-free request rendering and preprocessing.
     Render(RenderArgs),
 }
@@ -204,7 +199,7 @@ pub struct RenderArgs {
     #[arg(long, default_value = "127.0.0.1")]
     host: String,
     /// HTTP bind port.
-    #[arg(long, default_value_t = 8000)]
+    #[arg(long, default_value_t = 2242)]
     port: u16,
     /// Public model names accepted by the API.
     #[arg(long, num_args = 0..)]
@@ -296,7 +291,7 @@ pub struct RenderArgs {
     language_model_only: bool,
     /// Dtype that multimodal inputs are preprocessed in; set it to the
     /// engine's `--dtype`. `auto` follows the model config's dtype (or its
-    /// `text_config`'s), running float32 checkpoints in bfloat16 like Sonar; it
+    /// `text_config`'s), running float32 checkpoints in bfloat16 like vLLM; it
     /// does not inspect weights or the GPU, so pass the engine's dtype when it
     /// differs.
     #[arg(long, value_enum, default_value_t)]
@@ -374,7 +369,7 @@ impl RenderArgs {
     }
 }
 
-/// `sonar-rs render --dtype` values: Sonar's `--dtype` choices.
+/// `sonar-rs render --dtype` values: vLLM's `--dtype` choices.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, clap::ValueEnum)]
 pub enum DtypeArg {
     /// Follow the model config.
@@ -409,11 +404,11 @@ pub struct JsonStringList(pub Vec<String>);
 
 /// Type of cache to use for the multi-modal preprocessor/mapper.
 ///
-/// Python Sonar accepts `lru` (mirrored LRU cache) and `shm` (shared memory
+/// Python vLLM accepts `lru` (mirrored LRU cache) and `shm` (shared memory
 /// FIFO cache); only `shm` is implemented in the Rust frontend.
 ///
 /// Original Python definition (`MMCacheType`):
-/// <https://github.com/vllm-project/vllm/blob/bc2c0c86efb28e77677a3cfb8687e976914a313a/sonar/config/multimodal.py>
+/// <https://github.com/vllm-project/vllm/blob/bc2c0c86efb28e77677a3cfb8687e976914a313a/vllm/config/multimodal.py>
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde_with::DeserializeFromStr)]
 pub enum MmProcessorCacheType {
     /// Shared memory FIFO cache: the frontend writes processed items into a
@@ -534,17 +529,6 @@ pub struct SharedRuntimeArgs {
     #[arg(long, value_parser = clap::value_parser!(i32).range(-1..), allow_negative_numbers = true)]
     #[serde(default)]
     pub max_logprobs: Option<i32>,
-    /// What the engine returns as logprobs: `raw_logprobs` (default),
-    /// `processed_logprobs`, `raw_logits` or `processed_logits`. Forwarded to
-    /// the engine; decisions need log probabilities.
-    #[arg(long, default_value_t)]
-    #[serde(default)]
-    pub logprobs_mode: LogprobsMode,
-    /// Configuration of discrete diffusion models as a JSON object. The Rust
-    /// frontend reads `canvas_length`; the engine reads every field.
-    #[arg(long, value_parser = parse_json::<DiffusionConfig>, value_name = "JSON")]
-    #[serde(default)]
-    pub diffusion_config: Option<DiffusionConfig>,
     /// The interval (or buffer size) for streaming in terms of token length.
     /// A smaller value (1) makes streaming smoother by sending each token
     /// immediately, while a larger value (e.g., 10) reduces host overhead and
@@ -571,10 +555,7 @@ pub struct SharedRuntimeArgs {
     pub shutdown_timeout: u64,
     /// Maximum idle time (seconds) on a keep-alive HTTP connection before the
     /// server closes it (default 5).
-    #[arg(
-        long = "http-timeout-keep-alive",
-        env = "SONAR_HTTP_TIMEOUT_KEEP_ALIVE"
-    )]
+    #[arg(long = "http-timeout-keep-alive", env = "SONAR_HTTP_TIMEOUT_KEEP_ALIVE")]
     #[serde(default)]
     pub http_timeout_keep_alive: Option<u64>,
 
@@ -1070,6 +1051,18 @@ pub struct SharedRuntimeArgs {
     #[serde(default)]
     pub profiler_config: Option<ProfilerConfig>,
 
+    /// Require per-choice, weight-only receipts and a request nonce.
+    #[educe(Debug(ignore))]
+    #[arg(long)]
+    #[serde(default)]
+    pub dphn_network: bool,
+
+    /// Public weight-receipt configuration; JSON values override environment defaults.
+    #[educe(Debug(ignore))]
+    #[arg(long, value_parser = parse_json::<DphnNetworkArgs>, value_name = "JSON")]
+    #[serde(default)]
+    pub dphn_network_config: Option<DphnNetworkArgs>,
+
     /// Unsupported Python Sonar frontend arguments recognized but not yet
     /// implemented in Rust.
     #[educe(Debug(ignore))]
@@ -1097,6 +1090,18 @@ impl FrontendConfig {
     }
 }
 
+/// Unresolved public options: distinguish absent JSON keys from explicit values.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DphnNetworkArgs {
+    pub public_key: Option<String>,
+    pub worker_id: Option<String>,
+    pub model_manifest_id: Option<String>,
+    pub key_id: Option<String>,
+    pub num_raw_terms: Option<u32>,
+    pub raw_term_bytes: Option<u32>,
+}
+
 impl SharedRuntimeArgs {
     fn resolved_dphn_config(&self) -> Option<sonar_server::DphnNetworkConfig> {
         if !self.dphn_network && self.dphn_network_config.is_none() {
@@ -1122,10 +1127,9 @@ impl SharedRuntimeArgs {
         })
     }
 
-    /// Maximum time to wait for the expected engines to register on the
-    /// frontend transport.
-    pub fn ready_timeout(&self) -> Duration {
-        Duration::from_secs(self.engine_ready_timeout_secs)
+    /// Maximum time to wait for each engine startup stage, if set.
+    pub fn ready_timeout(&self) -> Option<Duration> {
+        self.engine_ready_timeout_secs.map(Duration::from_secs)
     }
 
     /// Maximum time to wait for active requests to drain during shutdown.
@@ -1307,6 +1311,8 @@ impl SharedRuntimeArgs {
             media_concurrency: self.media.media_concurrency(),
             chat_template_content_format: self.chat_template_content_format,
             max_logprobs: self.max_logprobs,
+            dphn_network: self.dphn_network,
+            dphn_network_config: self.resolved_dphn_config(),
             api_server_options: self.api_server_options(),
             fingerprint_mode: self.fingerprint_mode_config(),
             cors: self.cors_config(),
@@ -1507,7 +1513,7 @@ fn default_py_bootstrap_parser_selection() -> ParserSelection {
 ///
 /// Only the `profiler` field is inspected by the Rust frontend to decide
 /// whether to register the `/start_profile` and `/stop_profile` routes.
-/// All other fields are accepted but ignored - they are consumed by the
+/// All other fields are accepted but ignored — they are consumed by the
 /// Python engine layer.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
 pub struct ProfilerConfig {
@@ -1681,6 +1687,11 @@ pub struct FrontendArgs {
     #[arg(long)]
     pub data_parallel_size: Option<usize>,
 
+    /// Require receipt-mode support when launched by an opted-in Python supervisor.
+    #[arg(long, hide = true)]
+    #[educe(Debug(ignore))]
+    pub require_dphn_network: bool,
+
     /// Logging of this process, as the Python supervisor resolves it.
     #[command(flatten)]
     pub logging: LoggingArgs,
@@ -1712,7 +1723,13 @@ impl FrontendArgs {
 
     /// Read `--args-json`.
     fn read_args_json(&self) -> Result<SharedRuntimeArgs, ArgsJsonError> {
-        parse_runtime_args_json(&self.args_json)
+        let runtime = parse_runtime_args_json(&self.args_json)?;
+        if self.require_dphn_network && !runtime.dphn_network {
+            return Err(ArgsJsonError::Rejected(
+                "--require-dphn-network requires dphn_network=true in --args-json".to_string(),
+            ));
+        }
+        Ok(runtime)
     }
 
     /// Convert the CLI arguments into the OpenAI server's runtime config.
@@ -1767,7 +1784,7 @@ pub struct ServeArgs {
     #[arg(long, default_value = "127.0.0.1")]
     pub host: String,
     /// HTTP bind port for the OpenAI-compatible server.
-    #[arg(long, default_value_t = 8000)]
+    #[arg(long, default_value_t = 2242)]
     pub port: u16,
     /// Unix domain socket path. If set, host and port arguments are ignored.
     #[arg(long)]
@@ -1928,6 +1945,15 @@ impl ServeArgs {
 
         let mut managed_engine = self.managed_engine.clone();
         managed_engine.python_args.extend(self.runtime.model_args().python_args());
+        if self.runtime.dphn_network {
+            managed_engine.python_args.push("--dphn-network".to_string());
+            if let Some(config) = self.runtime.resolved_dphn_config() {
+                managed_engine.python_args.push("--dphn-network-config".to_string());
+                managed_engine
+                    .python_args
+                    .push(serde_json::to_string(&config).expect("public config serializes"));
+            }
+        }
         if let Some(logging_config) = self.logging.logging_config_json() {
             managed_engine
                 .python_args

@@ -216,12 +216,10 @@ pub(crate) async fn collect_chat_completion(
     count_reasoning_tokens: bool,
     options: ResponseOptions,
 ) -> Result<ChatCompletionResponse, ApiError> {
-    let collected = stream.collect_message().await.map_err(|error| {
-        server_error!(
-            "failed to collect chat completion response: {}",
-            error.to_report_string()
-        )
-    })?;
+    let collected = stream
+        .collect_message()
+        .await
+        .map_err(|error| chat_request_error("failed to collect chat completion response", error))?;
     render_chat_completion(
         collected,
         request_id,

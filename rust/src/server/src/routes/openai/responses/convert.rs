@@ -24,8 +24,6 @@ use sonar_chat::{
 };
 use sonar_text::output::TextDecodeOptions;
 use sonar_text::{EffectiveSampling, SamplingParams};
-use thiserror_ext::AsReport as _;
-use tracing::warn;
 
 use super::tools::{
     ResponsesToolNames, TOOL_SEARCH_NAME, ToolIdentity, hoist_additional_tools,

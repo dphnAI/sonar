@@ -25,10 +25,6 @@ use sonar_engine_core_client::protocol::tensor::WireNdArray;
 use sonar_engine_core_client::protocol::utility::{
     EngineCoreUtilityRequest, UtilityOutput, UtilityResultEnvelope,
 };
-use tokio::sync::mpsc;
-use tokio::task::yield_now;
-use tokio_util::sync::CancellationToken;
-use tracing::{debug, info, warn};
 
 use super::Opt;
 

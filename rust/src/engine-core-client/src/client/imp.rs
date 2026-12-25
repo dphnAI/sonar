@@ -10,7 +10,6 @@ use arc_swap::ArcSwapOption;
 use bytes::Bytes;
 use futures::future::join_all;
 use parking_lot::Mutex;
-use sonar_metrics::METRICS;
 use thiserror_ext::AsReport as _;
 use tokio::runtime::Handle;
 use tokio::sync::{mpsc, watch};

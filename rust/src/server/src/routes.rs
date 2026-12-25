@@ -4,7 +4,6 @@
 mod abort_requests;
 mod anthropic;
 mod cache;
-mod capacity;
 mod checkpoint;
 mod collective_rpc;
 pub(crate) mod decisions;
@@ -43,8 +42,6 @@ use crate::middleware;
 use crate::routes::openai::utils::types::{ErrorDetail, ErrorResponse};
 use crate::state::AppState;
 use crate::utils::Json;
-
-pub(crate) use self::decisions::Availability as DecisionsAvailability;
 
 const SCALE_OUT_DISABLED_MESSAGE: &str =
     "Scale-out endpoints are disabled. Restart sonar serve with --enable-scale-out to enable them.";
@@ -127,6 +124,7 @@ fn build_router_with_gates(state: Arc<AppState>, mut gates: RouteGates) -> Route
     // engine-core client directly, so they are only served over an
     // `EngineCoreLlm`.
     let has_engine_core = state.has_engine_core_client();
+    let dphn_enabled = state.dphn_network_config.is_some();
     gates.dev_mode &= has_engine_core;
     gates.runtime_lora_updating &= has_engine_core;
 
@@ -142,11 +140,13 @@ fn build_router_with_gates(state: Arc<AppState>, mut gates: RouteGates) -> Route
         .route("/v1/models", get(openai::list_models))
         .route(
             "/v1/completions",
-            post(openai::completions).layer(orca_layer.clone()),
+            (if dphn_enabled { post(crate::dphn::completions) } else { post(openai::completions) })
+                .layer(orca_layer.clone()),
         )
         .route(
             "/v1/chat/completions",
-            post(openai::chat_completions).layer(orca_layer),
+            (if dphn_enabled { post(crate::dphn::chat_completions) } else { post(openai::chat_completions) })
+                .layer(orca_layer),
         )
         // TODO: implement batched chat completions.
         .route("/v1/chat/completions/batch", post(not_supported))
@@ -171,12 +171,12 @@ fn build_router_with_gates(state: Arc<AppState>, mut gates: RouteGates) -> Route
         )
         .route(
             "/generative_scoring",
-            post(generative_scoring::generative_scoring),
+            if dphn_enabled { post(crate::dphn::unsupported) } else { post(generative_scoring::generative_scoring) },
         )
         // Anthropic-compatible endpoints
-        .route("/v1/messages", post(anthropic::messages))
+        .route("/v1/messages", if dphn_enabled { post(crate::dphn::unsupported) } else { post(anthropic::messages) })
         .route("/v1/messages/count_tokens", post(anthropic::count_tokens))
-        // Sonar specific endpoints
+        // vLLM specific endpoints
         .route("/tokenize", post(tokenize::tokenize))
         .route("/detokenize", post(tokenize::detokenize));
 
@@ -196,16 +196,23 @@ fn build_router_with_gates(state: Arc<AppState>, mut gates: RouteGates) -> Route
     ] {
         router = router.route(
             path,
-            if state.decisions().is_some() {
+            if dphn_enabled {
+                post(crate::dphn::unsupported)
+            } else if state.decisions().is_some() {
                 handler
             } else {
                 post(move || async move { not_implemented(unsupported.to_owned()) })
             },
         );
     }
+    if dphn_enabled {
+        router = router
+            .route("/v1/embeddings", post(crate::dphn::unsupported))
+            .route("/pooling", post(crate::dphn::unsupported));
+    }
 
     let scale_out_routes: [(&str, MethodRouter<Arc<AppState>>); 6] = [
-        ("/inference/v1/generate", post(inference::generate)),
+        ("/inference/v1/generate", if dphn_enabled { post(crate::dphn::unsupported) } else { post(inference::generate) }),
         (
             "/inference/v1/abort_requests",
             post(inference::abort_requests),

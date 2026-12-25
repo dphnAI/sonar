@@ -105,7 +105,7 @@ impl SamplingLimits {
     /// <https://github.com/vllm-project/vllm/blob/b5adb027ad03c29b46181752ba3b1cb84eff1dd4/vllm/config/model.py#L216-L220>
     pub const DEFAULT_MAX_LOGPROBS: i32 = 20;
     /// Original Python definition:
-    /// <https://github.com/vllm-project/vllm/blob/b5adb027ad03c29b46181752ba3b1cb84eff1dd4/sonar/sampling_params.py#L30-L32>
+    /// <https://github.com/vllm-project/vllm/blob/b5adb027ad03c29b46181752ba3b1cb84eff1dd4/vllm/sampling_params.py#L30-L32>
     pub const MAX_LOGPROB_TOKEN_IDS: usize = 256;
 }
 
@@ -152,18 +152,6 @@ pub trait TextBackend: Send + Sync {
     /// Used to range-check `bad_words` token IDs and token-id prompts.
     fn tokenizer_vocab_size(&self) -> usize {
         self.tokenizer().vocab_size()
-    }
-
-    /// Return the model's `config.json` after any overrides, or `null` when
-    /// the backend has none.
-    fn hf_config(&self) -> &serde_json::Value {
-        static NULL: serde_json::Value = serde_json::Value::Null;
-        &NULL
-    }
-
-    /// Return the tokenizer's padding token ID, when its config names one.
-    fn pad_token_id(&self) -> Option<u32> {
-        None
     }
 }
 

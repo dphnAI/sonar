@@ -9,7 +9,6 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{Result as AnyResult, bail};
 use asynk_strim_attr::{TryYielder, try_stream};
-use axum::Json;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::sse::Event;
@@ -20,15 +19,13 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sonar_chat::ChatEvent;
 use sonar_text::{DecodedTextEvent, TextOutputStreamExt as _};
-use validator::Validate;
 
-use crate::error::{ApiError, chat_submit_error, invalid_request, server_error, text_submit_error};
+use crate::error::{ApiError, chat_request_error, invalid_request, server_error, text_request_error};
 use crate::routes::openai::chat_completions::{self as chat, ChatCompletionRequest};
 use crate::routes::openai::completions::{self as text, CompletionRequest};
-use crate::routes::openai::utils::types::Normalizable;
 use crate::routes::openai::utils::validate_max_output_tokens;
 use crate::state::AppState;
-use crate::utils::{resolve_request_context, sse_response, unix_timestamp};
+use crate::utils::{Json, resolve_request_context, sse_response, unix_timestamp};
 
 /// Public configuration only: never accepts a serving-side private key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -144,14 +141,8 @@ async fn prove(
     )
 }
 
-fn decode<T: serde::de::DeserializeOwned + Normalizable + Validate>(
-    value: Value,
-) -> Result<T, ApiError> {
-    let mut request: T =
-        serde_json::from_value(value).map_err(|error| invalid_request!("{error}"))?;
-    request.normalize();
-    request.validate().map_err(|error| invalid_request!("{error}"))?;
-    Ok(request)
+fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, ApiError> {
+    serde_json::from_value(value).map_err(|error| invalid_request!("{error}"))
 }
 
 /// Reject greedy sampling with several choices, as Python's `SamplingParams`
@@ -173,7 +164,7 @@ fn reject_greedy_choices(
 }
 
 /// Expand only the opt-in routes; legacy handlers and their output remain untouched.
-fn expand(mut body: Value, chat: bool, max_n: i64) -> Result<Vec<Value>, ApiError> {
+fn expand(mut body: Value, chat: bool, max_n: i64, max_prompts: i64) -> Result<Vec<Value>, ApiError> {
     let object = body
         .as_object_mut()
         .ok_or_else(|| invalid_request!("request must be an object"))?;
@@ -213,6 +204,7 @@ fn expand(mut body: Value, chat: bool, max_n: i64) -> Result<Vec<Value>, ApiErro
             Value::Array(values)
                 if values.first().is_some_and(|v| v.is_string() || v.is_array()) =>
             {
+                text::validate_batch_size(values.len(), max_prompts)?;
                 values.into_iter().map(Some).collect()
             }
             prompt => vec![Some(prompt)],
@@ -267,6 +259,7 @@ enum SubmittedChoice {
     },
     Text {
         stream: TextStream,
+        echo: Option<String>,
         request_id: String,
         response_model: String,
         options: text::convert::ResponseOptions,
@@ -283,7 +276,7 @@ async fn submit_choice(
                 .chat
                 .chat(prepared.chat_request)
                 .await
-                .map_err(|e| chat_submit_error("failed to submit chat request", e))?;
+                .map_err(|e| chat_request_error("failed to submit chat request", e))?;
             Ok(SubmittedChoice::Chat {
                 stream,
                 request_id: prepared.request_id,
@@ -291,15 +284,17 @@ async fn submit_choice(
                 options: prepared.options,
             })
         }
-        PreparedChoice::Text(prepared) => {
+        PreparedChoice::Text(mut prepared) => {
+            let prompt = prepared.prompts.pop().expect("receipt expansion produces one prompt");
             let stream = state
                 .chat
                 .text()
-                .generate(prepared.text_request)
+                .generate(prompt.text_request)
                 .await
-                .map_err(|e| text_submit_error("failed to submit completion request", e))?;
+                .map_err(|e| text_request_error("failed to submit completion request", e))?;
             Ok(SubmittedChoice::Text {
                 stream: Box::pin(stream),
+                echo: prompt.echo,
                 request_id: prepared.request_id,
                 response_model: prepared.response_model,
                 options: prepared.options,
@@ -339,9 +334,17 @@ async fn respond(
     // Validate every choice, and the nonce, before submitting any engine work.
     let nonce = nonce(&headers)?;
     let request_context =
-        resolve_request_context(&headers, body.get("request_id").and_then(Value::as_str));
+        resolve_request_context(&headers, if is_chat { "chatcmpl-" } else { "cmpl-" }, body.get("request_id").and_then(Value::as_str))?;
     let n = body.get("n").and_then(Value::as_u64).unwrap_or(1) as usize;
-    let requests = expand(body, is_chat, state.api_server_options.max_n_sequences)?;
+    if body.get("use_beam_search") == Some(&Value::Bool(true)) {
+        return Err(invalid_request!("dphn-network does not support beam search"));
+    }
+    let requests = expand(
+        body,
+        is_chat,
+        state.api_server_options.max_n_sequences,
+        state.api_server_options.max_completion_prompts,
+    )?;
     let default_temperature = state
         .chat
         .text()
@@ -361,7 +364,10 @@ async fn respond(
             }
             stream = request.stream;
             let model = state
-                .resolve_model_with_loras(request.model.as_deref().filter(|v| !v.is_empty()))
+                .resolve_model_with_default_mm_loras(
+                    request.model.as_deref().filter(|v| !v.is_empty()),
+                    request.media_modalities(),
+                )
                 .await;
             let mut prepared =
                 chat::convert::prepare_chat_request(request, &model, request_context.clone())?;
@@ -391,19 +397,29 @@ async fn respond(
                 request,
                 &model,
                 request_context.clone(),
-                state.chat.text().request_processor(),
+                state.as_ref(),
             )?;
+            if !state.chat.text().has_tokenizer()
+                && prepared.options.requested_logprobs.is_some()
+                && !prepared.options.return_tokens_as_token_ids
+                    .unwrap_or(state.api_server_options.default_return_tokens_as_token_ids)
+            {
+                return Err(text_request_error(
+                    "invalid completion request",
+                    sonar_text::Error::TokenizerUnavailable,
+                ));
+            }
             reject_greedy_choices(
                 n,
-                prepared.text_request.sampling_params.temperature,
+                prepared.prompts[0].text_request.sampling_params.temperature,
                 default_temperature,
             )?;
             validate_max_output_tokens(
                 "max_tokens",
-                prepared.text_request.sampling_params.max_tokens,
+                prepared.prompts[0].text_request.sampling_params.max_tokens,
                 state.llm().info().max_model_len,
             )?;
-            prepared.text_request.request_id = format!("{}/choice/{index}", prepared.request_id);
+            prepared.prompts[0].text_request.request_id = format!("{}/choice/{index}", prepared.request_id);
             include_usage =
                 prepared.options.include_usage || state.api_server_options.force_include_usage;
             prepared.options.include_usage = false;
@@ -455,7 +471,7 @@ async fn collect_choice(
             let collected = stream
                 .collect_message()
                 .await
-                .map_err(|_| server_error!("failed to collect chat completion"))?;
+                .map_err(|error| chat_request_error("failed to collect chat completion", error))?;
             let proof = prove(
                 state,
                 &format!("{request_id}/choice/{index}"),
@@ -477,6 +493,7 @@ async fn collect_choice(
         }
         SubmittedChoice::Text {
             stream,
+            echo,
             request_id,
             response_model,
             options,
@@ -484,7 +501,7 @@ async fn collect_choice(
             let collected = stream
                 .collect_output()
                 .await
-                .map_err(|_| server_error!("failed to collect completion"))?;
+                .map_err(|error| text_request_error("failed to collect completion", error))?;
             let proof = prove(
                 state,
                 &format!("{request_id}/choice/{index}"),
@@ -494,6 +511,8 @@ async fn collect_choice(
             .await?;
             let response = text::render_completion(
                 collected,
+                echo,
+                state.chat.text().tokenizer(),
                 request_id,
                 response_model,
                 created,
@@ -613,6 +632,7 @@ async fn stream_choice(
         }
         SubmittedChoice::Text {
             stream,
+            echo,
             request_id,
             response_model,
             mut options,
@@ -628,6 +648,8 @@ async fn stream_choice(
             options.include_usage = true;
             let chunks = text::completion_chunk_stream(
                 stream,
+                echo,
+                state.chat.text().tokenizer(),
                 request_id.clone(),
                 response_model,
                 created,
@@ -789,23 +811,24 @@ mod tests {
 
     #[test]
     fn expansion_preserves_token_prompts_and_choice_order() {
-        let expanded = expand(json!({"prompt": [[1, 2], [3]], "n": 2}), false, 16384).unwrap();
+        assert!(expand(json!({"prompt": ["a", "b"]}), false, 1, 1).is_err());
+        let expanded = expand(json!({"prompt": [[1, 2], [3]], "n": 2}), false, 16384, 1024).unwrap();
         assert_eq!(expanded.len(), 4);
         assert_eq!(expanded[0]["prompt"], json!([1, 2]));
         assert_eq!(expanded[1]["prompt"], json!([1, 2]));
         assert_eq!(expanded[2]["prompt"], json!([3]));
         assert_eq!(
-            expand(json!({"prompt": [1, 2]}), false, 16384).unwrap().len(),
+            expand(json!({"prompt": [1, 2]}), false, 16384, 1024).unwrap().len(),
             1
         );
-        assert!(expand(json!({"prompt": "a", "n": 0}), false, 16384).is_err());
+        assert!(expand(json!({"prompt": "a", "n": 0}), false, 16384, 1024).is_err());
     }
 
     #[test]
     fn expansion_enforces_python_choice_limit_before_allocating() {
         // Python accepts 1..=SONAR_MAX_N_SEQUENCES (default 16384) for both APIs.
         assert_eq!(
-            expand(json!({"messages": [], "n": 11}), true, 16384).unwrap().len(),
+            expand(json!({"messages": [], "n": 11}), true, 16384, 1024).unwrap().len(),
             11
         );
         for chat in [false, true] {
@@ -817,21 +840,21 @@ mod tests {
                 json!(1.5),
             ] {
                 let body = json!({"prompt": "a", "messages": [], "n": n});
-                let error = expand(body, chat, 16384).expect_err("oversized n must be rejected");
+                let error = expand(body, chat, 16384, 1024).expect_err("oversized n must be rejected");
                 assert_eq!(error.into_response().status(), StatusCode::BAD_REQUEST);
             }
         }
         assert_eq!(
-            expand(json!({"prompt": "a", "n": 16384}), false, 16384).unwrap().len(),
+            expand(json!({"prompt": "a", "n": 16384}), false, 16384, 1024).unwrap().len(),
             16384
         );
-        assert!(expand(json!({"prompt": "a", "n": 3}), false, 2).is_err());
+        assert!(expand(json!({"prompt": "a", "n": 3}), false, 2, 1024).is_err());
     }
 
     #[test]
     fn expansion_offsets_explicit_seed_per_choice_like_python() {
         let seeds = |body: Value| -> Vec<Value> {
-            expand(body, false, 16384)
+            expand(body, false, 16384, 1024)
                 .unwrap()
                 .into_iter()
                 .map(|r| r["seed"].clone())
@@ -864,7 +887,8 @@ mod tests {
             expand(
                 json!({"prompt": "a", "n": 2, "seed": i64::MAX}),
                 false,
-                16384
+                16384,
+                1024,
             )
             .is_err()
         );

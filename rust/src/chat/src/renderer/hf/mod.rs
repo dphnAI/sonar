@@ -818,7 +818,6 @@ mod tests {
 
     use expect_test::expect;
     use serde_json::{Value, json};
-    use thiserror_ext::AsReport as _;
     use sonar_text::Prompt;
     use sonar_text::backend::hf::{HfSpecialTokens, NamedSpecialToken};
     use thiserror_ext::AsReport as _;

@@ -113,7 +113,7 @@ fn length(value: &Value) -> std::result::Result<usize, MinijinjaError> {
 
 /// Error source attached by [`raise_exception`], so that an exception thrown
 /// by the template can be told apart from a template that fails to render.
-#[derive(Debug, ThisError)]
+#[derive(Debug, thiserror::Error)]
 #[error("{message}")]
 struct ThrownTemplateException {
     message: String,

@@ -40,10 +40,5 @@ Completed chat events retain engine lifecycle timestamps and KV/encoder
 transfer parameters. Multimodal stage timing is exposed through
 `mm_timing_layer` and `mm_request_span`.
 
-Sonar wheels retain the `sonar._rust_tool_parser` Python extension alongside
-the Rust frontend. Its `Tool` accepts optional `strict` and `defer_loading`
-fields; deferred tools remain callable and are only hidden from initial
-template rendering.
-
 IMPORTANT: Restart `sonar` each time you run the smoke test. The current headless
 engine cannot safely handle frontend reconnects after the client shuts down.

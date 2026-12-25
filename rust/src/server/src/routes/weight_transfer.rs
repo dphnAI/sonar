@@ -172,7 +172,7 @@ pub async fn finish_weight_update(
     State(state): State<Arc<AppState>>,
     body: Option<Json<FinishWeightUpdateRequest>>,
 ) -> Result<Json<FinishWeightUpdateResponse>, ApiError> {
-    // HTTPSONARWeightSyncClient omits the body when no field is supplied.
+    // HTTPSonarWeightSyncClient omits the body when no field is supplied.
     let request = body.map(|Json(request)| request).unwrap_or_default();
 
     let client = state.engine_core_client();
