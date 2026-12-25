@@ -7,7 +7,7 @@ Pure functions: logits in, token IDs out.  No model runner state accessed.
 
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import mlx.core as mx
 import numpy as np
@@ -57,6 +57,7 @@ class SamplingBatch:
         device: torch.device,
         logitsprocs: LogitsProcessors | None = None,
         generators: dict[int, torch.Generator] | None = None,
+        persistent_data: Sequence[dict[str, Any]] | None = None,
     ) -> None:
         batch_size = len(sampling_params_list)
         if len(prompt_token_id_lists) != batch_size:
@@ -79,6 +80,13 @@ class SamplingBatch:
         self.device = device
         self.logitsprocs = logitsprocs or LogitsProcessors()
         self.generators = {} if generators is None else generators
+        # Per-request sampler state (Mirostat's mu) must outlive this one-step batch.
+        self.persistent_data = [{} for _ in range(batch_size)] if persistent_data is None else list(persistent_data)
+        if len(self.persistent_data) != batch_size:
+            raise ValueError(
+                "Expected persistent sampler state for each request in the batch "
+                f"(len(persistent_data)={len(self.persistent_data)} != batch_size={batch_size})."
+            )
         self.all_greedy = all(
             sampling_params.temperature < GREEDY_TEMPERATURE_EPS for sampling_params in self.sampling_params_list
         )
@@ -483,7 +491,7 @@ class SamplingBatch:
             logitsprocs=self.logitsprocs,
             logprob_token_ids=self._make_logprob_token_ids(),
             temperature_last=[sampling_params.temperature_last for sampling_params in self.sampling_params_list],
-            persistent_data={index: {} for index in range(len(self.sampling_params_list))},
+            persistent_data=dict(enumerate(self.persistent_data)),
             spec_token_ids=None,
         )
 
@@ -640,6 +648,7 @@ def sample_decode_tokens(
         device=device,
         logitsprocs=logitsprocs,
         generators=generators,
+        persistent_data=[state.sampler_state for _, state in decode_reqs],
     )
     return sample_from_logits(decode_logits, batch, sampler, device)
 
