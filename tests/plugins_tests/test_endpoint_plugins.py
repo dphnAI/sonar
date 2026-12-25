@@ -21,10 +21,9 @@ import pytest
 import uvicorn
 from fastapi import APIRouter, FastAPI, Request
 from packaging.version import Version
-from starlette.datastructures import State
 from sonar_add_dummy_endpoint_plugin import DummyAdminEndpointPlugin
+from starlette.datastructures import State
 
-from tests.utils import SONAR_PATH
 from sonar.config import SonarConfig
 from sonar.entrypoints.common.cli_args import (
     make_arg_parser,
@@ -53,6 +52,7 @@ from sonar.plugins.endpoint_plugins.interface import (
     stop_endpoint_plugins,
 )
 from sonar.utils.argparse_utils import FlexibleArgumentParser
+from tests.utils import SONAR_PATH
 
 _TIMEOUT_S = 10
 # A child process that imports sonar takes about 10 s to start on some hosts.
@@ -365,8 +365,9 @@ async def test_later_endpoint_plugin_overrides_same_operation(
 
 @pytest.mark.asyncio
 async def test_init_state_is_noop_without_phase_a(monkeypatch: pytest.MonkeyPatch):
-    from starlette.datastructures import State
-
+    """`init_app_state` callers that never ran `build_app` (e.g.
+    `run_batch.py`, which builds a bare `State()`) must not crash just
+    because `state.endpoint_plugins` was never set."""
     monkeypatch.setenv("SONAR_PLUGINS", "dummy_admin_endpoint_plugin")
 
     state = State()

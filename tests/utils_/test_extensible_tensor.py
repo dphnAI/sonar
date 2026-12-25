@@ -7,7 +7,6 @@ import sys
 import pytest
 import torch
 
-from tests.utils import create_new_process_for_each_test
 from sonar.platforms import current_platform
 from sonar.utils.extensible_tensor import ExtensibleTensor
 from sonar.utils.vmm_driver import vmm_unavailable_reason

@@ -338,8 +338,8 @@ def workspace_init():
 def narrow_dummy_fp8_init(monkeypatch: pytest.MonkeyPatch) -> None:
     """Keep dummy FP8 weights within +-1, as before full-range dummy FP8 codes.
 
-    For tests that compare dummy-weight outputs of paths that are not bitwise
-    equivalent (greedy tokens across engines, fused vs. unfused kernels).
+    For tests comparing greedy tokens or fused and unfused kernels whose
+    floating-point reduction orders differ.
     Full-range FP8 codes, NVFP4 block scales included, scale up activations,
     so rounding noise flips near-tied greedy tokens or exceeds absolute
     tolerances. The patch applies to this process only, so the engine core
@@ -376,7 +376,11 @@ def release_dynamo_tracked_fakes():
     """
     from torch._dynamo import convert_frame
 
-    original = convert_frame.clear_compile_context_weakrefs
+    # Torch 2.12 in the ROCm builder has no post-guard cleanup hook.
+    original = getattr(convert_frame, "clear_compile_context_weakrefs", None)
+    if original is None:
+        yield
+        return
 
     def clear_compile_context_weakrefs(tracer_output, compiler_fn):
         original(tracer_output, compiler_fn)
