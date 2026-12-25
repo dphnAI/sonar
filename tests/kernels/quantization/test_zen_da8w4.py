@@ -13,7 +13,6 @@ import pytest
 import torch
 from compressed_tensors.compressors.pack_quantized.helpers import pack_to_int32
 
-from tests.kernels.quant_utils import ref_dynamic_per_token_quant
 from sonar.model_executor.kernels.linear.int8.base import (
     Int8LinearLayerConfig,
 )

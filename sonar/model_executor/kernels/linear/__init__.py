@@ -141,6 +141,9 @@ from sonar.model_executor.kernels.linear.mixed_precision.rdna_hybrid_w4a16 impor
 from sonar.model_executor.kernels.linear.mixed_precision.rdna_w8a16 import (
     RDNAW8A16LinearKernel,
 )
+from sonar.model_executor.kernels.linear.mixed_precision.swordfish import (
+    SwordfishLinearKernel,
+)
 from sonar.model_executor.kernels.linear.mixed_precision.triton_w4a16 import (
     TritonW4A16LinearKernel,
 )
@@ -200,7 +203,7 @@ from sonar.model_executor.kernels.linear.mxfp6.emulation import (
     EmulationMxfp6LinearKernel,
 )
 from sonar.model_executor.kernels.linear.mxfp6.humming import HummingMxFp6LinearKernel
-from sonar.model_executor.kernels.linear.mxfp8.aiter_flydsl import (
+from sonar.model_executor.kernels.linear.mxfp8.aiter import (
     AiterFlyDSLMxfp8LinearKernel,
     AiterTritonMxfp8LinearKernel,
 )
@@ -1355,6 +1358,7 @@ __all__ = [
     "RDNAW8A16LinearKernel",
     "MacheteLinearKernel",
     "MarlinLinearKernel",
+    "SwordfishLinearKernel",
     "TorchInt4W4A16LinearKernel",
     "TritonW4A16LinearKernel",
     "XPUW4A8IntLinearKernel",

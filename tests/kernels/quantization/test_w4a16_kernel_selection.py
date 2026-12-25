@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Tests for W4A16 kernel selection logic (ROCm, XPU).
+"""Tests for W4A16 kernel selection logic.
 
 Run `pytest tests/kernels/quantization/test_w4a16_kernel_selection.py`.
 """
@@ -271,3 +271,54 @@ def test_xpu_torch_int4_w4a16_numerics(act_type, weight_type, zero_points, group
     cos = torch.nn.functional.cosine_similarity(out.float().flatten(), ref.float().flatten(), dim=0).item()
     assert cos > 0.9999
     torch.testing.assert_close(out, ref, rtol=1e-2, atol=0.15)
+
+
+@pytest.mark.cpu_test
+@pytest.mark.parametrize("capability,expected", [(100, True), (110, True), (120, False)])
+@pytest.mark.parametrize("zero_points", [False, True])
+def test_swordfish_preserves_native_dispatch_and_unquantized_inputs(monkeypatch, capability, expected, zero_points):
+    from sonar.model_executor.kernels import linear
+    from sonar.model_executor.kernels.linear.mixed_precision import swordfish
+    from sonar.platforms.interface import PlatformEnum
+
+    monkeypatch.setattr(
+        swordfish,
+        "current_platform",
+        SimpleNamespace(
+            is_cuda=lambda: True,
+            get_device_capability=lambda: SimpleNamespace(major=capability // 10),
+        ),
+    )
+    config = MPLinearLayerConfig(
+        full_weight_shape=(1024, 256),
+        partition_weight_shape=(1024, 256),
+        weight_type=scalar_types.uint4 if zero_points else scalar_types.uint4b8,
+        act_type=torch.bfloat16,
+        group_size=128,
+        zero_points=zero_points,
+    )
+    kernel_cls = swordfish.SwordfishLinearKernel
+    assert kernel_cls.can_implement(config)[0] == expected
+    assert kernel_cls in linear._POSSIBLE_KERNELS[PlatformEnum.CUDA]
+    if expected:
+        kernel = kernel_cls(config, "weight_packed", "weight_scale", "weight_zero_point" if zero_points else None)
+        assert kernel.input_quant_key() is None
+
+
+@pytest.mark.cpu_test
+@pytest.mark.parametrize("act_type", [torch.int8, torch.float8_e4m3fn])
+def test_marlin_declines_removed_a8_layout(monkeypatch, act_type):
+    from sonar.model_executor.kernels.linear.mixed_precision import marlin
+
+    monkeypatch.setattr(marlin, "current_platform", SimpleNamespace(is_cuda=lambda: True))
+    config = MPLinearLayerConfig(
+        full_weight_shape=(1024, 256),
+        partition_weight_shape=(1024, 256),
+        weight_type=scalar_types.uint4b8,
+        act_type=act_type,
+        group_size=128,
+        zero_points=False,
+    )
+    supported, reason = marlin.MarlinLinearKernel.can_implement(config)
+    assert not supported
+    assert reason == "Marlin does not support 8-bit activations"

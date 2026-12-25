@@ -298,10 +298,6 @@ def get_quant_config(model_config: ModelConfig, load_config: LoadConfig) -> Quan
                 )
         return quant_cls(args=online_args)
 
-    # Inflight BitsAndBytes quantization has no checkpoint quantization file.
-    if model_config.quantization == "bitsandbytes":
-        return quant_cls.from_config({})
-
     model_name_or_path = (
         maybe_download_from_modelscope(
             model_config.model,
@@ -365,9 +361,7 @@ def get_quant_config(model_config: ModelConfig, load_config: LoadConfig) -> Quan
     with open(quant_config_file) as f:
         config = json.load(f)
 
-        if model_config.quantization == "bitsandbytes":
-            config["adapter_name_or_path"] = model_config.model
-        elif model_config.quantization in ("modelopt", "modelopt_mixed"):
+        if model_config.quantization in ("modelopt", "modelopt_mixed"):
             if config.get("producer", {}).get("name") == "modelopt":
                 return make_checkpoint_config(config)
             else:
@@ -693,7 +687,7 @@ def filter_mm_encoder_only_safetensors_files(
     def _is_lm_only(weight_file: str) -> bool:
         keys = keys_by_file.get(weight_file)
         if not keys:
-            # Not listed in the index (e.g. extra matched glob) — keep.
+            # Not listed in the index (e.g. extra matched glob) - keep.
             return False
         return all(_is_lm_key(key) for key in keys)
 
@@ -790,7 +784,7 @@ def np_cache_weights_iterator(
             for bin_file in tqdm(
                 hf_weights_files,
                 desc="Loading np_cache checkpoint shards",
-                disable=True,
+                disable=not enable_tqdm(use_tqdm_on_load),
                 bar_format=_BAR_FORMAT,
             ):
                 state = torch.load(bin_file, map_location="cpu", weights_only=True)
@@ -903,14 +897,14 @@ def _get_fs_type(files: list[str]) -> str:
     if not files:
         return ""
     try:
-        # Only the first file is checked — all checkpoint shards reside
+        # Only the first file is checked - all checkpoint shards reside
         # in the same directory and therefore on the same filesystem.
         resolved = os.path.realpath(files[0])
         best_mount = ""
         best_fstype = ""
         # /proc/mounts may contain nested mount points (e.g. "/" -> ext4,
         # "/data" -> nfs4, "/data/local" -> ext4).  We pick the entry with
-        # the longest matching mount_point — the same "longest prefix match"
+        # the longest matching mount_point - the same "longest prefix match"
         # rule the kernel uses to decide which filesystem serves a path.
         with open("/proc/mounts") as f:
             for line in f:
@@ -1144,7 +1138,7 @@ def safetensors_weights_iterator(
     for st_file in tqdm(
         sorted_files,
         desc=loading_desc,
-        disable=True,
+        disable=not enable_tqdm(use_tqdm_on_load),
         bar_format=_BAR_FORMAT,
     ):
         if safetensors_load_strategy == "eager":
@@ -1210,7 +1204,7 @@ def multi_thread_safetensors_weights_iterator(
             concurrent.futures.as_completed(futures),
             total=len(hf_weights_files),
             desc="Multi-thread loading shards",
-            disable=True,
+            disable=not enable_tqdm(use_tqdm_on_load),
             bar_format=_BAR_FORMAT,
         )
 
@@ -1253,7 +1247,7 @@ def runai_safetensors_weights_iterator(
             total=total_tensors,
             desc="Loading safetensors using Runai Model Streamer",
             bar_format=_BAR_FORMAT,
-            disable=True,
+            disable=not enable_tqdm(use_tqdm_on_load),
             mininterval=2,
         )
 
@@ -1464,7 +1458,7 @@ def pt_weights_iterator(
     for bin_file in tqdm(
         hf_weights_files,
         desc="Loading pt checkpoint shards",
-        disable=True,
+        disable=not enable_tqdm(use_tqdm_on_load),
         bar_format=_BAR_FORMAT,
     ):
         state = torch.load(bin_file, map_location=pt_load_map_location, weights_only=True)
@@ -1489,7 +1483,7 @@ def multi_thread_pt_weights_iterator(
             concurrent.futures.as_completed(futures),
             total=len(hf_weights_files),
             desc="Multi-thread loading pt checkpoint shards",
-            disable=True,
+            disable=not enable_tqdm(use_tqdm_on_load),
             bar_format=_BAR_FORMAT,
         )
 

@@ -52,12 +52,15 @@ def weight_mx_scale(precision_config):
 
 
 def mx_scale_kwargs(scale):
-    """PrecisionConfig weight-scale kwargs: 3.8 uses b_mx_scale/b_microblock_size,
-    3.5.1/3.6 use weight_scale.
-    """
-    if get_triton_kernels_version() == "3.8":
+    """The matmul API fixed the MX block size at 32 before Triton 3.8."""
+    if get_triton_kernels_version() != "3.8":
+        return {"weight_scale": scale}
+
+    from triton_kernels.matmul import PrecisionConfig
+
+    if hasattr(PrecisionConfig, "b_microblock_size"):
         return {"b_mx_scale": scale, "b_microblock_size": 32}
-    return {"weight_scale": scale}
+    return {"b_mx_scale": scale}
 
 
 def _swizzle_mxfp4(quant_tensor, scale, num_warps=8, scale_kwidth=4):

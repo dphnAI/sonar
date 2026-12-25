@@ -481,6 +481,7 @@ class GptOssMxfp4MoEMethod(FusedMoEMethodBase):
         x: torch.Tensor,
         router_logits: torch.Tensor,
         input_ids: torch.Tensor | None = None,
+        x_scale: torch.Tensor | None = None,
     ) -> torch.Tensor | UnfinalizedMoEOutput:
         assert self.is_monolithic
         assert self.moe_kernel is not None
@@ -498,6 +499,7 @@ class GptOssMxfp4MoEMethod(FusedMoEMethodBase):
             e_score_correction_bias=layer.e_score_correction_bias,
             routed_scaling_factor=layer.routed_scaling_factor,
             routing_sink=layer.routing_sink,
+            a1q_scale=x_scale,
             input_ids=input_ids,
             hash_indices_table=layer.hash_indices_table,
         )
@@ -773,7 +775,7 @@ class Mxfp4MoEMethod(FusedMoEMethodBase):
         hidden_size = self.hidden_size
         sf_block_size = 32
 
-        # Shape assertions — skipped for SITU since its kernel handles native
+        # Shape assertions - skipped for SITU since its kernel handles native
         # (non-256-aligned) intermediate sizes without prior round-up.
         from sonar.model_executor.layers.fused_moe.activation import MoEActivation
 
@@ -961,6 +963,7 @@ class Mxfp4MoEMethod(FusedMoEMethodBase):
         x: torch.Tensor,
         router_logits: torch.Tensor,
         input_ids: torch.Tensor | None = None,
+        x_scale: torch.Tensor | None = None,
     ) -> torch.Tensor | UnfinalizedMoEOutput:
         assert self.is_monolithic
         assert self.moe_kernel is not None
@@ -978,6 +981,7 @@ class Mxfp4MoEMethod(FusedMoEMethodBase):
             e_score_correction_bias=layer.e_score_correction_bias,
             routed_scaling_factor=layer.routed_scaling_factor,
             routing_sink=layer.routing_sink,
+            a1q_scale=x_scale,
             input_ids=input_ids,
             hash_indices_table=layer.hash_indices_table,
         )

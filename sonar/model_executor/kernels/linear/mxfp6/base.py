@@ -1,8 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+from abc import ABC, abstractmethod
 from dataclasses import dataclass
 from typing import Literal
+
+import torch
 
 from sonar.model_executor.layers.quantization.utils.quant_utils import QuantKey
 
@@ -42,7 +45,7 @@ class Mxfp6LinearKernel(ABC):
     ) -> torch.Tensor: ...
 
 
-@dataclass
+@dataclass(slots=True)
 class MxFp6LinearLayerConfig:
     """Configuration for an MXFP6 linear layer.
 

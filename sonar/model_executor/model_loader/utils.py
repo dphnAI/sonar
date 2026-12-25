@@ -31,6 +31,7 @@ from sonar.model_executor.model_loader.weight_utils import finalize_model_weight
 from sonar.model_executor.models.interfaces import SupportsQuant
 from sonar.model_executor.utils import (
     is_weights_pre_processed,
+    weight_cache_model_construction,
     runtime_scratch_device,
     weights_already_processed,
 )
@@ -480,7 +481,7 @@ def build_model_from_processed_weights(
     target_device, device_index = _load_device(load_config, sonar_config)
     resolved_device = torch.device(target_device.type, device_index)
     with set_default_torch_dtype(model_config.dtype):
-        with torch.device("meta"), runtime_scratch_device(resolved_device):
+        with torch.device("meta"), runtime_scratch_device(resolved_device), weight_cache_model_construction():
             model = initialize_model(
                 sonar_config=sonar_config,
                 model_config=model_config,
@@ -519,7 +520,7 @@ def _register_processed_tensors(
     modules = dict(model.named_modules(remove_duplicate=False))
     registered: dict[str, torch.Tensor] = {}
 
-    def _register(name: str, tensor: torch.Tensor, is_param: bool) -> None:
+    def _register(name: str, tensor: torch.Tensor, is_param: bool, *, fill_on_reload: bool = False) -> None:
         module_name, _, leaf = name.rpartition(".")
         module = modules.get(module_name)
         if module is None:
@@ -530,6 +531,8 @@ def _register_processed_tensors(
             obj: torch.Tensor = (
                 tensor if isinstance(tensor, nn.Parameter) else nn.Parameter(tensor, requires_grad=False)
             )
+            if fill_on_reload:
+                obj.fill_on_reload = True
             module.register_parameter(leaf, obj)
         else:
             obj = tensor
@@ -537,7 +540,13 @@ def _register_processed_tensors(
         registered[name] = obj
 
     for name, tensor in tensors.items():
-        _register(name, tensor, manifest["tensors"][name]["is_param"])
+        view = manifest["tensors"][name]
+        _register(
+            name,
+            tensor,
+            view["is_param"],
+            fill_on_reload=view.get("fill_on_reload", False),
+        )
 
     for alias_name, canonical_name in aliases.items():
         obj = registered.get(canonical_name)

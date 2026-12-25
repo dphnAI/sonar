@@ -403,16 +403,6 @@ def resolve_quant_method(
             )
 
         online_quant_method = online_config.get_quant_method(layer, prefix)
-        if isinstance(online_quant_method, (UnquantizedLinearMethod, UnquantizedFusedMoEMethod)):
-            # Instance-level capability checks can decline an online target
-            # that matched by type (for example, unsupported MXFP6 MoE shapes).
-            # Keep the serialized source method rather than treating it as an
-            # online method or applying full-precision GEMM to packed weights.
-            if isinstance(layer, RoutedExperts):
-                # The scoped expert method skipped backend selection because it
-                # was built as a dequantization source; rebuild it for serving.
-                base_quant_method = quant_config.get_quant_method(layer, prefix)
-            return base_quant_method
 
         assert base_quant_method is not None and not isinstance(
             base_quant_method, (UnquantizedLinearMethod, UnquantizedFusedMoEMethod)

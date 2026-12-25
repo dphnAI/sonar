@@ -327,7 +327,10 @@ class DefaultModelLoader(BaseModelLoader):
                 )
             else:
                 hf_weights_files = filter_safetensors_files_by_weight_name(hf_weights_files, unused_weight)
-        total_bytes = _get_checkpoints_size_bytes(hf_weights_files)
+        if self.load_config.release_weight_page_cache:
+            record_checkpoint_files(hf_weights_files)
+        # One byte counter covers all sources. Suppress the individual shard bars.
+        total_bytes = _get_checkpoints_size_bytes(hf_weights_files) if self.load_config.use_tqdm_on_load else 0
 
         if nf12_checkpoint:
             weights_iterator = nf12_weights_iterator(
@@ -335,7 +338,7 @@ class DefaultModelLoader(BaseModelLoader):
                 local_expert_ids=self.local_expert_ids,
                 is_unused_weight=source.is_unused_weight,
                 use_fastsafetensors=self.load_config.load_format == "fastsafetensors",
-                use_tqdm_on_load=self.load_config.use_tqdm_on_load,
+                use_tqdm_on_load=False,
             )
         elif self.load_config.load_format == "npcache":
             # Currently np_cache only support *.bin checkpoints
@@ -345,20 +348,20 @@ class DefaultModelLoader(BaseModelLoader):
                 self.load_config.download_dir,
                 hf_folder,
                 hf_weights_files,
-                self.load_config.use_tqdm_on_load,
+                False,
             )
         elif use_safetensors:
             if self.load_config.load_format == "fastsafetensors":
                 weights_iterator = fastsafetensors_weights_iterator(
                     hf_weights_files,
-                    self.load_config.use_tqdm_on_load,
+                    False,
                 )
             elif self.load_config.load_format == "instanttensor":
                 sonar_config = get_current_sonar_config_or_none()
                 engram_config = sonar_config.engram_config if sonar_config else None
                 weights_iterator = instanttensor_weights_iterator(
                     hf_weights_files,
-                    self.load_config.use_tqdm_on_load,
+                    False,
                     local_expert_ids=self.local_expert_ids,
                     ep_filter_enabled=self.ep_filter_enabled,
                     load_engram_on_cpu=bool(engram_config and engram_config.cpu_offload),
@@ -367,14 +370,14 @@ class DefaultModelLoader(BaseModelLoader):
                 if extra_config.get("enable_multithread_load"):
                     weights_iterator = multi_thread_safetensors_weights_iterator(
                         hf_weights_files,
-                        self.load_config.use_tqdm_on_load,
+                        False,
                         max_workers=extra_config.get("num_threads", self.DEFAULT_NUM_THREADS),
                         shuffle_safetensors_files=(self.load_config.shuffle_safetensors_files),
                     )
                 else:
                     weights_iterator = safetensors_weights_iterator(
                         hf_weights_files,
-                        self.load_config.use_tqdm_on_load,
+                        False,
                         self.load_config.safetensors_load_strategy,
                         local_expert_ids=self.local_expert_ids,
                         safetensors_prefetch_num_threads=(self.load_config.safetensors_prefetch_num_threads),
@@ -385,14 +388,14 @@ class DefaultModelLoader(BaseModelLoader):
             if extra_config.get("enable_multithread_load"):
                 weights_iterator = multi_thread_pt_weights_iterator(
                     hf_weights_files,
-                    self.load_config.use_tqdm_on_load,
+                    False,
                     self.load_config.pt_load_map_location,
                     max_workers=extra_config.get("num_threads", self.DEFAULT_NUM_THREADS),
                 )
             else:
                 weights_iterator = pt_weights_iterator(
                     hf_weights_files,
-                    self.load_config.use_tqdm_on_load,
+                    False,
                     self.load_config.pt_load_map_location,
                 )
 

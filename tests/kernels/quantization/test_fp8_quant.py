@@ -5,6 +5,8 @@ import pytest
 import torch
 
 import sonar._custom_ops as ops
+from sonar.forward_context import set_forward_context
+from sonar.model_executor.layers.quantization.input_quant_fp8 import QuantFP8
 from sonar.model_executor.layers.quantization.utils.quant_utils import (
     GroupShape,
     get_fp8_min_max,

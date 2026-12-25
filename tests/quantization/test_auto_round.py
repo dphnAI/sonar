@@ -73,7 +73,7 @@ MODELS = [
         id="auto_round:auto_gptq_int2_tp2",
     ),
     pytest.param(
-        "sonar/Qwen3-8B-MXFP8-AR",
+        "vllm/Qwen3-8B-MXFP8-AR",
         marks=pytest.mark.skipif(
             not (current_platform.is_cuda_alike() or current_platform.is_xpu()),
             reason="MXFP8 AutoRound model only supports CUDA/ROCm/XPU backend for now.",
@@ -81,7 +81,7 @@ MODELS = [
         id="auto_round:llm_compressor_mxfp8",
     ),
     pytest.param(
-        "sonar/Qwen3-8B-fp-w8g128x128-for-ut",
+        "vllm/Qwen3-8B-fp-w8g128x128-for-ut",
         marks=pytest.mark.skipif(
             not (current_platform.is_cuda_alike()),
             reason="Block-wise AutoRound model only supports CUDA/ROCm for now.",
@@ -134,12 +134,12 @@ MODEL_RUNNER_KWARGS: dict[str, dict[str, Any]] = {
         "gpu_memory_utilization": 0.8,
         "max_model_len": 512,
     },
-    "sonar/Qwen3-8B-MXFP8-AR": {
+    "vllm/Qwen3-8B-MXFP8-AR": {
         "block_size": 64,
         "gpu_memory_utilization": 0.8,
         "max_model_len": 512,
     },
-    "sonar/Qwen3-8B-fp-w8g128x128-for-ut": {
+    "vllm/Qwen3-8B-fp-w8g128x128-for-ut": {
         "gpu_memory_utilization": 0.8,
         "max_model_len": 512,
     },
@@ -646,6 +646,39 @@ def test_inc_config_parser_fused_module_requires_consistent_configs() -> None:
 
     with pytest.raises(ValueError, match="requires consistent quant config"):
         config.config_parser.resolve(DummyLayer(), "layers.0.self_attn.qkv_proj")
+
+
+def test_inc_layer_config_mx_fp_helpers() -> None:
+    layer_config = INCLayerConfig(
+        bits=4,
+        group_size=32,
+        sym=True,
+        packing_format="",
+        backend="",
+        data_type="mx_fp",
+        quantized=True,
+    )
+
+    assert layer_config.is_mxfp4 is True
+    assert layer_config.is_mxfp8 is False
+
+
+def test_inc_config_accepts_mxfp_family_llm_compressor() -> None:
+    config = INCConfig.from_config(
+        {
+            "quant_method": "auto-round",
+            "bits": 4,
+            "group_size": 32,
+            "sym": True,
+            "packing_format": "auto_round:llm_compressor",
+            "data_type": "mx_fp4e2m1",
+        }
+    )
+    layer_config = config.config_parser.resolve(DummyLayer(), "model.layers.0.mlp.down_proj")
+
+    assert config.sym is True
+    assert layer_config.is_mxfp4 is True
+    assert isinstance(resolve_scheme(layer_config), INCMxfp4Scheme)
 
 
 @pytest.mark.parametrize(
@@ -2115,7 +2148,7 @@ def test_resolve_gptq_moe_falls_back_to_moe_wna16(monkeypatch) -> None:
             captured["moe"] = moe
 
     monkeypatch.setattr(
-        "sonar.model_executor.layers.quantization.utils.marlin_utils.check_marlin_supported",
+        "sonar.model_executor.layers.quantization.utils.marlin_utils.check_moe_marlin_supports_layer",
         lambda *args, **kwargs: False,
     )
     monkeypatch.setattr(
@@ -2165,10 +2198,6 @@ def test_resolve_gptq_moe_uses_auto_gptq_when_supported(monkeypatch) -> None:
             captured["moe"] = moe
 
     monkeypatch.setattr(
-        "sonar.model_executor.layers.quantization.utils.marlin_utils.check_marlin_supported",
-        lambda *args, **kwargs: True,
-    )
-    monkeypatch.setattr(
         "sonar.model_executor.layers.quantization.utils.marlin_utils.check_moe_marlin_supports_layer",
         lambda *args, **kwargs: True,
     )
@@ -2200,10 +2229,6 @@ def test_resolve_awq_moe_uses_marlin_when_supported(monkeypatch) -> None:
             captured["cfg"] = cfg
             captured["moe"] = moe
 
-    monkeypatch.setattr(
-        "sonar.model_executor.layers.quantization.utils.marlin_utils.check_marlin_supported",
-        lambda *args, **kwargs: True,
-    )
     monkeypatch.setattr(
         "sonar.model_executor.layers.quantization.utils.marlin_utils.check_moe_marlin_supports_layer",
         lambda *args, **kwargs: True,
@@ -2342,7 +2367,7 @@ class TestGetLayerConfigFusedQKV:
 #
 # The backend-selection tests stub out ARK and the platform; the weight-creation
 # tests only need the TP-rank stubs. Both run anywhere. The apply_weights tests
-# stub out int4_gemm_w4a8 — what needs guarding there is the calling convention
+# stub out int4_gemm_w4a8 - what needs guarding there is the calling convention
 # (scale dtypes, argument order, weight reuse, batch-size gate), which is where
 # this path is easy to get silently wrong, since the kernel accepts bf16 scales
 # and returns plausible-looking garbage rather than raising. The ones that cross
@@ -2373,7 +2398,7 @@ def _has_xpu_ops() -> bool:
 
     `apply_weights` imports it for the activation quantizer, and the stubs
     below patch through it, so tests that exercise that path cannot even be set
-    up on a build without sonar-xpu-kernels installed.
+    up on a build without vllm-xpu-kernels installed.
     """
     if not current_platform.is_xpu():
         return False
@@ -2583,7 +2608,7 @@ def test_w4a8_accepts_aligned_group_size(monkeypatch, group_size) -> None:
 
 
 def test_w4a8_requires_the_kernel(monkeypatch) -> None:
-    """Older sonar-xpu-kernels builds lack the op entirely."""
+    """Older vllm-xpu-kernels builds lack the op entirely."""
     monkeypatch.setenv(_BACKEND_ENV, "w4a8")
     _fake_xpu(monkeypatch, ark_available=True)
 
@@ -2611,7 +2636,7 @@ def test_invalid_backend_value_raises(monkeypatch) -> None:
 # ``XPUW4A8IntLinearKernel.can_implement`` rejects partition shapes whose in/out
 # dims are not multiples of 8, but that check is unreachable from the INC path:
 # the shapes only exist once ``create_weights`` is called, well after backend
-# selection. Unaligned dims must not reach the kernel — the int4 packing divides
+# selection. Unaligned dims must not reach the kernel - the int4 packing divides
 # both dims by 8, so an unaligned size is silently truncated into a weight tensor
 # that is too small rather than rejected.
 
@@ -2675,7 +2700,7 @@ def test_w4a16_accepts_unaligned_partition_shape(single_tp_rank) -> None:
 def test_keeps_fp16_scales(w4a8_layer) -> None:
     """The kernel reads scales as fp16 regardless of activation dtype.
 
-    Passing bf16 scales does not raise — it silently returns wrong results — so
+    Passing bf16 scales does not raise - it silently returns wrong results - so
     an fp16 copy must exist, while the bf16 `scales` survive for the
     small-batch w4a16 fallback.
     """
@@ -2872,7 +2897,7 @@ def test_batch_gate_uses_flattened_token_count(monkeypatch, w4a8_layer) -> None:
 @requires_w4a8_kernel
 @pytest.mark.parametrize("model", E2E_MODELS)
 def test_e2e_generates_with_real_weights(sonar_runner, monkeypatch, model) -> None:
-    """The whole path — real int4 checkpoint, real kernel, real output.
+    """The whole path - real int4 checkpoint, real kernel, real output.
 
     The stubbed tests above cannot catch a wrong-but-plausible calling
     convention, because the fake kernel accepts anything. Greedy decoding of a

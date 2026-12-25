@@ -43,7 +43,6 @@ logger = init_logger(__name__)
 # if a new load format is added here
 LoadFormats = Literal[
     "auto",
-    "bitsandbytes",
     "hf",
     "dummy",
     "fastsafetensors",
@@ -134,10 +133,6 @@ def register_model_loader(load_format: str):
 def get_model_loader_cls(load_config: LoadConfig) -> type[BaseModelLoader]:
     """Get the model loader class for the load format."""
     load_format = load_config.load_format
-    if load_format == "bitsandbytes" and load_format not in _LOAD_FORMAT_TO_MODEL_LOADER:
-        from sonar.model_executor.model_loader.bitsandbytes_loader import BitsAndBytesModelLoader
-
-        return BitsAndBytesModelLoader(load_config)
     if load_format not in _LOAD_FORMAT_TO_MODEL_LOADER:
         raise ValueError(f"Load format `{load_format}` is not supported")
     return _LOAD_FORMAT_TO_MODEL_LOADER[load_format]

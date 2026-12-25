@@ -14,6 +14,7 @@ from types import SimpleNamespace
 from unittest.mock import MagicMock, Mock, patch
 
 import huggingface_hub
+import lm_eval
 import pytest
 import torch
 from packaging import version
@@ -113,8 +114,9 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
 from sonar.model_executor.models.transformers import TransformersForCausalLM
 from sonar.model_executor.models.utils import WeightsMapper
 from sonar.platforms import current_platform
-from sonar.transformers_utils.repo_utils import hf_api
 from sonar.utils.import_utils import has_humming
+from tests.quantization.utils import load_model_without_sonar_runner
+from tests.utils import RemoteOpenAIServer
 
 if current_platform.is_rocm():
     from sonar.platforms.rocm import on_gfx942, on_gfx950
@@ -1049,7 +1051,7 @@ def test_quant_method_dispatch_mxfp8_canonical(default_sonar_config):
     to QuarkOCP_MX with scale_block_rows == 1.
 
     This covers the canonical MXFP8 spelling (no 2-D block). Validated by
-    synthetic dispatch test only — no canonical-MXFP8 checkpoint on hand.
+    synthetic dispatch test only - no canonical-MXFP8 checkpoint on hand.
     """
     from sonar.model_executor.layers.quantization.quark.schemes import QuarkOCP_MX
     from sonar.model_executor.layers.quantization.utils.quant_utils import kMxfp8Static
@@ -1968,11 +1970,11 @@ def _quark_static_int8_dp_ep_worker(
 def test_static_int8_naive_dp_ep_uses_target_rank_scales(
     enable_expert_parallel: bool,
 ) -> None:
+    from sonar.config import ParallelConfig
+    from sonar.utils.network_utils import get_open_port
     from tests.kernels.moe.modular_kernel_tools.parallel_utils import (
         parallel_launch_with_config,
     )
-    from sonar.config import ParallelConfig
-    from sonar.utils.network_utils import get_open_port
 
     sonar_config = SonarConfig(
         parallel_config=ParallelConfig(
@@ -2017,7 +2019,7 @@ def test_quark_int8_w8a8_moe(sonar_runner, tp):
 @pytest.mark.parametrize("tp", [1])
 def test_quark_fp8_w8a8_per_block_moe(sonar_runner, tp):
     """Test per-block (128x128) FP8 MoE quantization with a tiny Qwen3 MoE model."""
-    model_path = "sonar/tiny-qwen3-moe-fp8-per-block"
+    model_path = "vllm/tiny-qwen3-moe-fp8-per-block"
     with sonar_runner(
         model_path,
         enforce_eager=True,
@@ -2102,36 +2104,33 @@ class AccuracyTestConfig:
     model_name: str
     excepted_value: float
 
-    def get_model_args(
-        self,
-        tp_size: int,
-        model_max_len: int | None = None,
-        kwargs: dict | None = None,
-    ) -> dict:
-        if kwargs is None:
-            kwargs = {}
-
-        model_args = {
-            "pretrained": self.model_name,
-            "dtype": "auto",
-            "add_bos_token": True,
-            "tensor_parallel_size": tp_size,
-            "gpu_memory_utilization": 0.7,
-            **kwargs,
-        }
-        if model_max_len is not None:
-            model_args["max_model_len"] = model_max_len
-
-        return model_args
+    def evaluate(self, task: str, tp_size: int, server_args: list[str], *, num_fewshot: int | None = None) -> dict:
+        args = ["--tensor-parallel-size", str(tp_size), "--gpu-memory-utilization", "0.7", *server_args]
+        with RemoteOpenAIServer(self.model_name, args, seed=1234, max_wait_seconds=1200) as server:
+            with server.get_client() as client:
+                max_length = client.models.list().data[0].model_dump()["max_model_len"]
+            return lm_eval.simple_evaluate(
+                model="local-completions",
+                model_args={
+                    "model": self.model_name,
+                    "base_url": server.url_for("v1/completions"),
+                    "tokenizer_backend": "huggingface",
+                    "add_bos_token": True,
+                    "max_length": max_length,
+                    "num_concurrent": 64,
+                },
+                tasks=task,
+                num_fewshot=num_fewshot,
+            )
 
 
 WIKITEXT_ACCURACY_CONFIGS = [
     AccuracyTestConfig(
-        model_name="sonar/qwen1.5_moe_a2.7b_chat_w_fp4_a_fp6_e2m3",
+        model_name="vllm/qwen1.5_moe_a2.7b_chat_w_fp4_a_fp6_e2m3",
         excepted_value=11.3,
     ),
     AccuracyTestConfig(
-        model_name="sonar/qwen1.5_moe_a2.7b_chat_w_fp6_e3m2_a_fp6_e3m2",
+        model_name="vllm/qwen1.5_moe_a2.7b_chat_w_fp6_e3m2_a_fp6_e3m2",
         excepted_value=10.6,
     ),
 ]
@@ -2148,11 +2147,7 @@ def test_ocp_mx_wikitext_correctness(config: AccuracyTestConfig, tp_size: int):
     if device_count < tp_size:
         pytest.skip(f"This test requires >={tp_size} gpus, got only {device_count}")
 
-    results = evaluate_sonar(
-        config.get_model_args(tp_size=tp_size, kwargs={"cudagraph_capture_sizes": [16]}),
-        tasks="wikitext",
-        batch_size=64,
-    )
+    results = config.evaluate("wikitext", tp_size, ["--cudagraph-capture-sizes", "16"])
 
     measured_value = results["results"]["wikitext"]["word_perplexity,none"]
     assert measured_value == pytest.approx(config.excepted_value, abs=0.1)
@@ -2184,12 +2179,7 @@ def test_mxfp4_gsm8k_correctness(config: AccuracyTestConfig):
     task = "gsm8k"
     rtol = 0.03
 
-    results = evaluate_sonar(
-        config.get_model_args(tp_size=8, model_max_len=38768),
-        tasks=task,
-        batch_size=64,
-        num_fewshot=8,
-    )
+    results = config.evaluate(task, 8, ["--max-model-len", "38768"], num_fewshot=8)
 
     EXPECTED_VALUE = config.excepted_value
     measured_value = results["results"][task]["exact_match,strict-match"]
@@ -2210,11 +2200,7 @@ ONLINE_ROTATION_CONFIG = AccuracyTestConfig(
 @pytest.mark.skipif(not current_platform.supports_mx(), reason="requires MX support")
 def test_quark_online_rotation_wikitext():
     config = ONLINE_ROTATION_CONFIG
-    results = evaluate_sonar(
-        config.get_model_args(tp_size=1, kwargs={"cudagraph_capture_sizes": [16]}),
-        tasks="wikitext",
-        batch_size=64,
-    )
+    results = config.evaluate("wikitext", 1, ["--cudagraph-capture-sizes", "16"])
     measured_value = results["results"]["wikitext"]["word_perplexity,none"]
     # MXFP4 perplexity moves by a few tenths with batch size, attention backend
     # and eager mode. A skipped rotation is far outside this bound.
@@ -3026,7 +3012,7 @@ def quark_static_int8_moe_checkpoint(tmp_path):
     from safetensors import safe_open
     from safetensors.torch import save_file
 
-    source = Path(hf_api().snapshot_download("amd/tiny-qwen3-moe-w8a8-int8"))
+    source = Path(huggingface_hub.snapshot_download("amd/tiny-qwen3-moe-w8a8-int8"))
     assert not (source / "model.safetensors.index.json").exists()
     for path in source.iterdir():
         if path.is_file() and path.name != "config.json":

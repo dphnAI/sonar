@@ -468,7 +468,6 @@ def test_fbgemm_fp8_with_hipb_mm_clips_input_scale_ub(
 ):
     """FBGEMMFp8LinearMethod must select AiterHipbMM and still clip dynamic
     activation scales via layer.input_scale_ub."""
-    from tests.single_rank_group import SingleRankGroup, override_parallel_groups
     from sonar.config import ModelConfig
     from sonar.model_executor.layers.linear import ReplicatedLinear
     from sonar.model_executor.layers.quantization.fbgemm_fp8 import (
@@ -477,6 +476,7 @@ def test_fbgemm_fp8_with_hipb_mm_clips_input_scale_ub(
     )
     from sonar.model_executor.model_loader.utils import process_weights_after_loading
     from sonar.utils.torch_utils import set_default_torch_dtype
+    from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
     n_out, k_in = 512, 4096
     num_tokens = 16

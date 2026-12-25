@@ -8,6 +8,7 @@ import types
 import pytest
 import torch
 
+import sonar._custom_ops as ops
 from sonar._aiter_ops import is_aiter_found_and_supported, rocm_aiter_ops
 from sonar.config import SonarConfig
 from sonar.model_executor.kernels.linear import (

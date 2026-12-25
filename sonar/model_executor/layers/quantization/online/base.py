@@ -15,6 +15,7 @@ from sonar.config.quantization import (
     QuantSpec,
     layer_target_spec_scope,
 )
+from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe import (
     RoutedExperts,
 )
@@ -113,6 +114,8 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
 )
 from sonar.model_executor.layers.vocab_parallel_embedding import ParallelLMHead
 
+logger = init_logger(__name__)
+
 
 class OnlineQuantizationSource(StrEnum):
     """Supported online quantization configuration sources."""
@@ -132,6 +135,7 @@ _ONLINE_LINEAR_METHODS: dict[QuantKey, type] = {
     kMxfp6E2M3Static: Mxfp6OnlineLinearMethod,
     kMxfp6E3M2Static: Mxfp6OnlineLinearMethod,
     kMxfp4Static: Mxfp4OnlineLinearMethod,
+    kNf12: Nf12OnlineLinearMethod,
     kNvfp4Static: Nvfp4WeightOnlyOnlineLinearMethod,
     # lm_head only (`OnlineLMHeadMethodBase`).
     kInt4Static32Asym: Int4PerGroup32AsymLMHeadMethod,
@@ -291,40 +295,6 @@ class OnlineQuantizationConfig(QuantizationConfig):
             summaries.append(f"{layer_type}: {count} (from {source}: {pattern_prefix}{quant_key_str})")
         return summaries
 
-    def _resolve_spec(self, prefix: str, base: QuantSpec | None) -> QuantSpec | None:
-        """Resolve ordered precision rules for a module.
-
-        `ignore` remains an unconditional compatibility escape hatch. The
-        newer overrides are evaluated in declaration order, so a later rule
-        can refine (or undo) an earlier broad rule.
-        """
-        if should_ignore_layer(
-            prefix,
-            ignore=self.ignored_layers,
-            fused_mapping=self.packed_modules_mapping,
-        ):
-            return None
-
-        spec = base
-        for override in self.args.overrides:
-            if not should_ignore_layer(
-                prefix,
-                ignore=[override.pattern],
-                fused_mapping=self.packed_modules_mapping,
-            ):
-                continue
-            if override.weight == "bf16":
-                spec = None
-                continue
-
-            fields = {name: getattr(spec, name) for name in spec.fields_set} if spec is not None else {}
-            if override.weight is not None:
-                fields["weight"] = override.weight
-            if override.activation is not None:
-                fields["activation"] = override.activation
-            spec = QuantSpec(**fields)
-        return spec
-
     @classmethod
     def get_name(cls) -> QuantizationMethods:
         return "online"
@@ -384,8 +354,7 @@ class OnlineQuantizationConfig(QuantizationConfig):
                 "quantization_config.lm_head or a targets pattern naming the "
                 f"lm_head, not for {layer_cls.__name__} layers."
             )
-        # TODO: InputHadamardLinearMethod is format-agnostic; allow the
-        # remaining linear methods and MoE once validated.
+        # Only the validated linear methods can rotate weights and activations.
         if spec.hadamard_size is not None and cls not in _ONLINE_HADAMARD_LINEAR_METHODS:
             raise NotImplementedError(
                 f"hadamard_size is not yet supported for online {cls.__name__}; "
@@ -455,14 +424,15 @@ class OnlineQuantizationConfig(QuantizationConfig):
             quant_key_str = str(quant_spec)
             target_pattern = None
 
-        resolved_spec = self._resolve_spec(prefix, quant_spec)
-        if resolved_spec is not quant_spec:
-            quant_key_str = str(resolved_spec)
-        quant_spec = resolved_spec
         quant_method_cls = self._get_method_cls(quant_spec, table, layer_cls)
         if quant_method_cls is None:
             return None
         assert quant_spec is not None
+        if quant_method_cls is Mxfp6OnlineMoEMethod and layer is not None:
+            supported, reason = Mxfp6OnlineMoEMethod.can_implement(layer.moe_config)
+            if not supported:
+                logger.warning_once("Skipping MXFP6 for unsupported experts: %s", reason)
+                return None
         if quant_method_cls is Nf12OnlineMoEMethod and layer is not None:
             supported, reason = quant_method_cls.can_implement(layer)
             if not supported:
@@ -586,23 +556,14 @@ class OnlineQuantizationConfig(QuantizationConfig):
 
     def get_quant_method(self, layer: torch.nn.Module, prefix: str) -> "QuantizeMethodBase | None":
         # `targets` is exclusive with `linear`, `moe` and `lm_head`.
-        resolved = self.resolve_quant_method_cls(type(layer), prefix)
+        resolved = self.resolve_quant_method_cls(type(layer), prefix, layer=layer)
         if resolved is not None:
             source, quant_key_str, target_pattern, quant_spec, quant_method_cls = resolved
-            if quant_method_cls is Mxfp6OnlineMoEMethod:
-                supported, reason = Mxfp6OnlineMoEMethod.can_implement(layer.moe_config)
-                if not supported:
-                    logger.warning_once("Keeping MXFP6-targeted MoE layers in BF16 because %s", reason)
-                    return UnquantizedFusedMoEMethod(layer.moe_config)
             self.quantized_layers[prefix] = (
                 source.value,
                 quant_key_str,
                 target_pattern,
             )
-            if quant_method_cls is Mxfp6OnlineLinearMethod:
-                return quant_method_cls(quant_spec)
-            if quant_method_cls is Mxfp6OnlineMoEMethod:
-                return quant_method_cls(layer=layer, spec=quant_spec)
             assert issubclass(quant_method_cls, (OnlineMoEMethodBase, OnlineLinearBase))
             default = getattr(quant_method_cls, "activation_quant_key", None)
             if envs.SONAR_RELOAD_MODE == "direct":
@@ -612,6 +573,10 @@ class OnlineQuantizationConfig(QuantizationConfig):
                         f"{prefix}: online {quant_key_str} does not support SONAR_RELOAD_MODE=direct"
                     )
                 return method
+            if quant_method_cls is Mxfp6OnlineLinearMethod:
+                return quant_method_cls(quant_spec)
+            if quant_method_cls is Mxfp6OnlineMoEMethod:
+                return quant_method_cls(layer=layer, spec=quant_spec)
             kwargs: dict[str, Any] = {}
             if quant_method_cls.accepts_activation_override:
                 kwargs["activation_quant_key"] = quant_spec.activation

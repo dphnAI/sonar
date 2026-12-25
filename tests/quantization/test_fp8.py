@@ -11,12 +11,6 @@ from typing import Any
 import pytest
 import torch
 
-from tests.config_utils import create_test_model_config
-from tests.quantization.utils import (
-    is_quant_method_supported,
-    load_model_without_sonar_runner,
-)
-from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar import _custom_ops as ops
 from sonar.config import set_current_sonar_config
 from sonar.config.cache import CacheConfig
@@ -45,10 +39,13 @@ from sonar.model_executor.layers.quantization.utils.fp8_utils import (
 )
 from sonar.model_executor.model_loader.weight_utils import default_weight_loader
 from sonar.platforms import current_platform
+from sonar.utils.torch_utils import set_default_torch_dtype
+from tests.config_utils import create_test_model_config
 from tests.quantization.utils import (
     is_quant_method_supported,
     load_model_without_sonar_runner,
 )
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 DEVICE_TYPE = current_platform.device_type
 
@@ -985,6 +982,7 @@ def test_kv_cache_scale_sync_to_host_copies():
 
     assert layer._k_scale_float != 1.0
     assert layer._v_scale_float != 1.0
+    # Host copy must mirror both the float and the device scale tensor.
     assert layer._k_scale_cpu.item() == pytest.approx(layer._k_scale_float)
     assert layer._v_scale_cpu.item() == pytest.approx(layer._v_scale_float)
     assert layer._k_scale_cpu.item() == pytest.approx(layer._k_scale.item())

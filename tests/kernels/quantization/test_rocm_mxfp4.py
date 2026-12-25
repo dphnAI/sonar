@@ -21,6 +21,8 @@ import torch
 
 from sonar.platforms import current_platform
 from sonar.platforms.rocm import on_gfx950, on_rdna4
+from tests.kernels.utils import _assert_accurate, _assert_deterministic
+from tests.quantization.reference_mxfp4 import dq_mxfp4_torch, qdq_mxfp4_torch
 
 pytestmark = pytest.mark.skipif(not current_platform.is_rocm(), reason="ROCm-specific tests")
 

@@ -16,7 +16,7 @@ from compressed_tensors.quantization import (
     QuantizationType,
 )
 
-from sonar.config import SonarConfig, set_current_sonar_config
+from sonar.config import ModelConfig, SonarConfig, set_current_sonar_config
 from sonar.config.kernel import KernelConfig
 from sonar.forward_context import set_forward_context
 from sonar.model_executor.kernels.linear import (
@@ -70,6 +70,7 @@ from sonar.utils.torch_utils import set_random_seed
 from sonar.v1.attention.backends.fa_utils import get_flash_attn_version
 from tests.models.utils import check_logprobs_close
 from tests.quantization.utils import load_model_without_sonar_runner
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 # AITER only supports per-channel-per-channel INT8 gemm
 # and per-tensor-per-tensor INT8 GEMM.
@@ -550,7 +551,7 @@ def test_compressed_tensors_nvfp4(args, dist_init, workspace_init):
 )
 @pytest.mark.parametrize(
     "args",
-    [("sonar/TinyLlama-1.1B-Chat-v1.0-W4A8-e2e", CompressedTensorsW4A8Fp8)],
+    [("vllm/TinyLlama-1.1B-Chat-v1.0-W4A8-e2e", CompressedTensorsW4A8Fp8)],
 )
 def test_compressed_tensors_w4a8_fp8(sonar_runner, args):
     model, scheme = args
@@ -1125,7 +1126,7 @@ def test_scheme_selection(weight_bits, weight_strategy, input_act, output_act, f
 )
 def test_compressed_tensors_mxfp8_moe_setup(sonar_runner):
     """Verify MXFP8 scheme, dtypes, and generation for a MoE model."""
-    model_path = "sonar/Qwen3-30B-A3B-MXFP8"
+    model_path = "vllm/Qwen3-30B-A3B-MXFP8"
     with sonar_runner(
         model_path,
         enforce_eager=True,

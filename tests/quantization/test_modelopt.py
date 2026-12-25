@@ -62,6 +62,7 @@ from tests.quantization.utils import (
     is_quant_method_supported,
     load_model_without_sonar_runner,
 )
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 
 @pytest.fixture(scope="function", autouse=True)
@@ -1364,7 +1365,7 @@ def test_modelopt_mixed_dspark_checkpoint(tmp_path, monkeypatch, sonar_runner):
 )
 def test_modelopt_fp8_pc_pt_checkpoint_setup(monkeypatch, dist_init, workspace_init):
     """Test ModelOpt FP8_PER_CHANNEL_PER_TOKEN checkpoint setup."""
-    model_id = "sonar/qwen2.5-0.5b-modelopt-fp8-pc-pt"
+    model_id = "vllm/qwen2.5-0.5b-modelopt-fp8-pc-pt"
     model_path = _snapshot_download_or_skip(model_id)
 
     model, sonar_config = load_model_without_sonar_runner(
@@ -1415,7 +1416,7 @@ def test_modelopt_fp8_pc_pt_checkpoint_setup(monkeypatch, dist_init, workspace_i
 )
 def test_modelopt_fp8_pb_wo_checkpoint_setup(monkeypatch, dist_init, workspace_init):
     """Test ModelOpt FP8_PB_WO checkpoint setup."""
-    model_id = "sonar/qwen2.5-0.5b-modelopt-fp8-pb-wo"
+    model_id = "vllm/qwen2.5-0.5b-modelopt-fp8-pb-wo"
     model_path = _snapshot_download_or_skip(model_id)
 
     model, sonar_config = load_model_without_sonar_runner(
@@ -1480,7 +1481,7 @@ def test_modelopt_nvfp4_config_dispatches_w4a4_method():
 
 def test_modelopt_nvfp4_config_dispatches_w4a16_method():
     """`quant_method="W4A16_NVFP4"` resolves to a weight-only QuantSpec
-    (`activation=None`) — distinct from the W4A4 sibling.
+    (`activation=None`) - distinct from the W4A4 sibling.
 
     A regression here would mean a W4A16 NVFP4 checkpoint silently loaded
     with a dynamic fp4 activation key, registering an `input_scale` and
@@ -1731,7 +1732,7 @@ def test_modelopt_mixed_precision_dispatches_linear_layer(per_layer_algo, expect
     to the generic `ModelOptLinearMethod` with the `QuantSpec` resolved
     from its per-layer `quant_algo` entry in `quantized_layers`. A
     regression here would mean a layer got the wrong `(weight, activation)`
-    key pair or fell through to `UnquantizedLinearMethod` — e.g. a W4A16
+    key pair or fell through to `UnquantizedLinearMethod` - e.g. a W4A16
     layer picking up a dynamic fp4 activation key (cutlass W4A4 path) instead
     of the weight-only Marlin path.
     """
@@ -1761,8 +1762,8 @@ def test_modelopt_mixed_precision_dispatches_linear_layer(per_layer_algo, expect
 
 def test_modelopt_mixed_precision_builds_w4a16_sibling_config():
     """Sanity: `ModelOptMixedPrecisionConfig._from_config` builds **two**
-    NVFP4 sub-configs — one for W4A4 (default) and one tagged
-    `quant_method='W4A16_NVFP4'` — so per-layer dispatch can hand
+    NVFP4 sub-configs - one for W4A4 (default) and one tagged
+    `quant_method='W4A16_NVFP4'` - so per-layer dispatch can hand
     Marlin-bound layers the right config without re-instantiating it on
     every call.
     """

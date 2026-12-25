@@ -62,9 +62,6 @@ class XPUW8A8Fp8LinearKernel(Fp8LinearKernel):
             return False, "XPUW8A8Fp8Linear only support FP8 activation dtype"
         return True, None
 
-    def __init__(self, c: Fp8LinearLayerConfig, layer_param_names: Sequence[str]) -> None:
-        super().__init__(c, layer_param_names)
-
     def input_quant_key(self) -> QuantKey | None:
         # fp8_gemm takes per-token scales [M, 1] as produced, so a dynamic
         # per-token activation can be quantized by a fused upstream kernel.
@@ -76,14 +73,14 @@ class XPUW8A8Fp8LinearKernel(Fp8LinearKernel):
         """Ensure weight is stored as C-contiguous [K, N] (KN layout).
 
         Checkpoints store weight as [N, K]; fp8_gemm requires [K, N],
-        C-contiguous.  Three incoming layouts are possible:
-          • [N, K] C-contiguous   ← direct checkpoint   → .t().contiguous()
-          • [K, N] Fortran-order  ← fp8.py's weight.t() → .contiguous()
-          • [K, N] C-contiguous   ← already correct     → no-op
+        C-contiguous. Three incoming layouts are possible:
+          * [N, K] C-contiguous   <- direct checkpoint   -> .t().contiguous()
+          * [K, N] Fortran-order  <- fp8.py's weight.t() -> .contiguous()
+          * [K, N] C-contiguous   <- already correct     -> no-op
 
         For square weights (K == N) the shape is ambiguous; contiguity is used
-        as a proxy: C-contiguous ≡ checkpoint [N, K] (needs transpose);
-        Fortran-order ≡ fp8.py already transposed (needs only contiguous).
+        as a proxy: C-contiguous means checkpoint [N, K] (needs transpose);
+        Fortran-order means fp8.py already transposed (needs only contiguous).
         """
         K = getattr(layer, "input_size_per_partition", self.config.weight_shape[1])
         N = getattr(layer, "output_size_per_partition", self.config.weight_shape[0])
@@ -96,7 +93,7 @@ class XPUW8A8Fp8LinearKernel(Fp8LinearKernel):
 
         needs_transpose = w.shape == (N, K) if K != N else w.is_contiguous()
         layer_weight = w.t() if needs_transpose else w
-        replace_parameter(layer, "weight", layer_weight)
+        replace_parameter(layer, "weight", layer_weight.contiguous())
         ws = layer.weight_scale
         if ws.numel() == 1:
             replace_parameter(layer, "weight_scale", ws.reshape(1))
@@ -113,12 +110,6 @@ class XPUW8A8Fp8LinearKernel(Fp8LinearKernel):
         output_shape: list,
     ) -> torch.Tensor:
         # B is C-contiguous [K, N] from process_weights_after_loading.
-        # fp8_gemm routes on scale dtype (float32) and numel:
-        #   As [1]   → per-tensor  (numel==1 branch)
-        #   As [M,1] → per-token   (group={1,K} branch, broadcast across K)
-        #   Bs [1]   → per-tensor
-        #   Bs [N]   → per-channel (mask=bit1 branch)
-        # No shape manipulation needed here.
         output = torch.ops._xpu_C.fp8_gemm(A, B, out_dtype, As, Bs, bias)
         return output.view(*output_shape)
 
@@ -171,7 +162,7 @@ class XPUW8A16Fp8LinearKernel(Fp8LinearKernel):
 
         if weight.shape == (out_features, in_features) and (in_features != out_features or weight.is_contiguous()):
             replace_parameter(layer, "weight", weight.data.t())
-        # else: already in [in, out] layout — no-op
+        # else: already in [in, out] layout - no-op
 
         weight_scale = layer.weight_scale.t().contiguous()
         replace_parameter(layer, "weight_scale", weight_scale.data)
@@ -212,7 +203,7 @@ class XPUFp8BlockLinearKernel(Fp8BlockLinearKernel):
             return False, "XPUFp8BlockLinearKernel only support on XPU"
         return True, None
 
-    def process_weights_after_loading(self, layer: torch.nn.Module):
+    def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
         super().process_weights_after_loading(layer)
         scale_attr = "weight_scale_inv" if hasattr(layer, "weight_scale_inv") else "weight_scale"
         scale = getattr(layer, scale_attr)

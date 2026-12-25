@@ -1,13 +1,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-# mypy: disable-error-code=call-arg
 
 import json
 from collections.abc import Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import field
-from typing import TYPE_CHECKING, Annotated, Any, Literal, cast
+from typing import Annotated, Any, cast
 
 import regex as re
 from pydantic import (
@@ -69,6 +68,7 @@ QUANT_KEY_NAMES: dict[str, QuantKey] = {
     "int8_per_group_32": kInt8Dynamic32Sym,
     # Symmetric int4 with a scale per 32 input channels (MoE weights).
     "int4_per_group_32": kInt4Static32,
+    "nf12": kNf12,
     # Asymmetric uint4 with a scale and zero point per 32 input channels.
     "int4_per_group_32_asym": kInt4Static32Asym,
 }
@@ -180,34 +180,6 @@ class QuantSpec:
         if self.hadamard_size is not None:
             name = f"{name}_hadamard{self.hadamard_size}"
         return name
-
-
-def _coerce_override_weight(v: Any) -> Any:
-    if v in (None, "bf16"):
-        return v
-    if isinstance(v, str) and v in _WEIGHT_QUANT_KEY_NAMES:
-        return _WEIGHT_QUANT_KEY_NAMES[v]
-    return _coerce_quant_key(v)
-
-
-OverrideWeightField = Annotated[
-    QuantKey | Literal["bf16"] | None,
-    GetPydanticSchema(lambda _src, _handler: core_schema.no_info_plain_validator_function(_coerce_override_weight)),
-]
-
-
-@config
-class QuantOverride:
-    """Ordered module-level override for online quantization."""
-
-    pattern: str = ""
-    """Exact module prefix or `re:` regular expression."""
-
-    weight: OverrideWeightField = None
-    """Replacement weight format; `bf16` leaves the module unquantized."""
-
-    activation: QuantKeyField = None
-    """Replacement activation format; omitted fields inherit the base spec."""
 
 
 @config
@@ -339,12 +311,7 @@ _ONLINE_SHORTHANDS: dict[str, QuantizationConfigArgs] = {
     "mxfp6": QuantizationConfigArgs(
         linear=QuantSpec(weight=kMxfp6E2M3Static),
         moe=QuantSpec(weight=kMxfp6E2M3Static),
-        overrides=[
-            QuantOverride(
-                pattern=r"re:(^|.*\.)(gate|router|shared_expert_gate|lm_head)$",
-                weight="bf16",
-            )
-        ],
+        ignore=[r"re:(^|.*\.)(gate|router|shared_expert_gate|lm_head)$"],
     ),
     "mxfp4": QuantizationConfigArgs(
         linear=QuantSpec(weight=kMxfp4Static),
@@ -365,6 +332,10 @@ _ONLINE_SHORTHANDS: dict[str, QuantizationConfigArgs] = {
     # FlashInfer TRTLLM only); linear stays unquantized (no `linear` field).
     "nvfp4_per_token": QuantizationConfigArgs(
         moe=QuantSpec(weight=kNvfp4Static),
+    ),
+    "nf12": QuantizationConfigArgs(
+        linear=QuantSpec(weight=kNf12),
+        moe=QuantSpec(weight=kNf12),
     ),
     # Weight-only NVFP4 (W4A16) linear on the platform's W4A16 kernel; MoE
     # stays unquantized (no `moe` field).
@@ -470,8 +441,7 @@ def merge_quantization_config(
         moe=merge_spec(base.moe, override.moe),
         lm_head=merge_spec(base.lm_head, override.lm_head),
         draft_lm_head=merge_spec(base.draft_lm_head, override.draft_lm_head),
-        ignore=override.ignore or base.ignore,
-        overrides=[*base.overrides, *override.overrides],
+        ignore=base.ignore + override.ignore if base.ignore else override.ignore,
         targets=override.targets or base.targets,
     )
 

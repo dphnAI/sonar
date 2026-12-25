@@ -196,6 +196,9 @@ class FlashInferCutedslMxfp8LinearKernel(Mxfp8LinearKernel):
         weight_scale_2d = layer.weight_scale.data[:N, :scale_k].contiguous()
         weight, weight_scale_2d = _pad_n(weight, weight_scale_2d, self._N_ALIGNMENT, "FlashInfer CuTe-DSL")
         weight_scale_swizzled = swizzle_mxfp8_scale(weight_scale_2d, M=weight.shape[0], K=K)
+        if current_platform.is_device_capability_family(120):
+            padded_k = (K + 127) // 128 * 128
+            weight, weight_scale_swizzled = pad_mxfp8_columns(weight, weight_scale_swizzled, padded_k)
 
         # Store weight column-major [K, N] as mm_mxfp8 expects for operand B.
         replace_parameter(layer, "weight", weight.contiguous().t())
@@ -211,6 +214,7 @@ class FlashInferCutedslMxfp8LinearKernel(Mxfp8LinearKernel):
         weight_scale = layer.weight_scale
         K, padded_n = weight.shape
         N = layer.output_size_per_partition
+        is_sm120 = current_platform.is_device_capability_family(120)
 
         qa = as_quantized_activation(x, self.input_quant_key())
         if qa is not None:
@@ -224,14 +228,11 @@ class FlashInferCutedslMxfp8LinearKernel(Mxfp8LinearKernel):
             )
         if is_sm120:
             input_mxfp8, input_scale = pad_mxfp8_columns(input_mxfp8, input_scale, K, sanitize_scales=qa is not None)
-
-        output = _cutedsl_mxfp8_gemm_op(
-            input_mxfp8,
-            weight,
-            input_scale,
-            weight_scale,
-            out_dtype,
-        )
+            output = sonar_flashinfer.mm_mxfp8(
+                input_mxfp8, weight, input_scale, weight_scale, out_dtype=out_dtype, backend="b12x"
+            )
+        else:
+            output = _cutedsl_mxfp8_gemm_op(input_mxfp8, weight, input_scale, weight_scale, out_dtype)
         if padded_n != N:
             output = output[:, :N].contiguous()
 
@@ -253,7 +254,7 @@ class FlashInferCutedslMxfp8LinearKernel(Mxfp8LinearKernel):
         directly again.
         """
         K = layer.weight.shape[0]
-        if K < 2048 or K % 128 != 0:
+        if current_platform.is_device_capability_family(120) or K < 2048 or K % 128 != 0:
             return
         x = torch.randn(8, K, dtype=layer.params_dtype, device=layer.weight.device)
         x_mxfp8, x_scale = mxfp8_e4m3_quantize(x, is_sf_swizzled_layout=True)

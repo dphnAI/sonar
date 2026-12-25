@@ -109,7 +109,7 @@ class Fp8Config(QuantizationConfig):
                 "The `fp8` quantization method no longer supports online "
                 "quantization. Please use `--quantization fp8_per_tensor` "
                 "instead. See "
-                "https://docs.vllm.ai/en/stable/features/quantization/online/"
+                "https://sonar.dphn.ai/en/stable/features/quantization/online/"
             )
 
         if activation_scheme not in ACTIVATION_SCHEMES:
@@ -482,8 +482,9 @@ class Fp8MoEMethod(FusedMoEMethodBase):
 
     """
 
-    supports_pre_processed_weights = True
     accepts_quantized_input = True
+
+    supports_pre_processed_weights = True
 
     def __init__(self, quant_config: Fp8Config, layer: RoutedExperts):
         super().__init__(layer.moe_config)

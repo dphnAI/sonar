@@ -51,7 +51,6 @@ __all__ = ["CompressedTensorsWNA8Int"]
 
 class CompressedTensorsWNA8Int(CompressedTensorsScheme):
     _kernel_backends_being_used: set[str] = set()
-    _scheme_name = "WNA8Int"
 
     def __init__(
         self,
@@ -74,8 +73,7 @@ class CompressedTensorsWNA8Int(CompressedTensorsScheme):
 
         if num_bits not in WNA16_SUPPORTED_TYPES_MAP:
             raise ValueError(
-                f"Unsupported num_bits = {num_bits} for {self._scheme_name}; "
-                f"supported = {sorted(WNA16_SUPPORTED_TYPES_MAP)}"
+                f"Unsupported num_bits = {num_bits} for WNA8Int; supported = {sorted(WNA16_SUPPORTED_TYPES_MAP)}"
             )
 
         if not self.symmetric and num_bits not in WNA16_ZP_SUPPORTED_TYPES_MAP:
@@ -92,19 +90,16 @@ class CompressedTensorsWNA8Int(CompressedTensorsScheme):
         if input_quant is not None:
             if not input_quant.symmetric:
                 raise ValueError(
-                    f"{self._scheme_name} requires symmetric activation quantization, "
-                    f"got symmetric={input_quant.symmetric}"
+                    f"WNA8Int requires symmetric activation quantization, got symmetric={input_quant.symmetric}"
                 )
             if not input_quant.dynamic:
-                raise ValueError(
-                    f"{self._scheme_name} requires dynamic activation quantization, got dynamic={input_quant.dynamic}"
-                )
+                raise ValueError(f"WNA8Int requires dynamic activation quantization, got dynamic={input_quant.dynamic}")
             if input_quant.strategy not in (
                 QuantizationStrategy.TOKEN.value,
                 QuantizationStrategy.GROUP.value,
             ):
                 raise ValueError(
-                    f"{self._scheme_name} requires per-token or per-group activation "
+                    "WNA8Int requires per-token or per-group activation "
                     f"quantization, got strategy={input_quant.strategy}"
                 )
 

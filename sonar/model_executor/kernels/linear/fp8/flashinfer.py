@@ -53,6 +53,12 @@ class FlashInferFp8LinearKernel(Fp8LinearKernel):
         if compute_capability is not None and compute_capability < 100:
             return False, "requires compute capability 100 and above."
 
+        # FlashInfer ships fp8 GEMM cubins/JIT for SM100a and SM120a but not for
+        # SM110a (Thor / Jetson Blackwell); on SM110 it silently produces wrong
+        # results. Fall back to the Cutlass fp8 kernel there (verified correct).
+        if compute_capability == 110:
+            return False, "FlashInfer fp8 GEMM is not supported on SM110 (Thor)."
+
         return True, None
 
     @classmethod
@@ -135,7 +141,7 @@ class FlashInferFp8BlockLinearKernel(Fp8BlockLinearKernel):
         As: torch.Tensor,
         Bs: torch.Tensor,
     ) -> torch.Tensor:
-        # A is BF16 — FlashInfer handles FP8 conversion internally.
+        # A is BF16 - FlashInfer handles FP8 conversion internally.
         # As is a placeholder (apply_input_quant=False) and is not used here.
         return _flashinfer_fp8_blockscale_gemm_op(
             A,  # BF16 input
@@ -154,7 +160,7 @@ class FlashInferFp8DeepGemmDynamicBlockLinearKernel(Fp8BlockDynamicLinearKernel)
     apply_input_quant is False because FlashInfer accepts BF16 input and
     handles FP8 conversion internally.  The DeepGEMM branch therefore
     quantises BF16→FP8 inside apply_mm via a closure before dispatching to
-    the DeepGEMM kernel — keeping both branches compatible with the single
+    the DeepGEMM kernel - keeping both branches compatible with the single
     BF16 tensor operand list passed by torch.cond.
     """
 

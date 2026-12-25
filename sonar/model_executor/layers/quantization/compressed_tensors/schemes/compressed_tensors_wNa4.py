@@ -1,11 +1,11 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Weight N-bit INT scheme with symmetric INT4 activation quant via Humming.
+"""Weight N-bit INT scheme with INT4 activation quant via Humming.
 
 Handles compressed-tensors pack-quantized INT weight checkpoints (2-8 bit)
 with INT4 symmetric dynamic per-token/per-group input activation
-quantization. Static, per-tensor, and asymmetric activation quantization
-are not supported.
+quantization. Supports both symmetric and asymmetric weight quantization.
+Static, per-tensor, and asymmetric activation quantization are not supported.
 """
 
 import math
@@ -18,6 +18,7 @@ from compressed_tensors.quantization import (
     QuantizationStrategy,
 )
 
+from sonar.distributed.utils import verify_group_size_divides_partition
 from sonar.logger import init_logger
 from sonar.model_executor.kernels.linear import (
     MPLinearLayerConfig,
@@ -48,8 +49,59 @@ logger = init_logger(__name__)
 __all__ = ["CompressedTensorsWNA4Int"]
 
 
-class CompressedTensorsWNA4Int(CompressedTensorsWNA8Int):
-    """INT4 activation variant of the Humming WNA8 scheme."""
+class CompressedTensorsWNA4Int(CompressedTensorsScheme):
+    _kernel_backends_being_used: set[str] = set()
+
+    def __init__(
+        self,
+        num_bits: int,
+        strategy: str,
+        group_size: int | None = None,
+        symmetric: bool = True,
+        input_quant: QuantizationArgs | None = None,
+        layer_name: str | None = None,
+        quant_format: str = "pack-quantized",
+    ):
+        self.num_bits = num_bits
+        self.pack_factor = Fraction(32, num_bits)
+        self.strategy = strategy
+        self.group_size = -1 if group_size is None else group_size
+        self.symmetric = symmetric
+        self.input_quant = input_quant
+        self.layer_name = layer_name
+        self.quant_format = quant_format
+
+        if num_bits not in WNA16_SUPPORTED_TYPES_MAP:
+            raise ValueError(
+                f"Unsupported num_bits = {num_bits} for WNA4Int; supported = {sorted(WNA16_SUPPORTED_TYPES_MAP)}"
+            )
+
+        if not self.symmetric and num_bits not in WNA16_ZP_SUPPORTED_TYPES_MAP:
+            raise ValueError(
+                f"Asymmetric quantization not supported for "
+                f"num_bits = {num_bits}. Supported: "
+                f"{list(WNA16_ZP_SUPPORTED_TYPES_MAP)}"
+            )
+
+        self.quant_type = (
+            WNA16_ZP_SUPPORTED_TYPES_MAP[num_bits] if not self.symmetric else WNA16_SUPPORTED_TYPES_MAP[num_bits]
+        )
+
+        if input_quant is not None:
+            if not input_quant.symmetric:
+                raise ValueError(
+                    f"WNA4Int requires symmetric activation quantization, got symmetric={input_quant.symmetric}"
+                )
+            if not input_quant.dynamic:
+                raise ValueError(f"WNA4Int requires dynamic activation quantization, got dynamic={input_quant.dynamic}")
+            if input_quant.strategy not in (
+                QuantizationStrategy.TOKEN.value,
+                QuantizationStrategy.GROUP.value,
+            ):
+                raise ValueError(
+                    "WNA4Int requires per-token or per-group activation "
+                    f"quantization, got strategy={input_quant.strategy}"
+                )
 
     @classmethod
     def get_min_capability(cls) -> int:
@@ -122,7 +174,7 @@ class CompressedTensorsWNA4Int(CompressedTensorsWNA8Int):
         partition_scales = not marlin_repeat_scales_on_all_ranks(self.group_size, row_parallel)
         scales_and_zp_size = input_size // group_size
         if partition_scales:
-            assert input_size_per_partition % group_size == 0
+            verify_group_size_divides_partition(input_size_per_partition, group_size, self.layer_name)
             scales_and_zp_size = input_size_per_partition // group_size
 
         packed_input_dim = math.ceil(input_size_per_partition * self.num_bits / 32)

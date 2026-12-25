@@ -23,6 +23,7 @@ from sonar.model_executor.layers.vocab_parallel_embedding import (
 )
 from sonar.platforms import current_platform
 from sonar.utils.import_utils import has_humming
+from tests.config_utils import create_test_model_config
 from tests.quantization.utils import load_model_without_sonar_runner
 
 PROMPT = "On the surface of Mars, we found"

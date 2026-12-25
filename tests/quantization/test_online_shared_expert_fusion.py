@@ -62,6 +62,7 @@ from sonar.model_executor.model_loader.utils import get_model_architecture
 from sonar.model_executor.models.utils import AutoWeightsLoader, WeightsMapper
 from sonar.platforms import current_platform
 from tests.quantization.utils import load_model_without_sonar_runner
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 pytestmark = pytest.mark.skipif(
     not current_platform.is_rocm(),

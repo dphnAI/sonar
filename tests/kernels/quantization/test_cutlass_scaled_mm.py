@@ -169,7 +169,7 @@ def test_cutlass_fp8_gemm_padded(m: int, n: int, k: int, a_scale_group_shape, b_
     """Test CUTLASS FP8 GEMM with padding for non-16-aligned N/K dims.
 
     Exercises CutlassFp8LinearKernel.apply_scaled_mm which pads
-    inputs to satisfy CUTLASS alignment requirements — the path taken by
+    inputs to satisfy CUTLASS alignment requirements - the path taken by
     models like Qwen2.5-VL whose vision MLP has non-16-aligned dims.
     """
     from sonar.model_executor.kernels.linear.fp8.cutlass import (

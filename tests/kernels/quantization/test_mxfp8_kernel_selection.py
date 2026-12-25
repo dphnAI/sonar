@@ -24,7 +24,16 @@ from sonar.model_executor.kernels.linear import (
     TorchMxFp8LinearKernel,
     init_mxfp8_linear_kernel,
 )
+from sonar.model_executor.layers.quantization.quark.schemes.quark_ocp_mx import (
+    QuarkOCP_MX,
+)
+from sonar.model_executor.layers.quantization.utils.quant_utils import (
+    kMxfp8Dynamic,
+    kMxfp8Static,
+)
+from sonar.model_executor.model_loader.weight_utils import default_weight_loader
 from sonar.platforms.interface import PlatformEnum
+from sonar.platforms.interface import DeviceCapability
 
 pytestmark = pytest.mark.cpu_test
 
@@ -41,6 +50,38 @@ _UNSUPPORTED_SHAPES = [(64, 4096), (4096, 64), (4096, 4112)]
 
 # (N, K): N <= 0, K <= 0, K % 32 != 0.
 _MARLIN_UNSUPPORTED_SHAPES = [(0, 256), (256, 0), (256, 100)]
+
+
+@contextmanager
+def _patch_cuda_platform(capability: int):
+    """Run kernel selection with the given CUDA capability."""
+    with (
+        patch("sonar.model_executor.kernels.linear.current_platform") as platform,
+        patch(
+            "sonar.platforms.current_platform.get_device_capability",
+            return_value=DeviceCapability(capability // 10, capability % 10),
+        ),
+        patch(
+            "sonar.model_executor.kernels.linear.mxfp8.flashinfer.current_platform."
+            "is_device_capability_family",
+            side_effect=lambda cap, device_id=0: cap // 10 == capability // 10,
+        ),
+        patch.object(
+            FlashInferCutedslMxfp8LinearKernel,
+            "is_supported",
+            return_value=(capability in (100, 103), None),
+        ),
+        patch.object(
+            FlashInferCutlassMxfp8LinearKernel,
+            "is_supported",
+            return_value=(True, None),
+        ),
+        patch.object(
+            MarlinMxfp8LinearKernel, "is_supported", return_value=(True, None)
+        ),
+    ):
+        platform._enum = PlatformEnum.CUDA
+        yield
 
 
 @pytest.mark.parametrize("kernel_cls", _MM_MXFP8_KERNELS)
@@ -115,7 +156,9 @@ def test_cutedsl_mxfp8_shape_admission(capability, weight_shape, expected):
         (100, "flashinfer_cutedsl", EmulationMxfp8LinearKernel),
     ],
 )
-def test_batch_invariance_selects_batch_invariant_kernel(monkeypatch, capability, linear_backend, expected_kernel_cls):
+def test_batch_invariance_selects_batch_invariant_kernel(
+    monkeypatch, capability, linear_backend, expected_kernel_cls
+):
     """Marlin (SM80 default) and FlashInfer (SM100 default) tile by row count,
     so SONAR_BATCH_INVARIANT must not select them, even when requested. SM90
     must keep Humming, its default, instead of falling to Emulation."""
@@ -127,12 +170,17 @@ def test_batch_invariance_selects_batch_invariant_kernel(monkeypatch, capability
             return_value=linear_backend,
         ),
         patch(
-            "sonar.model_executor.layers.quantization.utils.humming.priority.prefers_humming",
+            "sonar.model_executor.layers.quantization.utils.humming.priority."
+            "prefers_humming",
             return_value=capability == 90,
         ),
-        patch.object(HummingMxfp8LinearKernel, "is_supported", return_value=(True, None)),
+        patch.object(
+            HummingMxfp8LinearKernel, "is_supported", return_value=(True, None)
+        ),
         # The real one probes the device through the Humming library.
-        patch.object(HummingMxfp8LinearKernel, "executed_activation_key", return_value=None),
+        patch.object(
+            HummingMxfp8LinearKernel, "executed_activation_key", return_value=None
+        ),
     ):
         kernel = init_mxfp8_linear_kernel(weight_shape=_SUPPORTED_SHAPE)
 
@@ -155,11 +203,18 @@ def _patch_rocm_platform(linear_backend: str = "auto"):
             "sonar.model_executor.kernels.linear._get_linear_backend",
             return_value=linear_backend,
         ),
-        patch.object(AiterFlyDSLMxfp8LinearKernel, "is_supported", return_value=(False, "")),
-        patch.object(AiterTritonMxfp8LinearKernel, "is_supported", return_value=(True, None)),
-        patch.object(RocmDotScaledMxfp8LinearKernel, "is_supported", return_value=(True, None)),
+        patch.object(
+            AiterFlyDSLMxfp8LinearKernel, "is_supported", return_value=(False, "")
+        ),
+        patch.object(
+            AiterTritonMxfp8LinearKernel, "is_supported", return_value=(True, None)
+        ),
+        patch.object(
+            RocmDotScaledMxfp8LinearKernel, "is_supported", return_value=(True, None)
+        ),
         patch(
-            "sonar.model_executor.kernels.linear.mxfp8.aiter.rocm_aiter_ops.is_triton_gemm_afp8wfp8_tuned",
+            "sonar.model_executor.kernels.linear.mxfp8.aiter.rocm_aiter_ops."
+            "is_triton_gemm_afp8wfp8_tuned",
             side_effect=lambda n, k: (n, k) == _AITER_TUNED_SHAPE,
         ),
     ):
@@ -236,7 +291,9 @@ def _patch_rocm_gfx950(linear_backend: str = "auto"):
                 "sonar.model_executor.kernels.linear._get_linear_backend",
                 return_value=linear_backend,
             ),
-            patch("sonar.model_executor.kernels.linear.mxfp8.aiter.current_platform") as aiter_platform,
+            patch(
+                "sonar.model_executor.kernels.linear.mxfp8.aiter.current_platform"
+            ) as aiter_platform,
             patch.object(rocm_aiter_ops, "is_linear_enabled", return_value=True),
             patch.object(
                 rocm_aiter_ops,
@@ -248,8 +305,12 @@ def _patch_rocm_gfx950(linear_backend: str = "auto"):
                 "is_supported",
                 return_value=(True, None),
             ),
-            patch.object(AiterTritonMxfp8LinearKernel, "is_supported", return_value=(True, None)),
-            patch.object(rocm_aiter_ops, "is_triton_gemm_afp8wfp8_tuned", return_value=False),
+            patch.object(
+                AiterTritonMxfp8LinearKernel, "is_supported", return_value=(True, None)
+            ),
+            patch.object(
+                rocm_aiter_ops, "is_triton_gemm_afp8wfp8_tuned", return_value=False
+            ),
         ):
             platform._enum = PlatformEnum.ROCM
             aiter_platform.is_rocm.return_value = True
@@ -263,7 +324,9 @@ def _patch_rocm_gfx950(linear_backend: str = "auto"):
     ("linear_backend", "untuned_cls"),
     [("auto", RocmDotScaledMxfp8LinearKernel), ("aiter", AiterTritonMxfp8LinearKernel)],
 )
-def test_rocm_mxfp8_aiter_flydsl_claims_only_tuned_shapes(monkeypatch, linear_backend, untuned_cls):
+def test_rocm_mxfp8_aiter_flydsl_claims_only_tuned_shapes(
+    monkeypatch, linear_backend, untuned_cls
+):
     """AITER FlyDSL takes the tuned (N, K); an untuned one falls through to the
     native kernel, or to AITER Triton under --linear-backend=aiter."""
     with _patch_rocm_gfx950(linear_backend) as (aiter_cls, triton_cls):
@@ -320,14 +383,20 @@ def test_quark_mxfp8_preserves_activation_precision(activation_key, dist_init):
             params_dtype=torch.bfloat16,
             weight_loader=default_weight_loader,
         )
-    expected = MarlinMxfp8LinearKernel if activation_key is None else FlashInferCutedslMxfp8LinearKernel
+    expected = (
+        MarlinMxfp8LinearKernel
+        if activation_key is None
+        else FlashInferCutedslMxfp8LinearKernel
+    )
     assert isinstance(scheme.ocp_mx_linear, expected)
 
 
 @pytest.mark.parametrize("capability", [100, 103, 120, 121])
 def test_mxfp8_weight_only_skips_activation_quantization(capability):
     with _patch_cuda_platform(capability):
-        kernel = init_mxfp8_linear_kernel(weight_shape=(128, 128), activation_quant_key=None)
+        kernel = init_mxfp8_linear_kernel(
+            weight_shape=(128, 128), activation_quant_key=None
+        )
     assert isinstance(kernel, MarlinMxfp8LinearKernel)
 
 
@@ -338,7 +407,9 @@ def test_mxfp8_weight_only_emulation_fallback(monkeypatch):
         "FlashInferCutlassMxfp8LinearKernel,B12xMxfp8LinearKernel",
     )
     with _patch_cuda_platform(100):
-        kernel = init_mxfp8_linear_kernel(weight_shape=(128, 128), activation_quant_key=None)
+        kernel = init_mxfp8_linear_kernel(
+            weight_shape=(128, 128), activation_quant_key=None
+        )
     assert isinstance(kernel, EmulationMxfp8LinearKernel)
 
 

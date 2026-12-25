@@ -15,14 +15,6 @@ import torch
 from torch.distributed import ProcessGroup
 
 import sonar.model_executor.layers.quantization.online.nvfp4 as online_nvfp4
-from tests.quantization.utils import (
-    _test_online_quant_peak_mem_impl,
-    is_quant_method_supported,
-    load_model_without_sonar_runner,
-    quant_config_args,
-)
-from tests.single_rank_group import SingleRankGroup, override_parallel_groups
-from tests.utils import multi_gpu_test
 from sonar import _custom_ops as ops
 from sonar._aiter_ops import IS_AITER_FOUND, rocm_aiter_ops
 from sonar._custom_ops import scaled_fp4_quant
@@ -225,6 +217,8 @@ from tests.quantization.utils import (
     load_model_without_sonar_runner,
     quant_config_args,
 )
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
+from tests.utils import multi_gpu_test
 
 if current_platform.is_rocm():
     from sonar.platforms.rocm import on_gfx942, on_gfx950
@@ -2561,7 +2555,7 @@ def test_nvfp4_one_sided_rejects_unsupported_input_dtype(input_dtype: torch.dtyp
             id="mxfp8_moe_mxfp8_activation",
         ),
         pytest.param(
-            "sonar/Qwen3-0.6B-MXFP8",
+            "vllm/Qwen3-0.6B-MXFP8",
             None,
             {"linear": "fp8_per_channel"},
             Fp8PtpcOnlineLinearMethod,
@@ -2671,7 +2665,7 @@ def test_online_quantization(
             assert_source_weights_released,
         )
 
-    if model_name == "sonar/Qwen3-0.6B-MXFP8":
+    if model_name == "vllm/Qwen3-0.6B-MXFP8":
         original_process = Fp8PtpcOnlineLinearMethod.process_weights_after_loading
 
         def assert_source_weights_released(method, layer) -> None:
@@ -2741,7 +2735,7 @@ def test_online_quantization(
     if model_name == PARTIALLY_PREQUANTIZED_MODEL_NAME:
         o_proj = model.model.layers[1].self_attn.o_proj
         moe = model.model.layers[0].mlp.experts
-    elif model_name == "sonar/Qwen3-0.6B-MXFP8":
+    elif model_name == "vllm/Qwen3-0.6B-MXFP8":
         o_proj = model.model.layers[0].self_attn.o_proj
         moe = None
     elif model_name in (NVFP4_MOE_MODEL_NAME, MODELOPT_NVFP4_MOE_MODEL_NAME):
@@ -3783,8 +3777,8 @@ def test_online_mxfp4_moe_requantizes_block_fp8_checkpoint(
     (`--quantization-config.moe mxfp4`, which replaces
     `SONAR_FP8_MOE_REQUANT=mxfp4`) yields the same MXFP4 weights as online
     quantization of the dequantized bf16 experts."""
-    from tests.quantization.test_online_mxfp4 import assert_quantized_weights_equal
     from sonar.model_executor.utils import replace_parameter
+    from tests.quantization.test_online_mxfp4 import assert_quantized_weights_equal
 
     activation_key = kMxfp4Dynamic
     _enable_aiter_mxfp4_moe(monkeypatch)
@@ -4539,7 +4533,7 @@ def test_online_nvfp4_quantizes_original_expert_weights(staging_device: str) -> 
         # time, so the peak stays close to the model memory instead of holding the
         # whole serialized model next to the requantized one.
         (
-            "sonar/Qwen3-0.6B-MXFP8",
+            "vllm/Qwen3-0.6B-MXFP8",
             0.76,
             {"quantization_config": {"linear": "fp8_per_channel"}},
         ),
@@ -4581,6 +4575,109 @@ def test_online_quant_load_format_dummy(
     ) as llm:
         outputs = llm.generate_greedy(["The future of AI is"], max_tokens=4)
         print(outputs[0][1])
+
+
+@pytest.mark.skipif(
+    not (current_platform.is_cuda() and current_platform.has_device_capability(80)),
+    reason="NF12 requires CUDA SM80 or newer.",
+)
+def test_online_nf12_rejects_checkpoint_reload(sonar_runner, monkeypatch) -> None:
+    """Reject re-encoding weights that captured graphs may still reference."""
+    monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
+    monkeypatch.setenv("SONAR_RELOAD_MODE", "layerwise")
+    with (
+        sonar_runner(
+            "Qwen/Qwen3-0.6B",
+            quantization="nf12",
+            dtype="bfloat16",
+            enforce_eager=True,
+            max_model_len=64,
+            max_num_seqs=1,
+            gpu_memory_utilization=0.4,
+            kv_cache_memory_bytes=256 * 1024**2,
+        ) as llm,
+        pytest.raises(NotImplementedError, match="checkpoint weight reloads"),
+    ):
+        llm.get_llm().collective_rpc("reload_weights")
+
+
+@pytest.mark.skipif(
+    not (current_platform.is_cuda() and current_platform.has_device_capability(80)),
+    reason="NF12 requires CUDA SM80 or newer.",
+)
+@pytest.mark.parametrize("targets", [False, True])
+def test_online_nf12_preserves_unsupported_quantized_moe(sonar_runner, tmp_path, targets) -> None:
+    """Unsupported NF12 experts retain checkpoint kernels and generation results."""
+    from safetensors.torch import save_file
+    from transformers import GptOssConfig, GptOssForCausalLM
+
+    from sonar import SamplingParams
+    from sonar.model_executor.layers.quantization.utils.mxfp4_utils import downcast_to_mxfp
+
+    config = GptOssConfig(
+        vocab_size=128,
+        hidden_size=256,
+        intermediate_size=256,
+        num_hidden_layers=1,
+        num_attention_heads=4,
+        num_key_value_heads=2,
+        head_dim=64,
+        num_local_experts=4,
+        num_experts_per_tok=2,
+        max_position_embeddings=128,
+        layer_types=["full_attention"],
+        rope_parameters={
+            "rope_type": "yarn",
+            "rope_theta": 10000.0,
+            "factor": 1.0,
+            "original_max_position_embeddings": 128,
+            "beta_fast": 32.0,
+            "beta_slow": 1.0,
+        },
+        bos_token_id=1,
+        eos_token_id=2,
+        pad_token_id=0,
+    )
+    with torch.random.fork_rng(devices=[]):
+        torch.manual_seed(0)
+        weights = GptOssForCausalLM(config).to(torch.bfloat16).state_dict()
+    for name in list(weights):
+        if name.endswith((".experts.gate_up_proj", ".experts.down_proj")):
+            weight = weights.pop(name).transpose(-1, -2).contiguous().cuda()
+            experts, rows, cols = weight.shape
+            packed, scales, _ = downcast_to_mxfp(weight.reshape(-1, cols), axis=-1)
+            weights[name + "_blocks"] = packed.reshape(experts, rows, cols // 2).cpu()
+            weights[name + "_scales"] = scales.reshape(experts, rows, cols // 32).cpu()
+    config.architectures = ["GptOssForCausalLM"]
+    config.quantization_config = {"quant_method": "mxfp4"}
+    config.save_pretrained(tmp_path)
+    save_file(weights, str(tmp_path / "model.safetensors"))
+    override = {"targets": {"*.mlp.experts": "nf12"}} if targets else {"moe": "nf12"}
+    results = []
+    for quantization_config in (None, override):
+        with sonar_runner(
+            str(tmp_path),
+            quantization_config=quantization_config,
+            dtype="bfloat16",
+            skip_tokenizer_init=True,
+            enforce_eager=True,
+            max_model_len=64,
+            max_num_seqs=1,
+            gpu_memory_utilization=0.4,
+            kv_cache_memory_bytes=256 * 1024**2,
+            kernel_config={"moe_backend": "triton"},
+            seed=0,
+        ) as llm:
+            output = (
+                llm.get_llm()
+                .generate(
+                    {"prompt_token_ids": [1, 3, 5, 7]},
+                    SamplingParams(temperature=0, max_tokens=4, logprobs=5, ignore_eos=True),
+                )[0]
+                .outputs[0]
+            )
+            results.append((output.token_ids, output.logprobs))
+    assert results[0] == results[1]
 
 
 def _required_selector_args(selector):
