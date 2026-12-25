@@ -31,7 +31,7 @@ from sonar.entrypoints.serve.tokenize.protocol import (
     TokenizeCompletionRequest,
 )
 from sonar.entrypoints.serve.tokenize.serving import ServingTokenization
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.inputs import TokensPrompt
 from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.renderers.params import (
@@ -111,8 +111,8 @@ def test_tokenize_request_models_respect_max_total_tokens():
     assert apply_max_tokenize_tokens(params_detok, 42).max_total_tokens == 42
     assert apply_max_tokenize_tokens(replace(params_detok, max_total_tokens=10), 42).max_total_tokens == 10
 
-    # 4. Exceeding max_tokenize_tokens raises SONARValidationError
-    with pytest.raises(SONARValidationError):
+    # 4. Exceeding max_tokenize_tokens raises SonarValidationError
+    with pytest.raises(SonarValidationError):
         apply_max_tokenize_tokens(replace(params_cmpl, max_total_tokens=50), 42)
 
 

@@ -52,8 +52,8 @@ from sonar.entrypoints.serve.utils.request_logger import RequestLogger
 from sonar.exceptions import (
     GenerationError,
     PromptUpdateMismatchError,
-    SONARClientError,
-    SONARValidationError,
+    SonarClientError,
+    SonarValidationError,
 )
 from sonar.inputs import EngineInput, MultiModalInput, TokensPrompt, mm_input
 from sonar.logger import init_logger
@@ -340,7 +340,7 @@ class ServingTokens(GenerateBaseServing):
                     mm_processor_kwargs=request.mm_processor_kwargs,
                     media_io_kwargs=request.media_io_kwargs,
                 )
-            except SONARValidationError as exc:
+            except SonarValidationError as exc:
                 return self.create_error_response(exc)
 
         fragment = request.encode_media_fragment
@@ -599,7 +599,7 @@ class ServingTokens(GenerateBaseServing):
                 is_consumer = kv is not None and kv.is_kv_consumer
                 error = "Metadata-only remote prefill requires a multimodal KV consumer."
             if not is_consumer or mm_config is None or not mm_config.allow_missing_mm_embeddings:
-                raise SONARValidationError(error)
+                raise SonarValidationError(error)
 
         if request.content_parts:
             # Items in features are already expanded; render every token
@@ -626,12 +626,12 @@ class ServingTokens(GenerateBaseServing):
                     if not isinstance(audio, dict) or not all(
                         isinstance(audio.get(key), str) for key in ("data", "format")
                     ):
-                        raise SONARValidationError("input_audio requires data and format strings.")
+                        raise SonarValidationError("input_audio requires data and format strings.")
                     mm_parser.parse_input_audio(audio, uuid)
                 elif ptype == "video_url":
                     mm_parser.parse_video(url, uuid)
                 else:
-                    raise SONARValidationError("Unsupported content_parts type.")
+                    raise SonarValidationError("Unsupported content_parts type.")
             mm_data, mm_uuids = await tracker.resolve_items()
             prompt = TokensPrompt(prompt_token_ids=request.token_ids[start:])
             if request.cache_salt is not None:
@@ -651,7 +651,7 @@ class ServingTokens(GenerateBaseServing):
             except PromptUpdateMismatchError as e:
                 if not features:
                     raise
-                raise SONARValidationError(
+                raise SonarValidationError(
                     f"{e}; content_parts placeholders must come after the last "
                     f"features range, which ends at offset {start}"
                 ) from e
@@ -664,7 +664,7 @@ class ServingTokens(GenerateBaseServing):
             if references:
                 tensor_refs = self._mm_tensor_refs
                 if tensor_refs is None:
-                    raise SONARClientError(
+                    raise SonarClientError(
                         "kwargs_refs are disabled on this server. Start it with --mm-tensor-refs-config to enable them."
                     )
                 # Reject bad references before queueing or downloading.
@@ -687,18 +687,18 @@ class ServingTokens(GenerateBaseServing):
                         tensor_refs.read_executor,
                     )
                 except ValueError as exc:
-                    raise SONARValidationError(str(exc), parameter="features") from exc
+                    raise SonarValidationError(str(exc), parameter="features") from exc
             else:
                 try:
                     mm_kwargs = mm_kwargs_from_features(features)
                 except ValueError as exc:
-                    raise SONARValidationError(str(exc), parameter="features") from exc
+                    raise SonarValidationError(str(exc), parameter="features") from exc
 
             self._validate_mm_cache_handles(mm_kwargs, features.mm_hashes)
             renderer = self.online_renderer.renderer
             processor = renderer.mm_processor
             if processor is None and any(mm_kwargs.values()):
-                raise SONARValidationError(
+                raise SonarValidationError(
                     "This server does not accept preprocessed multimodal features",
                     parameter="features",
                 )
@@ -722,7 +722,7 @@ class ServingTokens(GenerateBaseServing):
                                 allow_metadata_only=is_metadata_only,
                             )
                         except ValueError as exc:
-                            raise SONARValidationError(str(exc), parameter="features") from exc
+                            raise SonarValidationError(str(exc), parameter="features") from exc
 
             token_ids = request.token_ids
             mm_hashes = {m: list(h) for m, h in features.mm_hashes.items()}

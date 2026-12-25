@@ -17,7 +17,6 @@ import sonar.envs as envs
 from sonar.config.utils import replace
 from sonar.entrypoints.serve.engine.protocol import OpenAIBaseModel, UsageInfo
 from sonar.exceptions import SonarValidationError
-from sonar.logger import init_logger
 from sonar.renderers.chat_utils import make_tool_call_id
 from sonar.sampling_params import StructuredOutputsParams
 
@@ -65,12 +64,12 @@ def validate_beam_search_request(data: dict) -> None:
     if not data.get("use_beam_search"):
         return
     if data.get("logprob_token_ids"):
-        raise SONARValidationError(
+        raise SonarValidationError(
             "`logprob_token_ids` is not supported with beam search.",
             parameter="logprob_token_ids",
         )
     if data.get("prompt_logprobs") is not None:
-        raise SONARValidationError(
+        raise SonarValidationError(
             "`prompt_logprobs` is not supported with beam search.",
             parameter="prompt_logprobs",
         )

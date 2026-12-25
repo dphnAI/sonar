@@ -16,7 +16,6 @@ from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.entrypoints.generate.base.protocol import DeltaMessage
 from sonar.entrypoints.serve.engine.protocol import OpenAIBaseModel, UsageInfo
 from sonar.exceptions import SonarValidationError
-from sonar.logger import init_logger
 from sonar.sampling_params import (
     BeamSearchParams,
     RequestOutputKind,

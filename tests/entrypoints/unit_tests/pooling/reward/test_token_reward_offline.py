@@ -6,8 +6,8 @@ import weakref
 import pytest
 import torch
 
-from tests.models.utils import softmax
 from sonar import LLM, PoolingParams
+from tests.models.utils import softmax
 
 MODEL_NAME = "internlm/internlm2-1_8b-reward"
 

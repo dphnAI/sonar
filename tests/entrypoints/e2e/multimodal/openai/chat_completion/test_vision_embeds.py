@@ -10,8 +10,8 @@ import pytest
 import requests
 import torch
 
-from tests.utils import RemoteOpenAIServer
 from sonar.utils.serial_utils import tensor2base64
+from tests.utils import RemoteOpenAIServer
 
 # Prithvi requires terratorch, which is temporarily unavailable while PyPI has
 # `lightning` quarantined (#41376). Skip just the Prithvi case; leave the

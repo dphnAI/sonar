@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 
 import sonar.entrypoints.common.cli_args as cli_args_module
-from tests.utils import SONAR_PATH
 from sonar.engine.arg_utils import AsyncEngineArgs
 from sonar.entrypoints.common.cli_args import (
     make_arg_parser,
@@ -16,8 +15,9 @@ from sonar.entrypoints.common.cli_args import (
     validate_parsed_serve_args,
 )
 from sonar.entrypoints.openai.models.protocol import LoRAModulePath
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.utils.argparse_utils import FlexibleArgumentParser
+from tests.utils import SONAR_PATH
 
 LORA_MODULE = {
     "name": "module2",
@@ -56,7 +56,7 @@ def test_cors_origins_require_explicit_opt_in(serve_parser):
 ### Test config parsing
 def test_config_arg_parsing(serve_parser, cli_config_file):
     args = serve_parser.parse_args([])
-    assert args.port == 8000
+    assert args.port == 2242
     args = serve_parser.parse_args(["--config", cli_config_file])
     assert args.port == 12312
     args = serve_parser.parse_args(
@@ -211,8 +211,6 @@ def test_rust_grpc_port_accepts_auto(sonar_parser, monkeypatch):
     "rust_enabled, extra_args, port",
     [
         (False, [], 50051),
-        (False, ["--grpc"], 50051),
-        (True, ["--grpc"], 50051),
         (True, ["--headless"], 50051),
         (True, ["--api-server-count", "0"], 50051),
         (True, ["--api-server-count", "-1"], 50051),
@@ -225,8 +223,7 @@ def test_rust_grpc_port_accepts_auto(sonar_parser, monkeypatch):
 def test_rust_grpc_port_rejects_incompatible_launch(sonar_parser, monkeypatch, rust_enabled, extra_args, port):
     monkeypatch.setenv("SONAR_USE_RUST_FRONTEND", "1" if rust_enabled else "0")
     args = sonar_parser.parse_args(["serve", "--grpc-port", str(port), *extra_args])
-    error = "--grpc and --grpc-port are mutually exclusive" if "--grpc" in extra_args else "--grpc-port"
-    with pytest.raises(ValueError, match=error):
+    with pytest.raises(ValueError, match="--grpc-port"):
         validate_parsed_serve_args(args)
 
 
@@ -333,7 +330,7 @@ def test_chat_template_validation_for_happy_paths(serve_parser):
 def test_chat_template_validation_for_sad_paths(serve_parser):
     """Ensure validation fails if the chat template doesn't exist."""
     args = serve_parser.parse_args(args=["--chat-template", "does/not/exist"])
-    with pytest.raises(SONARValidationError):
+    with pytest.raises(SonarValidationError):
         validate_parsed_serve_args(args)
 
 

@@ -6,7 +6,6 @@ from fastapi.responses import Response, StreamingResponse
 
 from sonar.entrypoints.serve.utils.api_utils import create_json_response
 from sonar.exceptions import SonarValidationError
-from sonar.logger import init_logger
 from sonar.outputs import PoolingRequestOutput
 from sonar.tasks import SupportedTask
 from sonar.utils.serial_utils import EmbedDType, EncodingFormat, Endianness

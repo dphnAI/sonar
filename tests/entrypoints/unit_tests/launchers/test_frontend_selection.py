@@ -116,13 +116,6 @@ def stub(monkeypatch):
         # Rule 2: what Rust never reads.
         (
             "auto",
-            ["--grpc"],
-            TEXT,
-            "unreached",
-            FrontendDecision("python", "auto", "grpc"),
-        ),
-        (
-            "auto",
             [],
             POOLING,
             "unreached",
@@ -193,9 +186,7 @@ def test_resolve_frontend(stub, env, argv, facts, dry_run, expected):
     [
         ("1", [], POOLING),
         ("1", [], TRANSCRIPTION),
-        ("1", ["--grpc"], TEXT),
         ("auto", ["--grpc-port", "50051"], POOLING),
-        ("auto", ["--grpc"], RUST_ONLY),
         ("auto", [], dataclasses.replace(RUST_ONLY, supports_transcription=True)),
     ],
 )
@@ -343,8 +334,7 @@ def test_platform_hooks_choose_python(stub, monkeypatch, platform, expected):
         (["--api-server-count", "2"], False),
         (["--headless"], True),
         (["--api-server-count", "0"], True),
-        # `ServeSubcommand.cmd` routes these before a headless start.
-        (["--grpc", "--headless"], False),
+        # `ServeSubcommand.cmd` routes this before a headless start.
         (["--data-parallel-multi-port-external-lb", "--headless"], False),
     ],
 )

@@ -45,7 +45,7 @@ from sonar.entrypoints.openai.responses.protocol import (
     RESPONSES_TOOL_ADAPTER,
     ResponseInputOutputItem,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.logger import init_logger
 from sonar.renderers.chat_utils import make_tool_call_id
 from sonar.tool_parsers.utils import (

@@ -8,7 +8,7 @@ from sonar.entrypoints.openai.chat_completion.protocol import (
     ChatCompletionNamedToolChoiceParam,
     ChatCompletionRequest,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 
 OMITTED = object()
 NAMED_TOOL_CHOICE = {
@@ -107,7 +107,7 @@ def test_chat_completion_request_tool_choice_matrix(tools_name, tools, tool_choi
     expected = EXPECTED[tools_name][tool_choice_name]
     payload = _request_payload(tools, tool_choice)
     if expected is None:
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             ChatCompletionRequest.model_validate(payload)
         return
 
@@ -182,7 +182,7 @@ def test_no_reasoning_fields_unchanged():
 def test_structured_outputs_with_named_tool_choice_rejected():
     """structured_outputs cannot be combined with a named tool_choice."""
     with pytest.raises(
-        SONARValidationError,
+        SonarValidationError,
         match="structured outputs or tools, not both",
     ):
         ChatCompletionRequest.model_validate(
@@ -216,7 +216,7 @@ def test_structured_outputs_with_auto_tool_choice_allowed():
 def test_multiple_structured_outputs_rejected():
     """Only one kind of structured output constraint is allowed."""
     with pytest.raises(
-        SONARValidationError,
+        SonarValidationError,
         match="You can only use one kind of constraints",
     ):
         ChatCompletionRequest.model_validate(

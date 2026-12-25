@@ -59,6 +59,18 @@ def _create_app_with_mock_routes(routes: list[tuple[str, list[str]]]) -> FastAPI
     return app
 
 
+@pytest.mark.parametrize(
+    "path",
+    ["/api/v1/generate", "/api/latest/generate", "/api/extra/generate/stream"],
+)
+def test_kobold_generation_requires_api_key(path: str):
+    app = _create_app_with_mock_routes([(path, ["POST"])])
+    with TestClient(app) as client:
+        assert client.post(path).status_code == 401
+        assert client.post(path, headers={"Authorization": "Bearer wrong-token"}).status_code == 401
+        assert client.post(path, headers={"Authorization": "Bearer valid-token"}).status_code == 200
+
+
 class MockModelConfig:
     def __init__(self):
         self.hf_config = Namespace()
@@ -140,7 +152,9 @@ def test_auto_discovered_unprotected_routes_no_auth(task_routes):
         test_method = methods[0] if methods else "GET"
 
         resp = client.request(test_method, test_path)
-        assert resp.status_code == 200, f"[{task}] {test_method} {test_path} should be accessible without token"
+        assert resp.status_code == 200, (
+            f"[{task}] {test_method} {test_path} should be accessible without token"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -199,7 +213,9 @@ def _create_app_with_root_path(
         "root=/,path=/v1/models",
     ],
 )
-def test_root_path_non_segment_prefix_does_not_bypass_auth(root_path: str, request_path: str):
+def test_root_path_non_segment_prefix_does_not_bypass_auth(
+    root_path: str, request_path: str
+):
     """When root_path is a non-segment prefix of a guarded route, the auth
     check must still fire. This is a regression test for the removeprefix
     bypass where '/v1/models'.removeprefix('/v') yielded '1/models' which
@@ -209,7 +225,8 @@ def test_root_path_non_segment_prefix_does_not_bypass_auth(root_path: str, reque
 
     resp = client.request("GET" if "models" in request_path else "POST", request_path)
     assert resp.status_code == 401, (
-        f"root_path={root_path!r} request={request_path!r} should be rejected without a token"
+        f"root_path={root_path!r} request={request_path!r} "
+        "should be rejected without a token"
     )
 
     resp = client.request(
@@ -218,7 +235,8 @@ def test_root_path_non_segment_prefix_does_not_bypass_auth(root_path: str, reque
         headers={"Authorization": "Bearer valid-token"},
     )
     assert resp.status_code == 200, (
-        f"root_path={root_path!r} request={request_path!r} should succeed with a valid token"
+        f"root_path={root_path!r} request={request_path!r} "
+        "should succeed with a valid token"
     )
 
 
@@ -245,7 +263,8 @@ def test_root_path_segment_boundary_still_guards(root_path: str, request_path: s
 
     resp = client.request("GET" if "models" in request_path else "POST", request_path)
     assert resp.status_code == 401, (
-        f"root_path={root_path!r} request={request_path!r} should be rejected without a token"
+        f"root_path={root_path!r} request={request_path!r} "
+        "should be rejected without a token"
     )
 
     resp = client.request(
@@ -254,7 +273,8 @@ def test_root_path_segment_boundary_still_guards(root_path: str, request_path: s
         headers={"Authorization": "Bearer valid-token"},
     )
     assert resp.status_code == 200, (
-        f"root_path={root_path!r} request={request_path!r} should succeed with a valid token"
+        f"root_path={root_path!r} request={request_path!r} "
+        "should succeed with a valid token"
     )
 
 

@@ -664,8 +664,8 @@ def escape_ctrl_chars_in_strings(text: str) -> str:
 
     Models emitting pythonic tool calls frequently place raw newlines inside a
     string argument (e.g. `exec(command='line1\\nline2')` written with a real
-    line break). That is invalid Python — `ast.parse` fails with "unterminated
-    string literal" — so the call would be dropped even though the intent is
+    line break). That is invalid Python - `ast.parse` fails with "unterminated
+    string literal" - so the call would be dropped even though the intent is
     unambiguous. A NUL byte is worse: `ast.parse` rejects it anywhere in the
     source with `ValueError`. Escaping `\\n`/`\\r`/`\\t`/`\\x00` only
     *inside* string literals makes the text parseable while preserving the
@@ -711,7 +711,7 @@ _RESERVED_KW_SUFFIX = "_pyreservedkw_"
 def rename_reserved_kwargs(text: str) -> tuple[str, bool]:
     """Rename Python-keyword parameter names so pythonic tool text parses.
 
-    Tools legitimately name parameters `from`, `in`, `class` — but
+    Tools legitimately name parameters `from`, `in`, `class` - but
     `memory_get(from=1)` is a Python `SyntaxError`, so the whole call
     would be dropped. Rename `from=` to `from_pyreservedkw_=` (outside
     string literals only, and only in keyword-argument position: preceded by
@@ -861,8 +861,8 @@ def escape_nested_quotes_in_strings(text: str) -> tuple[str, bool]:
     """Close a broken string literal at the only closing quote that works.
 
     Models emitting shell commands frequently nest unescaped same-style
-    quotes inside a string argument — `command='sed -n '360,450p' f.py'`,
-    or a quoted `python3 -c` payload that itself contains quoted strings —
+    quotes inside a string argument - `command='sed -n '360,450p' f.py'`,
+    or a quoted `python3 -c` payload that itself contains quoted strings -
     which Python reads as juxtaposed garbage, so the call is dropped even
     though the intent is unambiguous. A string is treated as broken when
     its first unescaped quote cannot syntactically close it (what follows
@@ -870,13 +870,13 @@ def escape_nested_quotes_in_strings(text: str) -> tuple[str, bool]:
     every syntactically plausible closing quote is tried: interior quotes
     escaped, the rest of the text kept verbatim, and the result (with
     control chars escaped) validated with `ast.parse`. Exactly one
-    candidate parsing means recovery — the decoded value is exactly the
+    candidate parsing means recovery - the decoded value is exactly the
     text the model wrote. Zero or several parsing candidates means the
     nesting is genuinely ambiguous and the text is returned unchanged
     rather than guessed at.
 
     Returns (rewritten_text, changed); run the result through
-    escape_ctrl_chars_in_strings before parsing — quotes chosen here can
+    escape_ctrl_chars_in_strings before parsing - quotes chosen here can
     move raw control chars inside the string.
     """
 
@@ -983,7 +983,7 @@ def _is_escaped(text: str, index: int) -> bool:
     A character is escaped iff it is preceded by an *odd* number of consecutive
     backslashes. Checking only the single preceding character is wrong for even
     runs: in `'ab\\'` the closing quote follows an escaped backslash (`\\\\`)
-    and is therefore NOT escaped — it closes the string. Common in regex/code
+    and is therefore NOT escaped - it closes the string. Common in regex/code
     arguments such as `r'\\\\b'`.
     """
     backslashes = 0
@@ -1063,12 +1063,12 @@ def make_valid_python(text: str) -> tuple[str, str] | None:
 
     # Streaming partial text can land in shapes the bracket-counting
     # heuristics above don't catch. Two failure modes:
-    #   1. Mid-key inside a dict (`..., "k`) closes to `..., "k"}` — a
+    #   1. Mid-key inside a dict (`..., "k`) closes to `..., "k"}` - a
     #      syntactically invalid mixed dict/set.
-    #   2. A bare string inside a dict (`{"k`) closes to `{"k"}` — valid
+    #   2. A bare string inside a dict (`{"k`) closes to `{"k"}` - valid
     #      Python but a *set* literal that is really a truncated dict.
     # Validate the candidate parses and has a body, and treat Set nodes as
-    # incomplete — but only when this completion added a `}` itself; a set
+    # incomplete - but only when this completion added a `}` itself; a set
     # already closed in the model text is a genuine set argument, not an
     # artifact. Callers whose models emit raw control chars inside string
     # arguments must escape them (see escape_ctrl_chars_in_strings) before

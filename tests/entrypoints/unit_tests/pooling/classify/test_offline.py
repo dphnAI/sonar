@@ -5,12 +5,12 @@ import weakref
 import pytest
 import torch
 
-from tests.models.utils import softmax
 from sonar import LLM, ClassificationRequestOutput, PoolingParams
 from sonar.inputs import PromptType
 from sonar.tasks import PoolingTask
+from tests.models.utils import softmax
 
-MODEL_NAME = "sonar/Qwen2.5-1.5B-apeach"
+MODEL_NAME = "vllm/Qwen2.5-1.5B-apeach"
 
 prompt = "The chef prepared a delicious meal."
 prompt_token_ids = [785, 29706, 10030, 264, 17923, 15145, 13]

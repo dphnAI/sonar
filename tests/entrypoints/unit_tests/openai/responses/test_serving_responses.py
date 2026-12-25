@@ -39,9 +39,6 @@ from pydantic import ValidationError
 from starlette.requests import Request
 
 import sonar.envs as envs
-from tests.entrypoints.unit_tests.openai.chat_completion.test_serving_chat import (
-    MockModelConfig,
-)
 from sonar.config.kv_transfer import KVTransferConfig
 from sonar.entrypoints.generate.base.protocol import (
     DeltaFunctionCall,
@@ -85,6 +82,9 @@ from sonar.renderers.online_renderer import (
 from sonar.renderers.types import ChatTemplateConfig
 from sonar.sampling_params import SamplingParams
 from sonar.v1.metrics.stats import RequestStateStats
+from tests.entrypoints.unit_tests.openai.chat_completion.test_serving_chat import (
+    MockModelConfig,
+)
 
 pytestmark = pytest.mark.skip_global_cleanup
 

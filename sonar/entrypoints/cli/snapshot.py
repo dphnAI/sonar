@@ -42,7 +42,6 @@ def validate_create_args(args: argparse.Namespace) -> None:
         raise ValueError("snapshot create requires a local executor")
     unsupported_frontend = (
         args.api_server_count not in (None, 1)
-        or args.grpc
         or args.headless
         or args.api_key
         or os.environ.get("SONAR_API_KEY")

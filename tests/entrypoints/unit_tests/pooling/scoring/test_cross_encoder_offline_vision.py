@@ -8,7 +8,7 @@ from PIL import Image, ImageDraw
 
 from tests.utils import ROCM_ENGINE_KWARGS, SONAR_PATH
 from sonar import PoolingParams, ScoringRequestOutput
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.multimodal.utils import encode_image_url, fetch_image
 from sonar.platforms import current_platform
 
@@ -50,7 +50,7 @@ else:
 
 QUERY = "A cat standing in the snow."
 DOCUMENT = "This product was excellent and exceeded my expectations."
-IMAGE_URL = "https://sonar-public-assets.s3.us-west-2.amazonaws.com/multimodal_asset/cat_snow.jpg"
+IMAGE_URL = "https://vllm-public-assets.s3.us-west-2.amazonaws.com/multimodal_asset/cat_snow.jpg"
 INSTRUCTION = (
     "Given a multimodal retrieval query, retrieve candidates that "
     "visually or textually match the requested scene, object, or action."
@@ -423,7 +423,7 @@ class TestInputValidation:
     @pytest.mark.parametrize("invalid_salt", ["", "bad/salt"])
     def test_blank_or_pathlike_salt_rejected(self, llm, invalid_salt):
         engine, _ = llm
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             engine.score(
                 QUERY,
                 DOCUMENT,

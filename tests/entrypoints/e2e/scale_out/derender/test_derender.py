@@ -7,6 +7,8 @@ import httpx
 import pytest
 import pytest_asyncio
 
+from sonar.tokenizers import get_tokenizer
+from sonar.tokenizers.detokenizer_utils import convert_ids_list_to_tokens
 from tests.entrypoints.unit_tests.scale_out.derender.test_derender import (
     _E2E_TOOLS,
     MODEL_NAME,
@@ -14,8 +16,6 @@ from tests.entrypoints.unit_tests.scale_out.derender.test_derender import (
     _make_generate_response,
 )
 from tests.utils import RemoteLaunchRenderServer
-from sonar.tokenizers import get_tokenizer
-from sonar.tokenizers.detokenizer_utils import convert_ids_list_to_tokens
 
 pytestmark = pytest.mark.skip_rust_frontend("`sonar launch render` does not start the Rust frontend yet")
 

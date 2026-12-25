@@ -24,6 +24,7 @@ from sonar.parser.engine.streaming_parser_engine import (
 )
 from sonar.parser.mistral import mistral_config
 from sonar.tokenizers import get_tokenizer
+from tests.parser.engine.conftest import make_mock_tokenizer
 
 
 def _hermes_config() -> ParserEngineConfig:

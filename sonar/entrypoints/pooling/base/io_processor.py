@@ -8,6 +8,7 @@ from typing import cast
 from sonar import PoolingParams, PoolingRequestOutput
 from sonar.config import SonarConfig
 from sonar.exceptions import SonarValidationError
+from sonar.logger import init_logger
 from sonar.lora.request import LoRARequest
 from sonar.renderers import BaseRenderer, ChatParams, RawChatParams
 from sonar.renderers.chat_utils import ChatTemplateConfig

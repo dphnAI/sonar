@@ -276,7 +276,7 @@ def _hoist_additional_tools_items(data: dict[str, Any]) -> dict[str, Any]:
             continue
         item_tools = item.get("tools")
         if not isinstance(item_tools, list):
-            raise SONARValidationError(
+            raise SonarValidationError(
                 "`additional_tools` input items must contain a `tools` list.",
                 parameter="input",
             )
@@ -689,7 +689,7 @@ class ResponsesRequest(OpenAIBaseModel):
     )
     ec_transfer_params: dict[str, Any] | None = Field(
         default=None,
-        description="ECTransfer parameters used for encoder-cache disaggregated serving.",
+        description=("ECTransfer parameters used for encoder-cache disaggregated serving."),
     )
     chat_template_kwargs: dict[str, Any] | None = Field(
         default=None,
@@ -787,7 +787,7 @@ class ResponsesRequest(OpenAIBaseModel):
 
         response_format = self.text.format
         if response_format.type == "json_object":
-            return StructuredOutputsParams(json_object=True)  # type: ignore[call-arg]
+            return StructuredOutputsParams(json_object=True)
         if response_format.type == "json_schema" and response_format.schema_ is not None:
             return StructuredOutputsParams(
                 json=response_format.schema_  # type: ignore[call-arg]
@@ -1016,7 +1016,7 @@ class ResponsesRequest(OpenAIBaseModel):
         """
         content = item.get("content")
         if not isinstance(content, list):
-            raise SONARValidationError(
+            raise SonarValidationError(
                 "agent_message input item needs a list of content parts",
                 parameter="input",
             )
@@ -1038,7 +1038,7 @@ class ResponsesRequest(OpenAIBaseModel):
             else:
                 text = None
             if not isinstance(text, str):
-                raise SONARValidationError(
+                raise SonarValidationError(
                     f"Unsupported or malformed content part {part_type!r} in agent_message input item",
                     parameter="input",
                 )
@@ -1080,7 +1080,7 @@ class ResponsesRequest(OpenAIBaseModel):
         except ValidationError as e:
             error = e.errors()[0]
             location = ".".join(str(part) for part in error["loc"])
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"Invalid {item['type']} input item at {location!r}: {error['msg']}",
                 parameter="input",
             ) from e
@@ -1182,11 +1182,11 @@ class ResponsesRequest(OpenAIBaseModel):
 
         search_tools = [tool for tool in self.tools if tool.type == "tool_search"]
         if len(search_tools) > 1:
-            raise SONARValidationError("Only one tool_search tool is allowed.", parameter="tools")
+            raise SonarValidationError("Only one tool_search tool is allowed.", parameter="tools")
         if any(is_client_tool_search(tool) for tool in search_tools) and any(
             tool.type in ("function", "custom") and tool.name == TOOL_SEARCH_TOOL_NAME for tool in self.tools
         ):
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"A tool named {TOOL_SEARCH_TOOL_NAME!r} conflicts with the tool_search tool.",
                 parameter="tools",
             )

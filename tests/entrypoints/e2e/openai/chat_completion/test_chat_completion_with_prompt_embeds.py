@@ -15,9 +15,9 @@ from openai import BadRequestError
 from PIL import Image
 from transformers import AutoConfig
 
-from tests.utils import SONAR_PATH, RemoteOpenAIServer
 from sonar.multimodal.utils import encode_image_url
 from sonar.platforms import current_platform
+from tests.utils import SONAR_PATH, RemoteOpenAIServer
 
 pytestmark = pytest.mark.skip_rust_frontend("does not support --enable-prompt-embeds")
 

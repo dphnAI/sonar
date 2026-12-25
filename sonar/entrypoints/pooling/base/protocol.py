@@ -9,7 +9,7 @@ from sonar import envs
 from sonar.config import ModelConfig
 from sonar.entrypoints.generate.base.protocol import validate_cache_salt
 from sonar.entrypoints.serve.engine.protocol import OpenAIBaseModel
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.renderers import RawChatParams, TokenizeParams, merge_kwargs
 from sonar.renderers.chat_utils import ChatCompletionMessageParam
 from sonar.tasks import check_removed_pooling_task
@@ -246,7 +246,7 @@ class CompletionRequestMixin(OpenAIBaseModel):
         if isinstance(input_val[0], int):
             return data
         if len(input_val) > max_prompts:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"input list length {len(input_val)} exceeds the maximum "
                 f"allowed count of {max_prompts}. To increase this limit, "
                 "set the SONAR_MAX_COMPLETION_PROMPTS environment variable.",
@@ -396,7 +396,7 @@ def reject_removed_pooling_parameters(data):
     if not isinstance(data, dict):
         return data
     if "normalize" in data:
-        raise SONARValidationError(
+        raise SonarValidationError(
             "Parameter `normalize` was removed; use `use_activation` instead.",
             parameter="normalize",
         )

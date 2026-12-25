@@ -418,12 +418,17 @@ def test_prompt_features_preserve_items_with_no_cpu_metadata():
     ("mm_payload", "has_kwargs"),
     [("tensors", True), ("none", False)],
 )
-def test_modality_without_metadata_nulls_mm_metadata(mm_payload, has_kwargs):
-    """Metadata is complete or absent, so partial modalities still render."""
+def test_modality_without_metadata_preserves_slots(mm_payload, has_kwargs):
+    """Tensor payloads retain null metadata slots; none omits all metadata."""
     features = extract_mm_features(_mixed_engine_input(), mm_payload=mm_payload)
 
     assert features is not None
-    assert features.mm_metadata is None
+    if has_kwargs:
+        assert features.mm_metadata is not None
+        assert features.mm_metadata["image"][0] is not None
+        assert features.mm_metadata["audio"] == [None]
+    else:
+        assert features.mm_metadata is None
     assert set(features.mm_hashes) == {"image", "audio"}
     if has_kwargs:
         assert features.kwargs_data is not None
@@ -714,6 +719,32 @@ def test_metadata_can_replace_or_extend_full_mm_data():
     merged = merge_mm_kwargs_items(full_item, metadata_item)
     assert merged is not None
     assert set(merged) == {"pixel_values", "image_grid_thw"}
+
+
+def test_mixed_modalities_preserve_null_metadata_slots():
+    image_input, _, _ = _image_engine_input()
+    audio_item = MultiModalKwargsItem(
+        {"input_features": MultiModalFieldElem(data=torch.ones(2, 3), field=MultiModalBatchedField())}
+    )
+    engine_input = mm_input(
+        prompt_token_ids=[1, 2, 3],
+        mm_kwargs={"image": image_input["mm_kwargs"]["image"], "audio": [audio_item]},
+        mm_hashes={"image": ["image-hash"], "audio": ["audio-hash"]},
+        mm_placeholders={
+            "image": [PlaceholderRange(offset=0, length=1)],
+            "audio": [PlaceholderRange(offset=1, length=1)],
+        },
+    )
+
+    features = extract_mm_features(engine_input)
+    assert features is not None
+    assert features.mm_metadata is not None
+    assert features.mm_metadata["image"][0] is not None
+    assert features.mm_metadata["audio"] == [None]
+    restored = MultiModalFeatures.model_validate_json(features.model_dump_json())
+    assert restored.mm_metadata == features.mm_metadata
+    kwargs = mm_kwargs_from_features(restored)
+    assert torch.equal(kwargs["audio"][0]["input_features"].data, audio_item["input_features"].data)
 
 
 @pytest.mark.parametrize("is_embed", [None, torch.tensor([True, False, True, True])], ids=["dense", "sparse"])

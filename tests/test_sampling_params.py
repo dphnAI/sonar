@@ -51,7 +51,7 @@ def _admit(params: SamplingParams, async_scheduling: bool = False) -> None:
 )
 def test_diffusion_rejects_unsupported_params(kwargs: dict):
     params = SamplingParams(**kwargs)
-    with pytest.raises(SONARValidationError, match="not yet supported with diffusion"):
+    with pytest.raises(SonarValidationError, match="not yet supported with diffusion"):
         _admit(params)
 
 
@@ -90,7 +90,7 @@ def test_spec_decode_accepts_min_p_and_logit_bias(kwargs: dict):
 
 @pytest.mark.parametrize("stop", ["END", ["END", "STOP"]])
 def test_stop_strings_require_tokenizer(stop):
-    with pytest.raises(SONARValidationError, match="stop strings require") as exc:
+    with pytest.raises(SonarValidationError, match="stop strings require") as exc:
         SamplingParams(stop=stop).verify(MockModelConfig(), None, None, None)
     assert exc.value.parameter == "stop"
 
@@ -297,3 +297,18 @@ def test_extra_args_preserves_custom_objects_and_shared_containers():
     assert params.extra_args is not None
     assert params.extra_args["first"][0] is custom
     assert params.extra_args["first"] is params.extra_args["second"]
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("presence_penalty", 3.0),
+        ("frequency_penalty", -3.0),
+        ("repetition_penalty", 0.0),
+        ("repetition_penalty", float("nan")),
+        ("repetition_penalty", float("inf")),
+    ],
+)
+def test_invalid_penalty_raises_client_validation_error(name, value):
+    with pytest.raises(SonarValidationError, match=name):
+        SamplingParams(**{name: value})

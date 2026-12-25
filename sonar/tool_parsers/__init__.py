@@ -166,10 +166,6 @@ _TOOL_PARSERS_TO_REGISTER = {
         "minimax_m3_tool_parser",
         "MinimaxM3ToolParser",
     ),
-    "minimax_m3_rust": (
-        "minimax_m3_tool_parser",
-        "MinimaxM3RustToolParser",
-    ),
     "minicpm5": (
         "minicpm5xml_tool_parser",
         "MiniCPM5XMLToolParser",

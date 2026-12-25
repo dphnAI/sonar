@@ -4,7 +4,7 @@ import weakref
 
 import pytest
 
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.sampling_params import SamplingParams
 
 
@@ -78,7 +78,7 @@ def test_chat_priority(text_llm):
 
     # Exception raised, if the length of priority does not match the length of
     # conversations
-    with pytest.raises(SONARValidationError):
+    with pytest.raises(SonarValidationError):
         text_llm.chat([messages, messages], priority=[0])
 
 
@@ -157,7 +157,7 @@ def test_chat_batch_failure_cleanup(llm_for_failure_test):
     batch_2 = [valid_msg, valid_msg]
     sampling_params = SamplingParams(temperature=0, max_tokens=10)
 
-    with pytest.raises(SONARValidationError, match="maximum context length is"):
+    with pytest.raises(SonarValidationError, match="maximum context length is"):
         llm.chat(batch_1, sampling_params=sampling_params)
     assert llm.llm_engine.get_num_unfinished_requests() == 0
 

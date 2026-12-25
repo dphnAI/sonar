@@ -51,13 +51,13 @@ from sonar.entrypoints.pooling.embed.protocol import (
 from sonar.entrypoints.pooling.scoring.protocol import ScoreResponse, ScoreResponseData
 from sonar.entrypoints.serve.engine.protocol import ErrorResponse, UsageInfo
 from sonar.entrypoints.serve.utils.api_utils import create_json_response
-from sonar.exceptions import RetryableRequestError, SONARValidationError
+from sonar.exceptions import RetryableRequestError, SonarValidationError
 from sonar.utils.argparse_utils import FlexibleArgumentParser
 from sonar.utils.mem_constants import MiB_bytes
 from sonar.v1.engine.exceptions import EngineDeadError
 
-CHAT_MODEL_NAME = "sonar/tiny-random-LlamaForCausalLM"
-EMBEDDING_MODEL_NAME = "sonar/multilingual-e5-small"
+CHAT_MODEL_NAME = "vllm/tiny-random-LlamaForCausalLM"
+EMBEDDING_MODEL_NAME = "vllm/multilingual-e5-small"
 RERANKER_MODEL_NAME = "BAAI/bge-reranker-v2-m3"
 REASONING_MODEL_NAME = "Qwen/Qwen3-0.6B"
 SPEECH_LARGE_MODEL_NAME = "openai/whisper-large-v3"
@@ -1086,7 +1086,7 @@ async def test_download_bytes_data_url_bypasses_domain_check():
 async def test_download_bytes_rejects_disallowed_domain():
     """HTTP URLs whose hostname is not in the allowlist must be rejected."""
     url = "https://evil.internal/secret"
-    with pytest.raises(SONARValidationError, match="allowed domains") as exc_info:
+    with pytest.raises(SonarValidationError, match="allowed domains") as exc_info:
         await download_bytes_from_url(url, allowed_media_domains=["example.com"])
     # URL validation failures carry structured metadata for the frontend.
     assert exc_info.value.parameter == "url"
@@ -1096,7 +1096,7 @@ async def test_download_bytes_rejects_disallowed_domain():
 @pytest.mark.asyncio
 async def test_download_bytes_rejects_unsupported_scheme():
     """Unsupported URL schemes are rejected with structured metadata."""
-    with pytest.raises(SONARValidationError, match="Unsupported URL scheme") as exc_info:
+    with pytest.raises(SonarValidationError, match="Unsupported URL scheme") as exc_info:
         await download_bytes_from_url("ftp://example.com/file")
     assert exc_info.value.parameter == "url"
     assert exc_info.value.value == "ftp"
@@ -1106,7 +1106,7 @@ async def test_download_bytes_rejects_unsupported_scheme():
 async def test_download_bytes_rejects_cloud_metadata_ip():
     """Cloud metadata endpoints must be blocked when an allowlist is set."""
     url = "http://169.254.169.254/latest/meta-data/"
-    with pytest.raises(SONARValidationError, match="allowed domains"):
+    with pytest.raises(SonarValidationError, match="allowed domains"):
         await download_bytes_from_url(url, allowed_media_domains=["example.com"])
 
 
@@ -1118,7 +1118,7 @@ async def test_download_bytes_rejects_internal_ip():
         "http://192.168.1.1/admin",
         "http://127.0.0.1:8080/internal",
     ]:
-        with pytest.raises(SONARValidationError, match="allowed domains"):
+        with pytest.raises(SonarValidationError, match="allowed domains"):
             await download_bytes_from_url(internal_url, allowed_media_domains=["example.com"])
 
 
@@ -1156,17 +1156,17 @@ async def test_download_bytes_no_allowlist_permits_any_domain():
 async def test_download_bytes_empty_allowlist_denies_all():
     """An empty allowlist must deny all HTTP URLs (least privilege)."""
     url = "https://any-domain.example.org/file.wav"
-    with pytest.raises(SONARValidationError, match="allowed domains"):
+    with pytest.raises(SonarValidationError, match="allowed domains"):
         await download_bytes_from_url(url, allowed_media_domains=[])
 
 
 @pytest.mark.asyncio
 async def test_download_bytes_unsupported_scheme():
     """Unsupported URL schemes must be rejected regardless of allowlist."""
-    with pytest.raises(SONARValidationError, match="Unsupported URL scheme"):
+    with pytest.raises(SonarValidationError, match="Unsupported URL scheme"):
         await download_bytes_from_url("ftp://example.com/file.wav")
 
-    with pytest.raises(SONARValidationError, match="Unsupported URL scheme"):
+    with pytest.raises(SonarValidationError, match="Unsupported URL scheme"):
         await download_bytes_from_url(
             "ftp://example.com/file.wav",
             allowed_media_domains=["example.com"],
@@ -1181,7 +1181,7 @@ async def test_download_bytes_backslash_bypass():
     The fix normalizes through urllib3 before handing to aiohttp.
     """
     bypass_url = "http://allowed.example.com\\@evil.internal/secret"
-    with pytest.raises(SONARValidationError, match="allowed domains"):
+    with pytest.raises(SonarValidationError, match="allowed domains"):
         await download_bytes_from_url(bypass_url, allowed_media_domains=["evil.internal"])
 
 
@@ -1192,7 +1192,7 @@ async def test_download_bytes_backslash_bypass():
     [
         (EngineDeadError(), 500, "InternalServerError"),
         (RetryableRequestError("Engine is busy"), 503, "ServiceUnavailableError"),
-        (SONARValidationError("Invalid audio"), 400, "BadRequestError"),
+        (SonarValidationError("Invalid audio"), 400, "BadRequestError"),
     ],
 )
 async def test_batch_audio_preserves_handler_error_status(is_translation, error, status_code, error_type):

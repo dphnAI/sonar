@@ -43,6 +43,7 @@ from sonar.entrypoints.generate.base.protocol import (
     validate_structural_tag_response_format,
     validate_structured_outputs_structural_tag,
 )
+from sonar.entrypoints.openai.extended_sampling import ExtendedSamplingRequest
 from sonar.entrypoints.openai.utils import validate_integer_input
 from sonar.entrypoints.serve.engine.protocol import OpenAIBaseModel, UsageInfo
 from sonar.exceptions import SonarValidationError
@@ -87,7 +88,7 @@ def _coerce_tool_calls_to_list(tool_calls: Any) -> Any:
     `TypeError`, which escapes Pydantic as an HTTP 500. Non-iterable scalars
     are surfaced so field validation can reject them (400). Strings and
     mappings are left to field validation, and handling of empty
-    string/object — normalized to [] — is unchanged by this patch.
+    string/object - normalized to [] - is unchanged by this patch.
     """
     if tool_calls is None or isinstance(tool_calls, list):
         return tool_calls
@@ -1100,7 +1101,7 @@ class BatchChatCompletionRequest(ExtendedSamplingRequest):
     )
     model: str | None = None
 
-    # Shared sampling / generation fields — mirror ChatCompletionRequest.
+    # Shared sampling / generation fields - mirror ChatCompletionRequest.
     frequency_penalty: float | None = None
     logit_bias: dict[str, float] | None = None
     logprobs: bool | None = False

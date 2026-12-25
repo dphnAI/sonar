@@ -15,7 +15,6 @@ from unittest.mock import patch
 import pytest
 import torch
 
-from tests.utils import create_new_process_for_each_test
 from sonar.config import WeightTransferConfig
 from sonar.distributed.weight_transfer.base import (
     WeightTransferEngine,
@@ -24,9 +23,10 @@ from sonar.distributed.weight_transfer.base import (
     WeightTransferUpdateInfo,
     WeightTransferUpdateRequest,
 )
+from tests.utils import create_new_process_for_each_test
 
 # Use a tiny model for fast testing
-MODEL_NAME = "sonar/tiny-random-LlamaForCausalLM"
+MODEL_NAME = "vllm/tiny-random-LlamaForCausalLM"
 
 
 # --- Mock Weight Transfer Engine ---

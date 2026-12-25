@@ -11,9 +11,8 @@ import pytest
 import regex as re
 from pydantic import BaseModel
 
-from tests.reasoning.utils import run_reasoning_extraction
 from sonar.config import StructuredOutputsConfig
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.outputs import RequestOutput
 from sonar.platforms import current_platform
 from sonar.reasoning.abs_reasoning_parsers import ReasoningParserManager
@@ -21,6 +20,7 @@ from sonar.sampling_params import (
     SamplingParams,
     StructuredOutputsParams,
 )
+from tests.reasoning.utils import run_reasoning_extraction
 
 SAMPLE_REGEX = (
     r"((25[0-5]|(2[0-4]|1\d|[1-9]|)\d)\.){3}"
@@ -133,7 +133,7 @@ NGRAM_SPEC_CONFIG = {
 
 EAGLE_SPEC_CONFIG = {
     "method": "eagle",
-    "model": "sonar/EAGLE-LLaMA3.1-Instruct-8B",
+    "model": "vllm/EAGLE-LLaMA3.1-Instruct-8B",
     "num_speculative_tokens": 5,
 }
 
@@ -296,7 +296,7 @@ def test_structured_output(
         )
         if backend.startswith("xgrammar"):
             with pytest.raises(
-                SONARValidationError,
+                SonarValidationError,
                 match="The provided JSON schema contains features not supported by xgrammar.",
             ):
                 prompt = (
@@ -418,7 +418,7 @@ def test_structured_output(
                 max_tokens=1000,
                 structured_outputs=StructuredOutputsParams(grammar="not a grammar"),
             )
-            with pytest.raises(SONARValidationError, match="Invalid grammar specification"):
+            with pytest.raises(SonarValidationError, match="Invalid grammar specification"):
                 runner.llm.generate(
                     (
                         "Generate a sql statement that selects col_1 from "

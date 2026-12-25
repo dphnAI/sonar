@@ -32,7 +32,7 @@ from tests.entrypoints.e2e.rl.conftest import (
 )
 from tests.utils import RemoteOpenAIServer, multi_gpu_test
 from sonar.distributed.weight_transfer import (
-    HTTPSONARWeightSyncClient,
+    HTTPSonarWeightSyncClient,
     ModuleSource,
     WeightTransferTrainerFactory,
 )
@@ -144,7 +144,7 @@ def test_ipc_weight_transfer_restores_reset_weights():
         baseline = checksums(url)
         weight_checker(url, "reset").raise_for_status()
         trainer_model = AutoModelForCausalLM.from_pretrained(MODEL_NAME, torch_dtype=torch.bfloat16).cuda()
-        client = HTTPSONARWeightSyncClient(url)
+        client = HTTPSonarWeightSyncClient(url)
         # send_weights() finishes the update itself; this makes it verify too.
         client.finish_weight_update = partial(  # type: ignore[method-assign]
             client.finish_weight_update, baseline=baseline
@@ -201,12 +201,12 @@ def draft_args():
     ]
 
 
-class DraftWeightSyncClient(HTTPSONARWeightSyncClient):
+class DraftWeightSyncClient(HTTPSonarWeightSyncClient):
     def start_weight_update(self) -> None:
         self._post("start_draft_weight_update")
 
 
-def send_ipc_weights(client: HTTPSONARWeightSyncClient, module: nn.Module) -> None:
+def send_ipc_weights(client: HTTPSonarWeightSyncClient, module: nn.Module) -> None:
     WeightTransferTrainerFactory.trainer_init(
         IPCTrainerInitInfo(rank=0), client=client, source=ModuleSource(module.cuda())
     ).send_weights()
@@ -307,7 +307,7 @@ def test_eagle_reset_and_recover(eagle_checkpoints):
         draft_keys = baseline.keys() - target_keys
         draft_baseline = {key: baseline[key] for key in draft_keys}
         target_shared = {key.removeprefix("draft:") for key in shared}
-        target_client = HTTPSONARWeightSyncClient(url)
+        target_client = HTTPSonarWeightSyncClient(url)
 
         def verify_draft(verify_baseline, verify_model):
             client = DraftWeightSyncClient(url)

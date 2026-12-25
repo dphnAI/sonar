@@ -10,7 +10,7 @@ from sonar.entrypoints.pooling.scoring.utils import (
     truncate_text_to_tokens,
     validate_score_input,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.tokenizers.mistral import MistralTokenizer
 
 
@@ -58,7 +58,7 @@ def test_validate_score_input_rejects_invalid_inputs(
     architecture: str,
     message: str,
 ):
-    with pytest.raises(SONARValidationError) as exc_info:
+    with pytest.raises(SonarValidationError) as exc_info:
         validate_score_input(
             data_1,
             data_2,

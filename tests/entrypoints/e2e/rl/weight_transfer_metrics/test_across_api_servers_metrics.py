@@ -8,14 +8,14 @@ import torch
 from prometheus_client.parser import text_string_to_metric_families
 from transformers import AutoModelForCausalLM
 
-from tests.entrypoints.e2e.rl.conftest import MODEL_NAME
-from tests.utils import RemoteOpenAIServer
 from sonar.distributed.weight_transfer import (
-    HTTPSONARWeightSyncClient,
+    HTTPSonarWeightSyncClient,
     ModuleSource,
     WeightTransferTrainerFactory,
 )
 from sonar.distributed.weight_transfer.ipc_engine import IPCTrainerInitInfo
+from tests.entrypoints.e2e.rl.conftest import MODEL_NAME
+from tests.utils import RemoteOpenAIServer
 
 pytestmark = pytest.mark.skip_rust_frontend("runs one API server whatever --api-server-count says")
 
@@ -58,7 +58,7 @@ def test_weight_sync_metrics_aggregate_across_api_servers(tmp_path):
         trainer = AutoModelForCausalLM.from_pretrained(MODEL_NAME, torch_dtype=torch.bfloat16).cuda()
         engine = WeightTransferTrainerFactory.trainer_init(
             IPCTrainerInitInfo(rank=0),
-            client=HTTPSONARWeightSyncClient(url),
+            client=HTTPSonarWeightSyncClient(url),
             source=ModuleSource(trainer),
         )
         for _ in range(SYNCS):

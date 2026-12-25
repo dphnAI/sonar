@@ -16,9 +16,9 @@ from prometheus_client import CollectorRegistry
 
 from sonar.entrypoints.launchers.api_server.entry import build_app
 from sonar.exceptions import (
-    SONARNotFoundError,
-    SONARServerError,
-    SONARValidationError,
+    SonarNotFoundError,
+    SonarServerError,
+    SonarValidationError,
 )
 
 
@@ -84,18 +84,18 @@ def app(registry):
 
     @app.get("/raise_sonar_validation_error")
     async def raise_sonar_validation_error():
-        raise SONARValidationError("bad parameter", parameter="temperature")
+        raise SonarValidationError("bad parameter", parameter="temperature")
 
     @app.get("/raise_sonar_not_found_error")
     async def raise_sonar_not_found_error():
-        raise SONARNotFoundError("model not found")
+        raise SonarNotFoundError("model not found")
 
     @app.get("/raise_sonar_server_error")
     async def raise_sonar_server_error():
-        # Bare SONARServerError goes through sonar_error_handler → 500.
+        # Bare SonarServerError goes through sonar_error_handler → 500.
         # EngineGenerateError / EngineDeadError are not used here: they call
         # terminate_if_errored and need engine/server state.
-        raise SONARServerError("internal server failure")
+        raise SonarServerError("internal server failure")
 
     @app.get("/raise_value_error")
     async def raise_value_error():
@@ -164,9 +164,9 @@ def _get_http_requests_total(registry, method: str, handler: str):
         "HTTPException(400)->4xx",
         "HTTPException(404)->4xx",
         "RequestValidationError->4xx",
-        "SONARValidationError->4xx",
-        "SONARNotFoundError->4xx",
-        "SONARServerError->5xx",
+        "SonarValidationError->4xx",
+        "SonarNotFoundError->4xx",
+        "SonarServerError->5xx",
         "ValueError->4xx",
         "TypeError->4xx",
         "OverflowError->4xx",

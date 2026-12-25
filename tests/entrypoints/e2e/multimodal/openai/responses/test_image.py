@@ -8,10 +8,10 @@ import pytest
 import pytest_asyncio
 from PIL import Image
 
-from tests.entrypoints.unit_tests.multimodal.conftest import TEST_IMAGE_ASSETS
-from tests.utils import RemoteOpenAIServer
 from sonar import envs
 from sonar.multimodal.utils import encode_image_url
+from tests.entrypoints.unit_tests.multimodal.conftest import TEST_IMAGE_ASSETS
+from tests.utils import RemoteOpenAIServer
 
 # Use a small vision model for testing
 MODEL_NAME = "Qwen/Qwen2.5-VL-3B-Instruct"

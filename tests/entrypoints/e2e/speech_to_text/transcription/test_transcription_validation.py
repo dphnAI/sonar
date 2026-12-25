@@ -12,10 +12,10 @@ import transformers
 from packaging.version import Version
 from prometheus_client.parser import text_string_to_metric_families
 
-from tests.utils import ROCM_EXTRA_ARGS, RemoteOpenAIServer
 from sonar.assets.audio import AudioAsset
 from sonar.multimodal.audio import AudioResampler
 from sonar.multimodal.utils import encode_audio_url
+from tests.utils import ROCM_EXTRA_ARGS, RemoteOpenAIServer
 
 MISTRAL_FORMAT_ARGS = [
     "--tokenizer_mode",

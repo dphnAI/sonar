@@ -12,11 +12,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from starlette.requests import Request
 
-from tests.entrypoints.unit_tests.openai.utils import (
-    accumulate_streaming_response,
-    verify_chat_response,
-    verify_harmony_messages,
-)
 from sonar.config import MultiModalConfig
 from sonar.config.kv_transfer import KVTransferConfig
 from sonar.entrypoints.generate.base.protocol import (
@@ -44,7 +39,7 @@ from sonar.entrypoints.openai.parser.harmony_utils import get_encoding
 from sonar.entrypoints.serve.engine.protocol import ErrorResponse
 from sonar.entrypoints.serve.tokenize.protocol import TokenizeChatRequest
 from sonar.entrypoints.serve.utils.tool_calls_utils import resolve_finish_reason
-from sonar.exceptions import GenerationError, QueueOverflowError, SONARValidationError
+from sonar.exceptions import GenerationError, QueueOverflowError, SonarValidationError
 from sonar.inputs import TokensPrompt
 from sonar.logprobs import Logprob
 from sonar.multimodal.inputs import PlaceholderRange
@@ -60,6 +55,11 @@ from sonar.tokenizers.mistral import MistralTokenizer
 from sonar.tokenizers.registry import cached_tokenizer_from_config
 from sonar.v1.engine.async_llm import AsyncLLM
 from sonar.v1.metrics.stats import RequestStateStats
+from tests.entrypoints.unit_tests.openai.utils import (
+    accumulate_streaming_response,
+    verify_chat_response,
+    verify_harmony_messages,
+)
 
 GPT_OSS_MODEL_NAME = "openai/gpt-oss-20b"
 _PER_REQUEST_STATS = RequestStateStats(
@@ -1241,7 +1241,7 @@ async def test_serving_chat_should_set_correct_max_tokens():
     assert mock_engine.generate.call_args.args[1].max_tokens == 10
 
     # Model author's generation_config.json sets max_tokens (auto, no override)
-    # — should act as fallback only, not ceiling
+    # - should act as fallback only, not ceiling
     mock_model_config = MockModelConfig()
     mock_model_config.diff_sampling_param = {"max_tokens": 10}
 
@@ -1284,7 +1284,7 @@ async def test_serving_chat_should_set_correct_max_tokens():
     assert mock_engine.generate.call_args.args[1].max_tokens == 5
 
     # User explicitly sets max_tokens via --override-generation-config
-    # — should act as a ceiling
+    # - should act as a ceiling
     mock_model_config = MockModelConfig()
     mock_model_config.diff_sampling_param = {"max_tokens": 10}
     mock_model_config.override_generation_config = {"max_new_tokens": 10}
@@ -1297,7 +1297,7 @@ async def test_serving_chat_should_set_correct_max_tokens():
 
     serving_chat = _build_serving_chat(mock_engine)
 
-    # Test Case 3.1: No max_tokens — uses override as default
+    # Test Case 3.1: No max_tokens - uses override as default
     req = ChatCompletionRequest(
         model=MODEL_NAME,
         messages=[{"role": "user", "content": "what is 1+1?"}],
@@ -1308,7 +1308,7 @@ async def test_serving_chat_should_set_correct_max_tokens():
 
     assert mock_engine.generate.call_args.args[1].max_tokens == 10
 
-    # Test Case 3.2: Request max_tokens higher — capped by user ceiling from override
+    # Test Case 3.2: Request max_tokens higher - capped by user ceiling from override
     req.max_tokens = 15
 
     with suppress(Exception):
@@ -1316,7 +1316,7 @@ async def test_serving_chat_should_set_correct_max_tokens():
 
     assert mock_engine.generate.call_args.args[1].max_tokens == 10
 
-    # Test Case 3.3: Request max_tokens lower — respected
+    # Test Case 3.3: Request max_tokens lower - respected
     req.max_tokens = 5
 
     with suppress(Exception):
@@ -1573,7 +1573,7 @@ async def test_serving_chat_mistral_token_ids_prompt_too_long_is_rejected(
         max_tokens=1,
     )
 
-    with pytest.raises(SONARValidationError):
+    with pytest.raises(SonarValidationError):
         await serving_chat.create_chat_completion(req)
 
 
@@ -2725,7 +2725,7 @@ def test_make_request_with_harmony_rejects_invalid_kv_transfer_prompt_token_ids(
         messages=[{"role": "user", "content": "hi"}],
         kv_transfer_params={"prompt_token_ids": ids},
     )
-    with pytest.raises(SONARValidationError, match="non-negative integers"):
+    with pytest.raises(SonarValidationError, match="non-negative integers"):
         online_renderer._make_request_with_harmony(request)
 
 
@@ -2744,7 +2744,7 @@ async def test_chat_kv_transfer_prompt_token_ids_rejects_invalid_ids(ids):
         messages=[{"role": "user", "content": "hi"}],
         kv_transfer_params={"prompt_token_ids": ids},
     )
-    with pytest.raises(SONARValidationError, match="non-negative integers"):
+    with pytest.raises(SonarValidationError, match="non-negative integers"):
         await serving_chat.render_chat_request(request)
 
 
@@ -2976,7 +2976,7 @@ async def test_chat_kv_transfer_prompt_token_ids_rejection_notifies_kv_connector
         stream=stream,
         kv_transfer_params={"prompt_token_ids": ids, "do_remote_prefill": True},
     )
-    with pytest.raises(SONARValidationError, match=match):
+    with pytest.raises(SonarValidationError, match=match):
         await serving_chat.create_chat_completion(request)
 
     mock_engine.notify_kv_transfer_request_rejected.assert_awaited_once_with(

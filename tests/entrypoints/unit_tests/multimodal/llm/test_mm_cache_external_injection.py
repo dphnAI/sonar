@@ -14,11 +14,11 @@ import logging
 import pytest
 import regex as re
 
-from tests.entrypoints.unit_tests.multimodal.conftest import TEST_IMAGE_ASSETS
 from sonar import LLM, SamplingParams
 from sonar.renderers.params import ChatParams
 from sonar.v1.metrics import loggers as stat_loggers
 from sonar.v1.metrics.reader import Counter, Metric
+from tests.entrypoints.unit_tests.multimodal.conftest import TEST_IMAGE_ASSETS
 
 
 def _make_messages(image_url: str):

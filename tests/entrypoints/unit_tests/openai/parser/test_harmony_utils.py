@@ -5,7 +5,6 @@ import pytest
 from openai.types.responses import FunctionTool
 from openai_harmony import DeveloperContent, Message, Role
 
-from tests.entrypoints.unit_tests.openai.utils import verify_harmony_messages
 from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionToolsParam
 from sonar.entrypoints.openai.parser.harmony_utils import (
     auto_drop_analysis_messages,
@@ -20,7 +19,8 @@ from sonar.entrypoints.openai.responses.harmony import (
     response_input_to_harmony,
     response_previous_input_to_harmony,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
+from tests.entrypoints.unit_tests.openai.utils import verify_harmony_messages
 
 _TOOL_PARAMETERS = {
     "type": "object",
@@ -193,7 +193,7 @@ class TestIsFunctionRecipientWithAllowedNames:
         assert is_function_recipient("custom_server.search", fn_names) is False
 
     def test_empty_allowed_names_rejects_bare_names(self):
-        """Empty frozenset means no function tools — bare names are not functions."""
+        """Empty frozenset means no function tools - bare names are not functions."""
         fn_names: frozenset[str] = frozenset()
         assert is_function_recipient("get_weather", fn_names) is False
         assert is_function_recipient("math.sum", fn_names) is False
@@ -931,7 +931,7 @@ class TestGetSystemMessage:
 
     def test_unsupported_reasoning_effort_raises_clear_error(self) -> None:
         with pytest.raises(
-            SONARValidationError,
+            SonarValidationError,
             match="reasoning_effort='max' is not supported by Harmony",
         ) as exc_info:
             get_system_message(reasoning_effort="max")

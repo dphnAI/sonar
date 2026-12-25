@@ -26,7 +26,7 @@ from sonar.entrypoints.openai.decisions.strategies import (
     KananaVDecideStrategy,
     ReadContext,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.outputs import PoolingOutput, PoolingRequestOutput
 
 pytestmark = [pytest.mark.cpu_test, pytest.mark.skip_global_cleanup]
@@ -92,7 +92,7 @@ def make_strategy(
 
     def validate_num_items(modality, num_items):
         if num_items > image_limit:
-            raise SONARValidationError(f"At most {image_limit} {modality}(s)", parameter=modality)
+            raise SonarValidationError(f"At most {image_limit} {modality}(s)", parameter=modality)
 
     renderer.get_mm_processor = lambda: SimpleNamespace(info=SimpleNamespace(validate_num_items=validate_num_items))
     online = SimpleNamespace(renderer=renderer)

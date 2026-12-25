@@ -14,7 +14,6 @@ from tests.tool_parsers.utils import (
     run_tool_extraction,
     run_tool_extraction_nonstreaming,
 )
-from sonar.tokenizers import TokenizerLike, get_tokenizer
 
 
 class TestDeepSeekV3ToolParser(ToolParserTests):

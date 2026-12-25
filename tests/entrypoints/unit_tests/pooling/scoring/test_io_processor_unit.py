@@ -45,7 +45,7 @@ from sonar.entrypoints.pooling.types import (
     PoolingEngineInput,
     ScoringRenderParams,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.model_executor.models.jina_vl import JinaVLForSequenceClassification
 from sonar.multimodal.media.connector import merge_media_io_kwargs
 from sonar.multimodal.utils import encode_image_url
@@ -544,7 +544,7 @@ def test_scoring_text_limit_is_independent_of_adjacent_block_boundaries(
     assert processor.valid_inputs("a", {"content": split_document}).data_2 == [split_document]
 
     split_document.append({"type": "text", "text": "b"})
-    with pytest.raises(SONARValidationError, match="Scoring document contains"):
+    with pytest.raises(SonarValidationError, match="Scoring document contains"):
         processor.valid_inputs("a", {"content": split_document})
 
 
@@ -595,7 +595,7 @@ def test_scoring_detects_structured_content_with_saved_template(
     # The inputs fit before the saved template adds the role labels.
     query = "a" * (max_chars - len(document))
     assert processor.valid_inputs(query, document).data_1 == [query]
-    with pytest.raises(SONARValidationError, match="Scoring prompt contains"):
+    with pytest.raises(SonarValidationError, match="Scoring prompt contains"):
         processor.get_score_prompt(query, document, {}, chat_template_content_format="auto")
 
 

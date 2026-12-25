@@ -7,9 +7,9 @@ import openai
 import pytest
 import pytest_asyncio
 
-from tests.utils import RemoteOpenAIServer
 from sonar.assets.audio import AudioAsset
 from sonar.multimodal.utils import encode_audio_base64, encode_audio_url, fetch_audio
+from tests.utils import RemoteOpenAIServer
 
 pytestmark = pytest.mark.skip_rust_frontend("has no multimodal processor for Ultravox")
 

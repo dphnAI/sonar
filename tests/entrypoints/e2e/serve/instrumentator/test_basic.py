@@ -9,9 +9,9 @@ import pytest
 import pytest_asyncio
 import requests
 
-from tests.utils import RemoteOpenAIServer
 from sonar import envs
 from sonar.version import __version__ as SONAR_VERSION
+from tests.utils import RemoteOpenAIServer
 
 MODEL_NAME = "Qwen/Qwen3-0.6B"
 

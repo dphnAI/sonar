@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field, model_validator
 from sonar import PoolingParams, envs
 from sonar.config import ModelConfig
 from sonar.entrypoints.serve.engine.protocol import OpenAIBaseModel, UsageInfo
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.renderers import TokenizeParams
 from sonar.tasks import PoolingTask
 from sonar.utils import random_uuid
@@ -81,7 +81,7 @@ class ScoringRequestMixin(PoolingBasicRequestMixin, ClassifyRequestMixin):
         ):
             value = data.get(field_name)
             if isinstance(value, list) and len(value) > max_prompts:
-                raise SONARValidationError(
+                raise SonarValidationError(
                     f"{field_name} list length {len(value)} exceeds the "
                     f"maximum allowed count of {max_prompts}. To increase "
                     "this limit, set the SONAR_MAX_COMPLETION_PROMPTS "
@@ -104,7 +104,9 @@ class ScoringRequestMixin(PoolingBasicRequestMixin, ClassifyRequestMixin):
             self.chat_template_kwargs = merged
         return self
 
-    def build_tok_params(self, model_config: ModelConfig, default_tok_params: TokenizeParams) -> TokenizeParams:
+    def build_tok_params(
+        self, model_config: ModelConfig, default_tok_params: TokenizeParams
+    ) -> TokenizeParams:
         return self._build_pooling_tok_params(
             model_config,
             default_tok_params,
@@ -188,7 +190,9 @@ class RerankDocument(BaseModel):
 
 class RerankResult(BaseModel):
     index: int
-    document: RerankDocument | None = Field(default=None, exclude_if=lambda value: value is None)
+    document: RerankDocument | None = Field(
+        default=None, exclude_if=lambda value: value is None
+    )
     relevance_score: float
 
 

@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 import openai
 import pytest
 
+from sonar.platforms import current_platform
 from tests.entrypoints.e2e.tool_use.utils import (
     MESSAGES_ASKING_FOR_PARALLEL_TOOLS,
     MESSAGES_ASKING_FOR_TOOLS,
@@ -18,7 +19,6 @@ from tests.entrypoints.e2e.tool_use.utils import (
     WEATHER_TOOL,
     ensure_system_prompt,
 )
-from sonar.platforms import current_platform
 
 from .utils import ServerConfig
 

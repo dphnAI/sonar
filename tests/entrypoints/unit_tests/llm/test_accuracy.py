@@ -12,6 +12,7 @@ import lm_eval
 import pytest
 
 from sonar.platforms import current_platform
+from tests.utils import RemoteOpenAIServer
 
 MODEL_NAMES = [
     "Qwen/Qwen3-1.7B",
@@ -30,19 +31,28 @@ EXPECTED_VALUES = {
 }
 
 
-def run_test(model_name, more_args=None):
+def run_test(model_name, *, fp8_kv_cache=False):
     """Run the end to end accuracy test."""
-    model_args = f"pretrained={model_name},max_model_len=4096"
+    max_model_len = 2048 if current_platform.is_tpu() else 4096
+    server_args = ["--max-model-len", str(max_model_len)]
+    if fp8_kv_cache:
+        server_args.extend(["--kv-cache-dtype", "fp8"])
+    if current_platform.is_tpu():
+        # Limit compilation time for TPU V1.
+        server_args.extend(["--max-num-seqs", "128" if fp8_kv_cache else "64"])
 
-    if more_args is not None:
-        model_args = f"{model_args},{more_args}"
-
-    results = lm_eval.simple_evaluate(
-        model="sonar",
-        model_args=model_args,
-        tasks="gsm8k",
-        batch_size="auto",
-    )
+    with RemoteOpenAIServer(model_name, server_args, seed=1234) as server:
+        results = lm_eval.simple_evaluate(
+            model="local-completions",
+            model_args={
+                "model": model_name,
+                "base_url": server.url_for("v1/completions"),
+                "num_concurrent": NUM_CONCURRENT,
+                "max_length": max_model_len,
+                "tokenized_requests": False,
+            },
+            tasks=TASK,
+        )
 
     measured_value = results["results"][TASK][FILTER]
     assert model_name in EXPECTED_VALUES, f"Cannot find the expected value for the model {model_name=}"
@@ -52,36 +62,13 @@ def run_test(model_name, more_args=None):
     )
 
 
-# TODO: [AlexM] Fix it with new CI/CD tests
-TPU_TP_TEST_STR: str = ""  # "tensor_parallel_size=4"
-
-
 @pytest.mark.parametrize("model", MODEL_NAMES)
 def test_lm_eval_accuracy_v1_engine(model):
     """Run with the V1 Engine."""
-    more_args = None
-    if current_platform.is_tpu():
-        # Limit compilation time for TPU V1
-
-        more_args = "max_model_len=2048,max_num_seqs=64"
-
-        # Add TP test (if provided)
-        if TPU_TP_TEST_STR:
-            more_args += f",{TPU_TP_TEST_STR}"
-
-    run_test(model, more_args)
+    run_test(model)
 
 
 @pytest.mark.parametrize("model", FP8_KV_MODEL_NAMES)
 def test_lm_eval_accuracy_v1_engine_fp8_kv_cache(model):
     """Run with the V1 Engine."""
-    more_args = None
-    if current_platform.is_tpu():
-        # Limit compilation time for TPU V1
-        more_args = "max_model_len=2048,max_num_seqs=128,kv_cache_dtype=fp8"
-
-        # Add TP test (if provided)
-        if TPU_TP_TEST_STR:
-            more_args += f",{TPU_TP_TEST_STR}"
-
-    run_test(model, more_args)
+    run_test(model, fp8_kv_cache=True)

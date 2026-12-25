@@ -14,7 +14,7 @@ from sonar.entrypoints.openai.responses.protocol import (
     ResponsesRequest,
     ResponseTextConfig,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.sampling_params import StructuredOutputsParams
 
 
@@ -201,7 +201,7 @@ class TestResponsesRequestSamplingParams:
             text=text_config,
         )
 
-        with pytest.raises(SONARValidationError) as exc_info:
+        with pytest.raises(SonarValidationError) as exc_info:
             request.to_sampling_params(default_max_tokens=1000)
 
         assert "Cannot specify both structured_outputs and text.format" in str(exc_info.value)

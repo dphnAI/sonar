@@ -504,9 +504,8 @@ class SpeechToTextBaseServing(GenerateBaseServing):
                 self.default_sampling_params,
             )
 
-            if request.response_format == "verbose_json":
-                # Beam search already returns per-token logprobs.
-                sampling_params.logprobs = 1
+        if request.response_format == "verbose_json":
+            sampling_params.logprobs = 1
 
         engine_request_ids = [
             request_id if len(engine_inputs) == 1 else f"{request_id}-{idx}" for idx in range(len(engine_inputs))

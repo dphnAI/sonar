@@ -14,12 +14,6 @@ import requests
 import torch
 import torch.nn.functional as F
 
-from tests.models.language.pooling.embed_utils import (
-    float_embeddings,
-    run_embedding_correctness_test,
-)
-from tests.models.utils import check_embeddings_close
-from tests.utils import RemoteOpenAIServer
 from sonar.entrypoints.pooling.embed.protocol import EmbeddingResponse
 from sonar.entrypoints.pooling.pooling.protocol import PoolingResponse
 from sonar.entrypoints.pooling.utils import (
@@ -31,13 +25,17 @@ from sonar.platforms import current_platform
 from sonar.renderers.chat_utils import ChatCompletionMessageParam
 from sonar.tokenizers import get_tokenizer
 from sonar.utils.serial_utils import EMBED_DTYPES, ENDIANNESS, binary2tensor
-
-MODEL_NAME = "sonar/multilingual-e5-small"
-DUMMY_CHAT_TEMPLATE = (
-    """{% for message in messages %}{{message['role'] + ': ' + message['content'] + '\\n'}}{% endfor %}"""  # noqa: E501
+from tests.models.language.pooling.embed_utils import (
+    float_embeddings,
+    run_embedding_correctness_test,
 )
+from tests.models.utils import check_embeddings_close
+from tests.utils import RemoteOpenAIServer
+
+MODEL_NAME = "vllm/multilingual-e5-small"
+DUMMY_CHAT_TEMPLATE = """{% for message in messages %}{{message['role'] + ': ' + message['content'] + '\\n'}}{% endfor %}"""  # noqa: E501
 DTYPE = "bfloat16"
-input_text = "The best thing about Sonar is that it supports many different models"
+input_text = "The best thing about vLLM is that it supports many different models"
 input_tokens = [
     0,
     581,
@@ -93,7 +91,11 @@ def test_pooling_rejects_media_before_fetching_on_text_model(
                         "content": [
                             {
                                 "type": "image_url",
-                                "image_url": {"url": (f"http://127.0.0.1:{media_server.server_port}/image")},
+                                "image_url": {
+                                    "url": (
+                                        f"http://127.0.0.1:{media_server.server_port}/image"
+                                    )
+                                },
                             }
                         ],
                     }

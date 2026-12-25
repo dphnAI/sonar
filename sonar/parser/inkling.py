@@ -18,7 +18,7 @@ is carved out of the wrapper by `_inkling_arg_converter`.
 Note the terminal *labels*: `THINK_START`/`THINK_END` are what the
 engine keys its reasoning plumbing on (`is_reasoning_end`,
 `count_reasoning_tokens`, initial-state seeding), so `<|end_message|>`
-is labelled `THINK_END` here even though it ends every block kind —
+is labelled `THINK_END` here even though it ends every block kind -
 the transition table, not the label, carries the semantics.
 """
 
@@ -106,7 +106,7 @@ def _inkling_arg_converter(raw_args: str, partial: bool) -> str:
 
     Why a converter at all: the engine's `tool_args_json` machinery
     treats the *entire* TOOL_ARGS text as the tool arguments, but Inkling's
-    payload is the `{"name":...,"args":{...}}` wrapper — without a
+    payload is the `{"name":...,"args":{...}}` wrapper - without a
     converter, `_compute_arg_delta` streams the wrapper verbatim into
     the OpenAI `arguments` field (`converter is None -> raw delta`,
     unconditionally; `stream_arg_deltas=False` does not stop it).

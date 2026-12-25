@@ -7,6 +7,7 @@ import json
 import time
 from collections.abc import AsyncGenerator, AsyncIterator, Iterable
 from collections.abc import Sequence as GenericSequence
+from http import HTTPStatus
 from typing import NamedTuple, Self, cast
 
 from fastapi import Request
@@ -45,6 +46,7 @@ from sonar.inputs import EngineInput
 from sonar.logger import init_logger
 from sonar.logprobs import Logprob, PromptLogprobs
 from sonar.outputs import RequestOutput
+from sonar.proof.http import DphnNonceError, DphnProofContext, DphnProofError, get_proof_nonce
 from sonar.renderers import BaseRenderer
 from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.sampling_params import (
@@ -698,6 +700,8 @@ class OpenAIServingCompletion(GenerateBaseServing):
         except asyncio.CancelledError:
             return self.create_error_response("Client disconnected")
 
+        if proof_context is not None:
+            response = proof_context.attach_response(response)
         return response
 
     @staticmethod

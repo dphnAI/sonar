@@ -117,7 +117,7 @@ class ScoringIOProcessor(PoolingIOProcessor):
         # Allow room for a query and document before token truncation.
         max_chars = 2 * self.model_config.max_model_len * self.tokenizer.max_chars_per_token
         if num_chars > max_chars:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"Scoring {role} contains {num_chars} characters, exceeding "
                 f"the limit of {max_chars}. "
                 "Please reduce the length of the input prompt.",

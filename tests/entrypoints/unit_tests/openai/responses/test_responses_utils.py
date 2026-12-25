@@ -37,7 +37,7 @@ from sonar.entrypoints.openai.responses.utils import (
     decode_custom_tool_input_prefix,
     should_continue_final_message,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.tool_parsers.utils import custom_tool_parameters
 
 pytestmark = pytest.mark.skip_global_cleanup
@@ -238,7 +238,7 @@ class TestResponsesUtils:
             encrypted_content="TOP_SECRET_MESSAGE",
             status=None,
         )
-        with pytest.raises(SONARValidationError) as exc_info:
+        with pytest.raises(SonarValidationError) as exc_info:
             construct_chat_messages_with_tool_call([item])
         assert exc_info.value.parameter == "input"
 
@@ -568,7 +568,7 @@ class TestReasoningItemContentPriority:
         assert formatted["reasoning"] == ""
 
     def test_encrypted_content_raises(self):
-        """Encrypted content should raise SONARValidationError."""
+        """Encrypted content should raise SonarValidationError."""
         item = ResponseReasoningItem(
             id="reasoning_6",
             summary=[
@@ -587,7 +587,7 @@ class TestReasoningItemContentPriority:
             encrypted_content="ENCRYPTED",
             status=None,
         )
-        with pytest.raises(SONARValidationError) as exc_info:
+        with pytest.raises(SonarValidationError) as exc_info:
             construct_chat_messages_with_tool_call([item])
         assert exc_info.value.parameter == "input"
 

@@ -23,7 +23,7 @@ from sonar.entrypoints.openai.chat_completion.protocol import (
     ChatCompletionToolsParam,
     FunctionDefinition,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.parser.intellect4 import Intellect4Parser
 from sonar.parser.parser_manager import ParserManager
 from sonar.reasoning import ReasoningParserManager
@@ -708,12 +708,12 @@ class TestConstrainedOutput:
 
     def test_rejects_a_choice_that_spells_a_tag(self, parser):
         request = make_request(structured_outputs={"choice": ["a</｜content｜>b"]})
-        with pytest.raises(SONARValidationError, match="tags"):
+        with pytest.raises(SonarValidationError, match="tags"):
             parser.adjust_request(request)
 
     def test_rejects_a_constraint_xgrammar_cannot_wrap(self, parser):
         request = make_request(structured_outputs={"regex": "(?=a)a"})
-        with pytest.raises(SONARValidationError, match="xgrammar"):
+        with pytest.raises(SonarValidationError, match="xgrammar"):
             parser.adjust_request(request)
 
     def test_adjusting_twice_keeps_the_grammar(self, parser):

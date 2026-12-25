@@ -7,10 +7,10 @@ import openai
 import pytest
 import pytest_asyncio
 
-from tests.utils import RemoteOpenAIServer
 from sonar.assets.base import SONAR_S3_BUCKET_URL
 from sonar.multimodal.utils import encode_video_url, fetch_video
 from sonar.platforms import current_platform
+from tests.utils import RemoteOpenAIServer
 
 pytestmark = pytest.mark.skip_rust_frontend("does not support --media-io-kwargs")
 

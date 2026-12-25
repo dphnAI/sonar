@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Tests for `ParserEngine` — the glue layer between
+"""Tests for `ParserEngine` - the glue layer between
 `StreamingParserEngine` events and the serving layer's
 DeltaMessage / ExtractedToolCallInformation protocol.
 """
@@ -582,7 +582,7 @@ class TestContentWhitespaceHandling:
 
 class TestPostToolContentDeferral:
     """Regression: content after TOOL_CALL_END in the same batch must not
-    produce a mixed DeltaMessage(content=..., tool_calls=...) — that causes
+    produce a mixed DeltaMessage(content=..., tool_calls=...) - that causes
     split_delta to reorder content before tool_calls, breaking the Responses
     API state machine."""
 
@@ -636,7 +636,7 @@ class TestPostToolContentDeferral:
 
     def test_deferred_content_not_flushed_during_arg_continuation(self):
         """Deferred content from batch N must not mix with arg-continuation
-        tool events in batch N+1 — that creates a DeltaMessage with both
+        tool events in batch N+1 - that creates a DeltaMessage with both
         content and nameless tool_calls, which crashes the Responses API
         state machine (name=None → Pydantic ValidationError)."""
         engine = _make_engine()
@@ -1245,7 +1245,7 @@ class TestAdapterFinishOnStreamEnd:
         parser.parse_delta("<tool_call>", [202], request, finished=False)
         parser.parse_delta('{"name": "f"}', [], request, finished=False)
         # The closing } is held back in args buffer, waiting for
-        # a TOOL_END terminal. Stream ends without one — finish()
+        # a TOOL_END terminal. Stream ends without one - finish()
         # must flush the buffer.
         delta = parser.parse_delta("", [], request, finished=True)
         assert delta is not None, "Engine finish should produce a delta with flushed args/end"
@@ -1323,7 +1323,7 @@ class TestReasoningOnlyEndTokenLeak:
         assert reasoning == "reasoning"
         assert content == "\n\nHello!"
 
-        # Streaming extraction — simulate per-token deltas.
+        # Streaming extraction - simulate per-token deltas.
         parser_s = _ReasoningOnlyDelegating(tokenizer)
         deltas = [
             ("reasoning", []),
@@ -1383,7 +1383,7 @@ class TestSkipToolSpanForwarding:
 
     `_combined_config` defines `</tool_call>` only from `TOOL_ARGS`; the
     skip pass stays in `CONTENT`, so the closer arrives with no current-state
-    transition. It must still be forwarded and must clear the span — otherwise
+    transition. It must still be forwarded and must clear the span - otherwise
     `_in_skipped_tool_span` stays True for the rest of the request. This is the
     shape of every current engine grammar whose wrapper closer has no CONTENT
     transition (qwen3, deepseek, glm47_moe, nemotron_v3).
@@ -1423,7 +1423,7 @@ class TestSkipToolSpanForwarding:
         tool closer with no CONTENT transition, a later *shared* block-ender
         that also closes text blocks must be consumed, not leaked as content.
 
-        The config combines the two real patterns — a qwen3-style tool-only
+        The config combines the two real patterns - a qwen3-style tool-only
         closer with no CONTENT transition (`</a>`) and an inkling-style token
         that closes both tool and text blocks (`</b>`). A stale span would
         route the trailing `</b>` down the forward path and leak it.

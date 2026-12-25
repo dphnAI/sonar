@@ -13,7 +13,7 @@ from sonar.entrypoints.openai.chat_completion.protocol import (
     ChatCompletionToolsParam,
 )
 from sonar.entrypoints.serve.engine.protocol import OpenAIBaseModel
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.renderers import (
     RawChatParams,
     ReasoningEffort,

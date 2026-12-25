@@ -9,8 +9,8 @@ import pytest_asyncio
 import regex as re
 from openai import BadRequestError
 
-from tests.utils import RemoteOpenAIServer
 from sonar.tokenizers import get_tokenizer
+from tests.utils import RemoteOpenAIServer
 
 # any model with a chat template should work here
 MODEL_NAME = "Qwen/Qwen3-0.6B"

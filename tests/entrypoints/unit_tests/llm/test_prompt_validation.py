@@ -7,13 +7,14 @@ import torch
 from transformers import GPT2Config
 
 from sonar import LLM, SamplingParams
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
+from sonar.platforms import current_platform
 
 
 def test_empty_prompt(sonar_runner):
     with (
         sonar_runner("openai-community/gpt2", enforce_eager=True) as runner,
-        pytest.raises(SONARValidationError, match="decoder prompt cannot be empty"),
+        pytest.raises(SonarValidationError, match="decoder prompt cannot be empty"),
     ):
         runner.llm.generate([""])
 
@@ -21,7 +22,7 @@ def test_empty_prompt(sonar_runner):
 def test_out_of_vocab_token(sonar_runner):
     with (
         sonar_runner("openai-community/gpt2", enforce_eager=True) as runner,
-        pytest.raises(SONARValidationError, match="out of vocabulary"),
+        pytest.raises(SonarValidationError, match="out of vocabulary"),
     ):
         runner.llm.generate({"prompt_token_ids": [999999]})
 
@@ -36,7 +37,7 @@ def test_token_past_model_vocab(sonar_runner):
             load_format="dummy",
             hf_overrides={"vocab_size": 50000},
         ) as runner,
-        pytest.raises(SONARValidationError, match="out of vocabulary"),
+        pytest.raises(SonarValidationError, match="out of vocabulary"),
     ):
         runner.llm.generate({"prompt_token_ids": [50100]})
 
@@ -50,7 +51,7 @@ def test_out_of_vocab_token_skip_tokenizer_init(sonar_runner):
             enforce_eager=True,
             skip_tokenizer_init=True,
         ) as runner,
-        pytest.raises(SONARValidationError, match="out of vocabulary"),
+        pytest.raises(SonarValidationError, match="out of vocabulary"),
     ):
         runner.llm.generate({"prompt_token_ids": [999999]})
 
@@ -75,7 +76,7 @@ def test_require_mm_embeds(sonar_runner):
 def test_require_uint8_pixels_with_device_normalize(sonar_runner):
     with (
         sonar_runner("llava-hf/llava-1.5-7b-hf", enforce_eager=True, load_format="dummy") as runner,
-        pytest.raises(SONARValidationError, match="--no-mm-device-do-normalize"),
+        pytest.raises(SonarValidationError, match="--no-mm-device-do-normalize"),
     ):
         runner.llm.generate(
             {
@@ -83,6 +84,15 @@ def test_require_uint8_pixels_with_device_normalize(sonar_runner):
                 "multi_modal_data": {"image": np.zeros((32, 32, 3), np.float32)},
             }
         )
+
+
+@pytest.mark.skipif(current_platform.is_tpu(), reason="TPU supports single-process data parallelism")
+def test_single_process_data_parallel_size_rejected():
+    with pytest.raises(SonarValidationError, match="single-process usage") as exc:
+        LLM(model="dummy", data_parallel_size=2)
+
+    assert exc.value.parameter == "data_parallel_size"
+    assert exc.value.value == 2
 
 
 @pytest.mark.parametrize("seed", [-1, 2**32])

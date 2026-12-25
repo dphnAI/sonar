@@ -22,7 +22,7 @@ from sonar.entrypoints.serve.tokenize.protocol import (
     TokenizeResponse,
 )
 from sonar.entrypoints.serve.tokenize.serving import ServingTokenization
-from sonar.exceptions import SONARNotFoundError, SONARValidationError
+from sonar.exceptions import SonarNotFoundError, SonarValidationError
 from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.v1.engine.async_llm import AsyncLLM
 
@@ -192,7 +192,7 @@ class TestDetokenizeClientErrorResponses:
 
     def test_sonar_validation_error_returns_bad_request(self):
         handler = MagicMock(spec=ServingTokenization)
-        handler.create_detokenize.side_effect = SONARValidationError("invalid token ids", parameter="tokens")
+        handler.create_detokenize.side_effect = SonarValidationError("invalid token ids", parameter="tokens")
 
         response = self._post(handler)
 
@@ -203,7 +203,7 @@ class TestDetokenizeClientErrorResponses:
 
     def test_sonar_not_found_error_returns_not_found(self):
         handler = MagicMock(spec=ServingTokenization)
-        handler.create_detokenize.side_effect = SONARNotFoundError("LoRA adapter nonexistent-lora not found")
+        handler.create_detokenize.side_effect = SonarNotFoundError("LoRA adapter nonexistent-lora not found")
 
         response = self._post(handler)
 
@@ -251,7 +251,7 @@ class TestDetokenizeClientErrorResponses:
             ("/detokenize", "create_detokenize"),
         ):
             handler = MagicMock(spec=ServingTokenization)
-            getattr(handler, method).side_effect = SONARValidationError("invalid input", parameter="model")
+            getattr(handler, method).side_effect = SonarValidationError("invalid input", parameter="model")
             statuses[path] = self._post(handler, path=path).status_code
 
         assert statuses["/tokenize"] == HTTPStatus.BAD_REQUEST

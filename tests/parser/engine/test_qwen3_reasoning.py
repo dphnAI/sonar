@@ -77,7 +77,7 @@ class TestNonStreaming:
         assert content is None
 
     def test_no_end_tag_all_reasoning(self, parser):
-        """No </think> means truncated output — everything is reasoning."""
+        """No </think> means truncated output - everything is reasoning."""
         text = "Hello, no reasoning here."
         reasoning, content = parser.extract_reasoning(text, None)
         assert reasoning == "Hello, no reasoning here."
@@ -182,7 +182,7 @@ class TestIsReasoningEnd:
         assert parser.is_reasoning_end([_THINK_START_ID, 1, _TOOL_CALL_ID, 2, _TOOL_CALL_END_ID])
 
     def test_tool_call_after_think_end(self, parser):
-        """<tool_call> after </think> — already ended."""
+        """<tool_call> after </think> - already ended."""
         assert parser.is_reasoning_end([_THINK_START_ID, 1, _THINK_END_ID, _TOOL_CALL_ID])
 
     def test_empty_ids(self, parser):
@@ -495,7 +495,7 @@ class TestStreaming:
         assert content == ""
 
     def test_streaming_pure_content_no_think(self, parser):
-        """No think tokens at all — everything is reasoning (truncated)."""
+        """No think tokens at all - everything is reasoning (truncated)."""
         reasoning, content = simulate_reasoning_streaming(
             parser,
             ["hello ", "world"],
@@ -508,7 +508,7 @@ class TestStreaming:
         assert content == ""
 
     def test_streaming_think_end_and_tool_call_same_delta(self, parser):
-        """</think> and <tool_call> in the same delta — no leakage.
+        """</think> and <tool_call> in the same delta - no leakage.
 
         Regression test: the old override split at <tool_call> without
         stripping </think>, causing </think> to leak into reasoning.
@@ -699,7 +699,7 @@ class TestWhitespaceStrippingDisabled:
 class TestThinkingDisabled:
     """When `enable_thinking=False`, the chat template pre-fills a closed
     `<think>\\n\\n</think>\\n\\n` block.  The model output starts in content
-    state, so the parser's initial state must be CONTENT — not REASONING.
+    state, so the parser's initial state must be CONTENT - not REASONING.
     """
 
     def test_thinking_disabled_initial_state_is_content(self, mock_tokenizer):

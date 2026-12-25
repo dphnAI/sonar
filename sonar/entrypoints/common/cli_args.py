@@ -321,8 +321,7 @@ class FrontendArgs(BaseFrontendArgs):
     """Enable the Rust frontend's additional gRPC Inference and Control services
     on this port, which makes `sonar serve` choose the Rust frontend; not available
     with `SONAR_USE_RUST_FRONTEND=0`. HTTP remains on `--port`. Binds on `--host`,
-    or 127.0.0.1 with `--uds`. Cannot be combined with the Python gRPC server's
-    `--grpc` flag."""
+    or 127.0.0.1 with `--uds`."""
     data_parallel_supervisor_port: int = 9256
     """HTTP port for aggregated health endpoints in multi-port external LB
     mode."""
@@ -359,7 +358,7 @@ class FrontendArgs(BaseFrontendArgs):
     the header.
 
     Warning: this only authenticates endpoints under the `/v1`, `/v2`,
-    `/inference`, and `/cohere` path prefixes. Other endpoints on the same
+    `/inference`, `/cohere`, and `/api` path prefixes. Other endpoints on the same
     server, including `/invocations` (which exposes the same inference
     capabilities as `/v1`), remain unauthenticated. Do not rely on `--api-key`
     alone to secure Sonar; see
@@ -531,15 +530,6 @@ def make_arg_parser(parser: FlexibleArgumentParser) -> FlexibleArgumentParser:
         "Must be a YAML with the following options: "
         "https://sonar.dphn.ai/en/latest/configuration/serve_args.html",
     )
-    parser.add_argument(
-        "--grpc",
-        action="store_true",
-        default=False,
-        help="Launch the Python gRPC (SMG VllmEngine) server on --port instead "
-        "of the HTTP OpenAI-compatible server. Requires sonar[grpc] from the Sonar wheel index. "
-        "Cannot be combined with --grpc-port, which enables the Rust "
-        "frontend's gRPC services.",
-    )
     parser = FrontendArgs.add_cli_args(parser)
     parser = AsyncEngineArgs.add_cli_args(parser)
 
@@ -551,15 +541,9 @@ def validate_grpc_port_arg(args: argparse.Namespace) -> None:
     if getattr(args, "grpc_port", None) is None:
         return
 
-    if args.grpc:
-        raise ValueError(
-            "--grpc and --grpc-port are mutually exclusive. Use --grpc "
-            "--port for the Python gRPC server, or SONAR_USE_RUST_FRONTEND=1 "
-            "with --grpc-port for the Rust frontend."
-        )
     # `auto` passes: `--grpc-port` makes it choose the Rust frontend.
     if envs.SONAR_USE_RUST_FRONTEND is False or getattr(args, "subparser", None) != "serve":
-        raise ValueError("--grpc-port requires SONAR_USE_RUST_FRONTEND=1 sonar serve")
+        raise ValueError("--grpc-port requires sonar serve with SONAR_USE_RUST_FRONTEND=1 or auto")
     if args.headless or (args.api_server_count is not None and args.api_server_count <= 0):
         raise ValueError("--grpc-port requires a Rust frontend; remove --headless and non-positive --api-server-count")
     if args.data_parallel_multi_port_external_lb:

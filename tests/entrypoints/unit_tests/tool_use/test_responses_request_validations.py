@@ -7,7 +7,7 @@ from sonar.entrypoints.openai.responses.protocol import (
     ResponsesRequest,
     ResponsesResponse,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 
 SAMPLE_TOOL = {
     "type": "function",
@@ -51,12 +51,12 @@ def test_responses_request_required_without_tools(tools):
     kwargs = {"input": "Hello", "model": "test-model", "tool_choice": "required"}
     if tools is not None:
         kwargs["tools"] = tools
-    with pytest.raises(SONARValidationError, match="Tool choice 'required' must be specified"):
+    with pytest.raises(SonarValidationError, match="Tool choice 'required' must be specified"):
         ResponsesRequest.model_validate(kwargs)
 
 
 def test_responses_request_named_tool_choice_without_tools():
-    with pytest.raises(SONARValidationError, match="not found in 'tools' parameter"):
+    with pytest.raises(SonarValidationError, match="not found in 'tools' parameter"):
         ResponsesRequest.model_validate(
             {
                 "input": "Hello",
@@ -97,7 +97,7 @@ def test_responses_request_named_tool_choice_matching():
 
 
 def test_responses_request_named_tool_choice_not_matching():
-    with pytest.raises(SONARValidationError, match="not found in 'tools' parameter"):
+    with pytest.raises(SonarValidationError, match="not found in 'tools' parameter"):
         ResponsesRequest.model_validate(
             {
                 "input": "Hello",
@@ -154,7 +154,7 @@ def test_responses_request_empty_tools_tool_choice_auto():
     ],
 )
 def test_responses_request_named_tool_choice_missing_name(tool_choice):
-    with pytest.raises(SONARValidationError, match="not found in 'tools' parameter"):
+    with pytest.raises(SonarValidationError, match="not found in 'tools' parameter"):
         ResponsesRequest.model_validate(
             {
                 "input": "Hello",
@@ -166,7 +166,7 @@ def test_responses_request_named_tool_choice_missing_name(tool_choice):
 
 
 def test_responses_request_empty_tools_named_tool_choice():
-    with pytest.raises(SONARValidationError, match="not found in 'tools' parameter"):
+    with pytest.raises(SonarValidationError, match="not found in 'tools' parameter"):
         ResponsesRequest.model_validate(
             {
                 "input": "Hello",
@@ -197,22 +197,21 @@ def test_input_image_detail_defaults_or_preserves(detail: str | None) -> None:
     assert request.input[0]["content"][0]["detail"] == ("auto" if detail is None else detail)
 
 
-# Regression tests for parallel_tool_calls=null crash in Responses API
-# (from_request() passed None to ResponsesResponse.parallel_tool_calls,
-#  a non-optional bool field, causing a Pydantic ValidationError during
-#  response construction)
+# Regression tests for parallel_tool_calls=null crash in Responses API.
+# from_request() must not pass None to ResponsesResponse.parallel_tool_calls,
+# a non-optional bool field.
 @pytest.mark.parametrize(
     "value,expected",
     [
         (True, True),
         (False, False),
-        (None, True),  # null must resolve to the documented default (true)
+        (None, True),
     ],
 )
 def test_responses_response_parallel_tool_calls_null_resolves_to_default(value, expected):
     request = ResponsesRequest.model_validate({"input": "Hello", "model": "test-model", "parallel_tool_calls": value})
     sampling_params = request.to_sampling_params(default_max_tokens=16)
-    r = ResponsesResponse.from_request(
+    response = ResponsesResponse.from_request(
         request=request,
         sampling_params=sampling_params,
         model_name="test-model",
@@ -221,10 +220,9 @@ def test_responses_response_parallel_tool_calls_null_resolves_to_default(value, 
         status="completed",
         usage=None,
     )
-    assert r.parallel_tool_calls == expected
+    assert response.parallel_tool_calls == expected
 
 
 def test_responses_request_parallel_tool_calls_null_accepted():
-    """Client sending null must be accepted at request validation time."""
-    req = ResponsesRequest.model_validate({"input": "Hello", "model": "test-model", "parallel_tool_calls": None})
-    assert req.parallel_tool_calls is None
+    request = ResponsesRequest.model_validate({"input": "Hello", "model": "test-model", "parallel_tool_calls": None})
+    assert request.parallel_tool_calls is None

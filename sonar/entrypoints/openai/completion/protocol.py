@@ -27,10 +27,10 @@ from sonar.entrypoints.generate.base.protocol import (
     validate_structural_tag_response_format,
     validate_structured_outputs_structural_tag,
 )
+from sonar.entrypoints.openai.extended_sampling import ExtendedSamplingRequest
 from sonar.entrypoints.openai.utils import validate_integer_input
 from sonar.entrypoints.serve.engine.protocol import OpenAIBaseModel, UsageInfo
 from sonar.exceptions import SonarValidationError
-from sonar.logger import init_logger
 from sonar.logprobs import Logprob
 from sonar.outputs import WeightVersionSpan
 from sonar.renderers import TokenizeParams
@@ -252,7 +252,6 @@ class CompletionRequest(ExtendedSamplingRequest):
 
     sonar_xargs: dict[str, str | int | float | list[str | int | float]] | None = Field(
         default=None,
-        validation_alias=AliasChoices("sonar_xargs", "sonar_xargs"),
         description=(
             "Additional request parameters with (list of) string or numeric values, used by custom extensions."
         ),

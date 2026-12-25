@@ -5,11 +5,11 @@ import weakref
 
 import pytest
 
-from tests.entrypoints.unit_tests.pooling.scoring.util import EncoderScoringHfRunner
 from sonar import PoolingParams
 from sonar.utils.mistral import is_mistral_tokenizer
+from tests.entrypoints.unit_tests.pooling.scoring.util import EncoderScoringHfRunner
 
-MODEL_NAME = "sonar/multilingual-e5-small"
+MODEL_NAME = "vllm/multilingual-e5-small"
 PROMPT = "The chef prepared a delicious meal."
 EMBEDDING_SIZE = 384
 

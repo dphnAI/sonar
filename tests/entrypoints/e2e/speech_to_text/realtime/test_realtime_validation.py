@@ -10,18 +10,18 @@ import pybase64 as base64
 import pytest
 import websockets
 
-from tests.entrypoints.unit_tests.speech_to_text.realtime.test_realtime_validation import (  # noqa: E501
-    MODEL_NAME,
-    receive_event,
-    send_event,
-)
-from tests.utils import ROCM_EXTRA_ARGS, RemoteOpenAIServer
 from sonar.assets.audio import AudioAsset
 from sonar.config import ModelConfig
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.inputs import TokensPrompt
 from sonar.model_executor.models.qwen3_asr import Qwen3ASRForConditionalGeneration
 from sonar.multimodal.media.audio import load_audio
+from tests.entrypoints.unit_tests.speech_to_text.realtime.test_realtime_validation import (  # noqa: E501
+    MODEL_NAME,
+    receive_event,
+    send_event,
+)
+from tests.utils import ROCM_EXTRA_ARGS, RemoteOpenAIServer
 
 MISTRAL_FORMAT_ARGS = [
     "--tokenizer_mode",

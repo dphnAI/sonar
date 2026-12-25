@@ -141,14 +141,11 @@ def _overridden_platform_hooks() -> list[str]:
     ]
 
 
-def python_only_feature(args: argparse.Namespace, facts: ModelFacts) -> str | None:
+def python_only_feature(facts: ModelFacts) -> str | None:
     """A feature the Rust frontend never reads, so it cannot refuse it (rule
     2)."""
     from sonar.plugins import ENDPOINT_PLUGINS_GROUP, STAT_LOGGER_PLUGINS_GROUP
 
-    # `ServeSubcommand.cmd` starts the Python gRPC server before any frontend.
-    if getattr(args, "grpc", False):
-        return "grpc"
     if facts.runner_type != "generate":
         return f"runner-{facts.runner_type}"
     if facts.supports_transcription:
@@ -229,7 +226,7 @@ def resolve_frontend(args: argparse.Namespace) -> FrontendDecision:
     required = requires_rust(args, facts)
     if forced or required:
         why = "SONAR_USE_RUST_FRONTEND=1" if forced else f"required by {required}"
-        if reason := python_only_feature(args, facts):
+        if reason := python_only_feature(facts):
             raise FrontendUnsupported(
                 f"The Rust frontend ({why}) cannot serve this configuration: "
                 f"{reason}. Set SONAR_USE_RUST_FRONTEND=0 to use the Python frontend."
@@ -243,7 +240,7 @@ def resolve_frontend(args: argparse.Namespace) -> FrontendDecision:
         if forced:
             return FrontendDecision("rust", "forced")
         return FrontendDecision("rust", "required", required)
-    if reason := python_only_feature(args, facts):
+    if reason := python_only_feature(facts):
         return FrontendDecision("python", "auto", reason)
     if reason := outside_rollout_scope(args, facts):
         return FrontendDecision("python", "auto", reason)

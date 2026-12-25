@@ -7,7 +7,7 @@ Pins the coupled parsing path (`/v1/chat/completions` on a normal GPU
 server which parses generated tokens incrementally as they stream out)
 against the disaggregated path (`OnlineDerenderer.derender_chat` via
 `/v1/chat/completions/derender` which parses the same tokens all at once,
-out of process). A standard `sonar serve` GPU server mounts both, so one
+out of process). A standard `sonar serve` server mounts both, so one
 real generation lets both parsers run on identical input.
 
 Both paths consume the same generated token IDs (extracted from the coupled
@@ -85,11 +85,6 @@ async def client(server):
         yield http_client
 
 
-# ---------------------------------------------------------------------------
-# Helpers
-# ---------------------------------------------------------------------------
-
-
 async def _coupled(client: httpx.AsyncClient, messages: list[dict], **extra) -> dict:
     resp = await client.post(
         "/v1/chat/completions",
@@ -138,8 +133,7 @@ async def _disagg(
 
 
 def _tool_sig(response_choice: dict) -> list[tuple[str, dict]]:
-    """[(name, json normalized args)] so key ordering / whitespace don't
-    cause false negatives."""
+    """Normalize tool signatures so argument ordering does not matter."""
     return [
         (tc["function"]["name"], json.loads(tc["function"]["arguments"]))
         for tc in (response_choice["message"].get("tool_calls") or [])
@@ -174,8 +168,7 @@ def _assert_parity(coupled: dict, disagg: dict) -> None:
 
 
 async def _run_parity_case(client: httpx.AsyncClient, messages: list[dict], **extra) -> tuple[dict, dict]:
-    """Run the coupled request then feed its generated tokens into the
-    disaggregated derender endpoint. Returns (coupled, disagg)."""
+    """Run coupled generation, then feed its tokens into derender."""
     coupled = await _coupled(client, messages, **extra)
     ch = coupled["choices"][0]
     chat_request = {"model": MODEL, "messages": messages, **extra}
@@ -187,11 +180,6 @@ async def _run_parity_case(client: httpx.AsyncClient, messages: list[dict], **ex
         chat_request,
     )
     return coupled, disagg
-
-
-# ---------------------------------------------------------------------------
-# Parity cases
-# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
@@ -276,8 +264,7 @@ async def test_parity_tool_call(client):
 
 @pytest.mark.asyncio
 async def test_parity_reasoning_and_tool_call(client):
-    """Combined reasoning + tool call parity means the highest drift risk
-    since it exercises both parser branches on the same output."""
+    """Exercise reasoning and tool parser branches on the same output."""
     messages = [{"role": "user", "content": "What's the weather in Paris?"}]
     coupled, disagg = await _run_parity_case(
         client,
@@ -349,8 +336,6 @@ async def test_parity_logprobs(client):
         logprobs=_to_generate_logprobs(ch["logprobs"]),
     )
 
-    # The coupled server resolving the same greedy generation
-    # to real token strings itself.
     resolved = await _coupled(client, messages, **extra)
     assert resolved["choices"][0]["token_ids"] == ch["token_ids"], (
         "greedy (temperature=0) generation was expected to be deterministic "
@@ -361,7 +346,7 @@ async def test_parity_logprobs(client):
     r_content = resolved["choices"][0]["logprobs"]["content"]
     d_content = disagg["choices"][0]["logprobs"]["content"]
     assert len(d_content) == len(r_content)
-    for d_entry, r_entry in zip(d_content, r_content):
+    for d_entry, r_entry in zip(d_content, r_content, strict=True):
         assert d_entry["token"] == r_entry["token"]
         assert d_entry["bytes"] == r_entry["bytes"]
 
@@ -441,6 +426,7 @@ async def _run_stream_parity_case(
     `finish_only_tail` it goes on a trailing chunk with no tokens.
     """
     coupled_choices, prompt_token_ids = await _coupled_stream(client, messages, **extra)
+    assert prompt_token_ids is not None
     finish_reason = coupled_choices[-1]["finish_reason"]
     disagg = await stream_chat_derender(
         client,
@@ -568,6 +554,7 @@ async def _run_stream_logprob_parity_case(
     """
     extra = {"logprobs": True, **extra}
     coupled_choices, prompt_token_ids = await _coupled_stream(client, messages, **extra)
+    assert prompt_token_ids is not None
     finish_reason = coupled_choices[-1]["finish_reason"]
     derender_choices: list[dict] = []
     disagg = await stream_chat_derender(

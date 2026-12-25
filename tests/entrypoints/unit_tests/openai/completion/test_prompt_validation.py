@@ -4,13 +4,12 @@
 import io
 from unittest.mock import Mock
 
-# imports for structured outputs tests
 import pybase64
 import pytest
 import torch
 
 from sonar.config import ModelConfig
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.renderers.embed_utils import safe_load_prompt_embeds
 
 
@@ -69,5 +68,5 @@ def test_disable_prompt_embeds(dtype: torch.dtype, seq_len: int, hidden_size: in
     buffer.seek(0)
     encoded_tensor = pybase64.b64encode(buffer.getvalue())
 
-    with pytest.raises(SONARValidationError, match="--enable-prompt-embeds"):
+    with pytest.raises(SonarValidationError, match="--enable-prompt-embeds"):
         safe_load_prompt_embeds(model_config, encoded_tensor)

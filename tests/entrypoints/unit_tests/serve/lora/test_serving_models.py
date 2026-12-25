@@ -20,10 +20,10 @@ from sonar.entrypoints.serve.lora.protocol import (
     LoadLoRAAdapterRequest,
     UnloadLoRAAdapterRequest,
 )
-from sonar.exceptions import SONARNotFoundError
+from sonar.exceptions import SonarNotFoundError
 from sonar.lora.request import LoRARequest
 
-MODEL_NAME = "sonar/tiny-random-LlamaForCausalLM"
+MODEL_NAME = "vllm/tiny-random-LlamaForCausalLM"
 BASE_MODEL_PATHS = [BaseModelPath(name=MODEL_NAME, model_path=MODEL_NAME)]
 LORA_LOADING_SUCCESS_MESSAGE = "Success: LoRA adapter '{lora_name}' added successfully."
 LORA_UNLOADING_SUCCESS_MESSAGE = "Success: LoRA adapter '{lora_name}' removed successfully."
@@ -196,10 +196,10 @@ def test_pooling_maybe_get_adapters_lora_name_sets_lora_request():
 
 
 def test_pooling_maybe_get_adapters_unknown_model_raises():
-    """An unrecognised model name must still raise SONARNotFoundError."""
+    """An unrecognised model name must still raise SonarNotFoundError."""
     serving = _make_pooling_serving("some-lora")
 
-    with pytest.raises(SONARNotFoundError):
+    with pytest.raises(SonarNotFoundError):
         _make_pooling_ctx("unknown-model", serving)
 
 

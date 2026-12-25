@@ -6,10 +6,10 @@ from typing import Any
 import pytest
 import requests
 
+from sonar.connections import MediaFetchDeadlineExceededError
+from sonar.exceptions import SonarUnprocessableEntityError
 from tests.conftest import SonarRunner
 from tests.entrypoints.unit_tests.multimodal.conftest import TEST_IMAGE_ASSETS
-from sonar.connections import MediaFetchDeadlineExceededError
-from sonar.exceptions import SONARUnprocessableEntityError
 
 
 @pytest.fixture(scope="function")
@@ -74,7 +74,7 @@ def test_chat_video_deadline_reports_video_url(
         monkeypatch.context() as patch,
     ):
         patch.setattr(requests.Session, "send", expire_video_fetch)
-        with pytest.raises(SONARUnprocessableEntityError, match="exceeded its time limit") as exc_info:
+        with pytest.raises(SonarUnprocessableEntityError, match="exceeded its time limit") as exc_info:
             runner.llm.chat(messages)
 
     assert exc_info.value.parameter == "video_url"

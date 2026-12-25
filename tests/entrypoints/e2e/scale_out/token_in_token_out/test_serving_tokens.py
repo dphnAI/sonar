@@ -14,9 +14,9 @@ from prometheus_client.parser import text_string_to_metric_families
 from transformers import AutoTokenizer
 
 import sonar.envs as envs
-from tests.utils import RemoteOpenAIServer
 from sonar.config import ModelConfig
 from sonar.v1.engine.detokenizer import check_stop_strings
+from tests.utils import RemoteOpenAIServer
 
 MODEL_NAME = "Qwen/Qwen3-0.6B"
 GEN_ENDPOINT = "/inference/v1/generate"
@@ -597,8 +597,8 @@ async def test_bad_words_rejected_without_tokenizer(client):
         [
             "--enable-lora",
             "--lora-modules",
-            "Alice=sonar/self_cognition_Alice",
-            "Bob=sonar/self_cognition_Bob",
+            "Alice=vllm/self_cognition_Alice",
+            "Bob=vllm/self_cognition_Bob",
             "--max-lora-rank",
             "64",
             "--max-cpu-loras",

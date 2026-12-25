@@ -18,12 +18,12 @@ import pytest
 from fastapi import Request
 from prometheus_client.parser import text_string_to_metric_families
 
-from tests.utils import RemoteOpenAIServer, find_server_process
 from sonar import envs
 from sonar.entrypoints.serve.instrumentator.health import health
 from sonar.utils.network_utils import get_open_port
+from tests.utils import RemoteOpenAIServer, find_server_process
 
-MODEL_NAME = "sonar/tiny-random-LlamaForCausalLM"
+MODEL_NAME = "vllm/tiny-random-LlamaForCausalLM"
 
 # GPU initialization might take take longer
 _SERVER_STARTUP_TIMEOUT = 120

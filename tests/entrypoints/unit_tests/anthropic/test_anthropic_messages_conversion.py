@@ -60,7 +60,7 @@ from sonar.entrypoints.serve.exception_handling.error_response import (
 from sonar.entrypoints.serve.exception_handling.handlers.validation import (
     validation_exception_handler,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.renderers import BaseRenderer
 from sonar.renderers.types import ChatTemplateConfig
 
@@ -1209,7 +1209,7 @@ class TestMessageStreamConverterToolUseContentBuffering:
                 delta=DeltaMessage(content="\nDone"),
                 finish_reason="tool_calls",
             )
-            # No empty-choices usage chunk — go straight to [DONE].
+            # No empty-choices usage chunk - go straight to [DONE].
 
         converter = _make_stream_converter()
         output = []
@@ -1927,9 +1927,9 @@ class TestClientErrorResponses:
         assert "at most 4 items" in body["error"]["message"]
 
     def test_sonar_client_error_returns_bad_request(self):
-        """SONARClientError raised by the serving layer maps to 400."""
+        """SonarClientError raised by the serving layer maps to 400."""
         handler = MagicMock(spec=AnthropicServingMessages)
-        handler.create_messages.side_effect = SONARValidationError("Invalid value for stop", parameter="stop")
+        handler.create_messages.side_effect = SonarValidationError("Invalid value for stop", parameter="stop")
 
         app = self._make_api_app(handler)
         with TestClient(app, raise_server_exceptions=False) as client:

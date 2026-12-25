@@ -4,10 +4,10 @@
 import pytest
 import requests
 
-from tests.entrypoints.unit_tests.pooling.scoring.util import EncoderScoringHfRunner
-from tests.utils import RemoteOpenAIServer
 from sonar.entrypoints.pooling.pooling.protocol import PoolingResponse
 from sonar.entrypoints.pooling.scoring.protocol import RerankResponse, ScoreResponse
+from tests.entrypoints.unit_tests.pooling.scoring.util import EncoderScoringHfRunner
+from tests.utils import RemoteOpenAIServer
 
 MODEL_NAME = "BAAI/bge-base-en-v1.5"
 input_text = "This product was excellent and exceeded my expectations"

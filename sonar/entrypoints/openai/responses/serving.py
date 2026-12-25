@@ -399,7 +399,7 @@ class OpenAIServingResponses(GenerateBaseServing):
                     )
                     and struct_out.all_non_structural_tag_constraints_none()
                 ):
-                    sampling_params.structured_outputs = replace(  # type: ignore[type-var]
+                    sampling_params.structured_outputs = replace(
                         struct_out,
                         structural_tag=(
                             context.response_parser.reasoning_parser.prepare_structured_tag(
@@ -1119,6 +1119,7 @@ class OpenAIServingResponses(GenerateBaseServing):
         _increment_sequence_number_and_return: Callable[[StreamingResponsesResponse], StreamingResponsesResponse],
     ) -> AsyncGenerator[StreamingResponsesResponse, None]:
         processor = SimpleStreamingEventProcessor(tools=request.tools)
+
         hide_stream_metadata = not request.include_reasoning and context.response_parser is not None
 
         def _get_logprobs(output: CompletionOutput) -> list[Logprob]:

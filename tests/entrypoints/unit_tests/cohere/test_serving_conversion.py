@@ -7,7 +7,7 @@ These cover the pure-Python classmethods so we don't need an engine.
 For the instance methods that read `self._is_reasoning_model` we
 build a lightweight `_FakeServing` subclass that skips the
 heavy `OpenAIServingChat.__init__` chain (which would otherwise need
-a real engine client, model registry, etc.) — the same pattern used in
+a real engine client, model registry, etc.) - the same pattern used in
 `test_serving_streaming.py`.
 """
 
@@ -110,7 +110,7 @@ class _FakeServing(CohereServingChatV2):
     """
 
     def __init__(self, is_reasoning_model: bool = True) -> None:
-        # Intentionally skipping super().__init__ — see class docstring.
+        # Intentionally skipping super().__init__ - see class docstring.
         self._is_reasoning_model = is_reasoning_model
 
 
@@ -738,7 +738,7 @@ class TestStreamingOptions:
         # The v2 translator forces ``include_usage=True`` so the
         # ``message-end`` event can surface ``billed_units`` / ``tokens``;
         # ``continuous_usage_stats`` is intentionally left at its
-        # ``StreamOptions`` default (False) — Cohere v2 only reports
+        # ``StreamOptions`` default (False) - Cohere v2 only reports
         # usage on the terminal event.
         result = _convert(_make_request(stream=True))
         assert result.stream is True

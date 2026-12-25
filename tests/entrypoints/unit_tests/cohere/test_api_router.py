@@ -44,13 +44,13 @@ from sonar.entrypoints.serve.engine.protocol import ErrorInfo, ErrorResponse
 from sonar.entrypoints.serve.exception_handling.handlers.http import (
     http_exception_handler,
 )
-from sonar.entrypoints.serve.exception_handling.handlers.validation import (
-    validation_exception_handler,
-)
 from sonar.entrypoints.serve.exception_handling.handlers.sonar_error import (
     sonar_error_handler,
 )
-from sonar.exceptions import SONARError, SONARValidationError
+from sonar.entrypoints.serve.exception_handling.handlers.validation import (
+    validation_exception_handler,
+)
+from sonar.exceptions import SonarError, SonarValidationError
 from sonar.sampling_params import SamplingParams
 
 
@@ -173,7 +173,7 @@ def _build_app_with_sonar_handlers(handler: _Handler | None) -> FastAPI:
     app.state.cohere_serving_chat_v2 = handler
     app.exception_handler(RequestValidationError)(validation_exception_handler)
     app.exception_handler(HTTPException)(http_exception_handler)
-    app.exception_handler(SONARError)(sonar_error_handler)
+    app.exception_handler(SonarError)(sonar_error_handler)
     return app
 
 
@@ -365,7 +365,7 @@ class TestEndpoint:
     @pytest.mark.parametrize(
         "exc",
         [
-            SONARValidationError("bad temperature", parameter="temperature"),
+            SonarValidationError("bad temperature", parameter="temperature"),
             ValueError("bad temperature"),
         ],
         ids=["sonar_validation_error", "value_error"],
@@ -572,7 +572,7 @@ class TestCohereErrorEnvelope:
 
     def test_validation_error_body_is_cohere_shaped(self):
         # ``model=""`` and ``messages=[]`` trip our custom field
-        # validators, which raise SONARValidationError and are routed
+        # validators, which raise SonarValidationError and are routed
         # through ``sonar_error_handler`` in the real Sonar
         # server (producing the ``{"error": {...}}`` shape).
         app = _build_app_with_sonar_handlers(handler=None)

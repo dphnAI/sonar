@@ -11,7 +11,7 @@ import pytest
 from pydantic import ValidationError
 
 from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 
 
 @pytest.mark.parametrize(
@@ -29,7 +29,7 @@ def test_chat_completion_request_rejects_non_object_body(payload):
 
 
 def test_chat_completion_request_cache_salt_still_validated_on_dict():
-    with pytest.raises(SONARValidationError, match="cache_salt"):
+    with pytest.raises(SonarValidationError, match="cache_salt"):
         ChatCompletionRequest.model_validate(
             {
                 "model": "qwen",

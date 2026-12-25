@@ -30,7 +30,7 @@ from sonar.entrypoints.openai.chat_completion.serving import OpenAIServingChat
 from sonar.entrypoints.openai.models.serving import OpenAIServingModels
 from sonar.entrypoints.serve.engine.protocol import ErrorResponse
 from sonar.entrypoints.serve.utils.request_logger import RequestLogger
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.outputs import CompletionOutput, RequestOutput
 from sonar.reasoning import ReasoningParserManager
 from sonar.renderers.hf import HfRenderer
@@ -256,7 +256,7 @@ async def test_batched_chat_logs_outputs_when_enabled() -> None:
 @pytest.mark.skip_global_cleanup
 def test_batch_rejects_kv_transfer_prompt_token_ids():
     """One pre-tokenized prompt cannot stand in for every conversation."""
-    with pytest.raises(SONARValidationError, match=r"parameter=kv_transfer_params\.prompt_token_ids"):
+    with pytest.raises(SonarValidationError, match=r"parameter=kv_transfer_params\.prompt_token_ids"):
         BatchChatCompletionRequest(
             model="test-model",
             messages=[

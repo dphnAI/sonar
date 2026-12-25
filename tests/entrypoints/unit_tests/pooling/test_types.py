@@ -15,7 +15,7 @@ from sonar.entrypoints.pooling.base.protocol import (
     PoolingBasicRequestMixin,
 )
 from sonar.entrypoints.pooling.types import OfflineInputsContext
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 
 
 @dataclass
@@ -330,10 +330,10 @@ class TestOnlineRequestValidation:
 
     @pytest.mark.parametrize("bad_salt", ["", "x" * 129])
     def test_invalid_cache_salt_length_raises_error(self, bad_salt: str):
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             _make_online_request(cache_salt=bad_salt)
 
     @pytest.mark.parametrize("bad_salt", ["a@b", "a/b", "a\\b", "a\x00b"])
     def test_forbidden_cache_salt_chars_raise_error(self, bad_salt: str):
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             _make_online_request(cache_salt=bad_salt)

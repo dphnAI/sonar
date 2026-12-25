@@ -9,8 +9,6 @@ import pytest
 import requests
 import torch
 
-from tests.models.utils import check_embeddings_close
-from tests.utils import RemoteOpenAIServer
 from sonar.entrypoints.pooling.pooling.protocol import PoolingResponse
 from sonar.entrypoints.pooling.utils import (
     MetadataItem,
@@ -20,6 +18,8 @@ from sonar.entrypoints.pooling.utils import (
 from sonar.renderers.chat_utils import ChatCompletionMessageParam
 from sonar.tokenizers import get_tokenizer
 from sonar.utils.serial_utils import EMBED_DTYPES, ENDIANNESS, binary2tensor
+from tests.models.utils import check_embeddings_close
+from tests.utils import RemoteOpenAIServer
 
 MODEL_NAME = "internlm/internlm2-1_8b-reward"
 DUMMY_CHAT_TEMPLATE = (

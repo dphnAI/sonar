@@ -721,7 +721,7 @@ class SamplingParams(
             self.stop = list(dict.fromkeys(self.stop))
         max_stop_strings = envs.SONAR_MAX_STOP_STRINGS
         if len(self.stop) > max_stop_strings:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"Too many stop strings: {len(self.stop)}. The max number is {max_stop_strings}.",
                 parameter="stop",
                 value=self.stop,
@@ -733,7 +733,7 @@ class SamplingParams(
             self.stop_token_ids = list(dict.fromkeys(self.stop_token_ids))
         max_stop_token_ids = envs.SONAR_MAX_STOP_TOKEN_IDS
         if len(self.stop_token_ids) > max_stop_token_ids:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"Too many stop_token_ids: {len(self.stop_token_ids)}. The max number is {max_stop_token_ids}.",
                 parameter="stop_token_ids",
                 value=self.stop_token_ids,
@@ -745,7 +745,7 @@ class SamplingParams(
             self.bad_words = list(dict.fromkeys(self.bad_words))
         max_num_bad_words = envs.SONAR_MAX_NUM_BAD_WORDS
         if len(self.bad_words) > max_num_bad_words:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"Too many bad_words: {len(self.bad_words)}. The max number is {max_num_bad_words}.",
                 parameter="bad_words",
                 value=self.bad_words,
@@ -795,13 +795,13 @@ class SamplingParams(
         if self.extra_args:
             self._verify_extra_args()
         if not -2.0 <= self.presence_penalty <= 2.0:
-            raise ValueError(f"presence_penalty must be in [-2, 2], got {self.presence_penalty}.")
+            raise SonarValidationError(f"presence_penalty must be in [-2, 2], got {self.presence_penalty}.")
         if not -2.0 <= self.frequency_penalty <= 2.0:
-            raise ValueError(f"frequency_penalty must be in [-2, 2], got {self.frequency_penalty}.")
+            raise SonarValidationError(f"frequency_penalty must be in [-2, 2], got {self.frequency_penalty}.")
         if not math.isfinite(self.repetition_penalty):
-            raise ValueError(f"repetition_penalty must be a finite number, got {self.repetition_penalty}.")
+            raise SonarValidationError(f"repetition_penalty must be a finite number, got {self.repetition_penalty}.")
         if self.repetition_penalty <= 0.0:
-            raise ValueError(f"repetition_penalty must be greater than zero, got {self.repetition_penalty}.")
+            raise SonarValidationError(f"repetition_penalty must be greater than zero, got {self.repetition_penalty}.")
         if not math.isfinite(self.temperature):
             raise SonarValidationError(
                 f"temperature must be a finite number, got {self.temperature}.",
@@ -1018,7 +1018,7 @@ class SamplingParams(
         total_tokens = sum(len(ids) for ids in self._bad_words_token_ids)
         max_total_tokens = envs.SONAR_MAX_BAD_WORDS_TOTAL_TOKENS
         if total_tokens > max_total_tokens:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"Too many total bad word tokens: {total_tokens}. The max is {max_total_tokens}.",
                 parameter="bad_words",
                 value=self.bad_words,
@@ -1095,7 +1095,7 @@ class SamplingParams(
         self._validate_trace_replay(model_config, speculative_config)
         self._validate_stop_token_ids(model_config)
         if self.stop and tokenizer is None and not self.trace_decode_token_ids:
-            raise SONARValidationError(STOP_STRINGS_REQUIRE_TOKENIZER_ERROR, parameter="stop")
+            raise SonarValidationError(STOP_STRINGS_REQUIRE_TOKENIZER_ERROR, parameter="stop")
         self._validate_allowed_token_ids(model_config)
         self._validate_structured_outputs(model_config, structured_outputs_config, tokenizer)
 
@@ -1233,7 +1233,7 @@ class SamplingParams(
         # stop_token_ids are used as column indices into the logits tensor,
         # whose width is the model's vocab size (LogitsProcessor is built from
         # config.vocab_size, InputBatch.vocab_size comes from
-        # model_config.get_vocab_size()), so use the same bound here — like
+        # model_config.get_vocab_size()), so use the same bound here - like
         # _validate_logit_bias, which indexes the same tensor.
         vocab_size = model_config.get_vocab_size()
         invalid_token_ids = [token_id for token_id in self.stop_token_ids if token_id < 0 or token_id >= vocab_size]
@@ -1318,7 +1318,7 @@ class SamplingParams(
         # allowed_token_ids are client-supplied ids used as column indices
         # into the logits tensor (the mask in InputBatch is sized by
         # model_config.get_vocab_size(), and the ids are written as
-        # mask[req_index][allowed_token_ids]), so use the same bound here —
+        # mask[req_index][allowed_token_ids]), so use the same bound here -
         # like _validate_stop_token_ids and _validate_logit_bias, which
         # index the same tensor.
         vocab_size = model_config.get_vocab_size()
@@ -1344,7 +1344,7 @@ class SamplingParams(
             # rather than sampling left-to-right, which the grammar FSM
             # requires. Without this check, requests fail mid-generation
             # with an FSM rejection (HTTP 500). See issue #45436.
-            raise ValueError(
+            raise SonarValidationError(
                 "Structured outputs are not yet supported for diffusion "
                 "language models. Remove the structured output constraint "
                 "(e.g. `response_format`, `structured_outputs`) from the "
@@ -1352,7 +1352,7 @@ class SamplingParams(
             )
 
         if tokenizer is None:
-            raise ValueError(
+            raise SonarValidationError(
                 "Structured outputs requires a tokenizer so it can't be used with 'skip_tokenizer_init'"  # noqa: E501
             )
 
@@ -1364,7 +1364,7 @@ class SamplingParams(
             # request. We remember that it was set as a result of `auto`
             # using the `_backend_was_auto` field set in the params.
             if backend != _backend and not (backend == "auto" and self.structured_outputs._backend_was_auto):
-                raise ValueError(
+                raise SonarValidationError(
                     "Request-level structured output backend selection is not "
                     f"supported. The request specified '{_backend}', but Sonar "
                     f"was initialised with '{backend}'. This error can be "
@@ -1376,12 +1376,12 @@ class SamplingParams(
         # Request content validation
         if isinstance(self.structured_outputs.choice, list) and not self.structured_outputs.choice:
             # It is invalid for choice to be an empty list
-            raise ValueError(
+            raise SonarValidationError(
                 f"Choice '{self.structured_outputs.choice}' cannot be an empty list"  # noqa: E501
             )
         # Reject empty string grammar early to avoid engine-side crashes
         if isinstance(self.structured_outputs.grammar, str) and self.structured_outputs.grammar.strip() == "":
-            raise ValueError("structured_outputs.grammar cannot be an empty string")
+            raise SonarValidationError("structured_outputs.grammar cannot be an empty string")
         # Reject empty string json schema early to avoid engine-side crashes
         if isinstance(self.structured_outputs.json, str) and self.structured_outputs.json.strip() == "":
             raise SonarValidationError("structured_outputs.json cannot be an empty string")
@@ -1390,7 +1390,7 @@ class SamplingParams(
         check_json_nesting(self.structured_outputs.structural_tag, structural_tag=True)
         # Reject json_object=False early to avoid engine-side crashes
         if self.structured_outputs.json_object is False:
-            raise ValueError(
+            raise SonarValidationError(
                 "structured_outputs.json_object must be True if set; omit "
                 "structured_outputs to disable structured outputs"
             )
@@ -1428,7 +1428,7 @@ class SamplingParams(
             validate_xgrammar_grammar(self)
         elif backend.startswith("guidance"):
             if _is_non_tekken_mistral(tokenizer=tokenizer):
-                raise ValueError(
+                raise SonarValidationError(
                     "Non-tekken Mistral tokenizers are not supported for the 'guidance'"
                     " structured output backend. Please either use a more recent "
                     "Mistral model, the ['xgrammar', 'outlines'] "
@@ -1597,7 +1597,7 @@ class BeamSearchParams(
     def __post_init__(self) -> None:
         _verify_num_sequences(self.beam_width, "beam_width")
         if not math.isfinite(self.length_penalty):
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"length_penalty must be finite, got {self.length_penalty}.",
                 parameter="length_penalty",
                 value=self.length_penalty,

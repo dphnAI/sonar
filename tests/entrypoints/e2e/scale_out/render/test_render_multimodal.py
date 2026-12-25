@@ -7,8 +7,8 @@ import httpx
 import pytest
 import pytest_asyncio
 
-from tests.utils import RemoteOpenAIServer
 from sonar.multimodal.utils import encode_image_url
+from tests.utils import RemoteOpenAIServer
 
 VISION_MODEL_NAME = "Qwen/Qwen3-VL-2B-Instruct"
 

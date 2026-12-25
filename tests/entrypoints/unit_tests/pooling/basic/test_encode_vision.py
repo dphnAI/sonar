@@ -5,12 +5,12 @@ import weakref
 import pytest
 
 from sonar import LLM, PoolingRequestOutput
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.multimodal.utils import fetch_image
 
 MODEL_NAME = "Qwen/Qwen3-VL-Embedding-2B"
 
-IMAGE_URL = "https://sonar-public-assets.s3.us-west-2.amazonaws.com/multimodal_asset/cat_snow.jpg"
+IMAGE_URL = "https://vllm-public-assets.s3.us-west-2.amazonaws.com/multimodal_asset/cat_snow.jpg"
 TEXT = "A cat standing in the snow."
 EMBED_DIM = 2048
 
@@ -144,7 +144,7 @@ class TestValidationCacheSalt:
 
     @pytest.mark.skip_global_cleanup
     def test_invalid_cache_salt_rejected(self, llm: LLM, image):
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             llm.encode(
                 _prompt(img=image),
                 cache_salt="",

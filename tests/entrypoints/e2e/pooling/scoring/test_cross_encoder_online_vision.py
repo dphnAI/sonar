@@ -7,10 +7,10 @@ import pytest
 import requests
 from PIL import Image, ImageDraw
 
-from tests.utils import SONAR_PATH, RemoteOpenAIServer
 from sonar.entrypoints.pooling.scoring.protocol import RerankResponse, ScoreResponse
 from sonar.multimodal.utils import encode_image_url, fetch_image
 from sonar.platforms import current_platform
+from tests.utils import SONAR_PATH, RemoteOpenAIServer
 
 # =============================================================================
 # Constants
@@ -55,7 +55,7 @@ else:
 QUERY = "A cat standing in the snow."
 DOCUMENT = "This product was excellent and exceeded my expectations."
 IMAGE_URL = (
-    "https://sonar-public-assets.s3.us-west-2.amazonaws.com/"
+    "https://vllm-public-assets.s3.us-west-2.amazonaws.com/"
     "multimodal_asset/cat_snow.jpg"
 )
 INSTRUCTION = (
@@ -227,9 +227,7 @@ def server(request, tmp_path_factory):
         if backend != "ROCM_AITER_FA":
             env["SONAR_ROCM_USE_AITER"] = "0"
 
-    with RemoteOpenAIServer(
-        MODEL_NAME, args, override_hf_configs=HF_OVERRIDES, env_dict=env
-    ) as remote_server:
+    with RemoteOpenAIServer(MODEL_NAME, args, override_hf_configs=HF_OVERRIDES, env_dict=env) as remote_server:
         print(f"=== Server ready with backend: {backend} ===")
         yield remote_server, backend
 

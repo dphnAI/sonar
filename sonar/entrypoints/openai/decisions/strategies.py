@@ -31,7 +31,7 @@ from sonar.config import ModelConfig
 from sonar.engine.protocol import EngineClient
 from sonar.entrypoints.generate.label_reads import next_token_label_reads
 from sonar.entrypoints.serve.engine.protocol import OpenAIBaseModel
-from sonar.exceptions import GenerationError, SONARValidationError
+from sonar.exceptions import GenerationError, SonarValidationError
 from sonar.inputs import EngineInput, MultiModalInput, TokensPrompt, tokens_input
 from sonar.logger import init_logger
 from sonar.lora.request import LoRARequest
@@ -2596,7 +2596,7 @@ class KananaVDecideStrategy(ReadStrategy):
             info = self.context.online_renderer.renderer.get_mm_processor().info
             try:
                 info.validate_num_items("image", len(urls))
-            except SONARValidationError as e:
+            except SonarValidationError as e:
                 raise StructuredDecisionError(f"images: {e.args[0]}") from e
         try:
             loaded = await asyncio.gather(*(self._connector.fetch_image_async(u, image_mode=None) for u in urls))
@@ -2637,7 +2637,7 @@ class KananaVDecideStrategy(ReadStrategy):
             # A read that fails before it reaches the engine must not leave
             # the multimodal caches believing the engine has the images.
             engine_input = await renderer.process_for_engine_async(prompt, time.time(), skip_mm_cache=True)
-        except (ValueError, SONARValidationError) as e:
+        except (ValueError, SonarValidationError) as e:
             raise StructuredDecisionError(f"media: {e}") from e
         assert engine_input["type"] == "multimodal"
         return engine_input

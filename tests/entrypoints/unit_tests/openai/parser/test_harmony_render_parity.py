@@ -22,7 +22,6 @@ Each test:
 from openai.types.responses import ResponseFunctionToolCall
 from openai_harmony import Message, Role
 
-from tests.entrypoints.unit_tests.openai.utils import verify_harmony_messages
 from sonar.entrypoints.openai.parser.harmony_utils import (
     get_encoding,
     get_system_message,
@@ -33,6 +32,7 @@ from sonar.entrypoints.openai.responses.harmony import (
     response_input_to_harmony,
     response_previous_input_to_harmony,
 )
+from tests.entrypoints.unit_tests.openai.utils import verify_harmony_messages
 
 
 def test_render_uses_legacy_tool_call_header():

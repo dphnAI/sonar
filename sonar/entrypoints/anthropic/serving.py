@@ -54,7 +54,7 @@ from sonar.entrypoints.openai.models.serving import OpenAIServingModels
 from sonar.entrypoints.serve.engine.protocol import ErrorInfo, ErrorResponse, UsageInfo
 from sonar.entrypoints.serve.exception_handling.utils import sanitize_message
 from sonar.entrypoints.serve.utils.request_logger import RequestLogger
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.inputs import EngineInput
 from sonar.logger import init_logger
 from sonar.renderers.chat_utils.types import ConversationMessage
@@ -1331,6 +1331,6 @@ class AnthropicServingMessages(OpenAIServingChat):
                     request.build_tok_params(self.model_config),
                     self.max_tokenize_tokens,
                 )
-            except SONARValidationError as e:
+            except SonarValidationError as e:
                 return self.create_error_response(str(e))
         return await super().render_chat_request(request, tok_params=tok_params, skip_mm_cache=skip_mm_cache)

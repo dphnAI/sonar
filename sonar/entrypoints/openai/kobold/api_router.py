@@ -12,8 +12,8 @@ from sonar.entrypoints.openai.kobold.protocol import (
 )
 from sonar.entrypoints.openai.kobold.serving import OpenAIServingKobold
 from sonar.entrypoints.serve.engine.protocol import ErrorResponse
+from sonar.entrypoints.serve.exception_handling.error_response import create_error_response
 from sonar.entrypoints.serve.utils.api_utils import validate_json_request
-from sonar.entrypoints.utils import create_error_response
 
 router = APIRouter()
 

@@ -34,7 +34,7 @@ from sonar.entrypoints.common.startup import log_non_default_args
 from sonar.entrypoints.generate.beam_search.offline import BeamSearchOfflineMixin
 from sonar.entrypoints.pooling.offline import PoolingOfflineMixin
 from sonar.entrypoints.rl.offline import RLOfflineMixin
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.inputs import PromptType
 from sonar.logger import configure_logging_if_needed, init_logger
 from sonar.lora.request import LoRARequest
@@ -258,7 +258,7 @@ class LLM(BeamSearchOfflineMixin, PoolingOfflineMixin, RLOfflineMixin, OfflineIn
                     raw_config_dict,
                     e,
                 )
-                raise SONARValidationError(
+                raise SonarValidationError(
                     f"Invalid 'kv_transfer_config' provided: {e}",
                     parameter="kv_transfer_config",
                 ) from e
@@ -287,7 +287,7 @@ class LLM(BeamSearchOfflineMixin, PoolingOfflineMixin, RLOfflineMixin, OfflineIn
         _dp_size = int(kwargs.get("data_parallel_size", 1))
         _distributed_executor_backend = kwargs.get("distributed_executor_backend")
         if _dp_size > 1 and not _distributed_executor_backend == "external_launcher" and not current_platform.is_tpu():
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"LLM(data_parallel_size={_dp_size}) is not supported for single-"
                 "process usage and may hang. Please use "
                 "the explicit multi-process data-parallel example at "
@@ -380,7 +380,7 @@ class LLM(BeamSearchOfflineMixin, PoolingOfflineMixin, RLOfflineMixin, OfflineIn
         # The renderer thread pool is only consumed by the async renderer
         # path; the synchronous `LLM` entrypoint runs multimodal
         # preprocessing serially. Warn so the setting is not a silent
-        # no-op. See sonar-project/sonar#42901.
+        # no-op. See https://github.com/vllm-project/vllm/issues/42901.
         renderer_num_workers = self.model_config.renderer_num_workers
         if renderer_num_workers is not None and renderer_num_workers > 1 and self.runner_type != "pooling":
             logger.warning_once(

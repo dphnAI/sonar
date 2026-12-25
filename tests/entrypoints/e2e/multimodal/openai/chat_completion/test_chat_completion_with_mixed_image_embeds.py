@@ -15,11 +15,11 @@ import torch
 import torch.nn as nn
 from transformers import AutoTokenizer
 
-from tests.utils import RemoteOpenAIServer
 from sonar.assets.image import ImageAsset
 from sonar.multimodal.utils import encode_image_url
 from sonar.transformers_utils.repo_utils import hf_api
 from sonar.utils.serial_utils import tensor2base64
+from tests.utils import RemoteOpenAIServer
 
 pytestmark = pytest.mark.skip_rust_frontend("does not support --enable-prompt-embeds")
 

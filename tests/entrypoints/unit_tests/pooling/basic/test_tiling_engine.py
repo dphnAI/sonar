@@ -8,7 +8,7 @@ import pytest
 
 from sonar import PoolingParams
 
-MODEL_NAME = "sonar/multilingual-e5-small"
+MODEL_NAME = "vllm/multilingual-e5-small"
 
 
 @pytest.fixture(scope="module")
@@ -62,12 +62,12 @@ def test_tiling_engine_with_pooling_params(llm):
     outputs = llm.encode(prompts, pooling_params=pooling_params, pooling_task="embed")
     assert len(outputs) == num_prompts
 
-    # Single PoolingParams shared across all prompts
+    # Single PoolingParams shared across all prompts.
     single_param = PoolingParams()
     outputs = llm.encode(prompts, pooling_params=single_param, pooling_task="embed")
     assert len(outputs) == num_prompts
 
-    # None PoolingParams should fall back to default
+    # None PoolingParams should fall back to default.
     outputs = llm.encode(prompts, pooling_params=None, pooling_task="embed")
     assert len(outputs) == num_prompts
 
@@ -79,7 +79,7 @@ def test_tiling_engine_abort_on_exception(llm):
     """
     prompts = ["Prompt 0", "Prompt 1", "Prompt 2"]
 
-    # Mock the step method to throw an exception on the second call
+    # Mock the step method to throw an exception on the second call.
     original_step = llm.llm_engine.step
     call_count = 0
 
@@ -91,12 +91,12 @@ def test_tiling_engine_abort_on_exception(llm):
         return original_step()
 
     with mock.patch.object(llm.llm_engine, "step", side_effect=mocked_step):
-        # We expect an exception to be raised from encode
+        # We expect an exception to be raised from encode.
         with mock.patch.object(llm.llm_engine, "abort_request") as mock_abort:  # noqa: SIM117
             with pytest.raises(RuntimeError, match="Simulated engine error"):
                 llm.encode(prompts, pooling_task="embed")
 
-        args, kwargs = mock_abort.call_args
+        args, _ = mock_abort.call_args
         request_ids = args[0]
         assert isinstance(request_ids, list)
         assert len(request_ids) > 0

@@ -6,9 +6,9 @@ import weakref
 import pytest
 
 from sonar import LLM, PoolingParams
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 
-MODEL_NAME = "sonar/multilingual-e5-small"
+MODEL_NAME = "vllm/multilingual-e5-small"
 
 PROMPTS = [
     "Hello, my name is",
@@ -58,7 +58,7 @@ def test_multiple_pooling_params(llm: LLM):
     assert len(PROMPTS) == len(outputs)
 
     # Exception raised, if the size of params does not match the size of prompts
-    with pytest.raises(SONARValidationError):
+    with pytest.raises(SonarValidationError):
         outputs = llm.encode(PROMPTS, pooling_params=pooling_params[:3], pooling_task="embed")
 
     # Single PoolingParams should be applied to every prompt

@@ -826,7 +826,7 @@ class ParserEngine(Parser):
     ) -> tuple[str | None, str | None, ExtractedToolCallInformation]:
         """Reset, feed, finish, and extract results in one pass.
 
-        Must be called as a unit — `_events_to_delta` populates tool
+        Must be called as a unit - `_events_to_delta` populates tool
         state that `_build_extracted_result` reads.
         """
         if self._complete_tool_call_validator is not None and self._complete_tool_call_validator(text) is False:
@@ -1033,11 +1033,11 @@ class ParserEngine(Parser):
             if slot.name:
                 self._emit_name_delta(idx, deltas, slot.name)
             elif event.value:
-                # Name not yet known — try to extract from accumulated args
+                # Name not yet known - try to extract from accumulated args
                 name = self._try_extract_name(idx)
                 self._emit_name_delta(idx, deltas, name)
         elif event.value and self._emit_arg_deltas:
-            # Name already sent — emit arg delta
+            # Name already sent - emit arg delta
             arg_delta = self._compute_arg_delta(idx, event.value)
             if arg_delta:
                 deltas.append(

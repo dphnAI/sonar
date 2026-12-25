@@ -4,13 +4,13 @@
 import pytest
 import requests
 
+from sonar.entrypoints.pooling.embed.protocol import EmbeddingResponse
+from sonar.multimodal.utils import encode_image_url, fetch_image
 from tests.models.language.pooling.embed_utils import float_embeddings
 from tests.models.utils import check_embeddings_close
 from tests.utils import RemoteOpenAIServer
-from sonar.entrypoints.pooling.embed.protocol import EmbeddingResponse
-from sonar.multimodal.utils import encode_image_url, fetch_image
 
-image_url = "https://sonar-public-assets.s3.us-west-2.amazonaws.com/multimodal_asset/cat_snow.jpg"
+image_url = "https://vllm-public-assets.s3.us-west-2.amazonaws.com/multimodal_asset/cat_snow.jpg"
 image_base64 = {"url": encode_image_url(fetch_image(image_url))}
 
 

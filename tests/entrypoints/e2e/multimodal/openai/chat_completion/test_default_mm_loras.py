@@ -7,9 +7,9 @@ import openai  # use the official client for correctness check
 import pytest
 import pytest_asyncio
 
+from sonar.transformers_utils.repo_utils import hf_api
 from tests.conftest import AudioTestAssets
 from tests.utils import RemoteOpenAIServer
-from sonar.transformers_utils.repo_utils import hf_api
 
 pytestmark = pytest.mark.skip_rust_frontend("has no multimodal processor for Phi-4-multimodal")
 

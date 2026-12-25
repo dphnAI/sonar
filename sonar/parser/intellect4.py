@@ -58,7 +58,7 @@ from sonar.entrypoints.openai.chat_completion.protocol import (
     ChatCompletionRequest,
 )
 from sonar.entrypoints.openai.responses.protocol import ResponsesRequest
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.logger import init_logger
 from sonar.parser.abstract_parser import (
     _xgrammar_supports,
@@ -415,7 +415,7 @@ def _message(content: Format) -> Format:
         isinstance(choice, ConstStringFormat) and any(tag in choice.value for tag in TAGS)
         for choice in content.elements
     ):
-        raise SONARValidationError(
+        raise SonarValidationError(
             "INTELLECT-4 structured output choices cannot contain the format's tags.",
             parameter="structured_outputs",
         )
@@ -487,7 +487,7 @@ class Intellect4Parser(ParserEngine):
             # Another backend would constrain the output from outside the
             # message, where the model could never end its reasoning.
             if not _xgrammar_supports(output):
-                raise SONARValidationError(
+                raise SonarValidationError(
                     "INTELLECT-4 structured outputs need a constraint that xgrammar supports.",
                     parameter="structured_outputs",
                 )

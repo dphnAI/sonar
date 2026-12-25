@@ -5,12 +5,12 @@ import json
 import pytest
 import requests
 
-from tests.utils import RemoteOpenAIServer
 from sonar.assets.base import SONAR_S3_BUCKET_URL
 from sonar.entrypoints.pooling.classify.protocol import ClassificationResponse
 from sonar.multimodal.utils import encode_image_url, fetch_image
+from tests.utils import RemoteOpenAIServer
 
-MODEL_NAME = "sonar/Qwen2.5-VL-7B-for-VideoCls"
+MODEL_NAME = "vllm/Qwen2.5-VL-7B-for-VideoCls"
 MAXIMUM_VIDEOS = 1
 
 HF_OVERRIDES = {"architectures": ["Qwen2_5_VLForSequenceClassification"]}

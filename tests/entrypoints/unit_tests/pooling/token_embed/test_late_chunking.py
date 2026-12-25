@@ -35,7 +35,7 @@ from sonar.entrypoints.pooling.types import (
     PoolingServeContext,
 )
 from sonar.entrypoints.pooling.utils import encode_pooling_output_float_or_ndarray
-from sonar.exceptions import GenerationError, SONARValidationError
+from sonar.exceptions import GenerationError, SonarValidationError
 from sonar.outputs import (
     EmbeddingRequestOutput,
     LateChunk,
@@ -123,7 +123,7 @@ def test_jina_ranking_rejects_chunking_before_tokenization(late_chunk_processor,
     assert count == 1
     request = next(factory())
     if chunk_size is not None:
-        with pytest.raises(SONARValidationError, match="JinaForRanking.*late chunking"):
+        with pytest.raises(SonarValidationError, match="JinaForRanking.*late chunking"):
             processor.render(request)
         late_chunk_processor.renderer.render_cmpl.assert_not_called()
     else:
@@ -159,7 +159,7 @@ def test_jina_ranking_rejects_chunking_before_tokenization(late_chunk_processor,
 )
 def test_late_chunking_rejects_unsupported_input_before_render(late_chunk_processor, prompts, kwargs, error):
     processor = late_chunk_processor
-    with pytest.raises(SONARValidationError, match=error):
+    with pytest.raises(SonarValidationError, match=error):
         factory, _ = processor.get_request_factory_offline(_late_chunk_context(prompts, **kwargs))
         processor.render(next(factory()))
     processor.renderer.render_cmpl.assert_not_called()
@@ -194,7 +194,7 @@ def test_late_chunk_ranges_keep_unicode_overlaps_and_special_only_chunks():
 
 @pytest.mark.parametrize("offsets", [None, [(0, 1)], [(-1, 1), (0, 0)], [(0, 4), (0, 0)], [(2, 3), (0, 1)]])
 def test_late_chunk_ranges_reject_missing_or_invalid_offsets(offsets):
-    with pytest.raises(SONARValidationError, match="offsets"):
+    with pytest.raises(SonarValidationError, match="offsets"):
         build_late_chunking_metadata("abc", 2, offsets, 2)
 
 

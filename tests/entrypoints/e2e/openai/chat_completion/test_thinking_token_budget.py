@@ -14,9 +14,9 @@ import openai
 import pytest
 import pytest_asyncio
 
-from tests.utils import RemoteOpenAIServer, multi_gpu_only, requires_fp8
 from sonar.platforms import current_platform
 from sonar.tokenizers import get_tokenizer
+from tests.utils import RemoteOpenAIServer, multi_gpu_only, requires_fp8
 
 MODEL_NAME = "Qwen/Qwen3-0.6B"
 QWEN35_FP8_MTP_MODEL = "Qwen/Qwen3.5-35B-A3B-FP8"
@@ -216,7 +216,8 @@ async def test_thinking_token_budget_limits_reasoning_with_metrics(
     )
     assert reasoning_token_count is not None, "missing reasoning start marker in ids"
     assert reasoning_token_count == THINK_BUDGET, (
-        f"reasoning tokens ({reasoning_token_count}) != thinking_token_budget ({THINK_BUDGET})"
+        f"reasoning tokens ({reasoning_token_count}) != "
+        f"thinking_token_budget ({THINK_BUDGET})"
     )
     assert metrics is not None
     assert metrics["time_to_first_content_token_ms"] > metrics["time_to_first_token_ms"]

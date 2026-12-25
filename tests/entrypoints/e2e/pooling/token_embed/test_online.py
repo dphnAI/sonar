@@ -9,14 +9,14 @@ import requests
 import torch
 from transformers import AutoTokenizer
 
-from tests.models.utils import check_embeddings_close
-from tests.utils import RemoteOpenAIServer
 from sonar.entrypoints.pooling.pooling.protocol import PoolingResponse
 from sonar.entrypoints.pooling.token_embed.protocol import TokenEmbeddingResponse
+from tests.models.utils import check_embeddings_close
+from tests.utils import RemoteOpenAIServer
 
-MODEL_NAME = "sonar/multilingual-e5-small"
+MODEL_NAME = "vllm/multilingual-e5-small"
 DTYPE = "bfloat16"
-input_text = "The best thing about Sonar is that it supports many different models"
+input_text = "The best thing about vLLM is that it supports many different models"
 input_tokens = [
     0,
     581,

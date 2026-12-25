@@ -5,9 +5,9 @@
 import pytest
 import requests
 
+from sonar.entrypoints.pooling.scoring.protocol import RerankResponse, ScoreResponse
 from tests.entrypoints.unit_tests.pooling.scoring.util import ColBERTScoringHfRunner
 from tests.utils import RemoteOpenAIServer
-from sonar.entrypoints.pooling.scoring.protocol import RerankResponse, ScoreResponse
 
 MODEL_NAME = "answerdotai/answerai-colbert-small-v1"
 COLBERT_DIM = 96

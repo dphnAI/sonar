@@ -21,7 +21,7 @@ from sonar.entrypoints.openai.chat_completion.protocol import (
     ChatCompletionToolsParam,
 )
 from sonar.entrypoints.openai.responses.protocol import ResponsesRequest
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.tool_parsers.streaming import (
     RequiredToolCallScanner,
     extract_required_tool_call_streaming,
@@ -469,7 +469,7 @@ class TestNonFunctionToolsSkipped:
 
     def test_get_json_schema_rejects_only_non_function_tools(self):
         # An empty anyOf would compile to a grammar no output can satisfy.
-        with pytest.raises(SONARValidationError, match="no function tool"):
+        with pytest.raises(SonarValidationError, match="no function tool"):
             get_json_schema_from_tools(tools=[WEB_SEARCH_TOOL], tool_choice="required")
 
 
@@ -555,7 +555,7 @@ class TestMalformedToolSchemaDefs:
             )
         ]
 
-        with pytest.raises(SONARValidationError) as exc_info:
+        with pytest.raises(SonarValidationError) as exc_info:
             get_json_schema_from_tools(tools=tools, tool_choice="required")
 
         assert exc_info.value.parameter == "tools"
@@ -581,7 +581,7 @@ class TestMalformedToolSchemaDefs:
             ),
         ]
 
-        with pytest.raises(SONARValidationError) as exc_info:
+        with pytest.raises(SonarValidationError) as exc_info:
             get_json_schema_from_tools(tools=tools, tool_choice="required")
 
         assert exc_info.value.parameter == "tools"

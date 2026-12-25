@@ -5,15 +5,15 @@ import weakref
 import pytest
 import torch
 
-from tests.models.utils import check_embeddings_close
 from sonar import LLM, PoolingParams, PoolingRequestOutput
 from sonar.config import PoolerConfig
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.outputs import PoolingOutput
 from sonar.pooling_params import LateChunkingParams
 from sonar.tasks import PoolingTask
+from tests.models.utils import check_embeddings_close
 
-MODEL_NAME = "sonar/multilingual-e5-small"
+MODEL_NAME = "vllm/multilingual-e5-small"
 
 prompt = "The chef prepared a delicious meal."
 prompt_token_ids = [0, 581, 21861, 133888, 10, 8, 150, 60744, 109911, 5, 2]
@@ -159,7 +159,7 @@ def test_nomic_late_chunking_without_special_tokens(sonar_runner):
             offsets = [(a, b) for a, b in encoded["offset_mapping"][start:end] if a < b]
             assert chunk.char_range == (offsets[0][0], offsets[-1][1])
         for rejected in ("long " * 256, "   "):
-            with pytest.raises(SONARValidationError):
+            with pytest.raises(SonarValidationError):
                 llm.encode(
                     rejected,
                     pooling_task="token_embed",
@@ -176,7 +176,7 @@ def test_late_chunking_rejects_oversized_chunk_size(llm: LLM):
     params = PoolingParams(late_chunking_params=chunk_params)
     # Exercise request validation after a mutable parameter has changed.
     chunk_params.chunk_size = 2**64
-    with pytest.raises(SONARValidationError, match="positive integer"):
+    with pytest.raises(SonarValidationError, match="positive integer"):
         llm.encode(prompt, pooling_task="token_embed", pooling_params=params, use_tqdm=False)
     assert not llm.llm_engine.has_unfinished_requests()
 

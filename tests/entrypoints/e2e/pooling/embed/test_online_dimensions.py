@@ -7,6 +7,7 @@ import openai
 import pybase64 as base64
 import pytest
 
+from sonar.entrypoints.pooling.embed.protocol import EmbeddingResponse
 from tests.conftest import HfRunner
 from tests.models.language.pooling.embed_utils import (
     float_embeddings,
@@ -14,10 +15,9 @@ from tests.models.language.pooling.embed_utils import (
 )
 from tests.models.utils import EmbedModelInfo, check_embeddings_close
 from tests.utils import ROCM_EXTRA_ARGS, RemoteOpenAIServer
-from sonar.entrypoints.pooling.embed.protocol import EmbeddingResponse
 
 MODELS = [
-    EmbedModelInfo("sonar/multilingual-e5-small", is_matryoshka=False),
+    EmbedModelInfo("vllm/multilingual-e5-small", is_matryoshka=False),
     EmbedModelInfo(
         "Snowflake/snowflake-arctic-embed-m-v1.5",
         is_matryoshka=True,

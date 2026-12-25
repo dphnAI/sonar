@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 import argparse
+import inspect
 
 import uvloop
 
@@ -26,9 +27,12 @@ class LaunchSubcommandBase(CLISubcommand):
     def add_cli_args(cls, parser: FlexibleArgumentParser) -> None:
         """Add the CLI arguments to the parser.
 
-        By default, adds the standard Sonar serving arguments.
+        By default, uses the subcommand's docstring as the description and adds
+        the standard Sonar serving arguments.
         Subclasses can override to add component-specific arguments.
         """
+        if cls.__doc__:
+            parser.description = inspect.cleandoc(cls.__doc__)
         make_arg_parser(parser)
 
     @staticmethod
@@ -37,7 +41,17 @@ class LaunchSubcommandBase(CLISubcommand):
 
 
 class RenderSubcommand(LaunchSubcommandBase):
-    """The `render` subcommand for `sonar launch`."""
+    """`sonar launch render` starts a GPU-less rendering server for preprocessing
+    and postprocessing only.
+
+    ```bash
+    sonar launch render meta-llama/Llama-3.2-1B-Instruct --port 8100
+    ```
+
+    This command reuses the standard serving parser, so model, frontend,
+    networking, and related CLI options follow the same conventions as
+    [`sonar serve`](https://sonar.dphn.ai/reference/server-arguments/).
+    """
 
     name = "render"
     help = "Launch a GPU-less rendering server (preprocessing and postprocessing only)."
@@ -79,7 +93,6 @@ class LaunchSubcommand(CLISubcommand):
             cmd_subparser = launch_subparsers.add_parser(
                 cmd_cls.name,
                 help=cmd_cls.help,
-                description=cmd_cls.help,
                 usage=f"sonar {self.name} {cmd_cls.name} [options]",
             )
             cmd_subparser.set_defaults(launch_command=cmd_cls.cmd)

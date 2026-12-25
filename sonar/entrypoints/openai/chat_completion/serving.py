@@ -62,6 +62,7 @@ from sonar.logger import init_logger
 from sonar.logprobs import Logprob
 from sonar.outputs import RequestOutput
 from sonar.parser import Parser
+from sonar.proof.http import DphnNonceError, DphnProofContext, DphnProofError, get_proof_nonce
 from sonar.renderers.chat_utils import ConversationMessage
 from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.renderers.params import ChatParams, TokenizeParams
@@ -259,10 +260,7 @@ class OpenAIServingChat(GenerateBaseServing):
         # Streaming response
         tokenizer = self.renderer.tokenizer
         assert tokenizer is not None
-        chat_template_kwargs = self.online_renderer.effective_chat_template_kwargs(request)
-        parser: Parser | None = None
-        if self.parser_cls is not None:
-            parser = self._make_parser(request, tokenizer, chat_template_kwargs)
+        parser, chat_params = self.online_renderer.prepare_parser(request)
         if (
             nonce is not None
             and not request.include_reasoning

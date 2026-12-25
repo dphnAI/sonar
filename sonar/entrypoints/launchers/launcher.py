@@ -7,13 +7,14 @@ import signal
 import socket
 import sys
 from collections import defaultdict
-from collections.abc import Generator, Iterable, MutableSequence
+from collections.abc import Callable, Generator, Iterable, MutableSequence
 from functools import partial
 from typing import Any
 
 import uvicorn
 from fastapi import FastAPI
 
+from sonar import envs
 from sonar.engine.protocol import EngineClient
 from sonar.entrypoints.common.cli_args import (
     init_parser_plugin,
@@ -46,7 +47,7 @@ _ACCEPT_DEFER_CHECKS = 5
 # The load of a worker that is not accepting (also the initial value of the
 # shared array), so it is never the least loaded.
 _NOT_ACCEPTING = 2**31 - 1
-# Teardown time EngineCore gets past the drain deadline, as in the gRPC server.
+# Teardown time EngineCore gets past the drain deadline.
 _ENGINE_TEARDOWN_S = 5.0
 
 
@@ -202,6 +203,11 @@ async def _readable(loop: asyncio.AbstractEventLoop, sock: socket.socket) -> Non
         loop.remove_reader(sock)
 
 
+def _fatal_engine_error(server: NoSignalServer) -> BaseException | None:
+    """Return the error that caused EngineCore to terminate the HTTP server."""
+    return server.fatal_engine_error
+
+
 _ROUTE_LOG_PATHS_PER_LINE = 3
 _KOBOLD_COMPACT_HIDDEN_ROUTES = {
     "/api/{v1,latest}/config/soft_prompt",
@@ -278,8 +284,6 @@ def _route_group(path: str) -> str:
         "/ping",
         "/tokenize",
         "/detokenize",
-        "/v1/tokenize",
-        "/v1/detokenize",
     }:
         return "Core"
     return "Other"
@@ -407,8 +411,7 @@ async def serve_http(
     peer_loads: tuple[MutableSequence[int], int] | None = None,
     **uvicorn_kwargs: Any,
 ):
-    """
-    Start a FastAPI app using Uvicorn, with support for custom Uvicorn config
+    """Start a FastAPI app using Uvicorn, with support for custom Uvicorn config
     options.  Supports http header limits via h11_max_incomplete_event_size and
     h11_max_header_count.
     """

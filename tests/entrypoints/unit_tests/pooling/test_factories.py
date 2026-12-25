@@ -18,7 +18,7 @@ from sonar.entrypoints.pooling.pooling.io_processor import (
 )
 from sonar.entrypoints.pooling.token_embed.serving import ServingTokenEmbedding
 from sonar.entrypoints.serve.exception_handling.register import init_exception_handler
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.pooling_params import LateChunkingParams
 
 
@@ -181,6 +181,6 @@ def test_token_embedding_keeps_model_specific_chunking_rejection():
         renderer=renderer,
         chat_template_config=chat_template_config,
     )
-    with pytest.raises(SONARValidationError, match="JinaForRanking.*late chunking"):
+    with pytest.raises(SonarValidationError, match="JinaForRanking.*late chunking"):
         processor.render({"params": PoolingParams(late_chunking_params=LateChunkingParams(2))})
     renderer.render_cmpl.assert_not_called()

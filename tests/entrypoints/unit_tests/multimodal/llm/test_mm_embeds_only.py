@@ -7,7 +7,7 @@ import pytest
 
 from sonar import LLM, SamplingParams
 from sonar.assets.image import ImageAsset
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 
 MODEL = "llava-hf/llava-1.5-7b-hf"
 PROMPT = "USER: <image>\nDescribe this image briefly.\nASSISTANT:"
@@ -46,7 +46,7 @@ def test_generate_with_embedding(llm: LLM):
 def test_raw_image_rejected(llm: LLM):
     """Raw image input is still rejected when limit=0."""
     raw_image = ImageAsset("stop_sign").pil_image
-    with pytest.raises(SONARValidationError, match=r"At most 0 image\(s\)"):
+    with pytest.raises(SonarValidationError, match=r"At most 0 image\(s\)"):
         llm.generate(
             {"prompt": PROMPT, "multi_modal_data": {"image": raw_image}},
             sampling_params=SamplingParams(max_tokens=16),

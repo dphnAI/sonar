@@ -62,7 +62,7 @@ from sonar.tokenizers.mistral import MistralTokenizer
 from sonar.transformers_utils.repo_utils import with_retry
 from sonar.utils import random_uuid
 
-MODEL_NAME = "sonar/tiny-random-LlamaForCausalLM"
+MODEL_NAME = "vllm/tiny-random-LlamaForCausalLM"
 
 
 def _merge_fake_deltas(accumulated: DeltaMessage | None, new: DeltaMessage | None) -> DeltaMessage | None:
@@ -229,7 +229,7 @@ def _make_usage_chunk(
 
 
 # ---------------------------------------------------------------------------
-# Unit tests — no running server
+# Unit tests - no running server
 # ---------------------------------------------------------------------------
 
 
@@ -1610,7 +1610,7 @@ class TestDerenderChatStreamParsed:
 
 
 # ---------------------------------------------------------------------------
-# Harmony / GPT-OSS replay — unit, no server
+# Harmony / GPT-OSS replay - unit, no server
 # ---------------------------------------------------------------------------
 
 HARMONY_MODEL = "openai/gpt-oss-20b"
@@ -1630,10 +1630,10 @@ def harmony_encode():
 
     # Pre-caches the o200k_base BPE file that openai-harmony's Rust backend
     # downloads on first use, same as the sibling suite's E2E harmony tests.
+    from sonar.entrypoints.openai.parser.harmony_utils import get_encoding
     from tests.entrypoints.unit_tests.scale_out.derender.test_derender import (
         _ensure_harmony_vocab,
     )
-    from sonar.entrypoints.openai.parser.harmony_utils import get_encoding
 
     _ensure_harmony_vocab()
     encoding = get_encoding()

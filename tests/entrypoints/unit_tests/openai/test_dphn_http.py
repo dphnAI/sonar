@@ -112,12 +112,14 @@ async def test_hidden_reasoning_rejected_before_generation_only_in_receipt_mode(
         raising=False,
     )
     monkeypatch.setattr(serving, "renderer", SimpleNamespace(tokenizer=object()), raising=False)
-    monkeypatch.setattr(serving, "_effective_chat_template_kwargs", lambda request: {})
-    monkeypatch.setattr(serving, "parser_cls", None if parser_kind == "none" else object(), raising=False)
+    parser = None
+    if parser_kind != "none":
+        parser = SimpleNamespace(reasoning_parser=object() if parser_kind == "reasoning" else None)
     monkeypatch.setattr(
         serving,
-        "_make_parser",
-        lambda *args: SimpleNamespace(reasoning_parser=object() if parser_kind == "reasoning" else None),
+        "online_renderer",
+        SimpleNamespace(prepare_parser=lambda request: (parser, None)),
+        raising=False,
     )
     render_error = serving.create_error_response("render sentinel")
     render_chat_request = AsyncMock(return_value=render_error)
@@ -314,7 +316,7 @@ async def test_realtime_websocket_cannot_bypass_proof_mode():
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     "method, path",
-    [("GET", "/v1/capacity"), ("POST", "/v1/fault_tolerance/apply"), ("GET", "/v1/fault_tolerance/status")],
+    [("POST", "/v1/fault_tolerance/apply"), ("GET", "/v1/fault_tolerance/status")],
 )
 async def test_operational_routes_pass_through_in_proof_mode(method, path):
     app = AsyncMock()

@@ -5,8 +5,8 @@ import openai
 import pytest
 import pytest_asyncio
 
-from tests.utils import RemoteOpenAIServer
 from sonar.config import ModelConfig
+from tests.utils import RemoteOpenAIServer
 
 MODEL_NAME = "Qwen/Qwen2.5-1.5B-Instruct"
 
@@ -27,6 +27,12 @@ def server():
         "bfloat16",
         "--max-model-len",
         "1024",
+        "--kv-cache-memory-bytes",
+        "1073741824",
+        "--max-num-seqs",
+        "2",
+        "--max-num-batched-tokens",
+        "512",
         "--enforce-eager",
     ]
 

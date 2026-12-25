@@ -15,7 +15,7 @@ from sonar.entrypoints.openai.chat_completion.stream_processor import (
 )
 from sonar.entrypoints.openai.responses.protocol import ResponsesRequest
 from sonar.entrypoints.openai.responses.utils import build_response_output_items
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.parser.kimi_k3 import KimiK3Parser
 from sonar.parser.parser_manager import ParserManager
 from sonar.reasoning.kimi_k3_reasoning_parser import KimiK3ReasoningParser
@@ -719,7 +719,7 @@ def test_adjust_request_required_uses_xtml_parser_not_json_guidance():
 def test_adjust_request_rejects_named_tool_choice(tool_request):
     parser = KimiK3ToolParser(_dummy_tokenizer())
 
-    with pytest.raises(SONARValidationError) as exc_info:
+    with pytest.raises(SonarValidationError) as exc_info:
         parser.adjust_request(tool_request)
 
     assert exc_info.value.parameter == "tool_choice"

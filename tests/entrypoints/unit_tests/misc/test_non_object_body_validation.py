@@ -29,7 +29,7 @@ from sonar.entrypoints.scale_out.token_in_token_out.protocol import GenerateRequ
 from sonar.entrypoints.serve.tokenize.protocol import TokenizeChatRequest
 from sonar.entrypoints.speech_to_text.transcription.protocol import TranscriptionRequest
 from sonar.entrypoints.speech_to_text.translation.protocol import TranslationRequest
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 
 pytestmark = pytest.mark.skip_global_cleanup
 
@@ -64,12 +64,12 @@ def test_request_models_reject_non_object_body(request_model, payload):
 
 def test_completion_request_still_validates_dict_bodies():
     """The guard must not swallow real field-level errors on object bodies."""
-    with pytest.raises(SONARValidationError, match="prompt"):
+    with pytest.raises(SonarValidationError, match="prompt"):
         CompletionRequest.model_validate({"model": "qwen", "prompt": ""})
 
 
 def test_tokenize_chat_request_still_validates_dict_bodies():
-    with pytest.raises(SONARValidationError, match="add_generation_prompt"):
+    with pytest.raises(SonarValidationError, match="add_generation_prompt"):
         TokenizeChatRequest.model_validate(
             {
                 "model": "qwen",
@@ -114,12 +114,12 @@ CACHE_SALT_MODELS = [
     ids=[m.__name__ for m, _ in CACHE_SALT_MODELS],
 )
 def test_request_models_reject_forbidden_cache_salt(request_model, payload):
-    with pytest.raises(SONARValidationError, match="cache_salt"):
+    with pytest.raises(SonarValidationError, match="cache_salt"):
         request_model.model_validate({**payload, "cache_salt": "/"})
 
 
 def test_request_models_reject_overlong_cache_salt():
-    with pytest.raises(SONARValidationError, match="cache_salt"):
+    with pytest.raises(SonarValidationError, match="cache_salt"):
         CompletionRequest.model_validate({"prompt": "hello", "cache_salt": "a" * 129})
 
 

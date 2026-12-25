@@ -27,18 +27,15 @@ def main():
     import sonar.entrypoints.cli.launch
     import sonar.entrypoints.cli.openai
     import sonar.entrypoints.cli.preload
-    import sonar.entrypoints.cli.run
     import sonar.entrypoints.cli.run_batch
     import sonar.entrypoints.cli.serve
     import sonar.entrypoints.cli.snapshot
-    import sonar.entrypoints.cli.tokenizer
     from sonar.entrypoints.common.startup import SONAR_SUBCMD_PARSER_EPILOG, cli_env_setup
     from sonar.utils.argparse_utils import FlexibleArgumentParser
 
     CMD_MODULES = [
         sonar.entrypoints.cli.openai,
         sonar.entrypoints.cli.serve,
-        sonar.entrypoints.cli.run,
         sonar.entrypoints.cli.launch,
         sonar.entrypoints.cli.benchmark.main,
         sonar.entrypoints.cli.collect_env,
@@ -46,7 +43,6 @@ def main():
         sonar.entrypoints.cli.preload,
         sonar.entrypoints.cli.run_batch,
         sonar.entrypoints.cli.snapshot,
-        sonar.entrypoints.cli.tokenizer,
     ]
 
     if sys.argv[1:2] != ["snapshot"]:
@@ -98,15 +94,6 @@ def main():
         args.dispatch_function(args)
     else:
         parser.print_help()
-
-
-def deprecated_main():
-    print(
-        "WARNING: The 'aphrodite' CLI will be deprecated soon. Please use 'sonar' instead.",
-        file=sys.stderr,
-        flush=True,
-    )
-    return main()
 
 
 if __name__ == "__main__":

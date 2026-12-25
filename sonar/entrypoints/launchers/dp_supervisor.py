@@ -55,8 +55,6 @@ def _devices_per_rank(args: argparse.Namespace) -> int:
 
 
 def validate_multi_port_external_lb_args(args: argparse.Namespace) -> None:
-    if getattr(args, "grpc", False):
-        raise ValueError("Error: --data-parallel-multi-port-external-lb does not support --grpc")
     if args.uds is not None:
         raise ValueError("Error: --data-parallel-multi-port-external-lb does not support --uds")
     if bool(args.ssl_keyfile) != bool(args.ssl_certfile):

@@ -70,7 +70,7 @@ def _encode_mm_metadata(
     metadata_fields_for: Callable[[str], Collection[str]] | None = None,
     include_empty: bool = False,
 ) -> dict[str, list[str | None]] | None:
-    """Serialize metadata-only subsets, or `None` if a modality has none."""
+    """Serialize metadata subsets, retaining null slots across modalities."""
     metadata_by_modality: dict[str, list[str | None]] = {}
 
     for modality, items in raw_mm_kwargs.items():
@@ -78,16 +78,13 @@ def _encode_mm_metadata(
         metadata_items = _encode_metadata_items(items, declared=declared, include_empty=include_empty)
         if include_empty and any(item is None for item in metadata_items):
             return None
-        if not any(item is not None for item in metadata_items):
-            return None
         metadata_by_modality[modality] = metadata_items
 
-    mm_metadata = (
+    return (
         metadata_by_modality
         if any(item is not None for items in metadata_by_modality.values() for item in items)
         else None
     )
-    return kwargs_data, mm_metadata
 
 
 def mm_kwargs_from_features(
@@ -204,10 +201,11 @@ def extract_mm_features(
     Returns `None` for text-only prompts. `mm_metadata` keeps the
     intersection of processed kwargs that prefill needs after EC transfer:
     fields declared as embedding metadata, plus fields marked
-    `keep_on_cpu` (for example M-RoPE grid dims). It is `None` if any
-    modality has no such fields, unless `include_empty_metadata` represents
-    those items as empty maps for an EC handoff. `mm_payload="metadata"`
-    omits `kwargs_data` and `mm_payload="none"` omits both.
+    `keep_on_cpu` (for example M-RoPE grid dims). Mixed requests retain
+    null slots unless `include_empty_metadata` encodes empty maps for an
+    EC handoff. Without any metadata the whole map is `None`.
+    `mm_payload="metadata"` omits `kwargs_data` and `mm_payload="none"`
+    omits both.
     """
     if engine_input.get("type") != "multimodal":
         return None
@@ -226,7 +224,9 @@ def extract_mm_features(
             metadata_fields_for=metadata_fields_for,
             include_empty=include_empty_metadata,
         )
-        if mm_payload == "metadata" and mm_metadata is None:
+        if mm_payload == "metadata" and (
+            mm_metadata is None or any(not any(item is not None for item in items) for items in mm_metadata.values())
+        ):
             raise ValueError(
                 "mm_payload='metadata' requires metadata for every modality "
                 "in the request. Render with mm_payload='tensors' instead."

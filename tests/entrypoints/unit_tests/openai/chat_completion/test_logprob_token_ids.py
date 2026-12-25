@@ -15,7 +15,7 @@ import pytest
 
 from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
 from sonar.entrypoints.openai.completion.protocol import CompletionRequest
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 
 MODEL_NAME = "Qwen/Qwen2.5-1.5B-Instruct"
 
@@ -51,8 +51,20 @@ def test_completion_request_decouples_top_k_from_explicit_token_ids():
     assert sampling_params.num_logprobs == 1
 
 
+def test_requests_reject_explicit_token_ids_without_logprobs():
+    with pytest.raises(SonarValidationError, match="logprobs"):
+        ChatCompletionRequest(
+            model=MODEL_NAME,
+            messages=[{"role": "user", "content": "Hello"}],
+            logprob_token_ids=[5000],
+        )
+
+    with pytest.raises(SonarValidationError, match="logprobs"):
+        CompletionRequest(model=MODEL_NAME, prompt="Hello", logprob_token_ids=[5000])
+
+
 def test_completion_rejects_explicit_token_ids_without_generated_tokens():
-    with pytest.raises(SONARValidationError, match="no output tokens are generated"):
+    with pytest.raises(SonarValidationError, match="no output tokens are generated"):
         CompletionRequest(
             model=MODEL_NAME,
             prompt="Hello",
@@ -64,7 +76,7 @@ def test_completion_rejects_explicit_token_ids_without_generated_tokens():
 
 
 def test_requests_reject_explicit_token_ids_with_beam_search():
-    with pytest.raises(SONARValidationError, match="not supported with beam search"):
+    with pytest.raises(SonarValidationError, match="not supported with beam search"):
         ChatCompletionRequest(
             model=MODEL_NAME,
             messages=[{"role": "user", "content": "Hello"}],
@@ -73,7 +85,7 @@ def test_requests_reject_explicit_token_ids_with_beam_search():
             use_beam_search=True,
         )
 
-    with pytest.raises(SONARValidationError, match="not supported with beam search"):
+    with pytest.raises(SonarValidationError, match="not supported with beam search"):
         CompletionRequest(
             model=MODEL_NAME,
             prompt="Hello",

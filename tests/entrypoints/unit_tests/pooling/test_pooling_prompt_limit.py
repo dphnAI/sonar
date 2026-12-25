@@ -23,7 +23,7 @@ from sonar.entrypoints.pooling.scoring.protocol import (
     ScoreQueriesItemsRequest,
     ScoreTextRequest,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 
 
 def _clear_envs_cache():
@@ -38,7 +38,7 @@ class TestScoringPromptLimit:
         monkeypatch.setenv("SONAR_MAX_COMPLETION_PROMPTS", "5")
         _clear_envs_cache()
 
-        with pytest.raises(SONARValidationError, match="documents list length"):
+        with pytest.raises(SonarValidationError, match="documents list length"):
             ScoreQueriesDocumentsRequest(model="m", queries=["q"], documents=["d"] * 10)
 
     def test_score_documents_within_limit(self, monkeypatch):
@@ -52,21 +52,21 @@ class TestScoringPromptLimit:
         monkeypatch.setenv("SONAR_MAX_COMPLETION_PROMPTS", "5")
         _clear_envs_cache()
 
-        with pytest.raises(SONARValidationError, match="items list length"):
+        with pytest.raises(SonarValidationError, match="items list length"):
             ScoreQueriesItemsRequest(model="m", queries=["q"], items=["d"] * 10)
 
     def test_score_text_2_rejected(self, monkeypatch):
         monkeypatch.setenv("SONAR_MAX_COMPLETION_PROMPTS", "5")
         _clear_envs_cache()
 
-        with pytest.raises(SONARValidationError, match="text_2 list length"):
+        with pytest.raises(SonarValidationError, match="text_2 list length"):
             ScoreTextRequest(model="m", text_1="q", text_2=["d"] * 10)
 
     def test_rerank_documents_rejected(self, monkeypatch):
         monkeypatch.setenv("SONAR_MAX_COMPLETION_PROMPTS", "5")
         _clear_envs_cache()
 
-        with pytest.raises(SONARValidationError, match="documents list length"):
+        with pytest.raises(SonarValidationError, match="documents list length"):
             RerankRequest(model="m", query="q", documents=["d"] * 10)
 
     def test_rerank_within_limit(self, monkeypatch):
@@ -91,14 +91,14 @@ class TestPoolingPromptLimit:
         monkeypatch.setenv("SONAR_MAX_COMPLETION_PROMPTS", "5")
         _clear_envs_cache()
 
-        with pytest.raises(SONARValidationError, match="input list length"):
+        with pytest.raises(SonarValidationError, match="input list length"):
             PoolingCompletionRequest(model="m", input=["x"] * 10)
 
     def test_token_id_lists_rejected(self, monkeypatch):
         monkeypatch.setenv("SONAR_MAX_COMPLETION_PROMPTS", "5")
         _clear_envs_cache()
 
-        with pytest.raises(SONARValidationError, match="input list length"):
+        with pytest.raises(SonarValidationError, match="input list length"):
             PoolingCompletionRequest(model="m", input=[[1]] * 10)
 
     def test_single_token_id_list_unaffected(self, monkeypatch):
@@ -140,7 +140,7 @@ class TestClassifyPromptLimit:
         monkeypatch.setenv("SONAR_MAX_COMPLETION_PROMPTS", "5")
         _clear_envs_cache()
 
-        with pytest.raises(SONARValidationError, match="input list length"):
+        with pytest.raises(SonarValidationError, match="input list length"):
             ClassificationCompletionRequest(model="m", input=["x"] * 10)
 
     def test_within_limit_accepted(self, monkeypatch):

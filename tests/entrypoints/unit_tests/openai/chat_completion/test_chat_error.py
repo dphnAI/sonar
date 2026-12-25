@@ -19,7 +19,7 @@ from sonar.entrypoints.openai.models.protocol import BaseModelPath
 from sonar.entrypoints.openai.models.serving import OpenAIServingModels
 from sonar.entrypoints.scale_out.render.serving import ServingRender
 from sonar.entrypoints.serve.engine.protocol import ErrorResponse
-from sonar.exceptions import GenerationError, SONARValidationError
+from sonar.exceptions import GenerationError, SonarValidationError
 from sonar.outputs import CompletionOutput, RequestOutput
 from sonar.renderers.hf import HfRenderer
 from sonar.renderers.online_renderer import OnlineRenderer
@@ -123,6 +123,21 @@ def _build_serving_chat(engine: AsyncLLM, monkeypatch: pytest.MonkeyPatch) -> Op
         AsyncMock(side_effect=_fake_preprocess_chat),
     )
     return serving_chat
+
+
+@pytest.mark.asyncio
+async def test_empty_messages_rejected_before_generation(monkeypatch):
+    serving_chat = OpenAIServingChat.__new__(OpenAIServingChat)
+    create_completion = AsyncMock()
+    monkeypatch.setattr(serving_chat, "_create_chat_completion", create_completion)
+    request = ChatCompletionRequest(model=MODEL_NAME, messages=[])
+
+    response = await serving_chat.create_chat_completion(request)
+
+    assert isinstance(response, ErrorResponse)
+    assert response.error.code == 400
+    assert response.error.param == "messages"
+    create_completion.assert_not_called()
 
 
 @pytest.mark.asyncio
@@ -566,7 +581,7 @@ async def test_online_renderer_rejects_mm_processor_kwargs_by_default(
     )
 
     with pytest.raises(
-        SONARValidationError,
+        SonarValidationError,
         match="Per-request mm_processor_kwargs are disabled",
     ):
         await online_renderer.preprocess_chat(
@@ -590,7 +605,7 @@ async def test_online_renderer_rejects_media_io_kwargs_by_default(mm_policy_rend
     )
 
     with pytest.raises(
-        SONARValidationError,
+        SonarValidationError,
         match="Per-request media_io_kwargs are disabled",
     ):
         await online_renderer.preprocess_chat(
@@ -611,7 +626,7 @@ def test_trust_request_mm_kwargs_opt_in_allows_overrides(mm_policy_renderer):
 def test_structural_tag_response_format_invalid(format_value):
     """Malformed structural tags should be rejected during request validation."""
     with pytest.raises(
-        SONARValidationError,
+        SonarValidationError,
         match="Invalid response_format structural_tag",
     ):
         ChatCompletionRequest(
@@ -625,7 +640,7 @@ def test_structural_tag_response_format_invalid(format_value):
 def test_batch_structural_tag_response_format_invalid(format_value):
     """Batch chat should reject malformed structural tags at request parsing."""
     with pytest.raises(
-        SONARValidationError,
+        SonarValidationError,
         match="Invalid response_format structural_tag",
     ):
         BatchChatCompletionRequest(
@@ -647,7 +662,7 @@ def test_batch_structural_tag_response_format_invalid(format_value):
 def test_structured_outputs_structural_tag_invalid(structural_tag):
     """Malformed direct structured_outputs structural tags should be rejected."""
     with pytest.raises(
-        SONARValidationError,
+        SonarValidationError,
         match="Invalid structured_outputs structural_tag",
     ):
         ChatCompletionRequest(
@@ -665,7 +680,7 @@ def test_deeply_nested_structural_tag_rejected(field):
     schema = '{"type": "array", "items": ' * 200 + "{}" + "}" * 200
     tag = f'{{"type": "structural_tag", "format": {{"type": "json_schema", "json_schema": {schema}}}}}'
     value = json.loads(tag) if field == "response_format" else {"structural_tag": tag}
-    with pytest.raises(SONARValidationError, match="nested too deeply"):
+    with pytest.raises(SonarValidationError, match="nested too deeply"):
         ChatCompletionRequest(
             model=MODEL_NAME,
             messages=[{"role": "user", "content": "hello"}],
@@ -677,7 +692,7 @@ def test_deeply_nested_structural_tag_rejected(field):
 def test_non_numeric_logprobs_rejected(field_name):
     """A non-numeric logprobs value must be a clean 400 validation error, not a
     TypeError from the mode='before' comparison (which surfaces as HTTP 500)."""
-    with pytest.raises(SONARValidationError, match=f"`{field_name}` must be an integer"):
+    with pytest.raises(SonarValidationError, match=f"`{field_name}` must be an integer"):
         ChatCompletionRequest(
             model=MODEL_NAME,
             messages=[{"role": "user", "content": "hello"}],
@@ -688,7 +703,7 @@ def test_non_numeric_logprobs_rejected(field_name):
 @pytest.mark.parametrize("field_name", ["prompt_logprobs", "top_logprobs"])
 @pytest.mark.parametrize("value", [1.5, -0.5, True, False])
 def test_non_integer_logprobs_rejected(field_name, value):
-    with pytest.raises(SONARValidationError, match=f"`{field_name}` must be an integer"):
+    with pytest.raises(SonarValidationError, match=f"`{field_name}` must be an integer"):
         ChatCompletionRequest(
             model=MODEL_NAME,
             messages=[{"role": "user", "content": "hello"}],

@@ -13,7 +13,6 @@ import pytest
 from tokenizers import AddedToken, Tokenizer, models
 from transformers import GPT2Config, TokenizersBackend
 
-from tests.tokenizers_.test_deepseek_v4 import FakeHfTokenizer
 from sonar.config import ModelConfig, SonarConfig
 from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
 from sonar.renderers.chat_utils import BaseMultiModalItemTracker

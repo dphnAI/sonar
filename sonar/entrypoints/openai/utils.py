@@ -3,7 +3,7 @@
 
 import math
 
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 
 
 def validate_integer_input(value: object, field_name: str) -> object:
@@ -13,7 +13,7 @@ def validate_integer_input(value: object, field_name: str) -> object:
     if isinstance(value, float) and math.isfinite(value) and value.is_integer():
         return value
 
-    raise SONARValidationError(
+    raise SonarValidationError(
         f"`{field_name}` must be an integer.",
         parameter=field_name,
         value=value,

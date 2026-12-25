@@ -16,7 +16,7 @@ from sonar.entrypoints.openai.responses.harmony import (
     harmony_to_response_output,
     response_previous_input_to_harmony,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 
 
 class TestResponsePreviousInputToHarmony:
@@ -94,7 +94,7 @@ class TestResponsePreviousInputToHarmony:
         """A chat-format message missing the 'role' key is invalid input."""
         chat_msg = {"content": "hello, no role here"}
 
-        with pytest.raises(SONARValidationError, match="Message has no 'role' key") as exc_info:
+        with pytest.raises(SonarValidationError, match="Message has no 'role' key") as exc_info:
             response_previous_input_to_harmony(chat_msg)
         assert exc_info.value.parameter == "input"
 
@@ -343,5 +343,5 @@ class TestHarmonyToResponseOutput:
         message = Message.from_role_and_content(Role.ASSISTANT, "some text")
         message = message.with_channel(channel)
 
-        with pytest.raises(SONARValidationError, match=f"Unknown channel: {channel}"):
+        with pytest.raises(SonarValidationError, match=f"Unknown channel: {channel}"):
             harmony_to_response_output(message, frozenset())

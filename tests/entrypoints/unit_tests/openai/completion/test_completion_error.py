@@ -22,7 +22,7 @@ from sonar.entrypoints.openai.models.serving import OpenAIServingModels
 from sonar.entrypoints.scale_out.render.serving import ServingRender
 from sonar.entrypoints.serve.engine.protocol import ErrorResponse
 from sonar.entrypoints.serve.utils.request_logger import RequestLogger
-from sonar.exceptions import GenerationError, SONARValidationError
+from sonar.exceptions import GenerationError, SonarValidationError
 from sonar.inputs.engine import tokens_input
 from sonar.logprobs import Logprob
 from sonar.outputs import CompletionOutput, RequestOutput, WeightVersionSpan
@@ -453,7 +453,11 @@ async def test_completion_weight_versions(stream: bool, opt_in: bool):
     else:
         assert isinstance(response, CompletionResponse)
         got = [choice["weight_versions"] for choice in response.model_dump()["choices"]]
-    assert got == ([expected, []] if opt_in else [None, None])
+    if opt_in:
+        assert got == [expected, []]
+    else:
+        assert len(got) == 2
+        assert all(spans is None for spans in got)
 
 
 def _build_online_renderer_for_completion(
@@ -1140,7 +1144,7 @@ def test_json_schema_response_format_missing_schema():
 def test_structural_tag_response_format_invalid(format_value):
     """Malformed structural tags should be rejected during request validation."""
     with pytest.raises(
-        SONARValidationError,
+        SonarValidationError,
         match="Invalid response_format structural_tag",
     ):
         CompletionRequest(
@@ -1155,7 +1159,7 @@ def test_structural_tag_response_format_invalid(format_value):
 def test_structured_outputs_structural_tag_invalid(structural_tag):
     """Malformed direct structured_outputs structural tags should be rejected."""
     with pytest.raises(
-        SONARValidationError,
+        SonarValidationError,
         match="Invalid structured_outputs structural_tag",
     ):
         CompletionRequest(
@@ -1250,7 +1254,7 @@ def test_logprobs_below_minus_one_rejected():
 @pytest.mark.parametrize("max_tokens", [5, 0])
 def test_beam_search_echo_logprobs_rejected(max_tokens):
     """Beam search does not compute prompt logprobs, so echo + logprobs is rejected."""
-    with pytest.raises(SONARValidationError, match="not supported with beam search"):
+    with pytest.raises(SonarValidationError, match="not supported with beam search"):
         CompletionRequest(
             model=MODEL_NAME,
             prompt="Test prompt",
@@ -1262,7 +1266,7 @@ def test_beam_search_echo_logprobs_rejected(max_tokens):
 
 
 class TestCompletionPromptListLimit:
-    """Regression tests for CVE: unbounded prompt list fan-out."""
+    """Regression tests for unbounded prompt list fan-out."""
 
     def test_scalar_prompt_allowed(self):
         request = CompletionRequest(
@@ -1397,7 +1401,7 @@ class TestCompletionPromptListLimit:
 def test_non_numeric_logprobs_rejected(field_name):
     """A non-numeric logprobs value must be a clean 400 validation error, not a
     TypeError from the mode='before' comparison (which surfaces as HTTP 500)."""
-    with pytest.raises(SONARValidationError, match=f"`{field_name}` must be an integer"):
+    with pytest.raises(SonarValidationError, match=f"`{field_name}` must be an integer"):
         CompletionRequest(
             model=MODEL_NAME,
             prompt="Test prompt",
@@ -1409,7 +1413,7 @@ def test_non_numeric_logprobs_rejected(field_name):
 @pytest.mark.parametrize("field_name", ["prompt_logprobs", "logprobs"])
 @pytest.mark.parametrize("value", [1.5, -0.5, True, False])
 def test_non_integer_logprobs_rejected(field_name, value):
-    with pytest.raises(SONARValidationError, match=f"`{field_name}` must be an integer"):
+    with pytest.raises(SonarValidationError, match=f"`{field_name}` must be an integer"):
         CompletionRequest(
             model=MODEL_NAME,
             prompt="Test prompt",

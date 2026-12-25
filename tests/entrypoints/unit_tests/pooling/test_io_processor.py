@@ -21,7 +21,7 @@ from sonar.entrypoints.pooling.types import (
     OfflineEncodeInputsContext,
     PoolingServeContext,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.renderers import TokenizeParams
 from sonar.renderers.hf import HfRenderer
 from sonar.renderers.types import ChatTemplateConfig
@@ -47,7 +47,7 @@ def renderer() -> Iterator[HfRenderer]:
 def test_rejects_untrusted_request_chat_template(renderer: HfRenderer):
     processor = PoolingIOProcessor(renderer.config, renderer, None)
     request = ChatRequestOptionsMixin(chat_template="template")
-    with pytest.raises(SONARValidationError) as exc_info:
+    with pytest.raises(SonarValidationError) as exc_info:
         processor._resolve_chat_params(request.build_chat_params())
 
     assert str(exc_info.value) == (
@@ -107,7 +107,7 @@ def test_pooling_chat_uses_current_renderer_config(renderer: HfRenderer):
 
 
 def test_rejects_mismatched_pooling_params(processor: PoolingIOProcessor):
-    with pytest.raises(SONARValidationError) as exc_info:
+    with pytest.raises(SonarValidationError) as exc_info:
         processor._params_to_seq([PoolingParams()], num_requests=2)
 
     assert str(exc_info.value) == ("The lengths of prompts (2) and params (1) must be the same.")
@@ -116,7 +116,7 @@ def test_rejects_mismatched_pooling_params(processor: PoolingIOProcessor):
 
 
 def test_rejects_mismatched_lora_requests(processor: PoolingIOProcessor):
-    with pytest.raises(SONARValidationError) as exc_info:
+    with pytest.raises(SonarValidationError) as exc_info:
         processor._lora_request_to_seq([None], num_requests=2)
 
     assert str(exc_info.value) == ("The lengths of prompts (2) and lora_request (1) must be the same.")
@@ -136,7 +136,7 @@ def test_rejects_conflicting_pooling_task(processor: PoolingIOProcessor):
         pooling_params=PoolingParams(task="classify"),
     )
 
-    with pytest.raises(SONARValidationError) as exc_info:
+    with pytest.raises(SonarValidationError) as exc_info:
         processor.get_request_factory_offline(ctx)
 
     assert str(exc_info.value) == ("You cannot overwrite param.task='classify' with pooling_task='embed'!")

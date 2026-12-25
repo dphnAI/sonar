@@ -18,7 +18,7 @@ from sonar.entrypoints.openai.responses.utils import (
     construct_input_messages,
     construct_tool_dicts,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.sampling_params import SamplingParams
 
 pytestmark = pytest.mark.skip_global_cleanup
@@ -55,7 +55,7 @@ def test_serialize_messages() -> None:
 
 @pytest.mark.parametrize("value", [True, False, 1.5, -0.5, "2"])
 def test_top_logprobs_rejects_non_integer_values(value):
-    with pytest.raises(SONARValidationError) as exc_info:
+    with pytest.raises(SonarValidationError) as exc_info:
         ResponsesRequest(input="hello", top_logprobs=value)
 
     assert exc_info.value.parameter == "top_logprobs"
@@ -253,7 +253,7 @@ def test_malformed_agent_message_rejected(content) -> None:
         "recipient": "/root/child",
         "content": content,
     }
-    with pytest.raises(SONARValidationError, match="agent_message"):
+    with pytest.raises(SonarValidationError, match="agent_message"):
         ResponsesRequest.model_validate({"input": [item]})
 
 
@@ -386,7 +386,7 @@ def test_additional_tools_satisfy_tool_choice(tool_choice, expected) -> None:
 
 def test_additional_tools_item_without_tools_list_rejected() -> None:
     item = {"type": "additional_tools", "role": "developer", "tools": "oops"}
-    with pytest.raises(SONARValidationError) as exc_info:
+    with pytest.raises(SonarValidationError) as exc_info:
         ResponsesRequest.model_validate({"input": [item]})
     assert exc_info.value.parameter == "input"
 
@@ -546,7 +546,7 @@ def test_tool_search_output_adds_undeclared_tools() -> None:
     ],
 )
 def test_tool_search_tool_conflicts_rejected(tools) -> None:
-    with pytest.raises((SONARValidationError, ValidationError)):
+    with pytest.raises((SonarValidationError, ValidationError)):
         ResponsesRequest.model_validate({"input": "hi", "tools": tools})
 
 
@@ -680,7 +680,7 @@ def test_tool_search_outputs_without_call_id_answer_calls_in_order() -> None:
     ["abc", [1, "a"], [{"type": "function", "parameters": {}}]],
 )
 def test_invalid_tool_search_output_rejected(tools) -> None:
-    with pytest.raises(SONARValidationError, match="tool_search_output"):
+    with pytest.raises(SonarValidationError, match="tool_search_output"):
         ResponsesRequest.model_validate(
             {
                 "input": [{"type": "tool_search_output", "tools": tools}],

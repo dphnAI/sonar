@@ -11,9 +11,9 @@ import requests
 from prometheus_client.parser import text_string_to_metric_families
 from transformers import AutoTokenizer
 
+from sonar import version
 from tests.conftest import LocalAssetServer
 from tests.utils import RemoteOpenAIServer
-from sonar import version
 
 MODELS = {
     "text": "TinyLlama/TinyLlama-1.1B-Chat-v1.0",

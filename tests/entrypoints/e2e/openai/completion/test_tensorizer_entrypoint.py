@@ -9,13 +9,13 @@ import pytest
 import pytest_asyncio
 import torch.cuda
 
-from tests.utils import RemoteOpenAIServer
 from sonar.engine.arg_utils import EngineArgs
 from sonar.model_executor.model_loader.tensorizer import (
     TensorizerConfig,
     tensorize_sonar_model,
 )
 from sonar.platforms import current_platform
+from tests.utils import RemoteOpenAIServer
 
 MODEL_NAME = "unsloth/llama-3.2-1b-Instruct"
 

@@ -20,7 +20,7 @@ from sonar.entrypoints.serve.tokenize.protocol import (
     TokenizerInfoResponse,
 )
 from sonar.entrypoints.serve.utils.request_logger import RequestLogger
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.inputs import TokensPrompt, tokens_input
 from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.renderers.params import apply_max_tokenize_tokens, resolve_max_tokenize_tokens
@@ -63,7 +63,7 @@ class ServingTokenization(BaseServing):
                 request.build_tok_params(self.model_config),
                 self.max_tokenize_tokens,
             )
-        except SONARValidationError as e:
+        except SonarValidationError as e:
             return self.create_error_response(str(e))
 
         request_id = f"tokenize-{self._base_request_id(raw_request)}"
@@ -147,7 +147,7 @@ class ServingTokenization(BaseServing):
                 request.build_tok_params(self.model_config),
                 self.max_tokenize_tokens,
             )
-        except SONARValidationError as e:
+        except SonarValidationError as e:
             return self.create_error_response(str(e))
 
         request_id = f"tokenize-{self._base_request_id(raw_request)}"

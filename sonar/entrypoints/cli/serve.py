@@ -66,7 +66,7 @@ def starts_headless(args: argparse.Namespace) -> bool:
     `ServeSubcommand.cmd` routes with it, after filling in the default
     `--api-server-count` (at least 1), and `validate` hands it to the frontend
     selection before that."""
-    if getattr(args, "grpc", False) or args.data_parallel_multi_port_external_lb:
+    if args.data_parallel_multi_port_external_lb:
         return False
     return args.headless or (args.api_server_count is not None and args.api_server_count < 1)
 
@@ -81,12 +81,6 @@ class ServeSubcommand(CLISubcommand):
         # If model is specified in CLI (as positional arg), it takes precedence
         if hasattr(args, "model_tag") and args.model_tag is not None:
             args.model = args.model_tag
-
-        if getattr(args, "grpc", False):
-            from sonar.entrypoints.launchers.grpc_server import serve_grpc
-
-            uvloop.run(serve_grpc(args))
-            return
 
         rust_frontend_path = envs.SONAR_RUST_FRONTEND_PATH if envs.SONAR_USE_RUST_FRONTEND else None
 

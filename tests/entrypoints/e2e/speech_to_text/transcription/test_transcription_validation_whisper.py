@@ -12,9 +12,9 @@ import pytest
 import pytest_asyncio
 import soundfile as sf
 
-from tests.utils import RemoteOpenAIServer
 from sonar.multimodal.media.audio import load_audio
 from sonar.platforms import current_platform
+from tests.utils import RemoteOpenAIServer
 
 MODEL_NAME = "openai/whisper-large-v3-turbo"
 
