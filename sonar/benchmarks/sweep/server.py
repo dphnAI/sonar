@@ -113,7 +113,7 @@ class ServerProcess:
     def _get_sonar_server_address(self) -> str:
         parser = ArgumentParser(add_help=False, allow_abbrev=False, exit_on_error=False)
         parser.add_argument("--host", default="localhost")
-        parser.add_argument("-p", "--port", type=int, default=8000)
+        parser.add_argument("-p", "--port", type=int, default=2242)
         try:
             args, _ = parser.parse_known_args(self.server_cmd)
         except ArgumentError as exc:
@@ -126,7 +126,9 @@ class ServerProcess:
 
     def is_server_ready(self, timeout: float | None = None) -> bool:
         try:
-            with self.http.get(f"{self.server_address}/health", timeout=timeout, stream=True) as response:
+            with self.http.get(
+                f"{self.server_address}/health", timeout=timeout, stream=True
+            ) as response:
                 return response.status_code == 200
         except requests.RequestException:
             return False
@@ -145,7 +147,9 @@ class ServerProcess:
                 returncode = self._server_process.returncode
                 raise RuntimeError(f"Server process crashed with return code {returncode}")
             if time.monotonic() - start_time > timeout:
-                raise TimeoutError(f"Server failed to become ready within {timeout} seconds.")
+                raise TimeoutError(
+                    f"Server failed to become ready within {timeout} seconds."
+                )
             time.sleep(poll_interval)
 
     def reset_caches(self) -> None:

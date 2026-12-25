@@ -118,7 +118,7 @@ def _build_stream(
 ) -> list[tuple[float, bytes]]:
     """Build `(delay_before_chunk, payload)` pairs for one streamed response.
 
-    `sonar bench run` always requests `stream_options.include_usage`, so a
+    `sonar bench serve` always requests `stream_options.include_usage`, so a
     choice-less usage chunk always trails the final token.
     """
     chunks = [(ttft_delay if i == 0 else itl_delay, _token_chunk(i, chat=chat)) for i in range(n_tokens)]

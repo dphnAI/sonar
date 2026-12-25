@@ -486,9 +486,13 @@ def test_get_requests_hf_dataset_with_mm_processor_args(
         (["--output-len", "64", "--prefix-repetition-output-len", "32"], 32),
     ],
 )
-def test_get_requests_prefix_repetition_output_len(argv, expected, hf_tokenizer: PreTrainedTokenizerBase) -> None:
+def test_get_requests_prefix_repetition_output_len(
+    argv, expected, hf_tokenizer: PreTrainedTokenizerBase
+) -> None:
     """--prefix-repetition-output-len > --output-len > the dataset default."""
-    args = _parse_throughput_args("--dataset-name", "prefix_repetition", "--num-prompts", "20", *argv)
+    args = _parse_throughput_args(
+        "--dataset-name", "prefix_repetition", "--num-prompts", "20", *argv
+    )
     requests = get_requests(args, hf_tokenizer)
 
     assert len(requests) == 20
@@ -503,7 +507,9 @@ def test_get_requests_prefix_repetition_output_len(argv, expected, hf_tokenizer:
         (["--output-len", "64", "--custom-output-len", "32"], 32),
     ],
 )
-def test_get_requests_custom_audio_output_len(argv, expected, hf_tokenizer: PreTrainedTokenizerBase, tmp_path) -> None:
+def test_get_requests_custom_audio_output_len(
+    argv, expected, hf_tokenizer: PreTrainedTokenizerBase, tmp_path
+) -> None:
     """--custom-output-len > --output-len for custom_audio."""
     row = {
         "prompt": "Transcribe the audio.",
@@ -523,3 +529,20 @@ def test_get_requests_custom_audio_output_len(argv, expected, hf_tokenizer: PreT
     requests = get_requests(args, hf_tokenizer)
 
     assert [r.expected_output_len for r in requests] == [expected]
+
+
+@pytest.mark.parametrize("fps", [0.5, 24.0, 60.0])
+def test_random_mm_video_encode_fps_is_forwarded(fps: float) -> None:
+    args = _parse_throughput_args("--random-mm-video-encode-fps", str(fps))
+
+    assert _to_serve_args(args).random_mm_video_encode_fps == fps
+
+
+@pytest.mark.parametrize("fps", ["0", "-1"])
+def test_random_mm_video_encode_fps_rejects_nonpositive(fps: str) -> None:
+    with pytest.raises(SystemExit):
+        _parse_throughput_args("--random-mm-video-encode-fps", fps)
+
+
+def test_random_mm_video_encode_fps_default() -> None:
+    assert _to_serve_args(_parse_throughput_args()).random_mm_video_encode_fps == 30.0

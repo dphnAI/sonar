@@ -73,3 +73,20 @@ with socket.create_connection(("127.0.0.1", int(sys.argv[1]))) as connection:
                 with contextlib.suppress(ProcessLookupError):
                     os.killpg(server._server_process.pid, signal.SIGKILL)
                 server._server_process.wait(timeout=10)
+
+
+@pytest.mark.parametrize(
+    ("options", "address"),
+    [
+        ([], "http://localhost:2242"),
+        (["--host=127.0.0.1", "--port=8123"], "http://127.0.0.1:8123"),
+        (["--host", "::1", "-p", "8123"], "http://[::1]:8123"),
+    ],
+)
+def test_server_address_parses_sonar_command(options, address):
+    server = ServerProcess(
+        ["sonar", "serve", "model", *options], [], show_stdout=False
+    )
+
+    assert server.server_address == address
+    assert server.stop() is False

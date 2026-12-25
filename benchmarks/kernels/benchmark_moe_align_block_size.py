@@ -9,13 +9,16 @@ import sonar._custom_ops as ops
 from sonar.model_executor.layers.fused_moe.moe_align_block_size import (
     moe_align_block_size,
 )
-from sonar.platforms import current_platform
 from sonar.triton_utils import triton
+from sonar.utils.torch_utils import set_random_seed
 
 
 def get_topk_ids(num_tokens: int, num_experts: int, topk: int) -> torch.Tensor:
     return torch.stack(
-        [torch.randperm(num_experts, dtype=torch.int32, device="cuda")[:topk] for _ in range(num_tokens)]
+        [
+            torch.randperm(num_experts, dtype=torch.int32, device="cuda")[:topk]
+            for _ in range(num_tokens)
+        ]
     )
 
 
@@ -23,30 +26,43 @@ def get_topk_ids(num_tokens: int, num_experts: int, topk: int) -> torch.Tensor:
 num_tokens_range = [1, 16, 256, 4096]
 num_experts_range = [16, 64, 224, 256, 280, 512]
 topk_range = [1, 2, 8]
-configs = list(itertools.product(num_tokens_range, num_experts_range, topk_range))
+ep_size_range = [1, 8]
+configs = list(
+    itertools.product(num_tokens_range, num_experts_range, topk_range, ep_size_range)
+)
 
 
 @triton.testing.perf_report(
     triton.testing.Benchmark(
-        x_names=["num_tokens", "num_experts", "topk"],
+        x_names=["num_tokens", "num_experts", "topk", "ep_size"],
         x_vals=configs,
         line_arg="provider",
         line_vals=["sonar"],
-        line_names=["Sonar"],
+        line_names=["vLLM"],
         plot_name="moe-align-block-size-performance",
         args={},
     )
 )
-def benchmark(num_tokens, num_experts, topk, provider):
+def benchmark(num_tokens, num_experts, topk, ep_size, provider):
     """Benchmark function for Triton."""
     block_size = 256
+    set_random_seed(0)
     topk_ids = get_topk_ids(num_tokens, num_experts, topk)
+
+    e_map = None
+    if ep_size != 1:
+        local_e = num_experts // ep_size
+        e_ids = torch.randperm(num_experts, device="cuda", dtype=torch.int32)[:local_e]
+        e_map = torch.full((num_experts,), -1, device="cuda", dtype=torch.int32)
+        e_map[e_ids] = torch.arange(local_e, device="cuda", dtype=torch.int32)
 
     quantiles = [0.5, 0.2, 0.8]
 
     if provider == "sonar":
         ms, min_ms, max_ms = triton.testing.do_bench(
-            lambda: moe_align_block_size(topk_ids, block_size, num_experts),
+            lambda: moe_align_block_size(
+                topk_ids, block_size, num_experts, e_map, ignore_invalid_experts=True
+            ),
             quantiles=quantiles,
         )
 
@@ -74,7 +90,7 @@ batched_configs = list(
         x_vals=batched_configs,
         line_arg="provider",
         line_vals=["sonar"],
-        line_names=["Sonar"],
+        line_names=["vLLM"],
         plot_name="batched-moe-align-block-size-performance",
         args={},
     )
@@ -86,7 +102,7 @@ def benchmark_batched(
     distribution,
     provider,
 ):
-    current_platform.seed_everything(0)
+    set_random_seed(0)
     if distribution == "uniform":
         expert_num_tokens = torch.full(
             (num_batches,),
@@ -98,12 +114,20 @@ def benchmark_batched(
         expert_num_tokens = torch.ones((num_batches,), dtype=torch.int32, device="cuda")
         expert_num_tokens[0] = max_tokens_per_batch
     else:
-        expert_num_tokens = torch.zeros((num_batches,), dtype=torch.int32, device="cuda")
+        expert_num_tokens = torch.zeros(
+            (num_batches,), dtype=torch.int32, device="cuda"
+        )
         expert_num_tokens[::8] = max_tokens_per_batch
 
-    max_num_tokens_padded = num_batches * ((max_tokens_per_batch + block_size - 1) // block_size) * block_size
+    max_num_tokens_padded = (
+        num_batches
+        * ((max_tokens_per_batch + block_size - 1) // block_size)
+        * block_size
+    )
     sorted_ids = torch.empty((max_num_tokens_padded,), dtype=torch.int32, device="cuda")
-    expert_ids = torch.empty((max_num_tokens_padded // block_size,), dtype=torch.int32, device="cuda")
+    expert_ids = torch.empty(
+        (max_num_tokens_padded // block_size,), dtype=torch.int32, device="cuda"
+    )
     num_tokens_post_pad = torch.empty((1,), dtype=torch.int32, device="cuda")
 
     quantiles = [0.5, 0.2, 0.8]

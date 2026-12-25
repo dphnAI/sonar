@@ -161,20 +161,7 @@ def get_xpu_tuning_space():
     return configs
 
 
-def get_weight_shapes(tp_size, model="deepseek-v3"):
-    if model == "glm-5.2":
-        # GLM-5.2 dense block-fp8 (N, K) shapes, already sharded for TP8.
-        return [
-            (2048, 2048),
-            (2624, 6144),
-            (3072, 6144),
-            (4096, 2048),
-            (6144, 1536),
-            (6144, 2048),
-            (512, 6144),
-            (6144, 256),
-            (128, 6144),
-        ]
+def get_weight_shapes(tp_size):
     # NOTE(HandH1998): The weight shapes only works for DeepSeek-V3.
     # Modify them, if you tune for another different model.
     # cannot TP
@@ -397,7 +384,7 @@ def main(args):
         batch_sizes = [args.batch_size]
         num_gpus = 1  # If only one batch size, use only one GPU
 
-    weight_shapes = get_weight_shapes(args.tp_size, args.model)
+    weight_shapes = get_weight_shapes(args.tp_size)
 
     batches_per_gpu = distribute_batch_sizes(batch_sizes, num_gpus)
 
@@ -430,13 +417,6 @@ Then copy to modeling/layers/quantization/utils/configs
     )
 
     parser.add_argument("--tp-size", "-tp", type=int, default=8)
-    parser.add_argument(
-        "--model",
-        type=str,
-        choices=["deepseek-v3", "glm-5.2"],
-        default="deepseek-v3",
-        help="Which model's dense weight shapes to tune. glm-5.2 shapes are pre-sharded for TP8.",
-    )
     parser.add_argument("--input-type", type=str, choices=["fp8"], default="fp8")
     parser.add_argument(
         "--out-dtype",

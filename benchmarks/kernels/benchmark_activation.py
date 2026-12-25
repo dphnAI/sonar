@@ -1,23 +1,25 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+
 # benchmark custom activation op performance
 import itertools
 
 import torch
 
 import sonar.model_executor.layers.activation  # noqa F401
-from sonar.model_executor.custom_op import CustomOp
-from sonar.platforms import current_platform
+from sonar.benchmarks.lib.utils import default_sonar_config
+from sonar.model_executor.custom_op import op_registry
 from sonar.triton_utils import triton
 from sonar.utils.argparse_utils import FlexibleArgumentParser
-from sonar.utils.torch_utils import STR_DTYPE_TO_TORCH_DTYPE
+from sonar.utils.torch_utils import STR_DTYPE_TO_TORCH_DTYPE, set_random_seed
 
-batch_size_range = [1, 16, 32, 64, 128]
-seq_len_range = [1, 16, 64, 128, 256, 512, 1024, 2048, 4096]
+batch_size_range = [1, 16, 128]
+seq_len_range = [1, 16, 64, 1024, 4096]
 intermediate_size = [3072, 9728, 12288]
 configs = list(itertools.product(batch_size_range, seq_len_range, intermediate_size))
 
 
+@default_sonar_config()
 def benchmark_activation(
     batch_size: int,
     seq_len: int,
@@ -29,18 +31,18 @@ def benchmark_activation(
     device = "cuda"
     num_tokens = batch_size * seq_len
     dim = intermediate_size
-    current_platform.seed_everything(42)
+    set_random_seed(42)
     torch.set_default_device(device)
 
     if func_name == "gelu_and_mul":
-        layer = CustomOp.op_registry[func_name](approximate="none")
+        layer = op_registry[func_name](approximate="none")
     elif func_name == "gelu_and_mul_tanh":
-        layer = CustomOp.op_registry["gelu_and_mul"](approximate="tanh")
+        layer = op_registry["gelu_and_mul"](approximate="tanh")
     elif func_name == "fatrelu_and_mul":
         threshold = 0.5
-        layer = CustomOp.op_registry[func_name](threshold)
+        layer = op_registry[func_name](threshold)
     else:
-        layer = CustomOp.op_registry[func_name]()
+        layer = op_registry[func_name]()
 
     x = torch.randn(num_tokens, dim, dtype=dtype, device=device)
     compiled_layer = torch.compile(layer.forward_native)
@@ -50,7 +52,9 @@ def benchmark_activation(
     elif provider == "compiled":
         fn = lambda: compiled_layer(x)
 
-    ms, min_ms, max_ms = triton.testing.do_bench_cudagraph(fn, quantiles=[0.5, 0.2, 0.8])
+    ms, min_ms, max_ms = triton.testing.do_bench_cudagraph(
+        fn, quantiles=[0.5, 0.2, 0.8]
+    )
     return ms, max_ms, min_ms
 
 
@@ -72,7 +76,9 @@ if __name__ == "__main__":
         ],
         default="silu_and_mul",
     )
-    parser.add_argument("--dtype", type=str, choices=["half", "bfloat16", "float"], default="bfloat16")
+    parser.add_argument(
+        "--dtype", type=str, choices=["half", "bfloat16", "float"], default="bfloat16"
+    )
     args = parser.parse_args()
     assert args
 

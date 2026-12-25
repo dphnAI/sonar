@@ -55,6 +55,7 @@ class ClientArgs(NamedTuple):
     verify_output: bool
     conversation_sampling: ConversationSampling
     request_rate: float
+    max_retries: int
 
 
 class RequestArgs(NamedTuple):
@@ -63,6 +64,33 @@ class RequestArgs(NamedTuple):
     stream: bool
     limit_min_tokens: int  # Use negative value for no limit
     limit_max_tokens: int  # Use negative value for no limit
+    timeout_sec: int
+    send_conversation_id: bool
+    headers: dict[str, str]
+
+
+def parse_custom_header(header: str) -> tuple[str, str]:
+    separators = (":", "=")
+    for separator in separators:
+        if separator in header:
+            key, value = header.split(separator, 1)
+            key = key.strip()
+            value = value.strip()
+            if key:
+                return key, value
+            break
+    raise argparse.ArgumentTypeError(
+        "Headers must be provided as 'Header-Name: value' or 'Header-Name=value'"
+    )
+
+
+def build_request_headers(
+    api_key: str | None, custom_headers: list[tuple[str, str]] | None
+) -> dict[str, str]:
+    headers = dict(custom_headers or [])
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    return headers
 
 
 class BenchmarkArgs(NamedTuple):
@@ -214,31 +242,45 @@ async def send_request(
     stream: bool = True,
     min_tokens: int | None = None,
     max_tokens: int | None = None,
+    timeout_sec: int = 120,
+    conversation_id: str | None = None,
+    headers: dict[str, str] | None = None,
 ) -> ServerResponse:
     payload = {
         "model": model,
         "messages": messages,
-        "seed": 0,
-        "temperature": 0.0,
     }
+
+    if conversation_id is not None:
+        payload["conversation_id"] = conversation_id
 
     if stream:
         payload["stream"] = True
         payload["stream_options"] = {"include_usage": False}
 
-    if min_tokens is not None:
-        payload["min_tokens"] = min_tokens
+    # if min_tokens is not None:
+    #     payload["min_tokens"] = min_tokens
 
     if max_tokens is not None:
         payload["max_tokens"] = max_tokens
 
-    headers = {"Content-Type": "application/json"}
+    request_headers = {"Content-Type": "application/json"}
+    if conversation_id is not None:
+        request_headers["X-Session-ID"] = str(conversation_id)
+    if headers is not None:
+        request_headers.update(headers)
 
     # Calculate the timeout for the request
-    timeout_sec = 120
     if max_tokens is not None:
         # Assume TPOT of 200ms and use max_tokens to determine timeout
-        timeout_sec = max(timeout_sec, int(max_tokens * 0.2))
+        token_based_timeout = int(max_tokens * 0.2)
+        if token_based_timeout > timeout_sec:
+            timeout_sec = token_based_timeout
+            logger.info(
+                "Using timeout of %ds based on max_tokens %d",
+                timeout_sec,
+                max_tokens,
+            )
     timeout = aiohttp.ClientTimeout(total=timeout_sec)
 
     valid_response = True
@@ -251,7 +293,9 @@ async def send_request(
     start_time: int = time.perf_counter_ns()
     most_recent_timestamp: int = start_time
 
-    async with session.post(url=chat_url, json=payload, headers=headers, timeout=timeout) as response:
+    async with session.post(
+        url=chat_url, json=payload, headers=request_headers, timeout=timeout
+    ) as response:
         http_status = HTTPStatus(response.status)
         if http_status == HTTPStatus.OK:
             async for chunk_bytes in response.content:
@@ -291,7 +335,8 @@ async def send_request(
             valid_response = False
             content = await response.text()
             logger.warning(
-                f"{Color.YELLOW}Received HTTP status {http_status.value} ({http_status.phrase}): {content}{Color.RESET}"
+                f"{Color.YELLOW}Received HTTP status {http_status.value} "
+                f"({http_status.phrase}): {content}{Color.RESET}"
             )
 
     if latency is None:
@@ -301,6 +346,8 @@ async def send_request(
             latency = time.perf_counter_ns() - start_time
 
     if ttft is None:
+        if stream:
+            valid_response = False
         # The response was a single chunk
         ttft = latency
 
@@ -333,7 +380,9 @@ def get_token_count(tokenizer: AutoTokenizer, text: str) -> int:
     return len(tokenizer(text, add_special_tokens=False).input_ids)
 
 
-def get_messages_token_count(tokenizer: AutoTokenizer, messages: list[dict[str, str]]) -> int:
+def get_messages_token_count(
+    tokenizer: AutoTokenizer, messages: list[dict[str, str]]
+) -> int:
     token_count = 0
     for m in messages:
         token_count += get_token_count(tokenizer, m["content"])
@@ -363,11 +412,14 @@ async def send_turn(
     # Verify that the message has only two keys, "role" and "content"
     assert len(messages[index].keys()) == 2
     assert "role" in messages[index] and "content" in messages[index]
-    assert messages[index]["role"] == "user", f"Failed on conversation ID {conv_id}, message role should be user"
+    assert messages[index]["role"] == "user", (
+        f"Failed on conversation ID {conv_id}, message role should be user"
+    )
 
     if verbose:
         print(
-            f"{Color.CYAN}Messages (conversation ID {conv_id}, {len(messages)} turns):{Color.RESET}",
+            f"{Color.CYAN}Messages (conversation ID {conv_id},"
+            f" {len(messages)} turns):{Color.RESET}",
             messages,
         )
 
@@ -377,7 +429,10 @@ async def send_turn(
 
     if len(conversation_messages) > messages_to_use:
         # The conversation contains an assistant answer for the next user prompt
-        if min_tokens == NUM_TOKENS_FROM_DATASET or max_tokens == NUM_TOKENS_FROM_DATASET:
+        if (
+            min_tokens == NUM_TOKENS_FROM_DATASET
+            or max_tokens == NUM_TOKENS_FROM_DATASET
+        ):
             # Compute number of tokens in the answer (from the input conversation)
             assistant_answer = conversation_messages[messages_to_use]
             answer_num_tokens = get_token_count(tokenizer, assistant_answer["content"])
@@ -398,6 +453,9 @@ async def send_turn(
         req_args.stream,
         min_tokens,
         max_tokens,
+        req_args.timeout_sec,
+        conversation_id=conv_id if req_args.send_conversation_id else None,
+        headers=req_args.headers,
     )
 
     if response.valid is False:
@@ -421,7 +479,9 @@ async def send_turn(
     output_num_tokens = get_token_count(tokenizer, output_content)
 
     # Prefix caching approximated cached percent
-    approx_cached_percent = 100.0 * (history_num_tokens / input_num_tokens) if input_num_tokens > 0 else 0.0
+    approx_cached_percent = (
+        100.0 * (history_num_tokens / input_num_tokens) if input_num_tokens > 0 else 0.0
+    )
 
     # Compute the correct TTFT and TPOT (based on tokens and not chunks).
     # Required because multiple output tokens may be bundled in a single chunk.
@@ -505,6 +565,25 @@ async def poisson_sleep(request_rate: float, verbose: bool = False) -> None:
     await asyncio.sleep(interval)
 
 
+async def exponential_backoff_sleep(
+    attempt_cnt: int,
+    base_rate: float = 1.0,
+    backoff_factor: float = 2.0,
+    jitter_fraction: float = 0.10,
+    verbose: bool = False,
+) -> None:
+    # Sleep with exponential backoff and jitter after a failed request.
+    backoff_delay = base_rate * (backoff_factor**attempt_cnt)
+    jittered_delay = backoff_delay * (
+        1 + np.random.uniform(-jitter_fraction, jitter_fraction)
+    )
+
+    if verbose:
+        logger.info(f"Backoff for {jittered_delay:.3f} seconds...")
+
+    await asyncio.sleep(jittered_delay)
+
+
 async def client_main(
     args: ClientArgs,
     req_args: RequestArgs,
@@ -519,8 +598,11 @@ async def client_main(
         f"{Color.CYAN}Started client {client_id}: max_num_requests={args.max_num_requests}, max_active_conversations={args.max_active_conversations}{Color.RESET}"  # noqa: E501
     )
 
-    random.seed(args.seed)
-    np.random.seed(args.seed)
+    # Set unique seed per client (each client runs in its own process)
+    # Add 1 to ensure no client uses the same seed as the main process
+    client_seed = args.seed + client_id + 1
+    random.seed(client_seed)
+    np.random.seed(client_seed)
 
     # Active conversations
     active_convs: ConversationsMap = {}
@@ -544,15 +626,27 @@ async def client_main(
         while task_queue_empty is False:
             result = None
 
-            if args.max_num_requests and num_successes + num_failures == args.max_num_requests:
-                logger.info(f"{Color.YELLOW}Client {client_id} reached request limit{Color.RESET}")
+            if (
+                args.max_num_requests
+                and num_successes + num_failures == args.max_num_requests
+            ):
+                logger.info(
+                    f"{Color.YELLOW}Client {client_id} reached "
+                    f"request limit{Color.RESET}"
+                )
                 break
 
             if stop_event.is_set():  # type: ignore
-                logger.info(f"{Color.YELLOW}Client {client_id} received a termination signal{Color.RESET}")
+                logger.info(
+                    f"{Color.YELLOW}Client {client_id} received "
+                    f"a termination signal{Color.RESET}"
+                )
                 break
 
-            while len(active_convs) < args.max_active_conversations and task_queue_empty is False:
+            while (
+                len(active_convs) < args.max_active_conversations
+                and task_queue_empty is False
+            ):
                 # Get a new conversation from the task queue
                 conv_id, messages = task_queue.get()
 
@@ -584,7 +678,9 @@ async def client_main(
                     )
 
             if len(active_convs) == 0 or task_queue_empty:
-                logger.info(f"{Color.YELLOW}Client {client_id} has no more work{Color.RESET}")
+                logger.info(
+                    f"{Color.YELLOW}Client {client_id} has no more work{Color.RESET}"
+                )
                 break
 
             # Pick an active conversation for the next request
@@ -611,55 +707,70 @@ async def client_main(
                 curr_time_sec: float = time.perf_counter()
                 time_since_last_turn: str | float = "N/A"
                 if conv_id in time_of_last_turn:
-                    time_since_last_turn = round(curr_time_sec - time_of_last_turn[conv_id], 3)
+                    time_since_last_turn = round(
+                        curr_time_sec - time_of_last_turn[conv_id], 3
+                    )
                 logger.info(
                     f"Client {client_id} using conversation ID {conv_id} (turn: {current_turn}, time since last turn [sec]: {time_since_last_turn})"  # noqa: E501
                 )
                 time_of_last_turn[conv_id] = curr_time_sec
 
-            success = True
-            try:
-                result = await send_turn(
-                    session,
-                    client_id,
-                    conv_id,
-                    messages,
-                    current_turn,
-                    tokenizer,
-                    req_args,
-                    args.print_content,
-                    args.verify_output,
-                )
-                if result is not None:
-                    result_queue.put(result)
-                else:
-                    # None means that the request failed,
-                    # and should not be added to the statistics.
-                    success = False
-                    num_failures += 1
-
-                    logger.warning(
-                        f"{Color.YELLOW}Client {client_id} - Request rejected during conversation ID {conv_id} (turn: {current_turn}){Color.RESET}"  # noqa: E501
+            success = False
+            for attempt_cnt in range(args.max_retries + 1):
+                try:
+                    exception = False
+                    result = await send_turn(
+                        session,
+                        client_id,
+                        conv_id,
+                        messages,
+                        current_turn,
+                        tokenizer,
+                        req_args,
+                        args.print_content,
+                        args.verify_output,
+                    )
+                    if result is not None:
+                        result_queue.put(result)
+                        success = True
+                        break
+                    else:
+                        logger.warning(
+                            f"{Color.YELLOW}Client {client_id} - Request rejected during conversation ID {conv_id} (turn: {current_turn}){Color.RESET}"  # noqa: E501
+                        )
+                except asyncio.exceptions.TimeoutError:
+                    exception = True
+                    logger.error(
+                        "%sClient %d - Timeout during conversation ID %s (turn: %d). "
+                        "Base timeout is %ss (set with --request-timeout-sec), but the "
+                        "effective timeout may be longer based on max_tokens. If this "
+                        "is unexpected, consider increasing the timeout or checking "
+                        "model performance.%s",
+                        Color.RED,
+                        client_id,
+                        conv_id,
+                        current_turn,
+                        req_args.timeout_sec,
+                        Color.RESET,
+                    )
+                except Exception:
+                    exception = True
+                    logger.exception(
+                        f"{Color.RED}Client {client_id} - Exception during conversation ID {conv_id} (turn: {current_turn}){Color.RESET}"  # noqa: E501
                     )
 
-                    # Remove the conversation (should not be used again)
-                    active_convs.pop(conv_id)
+                # Sleep before retry if not last attempt
+                if not success and attempt_cnt < args.max_retries:
+                    await exponential_backoff_sleep(attempt_cnt, verbose=args.verbose)
 
-            except asyncio.exceptions.TimeoutError:
+            if not success:
                 num_failures += 1
-                logger.exception(
-                    f"{Color.RED}Client {client_id} - Timeout during conversation ID {conv_id} (turn: {current_turn}){Color.RESET}"  # noqa: E501
-                )
-                break  # Exit gracefully instead of raising an error
+                # Remove the conversation (should not be used again)
+                active_convs.pop(conv_id)
+                if exception:
+                    break  # Exit gracefully instead of raising an error
 
-            except Exception:
-                num_failures += 1
-                logger.exception(
-                    f"{Color.RED}Client {client_id} - Exception during conversation ID {conv_id} (turn: {current_turn}){Color.RESET}"  # noqa: E501
-                )
-                break  # Exit gracefully instead of raising an error
-
-            if success:
+            else:
                 num_successes += 1
 
                 # Update the turns counter to include the LLM response
@@ -676,7 +787,10 @@ async def client_main(
                     # save the updated conversation (with the LLM server's answer)
                     conv_queue.put((conv_id, active_convs.pop(conv_id)))
                     if args.verbose:
-                        logger.info(f"{Color.GREEN}Client {client_id} finished conversation ID {conv_id}{Color.RESET}")
+                        logger.info(
+                            f"{Color.GREEN}Client {client_id} finished "
+                            f"conversation ID {conv_id}{Color.RESET}"
+                        )
                 else:
                     # Conversation is not finished, insert it at the back of the queue
                     conv_id_queue.appendleft(conv_id)
@@ -688,7 +802,10 @@ async def client_main(
     # Send indication that the client is done
     conv_queue.put((TERM_SIGNAL, TERM_SIGNAL))
 
-    logger.info(f"{Color.CYAN}Client {client_id} is done ({num_successes=}, {num_failures=}){Color.RESET}")
+    logger.info(
+        f"{Color.CYAN}Client {client_id} is done "
+        f"({num_successes=}, {num_failures=}){Color.RESET}"
+    )
 
 
 def worker_function(
@@ -715,12 +832,16 @@ def worker_function(
     )
 
 
-def get_client_config(args: argparse.Namespace, input_conv: ConversationsMap) -> tuple[ClientArgs, RequestArgs]:
+def get_client_config(
+    args: argparse.Namespace, input_conv: ConversationsMap
+) -> tuple[ClientArgs, RequestArgs]:
     if args.num_clients < 1:
         raise ValueError("Number of clients must be a positive number")
 
     if len(input_conv) < args.num_clients:
-        raise ValueError("Number of conversations must be equal or larger than the number of clients")
+        raise ValueError(
+            "Number of conversations must be equal or larger than the number of clients"
+        )
 
     max_req_per_client: int | None = None
     if args.max_num_requests is not None:
@@ -745,7 +866,8 @@ def get_client_config(args: argparse.Namespace, input_conv: ConversationsMap) ->
     max_active_conv_per_client = max_active_conversations // args.num_clients
     if max_active_conv_per_client < 1:
         raise ValueError(
-            f"Max active conversations {max_active_conversations} must be equal or greater than the number of clients"
+            f"Max active conversations {max_active_conversations} "
+            "must be equal or greater than the number of clients"
         )
 
     # Skip the first user turn (as part of the warmup)
@@ -763,17 +885,26 @@ def get_client_config(args: argparse.Namespace, input_conv: ConversationsMap) ->
         verify_output=args.verify_output,
         conversation_sampling=args.conversation_sampling,
         request_rate=args.request_rate,
+        max_retries=args.max_retries,
     )
 
     if args.limit_min_tokens > 0 or args.limit_max_tokens > 0:
         if args.limit_min_tokens < 1 or args.limit_max_tokens < 1:
-            raise ValueError("Invalid min/max tokens limits (both limits should be provided)")
+            raise ValueError(
+                "Invalid min/max tokens limits (both limits should be provided)"
+            )
         if args.limit_min_tokens > args.limit_max_tokens:
-            raise ValueError("Invalid min/max tokens limits (min should not be larger than max)")
+            raise ValueError(
+                "Invalid min/max tokens limits (min should not be larger than max)"
+            )
+
+    if args.request_timeout_sec <= 0:
+        raise ValueError("Request timeout must be a positive number")
 
     # Arguments for API requests
     chat_url = f"{args.url}/v1/chat/completions"
     model_name = args.served_model_name if args.served_model_name else args.model
+    headers = build_request_headers(args.api_key, args.header)
 
     req_args = RequestArgs(
         chat_url=chat_url,
@@ -781,6 +912,9 @@ def get_client_config(args: argparse.Namespace, input_conv: ConversationsMap) ->
         stream=not args.no_stream,
         limit_min_tokens=args.limit_min_tokens,
         limit_max_tokens=args.limit_max_tokens,
+        timeout_sec=args.request_timeout_sec,
+        send_conversation_id=args.send_conversation_id,
+        headers=headers,
     )
 
     return client_args, req_args
@@ -857,13 +991,16 @@ async def main_mp(
         if conv_id is TERM_SIGNAL:
             num_clients_finished += 1
             logger.info(
-                f"{Color.CYAN}{num_clients_finished} out of {bench_args.num_clients} clients finished{Color.RESET}"
+                f"{Color.CYAN}{num_clients_finished} out of "
+                f"{bench_args.num_clients} clients finished{Color.RESET}"
             )
 
             if bench_args.early_stop and not stop_event.is_set():
                 # Once one client finished, stop all other clients.
                 # there is no reason to continue the benchmark with fewer clients.
-                logger.info(f"{Color.YELLOW}Sending termination signal to clients{Color.RESET}")
+                logger.info(
+                    f"{Color.YELLOW}Sending termination signal to clients{Color.RESET}"
+                )
                 stop_event.set()
         else:
             output_conv[conv_id] = messages
@@ -901,7 +1038,9 @@ async def main_mp(
                 )
                 debug_stats.print()
 
-    logger.info(f"{Color.CYAN}All {bench_args.num_clients} clients finished{Color.RESET}")
+    logger.info(
+        f"{Color.CYAN}All {bench_args.num_clients} clients finished{Color.RESET}"
+    )
 
     # At this point all the clients finished,
     # collect results (TTFT, TPOT, etc.) from all the clients.
@@ -914,17 +1053,25 @@ async def main_mp(
 
     # Wait for all clients to finish
     for client in clients:
-        logger.info(f"{Color.CYAN}Waiting for client {client.name} (is alive: {client.is_alive()}){Color.RESET}")
+        logger.info(
+            f"{Color.CYAN}Waiting for client {client.name} "
+            f"(is alive: {client.is_alive()}){Color.RESET}"
+        )
 
-        client.join(timeout=120)
+        client.join(timeout=req_args.timeout_sec + 1)
 
         if client.is_alive():
-            logger.warning(f"{Color.YELLOW}Client {client.name} will be terminated{Color.RESET}")
+            logger.warning(
+                f"{Color.YELLOW}Client {client.name} will be terminated{Color.RESET}"
+            )
             client.terminate()
 
         exitcode = client.exitcode
         if exitcode != 0:
-            logger.error(f"{Color.RED}Client {client.name} exited with exit code {exitcode}{Color.RESET}")
+            logger.error(
+                f"{Color.RED}Client {client.name} exited "
+                f"with exit code {exitcode}{Color.RESET}"
+            )
 
     logger.info(
         f"All {bench_args.num_clients} clients exited (successfully "
@@ -969,6 +1116,7 @@ def process_statistics(
     verbose: bool,
     gen_conv_args: GenConvArgs | None = None,
     excel_output: bool = False,
+    warmup_runtime_sec: float | None = None,
 ) -> None:
     if len(client_metrics) == 0:
         logger.info("No samples to process")
@@ -981,10 +1129,14 @@ def process_statistics(
     if verbose:
         # Calculate the time between user turns in each conversation (in a new column)
         raw_data = raw_data.sort_values(by=["conversation_id", "start_time_ms"])
-        raw_data["time_between_user_turns_sec"] = raw_data.groupby("conversation_id")["start_time_ms"].diff()
+        raw_data["time_between_user_turns_sec"] = raw_data.groupby("conversation_id")[
+            "start_time_ms"
+        ].diff()
 
         # Convert milliseconds to seconds
-        raw_data["time_between_user_turns_sec"] = raw_data["time_between_user_turns_sec"] / 1000.0
+        raw_data["time_between_user_turns_sec"] = (
+            raw_data["time_between_user_turns_sec"] / 1000.0
+        )
 
     # Final raw data should be sorted by time
     raw_data = raw_data.sort_values(by=["start_time_ms"])
@@ -1025,7 +1177,9 @@ def process_statistics(
         gen_params = {
             "text_files": ", ".join(gen_conv_args.text_files),
             "input_num_turns": str(gen_conv_args.input_num_turns),
-            "input_common_prefix_num_tokens": str(gen_conv_args.input_common_prefix_num_tokens),
+            "input_common_prefix_num_tokens": str(
+                gen_conv_args.input_common_prefix_num_tokens
+            ),
             "input_prefix_num_tokens": str(gen_conv_args.input_prefix_num_tokens),
             "input_num_tokens": str(gen_conv_args.input_num_tokens),
             "output_num_tokens": str(gen_conv_args.output_num_tokens),
@@ -1056,8 +1210,13 @@ def process_statistics(
         # Convert milliseconds to seconds
         runtime_sec = runtime_sec / 1000.0
         requests_per_sec = float(len(df)) / runtime_sec
-
-        params = {"runtime_sec": runtime_sec, "requests_per_sec": requests_per_sec}
+        params = {
+            "runtime_sec": runtime_sec,
+            "requests_per_sec": requests_per_sec,
+        }
+        if warmup_runtime_sec is not None:
+            params["warmup_runtime_sec"] = warmup_runtime_sec
+            params["total_runtime_incl_warmup_sec"] = runtime_sec + warmup_runtime_sec
 
         # Generate a summary of relevant metrics (and drop irrelevant data)
         df = df.drop(columns=exclude).describe(percentiles=percentiles).transpose()
@@ -1068,7 +1227,10 @@ def process_statistics(
 
         # Print the statistics summary
         if percent > 0 or len(warmup_percentages) > 1:
-            print(f"{Color.YELLOW}Statistics summary (assuming {percent:.0%} warmup samples):{Color.RESET}")
+            print(
+                f"{Color.YELLOW}Statistics summary "
+                f"(assuming {percent:.0%} warmup samples):{Color.RESET}"
+            )
         else:
             print(f"{Color.YELLOW}Statistics summary:{Color.RESET}")
 
@@ -1088,39 +1250,49 @@ def process_statistics(
         with pd.ExcelWriter(filename, engine="xlsxwriter") as writer:
             startrow = 0
             test_params_df = pd.DataFrame([test_params])
-            test_params_df.to_excel(writer, sheet_name="Summary", index=False, startrow=startrow)
+            test_params_df.to_excel(
+                writer, sheet_name="Summary", index=False, startrow=startrow
+            )
             startrow += len(test_params_df) + 3
 
             if gen_conv_args is not None:
                 gen_params_df = pd.DataFrame([gen_params])
-                gen_params_df.to_excel(writer, sheet_name="Summary", index=False, startrow=(startrow - 1))
+                gen_params_df.to_excel(
+                    writer, sheet_name="Summary", index=False, startrow=(startrow - 1)
+                )
                 startrow += len(gen_params_df) + 3
 
             for params, df_stats in zip(params_list, df_list):
                 df_params = pd.DataFrame([params])
-                df_params.to_excel(writer, sheet_name="Summary", index=False, startrow=startrow)
+                df_params.to_excel(
+                    writer, sheet_name="Summary", index=False, startrow=startrow
+                )
                 startrow += len(df_params) + 2
-                df_stats.to_excel(writer, sheet_name="Summary", index=True, startrow=startrow)
+                df_stats.to_excel(
+                    writer, sheet_name="Summary", index=True, startrow=startrow
+                )
                 startrow += len(df_stats) + 3
 
             raw_data.to_excel(writer, sheet_name="Raw data", index=False, startrow=0)
 
-        logger.info(f"{Color.GREEN}Client metrics exported to file: {filename}{Color.RESET}")
+        logger.info(
+            f"{Color.GREEN}Client metrics exported to file: {filename}{Color.RESET}"
+        )
 
 
-async def get_server_info(url: str) -> None:
+async def get_server_info(url: str, headers: dict[str, str] | None = None) -> None:
     logger.info(f"{Color.BLUE}Collecting information from server: {url}{Color.RESET}")
     async with aiohttp.ClientSession() as session:
         # Get server version (not mandatory, "version" endpoint may not exist)
         url_version = f"{url}/version"
-        async with session.get(url_version) as response:
+        async with session.get(url_version, headers=headers) as response:
             if HTTPStatus(response.status) == HTTPStatus.OK:
                 text = await response.text()
                 logger.info(f"{Color.BLUE}Server version: {text}{Color.RESET}")
 
         # Get available models
         url_models = f"{url}/v1/models"
-        async with session.get(url_models) as response:
+        async with session.get(url_models, headers=headers) as response:
             if HTTPStatus(response.status) == HTTPStatus.OK:
                 text = await response.text()
                 logger.info(f"{Color.BLUE}Models:{Color.RESET}")
@@ -1129,7 +1301,9 @@ async def get_server_info(url: str) -> None:
                 for model in models_list:
                     model_id = model["id"]
                     max_model_len = model.get("max_model_len", "N/A")
-                    logger.info(f"{Color.BLUE}\t{model_id=}, {max_model_len=}{Color.RESET}")
+                    logger.info(
+                        f"{Color.BLUE}\t{model_id=}, {max_model_len=}{Color.RESET}"
+                    )
             else:
                 logger.info(f"{Color.RED}Failed to get models{Color.RESET}")
 
@@ -1164,7 +1338,9 @@ async def main() -> None:
         help="Seed for random number generators (default: 0)",
     )
 
-    parser.add_argument("-m", "--model", type=str, required=True, help="Path of the LLM model")
+    parser.add_argument(
+        "-m", "--model", type=str, required=True, help="Path of the LLM model"
+    )
     parser.add_argument(
         "--served-model-name",
         type=str,
@@ -1178,8 +1354,24 @@ async def main() -> None:
         "-u",
         "--url",
         type=str,
-        default="http://localhost:8000",
+        default="http://localhost:2242",
         help="Base URL for the LLM API server",
+    )
+
+    parser.add_argument(
+        "--api-key",
+        type=str,
+        default=None,
+        help="API key to send as an Authorization bearer token",
+    )
+    parser.add_argument(
+        "--header",
+        action="append",
+        type=parse_custom_header,
+        default=None,
+        metavar="KEY=VALUE",
+        help="Custom request header. Can be specified multiple times. "
+        "Accepts 'Header-Name: value' or 'Header-Name=value'.",
     )
 
     parser.add_argument(
@@ -1224,7 +1416,8 @@ async def main() -> None:
         "--no-early-stop",
         default=False,
         action="store_true",
-        help="By default, the benchmark will stop if at least one client exits. Use this flag to disable this behavior",
+        help="By default, the benchmark will stop if at least one client exits."
+        " Use this flag to disable this behavior",
     )
 
     parser.add_argument(
@@ -1254,6 +1447,16 @@ async def main() -> None:
         "Set to 0 for no delay between requests.",
     )
     parser.add_argument(
+        "--max-retries",
+        type=int,
+        default=int(os.environ.get("MULTITURN_BENCH_MAX_RETRIES", "0")),
+        help="Maximum number of retry attempts for timed-out requests. "
+        "Default is 0 (no retries). "
+        "Set to higher values to retry failed requests and maintain "
+        "fair workload distribution. "
+        "Can also be set via MULTITURN_BENCH_MAX_RETRIES environment variable.",
+    )
+    parser.add_argument(
         "--conversation-sampling",
         type=ConversationSampling,
         choices=list(ConversationSampling),
@@ -1270,6 +1473,13 @@ async def main() -> None:
         action="store_true",
         help="Verify the LLM output (compare to the answers in the input JSON file)",
     )
+    parser.add_argument(
+        "--request-timeout-sec",
+        type=int,
+        default=120,
+        help="Timeout in seconds for each API request (default: 120). "
+        "Automatically increased if max tokens imply longer decoding.",
+    )
 
     parser.add_argument(
         "--no-stream",
@@ -1279,11 +1489,33 @@ async def main() -> None:
     )
 
     parser.add_argument(
+        "--send-conversation-id",
+        default=False,
+        action="store_true",
+        help=(
+            "Inject a `conversation_id` field into each Chat Completions "
+            "payload. This is a non-standard OpenAI extension consumed by "
+            "vLLM's disaggregated multi-turn proxy "
+            "(examples/disaggregated/disaggregated_serving/"
+            "disagg_proxy_multiturn.py) to key cross-turn KV cache reuse. "
+            "Leave disabled (default) when targeting strict "
+            "OpenAI-compatible endpoints; enable when benchmarking the "
+            "disaggregated proxy."
+        ),
+    )
+
+    parser.add_argument(
         "-e",
         "--excel-output",
         default=False,
         action="store_true",
         help="Export summary to Excel file (optional)",
+    )
+    parser.add_argument(
+        "--stats-json-output",
+        type=str,
+        default=None,
+        help="Export per-request stats (ttft_ms, tpot_ms, etc.) to a JSON file",
     )
     parser.add_argument(
         "-v",
@@ -1306,6 +1538,12 @@ async def main() -> None:
         help="Ignore the first X samples as warmup (X is a percentage)."
         " A comma separated list of percentages can be used "
         "(for example: --warmup-percentages=0%%,50%%)",
+    )
+
+    parser.add_argument(
+        "--trust-remote-code",
+        action="store_true",
+        help="Trust remote code when loading the tokenizer.",
     )
 
     args = parser.parse_args()
@@ -1336,20 +1574,26 @@ async def main() -> None:
             # Sort from high to low warmup percentage
             warmup_percentages.sort()
 
-            logger.info(f"Warmup percentages (percentage of samples): {warmup_percentages}")
+            logger.info(
+                f"Warmup percentages (percentage of samples): {warmup_percentages}"
+            )
 
     except Exception:
-        raise ValueError(f"Invalid --warmup-percentage={args.warmup_percentage}") from None
+        raise ValueError(
+            f"Invalid --warmup-percentage={args.warmup_percentage}"
+        ) from None
 
+    # Set global seeds for main process
     random.seed(args.seed)
     np.random.seed(args.seed)
 
-    if not os.path.exists(args.model):
-        raise OSError(f"Path does not exist: {args.model}")
     logger.info("Loading tokenizer")
-    tokenizer = AutoTokenizer.from_pretrained(args.model)
+    tokenizer = AutoTokenizer.from_pretrained(
+        args.model, trust_remote_code=args.trust_remote_code
+    )
 
-    await get_server_info(args.url)
+    headers = build_request_headers(args.api_key, args.header)
+    await get_server_info(args.url, headers=headers)
 
     # Load the input file (either conversations of configuration file)
     logger.info(f"Reading input file: {args.input_file}")
@@ -1368,7 +1612,9 @@ async def main() -> None:
         # The input file is a configuration file
         # (type is determined by the field 'filetype')
         if "filetype" not in input_data:
-            raise Exception(f"Input file {args.input_file} is invalid (missing 'filetype')")
+            raise Exception(
+                f"Input file {args.input_file} is invalid (missing 'filetype')"
+            )
 
         logger.info(f"Using input file with filetype: {input_data['filetype']}")
 
@@ -1387,12 +1633,19 @@ async def main() -> None:
     if args.max_turns is not None:
         if args.max_turns < 1:
             raise ValueError("Max turns must be a positive number")
-        logger.info(f"{Color.PURPLE}Max turns per conversation is limited to {args.max_turns}{Color.RESET}")
+        logger.info(
+            f"{Color.PURPLE}Max turns per conversation "
+            f"is limited to {args.max_turns}{Color.RESET}"
+        )
 
     # Create benchmark configurations
     client_args, req_args = get_client_config(args, conversations)
 
-    bench_args = BenchmarkArgs(url=args.url, num_clients=args.num_clients, early_stop=not args.no_early_stop)
+    bench_args = BenchmarkArgs(
+        url=args.url, num_clients=args.num_clients, early_stop=not args.no_early_stop
+    )
+
+    warmup_runtime_sec: float | None = None
 
     # Warm-up step
     if args.warmup_step:
@@ -1400,28 +1653,64 @@ async def main() -> None:
         # max_active_conversations must be 1,
         # otherwise the clients may exit after sending a single request
         # (because the task queue is empty).
-        warmup_client_args = client_args._replace(skip_first_turn=False, max_turns=1, max_active_conversations=1)
+        warmup_client_args = client_args._replace(
+            skip_first_turn=False, max_turns=1, max_active_conversations=1
+        )
 
         # Early stop should be disabled,
         # all clients should finish their work before exiting
         warmup_bench_args = bench_args._replace(early_stop=False)
 
-        logger.info(f"{Color.PURPLE}Warmup start{Color.RESET}")
-        conversations, _ = await main_mp(warmup_client_args, req_args, warmup_bench_args, tokenizer, conversations)
-        logger.info(f"{Color.PURPLE}Warmup done{Color.RESET}")
+        logger.info("%sWarmup start%s", Color.PURPLE, Color.RESET)
+        warmup_start_ns = time.perf_counter_ns()
+        conversations, _ = await main_mp(
+            warmup_client_args, req_args, warmup_bench_args, tokenizer, conversations
+        )
+        warmup_runtime_sec = nanosec_to_sec(time.perf_counter_ns() - warmup_start_ns)
+        logger.info(
+            "%sWarmup runtime: %.3f sec (%.3f ms)%s",
+            Color.PURPLE,
+            warmup_runtime_sec,
+            warmup_runtime_sec * 1000,
+            Color.RESET,
+        )
+        logger.info("%sWarmup done%s", Color.PURPLE, Color.RESET)
 
     # Run the benchmark
-    start_time = time.perf_counter_ns()
-    client_convs, client_metrics = await main_mp(client_args, req_args, bench_args, tokenizer, conversations)
-    total_runtime_ms = nanosec_to_millisec(time.perf_counter_ns() - start_time)
+    benchmark_start_ns = time.perf_counter_ns()
+    client_convs, client_metrics = await main_mp(
+        client_args, req_args, bench_args, tokenizer, conversations
+    )
+    benchmark_runtime_sec = nanosec_to_sec(time.perf_counter_ns() - benchmark_start_ns)
 
     # Calculate requests per second
-    total_runtime_sec = total_runtime_ms / 1000.0
-    rps = len(client_metrics) / total_runtime_sec
+    requests_per_sec = len(client_metrics) / benchmark_runtime_sec
+    benchmark_runtime_ms = benchmark_runtime_sec * 1000.0
     logger.info(
-        f"{Color.GREEN}All clients finished, total runtime: {total_runtime_sec:.3f} sec"
-        f" ({total_runtime_ms:.3f} ms), requests per second: {rps:.3f}{Color.RESET}"
+        "%sAll clients finished, benchmark runtime: %.3f sec (%.3f ms), "
+        "requests per second: %.3f%s",
+        Color.GREEN,
+        benchmark_runtime_sec,
+        benchmark_runtime_ms,
+        requests_per_sec,
+        Color.RESET,
     )
+    if warmup_runtime_sec is not None:
+        total_runtime_sec = benchmark_runtime_sec + warmup_runtime_sec
+        logger.info(
+            "%sWarmup runtime: %.3f sec (%.3f ms)%s",
+            Color.GREEN,
+            warmup_runtime_sec,
+            warmup_runtime_sec * 1000,
+            Color.RESET,
+        )
+        logger.info(
+            "%sTotal runtime (including warmup): %.3f sec (%.3f ms)%s",
+            Color.GREEN,
+            total_runtime_sec,
+            total_runtime_sec * 1000,
+            Color.RESET,
+        )
 
     # Benchmark parameters
     params = {
@@ -1446,13 +1735,29 @@ async def main() -> None:
         verbose=args.verbose,
         gen_conv_args=gen_conv_args,
         excel_output=args.excel_output,
+        warmup_runtime_sec=warmup_runtime_sec,
     )
+
+    if args.stats_json_output is not None:
+        # Export per-request metrics as a JSON array for downstream analysis.
+        stats_data = [s._asdict() for s in client_metrics]
+        logger.info(
+            f"{Color.GREEN}Writing per-request stats JSON: "
+            f"{args.stats_json_output}{Color.RESET}"
+        )
+        os.makedirs(
+            os.path.dirname(os.path.abspath(args.stats_json_output)), exist_ok=True
+        )
+        with open(args.stats_json_output, "w") as f:
+            json.dump(stats_data, f, indent=2)
 
     if args.output_file is not None:
         # Write a JSON file with the updated conversations
         # The "assistant" content will contain the answers from the tested LLM
         output_data: ShareGptConversations = conversations_dict_to_list(client_convs)
-        logger.info(f"{Color.GREEN}Writing conversations file: {args.output_file}{Color.RESET}")
+        logger.info(
+            f"{Color.GREEN}Writing conversations file: {args.output_file}{Color.RESET}"
+        )
         with open(args.output_file, "w") as f:
             json.dump(output_data, f, indent=4)
 

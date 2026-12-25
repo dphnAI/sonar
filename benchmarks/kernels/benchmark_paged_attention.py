@@ -10,6 +10,7 @@ from sonar.logger import init_logger
 from sonar.platforms import current_platform
 from sonar.utils.argparse_utils import FlexibleArgumentParser
 from sonar.utils.torch_utils import (
+    set_random_seed,
     STR_DTYPE_TO_TORCH_DTYPE,
     create_kv_caches_with_random,
 )
@@ -35,7 +36,7 @@ def main(
     device: str = "cuda",
     kv_cache_dtype: str | None = None,
 ) -> None:
-    current_platform.seed_everything(seed)
+    set_random_seed(seed)
 
     scale = float(1.0 / (head_size**0.5))
     query = torch.empty(num_seqs, num_query_heads, head_size, dtype=dtype, device=device)

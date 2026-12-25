@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Tests for the `openai-responses` backend of `sonar bench run`.
+"""Tests for the `openai-responses` backend of `sonar bench serve`.
 
 The Responses stream differs from Chat Completions in ways the benchmark client
 has to get right: every SSE message is labelled with an `event:` line,

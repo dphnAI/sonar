@@ -1,16 +1,18 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+
 import time
 
 import torch
 
+from sonar.benchmarks.lib.utils import default_sonar_config
 from sonar.model_executor.layers.layernorm import RMSNorm
-from sonar.platforms import current_platform
 from sonar.utils.argparse_utils import FlexibleArgumentParser
-from sonar.utils.torch_utils import STR_DTYPE_TO_TORCH_DTYPE
+from sonar.utils.torch_utils import STR_DTYPE_TO_TORCH_DTYPE, set_random_seed
 
 
 @torch.inference_mode()
+@default_sonar_config()
 def main(
     num_tokens: int,
     hidden_size: int,
@@ -21,7 +23,7 @@ def main(
     num_warmup_iters: int = 5,
     num_iters: int = 100,
 ) -> None:
-    current_platform.seed_everything(seed)
+    set_random_seed(seed)
     torch.set_default_device("cuda")
 
     layer = RMSNorm(hidden_size).to(dtype=dtype)
@@ -32,14 +34,14 @@ def main(
     residual = torch.randn_like(x) * scale if add_residual else None
 
     def run_cuda_benchmark(num_iters: int, profile: bool = False) -> float:
-        torch.cuda.synchronize()
+        torch.accelerator.synchronize()
         if profile:
             torch.cuda.cudart().cudaProfilerStart()
         start_time = time.perf_counter()
 
         for _ in range(num_iters):
             layer(x, residual)
-        torch.cuda.synchronize()
+        torch.accelerator.synchronize()
 
         end_time = time.perf_counter()
         if profile:
@@ -64,7 +66,9 @@ if __name__ == "__main__":
     parser.add_argument("--num-tokens", type=int, default=4096)
     parser.add_argument("--hidden-size", type=int, default=8192)
     parser.add_argument("--add-residual", action="store_true")
-    parser.add_argument("--dtype", type=str, choices=["half", "bfloat16", "float"], default="half")
+    parser.add_argument(
+        "--dtype", type=str, choices=["half", "bfloat16", "float"], default="half"
+    )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--num-warmup-iters", type=int, default=5)
@@ -72,7 +76,8 @@ if __name__ == "__main__":
         "--num-iters",
         type=int,
         default=100,
-        help="Number of benchmark iterations. If --profile is set, this number is ignored",
+        help="Number of benchmark iterations. "
+        "If --profile is set, this number is ignored",
     )
 
     args = parser.parse_args()
