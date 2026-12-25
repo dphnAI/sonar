@@ -16,7 +16,6 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tests.v1.attention.utils import dense_kv_cache_views
 from tests.v1.core.utils import full_layer
 from sonar.v1.kv_cache_interface import KVCacheLayout, MLAAttentionSpec
 from sonar.v1.worker.utils import (
@@ -108,7 +107,9 @@ def test_overlaid_zeroer_dedups_segments_with_max_span():
     g1_specs = {"g1.big": make_spec(512), "g1.small": make_spec(128)}
     g2_specs = {"g2.huge": make_spec(1024)}
     groups = [
-        KVCacheGroup.from_layers({name: full_layer(spec) for name, spec in specs.items()})
+        KVCacheGroup.from_layers(
+            {name: full_layer(spec) for name, spec in specs.items()}
+        )
         for specs in (g1_specs, g2_specs)
     ]
     from sonar.config import CacheConfig

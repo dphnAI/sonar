@@ -21,9 +21,17 @@ __all__ = [
 def __getattr__(name: str) -> Any:
     if name not in __all__:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    import sonar.envs as envs
     from sonar.platforms import current_platform
 
-    impl = "amd" if current_platform.is_rocm() else "nvidia"
+    if (
+        envs.SONAR_DSV41_SM120_NATIVE
+        and current_platform.is_cuda()
+        and current_platform.is_device_capability_family(120)
+    ):
+        impl = "sm120"
+    else:
+        impl = "amd" if current_platform.is_rocm() else "nvidia"
     module = {
         "DSparkDeepseekV4ForCausalLM": f".{impl}.dspark",
         "DeepseekV41ForCausalLM": f".{impl}.vl_model",

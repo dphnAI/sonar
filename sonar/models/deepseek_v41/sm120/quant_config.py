@@ -54,6 +54,13 @@ class DeepseekV41FP8Config(Fp8Config):
             raise ValueError("deepseek_v41_fp8 requires SONAR_DSV41_SM120_NATIVE=1 on an SM120-family CUDA GPU")
         if config.get("quant_method") not in ("fp8", cls.get_name()) or config.get("moe_quant_algo"):
             raise ValueError("V4.1 native execution supports only the original block32 FP8/MXFP4 checkpoint")
+        if "expert_dtype" in config:
+            if config["expert_dtype"] != "fp4":
+                raise ValueError("V4.1 native execution requires the original MXFP4 experts")
+            # Fp8Config aliases expert_dtype to store_dtype. V4.1 stores only
+            # the experts in FP4; keep any explicit linear storage override.
+            config = config.copy()
+            del config["expert_dtype"]
         try:
             import b12x
         except ImportError as error:

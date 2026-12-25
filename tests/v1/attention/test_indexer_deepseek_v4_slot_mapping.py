@@ -42,7 +42,6 @@ from sonar.v1.kv_cache_interface import (
     get_block_table_width,
 )
 from sonar.v1.worker.utils import select_common_block_size
-from tests.v1.attention.utils import create_sonar_config
 
 DEVICE_TYPE = current_platform.device_type
 
@@ -66,7 +65,7 @@ def test_adaptive_indexer_uses_configured_max_decode_len():
         dtype=torch.bfloat16,
     )
     sonar_config = create_sonar_config(
-        model_name="sonar/tiny-random-LlamaForCausalLM",
+        model_name="vllm/tiny-random-LlamaForCausalLM",
         max_model_len=1024,
     )
     sonar_config.speculative_config = SpeculativeConfig(
@@ -167,8 +166,10 @@ def test_fused_indexer_decode_metadata(query_lens, padding):
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
 def test_indexer_draft_decode_metadata_update_is_capture_safe():
-    if not indexer_module.has_deep_gemm():
-        pytest.skip("requires DeepGEMM")
+    sm89 = indexer_module.use_sm89_dsa()
+    triton = indexer_module.use_sm120_dsa_indexer(64)
+    if not (sm89 or triton or indexer_module.has_deep_gemm()):
+        pytest.skip("requires a paged MQA indexer")
     device = torch.device(DEVICE_TYPE)
     num_reqs = 3
     seq_lens = torch.tensor([17, 33, 65], dtype=torch.int32, device=device)
@@ -178,15 +179,22 @@ def test_indexer_draft_decode_metadata_update_is_capture_safe():
     num_sms = torch.cuda.get_device_properties(device).multi_processor_count
     # SM100's paged MQA logits only take varlen rows.
     indices = torch.arange(num_reqs, dtype=torch.int32, device=device) if mqa_logits_use_mx_scales() else None
-    schedule_metadata = indexer_module.get_paged_mqa_logits_metadata(
-        torch.div(seq_lens, 16, rounding_mode="floor").unsqueeze(1),
-        64,
-        num_sms,
-        indices=indices,
-    ).clone()
+
+    def make_schedule(context_lens):
+        if sm89:
+            schedule = torch.empty((257, 2), dtype=torch.int32, device=device)
+            indexer_module.ops.sm89_paged_mqa_logits_metadata(context_lens, schedule, 1)
+            return schedule
+        if triton:
+            # The SM120 Triton fallback does not consume a schedule.
+            return torch.empty((0, 2), dtype=torch.int32, device=device)
+        return indexer_module.get_paged_mqa_logits_metadata(context_lens, 64, num_sms, indices=indices).clone()
+
+    schedule_metadata = make_schedule(torch.div(seq_lens, 16, rounding_mode="floor").unsqueeze(1))
 
     builder = object.__new__(DeepseekV32IndexerMetadataBuilder)
     builder.dcp_world_size = 1
+    builder.use_sm89_dsa = sm89
     builder.compress_ratio = 16
     builder.arange_buffer = torch.arange(num_reqs + 1, dtype=torch.int32, device=device)
     builder.kv_cache_spec = SimpleNamespace(num_states=64)
@@ -220,12 +228,8 @@ def test_indexer_draft_decode_metadata_update_is_capture_safe():
 
     expected_decode_seq_lens = torch.div(seq_lens, 16, rounding_mode="floor")
     torch.testing.assert_close(decode_seq_lens.flatten(), expected_decode_seq_lens)
-    torch.testing.assert_close(
-        schedule_metadata,
-        indexer_module.get_paged_mqa_logits_metadata(
-            expected_decode_seq_lens.unsqueeze(1), 64, num_sms, indices=indices
-        ),
-    )
+    if not triton:
+        torch.testing.assert_close(schedule_metadata, make_schedule(expected_decode_seq_lens.unsqueeze(1)))
     assert metadata.decode is not None
     assert torch.all(metadata.decode.decode_lens == 1)
     expected_slot_mapping = block_table[:, 0].to(torch.int64) * 64 + torch.tensor(
@@ -244,6 +248,7 @@ def test_indexer_draft_decode_refresh_follows_new_batch(monkeypatch, compress_ra
 
     builder = object.__new__(DeepseekV32IndexerMetadataBuilder)
     builder.dcp_world_size = 1
+    builder.use_sm89_dsa = indexer_module.use_sm89_dsa()
     builder.compress_ratio = compress_ratio
     builder.arange_buffer = torch.arange(num_reqs + 1, dtype=torch.int32, device=device)
     builder.kv_cache_spec = SimpleNamespace(block_size=64, num_states=64)
@@ -256,7 +261,7 @@ def test_indexer_draft_decode_refresh_follows_new_batch(monkeypatch, compress_ra
         seq_lens=stale(num_reqs, 1),
         decode_lens=stale(num_reqs),
         requires_padding=False,
-        schedule_metadata=stale(1),
+        schedule_metadata=stale(257, 2) if builder.use_sm89_dsa else stale(1),
         indices=stale(num_reqs),
         per_req_decode_lens=stale(num_reqs),
     )
@@ -282,6 +287,10 @@ def test_indexer_draft_decode_refresh_follows_new_batch(monkeypatch, compress_ra
     assert torch.all(decode.decode_lens == 1)
     expected_seq_lens = torch.div(seq_lens, compress_ratio, rounding_mode="floor")
     torch.testing.assert_close(decode.seq_lens.flatten(), expected_seq_lens)
+    if builder.use_sm89_dsa:
+        expected_schedule = torch.empty_like(decode.schedule_metadata)
+        indexer_module.ops.sm89_paged_mqa_logits_metadata(expected_seq_lens[:, None], expected_schedule, 1)
+        torch.testing.assert_close(decode.schedule_metadata, expected_schedule)
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")

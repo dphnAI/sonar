@@ -1150,8 +1150,8 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
         if cache_dtype == torch.uint8:
             # fp8_ds_mla UE8M0 paged path. Horizontally fused:
             #   Q side: GPT-J RoPE, zero-filling the padding head slots; the
-            #           caller supplies the padded q tensor.
-            #           An interleaved Q skips the RoPE its attention kernel owns
+            #           kernel allocates and returns the padded q tensor. An
+            #           interleaved Q skips the RoPE its attention kernel owns
             #           and keeps only the pad, which q_head_padded=0 drops
             #           too once the shard is already padded_heads wide.
             #   KV side: GPT-J RoPE + UE8M0 FP8 quant + paged cache insert.
@@ -1167,36 +1167,14 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
                 and q.shape[0] >= _Q_PAD_COPY_MIN_TOKENS
                 and not torch.cuda.is_current_stream_capturing()
             )
-            if pad_to == 0 or copy_q:
-                torch.ops._C.fused_deepseek_v4_kv_rope_insert(
-                    kv,
-                    swa_kv_cache,
-                    slot_mapping,
-                    positions,
-                    cos_sin_cache,
-                    swa_metadata.block_size,
-                    None,
-                    self.kv_mxfp8,
-                )
-                if copy_q:
-                    out = q.new_empty((q.shape[0], self.padded_heads, q.shape[2]))
-                    _pad_interleaved_q(q, out)
-                    return out
-                return q
-            q_out = torch.empty(
-                (q.shape[0], self.padded_heads, self.head_dim),
-                dtype=q.dtype,
-                device=q.device,
-            )
             q_padded = torch.ops._C.fused_deepseek_v4_qnorm_rope_kv_rope_quant_insert(
                 q,
-                q_out,
                 kv,
                 swa_kv_cache_2d,
                 slot_mapping,
                 positions,
                 cos_sin_cache,
-                pad_to,
+                0 if copy_q else pad_to,
                 self.eps,
                 swa_metadata.block_size,
                 False,  # apply_q_norm: qr is normed before wq_b
@@ -1204,7 +1182,11 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
                 not self.accepts_unnormed_unroped_query,  # apply_q_rope
                 self.accepts_unnormed_unroped_query,  # is_q_interleaved
             )
-            return q_padded
+            if copy_q:
+                out = q.new_empty((q.shape[0], self.padded_heads, q.shape[2]))
+                _pad_interleaved_q(q, out)
+                return out
+            return q if pad_to == 0 else q_padded
 
         assert not self.accepts_unnormed_unroped_query, (
             "the chunk-interleaved Q layout only pairs with a packed KV record"

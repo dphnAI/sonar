@@ -58,6 +58,10 @@ from sonar.model_executor.utils import (
     is_weights_pre_processed,
     set_weight_attrs,
 )
+from sonar.models.deepseek_v41.common.ops.engram_sm120 import (
+    create_sm120_engram_wkv,
+    sm120_engram_post,
+)
 from sonar.models.deepseek_v41.common.ops.query_quant import (
     can_fuse_query_quant,
     mxfp8_scale_bytes,

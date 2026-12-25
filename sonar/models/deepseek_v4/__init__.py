@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""DeepSeek V4 model — hardware-isolated entry point.
+"""DeepSeek V4 model - hardware-isolated entry point.
 
 The actual implementation lives under `nvidia/` and `amd/`; this module
 picks the right one for the current platform on first attribute access, so

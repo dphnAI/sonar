@@ -15,7 +15,7 @@ from transformers import TokenizersBackend
 from tests.utils import RemoteLaunchRenderServer
 from sonar import envs
 from sonar.config import ModelConfig
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.processing.context import TimingContext, profiling_media
 from sonar.multimodal.processing.inputs import ProcessorInputs
@@ -54,7 +54,9 @@ def _make_tokenizer():
         ("ocr2", (32, 16), 1, 3),
     ],
 )
-def test_image_preprocessing_budget(monkeypatch, architecture, image_size, count, view_count):
+def test_image_preprocessing_budget(
+    monkeypatch, architecture, image_size, count, view_count
+):
     tokenizer = _make_tokenizer()
     prompt = "<image>" * count
     images = [Image.new("RGB", image_size)] * count
@@ -81,18 +83,20 @@ def test_image_preprocessing_budget(monkeypatch, architecture, image_size, count
     required_bytes *= view_bytes
     limit = "SONAR_MAX_MEDIA_PREPROCESSING_BYTES"
     monkeypatch.setattr(envs, limit, required_bytes - 1)
-    with pytest.raises(SONARValidationError, match="Image preprocessing exceeds"):
+    with pytest.raises(SonarValidationError, match="Image preprocessing exceeds"):
         processor(**inputs)
     with profiling_media():
         processor(**inputs)
-    with pytest.raises(SONARValidationError, match="Image preprocessing exceeds"):
+    with pytest.raises(SonarValidationError, match="Image preprocessing exceeds"):
         processor(**inputs)
 
     monkeypatch.setattr(envs, limit, required_bytes)
     at_limit = processor(**inputs)
     monkeypatch.setattr(envs, limit, 0)
     unlimited = processor(**inputs)
-    assert len(at_limit["pixel_values"]) + len(at_limit.get("images_crop", ())) == (view_count)
+    assert len(at_limit["pixel_values"]) + len(at_limit.get("images_crop", ())) == (
+        view_count
+    )
     torch.testing.assert_close(at_limit.data, unlimited.data, rtol=0, atol=0)
 
 
@@ -182,7 +186,10 @@ def test_http_rejects_image_preprocessing_over_budget(tmp_path, ocr):
                 )
                 assert response.status_code == expected_status, response.text[:512]
                 if expected_status == 400:
-                    assert "Image preprocessing exceeds" in response.json()["error"]["message"]
+                    assert (
+                        "Image preprocessing exceeds"
+                        in response.json()["error"]["message"]
+                    )
 
 
 @pytest.fixture
@@ -283,6 +290,8 @@ def test_request_candidate_resolutions_match_engine(prompt_as_tokens):
                 mm_items=processor.info.parse_mm_data({"image": image}),
                 hf_processor_mm_kwargs={} if on_engine else kwargs,
             )
-            assert [p.length for p in result["mm_placeholders"]["image"]] == list(expected)
+            assert [p.length for p in result["mm_placeholders"]["image"]] == list(
+                expected
+            )
         results.append(result["prompt_token_ids"])
     assert results[0] == results[1]

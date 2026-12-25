@@ -15,6 +15,7 @@ from transformers import AutoModelForCausalLM, DeepseekV32Config
 from sonar import SamplingParams
 from sonar.outputs import CompletionOutput
 from sonar.platforms import current_platform
+from tests.models.utils import check_logprobs_close
 
 
 @pytest.fixture(scope="module")

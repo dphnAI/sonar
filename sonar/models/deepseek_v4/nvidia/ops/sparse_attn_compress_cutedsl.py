@@ -2235,7 +2235,6 @@ class SparseAttnCompressorCuteDSL:
         store_full_kv: bool = False,
         store_full_fp8: bool = False,
         fp8_scale: torch.Tensor | None = None,
-        compress_scratch: torch.Tensor | None = None,
     ) -> None:
         del pdl_kwargs, state_width, overlap, use_fp4_cache
         del quant_block, token_stride, scale_dim
@@ -2296,8 +2295,6 @@ class SparseAttnCompressorCuteDSL:
                 f"block_size={self.c128_compress.state_block_size}, got "
                 f"{block_size}."
             )
-        if compress_scratch is not None:
-            assert compress_scratch.shape == (num_actual, head_dim)
         compressed_kv = self.c128_compress(
             state_cache=state_cache,
             num_actual=num_actual,
@@ -2306,7 +2303,6 @@ class SparseAttnCompressorCuteDSL:
             slot_mapping=slot_mapping,
             block_table=block_table,
             head_dim=head_dim,
-            compressed_kv=compress_scratch,
         )
         if store_full_kv:
             self.c128_store_full(

@@ -1392,13 +1392,13 @@ def test_cpu_swa_builder_decode_step_reads_every_layer_type():
     """A decode step through the CPU sparse-SWA builder: build() reads a tile
     scheduler entry for every DeepSeek-V4 layer type, so the CPU override must
     return all of them (it used to miss c1a/c2a and raise KeyError)."""
-    from tests.v1.attention.test_deepseek_v4_swa_visible import BLOCK_SIZE, make_batch
-    from tests.v1.attention.utils import create_sonar_config
     from sonar.models.deepseek_v4.cpu.cpu_mla import (
         DeepseekV4CPUSparseSWAMetadataBuilder,
     )
     from sonar.v1.attention.backend import CommonAttentionMetadata
     from sonar.v1.kv_cache_interface import MLAAttentionSpec
+    from tests.v1.attention.test_deepseek_v4_swa_visible import BLOCK_SIZE, make_batch
+    from tests.v1.attention.utils import create_sonar_config
 
     device = torch.device("cpu")
     window = 8

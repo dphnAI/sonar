@@ -52,7 +52,9 @@ from sonar.utils.torch_utils import async_tensor_h2d
 from sonar.v1.attention.backends.registry import AttentionBackendEnum
 
 
-def _compute_vision_cos_sin(n_h: int, n_w: int, dim: int, theta: float) -> tuple[torch.Tensor, torch.Tensor]:
+def _compute_vision_cos_sin(
+    n_h: int, n_w: int, dim: int, theta: float
+) -> tuple[torch.Tensor, torch.Tensor]:
     inv_freq = 1.0 / (theta ** (torch.arange(0, dim, 2, dtype=torch.float32) / dim))
     hpos = torch.arange(n_h).unsqueeze(1).expand(n_h, n_w)
     wpos = torch.arange(n_w).unsqueeze(0).expand(n_h, n_w)
@@ -62,7 +64,9 @@ def _compute_vision_cos_sin(n_h: int, n_w: int, dim: int, theta: float) -> tuple
 
 
 @lru_cache(8)
-def get_vision_cos_sin(n_h: int, n_w: int, dim: int, theta: float) -> tuple[torch.Tensor, torch.Tensor]:
+def get_vision_cos_sin(
+    n_h: int, n_w: int, dim: int, theta: float
+) -> tuple[torch.Tensor, torch.Tensor]:
     return _compute_vision_cos_sin(n_h, n_w, dim, theta)
 
 
@@ -100,7 +104,9 @@ class DeepseekV4VisionAttention(nn.Module):
         # Convention from minimax_m3/siglip: compute the TP/DP choice locally
         # instead of threading a flag through every constructor.
         use_data_parallel = is_vit_use_data_parallel(config.vision_n_heads)
-        self.tp_size = 1 if use_data_parallel else get_tensor_model_parallel_world_size()
+        self.tp_size = (
+            1 if use_data_parallel else get_tensor_model_parallel_world_size()
+        )
         self.n_heads = config.vision_n_heads // self.tp_size
         self.head_dim = config.vision_dim // config.vision_n_heads
         self.hidden_size = config.vision_dim
@@ -209,7 +215,10 @@ class DeepseekV4ViT(nn.Module):
         self.rope_theta = config.vision_rope_theta
         self.patch_embed = DeepseekV4PatchEmbed(config)
         self.blocks = nn.ModuleList(
-            [DeepseekV4VisionBlock(config, prefix=f"blocks.{i}") for i in range(config.vision_n_layers)]
+            [
+                DeepseekV4VisionBlock(config, prefix=f"blocks.{i}")
+                for i in range(config.vision_n_layers)
+            ]
         )
         self.norm = DeepseekV4RMSNorm(config.vision_dim)
 
@@ -220,7 +229,9 @@ class DeepseekV4ViT(nn.Module):
             rescale_factor=1 / 255,
         )
 
-    def forward(self, patches: torch.Tensor, n_vit_h: int, n_vit_w: int) -> torch.Tensor:
+    def forward(
+        self, patches: torch.Tensor, n_vit_h: int, n_vit_w: int
+    ) -> torch.Tensor:
         x = self.patch_embed(patches)
         cos, sin = get_vision_cos_sin(n_vit_h, n_vit_w, self.rope_dim, self.rope_theta)
         cos = async_tensor_h2d(cos, x.device)
@@ -336,7 +347,9 @@ def build_packed_merge_metadata(
         offset += n_h * n_w
     if idx_list:
         merge_idx = async_tensor_h2d(torch.cat(idx_list), device)
-        merge_mask = async_tensor_h2d(torch.cat(mask_list).unsqueeze(-1), device, dtype=dtype)
+        merge_mask = async_tensor_h2d(
+            torch.cat(mask_list).unsqueeze(-1), device, dtype=dtype
+        )
     else:
         merge_idx = torch.zeros((0, r * r), dtype=torch.int64, device=device)
         merge_mask = torch.zeros((0, r * r, 1), dtype=dtype, device=device)
@@ -420,12 +433,17 @@ def encode_images(
     attn_backend = vision_model.blocks[0].attn.attn.attn_backend
     if len(vit_grid) == 1 or attn_backend != AttentionBackendEnum.FLASH_ATTN:
         return [
-            aligner(vision_model(item, h, w), h, w) for item, (h, w) in zip(patches.split(sizes), vit_grid, strict=True)
+            aligner(vision_model(item, h, w), h, w)
+            for item, (h, w) in zip(patches.split(sizes), vit_grid, strict=True)
         ]
 
     r = aligner.downsample_ratio
-    vit_metadata = vision_model.build_packed_vit_metadata(vit_grid, device=patches.device)
-    merge_metadata = build_packed_merge_metadata(vit_grid, r, device=patches.device, dtype=aligner.w1.weight.dtype)
+    vit_metadata = vision_model.build_packed_vit_metadata(
+        vit_grid, device=patches.device
+    )
+    merge_metadata = build_packed_merge_metadata(
+        vit_grid, r, device=patches.device, dtype=aligner.w1.weight.dtype
+    )
     hidden_states = vision_model.forward_packed(
         patches,
         vit_metadata["vit_cos"],
@@ -433,7 +451,9 @@ def encode_images(
         vit_metadata["cu_seqlens"],
         vit_metadata["max_seqlen"],
     )
-    rows = aligner.forward_packed(hidden_states, merge_metadata["merge_idx"], merge_metadata["merge_mask"])
+    rows = aligner.forward_packed(
+        hidden_states, merge_metadata["merge_idx"], merge_metadata["merge_mask"]
+    )
     return list(rows.split([-(-h // r) * -(-w // r) for h, w in vit_grid]))
 
 
@@ -479,7 +499,9 @@ def run_dp_sharded_vision_tower(
 
     # All-gather needs one shape on every rank; pad each rank's packed
     # output to the largest per-rank row count (computable locally).
-    max_rows = max(sum(rows_per_image[i] for i in rank_image_idxs(g)) for g in range(tp_size))
+    max_rows = max(
+        sum(rows_per_image[i] for i in rank_image_idxs(g)) for g in range(tp_size)
+    )
 
     local_embeds = [
         aligner(
@@ -505,7 +527,9 @@ def run_dp_sharded_vision_tower(
         embeds_local = torch.cat(
             [
                 embeds_local,
-                embeds_local.new_zeros((max_rows - embeds_local.shape[0], embeds_local.shape[1])),
+                embeds_local.new_zeros(
+                    (max_rows - embeds_local.shape[0], embeds_local.shape[1])
+                ),
             ],
             dim=0,
         )

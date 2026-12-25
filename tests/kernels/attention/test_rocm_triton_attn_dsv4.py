@@ -67,7 +67,7 @@ def enable_aiter_mqa(monkeypatch):
 @pytest.mark.parametrize("column_scales", [False, True], ids=["vector", "column"])
 @torch.inference_mode()
 def test_unpaged_mqa_logits_preserves_intervals_and_scale_layout(column_scales, monkeypatch, enable_aiter_mqa) -> None:
-    """The Sonar AITER dispatch honors ragged intervals and per-token scales."""
+    """The vLLM AITER dispatch honors ragged intervals and per-token scales."""
     import aiter.mqa_logits as aiter_mqa_logits
 
     from sonar._aiter_ops import rocm_aiter_ops
@@ -1808,6 +1808,7 @@ def test_dsv4_adaptive_mla_swa_metadata_graph_replay(monkeypatch) -> None:
     from sonar.v1.attention.backend import AttentionCGSupport, CommonAttentionMetadata
     from sonar.v1.attention.ops import rocm_aiter_mla_sparse as mod
     from sonar.v1.kv_cache_interface import MLAAttentionSpec
+    from tests.v1.attention.utils import create_sonar_config
 
     device = torch.device("cuda")
     num_reqs = 3
@@ -2043,6 +2044,7 @@ def test_dsv41_adaptive_mla_swa_metadata_graph_replay(monkeypatch) -> None:
     from sonar.v1.attention.backend import AttentionCGSupport, CommonAttentionMetadata
     from sonar.v1.attention.ops import rocm_aiter_mla_sparse as mod
     from sonar.v1.kv_cache_interface import MLAAttentionSpec
+    from tests.v1.attention.utils import create_sonar_config
 
     device = torch.device("cuda")
     num_reqs = 3
@@ -2928,7 +2930,6 @@ def test_sparse_mla_backend_forward_mqa_fp8_ds_mla_merged_cache() -> None:
     """ROCMAiterMLASparseImpl reads the fp8_ds_mla section of a merged cache:
     real cache writer in, forward_mqa over ragged top-k, fp32 reference."""
     import sonar._C  # noqa: F401  (registers _C_cache_ops)
-
     from sonar import _custom_ops as ops
     from sonar.v1.attention.backends.mla.rocm_aiter_mla_sparse import (
         ROCMAiterMLASparseImpl,

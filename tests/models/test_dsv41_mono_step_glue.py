@@ -6,9 +6,8 @@ replace, bit for bit over every tensor they write:
 - `draft_swa_meta`: the DSpark draft's non-causal SWA metadata of all groups in
   one launch, against `compute_token_to_req_indices` and
   `swa_decode_meta.launch` per group.
-- `draft_prepare`: `prepare_dflash_inputs` of all draft KV cache groups in one
-  launch, against one stock launch per group, in the two configurations the
-  DSpark draft runs (anchor, and non-anchor with one more query than samples).
+- `prepare_dflash_inputs`: the grouped launch against one launch per group,
+  for both the anchor and non-anchor DSpark layouts.
 
 The buffers start from a sentinel, so a launch that wrote nothing differs from
 the stock one. `StopIds` with no stop ids hands every call one cached zero
@@ -197,14 +196,13 @@ def _outputs_args(outputs: dict) -> dict:
     }
 
 
-def _group_args(outputs: dict, tables: list, i: int) -> dict:
-    block_table, block_size, block_stride = tables[i]
+def _group_args(outputs: dict, tables: list, groups: range) -> dict:
     return dict(
-        query_slot_mapping=outputs["query_slot_mapping"][i],
-        context_slot_mapping=outputs["context_slot_mapping"][i],
-        block_table=block_table,
-        block_size=block_size,
-        block_stride=block_stride,
+        query_slot_mappings=[outputs["query_slot_mapping"][i] for i in groups],
+        context_slot_mappings=[outputs["context_slot_mapping"][i] for i in groups],
+        block_tables=[tables[i][0] for i in groups],
+        block_sizes=[tables[i][1] for i in groups],
+        block_strides=[tables[i][2] for i in groups],
     )
 
 
@@ -230,7 +228,6 @@ def test_draft_prepare_groups_match_per_group_launches(num_query: int, num_sampl
     """(6, 5, anchor) is not a configuration: the sample slots of the stock
     launches overlap and race with each other."""
     import sonar.v1.worker.gpu.spec_decode.dflash.speculator as dflash
-    from sonar.models.deepseek_v41.amd.mono import draft_prepare
 
     for case in range(4):
         g = torch.Generator().manual_seed(100 + case)
@@ -253,6 +250,7 @@ def test_draft_prepare_groups_match_per_group_launches(num_query: int, num_sampl
             num_rejected=num_rejected.to(DEVICE),
             last_sampled=rand(0, 100000, (MAX_REQS,), generator=g).to(DEVICE),
             next_prefill_tokens=rand(0, 100000, (MAX_REQS,), generator=g).to(DEVICE),
+            num_cached_tokens=torch.zeros(MAX_REQS, dtype=torch.int32, device=DEVICE),
             input_temperature=torch.rand(MAX_REQS, generator=g).to(DEVICE),
             input_seeds=rand(0, 1000, (MAX_REQS,), generator=g).to(DEVICE),
             cp_rank=0,
@@ -279,20 +277,14 @@ def test_draft_prepare_groups_match_per_group_launches(num_query: int, num_sampl
 
         stock, fused = _prepare_outputs(num_samples), _prepare_outputs(num_samples)
         for i in range(NUM_GROUPS):
-            dflash.prepare_dflash_inputs(**shared, **_outputs_args(stock), **_group_args(stock, tables, i))
-        groups = [_group_args(fused, tables, i) for i in range(NUM_GROUPS)]
-        assert draft_prepare.prepare_groups({**shared, **_outputs_args(fused)}, groups), (
-            "the fused launch declined a plain batch"
-        )
+            dflash.prepare_dflash_inputs(**shared, **_outputs_args(stock), **_group_args(stock, tables, range(i, i + 1)))
+        dflash.prepare_dflash_inputs(**shared, **_outputs_args(fused), **_group_args(fused, tables, range(NUM_GROUPS)))
         torch.accelerator.synchronize()
 
         want, got = _flat(stock), _flat(fused)
         assert (want["input_ids"] != SENTINEL).any()  # the stock wrote
         for name in want:
             assert torch.equal(want[name], got[name]), (case, name)
-
-    # one group is left to the per-group launches
-    assert not draft_prepare.prepare_groups({**shared, **_outputs_args(fused)}, groups[:1])
 
 
 # ---------------------------------------------------------------- zst

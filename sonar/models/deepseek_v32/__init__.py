@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 
 from sonar.platforms import current_platform
 
-if current_platform.is_cuda():
+if TYPE_CHECKING or current_platform.is_cuda():
     from .nvidia.glm53_decode import GlmMoeDsaForCausalLM
     from .nvidia.model import DeepseekV32ForCausalLM
     from .nvidia.mtp import DeepseekV32MTP

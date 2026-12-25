@@ -18,7 +18,8 @@ from sonar.utils.b12x import (
     set_b12x_preparation_provider,
 )
 from sonar.v1.attention.backend import MultipleOf
-from sonar.v1.kv_cache_interface import CircularBufferSpec
+from sonar.v1.core.single_type_kv_cache_manager import CircularBufferManager
+from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheLayerConfig
 
 from .sparse_mla import DeepseekV41B12xBackend
 
@@ -109,8 +110,8 @@ class CompressorStateCache(nn.Module, AttentionLayerBase):
     def bind_kv_cache(self, cache):
         self.kv_cache = cache.view(cache.shape[0], -1)
 
-    def get_kv_cache_spec(self, config):
-        return CircularBufferSpec(
+    def get_kv_cache_config(self, config) -> KVCacheLayerConfig:
+        spec = AttentionSpec(
             block_size=self.block_size,
             num_kv_heads=1,
             head_size=1024,
@@ -118,6 +119,9 @@ class CompressorStateCache(nn.Module, AttentionLayerBase):
             dtype=torch.float32,
             dcp_sharded=False,
             max_tp_shards=1,
+        )
+        return CircularBufferManager.layer_config(
+            spec, resume_catchup="decode", compression_ratio=2
         )
 
     def get_attn_backend(self):

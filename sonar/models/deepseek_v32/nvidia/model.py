@@ -115,10 +115,8 @@ class DeepseekV32DecoderLayer(torch.nn.Module):
         self.input_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.post_attention_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.routed_scaling_factor = getattr(config, "routed_scaling_factor", 1.0)
-        self.use_sequence_parallel_moe = (
-            parallel_config.use_sequence_parallel_moe
-            and parallel_config.pipeline_parallel_size == 1
-            and isinstance(self.mlp, DeepseekV2MoE)
+        self.use_sequence_parallel_moe = parallel_config.use_sequence_parallel_moe and isinstance(
+            self.mlp, DeepseekV2MoE
         )
         self.tp_size = parallel_config.tensor_parallel_size
 
@@ -432,7 +430,7 @@ class DeepseekV32Model(torch.nn.Module):
 
 
 class DeepseekV32ForCausalLM(DeepseekV2ForCausalLM):
-    """DSA causal LM — DeepSeek V2/V3 orchestration with the DSA backbone.
+    """DSA causal LM - DeepSeek V2/V3 orchestration with the DSA backbone.
 
     Serves DeepSeek V3.2 and any architecture reusing DSA (e.g. GLM-5.2).
     """

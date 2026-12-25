@@ -6,7 +6,6 @@ import torch
 import torch.nn as nn
 from transformers import DeepseekV2Config, DeepseekV3Config
 
-import sonar.envs as envs
 from sonar.compilation.breakable_cudagraph import eager_break_during_capture
 from sonar.config import CacheConfig, CUDAGraphMode, SonarConfig
 from sonar.distributed import get_tensor_model_parallel_world_size
@@ -20,6 +19,7 @@ from sonar.model_executor.layers.attention.kv_transfer_utils import (
 from sonar.model_executor.layers.layernorm import LayerNorm, RMSNorm
 from sonar.model_executor.layers.linear import (
     ColumnParallelLinear,
+    DCPGroupColumnParallelLinear,
     ReplicatedLinear,
     RowParallelLinear,
 )
@@ -34,6 +34,7 @@ from sonar.model_executor.layers.sparse_attn_indexer import (
 from sonar.model_executor.models.deepseek_v2 import (
     DeepSeekV2FusedQkvAProjLinear,
     DeepseekV32IndexerCache,
+    get_mla_q_proj_cls,
     yarn_get_mscale,
 )
 from sonar.model_executor.models.utils import (
@@ -55,10 +56,6 @@ if TYPE_CHECKING:
     from sonar.model_executor.layers.attention.mla_attention import MLACommonMetadata
     from sonar.v1.attention.backends.mla.index_group import (
         SparseMLAIndexGroupBuilder,
-    )
-    from sonar.v1.attention.backends.mla.sm89_mla_sparse import (
-        Sm89MLASparseImpl,
-        Sm89MLASparseMetadata,
     )
 
 
@@ -200,18 +197,8 @@ class DeepseekV32Attention(MLAAttention):
                 topk_indices_buffer,
                 prefix=f"{prefix}.indexer",
             )
-        # Preserve the explicit environment override of the parallel config.
-        qrep_requested = (
-            envs.SONAR_DCP_Q_REPLICATE
-            if envs.is_set("SONAR_DCP_Q_REPLICATE")
-            else bool(sonar_config.parallel_config.dcp_q_replicate)
-        )
-        qrep_enabled = (
-            qrep_requested
-            and sonar_config.parallel_config.decode_context_parallel_size > 1
-            and sonar_config.parallel_config.prefill_context_parallel_size <= 1
-        )
 
+        parallel_config = sonar_config.parallel_config
         super().__init__(
             num_heads=num_local_heads,
             scale=scaling,
@@ -221,7 +208,6 @@ class DeepseekV32Attention(MLAAttention):
             q_lora_rank=q_lora_rank,
             kv_lora_rank=kv_lora_rank,
             kv_b_proj=kv_b_proj,
-            dcp_q_replicate=qrep_enabled,
             cache_config=cache_config,
             quant_config=quant_config,
             prefix=f"{prefix}.attn",
@@ -237,7 +223,6 @@ class DeepseekV32Attention(MLAAttention):
             and (sonar_config.parallel_config.decode_context_parallel_size == 1 or not skip_topk_layers),
         )
 
-        parallel_config = sonar_config.parallel_config
         self.sequence_parallel_moe = current_platform.is_cuda() and parallel_config.use_sequence_parallel_moe
         self.num_local_heads = num_local_heads
         self.use_sp_shardq = (
@@ -248,7 +233,6 @@ class DeepseekV32Attention(MLAAttention):
             and parallel_config.decode_context_parallel_size == 1
             and sonar_config.attention_config.hisparse_config is None
         )
-        self.num_query_heads = num_heads if self.use_sp_shardq else num_local_heads
         if indexer is not None:
             indexer.k_cache.use_sp_shardq = self.use_sp_shardq
         self.qk_head_dim = qk_head_dim
@@ -279,7 +263,7 @@ class DeepseekV32Attention(MLAAttention):
             prefix=f"{prefix}.fused_qkv_a_proj",
         )
         self.q_a_layernorm = RMSNorm(q_lora_rank, eps=config.rms_norm_eps)
-        q_proj_cls = DCPGroupColumnParallelLinear if qrep_enabled else ColumnParallelLinear
+        q_proj_cls = get_mla_q_proj_cls(parallel_config, cuda_only=True)
         self.q_b_proj = q_proj_cls(
             q_lora_rank,
             num_heads * qk_head_dim,
@@ -288,7 +272,8 @@ class DeepseekV32Attention(MLAAttention):
             prefix=f"{prefix}.q_b_proj",
             disable_tp=self.use_sp_shardq,
         )
-        self.num_query_heads = num_local_heads * (self.q_b_proj.group_size if qrep_enabled else 1)
+        self.dcp_q_replicate = getattr(self.q_b_proj, "qrep_active", False)
+        self.num_query_heads = self.q_b_proj.output_size_per_partition // qk_head_dim
         self.kv_a_layernorm = RMSNorm(kv_lora_rank, eps=config.rms_norm_eps)
 
         self.o_proj = RowParallelLinear(
@@ -491,12 +476,20 @@ class DeepseekV32Attention(MLAAttention):
             )
 
         q = self.q_b_proj(q_c)[0].view(-1, self.num_query_heads, self.qk_head_dim)
+        weight = self.W_UK_T_sp if sequence_parallel else self.W_UK_T
+        if self.dcp_q_replicate:
+            shardq = getattr(layer_attn_metadata, "shardq", None)
+            if shardq is not None and shardq.gathered_context is not None:
+                assert isinstance(self.q_b_proj, DCPGroupColumnParallelLinear)
+                q = self.q_b_proj._local_view(q)
+            else:
+                weight = self.W_UK_T_dcp_qrep
+                assert weight is not None
         if self.use_sp_shardq and not sequence_parallel:
             start = get_tp_group().rank_in_group * self.num_local_heads
             q = q[:, start : start + self.num_local_heads]
         q_nope, q_pe = q.split([self.qk_nope_head_dim, self.qk_rope_head_dim], dim=-1)
         if prepare_mqa_query:
-            weight = self.W_UK_T_sp if sequence_parallel else self.W_UK_T
             ql_nope = torch.bmm(q_nope.transpose(0, 1), weight).transpose(0, 1)
         else:
             ql_nope = q_nope
@@ -630,10 +623,10 @@ class DeepseekV32Attention(MLAAttention):
         if not sequence_parallel and self._use_sparse_mha(attn_metadata):
             assert kv_c is not None and k_pe is not None
             mha_q_pe = self.rotary_emb(positions, q_pe)[0] if mqa_q.dtype != q_pe.dtype else mqa_q
-            if self.dcp_q_replicate:
-                q_nope = self.q_b_proj._local_view(q_nope)
-                mha_q_pe = self.q_b_proj._local_view(mha_q_pe)
             mha_q = torch.cat((q_nope, mha_q_pe), dim=-1)
+            if self.dcp_q_replicate and mha_q.shape[1] != self.num_local_heads:
+                assert isinstance(self.q_b_proj, DCPGroupColumnParallelLinear)
+                mha_q = self.q_b_proj._local_view(mha_q)
             self.forward_impl(
                 mha_q,
                 kv_c,
@@ -690,7 +683,7 @@ class DeepseekV32Attention(MLAAttention):
         attn_metadata: "MLACommonMetadata",
     ) -> torch.Tensor:
         """Run sparse MQA, merging the context-parallel partial outputs."""
-        shardq = attn_metadata.shardq
+        shardq = getattr(attn_metadata, "shardq", None)
         sequence_parallel = shardq is not None and shardq.sequence_parallel
         gathered_context = None if shardq is None else shardq.gathered_context
         mqa_metadata = attn_metadata
@@ -703,11 +696,12 @@ class DeepseekV32Attention(MLAAttention):
             # A DCP ShardQ step exchanges the local heads' query (shard_q)
             # instead of gathering it.
             if gathered_context is None:
-                assert self.dcp_manager is not None
                 if isinstance(mqa_q_arg, tuple):
                     mqa_q_arg = torch.cat(mqa_q_arg, dim=-1)
-                assert self.dcp_manager.query_gather is not None
-                mqa_q_arg = self.dcp_manager.query_gather(mqa_q_arg)
+                if not self.dcp_q_replicate:
+                    assert self.dcp_manager is not None
+                    assert self.dcp_manager.query_gather is not None
+                    mqa_q_arg = self.dcp_manager.query_gather(mqa_q_arg)
         if shardq is not None:
             decode_out = None
             if sequence_parallel:

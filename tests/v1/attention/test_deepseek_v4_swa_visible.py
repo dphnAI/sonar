@@ -30,6 +30,7 @@ from sonar.v1.attention.backends.mla.sparse_swa import (
     _compute_swa_indices_and_lens_kernel,
 )
 from sonar.v1.kv_cache_interface import MLAAttentionSpec
+from tests.v1.attention.utils import create_sonar_config
 
 DEVICE_TYPE = current_platform.device_type
 

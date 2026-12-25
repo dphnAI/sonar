@@ -89,13 +89,6 @@ class DeepseekV41RocmModelState(DeepseekV41ModelState):
 
         return draft_swa_meta.update_groups(attn_groups, attn_metadata)
 
-    def prepare_draft_inputs(self, shared: dict[str, Any], groups: list[dict[str, Any]]) -> bool:
-        if not step_glue_on():
-            return super().prepare_draft_inputs(shared, groups)
-        from sonar.models.deepseek_v41.amd.mono import draft_prepare
-
-        return draft_prepare.prepare_groups(shared, groups)
-
     # -- fused LM head / sampling / verify (mono/lm_head) ------------------
     def custom_sampler(self, sampler: Any) -> tuple[Any, Any] | None:
         if not self._mono_head_supported():
