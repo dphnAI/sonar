@@ -7,7 +7,6 @@ import logging
 import os
 import sys
 import tempfile
-import uuid
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, Literal
 
@@ -25,12 +24,18 @@ if TYPE_CHECKING:
     CUDA_VISIBLE_DEVICES: str | None = None
     SONAR_ENGINE_READY_TIMEOUT_S: int = 600
     SONAR_CHAT_TEMPLATE_RENDER_TIMEOUT: float = 30.0
+    SONAR_POOLING_PREPROCESSING_TIMEOUT_S: float = 0.0
     SONAR_CHAT_TEMPLATE_FUEL: int = 500000
     SONAR_API_KEY: str | None = None
     SONAR_DEBUG_LOG_API_SERVER_RESPONSE: bool = False
     S3_ACCESS_KEY_ID: str | None = None
     S3_SECRET_ACCESS_KEY: str | None = None
     S3_ENDPOINT_URL: str | None = None
+    AZURE_STORAGE_CONNECTION_STRING: str | None = None
+    AZURE_STORAGE_ACCOUNT_NAME: str | None = None
+    AZURE_STORAGE_ENDPOINT_SUFFIX: str = "blob.core.windows.net"
+    AZURE_STORAGE_SAS_TOKEN: str | None = None
+    AZURE_STORAGE_ACCOUNT_KEY: str | None = None
     SONAR_MODEL_REDIRECT_PATH: str | None = None
     SONAR_CACHE_ROOT: str = os.path.expanduser("~/.cache/sonar")
     SONAR_CONFIG_ROOT: str = os.path.expanduser("~/.config/sonar")
@@ -89,6 +94,7 @@ if TYPE_CHECKING:
     SONAR_MAX_EMBED_DECODE_BYTES: int = 2_147_483_648
     SONAR_MAX_IMAGE_PIXELS: int = 178_956_970
     SONAR_MAX_MEDIA_REQUEST_DECODE_BYTES: int = 715_827_880
+    SONAR_MAX_MEDIA_PREPROCESSING_BYTES: int = 715_827_880
     SONAR_VIDEO_LOADER_BACKEND: str = "opencv"
     SONAR_MEDIA_CONNECTOR: str = "http"
     SONAR_TARGET_DEVICE: str = "cuda"
@@ -117,6 +123,8 @@ if TYPE_CHECKING:
     SONAR_MAX_N_SEQUENCES: int = 16384
     SONAR_MAX_COMPLETION_PROMPTS: int = 1024
     SONAR_MAX_STOP_STRINGS: int = 4
+    SONAR_MAX_STOP_TOKEN_IDS: int = 128
+    SONAR_MAX_TOKENIZE_TOKENS: int | None = None
     SONAR_MAX_NUM_BAD_WORDS: int = 128
     SONAR_MAX_BAD_WORDS_TOTAL_TOKENS: int = 1024
     SONAR_PLUGINS: list[str] | None = None
@@ -133,7 +141,7 @@ if TYPE_CHECKING:
     SONAR_TRITON_JIT_WARMUP_NUM_THREADS: int = 4
     SONAR_ALLOW_RUNTIME_LORA_UPDATING: bool = False
     SONAR_SKIP_P2P_CHECK: bool = True
-    SONAR_PP_TRANSPORT: Literal["auto", "nccl", "copy_engine"] = "auto"
+    SONAR_PP_TRANSPORT: Literal["auto", "nccl", "copy_engine", "mori_io"] = "auto"
     SONAR_DISABLED_KERNELS: list[str] = []
     SONAR_USE_HW_AGNOSTIC: bool = False
     SONAR_ENABLE_FLA_PACKED_RECURRENT_DECODE: bool = True
@@ -143,13 +151,17 @@ if TYPE_CHECKING:
     SONAR_MXFP4_EMULATION_DEQUANT_AT_LOAD: bool = False
     SONAR_MXFP4_COMPRESS_SCALES: bool = False
     SONAR_MXFP8_EMULATION_DEQUANT_AT_LOAD: bool = True
+    SONAR_RESIDUAL_SP_MIN_TOKENS: int = 1024
     SONAR_ROCM_USE_AITER: bool = False
     SONAR_ROCM_USE_AITER_CUSTOM_AR: bool = True
     SONAR_ROCM_MUSE_MOE_REDUCE_DTYPE: str = "fp32"
     SONAR_ROCM_MUSE_MOE_ONLINE_QUANT: str = ""
+    SONAR_ROCM_MUSE_SP_MIN_TOKENS: int = 1024
     SONAR_ROCM_USE_AITER_LINEAR: bool = True
     SONAR_ROCM_USE_AITER_LINEAR_HIPBMM: bool = False
     SONAR_ROCM_USE_AITER_MOE: bool = True
+    SONAR_FP8_MOE_REQUANT: Literal["none", "mxfp4"] = "none"
+    SONAR_FP8_MOE_REQUANT_ACT: Literal["a8w4", "a4w4", "a16w4"] = "a8w4"
     SONAR_ROCM_AITER_MOE_DISPATCH_POLICY: int = 0
     SONAR_ROCM_USE_AITER_MOE_A4W4_DSV4: bool | None = None
     SONAR_ROCM_USE_AITER_MOE_SITUV2: Literal["auto", "a4w4", "a8w4", "a16w4"] = "auto"
@@ -160,6 +172,7 @@ if TYPE_CHECKING:
     SONAR_ROCM_USE_AITER_TRITON_SPARSE_MLA: bool = False
     SONAR_ROCM_USE_AITER_FLYDSL_SPARSE_MLA: bool = False
     SONAR_ROCM_AITER_FLYDSL_SPARSE_MLA_MIN_TOKENS: int = 160
+    SONAR_ROCM_AITER_FA_CP_TOKENS_PER_ITER: int = 32 * 1024
     SONAR_ROCM_USE_AITER_TRITON_ROPE: bool = False
     SONAR_ROCM_USE_AITER_FP8BMM: bool = False
     SONAR_ROCM_USE_AITER_FP4BMM: bool = False
@@ -170,13 +183,14 @@ if TYPE_CHECKING:
     SONAR_ROCM_FP8_PADDING: bool = True
     SONAR_ROCM_MOE_PADDING: bool = True
     SONAR_ROCM_SHUFFLE_KV_CACHE_LAYOUT: bool = False
+    SONAR_ROCM_ENGRAM_HIP_VMM: bool = False
     SONAR_ROCM_PARALLEL_INDEX_TOPK: bool = False
     SONAR_ENABLE_V1_MULTIPROCESSING: bool = True
     SONAR_LOG_BATCHSIZE_INTERVAL: float = -1
     SONAR_DISABLE_COMPILE_CACHE: bool = False
     SONAR_REPLICATE_EMBED: bool = False
     SONAR_USE_LAYERNAME: bool = True
-    SONAR_USE_RUST_FRONTEND: bool = False
+    SONAR_USE_RUST_FRONTEND: bool | None = None
     SONAR_USE_RUST_BENCH: bool = False
     SONAR_RUST_FRONTEND_PATH: str | None = "auto"
     SONAR_SERVER_DEV_MODE: bool = False
@@ -189,7 +203,7 @@ if TYPE_CHECKING:
     SONAR_DP_RANK_LOCAL: int = -1
     SONAR_DP_SIZE: int = 1
     SONAR_USE_STANDALONE_COMPILE: bool = True
-    SONAR_ENABLE_PREGRAD_PASSES: bool = True
+    SONAR_CUDAGRAPH_WARMUP_ONCE_PER_REGIME: bool = False
     SONAR_USE_BREAKABLE_CUDAGRAPH: bool = False
     SONAR_DP_MASTER_IP: str = "127.0.0.1"
     SONAR_DP_MASTER_PORT: int = 0
@@ -205,6 +219,7 @@ if TYPE_CHECKING:
     SONAR_HUMMING_MOE_GEMM_TYPE: Literal["indexed", "grouped", "auto"] | None = None
     SONAR_B12X_MOE_FP4_FORCE_A16: bool = False
     SONAR_DSV41_SM120_NATIVE: bool = False
+    SONAR_STRICT_QUANT_SCHEME: bool = False
     SONAR_DEEPEPLL_NVFP4_DISPATCH: bool = False
     SONAR_V1_USE_OUTLINES_CACHE: bool = False
     SONAR_TPU_USING_PATHWAYS: bool = False
@@ -223,13 +238,18 @@ if TYPE_CHECKING:
     ] = "relax"
     SONAR_USE_FUSED_MOE_GROUPED_TOPK: bool = True
     SONAR_MOE_SKIP_PADDING: bool = True
+    SONAR_DSV41_EXPERT_COUNTS: str = ""
     SONAR_STEP5_SHARD_SP_SHARED_EXPERT: bool = False
     SONAR_KIMI_K3_SHARD_SP_SHARED_EXPERT: bool = False
+    SONAR_KIMI_K3_HYBRID_EP_MOE: bool = False
+    SONAR_KIMI_K3_LOW_LATENCY_DECODE: bool = False
     SONAR_KIMI_K3_AUX_ATTN_RES_STREAM: bool = False
     SONAR_KIMI_K3_GEMM_AR: bool = True
     SONAR_ENABLE_GEMM_RS: bool = False
     SONAR_BLOCKSCALE_FP8_GEMM_FLASHINFER: bool = True
     SONAR_USE_FLASHINFER_MOE_INT4: bool = False
+    SONAR_TRITON_AUTOTUNE_CACHE_DIR: str | None = None
+    SONAR_TRITON_AUTOTUNE_FORCE: bool = False
     SONAR_USE_LOCALITY_DOMAINS: bool = False
     SONAR_MOE_LOCALIZE_BACKFILL: bool = False
     SONAR_FLASHINFER_CUTEDSL_MOE_LOCALIZE_MEMSET_OVERLAP: bool = True
@@ -278,10 +298,10 @@ if TYPE_CHECKING:
     SONAR_ROCM_QUICK_REDUCE_MAX_SIZE_BYTES_MB: int | None = None
     SONAR_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB: int | None = None
     SONAR_ROCM_QUICK_REDUCE_QUANTIZATION_MIN_SIZE_KB: int | None = None
+    SONAR_ROCM_VIT_FP8_PAD_HEAD_DIM: int = 16
     SONAR_MOONCAKE_ABORT_REQUEST_TIMEOUT: int = 480
     SONAR_MOONCAKE_CONNECTOR_TIMEOUT: float = 30.0
     SONAR_ENABLE_CUDAGRAPH_GC: bool = False
-    SONAR_LOOPBACK_IP: str = ""
     SONAR_ALLOW_CHUNKED_LOCAL_ATTN_WITH_HYBRID_KV_CACHE: bool = True
     SONAR_ENABLE_RESPONSES_API_STORE: bool = False
     SONAR_ENABLE_COHERE_API: bool = False
@@ -289,11 +309,12 @@ if TYPE_CHECKING:
     SONAR_ROCM_FP8_MFMA_PAGE_ATTN: bool = False
     SONAR_ALLREDUCE_USE_SYMM_MEM: bool = True
     SONAR_ALLREDUCE_USE_FLASHINFER: bool = True
-    SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC: bool = False
+    SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC: bool = True
     SONAR_ALLREDUCE_USE_PCIE_PULL: bool = False
     SONAR_ALLREDUCE_PCIE_TRANSPORT: Literal["paired", "host"] = "paired"
     SONAR_TUNED_CONFIG_FOLDER: str | None = None
     SONAR_ENABLE_STARTUP_PLAN: bool = False
+    SONAR_STARTUP_TIMING_DIR: str | None = None
     SONAR_GPT_OSS_SYSTEM_TOOL_MCP_LABELS: set[str] = set()
     SONAR_USE_EXPERIMENTAL_PARSER_CONTEXT: bool = False
     SONAR_GPT_OSS_HARMONY_SYSTEM_INSTRUCTIONS: bool = False
@@ -302,7 +323,7 @@ if TYPE_CHECKING:
     SONAR_CUSTOM_SCOPES_FOR_PROFILING: bool = False
     SONAR_NVTX_SCOPES_FOR_PROFILING: bool = False
     SONAR_KV_EVENTS_USE_INT_BLOCK_HASHES: bool = True
-    SONAR_OBJECT_STORAGE_SHM_BUFFER_NAME: str = "SONAR_OBJECT_STORAGE_SHM_BUFFER"
+    SONAR_OBJECT_STORAGE_SHM_BUFFER_NAME: str | None = None
     SONAR_DEEPEP_BUFFER_SIZE_MB: int = 1024
     SONAR_DEEPEP_HIGH_THROUGHPUT_FORCE_INTRA_NODE: bool = False
     SONAR_MORI_EP_V2: bool | None = None
@@ -331,12 +352,11 @@ if TYPE_CHECKING:
     SONAR_DEBUG_MFU_METRICS: bool = False
     SONAR_WEIGHT_OFFLOADING_DISABLE_PIN_MEMORY: bool = False
     SONAR_WEIGHT_OFFLOADING_DISABLE_UVA: bool = False
-    SONAR_RELOAD_MODE: Literal["layerwise", "direct"] = "layerwise"
+    SONAR_RELOAD_MODE: Literal["auto", "layerwise", "direct"] = "auto"
     SONAR_KV_OFFLOAD_MAX_BATCH_DESCRIPTORS: int = 0
     SONAR_WSL2_ENABLE_PIN_MEMORY: bool = False
     SONAR_DISABLE_LOG_LOGO: bool = False
     SONAR_DISABLE_SM89_DSA: bool = False
-    SONAR_LORA_DISABLE_PDL: bool = False
     SONAR_ENABLE_CUDA_COMPATIBILITY: bool = False
     SONAR_CUDA_COMPATIBILITY_PATH: str | None = None
     SONAR_SKIP_MODEL_NAME_VALIDATION: bool = False
@@ -347,10 +367,9 @@ if TYPE_CHECKING:
     SONAR_ELASTIC_EP_SCALE_UP_LAUNCH: bool = False
     SONAR_ELASTIC_EP_DRAIN_REQUESTS: bool = False
     SONAR_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS: bool = True
-    SONAR_XPU_FORCE_N_CONTIG_WEIGHT: bool = False
+    SONAR_XPU_SUPPORT_FP8_QUERY: bool | None = None
     SONAR_XPU_USE_SAMPLER_KERNEL: bool = True
     SONAR_XPU_INC_WNA16_BACKEND: Literal["auto", "ark", "w4a16", "w4a8"] = "auto"
-    SONAR_LORA_ENABLE_DUAL_STREAM: bool = False
     SONAR_GPU_NIC_PCIE_MAPPING: str = ""
     SONAR_NIC_SELECTION_VARS: str = ""
     SONAR_ENABLE_HPC_OPS: bool = False
@@ -398,22 +417,22 @@ def maybe_convert_json_str_or_file(value: str | None) -> dict[str, Any] | None:
     return json.loads(value)
 
 
+def _use_pcie_pull() -> bool:
+    return bool(int(os.getenv("SONAR_ALLREDUCE_USE_PCIE_PULL", "0")))
+
+
 def disable_compile_cache() -> bool:
     return bool(int(os.getenv("SONAR_DISABLE_COMPILE_CACHE", "0")))
 
 
 def use_aot_compile() -> bool:
-    from sonar.utils.torch_version import is_torch_equal_or_newer
-
-    default_value = "1" if is_torch_equal_or_newer("2.10.0") and not disable_compile_cache() else "0"
+    default_value = "0" if disable_compile_cache() else "1"
 
     return os.environ.get("SONAR_USE_AOT_COMPILE", default_value) == "1"
 
 
 def use_mega_aot_artifact():
-    from sonar.utils.torch_version import is_torch_equal_or_newer
-
-    default_value = "1" if is_torch_equal_or_newer("2.12.0.dev") and use_aot_compile() else "0"
+    default_value = "1" if use_aot_compile() else "0"
 
     return os.environ.get("SONAR_USE_MEGA_AOT_ARTIFACT", default_value) == "1"
 
@@ -571,34 +590,6 @@ def get_sonar_port() -> int | None:
         raise ValueError(f"SONAR_PORT '{port}' must be a valid integer") from err
 
 
-def _generate_shm_name() -> str:
-    import pybase64
-
-    # Fit macOS's 30-character limit without truncating the UUID.
-    encoded_uuid = pybase64.urlsafe_b64encode(uuid.uuid4().bytes).decode("ascii")
-    return "sonar_" + encoded_uuid.rstrip("=")
-
-
-def get_env_or_set_default(
-    env_name: str,
-    default_factory: Callable[[], str],
-) -> Callable[[], str]:
-    """Create a lambda that returns an environment variable value if set,
-    or generates and sets a default value using the provided factory function.
-    """
-
-    def _get_or_set_default() -> str:
-        value = os.getenv(env_name)
-        if value is not None:
-            return value
-
-        default_value = default_factory()
-        os.environ[env_name] = default_value
-        return default_value
-
-    return _get_or_set_default
-
-
 # The start-* and end* here are used by the documentation generator
 # to extract the used env vars.
 
@@ -607,17 +598,21 @@ def get_env_or_set_default(
 logger = logging.getLogger(__name__)
 
 
+def _use_rust_frontend() -> bool | None:
+    """SONAR_USE_RUST_FRONTEND: True or False when forced, None for "auto"."""
+    value = os.getenv("SONAR_USE_RUST_FRONTEND", "auto")
+    if value.strip().lower() == "auto":
+        return None
+    return bool(int(value))
+
+
 def _resolve_rust_cli_path() -> str | None:
     """Resolve the sonar-rs binary path.
 
-    Returns None unless SONAR_USE_RUST_FRONTEND or
-    SONAR_USE_RUST_BENCH is enabled.
-    When enabled, resolves SONAR_RUST_FRONTEND_PATH ("auto" by default)
-    to the actual binary path.
+    Return None when disabled or when discovery finds no binary. The caller
+    decides whether to use the Python frontend or report a missing binary.
     """
-    use_rust = bool(int(os.environ.get("SONAR_USE_RUST_FRONTEND", "0"))) or bool(
-        int(os.environ.get("SONAR_USE_RUST_BENCH", "0"))
-    )
+    use_rust = _use_rust_frontend() is not False or bool(int(os.environ.get("SONAR_USE_RUST_BENCH", "0")))
     raw = os.environ.get("SONAR_RUST_FRONTEND_PATH", "auto")
 
     if not use_rust:
@@ -634,12 +629,7 @@ def _resolve_rust_cli_path() -> str | None:
         candidate = os.path.join(pkg_dir, "sonar-rs")
         if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
             return candidate
-
-        raise FileNotFoundError(
-            "SONAR_RUST_FRONTEND_PATH=auto but the sonar-rs binary was "
-            f"not found at {candidate}. "
-            "Build with setuptools-rust or set the path explicitly."
-        )
+        return None
     return raw
 
 
@@ -685,13 +675,20 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # batch composition. Requires NVIDIA GPU with compute capability >= 9.0.
     "SONAR_BATCH_INVARIANT": lambda: bool(int(os.getenv("SONAR_BATCH_INVARIANT", "0"))),
     "SONAR_REPLICATE_EMBED": lambda: os.getenv("SONAR_REPLICATE_EMBED", "0").strip().lower() in ("1", "true"),
-    # Use tensor descriptors for Q/K/V loads and output stores in the
-    # Triton unified-attention kernel.  Enables HW 2D block reads on
-    # Intel XPU; the non-TD branch is dead-code-eliminated at Triton
-    # compile time so other platforms see no overhead.  Tri-state override:
-    # unset (default) lets the `triton_attn` backend auto-select per
-    # platform (currently auto-enabled on XPU only); ``1`` forces TD on;
-    # ``0`` forces TD off.  Useful for A/B benchmarking the TD path.
+    # Use tensor descriptors (TD) for loads/stores in Triton kernels that
+    # have a TD path: unified attention (`triton_attn` backend), the fused
+    # MoE kernels (`fused_moe_kernel` for unquantized weights,
+    # `fused_moe_kernel_gptq_awq` for grouped int4_w4a16 weights, batched
+    # MoE), the compressed-tensors `triton_scaled_mm` and the Mamba2 SSD
+    # prefill kernels (`_chunk_scan_fwd_kernel`, `_chunk_state_fwd_kernel`).
+    # Enables HW 2D block reads on Intel XPU; the non-TD branch is
+    # dead-code-eliminated at Triton compile time so other platforms see no
+    # overhead.
+    # Tri-state override: unset (default) auto-enables TD on XPU only;
+    # ``1`` forces TD on (on CUDA the MoE TD paths need sm100+; the int4
+    # WNA16 MoE kernel stays on the pointer path below sm100 and for shapes
+    # its TD path does not cover); ``0`` forces TD off.  Useful for A/B
+    # benchmarking the TD path.
     "SONAR_TRITON_USE_TD": lambda: {"1": True, "0": False}.get(os.getenv("SONAR_TRITON_USE_TD", "").strip()),
     # If set, enable GPU<->CPU synchronization checking around the worker's
     # `execute_model` and `sample_tokens` calls, via PyTorch's sync debug mode
@@ -761,8 +758,9 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_USE_MODELSCOPE": lambda: os.environ.get("SONAR_USE_MODELSCOPE", "False").strip().lower() in ("1", "true"),
     # If true, replace the Rust BPE backend that powers HF fast tokenizers
     # with the `fastokens` (https://github.com/crusoecloud/fastokens) shim.
-    # Applies to HF fast tokenizers (`hf`, `deepseek_v32`, `deepseek_v4`, …).
-    # Requires the `fastokens` Python package >= 0.3.5.
+    # Applies to any tokenizer mode that loads an HF fast tokenizer
+    # (`hf`, `deepseek_v32`, `deepseek_v4`, …). The `fastokens`
+    # Python package (>= 0.3.6) must be installed.
     "SONAR_USE_FASTOKENS": lambda: bool(int(os.getenv("SONAR_USE_FASTOKENS", "0"))),
     # Interval in seconds to log a warning message when the ring buffer is full
     "SONAR_RINGBUFFER_WARNING_INTERVAL": lambda: int(os.environ.get("SONAR_RINGBUFFER_WARNING_INTERVAL", "60")),
@@ -778,16 +776,12 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # flag to control the chunk size (in MB) for sleeping memory allocations under ROCm
     "SONAR_ROCM_SLEEP_MEM_CHUNK_SIZE": lambda: int(os.environ.get("SONAR_ROCM_SLEEP_MEM_CHUNK_SIZE", "256")),
     # Feature flag to enable/disable Inductor standalone compile.
-    # In torch <= 2.7 we ignore this flag; in torch >= 2.9 this is
-    # enabled by default.
     "SONAR_USE_STANDALONE_COMPILE": lambda: os.environ.get("SONAR_USE_STANDALONE_COMPILE", "1") == "1",
-    # Inductor's pre-grad passes don't do anything for Sonar.
-    # The pre-grad passes get run even on cache-hit and negatively impact
-    # sonar cold compile times by O(1s)
-    # Can remove this after the following issue gets fixed
-    # TODO(luka): maybe_inplace requires this
-    # https://github.com/pytorch/pytorch/issues/174502
-    "SONAR_ENABLE_PREGRAD_PASSES": lambda: os.environ.get("SONAR_ENABLE_PREGRAD_PASSES", "1") == "1",
+    # Experimental: set to 1 to warm up only the largest MRV2 CUDA graph
+    # in each capture regime. Defaults to warming up every capture size.
+    "SONAR_CUDAGRAPH_WARMUP_ONCE_PER_REGIME": lambda: (
+        os.environ.get("SONAR_CUDAGRAPH_WARMUP_ONCE_PER_REGIME", "0") == "1"
+    ),
     # Experimental: breakable cudagraph does not rely on torch.compile
     "SONAR_USE_BREAKABLE_CUDAGRAPH": lambda: os.environ.get("SONAR_USE_BREAKABLE_CUDAGRAPH", "0") == "1",
     # Debug pattern matching inside custom passes.
@@ -824,11 +818,20 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # used to control the visible devices in the distributed setting
     "CUDA_VISIBLE_DEVICES": lambda: os.environ.get("CUDA_VISIBLE_DEVICES", None),
     # Timeout in seconds for waiting for engine cores to become ready
-    # during startup. Default is 600 seconds (10 minutes).
+    # during startup. When unset, engine startup has no deadline, and the
+    # other waits that read it use 600 seconds.
     "SONAR_ENGINE_READY_TIMEOUT_S": lambda: int(os.environ.get("SONAR_ENGINE_READY_TIMEOUT_S", "600")),
     # Maximum wall-clock seconds allowed for a single chat template render.
     # Set to 0 to disable the timeout.
     "SONAR_CHAT_TEMPLATE_RENDER_TIMEOUT": lambda: float(os.environ.get("SONAR_CHAT_TEMPLATE_RENDER_TIMEOUT", "30")),
+    # Maximum wall-clock seconds for Python pooling API preprocessing, including
+    # time waiting for preprocessing workers. An expired request receives HTTP
+    # 500 before model execution. A running worker can finish after the deadline.
+    # Synchronous IOProcessor plugin hooks finish before the deadline is checked.
+    # Non-positive values disable the timeout (default: 0).
+    "SONAR_POOLING_PREPROCESSING_TIMEOUT_S": lambda: float(
+        os.environ.get("SONAR_POOLING_PREPROCESSING_TIMEOUT_S", "0")
+    ),
     # Maximum template instructions (MiniJinja fuel) for rendering a
     # request-supplied chat template (--trust-request-chat-template) in the
     # Rust frontend; the server's own template has no limit. Set to 0 to
@@ -844,6 +847,17 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "S3_ACCESS_KEY_ID": lambda: os.environ.get("S3_ACCESS_KEY_ID", None),
     "S3_SECRET_ACCESS_KEY": lambda: os.environ.get("S3_SECRET_ACCESS_KEY", None),
     "S3_ENDPOINT_URL": lambda: os.environ.get("S3_ENDPOINT_URL", None),
+    # Azure Blob connection string. Takes precedence over account-based settings.
+    "AZURE_STORAGE_CONNECTION_STRING": lambda: os.getenv("AZURE_STORAGE_CONNECTION_STRING"),
+    # Azure Blob storage account name, used when there is no connection string.
+    "AZURE_STORAGE_ACCOUNT_NAME": lambda: os.getenv("AZURE_STORAGE_ACCOUNT_NAME"),
+    # Azure Blob endpoint suffix for the storage account.
+    "AZURE_STORAGE_ENDPOINT_SUFFIX": lambda: os.getenv("AZURE_STORAGE_ENDPOINT_SUFFIX", "blob.core.windows.net"),
+    # Azure Blob SAS token, preferred over the account key when set.
+    "AZURE_STORAGE_SAS_TOKEN": lambda: os.getenv("AZURE_STORAGE_SAS_TOKEN"),
+    # Azure Blob account key. Falls back to DefaultAzureCredential when unset
+    # and no SAS token is provided.
+    "AZURE_STORAGE_ACCOUNT_KEY": lambda: os.getenv("AZURE_STORAGE_ACCOUNT_KEY"),
     # Usage stats collection
     "SONAR_USAGE_STATS_SERVER": lambda: os.environ.get("SONAR_USAGE_STATS_SERVER", ""),
     "SONAR_NO_USAGE_STATS": lambda: os.environ.get("SONAR_NO_USAGE_STATS", "0") == "1",
@@ -885,12 +899,15 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Useful for debugging
     "SONAR_TRACE_FUNCTION": lambda: int(os.getenv("SONAR_TRACE_FUNCTION", "0")),
     # Whether to use the FlashInfer top-k / top-p sampler on CUDA. Enabled
-    # by default when the hardware supports it — set to 0 to opt out
+    # by default when the hardware supports it - set to 0 to opt out
     # explicitly, which forces the PyTorch-native (Triton for bs>=8) path.
     "SONAR_USE_FLASHINFER_SAMPLER": lambda: (
         bool(int(os.environ["SONAR_USE_FLASHINFER_SAMPLER"])) if "SONAR_USE_FLASHINFER_SAMPLER" in os.environ else True
     ),
-    # Pipeline stage partition strategy
+    # Comma-separated layer counts in pipeline order, one per stage.
+    # For example, "5,6,7,4" splits 22 layers across four stages.
+    # Counts must be nonnegative and sum to the model's layer count.
+    # Ignored when the pipeline parallel size is 1.
     "SONAR_PP_LAYER_PARTITION": lambda: os.getenv("SONAR_PP_LAYER_PARTITION", None),
     # (CPU backend only) CPU key-value cache space.
     # default is None and will be set as 4 GB
@@ -955,7 +972,8 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # are evicted regardless of cache size. Default is 24 hours.
     "SONAR_MEDIA_CACHE_TTL_HOURS": lambda: float(os.getenv("SONAR_MEDIA_CACHE_TTL_HOURS", "24")),
     # Maximum number of retries for fetching media (images, audio, video)
-    # from URLs. Each retry quadruples the timeout. Default is 3.
+    # from URLs. Each retry quadruples the timeout. Default is 3. If the
+    # last attempt still fails, the request fails with HTTP 422.
     "SONAR_MEDIA_FETCH_MAX_RETRIES": lambda: int(os.getenv("SONAR_MEDIA_FETCH_MAX_RETRIES", "3")),
     # Maximum size in MB for a single remote media download. The limit is
     # enforced while streaming the response body so oversized or infinite
@@ -1010,10 +1028,13 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # The default allows one image at the per-image pixel limit at 4 bytes
     # per pixel. Set to 0 to disable.
     "SONAR_MAX_MEDIA_REQUEST_DECODE_BYTES": lambda: int(os.getenv("SONAR_MAX_MEDIA_REQUEST_DECODE_BYTES", "715827880")),
+    # Maximum estimated bytes per prompt in supported media preprocessors.
+    # Set to 0 to disable the preprocessing checks.
+    "SONAR_MAX_MEDIA_PREPROCESSING_BYTES": lambda: int(os.getenv("SONAR_MAX_MEDIA_PREPROCESSING_BYTES", "715827880")),
     "SONAR_MAX_MEDIA_REQUEST_DOWNLOAD_SIZE_MB": lambda: int(
         os.getenv("SONAR_MAX_MEDIA_REQUEST_DOWNLOAD_SIZE_MB", "256")
     ),
-    # Backend for Video IO — selects the frame-sampling algorithm.
+    # Backend for Video IO - selects the frame-sampling algorithm.
     # - "opencv": uniform sampling.
     # - "opencv_dynamic": duration-aware dynamic sampling.
     #
@@ -1064,6 +1085,8 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_ADAPTIVE_VERIFICATION_PROFILE_CONTEXT_LEN": lambda: int(
         os.getenv("SONAR_ADAPTIVE_VERIFICATION_PROFILE_CONTEXT_LEN", "8192")
     ),
+    # Deprecated: use --keep-alive-on-engine-death instead.
+    # This environment variable will be removed in v0.36.0.
     # If set, the OpenAI API server will stay alive even after the underlying
     # AsyncLLMEngine errors and stops serving requests
     "SONAR_KEEP_ALIVE_ON_ENGINE_DEATH": lambda: bool(int(os.getenv("SONAR_KEEP_ALIVE_ON_ENGINE_DEATH", "0"))),
@@ -1077,12 +1100,13 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_TEST_FORCE_LOAD_FORMAT": lambda: os.getenv("SONAR_TEST_FORCE_LOAD_FORMAT", "dummy"),
     # Queue size for fastsafetensors ParallelLoader pipelined weight
     # loading. Peak load-time VRAM is roughly
-    # model_weights + (1 + queue_size) * shard_size.
+    # model_weights + (2 + queue_size) * chunk_size, where a chunk is a
+    # shard, or part of one for shards over 5 GiB.
     # Default 0 preserves the non-pipelined memory footprint so this
     # change does not shrink the loadable-model envelope. Set to 1
     # (or higher) to overlap producing the next shard's device buffer
     # with the consumer copying the current shard into model params,
-    # at the cost of `queue_size` extra shard-sized buffers resident
+    # at the cost of `queue_size` extra chunk-sized buffers resident
     # at peak during loading.
     "SONAR_FASTSAFETENSORS_QUEUE_SIZE": lambda: int(os.getenv("SONAR_FASTSAFETENSORS_QUEUE_SIZE", "0")),
     # Timeout in seconds for keeping HTTP connections alive in API server
@@ -1103,6 +1127,14 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_MAX_COMPLETION_PROMPTS": lambda: int(os.environ.get("SONAR_MAX_COMPLETION_PROMPTS", "1024")),
     # Maximum number of stop strings allowed in a single request.
     "SONAR_MAX_STOP_STRINGS": lambda: int(os.environ.get("SONAR_MAX_STOP_STRINGS", "4")),
+    # Maximum number of stop token IDs allowed in a single request.
+    "SONAR_MAX_STOP_TOKEN_IDS": lambda: int(os.environ.get("SONAR_MAX_STOP_TOKEN_IDS", "128")),
+    # Maximum number of tokens allowed for /tokenize, /detokenize, and
+    # /v1/messages/count_tokens requests. Defaults to max(max_model_len * 2, 131072);
+    # set <= 0 to disable. The --max-tokenize-tokens CLI flag takes precedence.
+    "SONAR_MAX_TOKENIZE_TOKENS": lambda: (
+        int(val) if (val := os.environ.get("SONAR_MAX_TOKENIZE_TOKENS", "").strip()) else None
+    ),
     # Maximum number of bad-word token sequences generated per request.
     "SONAR_MAX_NUM_BAD_WORDS": lambda: int(os.environ.get("SONAR_MAX_NUM_BAD_WORDS", "128")),
     # Maximum total number of bad-word tokens (summed across all bad words)
@@ -1144,15 +1176,22 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # so that Sonar can verify if p2p is actually working.
     # See https://github.com/vllm-project/vllm/blob/a9b15c606fea67a072416ea0ea115261a2756058/vllm/distributed/device_communicators/custom_all_reduce_utils.py#L101-L108 for details. # noqa
     "SONAR_SKIP_P2P_CHECK": lambda: os.getenv("SONAR_SKIP_P2P_CHECK", "1") == "1",
-    # How a PP stage sends its intermediate tensors to the next stage.
-    # "copy_engine" uses CUDA copy engines instead of NCCL kernels; it needs
-    # TP=1 and NVLink-connected PP GPUs on one node, and fails startup without.
-    # "auto" uses copy engines when every PP rank can, and NCCL otherwise.
-    "SONAR_PP_TRANSPORT": env_with_choices("SONAR_PP_TRANSPORT", "auto", ["auto", "nccl", "copy_engine"]),
+    # How a PP stage sends its intermediate tensors to the next stage (with CUDA
+    # copy engines, also the last stage's sampled and draft tokens to the other
+    # stages).
+    # "copy_engine" uses copy engines instead of NCCL kernels: CUDA copy engines
+    # over NVLink, or SDMA engines over xGMI on ROCm gfx950. It needs each PP
+    # chain's GPUs directly connected: on one node, or with CUDA across nodes in
+    # one multi-node NVLink domain with an IMEX channel. It fails startup
+    # without. "mori_io" (ROCm, needs MoRI) writes them into receive slots
+    # pre-registered on the next stage with MoRI-IO: over xGMI on one node, over
+    # RDMA across nodes, for any PP size. "auto" uses copy engines when every
+    # rank can, and NCCL otherwise; on ROCm it keeps NCCL.
+    "SONAR_PP_TRANSPORT": env_with_choices("SONAR_PP_TRANSPORT", "auto", ["auto", "nccl", "copy_engine", "mori_io"]),
     # List of quantization kernels that should be disabled, used for testing
     # and performance comparisons. Currently only affects MPLinearKernel
     # selection
-    # (kernels: MacheteLinearKernel, MarlinLinearKernel, ExllamaLinearKernel)
+    # (kernels: MacheteLinearKernel, MarlinLinearKernel, HummingLinearKernel)
     "SONAR_DISABLED_KERNELS": lambda: (
         [] if "SONAR_DISABLED_KERNELS" not in os.environ else os.environ["SONAR_DISABLED_KERNELS"].split(",")
     ),
@@ -1191,6 +1230,9 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_MXFP8_EMULATION_DEQUANT_AT_LOAD": lambda: (
         os.getenv("SONAR_MXFP8_EMULATION_DEQUANT_AT_LOAD", "True").lower() in ("true", "1")
     ),
+    # Minimum tokens per forward for residual sequence parallelism in supported
+    # models Default: 1024;
+    "SONAR_RESIDUAL_SP_MIN_TOKENS": lambda: int(os.getenv("SONAR_RESIDUAL_SP_MIN_TOKENS", "1024")),
     # Disable aiter ops unless specifically enabled.
     # Acts as a parent switch to enable the rest of the other operations.
     "SONAR_ROCM_USE_AITER": lambda: os.getenv("SONAR_ROCM_USE_AITER", "False").lower() in ("true", "1"),
@@ -1204,6 +1246,15 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Muse Spark on ROCm: online-quantize routed experts ("" or "mxfp4"; first
     # and last layer stay BF16).
     "SONAR_ROCM_MUSE_MOE_ONLINE_QUANT": lambda: os.getenv("SONAR_ROCM_MUSE_MOE_ONLINE_QUANT", "").lower(),
+    # Muse Spark on ROCm with TP + expert parallelism: forwards of at least this
+    # many tokens keep the residual stream sharded by token across the TP ranks.
+    # Disabled by =0.
+    "SONAR_ROCM_MUSE_SP_MIN_TOKENS": lambda: int(
+        os.getenv(
+            "SONAR_ROCM_MUSE_SP_MIN_TOKENS",
+            os.getenv("SONAR_RESIDUAL_SP_MIN_TOKENS", "1024"),
+        )
+    ),
     # use aiter linear op if aiter ops are enabled
     # The following list of related ops
     # - scaled_mm (per-tensor / rowwise)
@@ -1214,6 +1265,17 @@ environment_variables: dict[str, Callable[[], Any]] = {
     ),
     # Whether to use aiter moe ops.
     # By default is enabled.
+    # ROCm: re-quantize block-FP8 routed experts to MXFP4 at load (half the
+    # expert bytes, aiter MXFP4 MoE kernels). _ACT picks the activation dtype:
+    # a8w4 (fp8 per-token, FlyDSL interleaved kernels; default), a4w4 (MXFP4
+    # activations, FlyDSL separated kernels) or a16w4 (bf16, aiter Triton).
+    "SONAR_FP8_MOE_REQUANT": env_with_choices("SONAR_FP8_MOE_REQUANT", "none", ["none", "mxfp4"], case_sensitive=False),
+    "SONAR_FP8_MOE_REQUANT_ACT": env_with_choices(
+        "SONAR_FP8_MOE_REQUANT_ACT",
+        "a8w4",
+        ["a8w4", "a4w4", "a16w4"],
+        case_sensitive=False,
+    ),
     "SONAR_ROCM_USE_AITER_MOE": lambda: os.getenv("SONAR_ROCM_USE_AITER_MOE", "True").lower() in ("true", "1"),
     # Activation dtype for the Kimi-K3 SiTU MXFP4 MoE (AITER FlyDSL SiTUv2):
     # auto (= a4w4), a4w4, a8w4 or a16w4. Legacy 1/0 mean a4w4/a16w4.
@@ -1278,6 +1340,15 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_ROCM_AITER_FLYDSL_SPARSE_MLA_MIN_TOKENS": lambda: int(
         os.getenv("SONAR_ROCM_AITER_FLYDSL_SPARSE_MLA_MIN_TOKENS", "160")
     ),
+    # Context-token workspace budget per iteration in ROCM_AITER_FA chunked
+    # extend attention (`extend_forward`). Raising this (e.g. 262144 on
+    # 288 GiB MI355X, ~112 MiB workspace) collapses multi-pass 32K KV-gather
+    # + merge_attn_states loops on long prefix-cached extends into 1-2 passes.
+    # The workspace is allocated when the attention metadata builder is created,
+    # after KV cache sizing, so leave room for it in --gpu-memory-utilization.
+    "SONAR_ROCM_AITER_FA_CP_TOKENS_PER_ITER": lambda: int(
+        os.getenv("SONAR_ROCM_AITER_FA_CP_TOKENS_PER_ITER", str(32 * 1024))
+    ),
     # Whether to use aiter rope.
     # By default is disabled.
     "SONAR_ROCM_USE_AITER_TRITON_ROPE": lambda: (
@@ -1314,8 +1385,19 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_ROCM_SHUFFLE_KV_CACHE_LAYOUT": lambda: (
         os.getenv("SONAR_ROCM_SHUFFLE_KV_CACHE_LAYOUT", "False").lower() in ("true", "1")
     ),
+    # Share DP-shared Engram host tables (EngramConfig.dp_shared_memory) as
+    # HIP VMM host memory instead of /dev/shm. Disabled by default: on some
+    # amdgpu drivers (e.g. 6.16.6) a peer's access to the imported memory
+    # keeps it allocated after every process exits (ROCm/rocm-systems#13573).
+    "SONAR_ROCM_ENGRAM_HIP_VMM": lambda: os.getenv("SONAR_ROCM_ENGRAM_HIP_VMM", "False").lower() in ("true", "1"),
     # Custom quick allreduce kernel for MI3* cards
     # Choice of quantization level: FP, INT8, INT6, INT4, INT3 or NONE
+    # On PCIe-only TP4/TP8 groups, INT6 selects AITER's lossy FlyDSL ring with
+    # INT6 reduce-scatter/all-gather codecs. INT4 selects the ring with AITER's
+    # default codec pair (INT6 reduce-scatter and INT4 all-gather). Only
+    # contiguous, 16-byte-aligned eager BF16 all-reduces of
+    # SONAR_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB (default 4 MiB) or more use it.
+    # Smaller payloads and graph capture use the other backends.
     # Recommended for large models to get allreduce
     "SONAR_ROCM_QUICK_REDUCE_QUANTIZATION": env_with_choices(
         "SONAR_ROCM_QUICK_REDUCE_QUANTIZATION",
@@ -1341,7 +1423,8 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Custom quick allreduce kernel for MI3* cards.
     # Controls the minimum allowed number of data bytes(MB) required to use
     # custom quick allreduce communication.
-    # If unset, use the built-in threshold table.
+    # If unset, HIP QuickReduce uses its built-in threshold table and the
+    # FlyDSL PCIe route uses 4 MiB.
     "SONAR_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB": lambda: maybe_convert_int(
         os.environ.get("SONAR_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB", None)
     ),
@@ -1357,21 +1440,35 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # mono decode) bypass this path. Requires an image containing this kernel;
     # select the recipe's parallel_topk feature or set this variable explicitly.
     "SONAR_ROCM_PARALLEL_INDEX_TOPK": lambda: os.getenv("SONAR_ROCM_PARALLEL_INDEX_TOPK", "0") == "1",
+    # FP8 ViT attention on ROCm with the AITER backend
+    # (--mm-encoder-attn-dtype fp8). 128 zero-pads Q/K/V head_dims below 128
+    # to 128 and runs AITER's asm FP8 head_dim-128 kernel instead of its CK-tile
+    # kernel (validated on gfx950 with head_dim 80 only; gfx942 is unmeasured).
+    # 16 (default; empty or 0 also mean 16) pads only to a multiple of 16.
+    # Other values are rejected.
+    # Opt-in: it only pays off for large images (break-even about 5k patches
+    # per single-image pass; 768x1024 is 0.86x vs BF16 on MI350X, 2048x1600
+    # 1.72x). Remove it once AITER has a native head_dim-80 asm FP8 kernel.
+    "SONAR_ROCM_VIT_FP8_PAD_HEAD_DIM": lambda: (
+        int(env_with_choices("SONAR_ROCM_VIT_FP8_PAD_HEAD_DIM", "16", ["", "0", "16", "128"])() or 16) or 16
+    ),
     # If set, enable multiprocessing in LLM for the V1 code path.
     "SONAR_ENABLE_V1_MULTIPROCESSING": lambda: bool(int(os.getenv("SONAR_ENABLE_V1_MULTIPROCESSING", "1"))),
     "SONAR_LOG_BATCHSIZE_INTERVAL": lambda: float(os.getenv("SONAR_LOG_BATCHSIZE_INTERVAL", "-1")),
     "SONAR_DISABLE_COMPILE_CACHE": disable_compile_cache,
     # If set to "0", disable LayerName opaque type for layer_name
-    # parameters in custom ops.  Defaults to enabled on torch >= 2.11.
+    # parameters in custom ops.
     "SONAR_USE_LAYERNAME": lambda: bool(int(os.getenv("SONAR_USE_LAYERNAME", "1"))),
-    # If set, use the Rust frontend binary instead of the Python API server
-    # process(es).
-    "SONAR_USE_RUST_FRONTEND": lambda: bool(int(os.getenv("SONAR_USE_RUST_FRONTEND", "0"))),
+    # Which frontend `sonar serve` runs: "1" the Rust frontend binary, "0" the
+    # Python API server process(es), and "auto" (the default) the Rust frontend
+    # when it can serve the configuration and the Python frontend otherwise,
+    # with the choice and its reason logged.
+    "SONAR_USE_RUST_FRONTEND": _use_rust_frontend,
     # If set, use the packaged Rust client for `sonar bench serve`.
     "SONAR_USE_RUST_BENCH": lambda: bool(int(os.getenv("SONAR_USE_RUST_BENCH", "0"))),
-    # Path to the sonar-rs binary. Defaults to "auto" which discovers
-    # the binary installed with the sonar package. Used when
-    # SONAR_USE_RUST_FRONTEND=1 or SONAR_USE_RUST_BENCH=1.
+    # Path to the sonar-rs binary. Defaults to "auto" which discovers the
+    # binary installed with the sonar package. Used when SONAR_USE_RUST_FRONTEND is
+    # 1 or auto, or SONAR_USE_RUST_BENCH=1.
     "SONAR_RUST_FRONTEND_PATH": lambda: _resolve_rust_cli_path(),
     # If set, sonar will run in development mode, which will enable
     # some additional endpoints for developing and debugging,
@@ -1508,11 +1605,17 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_USE_FUSED_MOE_GROUPED_TOPK": lambda: bool(int(os.getenv("SONAR_USE_FUSED_MOE_GROUPED_TOPK", "1"))),
     # Skip cudagraph/DP padding tokens in the MoE path by forcing their expert
     # ids to -1 so the dispatch and experts drop them. Requires a MoE kernel that
-    # treats topk_id == -1 as a skip sentinel. Supported CUDA grouped routers
-    # fuse this into routing; the existing backend opt-in is still required.
+    # treats topk_id == -1 as a skip sentinel. Grouped routers apply it too;
+    # on ROCm AITER only with the model's opt-in under DeepEP v2.
     # Under DP, TRT-LLM block-FP8/MXFP8 monolithic MoE then takes Sonar's
     # routing instead of routing from logits; 0 restores the kernel's routing.
     "SONAR_MOE_SKIP_PADDING": lambda: bool(int(os.getenv("SONAR_MOE_SKIP_PADDING", "1"))),
+    # DeepSeek-V4.1 on ROCm with the AITER MegaMoE experts: a directory to write
+    # each DP rank's routed-expert load into (`expert_counts_dp<rank>.npz`,
+    # rewritten every 60 s and at exit), the input of the expert placement
+    # planner `python -m sonar.models.deepseek_v41.amd.expert_placement_plan`.
+    # Empty: nothing is counted.
+    "SONAR_DSV41_EXPERT_COUNTS": lambda: os.getenv("SONAR_DSV41_EXPERT_COUNTS", ""),
     # Step5 SP dense/shared MLPs: opt into TP-sharded weights with AG/RS
     # instead of replicated weights and local-token computation.
     "SONAR_STEP5_SHARD_SP_SHARED_EXPERT": lambda: bool(int(os.getenv("SONAR_STEP5_SHARD_SP_SHARED_EXPERT", "0"))),
@@ -1526,6 +1629,17 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # instances in a P/D disaggregated deployment, not for prefill or unified
     # serving.
     "SONAR_KIMI_K3_SHARD_SP_SHARED_EXPERT": lambda: bool(int(os.getenv("SONAR_KIMI_K3_SHARD_SP_SHARED_EXPERT", "0"))),
+    # Kimi K3 hybrid decode (TP attention + sequence-parallel MegaMoE layers with a
+    # replicated shared expert): run each MoE layer through the DEP MoE schedule
+    # (EpMoeLayer) up to its FRONT_MAX tokens per rank.
+    "SONAR_KIMI_K3_HYBRID_EP_MOE": lambda: bool(int(os.getenv("SONAR_KIMI_K3_HYBRID_EP_MOE", "0"))),
+    # Kimi K3 specialized decode: the opt-in options for low-latency TP8 x DCP8
+    # verify steps (DSpark k = 4, one to eight requests): the tensor-core sparse
+    # decode, the DCP8 value spread, top-k digits and local split, the scorer
+    # prefetch, 40-row query tiles, KdaSplitB and four-CTA KDA clusters, the o_proj
+    # options and the TP8 x DCP8 target-logits HeadGather. Some change the
+    # reduction order. Validated on GB300 only.
+    "SONAR_KIMI_K3_LOW_LATENCY_DECODE": lambda: bool(int(os.getenv("SONAR_KIMI_K3_LOW_LATENCY_DECODE", "0"))),
     # Kimi K3 only, and unrelated to the MoE flags above. Tap the pre-norm
     # AttnRes mixture, rather than the post-mixture sum, as the auxiliary
     # hidden state handed to a DFlash drafter. This changes the numerics the
@@ -1536,14 +1650,18 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_KIMI_K3_GEMM_AR": lambda: bool(int(os.getenv("SONAR_KIMI_K3_GEMM_AR", "1"))),
     # Fuse eligible sequence-parallel row-parallel projections with their TP
     # reduce-scatter using the SM100 BF16/MXFP8 GEMM-RS kernel (Kimi-K3
-    # attention/shared-expert projections, DeepSeek-V4.1 ``wo_b``). All TP
-    # ranks must belong to one NVLink domain.
+    # attention/shared-expert projections, DeepSeek-V4.1 ``wo_b``, Ergo
+    # attention ``wo``). All TP ranks must belong to one NVLink domain.
     "SONAR_ENABLE_GEMM_RS": lambda: bool(int(os.getenv("SONAR_ENABLE_GEMM_RS", "0"))),
     # Allow use of FlashInfer FP8 block-scale GEMM for linear layers.
     # This uses TensorRT-LLM kernels and requires SM90+ (Hopper).
     "SONAR_BLOCKSCALE_FP8_GEMM_FLASHINFER": lambda: bool(int(os.getenv("SONAR_BLOCKSCALE_FP8_GEMM_FLASHINFER", "1"))),
     # Force b12x FP4 MoE to use BF16 activations.
     "SONAR_B12X_MOE_FP4_FORCE_A16": lambda: bool(int(os.getenv("SONAR_B12X_MOE_FP4_FORCE_A16", "0"))),
+    # Forbid kernels that run a different activation quantization than the
+    # checkpoint or quantization config requests (e.g. Marlin running FP8 W8A8
+    # layers as W8A16). Otherwise such fallbacks are allowed with a warning.
+    "SONAR_STRICT_QUANT_SCHEME": lambda: bool(int(os.getenv("SONAR_STRICT_QUANT_SCHEME", "0"))),
     "SONAR_DSV41_SM120_NATIVE": lambda: bool(int(os.getenv("SONAR_DSV41_SM120_NATIVE", "0"))),
     # Allow use of FlashInfer MxInt4 MoE kernels for fused moe ops.
     "SONAR_USE_FLASHINFER_MOE_INT4": lambda: bool(int(os.getenv("SONAR_USE_FLASHINFER_MOE_INT4", "0"))),
@@ -1650,6 +1768,11 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "MOONCAKE_PREFERRED_SEGMENT": lambda: os.getenv("MOONCAKE_PREFERRED_SEGMENT"),
     # Override the hostname the rank registers as a Mooncake requester.
     "MOONCAKE_REQUESTER_LOCAL_HOSTNAME": lambda: os.getenv("MOONCAKE_REQUESTER_LOCAL_HOSTNAME"),
+    # Root directory for Triton launch configs tuned during kernel warmup.
+    # Defaults to $SONAR_CACHE_ROOT/triton_autotune.
+    "SONAR_TRITON_AUTOTUNE_CACHE_DIR": lambda: os.getenv("SONAR_TRITON_AUTOTUNE_CACHE_DIR", None),
+    # If set, retune even when a tuned, user, or bundled config already exists.
+    "SONAR_TRITON_AUTOTUNE_FORCE": lambda: bool(int(os.getenv("SONAR_TRITON_AUTOTUNE_FORCE", "0"))),
     # Override the directory for the FlashInfer autotune config cache.
     "SONAR_FLASHINFER_AUTOTUNE_CACHE_DIR": lambda: os.getenv("SONAR_FLASHINFER_AUTOTUNE_CACHE_DIR", None),
     # Comma-separated FlashInfer op names to exclude from autotuning, using
@@ -1725,8 +1848,8 @@ environment_variables: dict[str, Callable[[], Any]] = {
         ["LBNHC", "LBHNC", "LHBNC", "NHD", "HND", "BLHNC", "BLNHC", "BHLNC"],
     ),
     # SSM conv state layout used for Mamba models.
-    # - SD: (state_len, dim) — dim contiguous (default)
-    # - DS: (dim, state_len) — TP-sharded dim on dim1,
+    # - SD: (state_len, dim) - dim contiguous (default)
+    # - DS: (dim, state_len) - TP-sharded dim on dim1,
     #   consistent with SSM temporal state and LBHNC KV cache layout.
     "SONAR_SSM_CONV_STATE_LAYOUT": env_with_choices("SONAR_SSM_CONV_STATE_LAYOUT", None, ["SD", "DS"]),
     # Enable checking whether the generated logits contain NaNs,
@@ -1751,8 +1874,6 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # If set to 0 (default), enables GC freezing to speed up capture time.
     # If set to 1, allows GC to run during capture.
     "SONAR_ENABLE_CUDAGRAPH_GC": lambda: bool(int(os.getenv("SONAR_ENABLE_CUDAGRAPH_GC", "0"))),
-    # Used to force set up loopback IP
-    "SONAR_LOOPBACK_IP": lambda: os.getenv("SONAR_LOOPBACK_IP", ""),
     # Used to set the process name prefix for Sonar processes.
     # This is useful for debugging and monitoring purposes.
     # The default value is "SONAR".
@@ -1783,14 +1904,16 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_ALLREDUCE_USE_SYMM_MEM": lambda: bool(int(os.getenv("SONAR_ALLREDUCE_USE_SYMM_MEM", "1"))),
     # Whether to use FlashInfer allreduce
     "SONAR_ALLREDUCE_USE_FLASHINFER": lambda: bool(int(os.getenv("SONAR_ALLREDUCE_USE_FLASHINFER", "1"))),
-    # Whether to use FlashInfer's single-node PCIe CUDA-IPC all-reduce.
-    # This backend has a strict single-stream contract and is opt-in while its
-    # integration is being qualified.
+    # Whether to use FlashInfer's single-node PCIe CUDA-IPC all-reduce for small
+    # messages. On by default where auto-detected as supported (single-node PCIe
+    # P2P GPUs of compute capability 12.0); otherwise falls back to another
+    # backend. Selecting PCIe pull disables auto-selection. Explicitly
+    # enabling both remains an error during TP group initialization.
     "SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC": lambda: bool(
-        int(os.getenv("SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC", "0"))
+        int(os.getenv("SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC", "0" if _use_pcie_pull() else "1"))
     ),
     # Use the fixed-order, single-lane SM120 TP4 staged PCIe pull backend.
-    "SONAR_ALLREDUCE_USE_PCIE_PULL": lambda: bool(int(os.getenv("SONAR_ALLREDUCE_USE_PCIE_PULL", "0"))),
+    "SONAR_ALLREDUCE_USE_PCIE_PULL": _use_pcie_pull,
     # Host staging uses shared CPU DRAM and does not require GPU peer access.
     "SONAR_ALLREDUCE_PCIE_TRANSPORT": env_with_choices("SONAR_ALLREDUCE_PCIE_TRANSPORT", "paired", ["paired", "host"]),
     # Experimental: use this to enable MCP tool calling for non harmony models
@@ -1799,6 +1922,8 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Mamba SSU, and LoRA. Filenames are distinct so one folder can hold all.
     # Each component first checks this folder, then the configs shipped with
     # Sonar (if any). If no JSON matches, it uses a hard-coded heuristic.
+    # A matching LoRA shrink config takes precedence over SONAR_BATCH_INVARIANT
+    # and --lora-split-k-reduction as an explicit user override.
     "SONAR_TUNED_CONFIG_FOLDER": lambda: os.getenv("SONAR_TUNED_CONFIG_FOLDER", None),
     # Opt-in persistence of the startup plan. When enabled, each worker
     # saves the memory-profiling result (the suggested --kv-cache-memory value
@@ -1808,6 +1933,9 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # current free memory >= the recorded baseline.
     # See sonar/v1/worker/startup_plan.py.
     "SONAR_ENABLE_STARTUP_PLAN": lambda: bool(int(os.getenv("SONAR_ENABLE_STARTUP_PLAN", "0"))),
+    # If set, each worker writes its startup timing (phase durations and the
+    # kernel compile/autotune time inside them) as JSON to this directory.
+    "SONAR_STARTUP_TIMING_DIR": lambda: os.getenv("SONAR_STARTUP_TIMING_DIR", None),
     # Valid values are container,code_interpreter,web_search_preview
     # ex SONAR_GPT_OSS_SYSTEM_TOOL_MCP_LABELS=container,code_interpreter
     # If the server_label of your mcp tool is not in this list it will
@@ -1838,14 +1966,9 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Represent block hashes in KV cache events as 64-bit integers instead of
     # raw bytes. Defaults to True for backward compatibility.
     "SONAR_KV_EVENTS_USE_INT_BLOCK_HASHES": lambda: bool(int(os.getenv("SONAR_KV_EVENTS_USE_INT_BLOCK_HASHES", "1"))),
-    # Name of the shared memory buffer used for object storage.
-    # Only effective when mm_config.mm_processor_cache_type == "shm".
-    # Automatically generates a unique UUID-based name per process tree
-    # if not explicitly set.
-    "SONAR_OBJECT_STORAGE_SHM_BUFFER_NAME": get_env_or_set_default(
-        "SONAR_OBJECT_STORAGE_SHM_BUFFER_NAME",
-        _generate_shm_name,
-    ),
+    # Deprecated: use mm_config.mm_shm_cache_buffer_name instead.
+    # This environment variable will be removed in v0.36.0.
+    "SONAR_OBJECT_STORAGE_SHM_BUFFER_NAME": lambda: os.getenv("SONAR_OBJECT_STORAGE_SHM_BUFFER_NAME"),
     # The size in MB of the buffers (NVL and RDMA) used by DeepEP
     "SONAR_DEEPEP_BUFFER_SIZE_MB": lambda: int(os.getenv("SONAR_DEEPEP_BUFFER_SIZE_MB", "1024")),
     # Force DeepEP to use intranode kernel for inter-node communication in
@@ -1926,7 +2049,8 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # cache those extra passes are HBM round trips. 0 (the default)
     # derives the cap from that cache size once at first use (256 MiB on
     # MI355X, 128 MiB on MI300X-class parts), with a 256 MiB fallback
-    # where the size cannot be read — see the guard for how it's read.
+    # where the size cannot be read. Hardware without a memory-side cache
+    # has no automatic cap - see the guard for how it's read.
     # The portable device-properties API cannot be used: it exposes only
     # the far smaller L2 (4 MiB on gfx950), which would disable the
     # fastpath on every real lm_head shard. Set a value explicitly to
@@ -1981,8 +2105,9 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_WEIGHT_OFFLOADING_DISABLE_UVA": lambda: bool(int(os.getenv("SONAR_WEIGHT_OFFLOADING_DISABLE_UVA", "0"))),
     # How weight updates reload the model: "layerwise" rebuilds each layer
     # from the checkpoint tensors; "direct" writes them into the live
-    # tensors and reruns post-load processing in place.
-    "SONAR_RELOAD_MODE": env_with_choices("SONAR_RELOAD_MODE", "layerwise", ["layerwise", "direct"]),
+    # tensors and reruns post-load processing in place; "auto" reloads
+    # directly with runtime weight updates where supported, else layerwise.
+    "SONAR_RELOAD_MODE": env_with_choices("SONAR_RELOAD_MODE", "auto", ["auto", "layerwise", "direct"]),
     # Max descriptors per CPU-KV-offload batch-memcpy call. 0 = platform default
     # (ROCm chunks at 8192, since hipMemcpyBatchAsync faults above that on
     # rocm 7.14/7.15 when batch copy is optimized; CUDA uncapped). Set >0 to override.
@@ -1998,9 +2123,6 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # kernels. Skips the SM89_MLA_SPARSE backend and the sm89 indexer logits
     # paths even if the kernels are compiled in.
     "SONAR_DISABLE_SM89_DSA": lambda: bool(int(os.getenv("SONAR_DISABLE_SM89_DSA", "0"))),
-    # Disable PDL for LoRA, as enabling PDL with LoRA on SM100 causes
-    # Triton compilation to fail.
-    "SONAR_LORA_DISABLE_PDL": lambda: bool(int(os.getenv("SONAR_LORA_DISABLE_PDL", "0"))),
     # Enable CUDA compatibility mode for datacenter GPUs with older
     # driver versions than the CUDA toolkit major version of Sonar.
     "SONAR_ENABLE_CUDA_COMPATIBILITY": lambda: (
@@ -2008,6 +2130,8 @@ environment_variables: dict[str, Callable[[], Any]] = {
     ),
     # Path to the CUDA compatibility libraries when CUDA compatibility is enabled.
     "SONAR_CUDA_COMPATIBILITY_PATH": lambda: os.environ.get("SONAR_CUDA_COMPATIBILITY_PATH", None),
+    # Deprecated: use --skip-model-name-validation instead.
+    # This environment variable will be removed in v0.36.0.
     # Skip model name validation in OpenAI API requests.
     # When set to 1, any model name will be accepted in the 'model' field
     # of API requests. This is useful for proxy/gateway scenarios where
@@ -2032,9 +2156,12 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS": lambda: bool(
         int(os.getenv("SONAR_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS", "1"))
     ),
-    # Force N-contiguous weight layout for all XPU unquantized linears.
-    "SONAR_XPU_FORCE_N_CONTIG_WEIGHT": lambda: bool(int(os.getenv("SONAR_XPU_FORCE_N_CONTIG_WEIGHT", "0"))),
     # whether use xpu specific sample kernel
+    # Whether XPU attention takes an FP8 query. If unset, enabled on Xe3p
+    # (native FP8) and disabled otherwise.
+    "SONAR_XPU_SUPPORT_FP8_QUERY": lambda: (
+        bool(int(os.environ["SONAR_XPU_SUPPORT_FP8_QUERY"])) if "SONAR_XPU_SUPPORT_FP8_QUERY" in os.environ else None
+    ),
     "SONAR_XPU_USE_SAMPLER_KERNEL": lambda: bool(int(os.getenv("SONAR_XPU_USE_SAMPLER_KERNEL", "1"))),
     # Kernel backend for INC weight-only intN (WNA16) linear layers on XPU.
     # "auto" keeps the default preference order (ARK when importable, else the
@@ -2048,14 +2175,11 @@ environment_variables: dict[str, Callable[[], Any]] = {
     ),
     # Enable simple KV offload.
     "SONAR_USE_SIMPLE_KV_OFFLOAD": lambda: bool(int(os.getenv("SONAR_USE_SIMPLE_KV_OFFLOAD", "0"))),
-    # Direct DCP ops default on when applicable; set to 1 to enforce or 0 to disable.
+    # Direct DCP ops default on when applicable. Set to 1 to bypass feature
+    # heuristics (but not topology safety), or 0 to disable.
     "SONAR_USE_DIRECT_DCP_A2A": lambda: maybe_convert_bool(os.getenv("SONAR_USE_DIRECT_DCP_A2A")),
     "SONAR_USE_DIRECT_DCP_Q_GATHER": lambda: maybe_convert_bool(os.getenv("SONAR_USE_DIRECT_DCP_Q_GATHER")),
     "SONAR_USE_DIRECT_DCP_KV_GATHER": lambda: maybe_convert_bool(os.getenv("SONAR_USE_DIRECT_DCP_KV_GATHER")),
-    # Whether to enable dual cuda streams for LoRA computation
-    # (used by both BaseLinearLayerWithLoRA and FusedMoEWithLoRA to
-    # overlap the base layer compute with the LoRA fast path).
-    "SONAR_LORA_ENABLE_DUAL_STREAM": lambda: bool(int(os.getenv("SONAR_LORA_ENABLE_DUAL_STREAM", "0"))),
     # If set to 1, use Python spinloop extension to poll in a more efficient
     # way when using the mp backend.
     "SONAR_USE_SPINLOOP_EXT": lambda: bool(int(os.getenv("SONAR_USE_SPINLOOP_EXT", "0"))),
@@ -2154,12 +2278,18 @@ def compile_factors() -> dict[str, object]:
         "MAX_JOBS",
         "SONAR_PP_TRANSPORT",
         "SONAR_TRITON_JIT_WARMUP_NUM_THREADS",
+        # Capture warmup frequency does not change the compiled model.
+        "SONAR_CUDAGRAPH_WARMUP_ONCE_PER_REGIME",
         "SONAR_RPC_BASE_PATH",
         "SONAR_USE_MODELSCOPE",
         "SONAR_RINGBUFFER_WARNING_INTERVAL",
         "SONAR_DEBUG_DUMP_PATH",
+        # Expert-load dump directory; the counting runs in eager or CUDA graph
+        # regions only (DeepSeek-V4.1 on ROCm is not torch.compiled).
+        "SONAR_DSV41_EXPERT_COUNTS",
         "SONAR_PORT",
         "SONAR_CACHE_ROOT",
+        "SONAR_STARTUP_TIMING_DIR",
         # Runtime memory-plan persistence; does not affect compiled graphs.
         "SONAR_ENABLE_STARTUP_PLAN",
         # Location-only derived paths: where a cache/config directory lives
@@ -2187,6 +2317,12 @@ def compile_factors() -> dict[str, object]:
         "S3_ACCESS_KEY_ID",
         "S3_SECRET_ACCESS_KEY",
         "S3_ENDPOINT_URL",
+        # Azure Blob connection settings and credentials are frontend-only.
+        "AZURE_STORAGE_CONNECTION_STRING",
+        "AZURE_STORAGE_ACCOUNT_NAME",
+        "AZURE_STORAGE_ENDPOINT_SUFFIX",
+        "AZURE_STORAGE_SAS_TOKEN",
+        "AZURE_STORAGE_ACCOUNT_KEY",
         # Credential; never affects compiled artifacts and must not be
         # persisted in cache_key_factors.json.
         "SONAR_API_KEY",
@@ -2206,8 +2342,12 @@ def compile_factors() -> dict[str, object]:
         "SONAR_TUNED_CONFIG_FOLDER",
         "SONAR_FLASHINFER_AUTOTUNE_CACHE_DIR",
         "SONAR_FLASHINFER_AUTOTUNE_SKIP_OPS",
+        "SONAR_TRITON_AUTOTUNE_CACHE_DIR",
+        "SONAR_TRITON_AUTOTUNE_FORCE",
         "SONAR_HTTP_TIMEOUT_KEEP_ALIVE",
         "SONAR_HTTP_MAX_REQUEST_BODY_SIZE",
+        "SONAR_MAX_TOKENIZE_TOKENS",
+        "SONAR_POOLING_PREPROCESSING_TIMEOUT_S",
         "SONAR_EXECUTE_MODEL_TIMEOUT_SECONDS",
         "SONAR_WORKER_SHUTDOWN_TIMEOUT_SECONDS",
         "SONAR_KEEP_ALIVE_ON_ENGINE_DEATH",
@@ -2228,6 +2368,7 @@ def compile_factors() -> dict[str, object]:
         "SONAR_MAX_IMAGE_PIXELS",
         "SONAR_MAX_MEDIA_DOWNLOAD_SIZE_MB",
         "SONAR_MAX_MEDIA_REQUEST_DECODE_BYTES",
+        "SONAR_MAX_MEDIA_PREPROCESSING_BYTES",
         "SONAR_MAX_MEDIA_REQUEST_DOWNLOAD_SIZE_MB",
         "SONAR_VIDEO_LOADER_BACKEND",
         "SONAR_MEDIA_CONNECTOR",
@@ -2248,8 +2389,19 @@ def compile_factors() -> dict[str, object]:
         "CUDA_VISIBLE_DEVICES",
         "NO_COLOR",
         "SONAR_SKIP_VERSION_SUFFIX",
+        # Install-time switches, like SONAR_SKIP_VERSION_SUFFIX above.
+        "SONAR_USE_PRECOMPILED",
+        "SONAR_USE_PRECOMPILED_RUST",
+        "SONAR_SKIP_PRECOMPILED_VERSION_SUFFIX",
+        # Frontend selection: the Python and Rust frontends drive the same
+        # engine graphs.
+        "SONAR_USE_RUST_FRONTEND",
+        "SONAR_USE_RUST_BENCH",
+        "SONAR_RUST_FRONTEND_PATH",
         "FORCE_COLOR",
         "SONAR_REQUEST_BODY_LOG_LEVEL",
+        # Where Engram host tables live; the GPU views and graphs are the same.
+        "SONAR_ROCM_ENGRAM_HIP_VMM",
     }
 
     from sonar.config.utils import normalize_value

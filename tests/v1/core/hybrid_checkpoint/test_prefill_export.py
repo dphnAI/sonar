@@ -35,7 +35,7 @@ def _init_hash():
     ],
 )
 def test_plan_export(start, end, stops, expected):
-    assert plan_export(start, end, stops, alignment=16, hash_block_size=64, block_size=64) == expected
+    assert plan_export(start, end, stops, alignment=16, hash_block_size=64) == expected
 
 
 @pytest.mark.parametrize(
@@ -78,15 +78,19 @@ def test_chunk_exports_the_state_at_a_shared_prefix_junction(export: bool, unit:
     assert admitted.num_computed_tokens == 192
     if export:
         assert first.num_scheduled_tokens["b"] == 192
-        assert first.prefill_checkpoint_positions == {"b": 256}
     else:
         assert first.num_scheduled_tokens["b"] == 64
-        assert all(o.prefill_checkpoint_positions is None for o in outputs)
+        assert first.mamba_prefill_checkpoints is None
     junction = scheduler.kv_cache_manager.block_pool.get_cached_block(
         sibling.block_hashes[256 // (unit or 64) - 1], MAMBA_GROUPS
     )
     assert junction is not None
     assert all(block.block_hash_num_tokens == 256 for block in junction)
+    if export:
+        assert first.mamba_prefill_checkpoints == {
+            group: {"b": (256 - admitted.num_computed_tokens, block.block_id)}
+            for group, block in zip(MAMBA_GROUPS, junction)
+        }
 
 
 @pytest.mark.parametrize("export", [False, True])

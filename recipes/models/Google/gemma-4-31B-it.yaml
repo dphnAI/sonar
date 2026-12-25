@@ -221,27 +221,27 @@ guide: |
 
   ### Quick Start (Single GPU)
   ```bash
-  sonar run google/gemma-4-E4B-it \
+  sonar serve google/gemma-4-E4B-it \
     --max-model-len <n_of_tokens>   # up to 131072
   ```
 
   ### 31B Dense on 2xA100/H100 (TP=2, BF16)
   ```bash
-  sonar run google/gemma-4-31B-it \
+  sonar serve google/gemma-4-31B-it \
     --tensor-parallel-size 2 \
     --max-model-len 32768
   ```
 
   ### 26B MoE on 1xA100/H100 (BF16)
   ```bash
-  sonar run google/gemma-4-26B-A4B-it \
+  sonar serve google/gemma-4-26B-A4B-it \
     --max-model-len 32768
   ```
 
   ### Full-Featured Server Launch
   Enables text, image, audio, thinking, and tool calling:
   ```bash
-  sonar run google/gemma-4-31B-it \
+  sonar serve google/gemma-4-31B-it \
     --tensor-parallel-size 2 \
     --max-model-len 16384 \
     --enable-auto-tool-choice \
@@ -352,21 +352,21 @@ guide: |
   ### Dynamic Vision Resolution
   Supported values: 70, 140, 280 (default), 560, 1120 tokens/image.
   ```bash
-  sonar run google/gemma-4-31B-it \
+  sonar serve google/gemma-4-31B-it \
     --mm-processor-kwargs '{"max_soft_tokens": 560}'
   ```
 
   ### Audio (E2B / E4B)
   Requires `uv pip install "sonar[audio]" --extra-index-url https://sonar.dphn.ai/whl/release/cuda/x86_64/simple --index-strategy first-index --torch-backend cu132`.
   ```bash
-  sonar run google/gemma-4-E2B-it \
+  sonar serve google/gemma-4-E2B-it \
     --max-model-len 8192 \
     --limit-mm-per-prompt '{"image": 4, "audio": 1}'
   ```
 
   ### Thinking Mode
   ```bash
-  sonar run google/gemma-4-31B-it \
+  sonar serve google/gemma-4-31B-it \
     --max-model-len 16384 \
     --enable-auto-tool-choice \
     --reasoning-parser gemma4 \
@@ -394,7 +394,7 @@ guide: |
   - [`RedHatAI/gemma-4-31B-it-FP8-dynamic`](https://huggingface.co/RedHatAI/gemma-4-31B-it-FP8-dynamic) — FP8 (E4M3) linear weights with dynamic per-token activation quantization (vision tower stays BF16); runs on Hopper and Blackwell.
   - [`nvidia/gemma-4-31B-it-NVFP4`](https://huggingface.co/nvidia/gemma-4-31B-it-NVFP4) — NVFP4 (4-bit) weights; requires Blackwell (B200/B300).
 
-  Pick them from the **Variant** dropdown above, or pass the repo id directly to `sonar run`.
+  Pick them from the **Variant** dropdown above, or pass the repo id directly to `sonar serve`.
 
   ## Throughput vs Latency
 

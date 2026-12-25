@@ -22,6 +22,8 @@ from .MPLinearKernel import MPLinearKernel, MPLinearLayerConfig
 
 
 class SwordfishLinearKernel(MPLinearKernel):
+    backend = "swordfish"
+
     @classmethod
     def get_min_capability(cls) -> int:
         return 100
@@ -105,6 +107,8 @@ class SwordfishLinearKernel(MPLinearKernel):
                 return x
 
             self._transform_param(layer, self.w_zp_name, transform_w_zp)
+        else:
+            self._retire_unused_zp(layer)
 
     def apply_weights(
         self,
@@ -114,10 +118,6 @@ class SwordfishLinearKernel(MPLinearKernel):
     ) -> torch.Tensor:
         c = self.config
         w_q, w_s, w_zp = self._get_weight_params(layer)
-        # Symmetric GPTQ checkpoints still materialize a qzeros param; only
-        # zero-point configs transformed it into the (8 - zp) * s tensor.
-        if not c.zero_points:
-            w_zp = None
 
         x_2d = x.reshape(-1, x.shape[-1])
         out_shape = x.shape[:-1] + (c.partition_weight_shape[1],)

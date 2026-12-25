@@ -39,6 +39,7 @@ from sonar.model_executor.models.deepseek_v2 import DeepseekV2MoE
 from sonar.model_executor.models.llama4 import Llama4MoE
 from sonar.platforms import current_platform
 from sonar.utils.torch_utils import set_default_torch_dtype
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 DEVICE = current_platform.device_type
 
@@ -152,7 +153,8 @@ def test_pluggable_router_output_parity(oot_registry_scope, scheme):
     torch.testing.assert_close(weights, expected_weights, rtol=0, atol=0)
 
 
-def test_pluggable_router_preserves_model_bias_loading(dist_init):
+@override_parallel_groups(SingleRankGroup())
+def test_pluggable_router_preserves_model_bias_loading():
     """The model's gate retains the checkpoint path when its router is a module."""
     hf_config = DeepseekV3Config(
         hidden_size=128,

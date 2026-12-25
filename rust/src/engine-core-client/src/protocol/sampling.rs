@@ -6,7 +6,6 @@ use std::num::NonZeroU32;
 
 use serde::{Deserialize, Serialize};
 use serde_default::DefaultFromSerde;
-use serde_repr::{Deserialize_repr, Serialize_repr};
 
 use crate::protocol::structured_outputs::EngineCoreStructuredOutputsParams;
 use crate::protocol::tensor::WireNdArray;
@@ -36,12 +35,12 @@ fn default_max_tokens() -> u32 {
 ///
 /// Mirrors Python's `RepetitionDetectionParams`:
 /// <https://github.com/vllm-project/vllm/blob/f22d6e026798a74e6542a52ef776c054f2de572a/vllm/sampling_params.py#L109-L144>
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct RepetitionDetectionParams {
     /// Maximum N-gram size to check. 0 disables detection.
     pub max_pattern_size: u32,
     /// Minimum N-gram size to check. Defaults to 1 when zero.
-    #[serde(default)]
     pub min_pattern_size: u32,
     /// Minimum number of repetitions to trigger detection (must be >= 2).
     pub min_count: u32,
@@ -53,22 +52,6 @@ impl RepetitionDetectionParams {
     pub fn is_disabled(&self) -> bool {
         self.max_pattern_size == 0
     }
-}
-
-/// Controls how intermediate outputs are returned to the frontend.
-///
-/// `Cumulative = 0` is intentionally not supported in Rust frontend.
-///
-/// Original Python definition:
-/// <https://github.com/vllm-project/vllm/blob/f22d6e026798a74e6542a52ef776c054f2de572a/vllm/sampling_params.py#L146-L152>
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize_repr, Deserialize_repr)]
-#[repr(u8)]
-pub enum RequestOutputKind {
-    /// Return only token deltas in each update.
-    #[default]
-    Delta = 1,
-    /// Suppress intermediate updates and return only the final output.
-    FinalOnly = 2,
 }
 
 /// Sonar sampler options shared by the HTTP, text, and engine-core boundaries.
@@ -331,6 +314,20 @@ pub struct EngineCoreSamplingParams {
 }
 
 impl EngineCoreSamplingParams {
+    /// Entries per sample logprobs row this request asks for: the sampled token
+    /// plus Python's `SamplingParams.num_logprobs` candidates (`logprobs`, else
+    /// one per `logprob_token_ids` entry). `None` keeps the whole row: `-1`
+    /// asks for the full vocabulary, and a request without sample logprobs gets
+    /// no rows.
+    pub(crate) fn sample_logprobs_width(&self) -> Option<usize> {
+        let num_logprobs = match (self.logprobs, &self.logprob_token_ids) {
+            (Some(num_logprobs), _) => usize::try_from(num_logprobs).ok()?,
+            (None, Some(token_ids)) if !token_ids.is_empty() => token_ids.len(),
+            (None, _) => return None,
+        };
+        Some(num_logprobs + 1)
+    }
+
     /// Constructs a default sampling params for testing purposes only.
     pub fn for_test() -> Self {
         Self {
@@ -372,7 +369,7 @@ impl EngineCoreSamplingParams {
 mod tests {
     use rmpv::Value;
 
-    use super::{EngineCoreSamplingParams, SonarSamplingParams};
+    use super::{EngineCoreSamplingParams, RepetitionDetectionParams, SonarSamplingParams};
     use crate::protocol::decode_msgpack;
     use crate::protocol::request::EngineCoreRequest;
 
@@ -422,6 +419,26 @@ mod tests {
         assert_eq!(params.sonar_sampling, SonarSamplingParams::default());
     }
 
+    /// Like Python, omitted fields default to 0, and `null` is still rejected.
+    #[test]
+    fn repetition_detection_params_default_omitted_fields() {
+        let parse = |json| serde_json::from_str::<RepetitionDetectionParams>(json);
+        let params = |max_pattern_size, min_count| RepetitionDetectionParams {
+            max_pattern_size,
+            min_pattern_size: 0,
+            min_count,
+        };
+
+        assert_eq!(parse("{}").unwrap(), params(0, 0));
+        assert_eq!(parse(r#"{"max_pattern_size": 4}"#).unwrap(), params(4, 0));
+        assert_eq!(parse(r#"{"min_count": 3}"#).unwrap(), params(0, 3));
+        assert!(parse(r#"{"max_pattern_size": null}"#).is_err());
+        assert!(parse(r#"{"min_count": "3"}"#).is_err());
+    }
+
+    /// A real `sampling_params` is a sparse `omit_defaults` map; absent fields
+    /// must fall back to defaults. `python_compat` can't catch this since Rust
+    /// encodes full maps (see `engine_core_request_serializes_as_full_array`).
     #[test]
     fn decodes_sampling_params_with_omitted_defaults() {
         let sampling_params = Value::Map(vec![

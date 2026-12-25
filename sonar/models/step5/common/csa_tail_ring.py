@@ -19,7 +19,8 @@ from sonar.v1.attention.backend import (
     CommonAttentionMetadata,
     MultipleOf,
 )
-from sonar.v1.kv_cache_interface import AttentionSpec, CircularBufferSpec, KVCacheSpec
+from sonar.v1.core.single_type_kv_cache_manager import CircularBufferManager
+from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheLayerConfig, KVCacheSpec
 
 # One bf16 ``[index_k | index_z]`` row: 2 * 256 * 2 bytes.
 _ROW_ELEMENTS = 512
@@ -89,7 +90,7 @@ class Step5CSATailRingMetadataBuilder(AttentionMetadataBuilder):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        spec = cast(CircularBufferSpec, self.kv_cache_spec)
+        spec = cast(AttentionSpec, self.kv_cache_spec)
         self.capacity = spec.page_size_bytes // _ROW_BYTES
         context = self.sonar_config.compilation_config.static_forward_context
         self.layers = [cast("Step5CSATailRing", context[n]) for n in self.layer_names]
@@ -179,9 +180,9 @@ class Step5CSATailRing(nn.Module, AttentionLayerBase):
         self.capacity = 0
         self.rows_per_block = 0
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec:
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
         main = self._static_forward_context[self.main_layer_name]
-        main_spec = main.get_kv_cache_spec(sonar_config)
+        main_spec = main.get_kv_cache_config(sonar_config).spec
         page_bytes = main_spec.page_size_bytes
         if page_bytes % _ROW_BYTES or page_bytes // _ROW_BYTES < self.required_rows:
             raise ValueError(
@@ -193,7 +194,7 @@ class Step5CSATailRing(nn.Module, AttentionLayerBase):
         # Declare the main block size so the ring does not coarsen the hybrid
         # prefix-cache alignment; the page holds ``capacity`` 1 KB rows.
         block_size = main_spec.block_size
-        return CircularBufferSpec(
+        spec = AttentionSpec(
             block_size=block_size,
             num_kv_heads=1,
             head_size=page_bytes // (block_size * torch.bfloat16.itemsize),
@@ -202,6 +203,7 @@ class Step5CSATailRing(nn.Module, AttentionLayerBase):
             # Rows are addressed across blocks, which may be strided.
             block_stride_alignment=_ROW_BYTES,
         )
+        return CircularBufferManager.layer_config(spec)
 
     def get_attn_backend(self) -> type[AttentionBackend]:
         return Step5CSATailRingBackend
@@ -240,7 +242,7 @@ def _configured_tail_ring_block_size() -> int | None:
         main = layer._static_forward_context.get(layer.main_layer_name)
         if main is None:
             continue
-        spec = main.get_kv_cache_spec(sonar_config)
+        spec = main.get_kv_cache_config(sonar_config).spec
         if not isinstance(spec, AttentionSpec):
             continue
         needed = _minimum_tail_ring_block_size(

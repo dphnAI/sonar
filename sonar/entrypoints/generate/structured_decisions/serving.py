@@ -1,17 +1,19 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import asyncio
+from collections.abc import Mapping
 from typing import Any
 
 from fastapi import Request
 
 from sonar.entrypoints.openai.decisions.question_types import (
     Question,
+    QuestionType,
     StructuredDecisionError,
     build_question,
 )
 from sonar.entrypoints.openai.decisions.serving import BaseServingDecisions
-from sonar.entrypoints.openai.decisions.strategies import DecisionLimits
+from sonar.entrypoints.openai.decisions.strategies import DecisionLimits, state_text
 from sonar.entrypoints.serve.engine.protocol import ErrorResponse
 
 from .protocol import (
@@ -27,6 +29,7 @@ from .protocol import (
 def parse_questions(
     request: StructuredDecisionRequest,
     limits: DecisionLimits,
+    question_types: Mapping[str, QuestionType] | None = None,
 ) -> list[Question]:
     if not request.questions:
         raise StructuredDecisionError("questions: needs at least one question")
@@ -36,14 +39,18 @@ def parse_questions(
     for qid, spec in request.questions.items():
         if spec.model_extra:
             raise StructuredDecisionError(f"question {qid!r}: unknown field(s) {sorted(spec.model_extra)}")
+        max_options = limits.max_options
+        if spec.type == "score" and limits.max_score_levels is not None:
+            max_options = min(max_options, limits.max_score_levels)
         questions.append(
             build_question(
                 qid,
                 spec.type,
                 spec.instructions,
                 spec.criteria,
-                limits.max_options,
+                max_options,
                 labeled=limits.labeled,
+                question_types=question_types,
             )
         )
     return questions
@@ -74,7 +81,6 @@ class ServingStructuredDecisions(BaseServingDecisions):
             error := renderer.validate_chat_template(
                 request_chat_template=None,
                 chat_template_kwargs=request.chat_template_kwargs,
-                trust_request_chat_template=renderer.trust_request_chat_template,
             )
         ) is not None:
             return error
@@ -85,16 +91,20 @@ class ServingStructuredDecisions(BaseServingDecisions):
         base_id = self._base_request_id(raw_request, default=request.request_id)
         request_id = f"decision-{base_id}"
         try:
-            questions = parse_questions(request, self.limits)
+            questions = parse_questions(request, self.limits, self.strategy.question_types)
+            read_kwargs = self._read_kwargs(request.read_kwargs)
             media = self._media(request)
             lora_request = self._maybe_get_adapters(request)  # type: ignore[arg-type]
             joint = self._admit(questions, request.joint)
             trace_headers = None if raw_request is None else await self._get_trace_headers(raw_request.headers)
+            state = self.strategy.render_state(request.state)
+            if self.request_logger is not None:
+                self._log_inputs(request_id, state_text(state), None, lora_request)
             read_fn = self.strategy.read_joint if joint else self.strategy.read
             reads = await read_fn(
                 questions,
                 request.instructions,
-                self.strategy.render_state(request.state),
+                state,
                 request_id=request_id,
                 chat_template_kwargs=request.chat_template_kwargs,
                 lora_request=lora_request,
@@ -102,6 +112,8 @@ class ServingStructuredDecisions(BaseServingDecisions):
                 cache_salt=request.cache_salt,
                 trace_headers=trace_headers,
                 media=media,
+                data_parallel_rank=self._get_data_parallel_rank(raw_request),
+                **read_kwargs,
             )
         except StructuredDecisionError as e:
             return self.create_error_response(e)

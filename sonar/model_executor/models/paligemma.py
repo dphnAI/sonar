@@ -10,7 +10,6 @@ from transformers import BatchFeature, PaliGemmaConfig
 from sonar.config import SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.inputs import MultiModalDataDict, MultiModalInput
-from sonar.logger import init_logger
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import (
     MultiModalFieldConfig,
@@ -52,8 +51,6 @@ from .utils import (
     maybe_prefix,
 )
 from .vision import get_vision_encoder_info
-
-logger = init_logger(__name__)
 
 
 class PaliGemmaImagePixelInputs(TensorSchema):
@@ -288,9 +285,6 @@ class PaliGemmaForConditionalGeneration(nn.Module, SupportsLoRA, SupportsMultiMo
                 hf_config=config.text_config,
                 prefix=maybe_prefix(prefix, "language_model"),
             )
-
-            logit_scale = getattr(config, "logit_scale", 1.0)
-            self.language_model.logits_processor.scale *= logit_scale
 
         self.make_empty_intermediate_tensors = self.language_model.make_empty_intermediate_tensors
 

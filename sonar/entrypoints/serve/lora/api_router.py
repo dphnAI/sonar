@@ -37,19 +37,15 @@ def attach_router(app: FastAPI):
     snapshot = [(h, h.level) for lg in (logging.getLogger(), logging.getLogger("sonar")) for h in lg.handlers]
 
     try:
-        try:
-            import model_hosting_container_standards.sagemaker as sagemaker_standards
-        except ImportError:
-            logger.warning("Skipping runtime LoRA router because model_hosting_container_standards is unavailable.")
-            return
-        _attach_router(app, sagemaker_standards)
+        _attach_router(app)
     finally:
         for handler, level in snapshot:
             handler.setLevel(level)
 
 
-def _attach_router(app: FastAPI, sagemaker_standards):
+def _attach_router(app: FastAPI):
     """Register the LoRA adapter load/unload routes on the app."""
+    import model_hosting_container_standards.sagemaker as sagemaker_standards
 
     @sagemaker_standards.register_load_adapter_handler(
         request_shape={

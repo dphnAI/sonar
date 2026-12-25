@@ -140,7 +140,7 @@ if [[ -z "$base_commit" ]] &&
 fi
 
 if [[ -n "$base_commit" ]]; then
-  mapfile -t commits < <(git rev-list --reverse "${base_commit}..${target_commit}")
+  mapfile -t commits < <(git rev-list --first-parent --reverse "${base_commit}..${target_commit}")
 else
   commits=("$target_commit")
 fi

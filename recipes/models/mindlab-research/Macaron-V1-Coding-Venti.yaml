@@ -198,7 +198,7 @@ guide: |
 
   ```bash
   # Node 0 (head)
-  sonar run mindlab-research/Macaron-V1-Coding-Venti \
+  sonar serve mindlab-research/Macaron-V1-Coding-Venti \
     --kv-cache-dtype fp8 \
     --tensor-parallel-size 16 \
     --tool-call-parser glm47 \
@@ -207,7 +207,7 @@ guide: |
     --served-model-name macaron-v1-coding-venti
 
   # Node 1
-  sonar run mindlab-research/Macaron-V1-Coding-Venti \
+  sonar serve mindlab-research/Macaron-V1-Coding-Venti \
     --kv-cache-dtype fp8 \
     --tensor-parallel-size 16 \
     --tool-call-parser glm47 \
@@ -228,7 +228,7 @@ guide: |
   runs at load; the accuracy / KV-cache trade-off is small (see the B300 numbers below).
 
   ```bash
-  sonar run mindlab-research/Macaron-V1-Coding-Venti \
+  sonar serve mindlab-research/Macaron-V1-Coding-Venti \
     --quantization fp8 \
     --tensor-parallel-size 8 \
     --kv-cache-dtype fp8 \
@@ -260,7 +260,7 @@ guide: |
   **spec_decoding → MTP** in the builder:
 
   ```bash
-  sonar run mindlab-research/Macaron-V1-Coding-Venti \
+  sonar serve mindlab-research/Macaron-V1-Coding-Venti \
     --kv-cache-dtype fp8 \
     --tensor-parallel-size 16 \
     --speculative-config '{"method":"mtp","num_speculative_tokens":5}' \
@@ -280,7 +280,7 @@ guide: |
   ```bash
   SONAR_ROCM_USE_AITER=1 \
   SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=1 \
-  sonar run mindlab-research/Macaron-V1-Coding-Venti \
+  sonar serve mindlab-research/Macaron-V1-Coding-Venti \
     --kv-cache-dtype fp8_e4m3 \
     --tensor-parallel-size 8 \
     --quantization fp8_per_channel \
@@ -295,7 +295,7 @@ guide: |
   ```bash
   SONAR_ROCM_USE_AITER=1 \
   SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=1 \
-  sonar run mindlab-research/Macaron-V1-Coding-Venti \
+  sonar serve mindlab-research/Macaron-V1-Coding-Venti \
     --kv-cache-dtype fp8_e4m3 \
     --tensor-parallel-size 8 \
     --max-model-len 262144 \
@@ -353,7 +353,7 @@ guide: |
   Add `--no-enable-prefix-caching` to the server command for a clean measurement.
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --model mindlab-research/Macaron-V1-Coding-Venti \
     --dataset-name random \
     --random-input 8000 \

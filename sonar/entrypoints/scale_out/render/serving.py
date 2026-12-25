@@ -29,6 +29,7 @@ from sonar.entrypoints.scale_out.token_in_token_out.protocol import (
     MultiModalFeatures,
     ParseContext,
     ReasoningParserKwargs,
+    RenderedGenerateRequest,
 )
 from sonar.entrypoints.serve.engine.protocol import ErrorResponse
 from sonar.entrypoints.serve.engine.serving import BaseServing
@@ -166,22 +167,17 @@ class ServingRender(BaseServing):
 
         # Resolve here what OpenAIServingChat passes to the engine:
         # `_grammar_from_parser` (set by `adjust_request`) is not serialized.
-        chat_template_kwargs = self.online_renderer.effective_chat_template_kwargs(request)
-        reasoning_parser_kwargs = self._reasoning_parser_kwargs(chat_template_kwargs)
+        chat_params = self.online_renderer.effective_chat_params(request)
+        chat_template_kwargs = self.online_renderer.parser_kwargs(chat_params)
+        reasoning_parser_kwargs = self._reasoning_parser_kwargs(request, chat_template_kwargs)
         parser = None
         if reasoning_parser_kwargs is not None:
-            assert self.online_renderer.parser is not None
-            parser = self.online_renderer.parser(
-                self.online_renderer.renderer.get_tokenizer(),
-                request.tools,
-                chat_template_kwargs=reasoning_parser_kwargs.chat_template_kwargs,
-                model_config=self.model_config,
-            )
+            parser = self.online_renderer.make_parser(request, reasoning_parser_kwargs.chat_template_kwargs)
         reasoning_ended = request.resolve_reasoning_ended(parser, token_ids)
 
         request_id = f"chatcmpl-{self._base_request_id(raw_request, request.request_id)}"
 
-        return GenerateRequest(
+        return RenderedGenerateRequest(
             request_id=request_id,
             token_ids=token_ids,
             features=self._extract_mm_features(engine_input, mm_payload=request.mm_payload),
@@ -214,9 +210,7 @@ class ServingRender(BaseServing):
             parallel_tool_calls=request.parallel_tool_calls,
             include_reasoning=request.include_reasoning,
             return_tokens_as_token_ids=request.return_tokens_as_token_ids,
-            # Like the derenderer, Harmony output is parsed without template
-            # kwargs.
-            chat_template_kwargs=({} if self.online_renderer.use_harmony else chat_template_kwargs),
+            chat_template_kwargs=chat_template_kwargs,
             history_tool_call_cnt=count_history_tool_calls(request),
         )
 
@@ -284,7 +278,7 @@ class ServingRender(BaseServing):
             request_id = base_id if len(result) == 1 else f"{base_id}-{i}"
 
             generate_requests.append(
-                GenerateRequest(
+                RenderedGenerateRequest(
                     request_id=request_id,
                     token_ids=token_ids,
                     features=self._extract_mm_features(engine_input, mm_payload=request.mm_payload),
@@ -297,7 +291,7 @@ class ServingRender(BaseServing):
                     return_token_ids=request.return_token_ids,
                     cache_salt=request.cache_salt,
                     priority=request.priority,
-                    token_offsets=engine_input.get("prompt_token_offsets"),
+                    token_offsets=(engine_input.get("prompt_token_offsets") if request.return_token_offsets else None),
                 )
             )
 
@@ -345,15 +339,13 @@ class ServingRender(BaseServing):
         params = request.to_sampling_params(max_tokens, self.default_sampling_params)
         kv_transfer_params, ec_transfer_params = _hoist_transfer_params(params)
 
-        return GenerateRequest(
+        return RenderedGenerateRequest(
             request_id=request.request_id,
             token_ids=list(token_ids),
             features=self._extract_mm_features(engine_input, mm_payload=request.mm_payload),
             sampling_params=params,
             model=request.model,
-            reasoning_parser_kwargs=self._reasoning_parser_kwargs(
-                self.online_renderer.effective_chat_template_kwargs(request)
-            ),
+            reasoning_parser_kwargs=self._reasoning_parser_kwargs(request),
             stream=bool(request.stream),
             cache_salt=request.cache_salt,
             priority=request.priority,
@@ -362,10 +354,17 @@ class ServingRender(BaseServing):
             token_offsets=engine_input.get("prompt_token_offsets"),
         )
 
-    def _reasoning_parser_kwargs(self, chat_template_kwargs: dict[str, Any]) -> ReasoningParserKwargs | None:
+    def _reasoning_parser_kwargs(
+        self,
+        request: ChatCompletionRequest | ResponsesRequest,
+        chat_template_kwargs: dict[str, Any] | None = None,
+    ) -> ReasoningParserKwargs | None:
         parser_cls = self.online_renderer.parser
         if parser_cls is None or parser_cls.reasoning_parser_cls is None:
             return None
+        if chat_template_kwargs is None:
+            chat_params = self.online_renderer.effective_chat_params(request)
+            chat_template_kwargs = self.online_renderer.parser_kwargs(chat_params)
         return ReasoningParserKwargs(chat_template_kwargs=chat_template_kwargs)
 
     def _placeholder_metadata_fields(self, modality: str) -> set[str]:

@@ -1,17 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-from dataclasses import replace
-
 import torch
 
-from sonar.config import CacheConfig, SonarConfig
+from sonar.config import CacheConfig
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.attention.encoder_only_attention import (
     create_encoder_only_attention_backend,
 )
 from sonar.v1.attention.backend import AttentionType
 from sonar.v1.attention.selector import get_attn_backend
-from sonar.v1.kv_cache_interface import FullAttentionSpec, KVCacheSpec
 
 
 class PrefillPrefixLMAttention(Attention):
@@ -67,18 +64,3 @@ class PrefillPrefixLMAttention(Attention):
             attn_type=AttentionType.DECODER,
             **kwargs,
         )
-
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec | None:
-        """Tag the KV cache spec as non-causal.
-
-        The layout is identical to a regular decoder full-attention layer, so
-        we reuse the base spec and only flip `non_causal=True`. The engine
-        core reads this flag (across the worker/engine process boundary, via
-        the pickled spec) to disable scheduling features that assume causal
-        attention -- chunked prefill and prefix caching -- which would
-        otherwise corrupt the bidirectional prefill of a Prefix LM.
-        """
-        spec = super().get_kv_cache_spec(sonar_config)
-        if isinstance(spec, FullAttentionSpec):
-            return replace(spec, non_causal=True)
-        return spec

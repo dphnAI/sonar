@@ -23,7 +23,7 @@ from sonar.config import (
     set_current_sonar_config,
 )
 from sonar.model_executor.layers.layernorm import GemmaRMSNorm
-from sonar.model_executor.models.muse_glimmer import MuseGlimmerDecoderLayer
+from sonar.models.muse_glimmer.common.model import MuseGlimmerDecoderLayer
 from sonar.platforms import current_platform
 from tests.compile.backend import TestBackend as CompileTestBackend
 

@@ -31,7 +31,7 @@ def get_dspark_swa_index_width(
 class CompressedSlotMappingKernel(SonarTritonJitKernel["CompressedSlotMappingKernel.CompileKey"]):
     TRITON_BLOCK_SIZE = 1024
 
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         compress_ratio: int
         triton_block_size: int
@@ -88,14 +88,17 @@ class CompressedSlotMappingKernel(SonarTritonJitKernel["CompressedSlotMappingKer
             block_numbers = tl.load(
                 block_table_ptr + batch_idx * block_table_stride + block_ids,
                 mask=mask & is_valid,
+                other=0,
             )
             slot_ids = block_numbers.to(tl.int64) * block_size + (pos_after_compress % block_size)
 
-            # NOTE
-            slot_ids = tl.where(is_valid, slot_ids, PAD_ID)
+            # Block 0 is the reserved null block; dummy or padded rows whose
+            # block_table entry is 0 must map to PAD_ID rather than writing
+            # into overlaid physical block 0.
+            slot_ids = tl.where(is_valid & (block_numbers != 0), slot_ids, PAD_ID)
             tl.store(compressed_slot_mapping_ptr + query_start + offset, slot_ids, mask=mask)
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         compress_ratio: int,

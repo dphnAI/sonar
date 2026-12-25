@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-# SPDX-FileCopyrightText: Copyright contributors to the Aphrodite project
 """RMSNorm fuser: detect the norm structurally and swap in Sonar's fused RMSNorm."""
 
 from dataclasses import dataclass
@@ -30,6 +29,7 @@ from sonar.model_executor.models.transformers.layers import (
     GemmaRMSNorm,
     RMSNorm,
 )
+from sonar.model_executor.models.transformers.utils import Style
 
 if TYPE_CHECKING:
     from sonar.config import SonarConfig
@@ -77,6 +77,10 @@ def _variance_eps(rsqrt: fx.Node, x: fx.Node) -> float | None:
         return None
     mean = peel(nodes[0])
     if not is_op(mean, "mean"):
+        return None
+    dim = _operand(mean, 1, "dim")
+    dims = dim if isinstance(dim, (list, tuple)) else (dim,)
+    if tuple(dims) != (-1,):
         return None
     if not _is_squared(_operand(mean, 0, "input"), x):
         return None
@@ -162,6 +166,10 @@ class RMSNormFuser(BaseFuser):
         rms_norm = find_node(graph, lambda n: is_op(n, "rms_norm"))
         if rms_norm is not None and peel(_operand(rms_norm, 0, "input")) is x:
             if _has_trailing_compute(graph, rms_norm):
+                return None
+            shape = _operand(rms_norm, 1, "normalized_shape")
+            sizes = shape if isinstance(shape, (list, tuple)) else (shape,)
+            if len(sizes) != 1:
                 return None
             eps_attr, eps = cls._eps_source(graph, module)
             return cls(
@@ -259,7 +267,14 @@ class RMSNormFuser(BaseFuser):
     def validate(self, module: nn.Module, sonar_config: "SonarConfig") -> bool:
         return True
 
-    def fuse(self, module: nn.Module, prefix: str, sonar_config: "SonarConfig") -> nn.Module:
+    def fuse(
+        self,
+        module: nn.Module,
+        prefix: str,
+        sonar_config: "SonarConfig",
+        *,
+        tp_plan: dict[str, Style] | None = None,
+    ) -> nn.Module:
         """Fuse the matched RMSNorm pattern into a Sonar fused RMSNorm CustomOp."""
         weight = getattr(module, "weight", None)
         hidden_size = weight.size(0) if weight is not None else 0

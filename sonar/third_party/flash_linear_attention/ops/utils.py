@@ -17,6 +17,7 @@ from typing import Any, Literal
 
 import torch
 
+from sonar import envs
 from sonar.platforms import current_platform
 from sonar.triton_utils import triton
 from sonar.utils.platform_utils import cuda_get_device_properties
@@ -147,6 +148,13 @@ is_intel_alchemist = is_intel and "Intel(R) Arc(TM) A" in torch.xpu.get_device_n
 is_nvidia_hopper = is_nvidia and (
     "NVIDIA H" in current_platform.get_device_name(0) or current_platform.get_device_capability(0).major >= 9
 )
+is_cdna3 = False
+if is_amd:
+    from sonar.platforms.rocm import get_cdna_version
+
+    is_cdna3 = get_cdna_version() == 3
+# The CDNA3 launchers pick configs by batch size.
+use_cdna3_launchers = is_cdna3 and not envs.SONAR_BATCH_INVARIANT
 use_cuda_graph = is_nvidia and os.environ.get("FLA_USE_CUDA_GRAPH", "0") == "1"
 is_gather_supported = hasattr(triton.language, "gather")
 is_tma_supported = (

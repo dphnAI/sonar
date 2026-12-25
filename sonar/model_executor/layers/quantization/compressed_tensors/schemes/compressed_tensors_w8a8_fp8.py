@@ -6,11 +6,15 @@ from collections.abc import Callable
 import torch
 from compressed_tensors.quantization import QuantizationArgs, QuantizationStrategy
 
-from sonar._aiter_ops import rocm_aiter_ops
 from sonar.config import get_current_sonar_config
-from sonar.logger import init_logger
 from sonar.model_executor.kernels.linear import (
     init_fp8_linear_kernel,
+)
+from sonar.model_executor.kernels.linear.fp8 import (
+    CutlassFp8LinearKernel,
+)
+from sonar.model_executor.kernels.linear.fp8.cutlass import (
+    CutlassFp8BlockLinearKernel,
 )
 from sonar.model_executor.layers.fusion.quant_activation import (
     QuantizedActivation,
@@ -37,7 +41,7 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
     kFp8StaticChannelSym,
     kFp8StaticTensorSym,
 )
-from sonar.model_executor.utils import replace_parameter
+from sonar.model_executor.utils import is_weights_pre_processed, replace_parameter
 
 __all__ = ["CompressedTensorsW8A8Fp8"]
 
@@ -51,7 +55,6 @@ weight_quant_key_mapping = {
     QuantizationStrategy.CHANNEL: kFp8StaticChannelSym,
     QuantizationStrategy.TENSOR: kFp8StaticTensorSym,
 }
-logger = init_logger(__name__)
 
 
 class CompressedTensorsW8A8Fp8(CompressedTensorsScheme):
@@ -64,7 +67,6 @@ class CompressedTensorsW8A8Fp8(CompressedTensorsScheme):
         self.weight_block_size = self.weight_quant.block_structure
 
         if self.weight_block_size is not None:
-            self.use_aiter_and_is_supported = rocm_aiter_ops.is_linear_fp8_enabled()
             assert not self.is_static_input_scheme
             self.act_q_group_shape = GroupShape(1, self.weight_block_size[0])
             self.weight_quant_key = create_fp8_quant_key(static=True, group_shape=GroupShape(*self.weight_block_size))
@@ -72,6 +74,13 @@ class CompressedTensorsW8A8Fp8(CompressedTensorsScheme):
         else:
             self.activation_quant_key = activation_quant_key_mapping[self.is_static_input_scheme]
             self.weight_quant_key = weight_quant_key_mapping[self.strategy]
+
+    @property
+    def supports_pre_processed_weights(self) -> bool:  # type: ignore[override]
+        kernel = getattr(self, "fp8_linear", None)
+        return isinstance(kernel, CutlassFp8LinearKernel) or (
+            self.weight_block_size == [128, 128] and isinstance(kernel, CutlassFp8BlockLinearKernel)
+        )
 
     @classmethod
     def get_min_capability(cls) -> int:
@@ -138,6 +147,15 @@ class CompressedTensorsW8A8Fp8(CompressedTensorsScheme):
         expose_input_quant_key(layer, self.fp8_linear)
 
     def process_weights_after_loading(self, layer) -> None:
+        if is_weights_pre_processed():
+            if not self.supports_pre_processed_weights:
+                raise RuntimeError("Compressed-tensors FP8 backend cannot use pre-processed weights")
+            if self.weight_block_size is None:
+                layer.processed_weight_dims = (0, 1)
+            if not self.is_static_input_scheme:
+                layer.input_scale = None
+            return
+
         if self.strategy == QuantizationStrategy.TENSOR:
             weight, weight_scale, input_scale = process_fp8_weight_tensor_strategy(
                 layer.weight,

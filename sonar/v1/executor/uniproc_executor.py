@@ -10,23 +10,14 @@ import torch
 import torch.distributed as dist
 
 import sonar.envs as envs
-from sonar.logger import init_logger
 from sonar.platforms import current_platform
-from sonar.utils.network_utils import (
-    aiter_requires_tcp_store,
-    get_distributed_init_method,
-    get_file_store_init_method,
-    get_ip,
-    get_open_port,
-)
+from sonar.utils.network_utils import get_file_store_init_method
 from sonar.v1.core.sched.output import GrammarOutput, SchedulerOutput
 from sonar.v1.executor.abstract import Executor
 from sonar.v1.executor.sonar_net_devices import set_worker_net_device
 from sonar.v1.outputs import AsyncModelRunnerOutput, DraftTokenIds, ModelRunnerOutput
 from sonar.v1.serial_utils import run_method
 from sonar.v1.worker.worker_base import WorkerWrapperBase
-
-logger = init_logger(__name__)
 
 
 class AsyncOutputFuture(Future):
@@ -76,10 +67,7 @@ class UniProcExecutor(Executor):
 
     def _distributed_args(self) -> tuple[str, int, int]:
         """Return (distributed_init_method, rank, local_rank)."""
-        if aiter_requires_tcp_store():
-            distributed_init_method = get_distributed_init_method(get_ip(), get_open_port())
-        else:
-            distributed_init_method = get_file_store_init_method()
+        distributed_init_method = get_file_store_init_method()
         # set local rank as the device index if specified
         device_info = self.sonar_config.device_config.device.__str__().split(":")
         local_rank = int(device_info[1]) if len(device_info) > 1 else 0

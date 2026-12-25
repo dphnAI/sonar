@@ -31,6 +31,16 @@ becomes `"none"`.
 Structured output constrains tool arguments, but schema enforcement depends on
 the parser and the tool's `strict` setting. Validate arguments before execution.
 
+The `ergo` and `glm47` parsers default `--tool-strict-level` to `function`:
+constrain the call envelope and function name, but not argument schemas unless
+the client marks a tool `strict: true`. Use `--tool-strict-level parameter`
+to constrain all argument schemas, or `auto` to follow request strictness.
+Automatic tool choice still permits plain text.
+
+The `hf` parser requires the tokenizer's `response_template` to expose
+`reasoning_content` (legacy alias `thinking`) for reasoning or `tool_calls`
+for tools. It cannot be combined with other reasoning/tool parsers.
+
 ## Send tools
 
 Send tools through the OpenAI client.

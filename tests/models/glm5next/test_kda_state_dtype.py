@@ -49,20 +49,28 @@ def test_compact_spec_uses_one_recurrent_state_and_keeps_conv_history(compact):
         mamba_block_size=256,
         mamba_page_size_padded=None,
         mamba_cache_mode="align",
+        enable_prefix_caching=True,
+        prefix_match_unit=None,
     )
-    config = SimpleNamespace(model_config=model_config, cache_config=cache_config, num_speculative_tokens=3)
     layer = Glm5NextLinearAttention.__new__(Glm5NextLinearAttention)
+    config = SimpleNamespace(
+        model_config=model_config,
+        cache_config=cache_config,
+        num_spec_tokens_for_verification=3,
+        compilation_config=SimpleNamespace(static_forward_context={"kda": layer}),
+    )
     layer.model_config, layer.cache_config = model_config, cache_config
     layer.tp_size, layer.num_heads, layer.head_dim = 1, 4, 128
     layer.conv_size, layer.num_spec = 4, 3
     layer.kda_prefill_backend = "flashkda"
-    spec = layer.get_kv_cache_spec(config)
-    assert spec.num_speculative_blocks == (0 if compact else 3)
-    assert spec.shapes == layer.get_state_shape()
-    assert 6 in spec.shapes[0]  # Three history tokens plus three drafts.
-    assert spec.num_prefill_checkpoint_blocks == 1
+    cache = layer.get_kv_cache_config(config)
+    params = cache.manager_config.params
+    assert params.num_speculative_blocks == (0 if compact else 3)
+    assert cache.spec.shapes == layer.get_state_shape()
+    assert 6 in cache.spec.shapes[0]  # Three history tokens plus three drafts.
+    assert params.num_prefill_checkpoint_blocks == 1
 
     if compact:
         layer.supports_compact_spec_state = False
         with pytest.raises(ValueError, match="does not support compact"):
-            layer.get_kv_cache_spec(config)
+            layer.get_kv_cache_config(config)

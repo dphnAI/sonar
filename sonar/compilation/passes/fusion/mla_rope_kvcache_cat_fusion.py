@@ -5,7 +5,6 @@ from torch._higher_order_ops.auto_functionalize import auto_functionalized
 
 import sonar._custom_ops as ops
 from sonar.config import SonarConfig, get_layers_from_sonar_config
-from sonar.logger import init_logger
 from sonar.model_executor.layers.attention import MLAAttention
 from sonar.model_executor.layers.attention.attention import get_attention_context
 from sonar.model_executor.layers.rotary_embedding import RotaryEmbedding
@@ -19,8 +18,6 @@ from sonar.utils.torch_utils import (
 
 from ..sonar_inductor_pass import SonarFusionPatternMatcherPass, SonarPatternReplacement
 from .matcher_utils import MatcherDeepseekScalingRotaryEmbedding, MatcherRotaryEmbedding
-
-logger = init_logger(__name__)
 
 
 def fused_rope_unified_mla_kv_cache_update_impl(
@@ -36,8 +33,16 @@ def fused_rope_unified_mla_kv_cache_update_impl(
 ) -> torch.Tensor:
     layer_name = _resolve_layer_name(layer_name)
     attn_metadata, attn_layer, kv_cache, layer_slot_mapping = get_attention_context(layer_name)
+    assert isinstance(attn_layer, MLAAttention)
     attn_layer.prepare_kv_cache_update(attn_metadata)
-    if layer_slot_mapping is not None:
+    if layer_slot_mapping is not None and not attn_layer.defer_rope_kv_cache_update(
+        attn_metadata,
+        positions,
+        cos_sin_cache,
+        is_neox,
+        layer_slot_mapping,
+        kv_cache_scale,
+    ):
         ops.concat_and_cache_mla_rope_fused(
             positions,
             q_pe,
@@ -95,6 +100,7 @@ class MLARoPEKVCacheCatPattern(SonarPatternReplacement):
         self.use_flashinfer = use_flashinfer
         self._ln = _encode_layer_name(self.layer_name)
 
+        self.rope_matcher: MatcherDeepseekScalingRotaryEmbedding | MatcherRotaryEmbedding
         if use_deepseek_scaling:
             self.rope_matcher = MatcherDeepseekScalingRotaryEmbedding(
                 is_neox=self.is_neox,
@@ -104,7 +110,7 @@ class MLARoPEKVCacheCatPattern(SonarPatternReplacement):
                 use_flashinfer=self.use_flashinfer,
             )
         else:
-            self.rope_matcher = MatcherRotaryEmbedding(  # type: ignore
+            self.rope_matcher = MatcherRotaryEmbedding(
                 is_neox=self.is_neox,
                 head_size=self.qk_rope_head_dim,
                 num_heads=self.num_heads,
@@ -239,6 +245,10 @@ class MLARoPEKVCacheCatFusionPass(SonarFusionPatternMatcherPass):
         attn_layers = get_layers_from_sonar_config(config, MLAAttention)
 
         for _, layer in attn_layers.items():
+            if layer.kv_cache_dtype in ("nvfp4", "fp8_ds_mla", "nvfp4_ds_mla"):
+                # concat_and_cache_mla_rope_fused only writes the plain
+                # per-element layout, not these packed per-token formats.
+                continue
             for is_neox in [False, True]:
                 for use_deepseek_scaling in [False, True]:
                     if RotaryEmbedding.enabled():

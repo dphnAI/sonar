@@ -18,6 +18,9 @@ from sonar.model_executor.kernels.linear import (
 from sonar.model_executor.layers.fusion.quant_activation import (
     expose_input_quant_key,
 )
+from sonar.model_executor.layers.quantization.input_hadamard import (
+    InputHadamardFusable,
+)
 from sonar.model_executor.layers.quantization.utils.mxfp8_utils import (
     MXFP8_SCALE_DTYPE,
     MXFP8_VALUE_DTYPE,
@@ -47,7 +50,7 @@ from .quark_scheme import QuarkScheme
 logger = init_logger(__name__)
 
 
-class QuarkOCP_MX(QuarkScheme):
+class QuarkOCP_MX(QuarkScheme, InputHadamardFusable):
     ocp_mx_linear: MxFp6LinearKernel | MxFp4LinearKernel | Mxfp8LinearKernel
     supported_activation_quant_keys = [*_ACTIVATION_QUANT_KEY_MAP.values(), None]
     supported_weight_quant_keys = [*_WEIGHT_QUANT_KEY_MAP.values()]
@@ -84,7 +87,15 @@ class QuarkOCP_MX(QuarkScheme):
             # warnings below do not apply.
             return
 
-        if not current_platform.supports_mx():
+        if current_platform.is_rocm() and self.weight_dtype == "mxfp4":
+            from sonar.platforms.rocm import on_rdna4
+
+            if on_rdna4():
+                # FlyDSL can run MXFP4 weights without native MX support.
+                return
+
+        supports_mx = current_platform.supports_mx()
+        if not supports_mx:
             logger.warning_once(
                 "The current platform does not support native MXFP4/MXFP6 "
                 "computation. Simulated weight dequantization and activation "
@@ -92,7 +103,7 @@ class QuarkOCP_MX(QuarkScheme):
                 "layers computed in high precision."
             )
 
-        if current_platform.supports_mx() and (self.input_dtype != "mxfp4" or self.weight_dtype != "mxfp4"):
+        if supports_mx and (self.input_dtype != "mxfp4" or self.weight_dtype != "mxfp4"):
             logger.warning_once(
                 "The current platform supports native MXFP4/MXFP6 "
                 f"computation, but kernels for input_dtype={self.input_dtype} "
@@ -236,7 +247,10 @@ class QuarkOCP_MX(QuarkScheme):
                 activation_quant_key=self.activation_quant_key,
             )
         elif self.weight_quant_key == kMxfp8Static:
-            self.ocp_mx_linear = init_mxfp8_linear_kernel(weight_shape=layer.weight.shape)
+            self.ocp_mx_linear = init_mxfp8_linear_kernel(
+                weight_shape=layer.weight.shape,
+                activation_quant_key=self.activation_quant_key,
+            )
             if current_platform.is_rocm():
                 expose_input_quant_key(layer, self.ocp_mx_linear)
         else:
@@ -253,3 +267,8 @@ class QuarkOCP_MX(QuarkScheme):
         bias: torch.Tensor | None = None,
     ) -> torch.Tensor:
         return self.ocp_mx_linear.apply_weights(layer, x, bias)
+
+    def fuse_input_hadamard(self, layer: torch.nn.Module, size: int) -> bool:
+        if isinstance(self.ocp_mx_linear, MxFp4LinearKernel):
+            return self.ocp_mx_linear.fuse_input_hadamard(size)
+        return False

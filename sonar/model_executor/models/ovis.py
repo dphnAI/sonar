@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 # adapted from https://github.com/huggingface/transformers/blob/v4.39.3/src/transformers/models/ovis/modeling_ovis.py
-# Copyright 2023 The vLLM team.
+# Copyright 2023 The Sonar team.
 # Copyright 2023 HuggingFace Inc. team. All rights reserved.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
@@ -289,7 +289,7 @@ class OvisProcessingInfo(BaseProcessingInfo):
         height, width = self.get_hf_processor().get_image_size()
         hs = self.get_hf_config().visual_tokenizer_config.hidden_stride
         # NOTE(Isotr0py): 9 is `max_partition` hardcoded in original code
-        # https://huggingface.co/AIDC-AI/Ovis2-1B/blob/main/modeling_ovis.py#L96
+        # https://huggingface.co/ATH-MaaS/Ovis2-1B/blob/main/modeling_ovis.py#L96
         return ImageSize(width=width * hs * 9, height=height * hs * 9)
 
 
@@ -408,7 +408,8 @@ class Ovis(nn.Module, SupportsMultiModal, SupportsPP):
 
         with self._mark_language_model(sonar_config):
             self.llm = init_sonar_registered_model(
-                sonar_config=sonar_config.with_hf_config(config.get_text_config()),
+                sonar_config=sonar_config,
+                hf_config=config.get_text_config(),
                 prefix=maybe_prefix(prefix, "llm"),
             )
 

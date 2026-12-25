@@ -34,6 +34,7 @@ from sonar.model_executor.models.interfaces import (
     EagleModelMixin,
     MixtureOfExperts,
     SupportsEagle3,
+    SupportsLoRA,
     SupportsPP,
     SupportsQuant,
 )
@@ -96,6 +97,7 @@ class BeamDecoderLayer(nn.Module):
             quant_config,
             prefix=f"{prefix}.self_attn",
             reduce_results=not fuse_attention_reduce,
+            lora_enabled=sonar_config.lora_config is not None,
         )
 
         if config.mlp_layer_types[self.layer_id] == "dense":
@@ -322,8 +324,9 @@ class BeamForCausalLM(
     MixtureOfExperts,
     SupportsQuant,
     SupportsEagle3,
+    SupportsLoRA,
 ):
-    """Beam causal LM. LoRA support is deferred to a follow-up change."""
+    """Beam causal LM."""
 
     hf_to_sonar_mapper = BeamModel.hf_to_sonar_mapper
     packed_modules_mapping = {
@@ -332,11 +335,6 @@ class BeamForCausalLM(
         "gate_up_proj": ["gate_proj", "up_proj"],
     }
     fall_back_to_pt_during_load = False
-
-    def process_weights_after_loading(self) -> None:
-        for module in self.model.modules():
-            if isinstance(module, BeamAttention):
-                module.warmup_projection()
 
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = "") -> None:
         super().__init__()

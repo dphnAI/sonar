@@ -45,7 +45,7 @@ from sonar.model_executor.models.interfaces import (
     SupportsEagle3,
     SupportsMultiModal,
 )
-from sonar.model_executor.models.radio import RadioModel
+from sonar.model_executor.models.radio import RadioModel, radio_config_from_args
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import (
     MultiModalFieldConfig,
@@ -60,7 +60,6 @@ from sonar.multimodal.processing import (
     PromptUpdate,
 )
 from sonar.renderers import TokenizeParams
-from sonar.transformers_utils.configs.radio import RadioConfig
 from sonar.utils.tensor_schema import TensorSchema, TensorShape
 from sonar.v1.attention.backend import AttentionType
 
@@ -539,18 +538,14 @@ class RadioWithNeck(nn.Module):
         quant_config: QuantizationConfig | None = None,
         prefix: str = "",
     ) -> RadioModel:
-        hf_config_vision = hf_config.encoder
-        model_name = hf_config_vision.args.get("model")
-        if model_name is None:
-            raise ValueError(f"Unsupported vit model type: {model_name}")
+        radio_config = radio_config_from_args(hf_config.encoder.args)
 
-        radio_config = RadioConfig(
-            model_name=model_name,
-            image_size=hf_config.image_size,
-            **hf_config_vision.args,
+        return RadioModel(
+            config=radio_config,
+            quant_config=quant_config,
+            image_size=tuple(hf_config.image_size),
+            prefix=prefix,
         )
-
-        return RadioModel(config=radio_config, quant_config=quant_config, prefix=prefix)
 
     def forward(
         self,
@@ -591,9 +586,7 @@ class RadioWithNeck(nn.Module):
         for height, width in image_sizes:
             patch_count = (height // patch_size) * (width // patch_size)
             summary = hidden[:, cursor : cursor + num_cls]
-            if self.model_encoder.summary_idxs is not None:
-                summary = summary[:, self.model_encoder.summary_idxs]
-            summary = summary.flatten(1)
+            summary = summary[:, self.model_encoder.summary_idxs].flatten(1)
             feature = hidden[:, cursor + num_skip : cursor + num_skip + patch_count]
             cursor += num_skip + patch_count
             feature = feature.to(self.conv1.weight.dtype)

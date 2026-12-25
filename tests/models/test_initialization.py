@@ -3,6 +3,7 @@
 
 import gc
 from collections.abc import Generator
+from contextlib import nullcontext
 from functools import partial
 from typing import Any
 from unittest.mock import patch
@@ -17,9 +18,8 @@ from sonar.utils.mem_constants import GiB_bytes
 from sonar.v1.attention.backends.utils import resolve_kv_cache_layout
 from sonar.v1.core.kv_cache_planning import (
     get_global_kv_cache_groups,
-    get_kv_cache_configs,
+    plan_kv_cache,
 )
-from sonar.v1.core.kv_cache_utils import generate_scheduler_kv_cache_config
 from sonar.v1.engine.core import EngineCore as V1EngineCore
 
 from ..utils import (
@@ -73,11 +73,11 @@ def fill_model_info_cache() -> None:
 
 @pytest.fixture(autouse=True)
 def cleanup_gpu_memory_between_tests() -> Generator[None, None, None]:
-    """Reclaim GPU memory left over by each test's forked subprocess.
+    """Reclaim GPU memory left over by each test's subprocess.
 
     These tests are known to leave behind GPU memory (see the comment at
     `gpu_memory_utilization=0.80` below). Each parametrized case builds an
-    LLM in a forked subprocess whose VRAM is only reclaimed asynchronously
+    LLM in a subprocess whose VRAM is only reclaimed asynchronously
     when the subprocess exits, so the leftovers can OOM a later test in this
     module (observed with the heavier multimodal archs, e.g.
     InternVLChatModel). Mirrors `clean_gpu_memory_between_tests` in the
@@ -102,15 +102,8 @@ def cleanup_gpu_memory_between_tests() -> Generator[None, None, None]:
         logger.info("Failed to clean GPU memory: %s", e)
 
 
-@create_new_process_for_each_test()
 def can_initialize(model_arch: str, monkeypatch: pytest.MonkeyPatch, EXAMPLE_MODELS: HfExampleModels):
-    """The reason for using create_new_process_for_each_test is to avoid
-    the WARNING:
-        "We must use the 'spawn' multiprocessing start method. Overriding
-        SONAR_WORKER_MULTIPROC_METHOD to 'spawn'."
-    The spawn process causes the _initialize_kv_caches_v1 function below to
-    become ineffective.
-    """
+    """Initialize one model in the isolated process provided by the test."""
     model_info = EXAMPLE_MODELS.get_hf_info(model_arch)
 
     hf_overrides_fn = partial(
@@ -122,26 +115,25 @@ def can_initialize(model_arch: str, monkeypatch: pytest.MonkeyPatch, EXAMPLE_MOD
 
     # Avoid calling model.forward()
     def _initialize_kv_caches_v1(self, sonar_config):
-        kv_cache_specs = self.model_executor.get_kv_cache_specs()
+        layer_configs = self.model_executor.get_kv_cache_layer_configs()
         layout = resolve_kv_cache_layout(
             sonar_config,
             self.model_executor.get_supported_kv_cache_layouts(),
-            [spec for worker_specs in kv_cache_specs for spec in worker_specs.values()],
+            [lc for layers in layer_configs for lc in layers.values()],
         )
-        global_kv_cache_groups = get_global_kv_cache_groups(sonar_config, kv_cache_specs)
+        global_kv_cache_groups = get_global_kv_cache_groups(sonar_config, layer_configs)
         sonar_config.adjust_dcp_kv_cache_interleave_size(global_kv_cache_groups)
         self.model_executor.set_kv_cache_layout(layout.name, sonar_config.parallel_config.cp_kv_cache_interleave_size)
-        kv_cache_configs = get_kv_cache_configs(
+        scheduler_kv_cache_config, _ = plan_kv_cache(
             sonar_config,
-            kv_cache_specs,
+            layer_configs,
             [10 * GiB_bytes],
             global_kv_cache_groups,
         )
-        scheduler_kv_cache_config = generate_scheduler_kv_cache_config(kv_cache_configs)
         sonar_config.cache_config.num_gpu_blocks = scheduler_kv_cache_config.num_blocks
         kv_cache_groups = scheduler_kv_cache_config.kv_cache_groups
         if kv_cache_groups:
-            sonar_config.cache_config.block_size = min(g.kv_cache_spec.block_size for g in kv_cache_groups)
+            sonar_config.cache_config.block_size = min(g.block_size for g in kv_cache_groups)
 
         sonar_config.validate_block_size()
         return scheduler_kv_cache_config
@@ -191,15 +183,58 @@ def can_initialize(model_arch: str, monkeypatch: pytest.MonkeyPatch, EXAMPLE_MOD
         ):
             pytest.skip("Step5 DSA requires CUDA SM90 or SM103")
 
+    if model_arch in (
+        "Inkling2ForConditionalGeneration",
+        "Inkling2LoopForConditionalGeneration",
+        "Inkling2DSparkModel",
+    ):
+        from sonar.platforms import current_platform
+
+        if not (
+            current_platform.is_cuda()
+            and (
+                current_platform.is_device_capability_family(100)
+                or current_platform.is_device_capability(90)
+                or current_platform.is_device_capability_family(120)
+            )
+        ):
+            pytest.skip("Inkling2 requires Hopper or Blackwell")
+
+    if model_arch in ("Mistral5ForConditionalGeneration", "Mistral5MTP"):
+        from sonar.platforms import current_platform
+
+        if not (
+            current_platform.is_cuda()
+            and (current_platform.is_device_capability(90) or current_platform.is_device_capability_family(100))
+        ):
+            pytest.skip("Mistral 5 requires Hopper or datacenter Blackwell")
+
     if model_arch == "DeepseekV4ForConditionalGeneration":
         from sonar.platforms import current_platform
 
         if not (current_platform.is_cuda() or current_platform.is_rocm()):
             pytest.skip("Deepseek V4 vision is only supported on CUDA and ROCm")
 
+    from sonar.platforms import current_platform
+
+    # Flash runs on CUDA and on ROCm gfx950; other platforms must reject it.
+    initialization_result = nullcontext()
+    if model_arch in (
+        "HYV4FlashForCausalLM",
+        "HYV4FlashVLForConditionalGeneration",
+        "HYV4DFlyModel",
+    ):
+        if current_platform.is_rocm():
+            from sonar.platforms.rocm import on_gfx950
+
+            if not on_gfx950():
+                initialization_result = pytest.raises(NotImplementedError, match="gfx950")
+        elif not current_platform.is_cuda():
+            initialization_result = pytest.raises(NotImplementedError, match="HYV4 Flash requires NVIDIA CUDA")
     with (
         patch.object(V1EngineCore, "_initialize_kv_caches", _initialize_kv_caches_v1),
         monkeypatch.context() as m,
+        initialization_result,
     ):
         if requires_spawn_multiprocessing() or model_arch == "Glm5NextForCausalLM":
             # The EngineCore subprocess re-imports the class and does not
@@ -222,6 +257,12 @@ def can_initialize(model_arch: str, monkeypatch: pytest.MonkeyPatch, EXAMPLE_MOD
             kwargs["enable_prefix_caching"] = False
         if use_sm89_dsa:
             kwargs["kv_cache_dtype"] = "fp8_ds_mla"
+        if model_arch in (
+            "Glm5NextForCausalLM",
+            "Glm5NextForConditionalGeneration",
+            "Glm5NextMTPModel",
+        ):
+            kwargs["limit_mm_per_prompt"] = {"image": 0, "video": 0}
 
         LLM(
             model_info.default,
@@ -236,7 +277,7 @@ def can_initialize(model_arch: str, monkeypatch: pytest.MonkeyPatch, EXAMPLE_MOD
             speculative_config={
                 "model": model_info.speculative_model,
                 "method": model_info.speculative_method,
-                "num_speculative_tokens": 1,
+                "num_speculative_tokens": model_info.num_speculative_tokens,
             }
             if model_info.speculative_model
             else None,
@@ -258,15 +299,19 @@ def can_initialize(model_arch: str, monkeypatch: pytest.MonkeyPatch, EXAMPLE_MOD
     "model_arch",
     skip_unavailable_models(MINIMAL_MODEL_ARCH_LIST, HF_EXAMPLE_MODELS.get_hf_info),
 )
+@create_new_process_for_each_test()
 def test_can_initialize_small_subset(model_arch: str, monkeypatch: pytest.MonkeyPatch):
     """Test initializing small subset of supported models."""
     can_initialize(model_arch, monkeypatch, HF_EXAMPLE_MODELS)
 
 
+# This suite runs in its own pytest process. Reuse imports across hundreds of
+# CUDA cases while keeping GPU initialization in the child.
 @pytest.mark.parametrize(
     "model_arch",
     skip_unavailable_models(OTHER_MODEL_ARCH_LIST, HF_EXAMPLE_MODELS.get_hf_info),
 )
+@create_new_process_for_each_test("fork" if current_platform.is_cuda() else "spawn")
 def test_can_initialize_large_subset(model_arch: str, monkeypatch: pytest.MonkeyPatch):
     """Test initializing large subset of supported models.
 
@@ -280,5 +325,6 @@ def test_can_initialize_large_subset(model_arch: str, monkeypatch: pytest.Monkey
     "model_arch",
     skip_unavailable_models(AUTO_EXAMPLE_MODELS.get_supported_archs(), AUTO_EXAMPLE_MODELS.get_hf_info),
 )
+@create_new_process_for_each_test()
 def test_implicit_converted_models(model_arch: str, monkeypatch: pytest.MonkeyPatch):
     can_initialize(model_arch, monkeypatch, AUTO_EXAMPLE_MODELS)

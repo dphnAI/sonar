@@ -50,7 +50,7 @@ def _packed_a2a_reference(
 
     B, _H, D = cp_attn_out.shape
     outputs = cp_attn_out.view(B, world_size, h_per_rank, D).permute(1, 0, 2, 3).contiguous().float()
-    lses = cp_attn_lse.view(B, world_size, h_per_rank).permute(1, 0, 2).contiguous()
+    lses = cp_attn_lse.view(B, world_size, h_per_rank).permute(1, 0, 2).contiguous().float()
     return _lse_weighted_combine(
         outputs,
         lses,
@@ -157,6 +157,7 @@ class TestLSEWeightedCombine:
         lses = torch.randn(1, 2, 4)
 
         result = _lse_weighted_combine(outputs, lses)
+        assert isinstance(result, torch.Tensor)
 
         assert result.shape == (2, 4, 8)
         torch.testing.assert_close(result, outputs.squeeze(0), rtol=1e-5, atol=1e-5)
@@ -180,6 +181,7 @@ class TestLSEWeightedCombine:
         )
 
         result = _lse_weighted_combine(outputs, lses)
+        assert isinstance(result, torch.Tensor)
 
         expected = (outputs[0] + outputs[1]) / 2
         assert result.shape == (B, H, D)
@@ -204,6 +206,7 @@ class TestLSEWeightedCombine:
         )
 
         result = _lse_weighted_combine(outputs, lses)
+        assert isinstance(result, torch.Tensor)
 
         assert result.shape == (B, H, D)
         torch.testing.assert_close(result, outputs[1], atol=1e-5, rtol=1e-5)
@@ -554,7 +557,7 @@ def _distributed_packed_a2a_worker(env: dict[str, str]) -> None:
         lses = torch.stack(
             [t[:, rank * h_per_rank : (rank + 1) * h_per_rank] for t in gathered_lse],
             dim=0,
-        )
+        ).float()
         from sonar.v1.attention.ops.dcp import _lse_weighted_combine
 
         expected_out, expected_lse = _lse_weighted_combine(
@@ -680,6 +683,59 @@ def test_distributed_v_up_proj_a2a_matches_combine_then_v_up_proj(dtype_name: st
         world_size=2,
         extra_env={"TEST_DTYPE": dtype_name, "TEST_NUM_TOKENS": str(num_tokens)},
     )
+
+
+@pytest.mark.parametrize(
+    "tp_size,pcp_size,dcp_size",
+    [(4, 1, 2), (4, 1, 4), (2, 2, 2), (2, 2, 4), (1, 4, 4)],
+)
+def test_dcp_group_ranks_match_collective_order(monkeypatch, tp_size: int, pcp_size: int, dcp_size: int):
+    """torch.distributed orders group members by global rank, so each DCP
+    group must list them in that order or rank_in_group (which selects this
+    rank's LSE in the DCP merge) disagrees with the all-gathered layout."""
+    from types import SimpleNamespace
+
+    from sonar.config import set_current_sonar_config
+    from sonar.distributed import parallel_state
+
+    world_size = tp_size * pcp_size
+    config = SimpleNamespace(
+        model_config=None,
+        parallel_config=ParallelConfig(distributed_executor_backend="mp"),
+        engram_config=None,
+    )
+    for name in ("_TP", "_ETP", "_ENGRAM_DP", "_DCP", "_PCP", "_PP", "_DP"):
+        monkeypatch.setattr(parallel_state, name, None)
+    monkeypatch.setattr(parallel_state, "_EP", None)
+    monkeypatch.setattr(parallel_state, "_EPLB", None)
+    monkeypatch.setattr(parallel_state, "_WORLD", SimpleNamespace(local_rank=0))
+    monkeypatch.setattr(dist, "is_initialized", lambda: True)
+    monkeypatch.setattr(dist, "get_world_size", lambda: world_size)
+    monkeypatch.setattr(dist, "get_rank", lambda: 0)
+    monkeypatch.setattr(parallel_state, "get_node_count", lambda: 1)
+
+    groups: dict[str, list[list[int]]] = {}
+
+    def make_group(group_ranks, *args, group_name: str, **kwargs):
+        groups[group_name] = group_ranks
+        ranks = next(ranks for ranks in group_ranks if 0 in ranks)
+        return SimpleNamespace(ranks=ranks, rank_in_group=0, world_size=len(ranks))
+
+    monkeypatch.setattr(parallel_state, "init_model_parallel_group", make_group)
+    with set_current_sonar_config(config):
+        parallel_state.initialize_model_parallel(
+            tensor_model_parallel_size=tp_size,
+            prefill_context_model_parallel_size=pcp_size,
+            decode_context_model_parallel_size=dcp_size,
+            backend="gloo",
+        )
+
+    dcp_groups = groups["dcp"]
+    assert all(len(ranks) == dcp_size for ranks in dcp_groups)
+    assert all(ranks == sorted(ranks) for ranks in dcp_groups)
+    assert sorted(r for ranks in dcp_groups for r in ranks) == list(range(world_size))
+    if pcp_size > 1 and dcp_size == pcp_size:
+        assert dcp_groups == groups["pcp"]
 
 
 if __name__ == "__main__":

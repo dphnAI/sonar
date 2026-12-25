@@ -17,7 +17,7 @@ from tests.v1.shutdown.utils import (
     SHUTDOWN_TEST_TIMEOUT_SEC,
 )
 
-MODELS = ["vllm-project/tiny-random-LlamaForCausalLM"]
+MODELS = ["vllm/tiny-random-LlamaForCausalLM"]
 
 
 @pytest.mark.asyncio

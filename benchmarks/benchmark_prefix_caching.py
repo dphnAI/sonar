@@ -25,17 +25,6 @@ ShareGPT example usage:
         --num-prompts 20 \
         --repeat-count 5 \
         --input-length-range 128:256
-
-CPU Offloading example usage:
-    python benchmark_prefix_caching.py \
-        --model meta-llama/Llama-2-7b-chat-hf \
-        --enable-prefix-caching \
-        --num-prompts 1 \
-        --repeat-count 100 \
-        --input-length-range 512:2048 \
-        --kv-offloading-size 16 \
-        --kv-offloading-backend native
-        --disable-hybrid-kv-cache-manager
 """
 
 import dataclasses
@@ -66,7 +55,7 @@ def test_prefix(llm=None, sampling_params=None, prompts=None):
     print(f"cost time {end_time - start_time}")
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(slots=True)
 class Request:
     prompt: str
     prompt_len: int
@@ -79,7 +68,7 @@ def sample_tokens(tokenizer: PreTrainedTokenizerBase, length: int) -> list[int]:
 
     # Remove the special tokens.
     return random.choices(
-        [v for k, v in vocab.items() if k not in all_special_ids],
+        [token_id for token_id in vocab.values() if token_id not in all_special_ids],
         k=length,
     )
 
@@ -193,7 +182,7 @@ def main(args):
 
     engine_args = EngineArgs.from_cli_args(args)
 
-    llm = LLM(**dataclasses.asdict(engine_args))
+    llm = LLM.from_engine_args(engine_args)
 
     sampling_params = SamplingParams(
         temperature=0,

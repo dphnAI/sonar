@@ -11,6 +11,7 @@ from sonar.parser.deepseek_v4 import DeepSeekV4Parser
 from sonar.parser.deepseek_v32 import DeepSeekV32Parser
 from sonar.parser.deepseek_v41 import DeepSeekV41Parser
 from sonar.parser.engine.adapters import make_adapters
+from sonar.parser.ergo import ErgoParser
 from sonar.parser.gemma4 import Gemma4Parser
 from sonar.parser.glm47_moe import Glm47MoeParser
 from sonar.parser.granite import GraniteParser
@@ -23,9 +24,11 @@ from sonar.parser.mimo import MiMoParser
 from sonar.parser.minimax_m2 import MinimaxM2Parser
 from sonar.parser.minimax_m3 import MinimaxM3Parser
 from sonar.parser.mistral import MistralParser
+from sonar.parser.muse import MuseParser
 from sonar.parser.nemotron_v3 import NemotronV3Parser
 from sonar.parser.plamo3 import Plamo3Parser
 from sonar.parser.qwen3 import Qwen3Parser
+from sonar.parser.qwen4 import Qwen4Parser
 from sonar.parser.ripple import RippleParser
 from sonar.parser.seed_oss import SeedOssParser
 from sonar.parser.step3p5 import Step3p5Parser
@@ -55,6 +58,11 @@ from sonar.parser.zaya import ZayaParser
     MinimaxM3ParserReasoningAdapter,
     MinimaxM3ParserToolAdapter,
 ) = make_adapters(MinimaxM3Parser)
+
+(
+    ErgoParserReasoningAdapter,
+    ErgoParserToolAdapter,
+) = make_adapters(ErgoParser)
 
 (
     Gemma4ParserReasoningAdapter,
@@ -90,6 +98,11 @@ from sonar.parser.zaya import ZayaParser
     Qwen3ParserReasoningAdapter,
     Qwen3ParserToolAdapter,
 ) = make_adapters(Qwen3Parser)
+
+(
+    Qwen4ParserReasoningAdapter,
+    Qwen4ParserToolAdapter,
+) = make_adapters(Qwen4Parser)
 
 (
     ZayaParserReasoningAdapter,
@@ -140,3 +153,8 @@ from sonar.parser.zaya import ZayaParser
     RippleParserReasoningAdapter,
     RippleParserToolAdapter,
 ) = make_adapters(RippleParser)
+
+(
+    MuseParserReasoningAdapter,
+    MuseParserToolAdapter,
+) = make_adapters(MuseParser)

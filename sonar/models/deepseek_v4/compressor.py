@@ -2,13 +2,14 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, cast
+from typing import Any, ClassVar, cast
 
 import torch
 from torch import nn
 
 from sonar.config import SonarConfig, get_current_sonar_config
 from sonar.forward_context import get_forward_context
+from sonar.logger import init_logger
 from sonar.model_executor.layers.attention_layer_base import AttentionLayerBase
 from sonar.model_executor.layers.layernorm import RMSNorm
 from sonar.model_executor.layers.linear import MergedColumnParallelLinear
@@ -29,14 +30,59 @@ from sonar.v1.attention.backend import (
     MultipleOf,
 )
 from sonar.v1.attention.backends.utils import split_decodes_and_prefills
+from sonar.v1.core.single_type_kv_cache_manager import SlidingWindowManager
 from sonar.v1.kv_cache_interface import (
-    KVCacheSpec,
+    KVCacheLayerConfig,
     MLAAttentionSpec,
-    SlidingWindowMLASpec,
 )
 
-if TYPE_CHECKING:
-    from sonar.models.deepseek_v4.eager_scratch import DeepseekV4EagerScratchPool
+logger = init_logger(__name__)
+
+
+def dsv4_swa_replay_enabled(sonar_config: SonarConfig) -> bool:
+    """Whether DeepSeek-V4 rebuilds its sliding-window state by replay.
+
+    ROCm only, and only when the KV connector asks for it (UMBP with
+    `rebuild_sliding_window: true`): the SWA cache and compressor states then
+    stay out of prefix caching, so the connector stores just the compressed KV
+    and the scheduler recomputes the last window of every hit. The ROCm sparse
+    SWA metadata clamps the window at `replay_start`. Unlike DeepSeek-V4.1,
+    V4 needs about `sliding_window * num_layers` replayed tokens for an exact
+    window state, so the one-window replay is an approximation.
+    """
+    if not current_platform.is_rocm():
+        return False
+    kv_transfer_config = sonar_config.kv_transfer_config
+    if kv_transfer_config is None:
+        return False
+    from sonar.distributed.kv_transfer.kv_connector.factory import (
+        KVConnectorFactory,
+    )
+
+    connector_cls = KVConnectorFactory.get_connector_class(kv_transfer_config)
+    if not connector_cls.requests_sliding_window_replay(kv_transfer_config):
+        return False
+    blockers = []
+    if not sonar_config.cache_config.swa_bounded_replay:
+        blockers.append("--no-swa-bounded-replay")
+    if sonar_config.parallel_config.prefill_context_parallel_size > 1:
+        blockers.append("prefill context parallelism")
+    if blockers:
+        logger.warning_once(
+            "DeepSeek-V4 SWA bounded replay: disabled (%s); %s stores every "
+            "KV cache group, including the sliding-window cache and "
+            "compressor states.",
+            ", ".join(blockers),
+            kv_transfer_config.kv_connector,
+        )
+        return False
+    logger.info_once(
+        "DeepSeek-V4 SWA bounded replay: enabled; %s stores the compressed KV "
+        "only, and the sliding-window cache and compressor states stay out of "
+        "prefix caching and are rebuilt by recomputing each hit's last window.",
+        kv_transfer_config.kv_connector,
+    )
+    return True
 
 
 def _prefer_two_stage_compressor() -> bool:
@@ -94,9 +140,8 @@ class CompressorMetadataBuilder(AttentionMetadataBuilder):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        assert isinstance(self.kv_cache_spec, SlidingWindowMLASpec | MLAAttentionSpec)
-        mla_spec = cast(SlidingWindowMLASpec | MLAAttentionSpec, self.kv_cache_spec)
-        self.block_size = mla_spec.block_size
+        assert isinstance(self.kv_cache_spec, MLAAttentionSpec)
+        self.block_size = self.kv_cache_spec.block_size
 
         self.token_to_req_indices = torch.zeros(
             self.sonar_config.scheduler_config.max_num_batched_tokens,
@@ -169,19 +214,25 @@ class CompressorStateCache(torch.nn.Module, AttentionLayerBase):
         # [B, H=1, N, C] -> [B, N, C]
         self.kv_cache = kv_cache.squeeze(1)
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec:
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
         # fp8_ds_mla is the UE8M0 paged layout and needs 576B alignment. Plain
         # full-cache rows share state pages with contiguous KV pages, so padding
         # would break page matching.
         uses_fp8_ds_mla_layout = sonar_config.cache_config.cache_dtype == "fp8_ds_mla"
-        return SlidingWindowMLASpec(  # only has one vector instead of K + V
+        spec = MLAAttentionSpec(  # only has one vector instead of K + V
             block_size=self.block_size,
             num_kv_heads=1,
             max_tp_shards=1,
             head_size=self.state_dim,
             dtype=self.dtype,
-            sliding_window=self.sliding_window,
             alignment=576 if uses_fp8_ds_mla_layout else 512,
+        )
+        return SlidingWindowManager.layer_config(
+            spec,
+            sliding_window=self.sliding_window,
+            # The SWA replay (>= 128 tokens from a 256-aligned hit) rewrites
+            # the C4 overlap and any partial C128 group before they are read.
+            rebuilt_by_replay=dsv4_swa_replay_enabled(sonar_config),
         )
 
     def forward(self): ...
@@ -219,17 +270,14 @@ class DeepseekCompressor(nn.Module):
         prefix: str = "",
         k_cache_prefix="",
         use_fp4_cache: bool = False,
-        eager_scratch_pool: "DeepseekV4EagerScratchPool | None" = None,
     ):
         super().__init__()
         self.compress_ratio = compress_ratio
         self.hidden_size = hidden_size
         self.head_dim = head_dim
-        self.rotate = rotate
         self.prefix = prefix
         self.k_cache_prefix = k_cache_prefix
         self.use_fp4_cache = use_fp4_cache
-        self.eager_scratch_pool = eager_scratch_pool
 
         config = sonar_config.model_config.hf_config
         self.rope_head_dim = config.qk_rope_head_dim
@@ -440,7 +488,7 @@ class DeepseekCompressor(nn.Module):
         # - applied to LAST rope_head_dim elements of head_dim
         # - position used: (positions // compress_ratio) * compress_ratio
         cos_sin_cache = rotary_emb.cos_sin_cache
-        k_cache_metadata = cast(Any, attn_metadata[self.k_cache_prefix])
+        k_cache_metadata = attn_metadata[self.k_cache_prefix]
         k_cache_layer = self._static_forward_context[self.k_cache_prefix]
         kv_cache = k_cache_layer.kv_cache
 
@@ -467,8 +515,6 @@ class DeepseekCompressor(nn.Module):
                 store_full_fp8=store_full_fp8,
                 fp8_scale=fp8_scale,
             )
-            if not self.overlap and self.eager_scratch_pool is not None:
-                extra_kwargs["compress_scratch"] = self.eager_scratch_pool.compressor_scratch(num_actual)
         elif self._use_two_stage_fused_compressor:
             # head=512 cr>=128 (no overlap): two-pass split compressor on the
             # prefill suffix, single-pass on the decode prefix.

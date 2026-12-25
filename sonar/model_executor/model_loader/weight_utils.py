@@ -11,14 +11,13 @@ import inspect
 import json
 import os
 import random
-import sys
 import tempfile
 import threading
 import time
 from collections.abc import Callable, Generator, Iterable
 from contextlib import contextmanager, suppress
 from pathlib import Path
-from typing import IO, TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any
 
 import filelock
 import huggingface_hub.constants
@@ -27,7 +26,7 @@ import regex as re
 import torch
 from safetensors.torch import load, load_file, safe_open
 from tqdm.auto import tqdm
-from transformers.utils import SAFE_WEIGHTS_INDEX_NAME
+from transformers.utils import SAFE_WEIGHTS_INDEX_NAME, SAFE_WEIGHTS_NAME
 
 from sonar import envs
 from sonar.config import ModelConfig
@@ -37,11 +36,14 @@ from sonar.config.load import (
     LoadConfig,
 )
 from sonar.distributed import (
+    get_node_count,
     get_tensor_model_parallel_rank,
     get_tensor_model_parallel_world_size,
     get_world_group,
     in_single_pp_stage,
+    model_parallel_is_initialized,
 )
+from sonar.distributed.utils import get_distributed_timeout_or_none
 from sonar.logger import init_logger
 from sonar.model_executor.layers.quantization import (
     QuantizationConfig,
@@ -54,8 +56,11 @@ from sonar.model_executor.utils import copy_weight_
 from sonar.platforms import current_platform
 from sonar.tracing import instrument
 from sonar.transformers_utils.repo_utils import hf_api, hf_fs
+from sonar.transformers_utils.utils import parse_safetensors_file_metadata
 from sonar.utils.cpu_resource_utils import get_available_memory
+from sonar.utils.file_utils import atomic_writer as atomic_writer
 from sonar.utils.import_utils import PlaceholderModule
+from sonar.utils.mem_constants import GiB_bytes
 
 try:
     from runai_model_streamer import SafetensorsStreamer
@@ -109,45 +114,6 @@ def get_lock(model_name_or_path: str | Path, cache_dir: str | None = None):
     # mode 0o666 is required for the filelock to be shared across users
     lock = filelock.FileLock(os.path.join(lock_dir, lock_file_name), mode=0o666)
     return lock
-
-
-@contextmanager
-def atomic_writer(filepath: str | Path, mode: str = "w", encoding: str | None = None) -> Generator[IO]:
-    """Context manager that provides an atomic file writing routine.
-
-    The context manager writes to a temporary file and, if successful,
-    atomically replaces the original file.
-
-    Args:
-        filepath (str or Path): The path to the file to write.
-        mode (str): The file mode for the temporary file (e.g., 'w', 'wb').
-        encoding (str): The encoding for text mode.
-
-    Yields:
-        file object: A handle to the temporary file.
-
-    """
-    # Create a temporary file in the same directory as the target file
-    # to ensure it's on the same filesystem for an atomic replace.
-    temp_dir = os.path.dirname(filepath)
-    temp_fd, temp_path = tempfile.mkstemp(dir=temp_dir)
-
-    try:
-        # Open the temporary file for writing
-        with os.fdopen(temp_fd, mode=mode, encoding=encoding) as temp_file:
-            yield temp_file
-
-        # If the 'with' block completes successfully,
-        # perform the atomic replace.
-        os.replace(temp_path, filepath)
-
-    except Exception:
-        logger.exception("Error during atomic write. Original file '%s' not modified", filepath)
-        raise
-    finally:
-        # Clean up the temporary file if it still exists.
-        if os.path.exists(temp_path):
-            os.remove(temp_path)
 
 
 def _natural_sort_key(filepath: str) -> list:
@@ -272,7 +238,10 @@ def get_quant_config(model_config: ModelConfig, load_config: LoadConfig) -> Quan
         # not contain the per-layer quantized_layers map.  Newer checkpoints
         # embed it directly; older ones keep it only in hf_quant_config.json.
         # If it is missing, fall through to the file-based loading path.
-        if model_config.quantization == "modelopt_mixed" and "quantized_layers" not in hf_quant_config:
+        if (model_config.quantization == "modelopt_mixed" and "quantized_layers" not in hf_quant_config) or (
+            # Inkling2's per-tensor precisions are only in hf_quant_config.json.
+            model_config.quantization == "inkling2" and "model" not in hf_quant_config
+        ):
             pass  # fall through to file-based loading below
         else:
             return make_checkpoint_config(hf_quant_config)
@@ -319,7 +288,7 @@ def get_quant_config(model_config: ModelConfig, load_config: LoadConfig) -> Quan
         assert isinstance(online_args, QuantizationConfigArgs)
         # Activation-only overrides apply to pre-quantized checkpoints; without
         # a weight key, standalone online quantization would silently no-op.
-        specs = [(kind, getattr(online_args, kind)) for kind in ("linear", "moe")]
+        specs = [(kind, getattr(online_args, kind)) for kind in ("linear", "moe", "lm_head")]
         specs += [(f"targets[{p}]", t) for p, t in (online_args.targets or {}).items()]
         for name, spec in specs:
             if isinstance(spec, QuantSpec) and "weight" not in spec.fields_set:
@@ -328,10 +297,6 @@ def get_quant_config(model_config: ModelConfig, load_config: LoadConfig) -> Quan
                     "quantization key, which online quantization requires."
                 )
         return quant_cls(args=online_args)
-
-    # Inflight BitsAndBytes quantization has no checkpoint quantization file.
-    if model_config.quantization == "bitsandbytes":
-        return quant_cls.from_config({})
 
     model_name_or_path = (
         maybe_download_from_modelscope(
@@ -396,9 +361,7 @@ def get_quant_config(model_config: ModelConfig, load_config: LoadConfig) -> Quan
     with open(quant_config_file) as f:
         config = json.load(f)
 
-        if model_config.quantization == "bitsandbytes":
-            config["adapter_name_or_path"] = model_config.model
-        elif model_config.quantization in ("modelopt", "modelopt_mixed"):
+        if model_config.quantization in ("modelopt", "modelopt_mixed"):
             if config.get("producer", {}).get("name") == "modelopt":
                 return make_checkpoint_config(config)
             else:
@@ -560,34 +523,52 @@ def download_safetensors_index_file_from_hf(
             logger.debug("No %s found in remote.", index_file)
 
 
+def get_safetensors_files_in_index(hf_folder: str, index_file: str) -> list[str] | None:
+    """Return the files the safetensors index lists, or None without an index.
+
+    The files may sit in a subdirectory, like tensors/, and may be missing.
+    Raises ValueError if the index lists a file outside hf_folder.
+    """
+    index_file_name = os.path.join(hf_folder, index_file)
+    if not os.path.isfile(index_file_name):
+        return None
+    # model.safetensors.index.json is a mapping from keys in the
+    # torch state_dict to safetensors file holding that weight.
+    with open(index_file_name) as f:
+        weight_map = json.load(f)["weight_map"]
+    files = {os.path.join(hf_folder, name) for name in weight_map.values()}
+    # Compare paths without resolving links: Hub snapshot files link to blobs
+    # outside the snapshot folder.
+    folder = os.path.abspath(hf_folder)
+    outside = [f for f in sorted(files) if os.path.commonpath([folder, os.path.abspath(f)]) != folder]
+    if outside:
+        raise ValueError(f"{index_file} lists files outside {hf_folder}: {outside}")
+    return sorted(files)
+
+
 # For models like Mistral-7B-v0.3, there are both sharded
 # safetensors files and a consolidated safetensors file.
 # Passing both of these to the weight loader functionality breaks.
 # So, we use the index_file to
 # look up which safetensors files should be used.
 def filter_duplicate_safetensors_files(hf_weights_files: list[str], hf_folder: str, index_file: str) -> list[str]:
-    # model.safetensors.index.json is a mapping from keys in the
-    # torch state_dict to safetensors file holding that weight.
-    index_file_name = os.path.join(hf_folder, index_file)
-    if not os.path.isfile(index_file_name):
+    weight_files_in_index = get_safetensors_files_in_index(hf_folder, index_file)
+    if weight_files_in_index is None:
         return hf_weights_files
-
-    # Iterate through the weight_map (weight_name: safetensors files)
-    # to identify weights that we should use.
-    with open(index_file_name) as f:
-        weight_map = json.load(f)["weight_map"]
-    weight_files_in_index = set()
-    for weight_name in weight_map:
-        weight_files_in_index.add(os.path.join(hf_folder, weight_map[weight_name]))
     # Check if files referenced in model.safetensors.index.json actually exist.
     # Raise error if any file is missing.
-    hf_weights_files_set = set(hf_weights_files)
-    missing_files = weight_files_in_index - hf_weights_files_set
+    missing_files = {f for f in weight_files_in_index if not os.path.isfile(f)}
     if missing_files:
         raise FileNotFoundError(f"Weight files referenced in index but missing: {missing_files}")
-    # Filter out any fields that are not found in the index file.
-    hf_weights_files = [f for f in hf_weights_files if f in weight_files_in_index]
-    return hf_weights_files
+    dropped = set(hf_weights_files) - set(weight_files_in_index)
+    if any(os.path.basename(f) == SAFE_WEIGHTS_NAME for f in dropped):
+        logger.warning_once(
+            "Ignoring %s because it is not listed in %s. Other tools may load it instead of the indexed shards.",
+            SAFE_WEIGHTS_NAME,
+            index_file,
+        )
+    # Take the files from the index, which may list some in a subdirectory.
+    return weight_files_in_index
 
 
 def filter_files_not_needed_for_inference(hf_weights_files: list[str]) -> list[str]:
@@ -620,46 +601,8 @@ def _mapped_weight_name(weights_mapper: "WeightsMapper | None", key: str) -> str
     return weights_mapper.map_name(key)
 
 
-def _hf_prefix_maps_to_lm(new_name: str | None, lm_module_prefixes: tuple[str, ...]) -> bool:
-    if not new_name:
-        return False
-    new_p = new_name if new_name.endswith(".") else f"{new_name}."
-    return any(new_p.startswith(p) or p.startswith(new_p) for p in lm_module_prefixes)
-
-
-def _shared_hf_root_module_prefixes(
-    lm_module_prefixes: tuple[str, ...],
-    weights_mapper: "WeightsMapper | None",
-) -> tuple[str, ...]:
-    """Module prefixes that are also an HF root for non-LM weights.
-
-    E.g. Molmo/Phi-4-MM/Muse mark LM as `model` while vision HF keys stay
-    under `model.vision_*` / `model.embed_tokens_extend.*`. Detected via
-    `WeightsMapper.orig_to_new_prefix` (no hard-coded name list).
-    """
-    if weights_mapper is None:
-        return ()
-    mapping = weights_mapper.orig_to_new_prefix
-    if not mapping:
-        return ()
-
-    non_lm_origs: list[str] = []
-    for orig, new in mapping.items():
-        orig_p = orig if orig.endswith(".") else f"{orig}."
-        if not _hf_prefix_maps_to_lm(new, lm_module_prefixes):
-            non_lm_origs.append(orig_p)
-
-    if not non_lm_origs:
-        return ()
-
-    shared = [p for p in lm_module_prefixes if any(orig.startswith(p) for orig in non_lm_origs)]
-    return tuple(shared)
-
-
 def resolve_mm_encoder_only_lm_prefixes(
     language_model_names: Iterable[str] | None,
-    *,
-    weights_mapper: "WeightsMapper | None" = None,
 ) -> tuple[str, ...] | None:
     """Resolve Sonar LM *module* prefixes for `--mm-encoder-only` shard skip.
 
@@ -669,25 +612,9 @@ def resolve_mm_encoder_only_lm_prefixes(
     hard-code Qwen/HF nest lists.
 
     Returns `None` (leave the safetensors file list unchanged) when
-    `_language_model_names` is empty/missing, or when a module prefix is a
-    shared HF checkpoint root for both LM and non-LM weights — fail-closed so
-    Molmo / Phi-4-MM / Muse cannot under-load the encoder.
+    `_language_model_names` is empty/missing.
     """
-    prefixes = _normalize_module_prefixes(language_model_names)
-    if not prefixes:
-        return None
-    shared = _shared_hf_root_module_prefixes(prefixes, weights_mapper)
-    if shared:
-        logger.warning_once(
-            "mm-encoder-only whole-shard filter not applied: LM module "
-            "prefix(es) %s share an HF checkpoint root with non-LM weights "
-            "(via WeightsMapper). Encoder-only load keeps the full "
-            "safetensors file list; finer HF prefixes or key-level "
-            "filtering can enable skip later.",
-            shared,
-        )
-        return None
-    return prefixes
+    return _normalize_module_prefixes(language_model_names) or None
 
 
 def filter_mm_encoder_only_safetensors_files(
@@ -708,8 +635,10 @@ def filter_mm_encoder_only_safetensors_files(
     Without a mapper, HF names are compared directly (identity checkpoint
     layout, e.g. Kimi `language_model.*`).
 
-    A shard is kept if it contains any non-LM key. Without an index file,
-    returns `hf_weights_files` unchanged.
+    A shard is kept if it contains any non-LM key. Without an index file, or when
+    an LM module prefix is also the HF root of non-LM keys, returns
+    `hf_weights_files` unchanged: this fails closed so Molmo / Phi-4-MM / Muse
+    cannot under-load the encoder.
     """
     prefixes = tuple(language_model_prefixes)
     if not prefixes:
@@ -736,10 +665,29 @@ def filter_mm_encoder_only_safetensors_files(
             return False
         return any(mapped.startswith(p) for p in prefixes)
 
+    def _is_shared_root_key(key: str) -> bool:
+        mapped = _mapped_weight_name(weights_mapper, key)
+        if mapped is None or not key.startswith(prefixes):
+            return False
+        return not mapped.startswith(prefixes)
+
+    shared_root_keys = [key for key in weight_map if _is_shared_root_key(key)]
+    if shared_root_keys:
+        logger.warning_once(
+            "mm-encoder-only whole-shard filter not applied: LM module "
+            "prefix(es) %s share an HF checkpoint root with non-LM weights "
+            "(e.g. %s). Encoder-only load keeps the full safetensors file "
+            "list; finer HF prefixes or key-level filtering can enable skip "
+            "later.",
+            prefixes,
+            shared_root_keys[0],
+        )
+        return hf_weights_files
+
     def _is_lm_only(weight_file: str) -> bool:
         keys = keys_by_file.get(weight_file)
         if not keys:
-            # Not listed in the index (e.g. extra matched glob) — keep.
+            # Not listed in the index (e.g. extra matched glob) - keep.
             return False
         return all(_is_lm_key(key) for key in keys)
 
@@ -836,7 +784,7 @@ def np_cache_weights_iterator(
             for bin_file in tqdm(
                 hf_weights_files,
                 desc="Loading np_cache checkpoint shards",
-                disable=True,
+                disable=not enable_tqdm(use_tqdm_on_load),
                 bar_format=_BAR_FORMAT,
             ):
                 state = torch.load(bin_file, map_location="cpu", weights_only=True)
@@ -874,12 +822,28 @@ def _local_snapshot_dirs(model_name_or_path: str, cache_dir: str | None) -> list
     return [path for path in snapshots.iterdir() if path.is_dir()]
 
 
+def _release_page_cache(paths: Iterable[str | Path]) -> int:
+    """Advise the kernel to drop each file from the OS page cache with
+    `posix_fadvise(POSIX_FADV_DONTNEED)` and return the total size in bytes of
+    the files advised. A file that cannot be opened or advised is logged and
+    skipped. Callers check that `os.posix_fadvise` exists."""
+    released_bytes = 0
+    for path in paths:
+        try:
+            with open(path, "rb") as file:
+                os.posix_fadvise(file.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
+                released_bytes += os.fstat(file.fileno()).st_size
+        except OSError as exc:
+            logger.warning("Could not release checkpoint page cache for %s: %s", path, exc)
+    return released_bytes
+
+
 def drop_checkpoint_cache(
     model_name_or_path: str,
     revision: str | None = None,
     cache_dir: str | None = None,
 ) -> None:
-    if sys.platform != "linux":
+    if not hasattr(os, "posix_fadvise"):
         return
     checkpoint_dirs: list[Path] = []
     if os.path.isdir(model_name_or_path):
@@ -905,15 +869,15 @@ def drop_checkpoint_cache(
         )
         return
     for checkpoint_dir in checkpoint_dirs:
-        dropped_bytes = 0
-        for path in checkpoint_dir.glob("*.safetensors"):
-            try:
-                with path.open("rb") as file:
-                    os.posix_fadvise(file.fileno(), 0, 0, os.POSIX_FADV_DONTNEED)
-            except OSError as exc:
-                logger.warning("Could not release checkpoint page cache for %s: %s", path, exc)
-            else:
-                dropped_bytes += path.stat().st_size
+        paths = set(checkpoint_dir.glob("*.safetensors"))
+        # The index may list shards in a subdirectory, like tensors/.
+        try:
+            index_files = get_safetensors_files_in_index(str(checkpoint_dir), SAFE_WEIGHTS_INDEX_NAME)
+        except Exception as exc:
+            logger.warning("Could not read the safetensors index in %s: %s", checkpoint_dir, exc)
+            index_files = None
+        paths.update(Path(f) for f in index_files or () if os.path.isfile(f))
+        dropped_bytes = _release_page_cache(paths)
         logger.info(
             "Released %.2f GiB of checkpoint page cache in %s",
             dropped_bytes / 1024**3,
@@ -933,14 +897,14 @@ def _get_fs_type(files: list[str]) -> str:
     if not files:
         return ""
     try:
-        # Only the first file is checked — all checkpoint shards reside
+        # Only the first file is checked - all checkpoint shards reside
         # in the same directory and therefore on the same filesystem.
         resolved = os.path.realpath(files[0])
         best_mount = ""
         best_fstype = ""
         # /proc/mounts may contain nested mount points (e.g. "/" -> ext4,
         # "/data" -> nfs4, "/data/local" -> ext4).  We pick the entry with
-        # the longest matching mount_point — the same "longest prefix match"
+        # the longest matching mount_point - the same "longest prefix match"
         # rule the kernel uses to decide which filesystem serves a path.
         with open("/proc/mounts") as f:
             for line in f:
@@ -977,6 +941,43 @@ def _prefetch_checkpoint(
             pass
 
 
+# Local checkpoint files read by weight loaders in this process, kept until
+# release_checkpoint_page_cache drops them from the page cache.
+_checkpoint_files: dict[str, None] = {}
+
+
+def record_checkpoint_files(files: list[str]) -> None:
+    """Remember checkpoint files for release_checkpoint_page_cache."""
+    _checkpoint_files.update(dict.fromkeys(files))
+
+
+def release_checkpoint_page_cache() -> None:
+    """Advise the kernel to drop every recorded checkpoint file from the OS
+    page cache, then forget the files.
+
+    The worker calls this once all its models are loaded, since a speculative
+    drafter such as MTP reads the same files as the target model, and again
+    after a weight reload from disk.
+    `POSIX_FADV_DONTNEED` frees clean, unmapped pages immediately and leaves
+    dirty or mapped pages alone, so calling it while another process is still
+    reading one of the files is safe: that reader re-reads from disk. Files
+    that cannot be opened are logged and skipped. No-op on platforms without
+    `posix_fadvise`.
+    """
+    files = list(_checkpoint_files)
+    _checkpoint_files.clear()
+    if not files or not hasattr(os, "posix_fadvise"):
+        return
+    start = time.perf_counter()
+    released_bytes = _release_page_cache(files)
+    logger.info(
+        "Released %.2f GiB of checkpoint page cache from %d files in %.2f seconds",
+        released_bytes / 1024**3,
+        len(files),
+        time.perf_counter() - start,
+    )
+
+
 def _prefetch_all_checkpoints(
     sorted_files: list[str],
     num_prefetch_threads: int = DEFAULT_SAFETENSORS_PREFETCH_NUM_THREADS,
@@ -989,12 +990,14 @@ def _prefetch_all_checkpoints(
         raise ValueError("safetensors prefetch block size must be >= 1")
 
     if torch.distributed.is_initialized():
-        rank = torch.distributed.get_rank()
-        world_size = torch.distributed.get_world_size()
+        # The page cache is per node and every rank reads every file, so split
+        # the files among the ranks of each node rather than across all ranks.
+        world = get_world_group()
+        local_world_size = max(world.world_size // get_node_count(), 1)
+        local_rank = world.local_rank % local_world_size
     else:
-        rank = 0
-        world_size = 1
-    paths_to_prefetch = sorted_files[rank::world_size]
+        local_rank, local_world_size = 0, 1
+    paths_to_prefetch = sorted_files[local_rank::local_world_size]
     total_for_rank = len(paths_to_prefetch)
 
     async def _prefetch_all() -> None:
@@ -1066,7 +1069,7 @@ def safetensors_weights_iterator(
     sorted_files = sorted(hf_weights_files, key=_natural_sort_key)
 
     fs_type = _get_fs_type(sorted_files)
-    is_net_fs = fs_type in ("nfs", "nfs4", "lustre")
+    is_net_fs = fs_type in ("nfs", "nfs4", "lustre", "wekafs")
     total_bytes = _get_checkpoints_size_bytes(sorted_files)
     avail_bytes = get_available_memory()
     ram_threshold_pct = 90
@@ -1097,14 +1100,14 @@ def safetensors_weights_iterator(
         elif not is_net_fs and fits_in_ram:
             logger.debug_once(
                 "Auto-prefetch is disabled because the filesystem (%s) is not a "
-                "recognized network FS (NFS/Lustre). If you want to force "
+                "recognized network FS (NFS/Lustre/WekaFS). If you want to force "
                 "prefetching, start Sonar with --safetensors-load-strategy=prefetch.",
                 fs_name,
             )
         elif not is_net_fs and not fits_in_ram:
             logger.debug_once(
                 "Auto-prefetch is disabled because the filesystem (%s) is not a "
-                "recognized network FS (NFS/Lustre) and the checkpoint size "
+                "recognized network FS (NFS/Lustre/WekaFS) and the checkpoint size "
                 "(%.2f GiB) exceeds %d%% of available RAM (%.2f GiB).",
                 fs_name,
                 total_bytes / 1024**3,
@@ -1135,7 +1138,7 @@ def safetensors_weights_iterator(
     for st_file in tqdm(
         sorted_files,
         desc=loading_desc,
-        disable=True,
+        disable=not enable_tqdm(use_tqdm_on_load),
         bar_format=_BAR_FORMAT,
     ):
         if safetensors_load_strategy == "eager":
@@ -1201,7 +1204,7 @@ def multi_thread_safetensors_weights_iterator(
             concurrent.futures.as_completed(futures),
             total=len(hf_weights_files),
             desc="Multi-thread loading shards",
-            disable=True,
+            disable=not enable_tqdm(use_tqdm_on_load),
             bar_format=_BAR_FORMAT,
         )
 
@@ -1219,8 +1222,15 @@ def runai_safetensors_weights_iterator(
 ) -> Generator[tuple[str, torch.Tensor], None, None]:
     """Iterate over the weights in the model safetensor files."""
     with SafetensorsStreamer() as streamer:
-        is_cuda_alike = current_platform.is_cuda_alike()
-        device = f"cuda:{current_platform.current_device()}" if is_distributed and is_cuda_alike else "cpu"
+        # A tensor-parallel rank receives whole tensors and keeps one slice of
+        # each. Without distributed streaming it streams to host memory, so
+        # that only the slice is copied to the GPU, not the whole tensor.
+        one_rank = model_parallel_is_initialized() and get_tensor_model_parallel_world_size() == 1
+        device = (
+            f"cuda:{current_platform.current_device()}"
+            if current_platform.is_cuda_alike() and (is_distributed or one_rank)
+            else "cpu"
+        )
 
         # runai-model-streamer<0.17.0 has no `owned` and reuses its buffers
         owned = "owned" in inspect.signature(streamer.stream_files).parameters
@@ -1237,12 +1247,35 @@ def runai_safetensors_weights_iterator(
             total=total_tensors,
             desc="Loading safetensors using Runai Model Streamer",
             bar_format=_BAR_FORMAT,
-            disable=True,
+            disable=not enable_tqdm(use_tqdm_on_load),
             mininterval=2,
         )
 
         for name, tensor in tensor_iter:
             yield name, tensor if owned else tensor.clone()
+
+
+_FASTSAFETENSORS_CHUNK_BYTES = 5 * GiB_bytes
+
+
+@contextmanager
+def _fastsafetensors_process_group(world_size: int) -> Generator[Any, None, None]:
+    # Single-rank loading needs no collectives. Other pipeline stages do not
+    # load a model built as a single stage, so collectives including their ranks
+    # would hang.
+    if world_size == 1 or in_single_pp_stage():
+        yield SingleGroup()
+        return
+
+    pg = torch.distributed.new_group(
+        ranks=list(range(world_size)),
+        timeout=get_distributed_timeout_or_none(),
+        group_desc="fastsafetensors_load",
+    )
+    try:
+        yield pg
+    finally:
+        torch.distributed.destroy_process_group(pg)
 
 
 def fastsafetensors_weights_iterator(
@@ -1258,33 +1291,38 @@ def fastsafetensors_weights_iterator(
     """
     from fastsafetensors.parallel_loader import ParallelLoader
 
-    distributed = torch.distributed.is_initialized()
-    # Other pipeline stages do not load a model built as a single stage, so
-    # collectives that include their ranks would hang.
-    if distributed and not in_single_pp_stage():
-        pg = torch.distributed.group.WORLD
-    else:
-        pg = SingleGroup()
-
+    world_size = torch.distributed.get_world_size() if torch.distributed.is_initialized() else 1
     device = torch.device(f"cuda:{current_platform.current_device()}")
     hf_weights_files = sorted(hf_weights_files, key=_natural_sort_key)
 
     # Use nogds=True for TP > 1 to avoid cuFileDriverOpen() which
     # initializes the GDS DMA subsystem for all visible GPUs, creating
     # unwanted CUDA contexts on every device.
-    nogds = distributed and torch.distributed.get_world_size() > 1
+    nogds = world_size > 1
 
     queue_size = envs.SONAR_FASTSAFETENSORS_QUEUE_SIZE
+    # Tensors cannot be split, so shards with one over the chunk size are memory-mapped.
+    mmap_files = [
+        path
+        for path in hf_weights_files
+        if any(
+            info["data_offsets"][1] - info["data_offsets"][0] > _FASTSAFETENSORS_CHUNK_BYTES
+            for name, info in parse_safetensors_file_metadata(path).items()
+            if name != "__metadata__"
+        )
+    ]
+    gpu_files = [path for path in hf_weights_files if path not in mmap_files]
     tqdm_enabled = enable_tqdm(use_tqdm_on_load)
 
     def _make_loader(nogds: bool) -> "ParallelLoader":
         return ParallelLoader(
             pg=pg,
-            hf_weights_files=hf_weights_files,
+            hf_weights_files=gpu_files,
             queue_size=queue_size,
             use_tqdm_on_load=tqdm_enabled,
             device=str(device),
             nogds=nogds,
+            max_batch_bytes=_FASTSAFETENSORS_CHUNK_BYTES,
         )
 
     # GDS can fail either at construction or lazily inside the producer
@@ -1292,34 +1330,40 @@ def fastsafetensors_weights_iterator(
     # CU_FILE_HANDLE_NOT_REGISTERED on a filesystem without GDS support).
     # Catch both and fall back to nogds, but only before yielding any
     # tensor -- restarting mid-stream would reload earlier shards.
-    pl = None
-    yielded = False
-    try:
+    with _fastsafetensors_process_group(world_size) as pg:
+        pl = None
+        yielded = False
         try:
-            pl = _make_loader(nogds)
-            for name, tensor in pl.iterate_weights():
-                yielded = True
-                yield name, tensor
-        except RuntimeError as e:
-            if nogds or yielded or "gds" not in str(e):
-                raise
-            logger.warning_once(
-                "GDS not enabled, setting `nogds=True`.\n"
-                "For more information, see: https://github.com/foundation-model-stack/"
-                "fastsafetensors?tab=readme-ov-file#basic-api-usages"
-            )
+            try:
+                pl = _make_loader(nogds)
+                for name, tensor in pl.iterate_weights():
+                    yielded = True
+                    yield name, tensor
+            except RuntimeError as e:
+                if nogds or yielded or "gds" not in str(e):
+                    raise
+                logger.warning_once(
+                    "GDS not enabled, setting `nogds=True`.\n"
+                    "For more information, see: https://github.com/foundation-model-stack/"
+                    "fastsafetensors?tab=readme-ov-file#basic-api-usages"
+                )
+                if pl is not None:
+                    pl.close()
+                pl = _make_loader(nogds=True)
+                yield from pl.iterate_weights()
+        finally:
             if pl is not None:
                 pl.close()
-            pl = _make_loader(nogds=True)
-            yield from pl.iterate_weights()
-    finally:
-        if pl is not None:
-            pl.close()
+
+    if mmap_files:
+        yield from safetensors_weights_iterator(mmap_files, use_tqdm_on_load)
 
 
 _ENGRAM_WEIGHT_RE = re.compile(
-    r"(?:^|\.)(?:engram\.embed\.(?:weight|scale)|"
-    r"ple\.ple_embedding\.ngram_embedding\.shard_[0-9]+\.weight)$"
+    r"(?:^|\.)(?:engram\.embed\.(?:weight|scale)|"  # DeepSeek-V4.1
+    r"engram(?:_layer)?\.multi_head_embedding\."  # HY4 Flash
+    r"embedding\.weight(?:_scale_inv)?|"  # HY4 Flash
+    r"ple\.ple_embedding\.ngram_embedding\.shard_[0-9]+\.weight)$"  # Qwen4 Exp
 )
 
 
@@ -1328,6 +1372,7 @@ def instanttensor_weights_iterator(
     use_tqdm_on_load: bool,
     local_expert_ids: set[int] | None = None,
     *,
+    ep_filter_enabled: bool = False,
     load_engram_on_cpu: bool = False,
 ) -> Generator[tuple[str, torch.Tensor], None, None]:
     """Load with InstantTensor, optionally mapping Engram tables on CPU."""
@@ -1361,11 +1406,10 @@ def instanttensor_weights_iterator(
                 else:
                     gpu_weight_names.append(name)
 
-    # Every rank must make the same decision about collective loading.
+    # Every rank must make the same decision about collective loading, so it
+    # follows the config: local_expert_ids can be None on only some ranks.
     empty_expert_ids: set[int] = set()
-    filter_experts = local_expert_ids is not None and any(
-        should_skip_weight(name, empty_expert_ids) for name in gpu_weight_names
-    )
+    filter_experts = ep_filter_enabled and any(should_skip_weight(name, empty_expert_ids) for name in gpu_weight_names)
     tensor_filter: list[str] | None = None
     if cpu_weights or filter_experts:
         process_group = None
@@ -1414,7 +1458,7 @@ def pt_weights_iterator(
     for bin_file in tqdm(
         hf_weights_files,
         desc="Loading pt checkpoint shards",
-        disable=True,
+        disable=not enable_tqdm(use_tqdm_on_load),
         bar_format=_BAR_FORMAT,
     ):
         state = torch.load(bin_file, map_location=pt_load_map_location, weights_only=True)
@@ -1439,7 +1483,7 @@ def multi_thread_pt_weights_iterator(
             concurrent.futures.as_completed(futures),
             total=len(hf_weights_files),
             desc="Multi-thread loading pt checkpoint shards",
-            disable=True,
+            disable=not enable_tqdm(use_tqdm_on_load),
             bar_format=_BAR_FORMAT,
         )
 
@@ -1554,23 +1598,41 @@ def sharded_weight_loader(shard_axis: int) -> LoaderFunction:
     return loader
 
 
-def composed_weight_loader(loader: LoaderFunction, fn: Callable[[torch.Tensor], torch.Tensor]) -> LoaderFunction:
-    """Create a weight loader that post-processes the weights after loading"""
+def transformed_weight_loader(loader: LoaderFunction, fn: Callable[[torch.Tensor], torch.Tensor]) -> LoaderFunction:
+    """Create a weight loader that applies `fn` to the incoming weight, then loads it.
 
-    def composed_loader(param: torch.Tensor, loaded_weight: torch.Tensor) -> None:
-        loader(param, loaded_weight)
-        param.data.copy_(fn(param))
-        return
+    `fn` must commute with `loader`'s sharding and keep NaN as NaN, so sparse
+    checkpoint patches keep their markers. It runs in the param's dtype and device.
+    """
+    # Sparse patches mark unchanged elements with NaN.
+    if not torch.isnan(fn(torch.full((1,), float("nan"), device="cpu"))).all():
+        raise ValueError("transformed_weight_loader: fn must keep NaN as NaN")
 
-    return composed_loader
+    def transformed_loader(param: torch.Tensor, loaded_weight: torch.Tensor) -> None:
+        loaded_weight = loaded_weight.to(param.device).to(param.dtype)
+        return loader(param, fn(loaded_weight))
+
+    return transformed_loader
 
 
-# E8M0 byte 120 encodes 2**-7: with packed FP4 (|x| <= 6) or the FP8 dummy
-# range below, the dequantized weights stay small and finite.
+# E8M0 byte 120 encodes 2**-7: with packed FP4 (|x| <= 6) or full-range FP8
+# (|x| <= 448), the dequantized weights stay small and finite.
 _DUMMY_E8M0_SCALE_BYTE = 120
-# Default dummy range of 8-bit floats. +-1e-3 is below FP8 E4M3's smallest
-# normal (2**-6), so it would mostly round to zero or subnormals.
-_DUMMY_FP8_RANGE = 1.0
+
+
+def _fill_random_fp8_codes(param: torch.Tensor, generator: torch.Generator) -> None:
+    """Fill an 8-bit float tensor with random finite codes across its range.
+
+    Real checkpoints scale FP8 weights to use the whole range, and the bit
+    activity of the operands sets GEMM power draw: values from a narrow range
+    (few exponent codes) let power-capped GPUs run measurably faster than real
+    weights do.
+    """
+    raw = param.view(torch.uint8)
+    raw.random_(0, 256, generator=generator)
+    codes = torch.arange(256, dtype=torch.uint8).view(param.dtype).float()
+    for code in (~codes.isfinite()).nonzero().flatten().tolist():
+        raw[raw == code] = 0
 
 
 @torch.no_grad()
@@ -1585,9 +1647,10 @@ def initialize_single_dummy_weight(
 
     8-bit integer and packed FP4 params get random bytes (every FP4 code is
     finite), except uint8 params named like a scale, which hold E8M0 scales
-    and get a fixed exponent. Other integer params (e.g. indices) are left
-    untouched. Float params are sampled from `[low, high]`, which defaults to
-    +-1e-3, or +-1 for 8-bit floats.
+    and get a fixed exponent. 8-bit float params get random finite codes
+    across their range, as real checkpoints use it, unless `low`/`high` are
+    given. Other integer params (e.g. indices) are left untouched. Other float
+    params are sampled from `[low, high]`, which defaults to +-1e-3.
     """
     if param.device.type == "meta":
         return  # deferred to finalize_layerwise_processing (e.g. online quant)
@@ -1610,6 +1673,18 @@ def initialize_single_dummy_weight(
             param.view(torch.uint8).random_(0, 256, generator=generator)
         return
 
+    if (
+        torch.is_floating_point(param)
+        and torch.finfo(param.dtype).bits == 8
+        and low is None
+        and high is None
+        and not current_platform.is_tpu()
+    ):
+        generator = torch.Generator(device=param.device)
+        generator.manual_seed(seed)
+        _fill_random_fp8_codes(param, generator)
+        return
+
     if not torch.is_floating_point(param):
         if current_platform.is_rocm():
             # On ROCm, integer params (e.g. GPTQ qweight/qzeros) are left
@@ -1619,9 +1694,7 @@ def initialize_single_dummy_weight(
         return
 
     if low is None or high is None:
-        dummy_range = 1e-3
-        if torch.finfo(param.dtype).bits < 16:
-            dummy_range = _DUMMY_FP8_RANGE
+        dummy_range = 1e-3 if torch.finfo(param.dtype).bits >= 16 else 1.0
         low = -dummy_range if low is None else low
         high = dummy_range if high is None else high
 

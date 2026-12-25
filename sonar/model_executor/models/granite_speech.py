@@ -3,7 +3,7 @@
 
 # Adapted from
 # https://github.com/huggingface/transformers/blob/v4.28.0/src/transformers/models/llama/modeling_llama.py
-# Copyright 2025 The vLLM team.
+# Copyright 2025 The Sonar team.
 # Copyright 2022 EleutherAI and the HuggingFace Inc. team. All rights reserved.
 #
 # This code is based on EleutherAI's GPT-NeoX library and the GPT-NeoX
@@ -128,12 +128,7 @@ class GraniteSpeechProcessingInfo(BaseProcessingInfo):
         return {"audio": 1}
 
     # There is no limit to the maximum number of audio tokens that can be
-    # encoded as features; we pick ~5000 as a number that is probably higher
-    # than we would expect to encounter. The sequence of length
-    # get_max_audio_len() produces get_max_audio_tokens().
-    def get_max_audio_tokens(self):
-        return 5001
-
+    # encoded as features; pick a length (~5000 tokens) higher than expected.
     def get_max_audio_len(self):
         return 8000000
 

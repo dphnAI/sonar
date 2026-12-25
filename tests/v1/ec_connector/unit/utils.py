@@ -8,6 +8,7 @@ from unittest.mock import Mock
 import torch
 
 from sonar.config import ModelConfig, SonarConfig
+from sonar.config.ec_events import ECEventsConfig
 from sonar.config.ec_transfer import ECRole, ECTransferConfig
 from sonar.config.parallel import ParallelConfig
 
@@ -28,6 +29,7 @@ def create_ec_sonar_config(
     rank: int = 0,
     dtype: torch.dtype = torch.float16,
     encoder_output_widths: dict[str, int] | None = None,
+    ec_events_config: ECEventsConfig | None = None,
 ) -> Mock:
     """Build a `SonarConfig` stand-in for EC connector unit tests.
 
@@ -46,6 +48,7 @@ def create_ec_sonar_config(
         dtype: Encoder cache dtype.
         encoder_output_widths: Per-modality encoder output width, as a
             producer measures it at startup. Defaults to the embedding width.
+        ec_events_config: EC events config. Defaults to events disabled.
 
     Returns:
         A `SonarConfig`-specced mock carrying the configs above.
@@ -77,5 +80,6 @@ def create_ec_sonar_config(
     sonar_config.ec_transfer_config = ec_transfer_config
     sonar_config.parallel_config = parallel_config
     sonar_config.model_config = model_config
+    sonar_config.ec_events_config = ec_events_config
     sonar_config.instance_id = f"ec-test-{uuid.uuid4()}"
     return sonar_config

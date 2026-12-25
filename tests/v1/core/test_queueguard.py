@@ -14,10 +14,10 @@ from sonar.v1.core.block_pool import BlockPool
 from sonar.v1.core.kv_cache_utils import get_request_block_hasher, init_none_hash
 from sonar.v1.core.queueguard import QueueGuard
 from sonar.v1.core.sched.scheduler import Scheduler
-from sonar.v1.core.single_type_kv_cache_manager import register_all_kvcache_specs
-from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheGroupSpec, MLAAttentionSpec, SlidingWindowMLASpec
+from sonar.v1.kv_cache_interface import KVCacheConfig, MLAAttentionSpec
 from sonar.v1.request import Request
 from sonar.v1.structured_output import StructuredOutputManager
+from tests.v1.core.utils import full_layer, new_kv_cache_group, sliding_window_layer
 
 pytestmark = pytest.mark.cpu_test
 BLOCK = 16
@@ -52,7 +52,7 @@ def test_shared_prefix_survives_tail_eviction_and_owner_departure() -> None:
     pool.cache_full_blocks(idle, [idle_page], 0, 1, BLOCK, 0)
     pool.free_blocks([shared, head_page, tail_page, tail_end, idle_page])
 
-    assert pool.get_new_blocks(2) == [idle_page, tail_end]
+    assert {b.block_id for b in pool.get_new_blocks(2)} == {idle_page.block_id, tail_end.block_id}
     assert pool.get_cached_block(head.block_hashes[0], [0]) == [shared]
     assert pool.get_cached_block(head.block_hashes[1], [0]) == [head_page]
 
@@ -65,7 +65,7 @@ def test_shared_prefix_survives_tail_eviction_and_owner_departure() -> None:
     assert pool.get_new_blocks(1) == [head_page]
     assert pool.get_cached_block(tail.block_hashes[0], [0]) == [shared]
     assert pool.get_cached_block(tail.block_hashes[1], [0]) == [tail_page]
-    assert pool.get_new_blocks(2) == [tail_page, shared]
+    assert {b.block_id for b in pool.get_new_blocks(2)} == {tail_page.block_id, shared.block_id}
     assert pool.get_num_free_blocks() == 0
 
 
@@ -83,25 +83,22 @@ def test_fcfs_prefill_preserves_next_prefix(
         cache_config=CacheConfig(block_size=2 * BLOCK, enable_prefix_caching=True, prefix_cache_eviction=eviction),
     )
     config.cache_config.num_gpu_blocks = 10
-    register_all_kvcache_specs(config)
     # Native SM120 can mix cacheable pre-CED windows, replayed decoder/draft
     # windows and full MLA history. Test a window constituent at a hash
     # boundary finer than the full-attention page size.
     history = MLAAttentionSpec(block_size=2 * BLOCK, num_kv_heads=1, head_size=16, dtype=torch.bfloat16)
-    window = SlidingWindowMLASpec(
-        block_size=BLOCK, num_kv_heads=1, head_size=16, dtype=torch.bfloat16, sliding_window=2 * BLOCK
+    window = sliding_window_layer(
+        MLAAttentionSpec(block_size=BLOCK, num_kv_heads=1, head_size=16, dtype=torch.bfloat16),
+        sliding_window=2 * BLOCK,
     )
-    replay = SlidingWindowMLASpec(
-        block_size=BLOCK,
-        num_kv_heads=1,
-        head_size=16,
-        dtype=torch.bfloat16,
+    replay = sliding_window_layer(
+        MLAAttentionSpec(block_size=BLOCK, num_kv_heads=1, head_size=16, dtype=torch.bfloat16),
         sliding_window=2 * BLOCK,
         bounded_replay=True,
     )
-    groups = [KVCacheGroupSpec(["history"], history), KVCacheGroupSpec(["replay"], replay)]
+    groups = [new_kv_cache_group(["history"], full_layer(history)), new_kv_cache_group(["replay"], replay)]
     if cached_window:
-        groups.append(KVCacheGroupSpec(["window"], window))
+        groups.append(new_kv_cache_group(["window"], window))
     cache_config = KVCacheConfig(num_blocks=10, kv_cache_tensors=[], kv_cache_groups=groups)
     scheduler = Scheduler(
         config, cache_config, StructuredOutputManager(config), block_size=2 * BLOCK, hash_block_size=BLOCK

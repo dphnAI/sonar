@@ -244,9 +244,10 @@ def test_sm120_paged_logits_graph_updates_inputs(backend: str, page_size: int, n
 
 @pytest.mark.parametrize("backend", ["triton", "deep_gemm"])
 @pytest.mark.parametrize("page_size", [32, 64, 128])
+@pytest.mark.parametrize("candidate_filter", [False, True])
 @torch.inference_mode()
 def test_ragged_decode_preserves_query_weights_and_causal_bounds(
-    backend: str, page_size: int, monkeypatch: pytest.MonkeyPatch
+    backend: str, page_size: int, candidate_filter: bool, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     from types import SimpleNamespace
 
@@ -342,6 +343,10 @@ def test_ragged_decode_preserves_query_weights_and_causal_bounds(
         workspace.WorkspaceManager(torch.device("cuda"), num_ubatches=1, num_lanes=1),
     )
     output = torch.empty((padded_rows, topk), dtype=torch.int32, device="cuda")
+    candidates = None
+    if candidate_filter:
+        candidates = torch.arange(0, width // 8, 2, dtype=torch.int32, device="cuda")
+        candidates = candidates.expand(padded_rows, -1).contiguous()
     indexer.sparse_attn_indexer(
         torch.empty((rows, 1), device="cuda"),
         "test.indexer",
@@ -361,6 +366,8 @@ def test_ragged_decode_preserves_query_weights_and_causal_bounds(
         False,
         False,
         "",
+        candidate_blocks=candidates,
+        candidate_block_size=8 if candidate_filter else 0,
         topk_backend="persistent",
     )
     row = 0
@@ -372,9 +379,14 @@ def test_ragged_decode_preserves_query_weights_and_causal_bounds(
             reference = _reference(
                 q[row : row + 1], logical_k[:length], logical_scales[:length], weights[row : row + 1]
             )[0]
+            if candidate_filter:
+                excluded = torch.arange(length, device="cuda") // 8 % 2 != 0
+                reference.masked_fill_(excluded, -float("inf"))
             indices = output[row].long()
             assert bool(((indices >= 0) & (indices < length)).all())
             assert indices.unique().numel() == topk
+            if candidate_filter:
+                assert bool((indices // 8 % 2 == 0).all())
             torch.testing.assert_close(
                 reference[indices].sort(descending=True).values,
                 reference.topk(topk).values,

@@ -43,7 +43,7 @@ def test_rocm_extension_imports():
     Catches build/linking issues before runtime. If this fails, the ROCm
     build is broken and nothing else will work.
     """
-    import sonar._rocm_C  # noqa: F401
+    import sonar._C  # noqa: F401
 
 
 def test_aiter_ops_module_imports():
@@ -206,15 +206,15 @@ def test_shuffle_kv_cache_env_propagates_to_rocm_aiter_ops(enabled, monkeypatch)
 def test_skinny_gemm_env_controls_rocm_fp8_scaled_mm_support(enabled, monkeypatch):
     """SONAR_ROCM_USE_SKINNY_GEMM gates ROCm FP8 scaled-mm kernel eligibility."""
     import sonar.envs as envs
-    from sonar.model_executor.kernels.linear.scaled_mm.rocm import (
-        ROCmFP8ScaledMMLinearKernel,
+    from sonar.model_executor.kernels.linear.fp8.rocm import (
+        ROCmFp8LinearKernel,
     )
 
     monkeypatch.setenv("SONAR_ROCM_USE_SKINNY_GEMM", "1" if enabled else "0")
     importlib.reload(envs)
     monkeypatch.setattr("sonar.platforms.rocm.on_mi3xx", lambda: True)
 
-    supported, reason = ROCmFP8ScaledMMLinearKernel.is_supported()
+    supported, reason = ROCmFp8LinearKernel.is_supported()
 
     assert supported is enabled
     if enabled:

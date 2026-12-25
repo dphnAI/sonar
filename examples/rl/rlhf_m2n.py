@@ -10,7 +10,7 @@ Layout (4 GPUs, no colocation):
 The trainer and the inference workers share one NCCL communicator of 4 ranks:
 trainer ranks `[0, 2)` and inference ranks `[2, 4)`. Every parameter moves
 with a single `reshard` that redistributes it from the FSDP layout to the
-inference layout — the trainer sends its local shards and never all-gathers a
+inference layout - the trainer sends its local shards and never all-gathers a
 full tensor, which broadcast-based weight sync would force it to do.
 
 Every FSDP rank builds an `M2NTrainerWeightTransferEngine` and calls
@@ -110,7 +110,7 @@ class FSDPTrainWorker:
             init_info=M2NTrainerInitInfo(
                 master_address=metadata_address,
                 master_port=metadata_port,
-                nccl_unique_id_b64=nccl_unique_id_b64,
+                nccl_unique_ids_b64=[nccl_unique_id_b64],
                 world_size=world_size,
                 num_trainer_ranks=FSDP_WORLD_SIZE,
                 # One DP group of TP=2 workers; declared so both sides

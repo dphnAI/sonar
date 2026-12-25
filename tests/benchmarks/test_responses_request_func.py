@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Tests for the `openai-responses` backend of `sonar bench run`.
+"""Tests for the `openai-responses` backend of `sonar bench serve`.
 
 The Responses stream differs from Chat Completions in ways the benchmark client
 has to get right: every SSE message is labelled with an `event:` line,
@@ -274,6 +274,15 @@ def test_usage_is_taken_from_the_terminal_event():
 
     assert output.success
     assert output.prompt_len == 17
+    assert output.output_tokens == 4
+
+
+def test_zero_input_tokens_keeps_client_estimate():
+    """A placeholder `input_tokens: 0` keeps the locally computed prompt length."""
+    output = run([PREAMBLE, text_delta("blue"), usage_event(0, 4)])
+
+    assert output.success, output.error
+    assert output.prompt_len == 5
     assert output.output_tokens == 4
 
 

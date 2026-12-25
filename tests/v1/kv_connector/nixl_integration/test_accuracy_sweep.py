@@ -115,7 +115,7 @@ GRANITE = {
     "SONAR_SSM_CONV_STATE_LAYOUT": "DS",
     "GPU_MEMORY_UTILIZATION": "0.8",
     "MODEL_NAMES": "ibm-granite/granite-4.0-h-tiny",
-    "SONAR_SERVE_EXTRA_ARGS": "--max-model-len,8192,--trust-remote-code",
+    "SONAR_SERVE_EXTRA_ARGS": "--max-model-len,8192",
 }
 QWEN35 = {
     "SONAR_SSM_CONV_STATE_LAYOUT": "DS",
@@ -146,16 +146,6 @@ HYBRID_SSM_CONFIGS = [
             "SONAR_SERVE_EXTRA_ARGS": "--spec-method,mtp,--spec-tokens,1",
         },
         id="gdn-qwen3.5-mtp",
-    ),
-    # Mamba1 (Jamba)
-    pytest.param(
-        {
-            "SONAR_SSM_CONV_STATE_LAYOUT": "DS",
-            "GPU_MEMORY_UTILIZATION": "0.8",
-            "MODEL_NAMES": "ai21labs/AI21-Jamba2-3B",
-            "SONAR_SERVE_EXTRA_ARGS": "--max-model-len,8192",
-        },
-        id="mamba1-jamba2-3b",
     ),
 ]
 

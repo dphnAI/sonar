@@ -136,7 +136,7 @@ guide: |
   ### BF16
 
   ```bash
-  sonar run stepfun-ai/Step-3.7-Flash \
+  sonar serve stepfun-ai/Step-3.7-Flash \
       --served-model-name step3p7-flash \
       --tensor-parallel-size 8 \
       --enable-expert-parallel \
@@ -151,7 +151,7 @@ guide: |
   ### FP8
 
   ```bash
-  sonar run stepfun-ai/Step-3.7-Flash-FP8 \
+  sonar serve stepfun-ai/Step-3.7-Flash-FP8 \
       --served-model-name step3p7-flash \
       --tensor-parallel-size 8 \
       --enable-expert-parallel \
@@ -168,7 +168,7 @@ guide: |
   Requires modelopt quantization and FP8 KV cache alignment.
 
   ```bash
-  sonar run stepfun-ai/Step-3.7-Flash-NVFP4 \
+  sonar serve stepfun-ai/Step-3.7-Flash-NVFP4 \
       --served-model-name step3p7 \
       --tensor-parallel-size 4 \
       --enable-expert-parallel \
@@ -189,7 +189,7 @@ guide: |
   not). Use the dedicated `vllm/vllm-openai:stepfun37` image and serve on a single GPU:
 
   ```bash
-  sonar run stepfun-ai/Step-3.7-Flash-FP8 \
+  sonar serve stepfun-ai/Step-3.7-Flash-FP8 \
       --served-model-name step3p7-flash \
       --tensor-parallel-size 1 \
       --kv-cache-dtype fp8 \
@@ -224,7 +224,7 @@ guide: |
   ## Benchmarking
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
       --backend sonar \
       --model stepfun-ai/Step-3.7-Flash \
       --endpoint /v1/completions \

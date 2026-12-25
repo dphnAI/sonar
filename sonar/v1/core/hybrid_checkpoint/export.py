@@ -7,9 +7,9 @@ Mamba state must be cached (a block boundary after a mid-block start, the
 last cacheable boundary, a shared-prefix junction), so an early stop costs a
 forward pass with a short chunk. With export, a non-final chunk may run past
 one such position and have the backend write the state there with its
-prefill checkpoint, which the scheduler, `MambaManager` and the worker all
-take from the scheduler's per-request position. A chunk that the aligned
-split cannot fill at all may instead end on a 64-token boundary.
+prefill checkpoint. The manager allocates a detached block for the chosen
+position and sends its query offset and block ID to the worker. A chunk
+that the aligned split cannot fill may end on a 64-token boundary.
 """
 
 from typing import TYPE_CHECKING
@@ -32,7 +32,6 @@ def plan_export(
     *,
     alignment: int | None,
     hash_block_size: int,
-    block_size: int,
 ) -> tuple[int, int | None]:
     """End a non-final chunk so that it contains at most one of `stops`.
 
@@ -52,14 +51,13 @@ def plan_export(
         return candidate_end, None
     first = interior[0]
     end = candidate_end if len(interior) == 1 else interior[1]
-    if alignment is None or (first - start) % alignment:
+    if first % hash_block_size:
         return first, None
     if not is_mamba_prefill_checkpoint_valid(
         query_start=start,
         query_end=end,
         checkpoint_position=first,
         hash_block_size=hash_block_size,
-        mamba_block_size=block_size,
         checkpoint_alignment=alignment,
     ):
         return first, None
@@ -94,16 +92,12 @@ def check_prefill_export_config(
 ) -> None:
     """Raise unless in-chunk export can run with this configuration."""
     refusal = None
-    if sonar_config.cache_config.mamba_cache_mode != "align":
-        refusal = "prefix caching with mamba_cache_mode 'align'"
+    if not sonar_config.cache_config.enable_prefix_caching:
+        refusal = "prefix caching"
     elif not use_v2_model_runner:
         refusal = "Model Runner V2"
     elif checkpoint_alignment is None or not has_checkpoint_blocks:
         refusal = "a backend that writes prefill checkpoints in every Mamba group"
-    elif sonar_config.speculative_config is not None and sonar_config.speculative_config.use_eagle_block_drop():
-        # An exported position follows neither the EAGLE block drop nor the
-        # lookahead block hashes that replace it.
-        refusal = "speculative_config.disable_eagle_block_drop"
     elif sonar_config.parallel_config.use_ubatching:
         refusal = "no ubatching"
     if refusal is not None:

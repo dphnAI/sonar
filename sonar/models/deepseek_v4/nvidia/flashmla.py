@@ -26,6 +26,7 @@ from sonar.v1.attention.backends.mla.sparse_swa import (
 from sonar.v1.attention.ops.flashmla import (
     flash_mla_sparse_fwd,
     flash_mla_with_kvcache,
+    get_sparse_decode_padded_heads,
 )
 from sonar.v1.worker.workspace import current_workspace_manager
 
@@ -72,13 +73,7 @@ class DeepseekV4FlashMLAAttention(DeepseekV4Attention):
 
     @classmethod
     def get_padded_num_q_heads(cls, num_heads: int) -> int:
-        # FP8 decode kernel only supports h_q = 64 or 128.
-        if num_heads > 128:
-            raise ValueError(
-                f"DeepseekV4 FlashMLA does not support {num_heads} heads "
-                "(FP8 decode kernel requires h_q in {64, 128})."
-            )
-        return 64 if num_heads <= 64 else 128
+        return get_sparse_decode_padded_heads(num_heads)
 
     def forward_mqa(
         self,
@@ -182,7 +177,6 @@ class DeepseekV4FlashMLAAttention(DeepseekV4Attention):
                     attn_metadata.block_table[:num_decodes],
                     block_size,
                     is_valid,
-                    output_buffers=self._global_topk_output_buffers(self.topk_indices_buffer[:num_decode_tokens]),
                 )
                 topk_indices = global_indices.view(num_decode_tokens, 1, -1)
             else:

@@ -103,7 +103,7 @@ def test_extracts_allowlisted_files_and_preserves_tracked_interfaces(tmp_path: P
     first = _make_wheel(
         tmp_path / WHEEL_NAME,
         {
-            "sonar/_C_stable_libtorch.abi3.so": b"first",
+            "sonar/_C.abi3.so": b"first",
             "sonar/_deepselect_C.abi3.so": b"deepselect",
             "sonar/libs/libtcmalloc.so.4": b"cpu allocator",
             "sonar/unrelated/libskip.so.1": b"ignore",
@@ -116,7 +116,7 @@ def test_extracts_allowlisted_files_and_preserves_tracked_interfaces(tmp_path: P
     )
     patch = precompiled.extract_precompiled_wheel(tmp_path, first)
 
-    assert (package / "_C_stable_libtorch.abi3.so").read_bytes() == b"first"
+    assert (package / "_C.abi3.so").read_bytes() == b"first"
     assert (package / "_deepselect_C.abi3.so").read_bytes() == b"deepselect"
     assert (package / "libs/libtcmalloc.so.4").read_bytes() == b"cpu allocator"
     assert not (package / "unrelated/libskip.so.1").exists()
@@ -137,7 +137,7 @@ def test_extracts_allowlisted_files_and_preserves_tracked_interfaces(tmp_path: P
     second = _make_wheel(
         second_path,
         {
-            "sonar/_C_stable_libtorch.abi3.so": b"second",
+            "sonar/_C.abi3.so": b"second",
             "sonar/third_party/deep_gemm/new.py": b"new",
             "sonar/third_party/deep_gemm/_C.py": b"second wrapper",
             "sonar/third_party/deep_gemm/_C_extension.abi3.so": b"second stable extension",
@@ -145,7 +145,7 @@ def test_extracts_allowlisted_files_and_preserves_tracked_interfaces(tmp_path: P
     )
     precompiled.extract_precompiled_wheel(tmp_path, second)
 
-    assert (package / "_C_stable_libtorch.abi3.so").read_bytes() == b"second"
+    assert (package / "_C.abi3.so").read_bytes() == b"second"
     assert not (package / "third_party/deep_gemm/old.py").exists()
     assert not (package / "_deepselect_C.abi3.so").exists()
     assert not (package / "libs/libtcmalloc.so.4").exists()
@@ -158,7 +158,7 @@ def test_extracts_allowlisted_files_and_preserves_tracked_interfaces(tmp_path: P
     assert "sonar/third_party/deep_gemm/_C_extension.abi3.so" in manifest["paths"]
 
 
-def test_rust_only_extraction_preserves_executable_and_parser(tmp_path: Path) -> None:
+def test_rust_only_extraction_preserves_executable(tmp_path: Path) -> None:
     wheel_path = tmp_path / WHEEL_NAME
     with zipfile.ZipFile(wheel_path, "w") as wheel:
         executable = zipfile.ZipInfo("sonar/sonar-rs")
@@ -178,20 +178,20 @@ def test_rust_only_extraction_preserves_executable_and_parser(tmp_path: Path) ->
     frontend = package / "sonar-rs"
     assert frontend.read_bytes() == b"rust frontend"
     assert frontend.stat().st_mode & 0o777 == 0o755
-    assert (package / "_rust_parser.abi3.so").read_bytes() == b"parser"
+    assert not (package / "_rust_parser.abi3.so").exists()
     assert not (package / "_deepselect_C.abi3.so").exists()
     assert not (package / "libs/libtcmalloc.so.4").exists()
-    assert set(patch["sonar"]) == {"sonar-rs", "_rust_parser.abi3.so"}
+    assert set(patch["sonar"]) == {"sonar-rs"}
 
 
 def test_checksum_mismatch_fails_before_replacing_existing_files(tmp_path: Path) -> None:
-    target = tmp_path / "sonar/_C_stable_libtorch.abi3.so"
+    target = tmp_path / "sonar/_C.abi3.so"
     target.parent.mkdir()
     target.write_bytes(b"existing")
     wheel_path = tmp_path / WHEEL_NAME
     candidate = _make_wheel(
         wheel_path,
-        {"sonar/_C_stable_libtorch.abi3.so": b"replacement"},
+        {"sonar/_C.abi3.so": b"replacement"},
     )
     candidate = precompiled.WheelCandidate(candidate.url_or_path, candidate.filename, "0" * 64)
 

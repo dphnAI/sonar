@@ -4,7 +4,8 @@
 
 from collections.abc import Callable, Iterable
 from functools import reduce
-from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar, overload
+from types import EllipsisType
+from typing import TYPE_CHECKING, Any, TypeAlias, TypeVar, cast, overload
 
 if TYPE_CHECKING:
     import torch
@@ -83,14 +84,17 @@ def json_map_leaves(
     value: Any,
 ) -> "BatchedTensorInputs" | _JSONTree[_U]:
     """Apply a function to each leaf in a nested JSON structure."""
+    return _map_leaves(func, value)
+
+
+def _map_leaves(func: Callable[[_T], _U], value: JSONTree[_T]) -> JSONTree[_U]:
     if isinstance(value, dict):
-        return {k: json_map_leaves(func, v) for k, v in value.items()}  # type: ignore
-    elif isinstance(value, list):
-        return [json_map_leaves(func, v) for v in value]  # type: ignore
-    elif isinstance(value, tuple):
-        return tuple(json_map_leaves(func, v) for v in value)
-    else:
-        return func(value)
+        return {k: _map_leaves(func, v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_map_leaves(func, v) for v in value]
+    if isinstance(value, tuple):
+        return tuple(_map_leaves(func, v) for v in value)
+    return func(value)
 
 
 @overload
@@ -137,17 +141,18 @@ def json_reduce_leaves(
 def json_reduce_leaves(
     func: Callable[[_T, _T], _T] | Callable[[_U, _T], _U],
     value: _JSONTree[_T],
-    initial: _U = ...,  # type: ignore[assignment]
+    initial: _U | EllipsisType = ...,
     /,
 ) -> _T | _U:
     """Apply a function of two arguments cumulatively to each leaf in a
     nested JSON structure, from left to right, so as to reduce the
     sequence to a single value.
     """
+    leaves = json_iter_leaves(cast(JSONTree[_T], value))
     if initial is ...:
-        return reduce(func, json_iter_leaves(value))  # type: ignore
+        return reduce(cast(Callable[[_T, _T], _T], func), leaves)
 
-    return reduce(func, json_iter_leaves(value), initial)  # type: ignore
+    return reduce(cast(Callable[[_U, _T], _U], func), leaves, initial)
 
 
 def json_count_leaves(value: JSONTree[_T]) -> int:

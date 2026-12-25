@@ -29,7 +29,6 @@ from sonar.model_executor.warmup.jit_warmup import (
 from sonar.model_executor.warmup.jit_warmup_triton_helper import (
     LaunchSpec,
     SonarTritonJitKernel,
-    TritonPointerInputVariant,
     TritonWarmupTensor,
     triton_scalar_specialization_rep,
 )
@@ -229,7 +228,7 @@ def quantize_and_insert_k_cache(
 class DequantizeAndGatherKCacheKernel(SonarTritonJitKernel["DequantizeAndGatherKCacheKernel.CompileKey"]):
     NUM_WORKERS = 128
 
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         max_blocks_per_seq: int
         cache_block_size: int
@@ -348,7 +347,7 @@ class DequantizeAndGatherKCacheKernel(SonarTritonJitKernel["DequantizeAndGatherK
                 bf16_vals = tl.load(bf16_cache_ptr + chunk_offsets)
                 tl.store(output_row_ptr + bf16_output_offset + chunk_offsets, bf16_vals)
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         max_model_len: int,
@@ -533,7 +532,6 @@ def compute_global_topk_indices_and_lens(
     block_table: torch.Tensor,
     block_size: int,
     is_valid_token: torch.Tensor,
-    output_buffers: tuple[torch.Tensor, torch.Tensor] | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Map local topk indices to global KV cache slots and count valid entries.
 
@@ -543,13 +541,8 @@ def compute_global_topk_indices_and_lens(
     3. Masking padding tokens to length 0
     """
     num_tokens = topk_indices.shape[0]
-    if output_buffers is None:
-        global_topk_indices = torch.empty_like(topk_indices)
-        topk_lens = torch.empty(num_tokens, dtype=torch.int32, device=topk_indices.device)
-    else:
-        global_topk_indices, topk_lens = output_buffers
-        assert global_topk_indices.shape == topk_indices.shape
-        assert topk_lens.shape == (num_tokens,)
+    global_topk_indices = torch.empty_like(topk_indices)
+    topk_lens = torch.empty(num_tokens, dtype=torch.int32, device=topk_indices.device)
     _COMPUTE_GLOBAL_TOPK_INDICES_AND_LENS_KERNEL(
         global_topk_indices,
         topk_lens,
@@ -565,7 +558,7 @@ def compute_global_topk_indices_and_lens(
 class ComputeGlobalTopkIndicesAndLensKernel(SonarTritonJitKernel["ComputeGlobalTopkIndicesAndLensKernel.CompileKey"]):
     TRITON_BLOCK_SIZE = 1024
 
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         global_topk_indices_stride: int
         topk_indices_stride: int
@@ -624,7 +617,7 @@ class ComputeGlobalTopkIndicesAndLensKernel(SonarTritonJitKernel["ComputeGlobalT
         # Zero out length for padding tokens.
         tl.store(topk_lens_ptr + token_idx, tl.where(is_valid_token, count, 0))
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         topk_width: int,
@@ -782,20 +775,30 @@ def combine_topk_swa_indices(
 class CombineTopkSwaIndicesKernel(SonarTritonJitKernel["CombineTopkSwaIndicesKernel.CompileKey"]):
     NUM_WORKERS = 256
 
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         TOP_K: int
         COMPRESS_RATIO: int
         WINDOW_SIZE: int
         IMAGE_WIDTH: int
         PADDED_TOP_K: int
-        input_variant: TritonPointerInputVariant
 
+    # Every access is a scalar load/store (rows start at ptr + token * stride
+    # with an unspecialized stride), so pointer alignment changes no codegen
+    # while chunked prefill slices these at arbitrary offsets.
     @staticmethod
     @triton.jit(
         do_not_specialize=[
+            "combined_indices_ptr",
             "combined_indices_stride",
+            "combined_lens_ptr",
+            "topk_indices_ptr",
             "topk_indices_stride",
+            "query_start_loc_ptr",
+            "seq_lens_ptr",
+            "gather_lens_ptr",
+            "left_visible_ptr",
+            "right_visible_ptr",
             "M",
             "N",
         ]
@@ -875,14 +878,10 @@ class CombineTopkSwaIndicesKernel(SonarTritonJitKernel["CombineTopkSwaIndicesKer
             combined_len = topk_len + swa_len
             tl.store(combined_lens_ptr + token_idx, combined_len)
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         topk_width: int,
-        topk_indices: bool,
-        query_start_loc: bool,
-        seq_lens: bool,
-        gather_lens: bool,
         compress_ratio: int,
         index_topk: int,
         active_topk_width: int,
@@ -892,19 +891,12 @@ class CombineTopkSwaIndicesKernel(SonarTritonJitKernel["CombineTopkSwaIndicesKer
         topk_width = active_topk_width if compress_ratio == 128 else index_topk
         topk = 0 if compress_ratio == 1 else topk_width
         padded_topk = next_power_of_2(topk_width)
-        input_variant = TritonPointerInputVariant.from_alignment(
-            topk_indices=topk_indices,
-            query_start_loc=query_start_loc,
-            seq_lens=seq_lens,
-            gather_lens=gather_lens,
-        )
         return self.CompileKey(
             TOP_K=topk,
             COMPRESS_RATIO=compress_ratio,
             WINDOW_SIZE=WINDOW_SIZE,
             IMAGE_WIDTH=image_width,
             PADDED_TOP_K=padded_topk,
-            input_variant=input_variant,
         )
 
     def get_warmup_keys(self, sonar_config: Any) -> list[CompileKey]:
@@ -923,26 +915,6 @@ class CombineTopkSwaIndicesKernel(SonarTritonJitKernel["CombineTopkSwaIndicesKer
         # and the in-image bidirectional variant.
         image_widths = [0, image_width] if image_width > 0 else [0]
         return self._trace_dispatch(self.dispatch)(
-            zip_inputs(
-                dict(
-                    topk_indices=True,
-                    query_start_loc=True,
-                    seq_lens=True,
-                    gather_lens=True,
-                ),
-                dict(
-                    topk_indices=True,
-                    query_start_loc=False,
-                    seq_lens=False,
-                    gather_lens=True,
-                ),
-                dict(
-                    topk_indices=False,
-                    query_start_loc=False,
-                    seq_lens=False,
-                    gather_lens=False,
-                ),
-            ),
             compress_ratio=compress_ratios,
             index_topk=index_topk,
             active_topk_width=active_topk_widths,
@@ -952,15 +924,14 @@ class CombineTopkSwaIndicesKernel(SonarTritonJitKernel["CombineTopkSwaIndicesKer
 
     def warmup_inputs(self, compile_key: CompileKey) -> dict[str, Any]:
         int32_ptr = TritonWarmupTensor(torch.int32)
-        variant = compile_key.input_variant
         has_image = compile_key.IMAGE_WIDTH > 0
         return dict(
             combined_indices=int32_ptr,
             combined_lens=int32_ptr,
-            topk_indices=variant.pointer("topk_indices", torch.int32, shape=(1, compile_key.PADDED_TOP_K)),
-            query_start_loc=variant.pointer("query_start_loc", torch.int32),
-            seq_lens=variant.pointer("seq_lens", torch.int32),
-            gather_lens=variant.pointer("gather_lens", torch.int32),
+            topk_indices=TritonWarmupTensor(torch.int32, shape=(1, compile_key.PADDED_TOP_K)),
+            query_start_loc=int32_ptr,
+            seq_lens=int32_ptr,
+            gather_lens=int32_ptr,
             M=1,
             N=1,
             TOP_K=compile_key.TOP_K,
@@ -1180,7 +1151,7 @@ def remap_flashinfer_index(values, block_size, block_span):
 class BuildFlashinferMixedSparseIndicesKernel(
     SonarTritonJitKernel["BuildFlashinferMixedSparseIndicesKernel.CompileKey"]
 ):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         window_size: int
         swa_index_width: int
@@ -1435,7 +1406,7 @@ class BuildFlashinferMixedSparseIndicesKernel(
 
         tl.store(sparse_topk_lens_ptr + token_idx, SWA_TOTAL_WIDTH + topk_len)
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         swa_index_width: int,

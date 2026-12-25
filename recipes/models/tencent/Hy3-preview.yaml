@@ -163,7 +163,7 @@ guide: |
   export SONAR_ROCM_USE_AITER_RMSNORM=1
   export SONAR_ROCM_USE_AITER_LINEAR=1
 
-  sonar run tencent/Hy3-preview \
+  sonar serve tencent/Hy3-preview \
     --tensor-parallel-size 8 \
     --tool-call-parser hy_v3 \
     --reasoning-parser hy_v3 \
@@ -174,7 +174,7 @@ guide: |
   MTP (recommended on AMD for lower latency, same flags as the NVIDIA path):
 
   ```bash
-  sonar run tencent/Hy3-preview \
+  sonar serve tencent/Hy3-preview \
     --tensor-parallel-size 8 \
     --speculative-config.method mtp \
     --speculative-config.num_speculative_tokens 1 \
@@ -189,7 +189,7 @@ guide: |
   Without Multi-Token Prediction (MTP):
 
   ```bash
-  sonar run tencent/Hy3-preview \
+  sonar serve tencent/Hy3-preview \
     --tensor-parallel-size 8 \
     --tool-call-parser hy_v3 \
     --reasoning-parser hy_v3 \
@@ -200,7 +200,7 @@ guide: |
   With MTP (recommended for lower latency):
 
   ```bash
-  sonar run tencent/Hy3-preview \
+  sonar serve tencent/Hy3-preview \
     --tensor-parallel-size 8 \
     --speculative-config.method mtp \
     --speculative-config.num_speculative_tokens 1 \
@@ -294,7 +294,7 @@ guide: |
   The following uses 8×H20-3e(141GB) as an example.
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --model tencent/Hy3-preview \
     --dataset-name random \
     --random-input-len 8192 \

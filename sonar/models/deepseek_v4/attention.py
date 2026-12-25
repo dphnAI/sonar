@@ -31,7 +31,6 @@ from sonar.models.deepseek_v4.common.ops import (
 from sonar.models.deepseek_v4.common.ops.fused_indexer_q import MXFP4_BLOCK_SIZE
 
 if TYPE_CHECKING:
-    from sonar.models.deepseek_v4.eager_scratch import DeepseekV4EagerScratchPool
     from sonar.v1.attention.backends.mla.sparse_swa import (
         DeepseekSparseSWAMetadata,
     )
@@ -51,7 +50,10 @@ from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.model_executor.models.utils import extract_layer_index
 from sonar.models.deepseek_v4.common.grouped_wo_a import DeepseekV4GroupedWoA
 from sonar.models.deepseek_v4.common.rope import build_deepseek_v4_rope
-from sonar.models.deepseek_v4.compressor import DeepseekCompressor
+from sonar.models.deepseek_v4.compressor import (
+    DeepseekCompressor,
+    dsv4_swa_replay_enabled,
+)
 from sonar.platforms import current_platform
 from sonar.triton_utils import tl, triton
 from sonar.utils.multi_stream_utils import (
@@ -65,8 +67,9 @@ from sonar.v1.attention.backends.mla.indexer import (
     get_max_prefill_buffer_size,
 )
 from sonar.v1.attention.backends.mla.sparse_swa import DeepseekV4SWACache
+from sonar.v1.core.single_type_kv_cache_manager import FullAttentionManager
 from sonar.v1.kv_cache_interface import (
-    KVCacheSpec,
+    KVCacheLayerConfig,
     MLAAttentionSpec,
     get_kv_quant_mode,
 )
@@ -203,9 +206,7 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
         sonar_config: SonarConfig,
         prefix: str,
         topk_indices_buffer: torch.Tensor | None = None,
-        q_workspace: torch.Tensor | None = None,
         aux_stream_list: list[torch.cuda.Stream] | None = None,
-        eager_scratch_pool: "DeepseekV4EagerScratchPool | None" = None,
     ) -> None:
         super().__init__()
         config = sonar_config.model_config.hf_config
@@ -298,8 +299,6 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
         )
         self.indexer_rotary_emb = self.rotary_emb
         self.topk_indices_buffer = topk_indices_buffer
-        self.q_workspace = q_workspace
-        self.eager_scratch_pool = eager_scratch_pool
 
         self.indexer = None
         if self.compress_ratio == 4:
@@ -319,7 +318,6 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
                 compress_ratio=self.compress_ratio,
                 prefix=f"{prefix}.indexer",
                 aux_stream=indexer_aux_stream,
-                eager_scratch_pool=eager_scratch_pool,
             )
 
         self.aux_stream_list = aux_stream_list
@@ -346,6 +344,7 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
             prefix=f"{prefix}.swa_cache",
             cache_config=cache_config,
             backend_cls=self.swa_backend_cls,
+            bounded_replay=dsv4_swa_replay_enabled(sonar_config),
         )
 
         # Register with compilation context for metadata lookup.
@@ -368,7 +367,6 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
                 rotate=True,
                 prefix=f"{prefix}.compressor",
                 k_cache_prefix=self.prefix,
-                eager_scratch_pool=eager_scratch_pool,
             )
 
         if sonar_config.kernel_config.enable_jit_warmup:
@@ -744,19 +742,8 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
             #            the padded q tensor.
             #   KV side: GPT-J RoPE + UE8M0 FP8 quant + paged cache insert.
             swa_kv_cache_2d = swa_kv_cache.view(swa_kv_cache.shape[0], -1)
-            if self.eager_scratch_pool is not None:
-                q_out = self.eager_scratch_pool.q_out(q.shape[0])
-            elif self.q_workspace is None:
-                q_out = torch.empty(
-                    (q.shape[0], self.padded_heads, self.head_dim),
-                    dtype=q.dtype,
-                    device=q.device,
-                )
-            else:
-                q_out = self.q_workspace[: q.shape[0]]
             return torch.ops._C.fused_deepseek_v4_qnorm_rope_kv_rope_quant_insert(
                 q,
-                q_out,
                 kv,
                 swa_kv_cache_2d,
                 swa_metadata.slot_mapping,
@@ -804,11 +791,6 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
         )
         return q_fp8
 
-    def _global_topk_output_buffers(self, topk_indices: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor] | None:
-        if self.compress_ratio != 4 or self.eager_scratch_pool is None:
-            return None
-        return self.eager_scratch_pool.global_topk_outputs(topk_indices)
-
     def bind_kv_cache(self, kv_cache: torch.Tensor) -> None:
         # [B, H=1, N, C] -> [B, N, C]
         self.kv_cache = kv_cache.squeeze(1)
@@ -816,14 +798,14 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
     def get_attn_backend(self) -> type[AttentionBackend]:
         return self.backend_cls
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec | None:
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig | None:
         if self.compress_ratio <= 1:  # SWA part. Allocated separately as DeepseekV4SWACache.
             return None
         # fp8_ds_mla is a UE8M0 block-scaled uint8 layout and needs 576B
         # alignment; plain bf16 / per-tensor fp8 rows use natural element-size
         # pages.
         uses_fp8_ds_mla_layout = self.kv_cache_dtype == "fp8_ds_mla"
-        return MLAAttentionSpec(
+        spec = MLAAttentionSpec(
             block_size=sonar_config.cache_config.block_size,
             num_kv_heads=1,
             max_tp_shards=1,
@@ -838,6 +820,7 @@ class DeepseekV4Attention(nn.Module, AttentionLayerBase, ABC):
             # head_size stays semantic (512).
             state_content_bytes=584 if uses_fp8_ds_mla_layout else None,
         )
+        return FullAttentionManager.layer_config(spec)
 
 
 class DeepseekV4IndexerCache(torch.nn.Module, AttentionLayerBase):
@@ -865,11 +848,11 @@ class DeepseekV4IndexerCache(torch.nn.Module, AttentionLayerBase):
         # [B, H=1, N, C] -> [B, N, C]
         self.kv_cache = kv_cache.squeeze(1)
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec:
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
         # head_dim already carries the fp8 scale padding
         # tokens_per_state=1 for V3.2, >1 for DeepseekV4; same cache layout.
         uses_fp8_ds_mla_layout = sonar_config.cache_config.cache_dtype == "fp8_ds_mla"
-        return MLAAttentionSpec(
+        spec = MLAAttentionSpec(
             block_size=self.cache_config.block_size,
             num_kv_heads=1,
             max_tp_shards=1,
@@ -879,6 +862,7 @@ class DeepseekV4IndexerCache(torch.nn.Module, AttentionLayerBase):
             # 576B for FlashMLA packing; 512B for FlashInfer sparse (#44577).
             alignment=576 if uses_fp8_ds_mla_layout else 512,
         )
+        return FullAttentionManager.layer_config(spec)
 
     def forward(self): ...
 
@@ -910,7 +894,6 @@ class DeepseekV4Indexer(nn.Module):
         compress_ratio: int = 1,
         prefix: str = "",
         aux_stream: torch.cuda.Stream | None = None,
-        eager_scratch_pool: "DeepseekV4EagerScratchPool | None" = None,
     ):
         super().__init__()
         self.sonar_config = sonar_config
@@ -923,7 +906,6 @@ class DeepseekV4Indexer(nn.Module):
         self.rope_dim = config.qk_rope_head_dim  # 64
         self.q_lora_rank = q_lora_rank  # 1536
         self.compress_ratio = compress_ratio
-        self.eager_scratch_pool = eager_scratch_pool
         self.use_fp4_kv = dsa_indexer_uses_fp4(sonar_config)
         logger.info_once(
             "Using %s indexer cache for Lightning Indexer.",
@@ -992,7 +974,6 @@ class DeepseekV4Indexer(nn.Module):
             prefix=f"{prefix}.compressor",
             k_cache_prefix=self.k_cache.prefix,
             use_fp4_cache=self.use_fp4_kv,
-            eager_scratch_pool=eager_scratch_pool,
         )
 
         self.indexer_op = self._get_attn_cls()(
@@ -1039,9 +1020,6 @@ class DeepseekV4Indexer(nn.Module):
         indexer_weights: torch.Tensor,
     ) -> tuple[torch.Tensor | tuple[torch.Tensor, torch.Tensor], torch.Tensor]:
         """RoPE and quantize the index Q; returns (q_quant, weights)."""
-        outputs = None
-        if self.eager_scratch_pool is not None and self.use_fp4_kv:
-            outputs = self.eager_scratch_pool.indexer_q_outputs(q.shape[0])
         return fused_indexer_q_rope_quant(
             positions,
             q,
@@ -1050,7 +1028,6 @@ class DeepseekV4Indexer(nn.Module):
             self.softmax_scale,
             self.n_head**-0.5,
             use_fp4=self.use_fp4_kv,
-            output_buffers=outputs,
         )
 
     def forward(

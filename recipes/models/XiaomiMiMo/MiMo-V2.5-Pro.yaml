@@ -96,7 +96,7 @@ guide: |
   Single-node TP8 (H200):
 
   ```bash
-  sonar run XiaomiMiMo/MiMo-V2.5-Pro \
+  sonar serve XiaomiMiMo/MiMo-V2.5-Pro \
     --tensor-parallel-size 8 \
     --trust-remote-code \
     --max-model-len auto \
@@ -106,7 +106,7 @@ guide: |
   With tool calling + reasoning:
 
   ```bash
-  sonar run XiaomiMiMo/MiMo-V2.5-Pro \
+  sonar serve XiaomiMiMo/MiMo-V2.5-Pro \
     --tensor-parallel-size 8 \
     --trust-remote-code \
     --max-model-len auto \

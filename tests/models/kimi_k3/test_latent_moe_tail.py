@@ -53,6 +53,7 @@ class FakeMoEConfig:
 
 def build_runner(
     monkeypatch: pytest.MonkeyPatch,
+    topology: latent_moe_runner.SymmetricMemoryTopology = (latent_moe_runner.SymmetricMemoryTopology.CROSS_NODE_NVLINK),
     *,
     nf12: bool = False,
     sleep: bool = False,
@@ -105,6 +106,16 @@ def build_runner(
             model_config=SimpleNamespace(enable_sleep_mode=sleep),
         ),
     )
+    monkeypatch.setattr(
+        latent_moe_runner,
+        "get_tp_group",
+        lambda: SimpleNamespace(cpu_group=object()),
+    )
+    monkeypatch.setattr(
+        latent_moe_runner,
+        "get_symmetric_memory_topology",
+        lambda _group: topology,
+    )
     monkeypatch.setattr(KimiK3LatentMoETailOp, "initialize", fake_tail_initialize)
 
     return latent_moe_runner.LatentMoERunner(), moe_config, initialized_with
@@ -125,6 +136,26 @@ def test_nf12_tail_rejects_sleep_without_disabling_bf16_sleep(monkeypatch):
     build_runner(monkeypatch, sleep=True)
     with pytest.raises(ValueError, match="NF12.*sleep mode"):
         build_runner(monkeypatch, nf12=True, sleep=True)
+
+
+@pytest.mark.parametrize(
+    ("topology", "tail_enabled"),
+    [
+        (latent_moe_runner.SymmetricMemoryTopology.CROSS_NODE_NVLINK, True),
+        (latent_moe_runner.SymmetricMemoryTopology.UNSUPPORTED, False),
+    ],
+)
+def test_tail_fusion_requires_supported_topology(
+    monkeypatch: pytest.MonkeyPatch,
+    topology: latent_moe_runner.SymmetricMemoryTopology,
+    tail_enabled: bool,
+) -> None:
+    runner, moe_config, initialized_with = build_runner(monkeypatch, topology)
+
+    assert runner.enable_k3_latent_moe_tail_fusion is tail_enabled
+    # The stand-in deliberately borrows the real config's property.
+    assert moe_config.use_deferred_moe_finalize == tail_enabled  # type: ignore[misc]
+    assert bool(initialized_with) is tail_enabled
 
 
 def _make_deferred_routed_output(

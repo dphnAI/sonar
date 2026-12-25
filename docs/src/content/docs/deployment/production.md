@@ -92,6 +92,9 @@ Sonar includes `NixlConnector` for asynchronous KV cache transfer. Install NIXL
 and its required transport for the target network. Configure one unique side
 channel address for each engine.
 
+`NixlPullConnector` is the canonical pull name. `NixlConnector` remains an
+alias with the same defaults and checks.
+
 From a Sonar source checkout, activate the serving environment and install the
 connector dependencies:
 
@@ -160,39 +163,35 @@ avoid TCP fallback. Make a channel available to every worker and inspect
 `UCX_PROTO_INFO=y` output for `cuda_ipc`. Cross-host RDMA does not need a
 channel; explicitly enable extensible caching for that topology if needed.
 
+Pipeline parallelism is supported only on prefill producers with
+`bidirectional_kv_xfer: false`; decode must use PP1. Pull PP rejects recurrent
+SSM/Mamba layers, DCP, mixed host/device caches, and block-outermost packed
+layouts on either endpoint. Each layer must belong to the same cache group
+on both sides. Push PP supports recurrent hybrids when every stage contains
+an attention layer, requires matching DCP sizes and block sizes, and supports
+packed PP only for MLA.
+
+Pull DCP requires MLA. Explicit `--cp-kv-cache-interleave-size` values must
+divide the cache block size and not exceed it.
+
+For same-host XPU transfers through `ze_ipc`, give P and D the same
+`ZE_AFFINITY_MASK` and select cards with `--device-ids`. Containers need
+`SYS_PTRACE`; separate containers also need a shared host PID namespace and
+access to all participating GPUs. If those permissions are unsuitable, use
+`UCX_TLS=^ze_ipc` for host-staged transfers.
+
 ### Put a P/D router in front
 
 Clients must send requests to a P/D-aware router. A normal HTTP load balancer
 does not coordinate the prefill request, KV metadata, and decode request.
 
-The repository includes a development proxy:
-
-```bash
-python benchmarks/disagg_benchmarks/nixl_proxy_server.py \
-  --prefill-url http://10.0.0.10:8100/v1/completions \
-  --decode-url http://10.0.0.11:8200/v1/completions \
-  --prefill-engine-id prefill-0 \
-  --decode-engine-id decode-0 \
-  --prefill-nixl-host 10.0.0.10 \
-  --prefill-nixl-port 14590 \
-  --decode-nixl-host 10.0.0.11 \
-  --decode-nixl-port 14591 \
-  --port 9000
-```
-
-Use this proxy to validate the topology. A production router must perform
-health-aware P/D selection, propagate cancellations, preserve streaming, and
-remove failed engines from service discovery.
+Use a router that selects healthy workers and forwards cancellations to both
+stages. Preserve streaming responses during handoff.
 
 For text-only chat handoff, `kv_transfer_params.prompt_token_ids` must be a
 nonempty list of nonnegative integers. Non-text messages, `echo`, or
 `return_prompt_text` make the decoder render `messages` instead, so preserve the
 original messages as well as the transfer metadata.
-
-Sonar also contains P2P NCCL and LMCache examples under
-`examples/disaggregated_prefill/`. Treat the P2P NCCL XpYd example as
-experimental. Select a connector from its tested transport, model, and
-parallelism support.
 
 For MoRIIO WRITE transfers, pipeline parallelism is supported on a single-node
 prefill producer with layer-outermost KV layout. Decode-side PP, READ mode,
@@ -200,6 +199,20 @@ prefill producer with layer-outermost KV layout. Decode-side PP, READ mode,
 port ranges from both `notify_port` and `handshake_port`.
 GLM-5.2 PP4 requires indexer-aligned boundaries such as
 `SONAR_PP_LAYER_PARTITION=22,20,20,16`.
+
+MoRIIO WRITE can transfer MLA from P without DCP to D with DCP, including
+supported recurrent hybrids. Use a matching supported release on both peers.
+The interleave must divide the cache block size; with ROCm MLA speculation it
+stays at one. Other unequal DCP/interleave configurations fail the handshake.
+For split AITER kernel blocks, scheduler pages must remain contiguous and
+nonoverlapping. Shuffled separate K/V planes require identical TP, block size,
+dtype, and shuffle settings, without split kernel blocks.
+
+For NIXL or Mooncake with prefix-cached recurrent models, set
+`mamba_checkpoint_backoff: true` on both peers when later turns route directly
+to D. D then recomputes the tail after the last checkpoint, up to one stride,
+and retains a reusable prompt state. The default `false` avoids that prefill
+work but leaves no prompt checkpoint on D.
 
 ### Choose a KV load failure policy
 
@@ -210,6 +223,14 @@ an unexpected prefill.
 The `recompute` policy lets the decode instance recompute missing KV blocks.
 It can improve request availability, but the extra prefill can delay other
 decode requests. Measure tail latency before you use it.
+
+NIXL declines reads whose producer lease may have expired, including expiry
+observed after transfer completion. Preserve `remote_blocks_expiry_time` and
+`remote_lease_extension` through the router. Queueing outside D does not renew
+the lease. Increase `kv_lease_duration`, reduce router waits, or choose
+`recompute`. Old peers or dropped deadline metadata do not gain this check.
+Monitor `sonar:nixl_num_declined_expired_reads` on D and expired leases on P.
+Keep host clocks disciplined and do not replay transfer metadata.
 
 ### Scale P and D separately
 
@@ -298,6 +319,22 @@ prefix when changing weights under the same model path.
 
 Give each local engine a distinct `lookup_rpc_port` in `kv_connector_extra_config`.
 
+To share Store entries across pipeline sizes, configure the same
+`store_pp_size` on every engine, as an integer partition count or a list of
+layer counts. Every engine's stage boundaries must align with those ranges.
+More ranges add Store operations per block. Hybrid models support this
+without Store TP sharing; combining TP and PP sharing requires one uniform
+attention cache group. HiSparse and incompatible TP-sharing layouts ignore
+the option with a warning. Falcon-H1 cannot store multiple objects per block.
+
+Per-request `kv_transfer_params.max_offload_tokens: 0` disables writes,
+including finish-time checkpoints, but leaves reads enabled. A positive
+integer caps writes at that token offset; omit it for no cap.
+
+Mooncake transfer pulls fail on a disconnected producer or after ten seconds
+of unanswered heartbeats rather than waiting the full prefill timeout.
+The configured KV load failure policy applies.
+
 #### FlashStates checkpoints in Mooncake
 
 `frontier_write_through: true` stores a finished hybrid request's exact computed
@@ -363,6 +400,67 @@ for every rank and set matching container limits. Insufficient pages fail
 startup rather than falling back to ordinary pages. Without the setting,
 ordinary pages remain the default.
 
+### Direct filesystem offload
+
+`OffloadingConnector` can use `FSOffloadingSpec` for direct GPU/file transfers:
+
+```bash
+sonar serve MODEL \
+  --kv-transfer-config '{"kv_connector":"OffloadingConnector","kv_role":"kv_both","kv_connector_extra_config":{"spec_name":"FSOffloadingSpec","fs_backend":"gds","root_dir":"/mnt/nvme/kv_cache","block_size":64}}'
+```
+
+This requires NVIDIA GPUDirect Storage, `libcufile`, and a compatible
+filesystem. Files are indexed by block hash and can be reused across
+compatible runs. `access_mode` selects `read`, `write`, or `readwrite`
+(default), for this spec and other offload specs or secondary tiers.
+`fs_index_size` bounds remembered keys, not stored files.
+
+Only `TieringOffloadingSpec` supports `canonical_layout`. For portable
+filesystem storage, use its `fs` secondary tier. If an older direct-filesystem
+configuration wrote canonical-layout files, use a fresh directory rather
+than reusing those incorrectly named entries.
+
+Single-tier CPU offload supports `async_init: true` on CUDA/XPU to pin memory
+in the background. Serving starts without offload until all workers are ready.
+CPU caches are excluded from Linux core dumps except the plain pinned-tensor
+single-tier path on other platforms.
+
+### Sparse-attention host pools
+
+`HiSparseConnector` uses `host_pool_gib` as logical capacity per DP replica.
+MLA multiprocessing TP workers share one physical pool per node where
+supported. QSA uses private per-rank K/V pools, so replicated heads and padding
+increase physical memory beyond the logical budget.
+
+Qwen4Exp QSA can offload its main K/V through HiSparse while retaining indexer
+keys and recurrent state on GPU. QSA DCP and QSA P/D with HiSparse are
+unsupported. On ROCm, sparse MLA HiSparse requires gfx950, BF16 computation,
+the 512+64 head layout, and `auto`, `bfloat16`, or `fp8` KV, without sinks.
+ROCm uses a private host pool per TP rank.
+
+For supported MLA P/D, NIXL imports main KV into the host tier and promotes
+pages according to device capacity. Mooncake's experimental decoder setup
+uses `MultiConnector` with `HiSparseConnector` before `MooncakeConnector`;
+set the former to `kv_both` and the latter to `kv_consumer`.
+
+### Encoder cache transfer
+
+`ECCPUConnector` uses `ec_enable_p2p: true` to enable peer transfers.
+`ec_transport` selects `nixl` (default) or `moriio` on both peers. MoRI-IO
+requires `amd-mori` and RDMA devices, not NIXL. Set reachable
+`SONAR_EC_SIDE_CHANNEL_HOST` addresses. Local CPU offload needs neither
+transport. Set `ec_cpu_bytes` in `ec_connector_extra_config` to size the
+CPU pool. `consumer_ack_timeout_s` defaults to 30 seconds; size it for
+producer step latency.
+
+`ECMooncakeConnector` encodes locally when no `ec_transfer_params` is supplied
+instead of waiting for a push.
+Enable cache events separately with
+`--ec-events-config '{"enable_ec_cache_events":true,"publisher":"zmq","topic":"ec-events"}'`.
+The default endpoint is `tcp://*:6558`, offset by DP rank. Events describe
+GPU and connector CPU entries by multimodal hash. Restrict the publisher to
+trusted subscribers.
+
 ### Shared UMBP on ROCm
 
 Start MORI's `umbp_standalone_server` separately with `UMBP_STANDALONE_ADDRESS`
@@ -376,6 +474,19 @@ engines to restore GPU registrations. `reset_external=true` on a prefix-cache
 reset clears the pool for every attached engine. Use a distinct `key_namespace`
 for each weight version, and select `kv_load_failure_policy: "recompute"` if
 requests should recompute failed loads.
+
+Embedded UMBP defaults to high/low eviction watermarks `0.99`/`0.97`.
+Set `UMBP_DRAM_HIGH_WM=0.99` and `UMBP_DRAM_LOW_WM=0.97` on the standalone
+server to match. Setting only one embedded watermark leaves MORI's default
+for the other.
+
+On DeepSeek-V4 ROCm, `rebuild_sliding_window: true` stores compressed KV and
+recomputes the last window after a hit, including GPU-local hits. Rebuilt
+window state is approximate; the default restores all groups. This option
+supports DSpark but requires output-quality validation.
+MiniMax M3 monokernels need the hybrid cache manager enabled; M3.1-Flash
+whole-layer decode needs it disabled. Both require prefix caching,
+asynchronous loading, and canonical-KV-restoring connectors.
 
 ## Configure the proxy
 
@@ -394,6 +505,18 @@ provide `/ready` and `/readyz`.
 
 Keep a new replica out of service until model loading and graph capture finish.
 Send a small warm-up request before you add it to the load balancer.
+
+The Python frontend's `/health_generate?timeout_s=20` checks generation
+readiness and returns HTTP 503 for dead, sleeping, timed-out, or failed
+engines. Busy engines need no extra GPU work. Idle engines run a dummy
+forward, except DP MoE ranks, which only check responsiveness to avoid an
+uncoordinated collective.
+
+Use this endpoint for readiness, not liveness. Set an orchestrator's HTTP
+timeout above `timeout_s` (20 seconds by default). A sleeping or temporarily
+slow engine should leave rotation rather than be restarted. Neither health
+route requires `--api-key`. For Rust, use its
+[gRPC readiness service](/deployment/rust-frontend/#grpc-health-probes).
 
 ## Shut down without dropping requests
 
@@ -426,6 +549,14 @@ until the weight update completes.
 
 Wait for `pause_generation()` to finish before resuming. This also applies to
 data-parallel MoE deployments, which can reject an early resume.
+
+Clearing a connector cache does not release its host allocation. To return a
+Mooncake pool's memory during sleep, use `standalone-store`, stop the external
+`mooncake_client` after sleeping, and restart it at the same address before
+resuming. Cached KV is lost; per-rank `local_buffer_size` remains allocated.
+`pause_generation(mode="keep", clear_cache=True)` clears KV and encoder
+outputs and preempts running requests for recomputation, but retains
+multimodal processor inputs.
 
 ## Capacity and overload
 

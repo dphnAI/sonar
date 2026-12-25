@@ -8,25 +8,21 @@
 # Usage:
 # 1. Designate one machine as the head node and execute:
 #    bash run_cluster.sh \
-#         alpindale/aphrodite-openai \
+#         sonar \
 #         <head_node_ip> \
 #         --head \
-#         /abs/path/to/huggingface/cache
+#         /abs/path/to/huggingface/cache \
+#         -e SONAR_HOST_IP=<head_node_ip>
 #
 # 2. On every worker machine, execute:
 #    bash run_cluster.sh \
-#         alpindale/aphrodite-openai \
+#         sonar \
 #         <head_node_ip> \
 #         --worker \
-#         /abs/path/to/huggingface/cache
-# 
-# The script automatically detects and sets:
-#   - SONAR_HOST_IP (detected from network interface)
-#   - GLOO_SOCKET_IFNAME (detected network interface name)
-#   - NCCL_SOCKET_IFNAME (detected network interface name)
+#         /abs/path/to/huggingface/cache \
+#         -e SONAR_HOST_IP=<worker_node_ip>
 #
-# You can override these by passing -e flags, e.g.:
-#   -e SONAR_HOST_IP=<your_node_ip> -e GLOO_SOCKET_IFNAME=eth0
+# Each worker requires a unique SONAR_HOST_IP value.
 # Keep each terminal session open. Closing a session stops the associated Ray
 # node and thereby shuts down the entire cluster.
 # Every machine must be reachable at the supplied IP address.
@@ -36,7 +32,7 @@
 #       docker exec -it node-<random_suffix> /bin/bash
 #
 # Then, you can execute Sonar commands on the Ray cluster as if it were a
-# single machine, e.g. sonar run ...
+# single machine, e.g. sonar serve ...
 #
 # To stop the container, use:
 #       docker stop node-<random_suffix>
@@ -63,90 +59,33 @@ if [ "${NODE_TYPE}" != "--head" ] && [ "${NODE_TYPE}" != "--worker" ]; then
     exit 1
 fi
 
-# Auto-detect network interface and IP for Gloo/NCCL
-# This helps avoid connection issues in multi-node setups
-detect_network_config() {
-    local target_ip="$1"
-    
-    # Get local IP address
-    local local_ip
-    if command -v hostname &> /dev/null; then
-        local_ip=$(hostname -I | awk '{print $1}')
-    else
-        # Fallback: get IP from default route interface
-        local_ip=$(ip -4 route get 8.8.8.8 2>/dev/null | grep -oP 'src \K[^\s]+' | head -1)
-    fi
-    
-    # Find the network interface for the target IP
-    local interface
-    if [ "${target_ip}" = "${local_ip}" ] || ip addr show 2>/dev/null | grep -q "${target_ip}"; then
-        # Local IP - find interface directly
-        interface=$(ip -4 addr show 2>/dev/null | grep -B 2 "${target_ip}" | grep -oP '^\d+:\s+\K[^:]+' | head -1)
-    else
-        # Remote IP - use routing
-        interface=$(ip -4 route get "${target_ip}" 2>/dev/null | grep -oP 'dev \K[^\s]+' | head -1)
-    fi
-    
-    # If interface detection failed, try to get default interface
-    if [ -z "${interface}" ] || [ "${interface}" = "lo" ]; then
-        # Get default route interface
-        interface=$(ip -4 route show default 2>/dev/null | grep -oP 'dev \K[^\s]+' | head -1)
-    fi
-    
-    # If still no interface, try common non-loopback interfaces
-    if [ -z "${interface}" ] || [ "${interface}" = "lo" ]; then
-        for iface in eth0 ens3 enp0s8 enp6s18; do
-            if ip link show "${iface}" &> /dev/null; then
-                interface="${iface}"
+# Extract SONAR_HOST_IP from ADDITIONAL_ARGS (e.g. "-e SONAR_HOST_IP=...").
+SONAR_HOST_IP=""
+for ((i = 0; i < ${#ADDITIONAL_ARGS[@]}; i++)); do
+    arg="${ADDITIONAL_ARGS[$i]}"
+    case "${arg}" in
+        -e)
+            next="${ADDITIONAL_ARGS[$((i + 1))]:-}"
+            if [[ "${next}" == SONAR_HOST_IP=* ]]; then
+                SONAR_HOST_IP="${next#SONAR_HOST_IP=}"
                 break
             fi
-        done
+            ;;
+        -eSONAR_HOST_IP=* | SONAR_HOST_IP=*)
+            SONAR_HOST_IP="${arg#*=}"
+            break
+            ;;
+    esac
+done
+
+# For the head node, HEAD_NODE_ADDRESS and SONAR_HOST_IP should be consistent.
+if [[ "${NODE_TYPE}" == "--head" && -n "${SONAR_HOST_IP}" ]]; then
+    if [[ "${SONAR_HOST_IP}" != "${HEAD_NODE_ADDRESS}" ]]; then
+        echo "Warning: SONAR_HOST_IP (${SONAR_HOST_IP}) differs from head_node_ip (${HEAD_NODE_ADDRESS})."
+        echo "Using SONAR_HOST_IP as the head node address."
+        HEAD_NODE_ADDRESS="${SONAR_HOST_IP}"
     fi
-    
-    echo "${interface}:${local_ip}"
-}
-
-# Detect network configuration
-if [ "${NODE_TYPE}" == "--head" ]; then
-    # For head node, use the head_node_ip to detect interface
-    NETWORK_CONFIG=$(detect_network_config "${HEAD_NODE_ADDRESS}")
-    DETECTED_INTERFACE=$(echo "${NETWORK_CONFIG}" | cut -d':' -f1)
-    DETECTED_IP="${HEAD_NODE_ADDRESS}"
-else
-    # For worker node, detect interface for connecting to head node
-    # but use worker's own IP (detected from local interface)
-    NETWORK_CONFIG=$(detect_network_config "${HEAD_NODE_ADDRESS}")
-    DETECTED_INTERFACE=$(echo "${NETWORK_CONFIG}" | cut -d':' -f1)
-    DETECTED_IP=$(echo "${NETWORK_CONFIG}" | cut -d':' -f2)
 fi
-
-# Use detected values or allow override via environment variables
-NODE_IP="${SONAR_HOST_IP:-${DETECTED_IP}}"
-SOCKET_IFNAME="${GLOO_SOCKET_IFNAME:-${DETECTED_INTERFACE}}"
-
-# Warn if we couldn't detect properly
-if [ -z "${SOCKET_IFNAME}" ] || [ "${SOCKET_IFNAME}" = "lo" ]; then
-    echo "Warning: Could not auto-detect network interface. Using: ${SOCKET_IFNAME:-unknown}"
-    echo "  Set GLOO_SOCKET_IFNAME environment variable to override (e.g., eth0, ens3)"
-fi
-
-if [ -z "${NODE_IP}" ] || [[ "${NODE_IP}" =~ ^127\. ]]; then
-    echo "Warning: Detected IP appears to be loopback: ${NODE_IP}"
-    echo "  Set SONAR_HOST_IP environment variable to override"
-fi
-
-# Prepare environment variables to pass to Docker
-AUTO_ENV_VARS=(
-    "-e" "SONAR_HOST_IP=${NODE_IP}"
-    "-e" "GLOO_SOCKET_IFNAME=${SOCKET_IFNAME}"
-    "-e" "NCCL_SOCKET_IFNAME=${SOCKET_IFNAME}"
-)
-
-echo "Auto-detected network configuration:"
-echo "  SONAR_HOST_IP=${NODE_IP}"
-echo "  GLOO_SOCKET_IFNAME=${SOCKET_IFNAME}"
-echo "  NCCL_SOCKET_IFNAME=${SOCKET_IFNAME}"
-echo ""
 
 # Generate a unique container name with random suffix.
 # Docker container names must be unique on each host.
@@ -163,13 +102,17 @@ cleanup() {
 trap cleanup EXIT
 
 # Build the Ray start command based on the node role.
-# The head node manages the cluster and accepts connections on port 6379, 
+# The head node manages the cluster and accepts connections on port 6379,
 # while workers connect to the head's address.
 RAY_START_CMD="ray start --block"
 if [ "${NODE_TYPE}" == "--head" ]; then
-    RAY_START_CMD+=" --head --port=6379"
+    RAY_START_CMD+=" --head --node-ip-address=${HEAD_NODE_ADDRESS} --port=6379"
 else
+
     RAY_START_CMD+=" --address=${HEAD_NODE_ADDRESS}:6379"
+    if [ -n "${SONAR_HOST_IP}" ]; then
+        RAY_START_CMD+=" --node-ip-address=${SONAR_HOST_IP}"
+    fi
 fi
 
 # Launch the container with the assembled parameters.
@@ -184,6 +127,5 @@ docker run \
     --shm-size 10.24g \
     --gpus all \
     -v "${PATH_TO_HF_HOME}:/root/.cache/huggingface" \
-    "${AUTO_ENV_VARS[@]}" \
     "${ADDITIONAL_ARGS[@]}" \
     "${DOCKER_IMAGE}" -c "${RAY_START_CMD}"

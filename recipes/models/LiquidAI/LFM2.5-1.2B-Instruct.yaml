@@ -105,17 +105,17 @@ guide: |
 
   ### Quick Start (Single GPU, BF16)
   ```bash
-  sonar run LiquidAI/LFM2.5-1.2B-Instruct
+  sonar serve LiquidAI/LFM2.5-1.2B-Instruct
   ```
   Cap the context to fit a smaller GPU (the model supports up to 32K):
   ```bash
-  sonar run LiquidAI/LFM2.5-1.2B-Instruct --max-model-len 32768
+  sonar serve LiquidAI/LFM2.5-1.2B-Instruct --max-model-len 32768
   ```
 
   ### Full-Featured Server Launch
   Enables tool calling:
   ```bash
-  sonar run LiquidAI/LFM2.5-1.2B-Instruct \
+  sonar serve LiquidAI/LFM2.5-1.2B-Instruct \
     --enable-auto-tool-choice \
     --tool-call-parser lfm2 \
     --host 0.0.0.0 --port 8000
@@ -176,7 +176,7 @@ guide: |
   ## Configuration Tips
   - Set `--max-model-len` to match your workload (up to 32K); lowering it frees VRAM for KV cache.
   - FP8 KV cache (`--kv-cache-dtype fp8`) roughly halves KV memory.
-  - Sampling presets are per-request client defaults — don't bake them into `sonar run`.
+  - Sampling presets are per-request client defaults — don't bake them into `sonar serve`.
 
   ## References
   - [Model card](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Instruct)

@@ -39,10 +39,13 @@ from sonar.model_executor.layers.quantization.utils.fp8_utils import (
 )
 from sonar.model_executor.model_loader.weight_utils import default_weight_loader
 from sonar.platforms import current_platform
+from sonar.utils.torch_utils import set_default_torch_dtype
+from tests.config_utils import create_test_model_config
 from tests.quantization.utils import (
     is_quant_method_supported,
     load_model_without_sonar_runner,
 )
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 DEVICE_TYPE = current_platform.device_type
 
@@ -140,7 +143,9 @@ def test_humming_fp8_matches_checkpoint_forward(tmp_path, dist_init, workspace_i
 @pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="DSV4.1 requires CUDA or ROCm")
 @pytest.mark.parametrize("tp_rank", [0, 1])
 @pytest.mark.parametrize("scale_dtype", [torch.uint8, torch.float8_e8m0fnu])
-def test_deepseek_v41_mxfp8_scale_loading(dist_init, default_sonar_config, monkeypatch, tp_rank, scale_dtype):
+@pytest.mark.skip_global_cleanup
+@override_parallel_groups(SingleRankGroup())
+def test_deepseek_v41_mxfp8_scale_loading(default_sonar_config, monkeypatch, tp_rank, scale_dtype):
     """Expand linear scales before TP slicing, including padded shared experts."""
     from sonar.model_executor.layers import linear as linear_module
     from sonar.model_executor.layers.linear import (
@@ -151,7 +156,7 @@ def test_deepseek_v41_mxfp8_scale_loading(dist_init, default_sonar_config, monke
     from sonar.models.deepseek_v41 import quant_config as quant_module
     from sonar.models.deepseek_v41.nvidia import model as model_module
 
-    default_sonar_config.model_config = SimpleNamespace(dtype=torch.bfloat16)
+    default_sonar_config.model_config = create_test_model_config(dtype=torch.bfloat16)
     quant_config = quant_module.DeepseekV4FP8Config(is_checkpoint_fp8_serialized=True, weight_block_size=[32, 32])
     quant_config._resolved_expert_dtype = "fp4"
     for module in (model_module, linear_module):
@@ -416,7 +421,9 @@ def test_deepseek_v41_nvfp4_export_keeps_ignored_experts_mxfp4(monkeypatch, ckpt
         "get_current_sonar_config",
         lambda: SimpleNamespace(model_config=model_config),
     )
-    monkeypatch.setattr(dsv41_qc, "Mxfp4MoEMethod", lambda moe_config, **kwargs: "mxfp4")
+    # The MXFP4 experts' method is built by `_mxfp4_moe_method`, which picks
+    # the platform's class; stub the builder rather than one class.
+    monkeypatch.setattr(dsv41_qc, "_mxfp4_moe_method", lambda moe_config: "mxfp4")
     monkeypatch.setattr(modelopt, "ModelOptNvFp4FusedMoE", lambda **kwargs: "nvfp4")
 
     config = dsv41_qc.DeepseekV4FP8Config.from_config(
@@ -508,7 +515,7 @@ def test_mxfp8_bmm_loads_and_projects_grouped_weights(
     if not is_deep_gemm_supported() or not current_platform.is_device_capability_family(100):
         pytest.skip("DeepGEMM MXFP8 BMM requires Blackwell")
 
-    default_sonar_config.model_config = SimpleNamespace(dtype=torch.bfloat16)
+    default_sonar_config.model_config = create_test_model_config(dtype=torch.bfloat16)
     deepseek_config = DeepseekV4FP8Config(is_checkpoint_fp8_serialized=True, weight_block_size=[32, 32])
     deepseek_config._resolved_expert_dtype = "fp4"
     quant_config: QuantizationConfig = deepseek_config
@@ -797,12 +804,13 @@ def test_scaled_fp8_quant(dtype) -> None:
 #
 # this is the case for marlin as well as per-tensor Fp8MoEMethod
 @pytest.mark.parametrize("use_marlin", [False])  # skip True
+@pytest.mark.skip_global_cleanup
+@override_parallel_groups(SingleRankGroup())
 def test_fp8_reloading(
     default_sonar_config,
     method_cls,
     weight_block_size,
     use_marlin,
-    dist_init,
     monkeypatch,
 ):
     # NOTE(rob): this test fails when using DeepGEMM because the
@@ -880,6 +888,82 @@ def test_fp8_reloading(
     method.process_weights_after_loading(layer)
 
 
+@pytest.mark.skipif(not current_platform.is_xpu(), reason="XPU block-FP8 linear.")
+@pytest.mark.parametrize("batch_invariant", [False, True])
+@pytest.mark.skip_global_cleanup
+@override_parallel_groups(SingleRankGroup())
+def test_xpu_block_fp8_linear_activation_scale_fmt(default_sonar_config, batch_invariant, monkeypatch):
+    """XPU block-FP8 linears (Triton under SONAR_BATCH_INVARIANT) quantize
+    activations with power-of-two scales only for `scale_fmt: "ue8m0"`."""
+    from sonar.model_executor.kernels.linear.fp8.triton import (
+        TritonFp8BlockLinearKernel,
+    )
+    from sonar.model_executor.kernels.linear.fp8.xpu import (
+        XPUFp8BlockLinearKernel,
+    )
+
+    monkeypatch.setenv("SONAR_BATCH_INVARIANT", str(int(batch_invariant)))
+    # The W8A8 kernel, also on XPUs whose default is weight-only FP8.
+    default_sonar_config.kernel_config.linear_backend = "xpu"
+    default_sonar_config.model_config = ModelConfig()
+    # Block-FP8 models enable it through has_blocked_weights().
+    default_sonar_config.compilation_config.custom_ops.append("+quant_fp8")
+    kernel_cls = TritonFp8BlockLinearKernel if batch_invariant else XPUFp8BlockLinearKernel
+    torch.manual_seed(0)
+    m, n, k = 8, 256, 256
+    fp8_dtype = current_platform.fp8_dtype()
+    fp8_max = torch.finfo(fp8_dtype).max
+    x = torch.randn(m, k, dtype=torch.bfloat16, device=DEVICE_TYPE)
+    weight = torch.randn(n, k, device=DEVICE_TYPE).to(fp8_dtype)
+    weight_scale = torch.rand(n // 128, k // 128, device=DEVICE_TYPE) / 64
+    w_dq = weight.float() * weight_scale.repeat_interleave(128, 0).repeat_interleave(128, 1)
+
+    def expected_scale(ue8m0: bool) -> torch.Tensor:
+        scale = x.float().view(m, k // 128, 128).abs().amax(dim=-1) / fp8_max
+        return torch.exp2(torch.ceil(torch.log2(scale))) if ue8m0 else scale
+
+    for scale_fmt in (None, "ue8m0"):
+        quant_config = Fp8Config.from_config(
+            {
+                "quant_method": "fp8",
+                "activation_scheme": "dynamic",
+                "weight_block_size": [128, 128],
+                "scale_fmt": scale_fmt,
+            }
+        )
+        layer = torch.nn.Module()
+        # As the model loader does, so that the linear outputs bf16.
+        with set_default_torch_dtype(torch.bfloat16), torch.device(DEVICE_TYPE):
+            method = Fp8LinearMethod(quant_config)
+            method.create_weights(
+                layer=layer,
+                input_size_per_partition=k,
+                output_partition_sizes=[n],
+                input_size=k,
+                output_size=n,
+                params_dtype=torch.bfloat16,
+                weight_loader=default_weight_loader,
+            )
+        quant_fp8 = method.fp8_linear.quant_fp8
+        assert type(method.fp8_linear) is kernel_cls
+        assert quant_fp8._forward_method == quant_fp8.forward_xpu
+        layer.weight.data.copy_(weight)
+        layer.weight_scale_inv.data.copy_(weight_scale)
+        method.process_weights_after_loading(layer)
+
+        out = method.apply(layer, x)
+
+        # Same quantization as apply(); fp8 rounding itself is covered by
+        # tests/kernels/quantization/test_fp8_quant_group.py.
+        q, scale = quant_fp8(x)
+        expected = expected_scale(ue8m0=scale_fmt == "ue8m0")
+        torch.testing.assert_close(scale, expected, atol=0, rtol=0)
+        x_dq = q.float().view(m, k // 128, 128) * expected.unsqueeze(-1)
+        ref = (x_dq.view(m, k) @ w_dq.T).to(torch.bfloat16)
+        # atol ~ 2 bf16 ulps of the output.
+        torch.testing.assert_close(out, ref, atol=1e-3, rtol=1.6e-2)
+
+
 def test_kv_cache_scale_sync_to_host_copies():
     """Test device-to-host sync of the k/v quantization scales, for both the
     checkpoint-load and runtime-calc paths that produce them.
@@ -898,6 +982,7 @@ def test_kv_cache_scale_sync_to_host_copies():
 
     assert layer._k_scale_float != 1.0
     assert layer._v_scale_float != 1.0
+    # Host copy must mirror both the float and the device scale tensor.
     assert layer._k_scale_cpu.item() == pytest.approx(layer._k_scale_float)
     assert layer._v_scale_cpu.item() == pytest.approx(layer._v_scale_float)
     assert layer._k_scale_cpu.item() == pytest.approx(layer._k_scale.item())
@@ -919,3 +1004,42 @@ def test_kv_cache_dtype_skip_layers(monkeypatch, dist_init, workspace_init):
     for i, layer in enumerate(model.model.decoder.layers):
         expected = "auto" if str(i) in ["0", "2"] else "fp8"
         assert layer.self_attn.attn.kv_cache_dtype == expected
+
+
+@pytest.mark.skipif(
+    not current_platform.is_device_capability_family(100),
+    reason="NVFP4 KV cache requires SM100.",
+)
+@pytest.mark.parametrize(
+    ("recipe", "full_attention_dtype"),
+    [("nvfp4_swa_fp8", "nvfp4"), ("nvfp4_4over6_swa_fp8", "nvfp4_4over6")],
+)
+@pytest.mark.parametrize(("skip_layers", "sliding_window_dtype"), [([], "fp8"), (["0"], "auto")])
+def test_kv_cache_dtype_recipe(
+    recipe,
+    full_attention_dtype,
+    skip_layers,
+    sliding_window_dtype,
+    monkeypatch,
+    dist_init,
+    workspace_init,
+):
+    """A recipe stores sliding-window layers in FP8 and full-attention layers in
+    its NVFP4 variant; skip layers keep the model dtype."""
+    monkeypatch.setenv("SONAR_ALLOW_INSECURE_SERIALIZATION", "1")
+
+    model, _ = load_model_without_sonar_runner(
+        "hmellor/tiny-random-LlamaForCausalLM",
+        model_config_kwargs={
+            "hf_overrides": {
+                "layer_types": ["sliding_attention", "full_attention"],
+                "sliding_window": 16,
+            }
+        },
+        sonar_config_kwargs={"cache_config": CacheConfig(cache_dtype=recipe, kv_cache_dtype_skip_layers=skip_layers)},
+    )
+    sliding_layer, full_layer = (layer.self_attn.attn for layer in model.model.layers)
+    assert sliding_layer.sliding_window == 16
+    assert sliding_layer.kv_cache_dtype == sliding_window_dtype
+    assert full_layer.sliding_window is None
+    assert full_layer.kv_cache_dtype == full_attention_dtype
