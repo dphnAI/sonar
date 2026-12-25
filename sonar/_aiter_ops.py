@@ -6048,7 +6048,7 @@ class rocm_aiter_ops:
     ]:
         """`mhc_mega_post_pre_delayed_rms_norm` that also returns the layer
         input quantized to MXFP8: e4m3 values `[T, H]` and row-major uint8
-        E8M0 scales `[T, H / 32]`, bit-exact with `mxfp8_e4m3_quantize` of
+        E8M0 scales `[T, H / 32]`, matching `mxfp8_e4m3_quantize` of
         the bf16 layer input.
         """
         post_mix, comb_mix, (layer_input, values, scales), next_pre_mix = rocm_aiter_ops._mega_mhc_seam(

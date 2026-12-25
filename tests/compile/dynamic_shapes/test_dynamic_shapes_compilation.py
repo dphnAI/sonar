@@ -22,6 +22,7 @@ from sonar.config.compilation import (
     DynamicShapesType,
 )
 from sonar.forward_context import set_forward_context
+from tests.models.utils import check_logprobs_close
 
 
 def get_test_models():
@@ -62,7 +63,7 @@ def test_static_compile_preserves_symbolic_layout(token_stride: bool):
     assert concrete[1].storage_offset() == 7
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class DynamicShapesTestCase:
     model_name: str
     shapes_type: DynamicShapesType
@@ -142,8 +143,12 @@ def test_dynamic_shapes_compilation(
     test_case,
 ):
     """Test representative dynamic-shapes configurations end to end."""
-    monkeypatch.setenv("SONAR_USE_AOT_COMPILE", "1" if test_case.use_aot_compile else "0")
-    monkeypatch.setenv("SONAR_USE_BYTECODE_HOOK", "1" if test_case.use_bytecode_hook else "0")
+    monkeypatch.setenv(
+        "SONAR_USE_AOT_COMPILE", "1" if test_case.use_aot_compile else "0"
+    )
+    monkeypatch.setenv(
+        "SONAR_USE_BYTECODE_HOOK", "1" if test_case.use_bytecode_hook else "0"
+    )
 
     print(f"Testing {test_case.shapes_type.name} dynamic shapes...")
 

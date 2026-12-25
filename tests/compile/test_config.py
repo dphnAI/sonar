@@ -10,7 +10,6 @@ import pytest
 import torch
 from pydantic import ValidationError
 
-from tests.v1.spec_decode.utils import fake_speculative_config
 from sonar.compilation.counter import compilation_counter
 from sonar.compilation.passes.utility.fix_functionalization import (
     FixFunctionalizationPass,
@@ -35,6 +34,7 @@ from sonar.config.utils import replace
 from sonar.engine.arg_utils import EngineArgs
 from sonar.platforms import current_platform
 from sonar.utils.torch_utils import _is_torch_equal_or_newer
+from tests.v1.spec_decode.utils import fake_speculative_config
 
 from ..utils import create_new_process_for_each_test
 
@@ -738,6 +738,9 @@ def _mock_config_for_cudagraph_sizes(
     config.uniform_decode_query_len = SonarConfig.uniform_decode_query_len.fget(config)  # type: ignore[attr-defined]
     config.get_decode_cudagraph_query_lens = lambda decode_query_len: SonarConfig.get_decode_cudagraph_query_lens(
         config, decode_query_len
+    )
+    config.get_draft_decode_cudagraph_request_sizes = lambda: SonarConfig.get_draft_decode_cudagraph_request_sizes(
+        config
     )
     config.get_draft_decode_cudagraph_request_sizes = lambda: SonarConfig.get_draft_decode_cudagraph_request_sizes(
         config

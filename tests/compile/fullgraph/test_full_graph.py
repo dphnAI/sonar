@@ -18,6 +18,7 @@ from sonar.config import (
 )
 from sonar.config.utils import is_runtime_default
 from sonar.platforms import current_platform
+from tests.quantization.utils import is_quant_method_supported
 
 from ...utils import create_new_process_for_each_test, wait_for_memory_to_settle
 
@@ -41,7 +42,7 @@ def models_list(*, all: bool = True, keywords: list[str] | None = None):
             )
 
         if not current_platform.is_rocm() and is_quant_method_supported("awq"):
-            TEST_MODELS.append(("sonar/TinyLlama-1.1B-Chat-v0.3-AWQ", {"quantization": "AWQ"}))
+            TEST_MODELS.append(("vllm/TinyLlama-1.1B-Chat-v0.3-AWQ", {"quantization": "AWQ"}))
 
     if keywords is None:
         return TEST_MODELS

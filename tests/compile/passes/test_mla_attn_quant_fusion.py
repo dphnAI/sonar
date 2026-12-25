@@ -144,7 +144,7 @@ class MLAAttentionQuantPatternModel(torch.nn.Module):
         NOTE: Uses decode-only batch (query_len=1 per request). The prefill
         (forward_mha) path is not separately tested here because it requires
         FlashAttention availability and different input tensor shapes. The
-        quant logic in forward_impl is identical for both paths — it quantizes
+        quant logic in forward_impl is identical for both paths - it quantizes
         the full output[:num_actual_toks] buffer after both forward_mha and
         forward_mqa have written their results.
         """

@@ -533,14 +533,7 @@ class AllReduceFusedAddGemmaRMSNormPattern(BasePattern):
             )
             return allreduce[1], allreduce[2]
 
-        pm.register_replacement(
-            pattern,
-            replacement,
-            self.get_inputs(),
-            pm.fwd_only,
-            pm_pass,
-            extra_check=_norm_input_weight_dtype_match,
-        )
+        pm.register_replacement(pattern, replacement, self.get_inputs(), pm.fwd_only, pm_pass)
 
         first_return_only = lambda fn: lambda a, b, c: fn(a, b, c)[0]
 
@@ -1455,9 +1448,10 @@ class RocmAiterAllReduceFusionPass(SonarFusionPatternMatcherPass):
         ca_comm = rocm_aiter_ops.get_aiter_allreduce()
         if ca_comm is None:
             logger.warning_once(
-                "AITER allreduce fusions are disabled because AITER Custom "
-                "All Reduce is not enabled. Set "
-                "SONAR_ROCM_USE_AITER_CUSTOM_AR=1 to enable it."
+                "AITER allreduce fusions are disabled "
+                "because AITER Custom All Reduce is not enabled. "
+                "Set SONAR_ROCM_USE_AITER_CUSTOM_AR=1 "
+                "to enable it."
             )
             return
         self.ca_comm = ca_comm
@@ -1465,13 +1459,6 @@ class RocmAiterAllReduceFusionPass(SonarFusionPatternMatcherPass):
         hidden_dim = config.model_config.get_hidden_size()
         element_size = torch.tensor([], dtype=self.model_dtype).element_size()
         max_size = ca_comm.effective_max_size()
-
-        # Aiter's fused_allreduce_rmsnorm kernel dispatches on hidden_dim.
-        # Before aiter v0.1.12 the launcher was template-specialized on HIDDEN_DIM
-        # and silently no-op'd for sizes outside {512, 1024, 2048, 4096}. From v0.1.12
-        # hidden_dim is a runtime argument. Detect the older API via the missing
-        # `_pool` attribute and skip fusion for unsupported sizes.
-        # Ref (old kernel): https://github.com/ROCm/aiter/blob/6a0e7b26ccf33164785531212cc2ec2cde0b9243/csrc/include/custom_all_reduce.cuh#L2590
         _AITER_OLD_FUSED_AR_RMS_HIDDEN = (512, 1024, 2048, 4096)
         if not ca_comm.supports_dynamic_hidden_dim and hidden_dim not in _AITER_OLD_FUSED_AR_RMS_HIDDEN:
             logger.warning_once(

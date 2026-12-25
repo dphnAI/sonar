@@ -6,6 +6,7 @@ import copy
 import pytest
 import torch
 
+from sonar import _custom_ops as ops
 from sonar.compilation.passes.fusion.act_quant_fusion import (
     ActivationQuantFusionPass,
 )
@@ -160,7 +161,9 @@ class TestInplaceRotaryEmbeddingSliceScatter(torch.nn.Module):
         super().__init__()
         self.head_dim = head_dim
         self.hidden_size = head_dim * num_heads
-        self.qkv_proj = torch.nn.Linear(self.hidden_size, self.hidden_size * 3, bias=False)
+        self.qkv_proj = torch.nn.Linear(
+            self.hidden_size, self.hidden_size * 3, bias=False
+        )
         self.register_buffer("cos_sin_cache", torch.randn(max_position, head_dim))
 
     def forward(self, positions, hidden_states):

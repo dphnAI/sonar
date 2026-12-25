@@ -13,7 +13,7 @@ from sonar.model_executor.layers.rotary_embedding import RotaryEmbedding
 from sonar.platforms import current_platform
 from sonar.utils.torch_utils import set_random_seed
 from tests.kernels.allclose_default import get_default_atol, get_default_rtol
-from tests.kernels.utils import DEFAULT_OPCHECK_TEST_UTILS, opcheck
+from tests.kernels.utils import DEFAULT_OPCHECK_TEST_UTILS, assert_rope_close, opcheck
 
 
 @pytest.fixture

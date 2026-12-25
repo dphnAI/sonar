@@ -744,7 +744,7 @@ at::Tensor causal_conv1d_fwd_cpu(
     }
   }
 
-// IMPORTANT: To make the kernal compatible with Sonar KV cache layout 
+  // Keep the kernel compatible with Sonar's KV cache layout.
   const int64_t conv_state_slot_stride = conv_states.has_value() ? conv_states->stride(0) : 0;
   const int64_t num_cache_lines = conv_states.has_value() ? conv_states->size(0) : 0;
 

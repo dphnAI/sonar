@@ -132,8 +132,9 @@ constexpr uint32_t kLongContextKeys = 131072;
 using PersistentKernel =
     decltype(&persist::fused_mqa_topk_fp8_prefill_kernel<16, 2048>);
 
-// Sonar dispatches chunks of >= 32K keys per row here (fused_mqa_topk_min_keys);
-// smaller key counts are supported but take the same <= 32K configuration.
+// Sonar dispatches chunks of >= 32K keys per row here
+// (fused_mqa_topk_min_keys); smaller key counts are supported but take the same
+// <= 32K configuration.
 template <uint32_t TopK>
 PersistentKernel persistent_kernel(uint32_t keys) {
   return keys <= 32768 ? persist::fused_mqa_topk_fp8_prefill_kernel<16, TopK>

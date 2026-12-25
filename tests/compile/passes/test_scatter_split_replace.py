@@ -6,7 +6,6 @@ import torch
 import torch.nn as nn
 
 import sonar
-from tests.compile.backend import TestBackend
 from sonar import _custom_ops as ops
 from sonar.compilation.passes.utility.scatter_split_replace import (
     ScatterSplitReplacementPass,

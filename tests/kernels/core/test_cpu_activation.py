@@ -8,7 +8,6 @@ import torch
 from sonar.platforms import CpuArchEnum, current_platform
 from sonar.utils.torch_utils import set_random_seed
 from tests.kernels.allclose_default import get_default_atol, get_default_rtol
-from tests.kernels.utils import opcheck
 
 if not current_platform.is_cpu():
     pytest.skip("skipping CPU-only tests", allow_module_level=True)
@@ -28,12 +27,31 @@ D = [512, 2048]
 SEEDS = [0]
 
 
+@pytest.mark.parametrize("approximate", ["none", "tanh"])
+def test_cpu_gelu_and_mul_pytorch(default_sonar_config, approximate: str) -> None:
+    default_sonar_config.compilation_config.custom_ops = ["all"]
+    gate = torch.tensor([[[-2.5, -0.5, 1.5], [0.25, 2.0, -1.0]]])
+    value = torch.tensor([[[2.0, 3.0, -4.0], [0.5, -1.5, 0.75]]])
+    layer = GeluAndMul(approximate=approximate)
+    actual = layer(torch.cat((gate, value), dim=-1))
+    expected = torch.nn.functional.gelu(gate, approximate=approximate) * value
+    torch.testing.assert_close(actual, expected)
+
+
+@pytest.mark.parametrize("activation_cls", [NewGELU, FastGELU, QuickGELU])
+def test_cpu_unary_gelu_noncontiguous(default_sonar_config, activation_cls: type[torch.nn.Module]) -> None:
+    default_sonar_config.compilation_config.custom_ops = ["all"]
+    x = torch.linspace(-3.0, 3.0, 32).reshape(8, 4).T
+    layer = activation_cls()
+    torch.testing.assert_close(layer(x), layer.forward_native(x))
+
+
 @pytest.mark.parametrize(
-    ("activation_cls", "fn"),
+    ("activation_cls", "op_name", "kwargs"),
     [
-        (SiluAndMul, torch.ops._C.silu_and_mul),
-        (GeluAndMul, torch.ops._C.gelu_and_mul),
-        (GeluAndMul, torch.ops._C.gelu_tanh_and_mul),
+        (SiluAndMul, "silu_and_mul", {}),
+        (GeluAndMul, "gelu_and_mul", {"approximate": "none"}),
+        (GeluAndMul, "gelu_tanh_and_mul", {"approximate": "tanh"}),
     ],
 )
 @pytest.mark.parametrize("num_tokens", NUM_TOKENS)
@@ -44,16 +62,19 @@ SEEDS = [0]
 def test_cpu_act_and_mul(
     default_sonar_config,
     activation_cls: type[torch.nn.Module],
-    fn: object,
+    op_name: str,
+    kwargs: dict[str, str],
     num_tokens: int,
     d: int,
     dtype: torch.dtype,
     seed: int,
 ) -> None:
+    from tests.kernels.utils import opcheck
+
     set_random_seed(seed)
     x = torch.randn(num_tokens, 2 * d, dtype=dtype)
 
-    layer = activation_cls()
+    layer = activation_cls(**kwargs)
     out = layer(x)
     ref_out = layer.forward_native(x)
 
@@ -61,18 +82,18 @@ def test_cpu_act_and_mul(
 
     output_shape = x.shape[:-1] + (x.shape[-1] // 2,)
     raw_out = torch.empty(output_shape, dtype=x.dtype, device=x.device)
-    opcheck(fn, (raw_out, x))
+    opcheck(getattr(torch.ops._C, op_name), (raw_out, x))
 
 
 @pytest.mark.parametrize(
-    ("activation_cls", "fn", "op_args"),
+    ("activation_cls", "op_name", "op_args"),
     [
-        (NewGELU, torch.ops._C.gelu_new, ()),
-        (FastGELU, torch.ops._C.gelu_fast, ()),
-        (QuickGELU, torch.ops._C.gelu_quick, ()),
+        (NewGELU, "gelu_new", ()),
+        (FastGELU, "gelu_fast", ()),
+        (QuickGELU, "gelu_quick", ()),
         pytest.param(
             GELU,
-            getattr(torch.ops._C, "activation_lut_bf16", None),
+            "activation_lut_bf16",
             ("gelu",),
             marks=pytest.mark.skipif(
                 current_platform.get_cpu_architecture() != CpuArchEnum.ARM,
@@ -89,13 +110,15 @@ def test_cpu_act_and_mul(
 def test_cpu_unary_activation(
     default_sonar_config,
     activation_cls: type[torch.nn.Module],
-    fn: object,
+    op_name: str,
     op_args: tuple[str, ...],
     num_tokens: int,
     d: int,
     dtype: torch.dtype,
     seed: int,
 ) -> None:
+    from tests.kernels.utils import opcheck
+
     set_random_seed(seed)
     x = torch.randn(num_tokens, d, dtype=dtype)
     layer = activation_cls()
@@ -105,7 +128,7 @@ def test_cpu_unary_activation(
     # gelu with activation_lut_bf16 only makes sense for BF16
     if not (activation_cls is GELU and dtype != torch.bfloat16):
         raw_out = torch.empty_like(x)
-        opcheck(fn, (raw_out, x, *op_args))
+        opcheck(getattr(torch.ops._C, op_name), (raw_out, x, *op_args))
 
 
 @pytest.mark.parametrize("dtype", DTYPES)

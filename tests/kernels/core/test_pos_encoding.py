@@ -16,7 +16,6 @@ from sonar.model_executor.models.pixtral import (
     precompute_freqs_cis_2d,
 )
 from sonar.utils.torch_utils import set_random_seed
-from tests.kernels.allclose_default import get_default_atol, get_default_rtol
 
 IS_NEOX_STYLE = [True, False]
 DTYPES = [torch.bfloat16, torch.float]

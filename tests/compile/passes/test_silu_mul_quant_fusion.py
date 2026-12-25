@@ -60,7 +60,7 @@ class TestSiluMulFp8QuantModel(torch.nn.Module):
     def __init__(
         self,
         hidden_size: int,
-        force_kernel: type[Fp8LinearKernel],
+        force_kernel: type[Fp8LinearKernel] | None,
         dtype: torch.dtype,
         **kwargs,
     ):

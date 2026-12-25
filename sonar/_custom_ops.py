@@ -2539,50 +2539,50 @@ if hasattr(torch.ops._C, "ggml_moe_a8_vec"):
         return torch.empty((tokens * top_k, row), dtype=X.dtype, device=W.device)
 
 
-# mamba
-def selective_scan_fwd(
-    u: torch.Tensor,
-    delta: torch.Tensor,
-    A: torch.Tensor,
-    B: torch.Tensor,
-    C: torch.Tensor,
-    D_: torch.Tensor | None,
-    z_: torch.Tensor | None,
-    delta_bias_: torch.Tensor | None,
-    delta_softplus: bool,
-    query_start_loc: torch.Tensor | None,
-    cache_indices: torch.Tensor | None,
-    has_initial_state: torch.Tensor | None,
-    ssm_states: torch.Tensor,
+# GDN prefill fused conv1d + post-conv prep (csrc/mamba/gdn_prefill_conv.cu)
+def gdn_prefill_conv(
+    x: torch.Tensor,
+    weight: torch.Tensor,
+    conv_states: torch.Tensor,
+    query_start_loc: torch.Tensor,
+    cache_indices: torch.Tensor,
+    has_initial_state: torch.Tensor,
+    a: torch.Tensor,
+    b: torch.Tensor,
+    A_log: torch.Tensor,
+    dt_bias: torch.Tensor,
+    q: torch.Tensor,
+    k: torch.Tensor,
+    v: torch.Tensor,
+    g: torch.Tensor,
+    beta: torch.Tensor,
+    num_k_heads: int,
+    head_dim: int,
+    output_g_exp: bool,
+    beta_scale: float,
     null_block_id: int,
-    block_size: int = 1024,
-    block_idx_first_scheduled_token: torch.Tensor | None = None,
-    block_idx_last_scheduled_token: torch.Tensor | None = None,
-    initial_state_idx: torch.Tensor | None = None,
-    cu_chunk_seqlen: torch.Tensor | None = None,
-    last_chunk_indices: torch.Tensor | None = None,
 ):
-    torch.ops._C.selective_scan_fwd(
-        u,
-        delta,
-        A,
-        B,
-        C,
-        D_,
-        z_,
-        delta_bias_,
-        delta_softplus,
+    torch.ops._C.gdn_prefill_conv(
+        x,
+        weight,
+        conv_states,
         query_start_loc,
         cache_indices,
         has_initial_state,
-        ssm_states,
+        a,
+        b,
+        A_log,
+        dt_bias,
+        q,
+        k,
+        v,
+        g,
+        beta,
+        num_k_heads,
+        head_dim,
+        output_g_exp,
+        beta_scale,
         null_block_id,
-        block_size,
-        block_idx_first_scheduled_token,
-        block_idx_last_scheduled_token,
-        initial_state_idx,
-        cu_chunk_seqlen,
-        last_chunk_indices,
     )
 
 
@@ -3443,7 +3443,7 @@ def fused_minimax_m3_qknorm_rope_kv_insert(
 
     - dense layer (`num_index_heads == 0`): `[q | k | v]`;
     - sparse layer (`num_index_heads > 0`): `[q | k | v | index_q |
-      index_k]` — the index branch is read straight out of `qkv`.
+      index_k]` - the index branch is read straight out of `qkv`.
 
     When `kv_cache` is given, also scatter-inserts the normed/roped k & v
     into the paged KV cache by `slot_mapping` and, on sparse layers, the
@@ -3455,7 +3455,7 @@ def fused_minimax_m3_qknorm_rope_kv_insert(
 
     If `q_out` / `index_q_out` (contiguous `[N, nq*128]` / `[N,
     niq*128]`) are given, the normed/roped q / index_q are written there
-    instead of in place — folding the de-interleave into this kernel's store so
+    instead of in place - folding the de-interleave into this kernel's store so
     callers skip a separate `.contiguous()` copy before the SM100 sparse
     attention's flat TMA descriptor.
 
