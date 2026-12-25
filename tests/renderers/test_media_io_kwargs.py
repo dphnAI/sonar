@@ -12,7 +12,7 @@ from sonar.config import ModelConfig, SonarConfig
 from sonar.config.multimodal import MultiModalConfig
 from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
 from sonar.entrypoints.openai.completion.protocol import CompletionRequest
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.inputs import TokensPrompt
 from sonar.multimodal.media.connector import merge_media_io_kwargs
 from sonar.multimodal.utils import encode_video_url
@@ -262,9 +262,9 @@ class TestCmplPath:
         assert renderer._applied_extras[-1] == {"cache_salt": "request-1"}
 
     def test_empty_prompts_raises(self):
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             self._run([], REQ_KW, is_async=False)
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             self._run([], REQ_KW, is_async=True)
 
     def test_sync_async_parity(self):

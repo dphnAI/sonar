@@ -26,7 +26,7 @@ import torch
 from sonar.entrypoints.serve.exception_handling.error_response import (
     create_error_response,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.multimodal.media import AudioEmbeddingMediaIO, ImageEmbeddingMediaIO
 from sonar.multimodal.media.video import VideoEmbeddingMediaIO
 from sonar.renderers.embed_utils import safe_load_prompt_embeds
@@ -131,8 +131,10 @@ def test_unreadable_prompt_embeds_payload_is_a_client_error(model_config, payloa
     ],
 )
 @pytest.mark.parametrize("payload", UNPARSABLE_PAYLOADS)
-def test_unreadable_mm_embeds_payload_is_a_client_error(media_io_cls, parameter, payload):
-    with pytest.raises(SONARValidationError) as excinfo:
+def test_unreadable_mm_embeds_payload_is_a_client_error(
+    media_io_cls, parameter, payload
+):
+    with pytest.raises(SonarValidationError) as excinfo:
         media_io_cls().load_bytes(payload)
 
     assert excinfo.value.parameter == parameter
@@ -165,7 +167,7 @@ def test_a_long_reason_is_truncated_and_says_how_much_was_left_out(model_config)
 
     with (
         patch("sonar.utils.sparse_utils.torch.load", side_effect=RuntimeError(reason)),
-        pytest.raises(SONARValidationError) as excinfo,
+        pytest.raises(SonarValidationError) as excinfo,
     ):
         safe_load_prompt_embeds(model_config, _encode(b"ignored"))
 
@@ -183,7 +185,7 @@ def test_a_short_reason_is_passed_through_whole(model_config):
 
     with (
         patch("sonar.utils.sparse_utils.torch.load", side_effect=RuntimeError(reason)),
-        pytest.raises(SONARValidationError) as excinfo,
+        pytest.raises(SonarValidationError) as excinfo,
     ):
         safe_load_prompt_embeds(model_config, _encode(b"ignored"))
 
@@ -247,7 +249,9 @@ def test_a_str_payload_loads_like_bytes(model_config):
 
     from_str = safe_load_prompt_embeds(model_config, encoded.decode())
 
-    torch.testing.assert_close(from_str, safe_load_prompt_embeds(model_config, encoded), rtol=0, atol=0)
+    torch.testing.assert_close(
+        from_str, safe_load_prompt_embeds(model_config, encoded), rtol=0, atol=0
+    )
 
 
 def test_a_non_ascii_str_payload_is_a_client_error(model_config):

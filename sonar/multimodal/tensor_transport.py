@@ -17,7 +17,7 @@ import torch
 from pydantic import BaseModel, ConfigDict, Field
 from safetensors.torch import load as load_safetensors
 
-from sonar.exceptions import SONARUnprocessableEntityError
+from sonar.exceptions import SonarUnprocessableEntityError
 from sonar.logger import init_logger
 
 logger = init_logger(__name__)
@@ -176,7 +176,7 @@ class MultiStoreMMReader:
         return self._reader_for(reference).read(reference)
 
 
-class MMTensorTransportError(SONARUnprocessableEntityError):
+class MMTensorTransportError(SonarUnprocessableEntityError):
     """Raised when an external multimodal tensor bundle cannot be used."""
 
 

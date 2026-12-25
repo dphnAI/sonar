@@ -10,7 +10,7 @@ from transformers import GPT2Config
 
 from sonar.config import ModelConfig, SonarConfig
 from sonar.config.multimodal import MultiModalConfig
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.renderers.base import HF_SERVER_OWNED_CHAT_TEMPLATE_KWARGS
 from sonar.renderers.hf import HfRenderer
 from sonar.renderers.params import ChatParams, RawChatParams
@@ -140,7 +140,7 @@ class TestChatTemplateConfigSource:
     """`None` leaves the template unset, and explicit paths must be readable."""
 
     def test_invalid_template_raises(self) -> None:
-        with pytest.raises(SONARValidationError, match="not a valid chat template type"):
+        with pytest.raises(SonarValidationError, match="not a valid chat template type"):
             _make_config(chat_template={"default": "Hello"})
 
     def test_missing_template_file_raises_with_filename(self, tmp_path: Path) -> None:
@@ -223,12 +223,12 @@ class TestValidateChatTemplateUntrusted:
             renderer.set_chat_template_config(_make_config(trust_request_chat_template=True))
             renderer.set_chat_template_config(None)
         assert renderer.chat_template_config == ChatTemplateConfig()
-        with pytest.raises(SONARValidationError, match="trust-request-chat-template"):
+        with pytest.raises(SonarValidationError, match="trust-request-chat-template"):
             _call_validate_chat_template(renderer, "template.jinja", None)
 
     def test_trust_disabled_raises(self, make_renderer) -> None:
         renderer = make_renderer(chat_template_config=_make_config(trust_request_chat_template=False))
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             _call_validate_chat_template(renderer, "template.jinja", None)
 
 
@@ -238,7 +238,7 @@ class TestValidateChatTemplateEnableThinking:
     @pytest.mark.parametrize("value", [0, "false"])
     def test_non_boolean_value_raises(self, make_renderer, value) -> None:
         renderer = make_renderer()
-        with pytest.raises(SONARValidationError, match="enable_thinking"):
+        with pytest.raises(SonarValidationError, match="enable_thinking"):
             _call_validate_chat_template(renderer, None, {"enable_thinking": value})
 
 
@@ -256,7 +256,7 @@ class TestValidateChatTemplateOverrideConfig:
 
     def test_explicit_untrusted_overrides_trusted_default(self, make_renderer) -> None:
         renderer = make_renderer(chat_template_config=_make_config(trust_request_chat_template=True))
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             _call_validate_chat_template(
                 renderer,
                 "template.jinja",
@@ -279,17 +279,17 @@ class TestValidateRequestMMKwargsUntrusted:
 
     def test_mm_processor_kwargs_raises(self, make_renderer) -> None:
         renderer = make_renderer()
-        with pytest.raises(SONARValidationError, match="mm_processor_kwargs"):
+        with pytest.raises(SonarValidationError, match="mm_processor_kwargs"):
             _call_validate_request_mm_kwargs(renderer, mm_processor_kwargs={"x": 1})
 
     def test_media_io_kwargs_raises(self, make_renderer) -> None:
         renderer = make_renderer()
-        with pytest.raises(SONARValidationError, match="media_io_kwargs"):
+        with pytest.raises(SonarValidationError, match="media_io_kwargs"):
             _call_validate_request_mm_kwargs(renderer, media_io_kwargs={"image": {"x": 1}})
 
     def test_mm_processor_kwargs_checked_first(self, make_renderer) -> None:
         renderer = make_renderer()
-        with pytest.raises(SONARValidationError, match="mm_processor_kwargs"):
+        with pytest.raises(SonarValidationError, match="mm_processor_kwargs"):
             _call_validate_request_mm_kwargs(
                 renderer,
                 mm_processor_kwargs={"a": 1},
@@ -304,7 +304,7 @@ class TestValidateRequestMMKwargsEmpty:
         renderer = make_renderer()
         _call_validate_request_mm_kwargs(renderer, mm_processor_kwargs=None, media_io_kwargs=None)
         _call_validate_request_mm_kwargs(renderer, mm_processor_kwargs={}, media_io_kwargs={})
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             _call_validate_request_mm_kwargs(renderer, mm_processor_kwargs={"x": 1})
 
 
@@ -318,11 +318,11 @@ class TestValidateRequestChatTemplateKwargsServerOwned:
 
     @pytest.mark.parametrize("kwarg", sorted(HF_SERVER_OWNED_CHAT_TEMPLATE_KWARGS))
     def test_each_server_owned_kwarg_raises(self, kwarg: str) -> None:
-        with pytest.raises(SONARValidationError, match=kwarg):
+        with pytest.raises(SonarValidationError, match=kwarg):
             HfRenderer.validate_request_chat_template_kwargs({kwarg: True})
 
     def test_multiple_reserved_kwargs_raise(self) -> None:
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             HfRenderer.validate_request_chat_template_kwargs({"tokenize": True, "padding": True})
 
     @pytest.mark.parametrize("kwargs", [{}, {"foo": 1}, {"reasoning_effort": "high"}])

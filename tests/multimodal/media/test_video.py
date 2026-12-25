@@ -21,7 +21,7 @@ from sonar.assets.video import (
     video_to_ndarrays,
     video_to_pil_images_list,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.multimodal.media import ImageMediaIO, VideoMediaIO
 from sonar.multimodal.media.base import MediaDecodedBudget
 from sonar.multimodal.video import (
@@ -76,12 +76,12 @@ def test_video_media_io_max_filesize(tmp_path: Path, monkeypatch: pytest.MonkeyP
     video_path.write_bytes(oversized)
     video_io = VideoMediaIO(image_io, max_filesize_mb=1)
 
-    with pytest.raises(SONARValidationError, match="max_filesize_mb") as exc_info:
+    with pytest.raises(SonarValidationError, match="max_filesize_mb") as exc_info:
         video_io.load_bytes(oversized)
     assert exc_info.value.parameter == "max_filesize_mb"
-    with pytest.raises(SONARValidationError, match="max_filesize_mb"):
+    with pytest.raises(SonarValidationError, match="max_filesize_mb"):
         video_io.load_base64("video/mp4", pybase64.b64encode(oversized).decode())
-    with pytest.raises(SONARValidationError, match="max_filesize_mb"):
+    with pytest.raises(SonarValidationError, match="max_filesize_mb"):
         video_io.load_file(video_path)
 
 

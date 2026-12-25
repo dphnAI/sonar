@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.renderers import ChatParams
 from sonar.renderers.qwen4 import Qwen4Renderer, _reorder_tool_results
 from sonar.tokenizers.hf import ThreadSafeHFTokenizerMixin
@@ -164,7 +164,7 @@ def test_apply_chat_template_rejects_unsupported_options(key):
         "continue_final_message": True,
     }
     params = ChatParams(chat_template_kwargs={key: values[key]})
-    with pytest.raises(SONARValidationError, match="Qwen4"):
+    with pytest.raises(SonarValidationError, match="Qwen4"):
         renderer._apply_chat_template([{"role": "user", "content": "hi"}], params)
 
 

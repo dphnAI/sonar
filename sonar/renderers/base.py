@@ -670,7 +670,7 @@ class BaseRenderer(ABC, Generic[_T]):
 
         enable_thinking = (chat_template_kwargs or {}).get("enable_thinking")
         if enable_thinking is not None and not isinstance(enable_thinking, bool):
-            raise SONARValidationError(
+            raise SonarValidationError(
                 "enable_thinking must be a boolean or null",
                 parameter="chat_template_kwargs.enable_thinking",
             )
@@ -679,7 +679,7 @@ class BaseRenderer(ABC, Generic[_T]):
             return
         config = template_config or self.chat_template_config
         if config is None or not config.trust_request_chat_template:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 "Chat template is passed with request, but "
                 "--trust-request-chat-template is not set. "
                 "Refused request with untrusted chat template."
@@ -703,7 +703,7 @@ class BaseRenderer(ABC, Generic[_T]):
         if kwargs is None:
             return
         if reserved := cls._server_owned_chat_template_kwargs & kwargs.keys():
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"chat_template_kwargs contains server-owned tokenizer options: {', '.join(sorted(reserved))}.",
                 parameter="chat_template_kwargs",
             )

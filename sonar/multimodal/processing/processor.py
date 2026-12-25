@@ -23,7 +23,7 @@ from transformers.feature_extraction_utils import BatchFeature
 from typing_extensions import TypeVar
 
 from sonar.config import SchedulerConfig
-from sonar.exceptions import PromptUpdateMismatchError, SONARValidationError
+from sonar.exceptions import PromptUpdateMismatchError, SonarValidationError
 from sonar.inputs import (
     MultiModalEncDecInput,
     MultiModalHashes,
@@ -1662,7 +1662,7 @@ class BaseMultiModalProcessor(ABC, Generic[_I]):
             or len(videos) != 1
             or (videos[0] is None and not (uuids and uuids[0] is not None))
         ):
-            raise SONARValidationError(
+            raise SonarValidationError(
                 "EPD video kwargs partitioning requires a single raw video.",
                 parameter="mm_processor_kwargs",
             )
@@ -1683,7 +1683,7 @@ class BaseMultiModalProcessor(ABC, Generic[_I]):
                 continue
             value = self._video_kwarg_scope(kwargs, key, scope).get(key)
             if isinstance(value, (list, tuple)):
-                raise SONARValidationError(
+                raise SonarValidationError(
                     f"This processor does not support EPD video kwargs partitioning for {key}.",
                     parameter="mm_processor_kwargs",
                 )
@@ -2300,7 +2300,7 @@ class BaseMultiModalProcessor(ABC, Generic[_I]):
                 or any(type(value) is not int for value in partition)
                 or not 0 <= partition[0] < partition[1]
             ):
-                raise SONARValidationError(
+                raise SonarValidationError(
                     "Invalid EPD video position.",
                     parameter="mm_processor_kwargs",
                 )

@@ -239,7 +239,7 @@ class TestImageEmbedsValidation:
         malicious_tensor = _create_malicious_sparse_tensor()
         encoded = _encode_tensor(malicious_tensor)
 
-        with pytest.raises(SONARValidationError) as exc_info:
+        with pytest.raises(SonarValidationError) as exc_info:
             io_handler.load_base64("", encoded.decode("utf-8"))
 
         error_msg = str(exc_info.value).lower()
@@ -254,7 +254,7 @@ class TestImageEmbedsValidation:
         torch.save(malicious_tensor, buffer)
         buffer.seek(0)
 
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             io_handler.load_bytes(buffer.read())
 
     def test_valid_numpy_tensor_accepted(self):
@@ -333,7 +333,7 @@ class TestAudioEmbedsValidation:
         malicious_tensor = _create_malicious_sparse_tensor()
         encoded = _encode_tensor(malicious_tensor)
 
-        with pytest.raises(SONARValidationError) as exc_info:
+        with pytest.raises(SonarValidationError) as exc_info:
             io_handler.load_base64("", encoded.decode("utf-8"))
 
         error_msg = str(exc_info.value).lower()
@@ -348,7 +348,7 @@ class TestAudioEmbedsValidation:
         torch.save(malicious_tensor, buffer)
         buffer.seek(0)
 
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             io_handler.load_bytes(buffer.read())
 
 
@@ -379,7 +379,7 @@ class TestSparseTensorValidationIntegration:
         io_handler = ImageEmbeddingMediaIO()
         attack_payload = _encode_tensor(_create_malicious_sparse_tensor())
 
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             io_handler.load_base64("", attack_payload.decode("utf-8"))
 
     def test_attack_scenario_chat_api_audio(self):
@@ -390,7 +390,7 @@ class TestSparseTensorValidationIntegration:
         io_handler = AudioEmbeddingMediaIO()
         attack_payload = _encode_tensor(_create_malicious_sparse_tensor())
 
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             io_handler.load_base64("", attack_payload.decode("utf-8"))
 
 
@@ -514,7 +514,7 @@ class TestEmbeddingDecodeSizeLimit:
         np.lib.format.write_array_header_1_0(buffer, {"descr": "<f4", "fortran_order": False, "shape": OVERSIZED_SHAPE})
         payload = buffer.getvalue()
 
-        with pytest.raises(SONARValidationError, match=parameter):
+        with pytest.raises(SonarValidationError, match=parameter):
             if route == "base64":
                 io_cls().load_base64("", base64.b64encode(payload).decode("utf-8"))
             else:
@@ -583,7 +583,7 @@ class TestCompressedStorageLimit:
         encoded = _view_of_large_storage()
         payload = encoded.decode() if as_str else encoded
 
-        with pytest.raises(SONARValidationError, match="SONAR_MAX_EMBED_DECODE_BYTES"):
+        with pytest.raises(SonarValidationError, match="SONAR_MAX_EMBED_DECODE_BYTES"):
             safe_load_prompt_embeds(model_config, payload)
 
     @pytest.mark.parametrize("io_cls,parameter", EMBEDDING_MEDIA_IO)
@@ -591,7 +591,7 @@ class TestCompressedStorageLimit:
     def test_media_io_rejects_view_of_large_storage(self, io_cls, parameter, route, tmp_path, compressed_decode_limit):
         encoded = _view_of_large_storage()
 
-        with pytest.raises(SONARValidationError, match=parameter):
+        with pytest.raises(SonarValidationError, match=parameter):
             if route == "base64":
                 io_cls().load_base64("", encoded.decode("utf-8"))
             else:
@@ -607,5 +607,5 @@ class TestCompressedStorageLimit:
         assert torch.equal(loaded, tensor)
 
     def test_unreadable_archive_rejected(self, model_config):
-        with pytest.raises(SONARValidationError, match="prompt_embeds"):
+        with pytest.raises(SonarValidationError, match="prompt_embeds"):
             safe_load_prompt_embeds(model_config, base64.b64encode(b"PK\x03\x04"))

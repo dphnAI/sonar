@@ -15,7 +15,7 @@ from transformers.feature_extraction_utils import BatchFeature
 
 from sonar.config import ModelConfig, SchedulerConfig
 from sonar.config.multimodal import MultiModalConfig
-from sonar.exceptions import PromptUpdateMismatchError, SONARValidationError
+from sonar.exceptions import PromptUpdateMismatchError, SonarValidationError
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.cache import MultiModalProcessorOnlyCache
 from sonar.multimodal.hasher import MultiModalHasher
@@ -862,7 +862,7 @@ def test_device_normalize_rejects_non_uint8_pixels(model_id, mm_device_do_normal
     mm_data = {"video": (torch.from_numpy(pixels), {"fps": 1.0})} if modality == "video" else {"image": pixels[0]}
 
     exc_ctx = (
-        pytest.raises(SONARValidationError, match="--no-mm-device-do-normalize")
+        pytest.raises(SonarValidationError, match="--no-mm-device-do-normalize")
         if mm_device_do_normalize is not False and dtype is np.float32
         else nullcontext()
     )
@@ -1822,9 +1822,9 @@ def test_epd_partition_passthrough_preserves_vision_chunk_processing():
         assert direct[key] == encoder[key]
     assert batched_tensors_equal(direct["mm_kwargs"].get_data(), encoder["mm_kwargs"].get_data())
 
-    with pytest.raises(SONARValidationError, match="does not support.*fps"):
+    with pytest.raises(SonarValidationError, match="does not support.*fps"):
         run({**kwargs, "fps": [2.0, 4.0], "_epd_video_partition": [1, 2]})
-    with pytest.raises(SONARValidationError, match="Invalid EPD video position"):
+    with pytest.raises(SonarValidationError, match="Invalid EPD video position"):
         run({**kwargs, "_epd_video_partition": [2, 2]})
 
 

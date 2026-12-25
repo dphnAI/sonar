@@ -14,7 +14,7 @@ from sonar.connections import MediaFetchDeadlineExceededError
 from sonar.entrypoints.serve.exception_handling.error_response import (
     create_error_response,
 )
-from sonar.exceptions import SONARUnprocessableEntityError, SONARValidationError
+from sonar.exceptions import SonarUnprocessableEntityError, SonarValidationError
 from sonar.renderers.chat_utils import parse_chat_messages, parse_chat_messages_async
 from sonar.renderers.chat_utils.types import (
     ChatCompletionContentPartAudioParam,
@@ -39,7 +39,7 @@ def test_parse_chat_messages_checks_video_audio_limit_before_url_loading():
     )
 
     # This URL cannot reach the network even if the connector is called.
-    with pytest.raises(SONARValidationError, match="At most 0 audio"):
+    with pytest.raises(SonarValidationError, match="At most 0 audio"):
         parse_chat_messages(
             [
                 {
@@ -132,7 +132,7 @@ def test_parse_chat_messages_media_deadline_reports_url_field(
     monkeypatch.setattr(envs, "SONAR_MEDIA_CACHE", "")
     monkeypatch.setattr(requests.Session, "send", fetch)
 
-    with pytest.raises(SONARUnprocessableEntityError) as exc_info:
+    with pytest.raises(SonarUnprocessableEntityError) as exc_info:
         parse_chat_messages(
             [{"role": "user", "content": [part]}],
             qwen25omni_model_config_mm_interleaved,
@@ -282,7 +282,7 @@ def test_parse_chat_messages_video_embeds_disabled_modality(count):
         enable_mm_embeds=True,
     )
 
-    with pytest.raises(SONARValidationError, match="`video_embeds` inputs are disabled"):
+    with pytest.raises(SonarValidationError, match="`video_embeds` inputs are disabled"):
         parse_chat_messages(
             [
                 {
@@ -620,7 +620,9 @@ def _hf_processor_unavailable(monkeypatch: pytest.MonkeyPatch) -> list[int]:
         calls[0] += 1
         raise OSError("Can't load image processor")
 
-    monkeypatch.setattr(context, "cached_processor_from_config", cached_processor_from_config)
+    monkeypatch.setattr(
+        context, "cached_processor_from_config", cached_processor_from_config
+    )
     return calls
 
 
@@ -678,7 +680,9 @@ def test_parse_chat_messages_video_passes_the_frame_caps_once(
         limits.append(get_video_frame_limits(self))
         return limits[-1]
 
-    monkeypatch.setattr(BaseProcessingInfo, "get_video_frame_limits", counting_get_video_frame_limits)
+    monkeypatch.setattr(
+        BaseProcessingInfo, "get_video_frame_limits", counting_get_video_frame_limits
+    )
     seen = []
 
     def fetch_video(self, video_url, **kwargs):

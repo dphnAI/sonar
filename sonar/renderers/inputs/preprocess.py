@@ -5,7 +5,7 @@
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, NamedTuple, TypeAlias, TypedDict, overload
 
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.inputs import (
     EmbedsPrompt,
     EngineInput,
@@ -70,7 +70,7 @@ def lora_request_to_seq(
 ) -> Sequence[LoRARequest | None]:
     if isinstance(lora_request, Sequence):
         if len(lora_request) != num_requests:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"The lengths of prompts ({num_requests}) and lora_request ({len(lora_request)}) must be the same."
             )
 

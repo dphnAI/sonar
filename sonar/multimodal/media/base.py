@@ -11,7 +11,7 @@ from typing import Any, Generic, TypeVar, cast
 import numpy as np
 
 import sonar.envs as envs
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.utils.math_utils import is_non_negative_number
 from sonar.utils.mem_constants import MiB_bytes
 
@@ -132,7 +132,10 @@ class MediaIO(ABC, Generic[_T]):
 
     def __init__(self, *, max_filesize_mb: int | float | None = None) -> None:
         if max_filesize_mb is not None and not is_non_negative_number(max_filesize_mb):
-            raise ValueError(f"max_filesize_mb must be a non-negative number, got {max_filesize_mb!r}")
+            raise ValueError(
+                "max_filesize_mb must be a non-negative number, "
+                f"got {max_filesize_mb!r}"
+            )
         self.max_filesize_mb = max_filesize_mb
 
     @classmethod
@@ -161,8 +164,9 @@ class MediaIO(ABC, Generic[_T]):
     def _validate_encoded_size(self, size: int) -> None:
         max_bytes = self.get_max_bytes()
         if max_bytes is not None and size > max_bytes:
-            raise SONARValidationError(
-                f"Maximum file size exceeded: max_filesize_mb={max_bytes / MiB_bytes:g}",
+            raise SonarValidationError(
+                "Maximum file size exceeded: "
+                f"max_filesize_mb={max_bytes / MiB_bytes:g}",
                 parameter="max_filesize_mb",
                 value=size / MiB_bytes,
             )

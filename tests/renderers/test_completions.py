@@ -17,7 +17,7 @@ from transformers import GPT2Config, TokenizersBackend
 from sonar.config import ModelConfig, SonarConfig
 from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
 from sonar.entrypoints.openai.responses.protocol import ResponsesRequest
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.inputs import SingletonPrompt, TokensPrompt
 from sonar.multimodal.processing import BaseProcessingInfo, InputProcessingContext
 from sonar.renderers import TokenizeParams

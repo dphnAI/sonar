@@ -14,6 +14,7 @@ from huggingface_hub.errors import StrictDataclassError
 from PIL import Image as PILImage
 from typing_extensions import TypeVar
 
+from sonar import envs
 from sonar.exceptions import SonarValidationError
 from sonar.inputs import MultiModalDataDict
 from sonar.logger import init_logger
@@ -68,7 +69,7 @@ def is_profiling_media() -> bool:
 def validate_video_preprocessing_budget(size_bytes: int) -> None:
     limit = envs.SONAR_MAX_MEDIA_PREPROCESSING_BYTES
     if limit > 0 and size_bytes > limit and not is_profiling_media():
-        raise SONARValidationError(
+        raise SonarValidationError(
             f"Video preprocessing exceeds SONAR_MAX_MEDIA_PREPROCESSING_BYTES={limit}.",
             parameter="video",
         )
@@ -490,7 +491,7 @@ class InputProcessingContext:
 
         try:
             output = hf_processor(**data, **allowed_kwargs)
-        except SONARValidationError:
+        except SonarValidationError:
             raise
         except Exception as exc:
             msg = (
@@ -789,7 +790,7 @@ class BaseProcessingInfo:
                     and mm_config.mm_device_do_normalize
                     and _has_non_uint8_pixels(items.get_all())
                 ):
-                    raise SONARValidationError(
+                    raise SonarValidationError(
                         f"You must set `--no-mm-device-do-normalize` to input non-uint8 {modality} arrays or tensors",
                         parameter=modality,
                     )

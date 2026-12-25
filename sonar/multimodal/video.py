@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import math
 from abc import abstractmethod
-from typing import Any, ClassVar, Final, TypeAlias, cast
+from typing import Any, ClassVar, TypeAlias, cast
 
 import numpy as np
 import numpy.typing as npt
@@ -29,7 +29,6 @@ except ImportError:
 
 
 logger = init_logger(__name__)
-DEEPSTREAM_VIDEO_BACKEND: Final = "deepstream"
 
 DecodedFrames: TypeAlias = npt.NDArray | torch.Tensor
 """Decoded video frames: a host `np.ndarray`, or a device `torch.Tensor`
@@ -259,11 +258,11 @@ class VideoBackend(VideoLoader):
             data: Raw video bytes.
             num_frames: Target number of frames to sample (`-1` for all).
             fps: Target FPS for sampling (`-1` for original).
-            max_duration: Maximum duration in seconds — only used by the
+            max_duration: Maximum duration in seconds - only used by the
                 dynamic subclass; ignored here.
             frame_recovery: Enable forward-scan recovery for failed frames.
                 Only honored by the OpenCV codec.
-            backend: Decoding codec — `"opencv"`, `"torchcodec"`,
+            backend: Decoding codec - `"opencv"`, `"torchcodec"`,
                 `"pynvvideocodec"` or `"deepstream"`.
             kwargs: Codec-specific options, validated against and forwarded to
                 `backend`:
@@ -359,32 +358,6 @@ class PyNvVideoCodecVideoBackend(VideoBackend):
             max_duration=max_duration,
             frame_recovery=frame_recovery,
             backend=PYNVVIDEOCODEC_VIDEO_BACKEND,
-            **kwargs,
-        )
-
-
-@VIDEO_LOADER_REGISTRY.register(DEEPSTREAM_VIDEO_BACKEND, requires_gpu=True)
-class DeepStreamVideoBackend(VideoBackend):
-    """Hardware-accelerated video backend using NVIDIA DeepStream."""
-
-    @classmethod
-    def load_bytes(
-        cls,
-        data: bytes,
-        num_frames: int = -1,
-        fps: int = -1,
-        max_duration: int = 300,
-        frame_recovery: bool = False,
-        **kwargs,
-    ) -> tuple[npt.NDArray, dict[str, Any]]:
-        kwargs.pop("backend", None)
-        return super().load_bytes(
-            data,
-            num_frames=num_frames,
-            fps=fps,
-            max_duration=max_duration,
-            frame_recovery=frame_recovery,
-            backend=DEEPSTREAM_VIDEO_BACKEND,
             **kwargs,
         )
 
@@ -1169,7 +1142,7 @@ class GLMGAVideoBackend(VideoBackend):
             backend=backend,
             **kwargs,
         )
-        # Ensure even frame count — matches HF's sample_frames even-padding
+        # Ensure even frame count - matches HF's sample_frames even-padding
         # and _preprocess temporal_patch_size divisibility check.
         if frames.shape[0] & 1:
             charge_frame_copies(1, _frame_nbytes(frames))

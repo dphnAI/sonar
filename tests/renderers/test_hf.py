@@ -58,7 +58,7 @@ assert chatml_jinja_path.exists()
     ],
 )
 def test_reject_request_tokenizer_options(key, value):
-    with pytest.raises(SONARValidationError, match=key) as exc:
+    with pytest.raises(SonarValidationError, match=key) as exc:
         HfRenderer.validate_request_chat_template_kwargs({key: value})
     assert exc.value.parameter == "chat_template_kwargs"
 

@@ -225,7 +225,7 @@ class MultiModalHasher:
     @classmethod
     def hash_kwargs(
         cls,
-        algorithm: MMHasherAlgorithm = "blake3",
+        algorithm: MMHasherAlgorithm,
         /,
         **kwargs: object,
     ) -> str:

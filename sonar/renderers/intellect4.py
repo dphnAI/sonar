@@ -13,7 +13,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from sonar.config import SonarConfig
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.renderers.chat_utils import (
     ChatCompletionMessageParam,
     ConversationMessage,
@@ -120,7 +120,7 @@ class Intellect4Renderer(BaseRenderer[HfTokenizer]):
     ) -> list[int]:
         kwargs = params.chat_template_kwargs
         if params.continue_final_message:
-            raise SONARValidationError("INTELLECT-4 renderer does not support continue_final_message")
+            raise SonarValidationError("INTELLECT-4 renderer does not support continue_final_message")
         try:
             tools = kwargs.get("tools")
             return render_intellect4_messages(
@@ -132,7 +132,7 @@ class Intellect4Renderer(BaseRenderer[HfTokenizer]):
             )
         except (ValueError, TypeError, KeyError) as e:
             # Malformed request content; surface as a request error.
-            raise SONARValidationError(str(e)) from e
+            raise SonarValidationError(str(e)) from e
 
     def render_messages(
         self,

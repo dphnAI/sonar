@@ -53,19 +53,19 @@ class TestNegativeControlWithoutRace:
 
     def test_malicious_sparse_rejected_by_prompt_loader(self, model_config):
         encoded = _encode_tensor(_create_malicious_sparse_tensor())
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             safe_load_prompt_embeds(model_config, encoded)
 
     def test_malicious_sparse_rejected_by_image_loader(self):
         io_handler = ImageEmbeddingMediaIO()
         encoded = _encode_tensor(_create_malicious_sparse_tensor())
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             io_handler.load_base64("", encoded.decode("utf-8"))
 
     def test_malicious_sparse_rejected_by_audio_loader(self):
         io_handler = AudioEmbeddingMediaIO()
         encoded = _encode_tensor(_create_malicious_sparse_tensor())
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             io_handler.load_base64("", encoded.decode("utf-8"))
 
 
@@ -133,7 +133,7 @@ class TestConcurrentRaceProtection:
             try:
                 safe_load_prompt_embeds(model_config, malicious_encoded)
                 bypassed.append(True)
-            except SONARValidationError:
+            except SonarValidationError:
                 rejected.append(True)
 
         with ThreadPoolExecutor(max_workers=num_workers) as pool:
@@ -178,7 +178,7 @@ class TestGlobalFlagRestoration:
         initial = torch.sparse.check_sparse_tensor_invariants.is_enabled()
         malicious_encoded = _encode_tensor(_create_malicious_sparse_tensor())
 
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             safe_load_prompt_embeds(model_config, malicious_encoded)
 
         assert torch.sparse.check_sparse_tensor_invariants.is_enabled() == initial
@@ -189,7 +189,7 @@ class TestGlobalFlagRestoration:
         malicious_encoded = _encode_tensor(_create_malicious_sparse_tensor())
 
         def attempt_load(_):
-            with contextlib.suppress(SONARValidationError):
+            with contextlib.suppress(SonarValidationError):
                 safe_load_prompt_embeds(model_config, malicious_encoded)
 
         with ThreadPoolExecutor(max_workers=4) as pool:
@@ -222,9 +222,9 @@ class TestCrossLoaderLockSharing:
         t2.join(timeout=10)
 
         malicious = _encode_tensor(_create_malicious_sparse_tensor())
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             safe_load_prompt_embeds(model_config, malicious)
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             io_handler.load_base64("", malicious.decode("utf-8"))
 
     def test_all_loaders_use_same_payload_loader(self):

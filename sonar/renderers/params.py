@@ -4,6 +4,7 @@ from dataclasses import dataclass, field, replace
 from itertools import islice
 from typing import TYPE_CHECKING, Any, Literal, TypeVar, cast, get_args, overload
 
+import sonar.envs as envs
 from sonar.exceptions import SonarValidationError
 from sonar.inputs import EmbedsPrompt, TextPrompt, TokensPrompt
 from sonar.logger import init_logger
@@ -717,7 +718,7 @@ def apply_max_tokenize_tokens(
         return tok_params
 
     if tok_params.max_total_tokens is not None and tok_params.max_total_tokens > max_tokenize_tokens:
-        raise SONARValidationError(
+        raise SonarValidationError(
             f"Requested token limit ({tok_params.max_total_tokens}) "
             f"cannot be greater than max_tokenize_tokens={max_tokenize_tokens}.",
             parameter=tok_params.max_total_tokens_param,

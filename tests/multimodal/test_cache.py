@@ -167,7 +167,7 @@ def _compare_caches(
 
     rng = np.random.RandomState(seed)
     all_items = [_dummy_item({"key": item_size_gb}, rng=rng) for _ in range(int(item_capacity / hit_rate))]
-    all_hashes = [MultiModalHasher.hash_kwargs(item=item.get_data()) for item in all_items]
+    all_hashes = [MultiModalHasher.hash_kwargs("blake3", item=item.get_data()) for item in all_items]
 
     prompt_update = PromptInsertion("dummy", [0], [1]).resolve(0)
 
@@ -506,7 +506,7 @@ def test_shm_receiver_handles_prefix_covered_items():
     items arrive at the worker with data=None, while SHM-cached items keep
     their address descriptor. Before the fix the SHM receiver asserted on the
     None item, terminating EngineCore on the second identical request
-    (https://github.com/vllm-project/vllm/issues/54994). The address item must still be resolved and
+    (vllm-project/vllm#54994). The address item must still be resolved and
     acknowledged so the object stays reclaimable.
     """
     sonar_config = SimpleNamespace(
@@ -669,9 +669,9 @@ def test_cache_eviction_lru_cache():
 # This test verifies shared-memory cache eviction behavior across processor (p0)
 # and receiver (p1) caches.
 # Flow summary:
-# 1. Request 1 adds images A, B, C — completely filling the cache.
+# 1. Request 1 adds images A, B, C - completely filling the cache.
 # 2. Request 2 tries to add image_G and image_A, but image_G cannot be added because
-#    cache is full and A is protected from eviction — cache remains unchanged.
+#    cache is full and A is protected from eviction - cache remains unchanged.
 # 3. Request 3 adds image_G, image_H, image_I and image_B
 #    this time, image_A is evicted, freeing 5MB space
 #    and image_G, image_H successfully fits,

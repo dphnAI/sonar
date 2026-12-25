@@ -5,7 +5,7 @@ from typing import cast
 from transformers import PreTrainedTokenizerBase
 
 from sonar.config import SonarConfig
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.renderers.chat_utils import (
     ChatCompletionMessageParam,
     ConversationMessage,
@@ -82,20 +82,20 @@ class Qwen4Renderer(BaseHfRenderer[HfTokenizer]):
         if issubclass(tokenizer_cls, ThreadSafeHFTokenizerMixin):
             tokenizer_cls = cast(type[PreTrainedTokenizerBase], tokenizer_cls.__bases__[0])
         if tokenizer_cls.apply_chat_template is PreTrainedTokenizerBase.apply_chat_template:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 "The qwen4 tokenizer mode requires native chat encoding.",
                 parameter="tokenizer_mode",
             )
 
         kwargs = params.get_apply_chat_template_kwargs()
         if kwargs.pop("chat_template", None) is not None:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 "Qwen4 native chat encoding does not accept a Jinja chat template.",
                 parameter="chat_template",
             )
         kwargs.pop("continue_final_message", None)
         if params.continue_final_message:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 "Qwen4 native chat encoding does not support continuing a final message.",
                 parameter="continue_final_message",
             )

@@ -13,7 +13,7 @@ import torch
 from PIL import Image, TiffImagePlugin, features
 
 import sonar.envs as envs
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.multimodal import image as image_utils
 from sonar.multimodal.hasher import MultiModalHasher
 from sonar.multimodal.image import ALLOWED_IMAGE_FORMATS, open_image
@@ -219,16 +219,16 @@ def test_image_media_io_rejects_oversized_encoded_inputs(tmp_path):
     image_io = ImageMediaIO(max_filesize_mb=1)
     encoded = base64.b64encode(image_bytes).decode()
 
-    with pytest.raises(SONARValidationError, match="max_filesize_mb") as exc_info:
+    with pytest.raises(SonarValidationError, match="max_filesize_mb") as exc_info:
         image_io.load_bytes(image_bytes)
     assert exc_info.value.parameter == "max_filesize_mb"
 
-    with pytest.raises(SONARValidationError, match="max_filesize_mb"):
+    with pytest.raises(SonarValidationError, match="max_filesize_mb"):
         image_io.load_base64("image/png", encoded)
 
     image_path = tmp_path / "oversized.png"
     image_path.write_bytes(image_bytes)
-    with pytest.raises(SONARValidationError, match="max_filesize_mb"):
+    with pytest.raises(SonarValidationError, match="max_filesize_mb"):
         image_io.load_file(image_path)
 
 

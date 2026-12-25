@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-# SPDX-FileCopyrightText: Copyright contributors to the Aphrodite project
 from typing import Any, cast
 
 from openai.types.chat import ChatCompletionFunctionToolParam
@@ -8,6 +7,7 @@ from transformers import PreTrainedTokenizerBase
 
 from sonar.config import SonarConfig
 from sonar.exceptions import SonarValidationError
+from sonar.inputs import TextPrompt, TokensPrompt
 from sonar.multimodal.media.connector import merge_media_io_kwargs
 from sonar.renderers.chat_utils import (
     ChatCompletionMessageParam,
@@ -283,7 +283,7 @@ class KimiK3Renderer(BaseHfRenderer[HfTokenizer]):
             return tokenizer.apply_chat_template(conversation, **kwargs)
         except AssertionError as e:
             # The checkpoint's encoder asserts on request values it rejects.
-            raise SONARValidationError(str(e)) from e
+            raise SonarValidationError(str(e)) from e
 
     def _tokenize_prompt(
         self,

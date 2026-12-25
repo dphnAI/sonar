@@ -14,7 +14,7 @@ from sonar.config import ModelConfig, SonarConfig
 from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
 from sonar.entrypoints.openai.responses.protocol import ResponsesRequest
 from sonar.entrypoints.serve.tokenize.protocol import TokenizeChatRequest
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.renderers.hf import HfRenderer
 from sonar.renderers.params import RawChatParams
 from sonar.renderers.types import ChatTemplateConfig
@@ -231,7 +231,7 @@ class TestReasoningRenderParity:
             messages=render_parity._USER,
             reasoning_effort="none",
         )
-        with pytest.raises(SONARValidationError, match="Harmony does not support") as exc_info:
+        with pytest.raises(SonarValidationError, match="Harmony does not support") as exc_info:
             online_renderer._make_request_with_harmony(request)
         assert exc_info.value.parameter == "reasoning_effort"
 

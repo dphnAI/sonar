@@ -14,7 +14,7 @@ from typing_extensions import override
 from sonar import envs
 from sonar.config import ModelConfig
 from sonar.connections import MediaFetchDeadlineExceededError
-from sonar.exceptions import SONARUnprocessableEntityError, SONARValidationError
+from sonar.exceptions import SonarUnprocessableEntityError, SonarValidationError
 from sonar.multimodal.media import MEDIA_CONNECTOR_REGISTRY, MediaConnector
 from sonar.multimodal.utils import get_load_audio_from_video
 from sonar.renderers.embed_utils import (
@@ -52,7 +52,9 @@ def make_prompt_embeds_placeholder(index: int) -> str:
 _ENABLE_PROMPT_EMBEDS_ERROR: Final[str] = "You must set `--enable-prompt-embeds` to input `prompt_embeds`"
 
 
-def _loads_audio_from_video(model_config: ModelConfig, mm_processor_kwargs: dict[str, Any] | None) -> bool:
+def _loads_audio_from_video(
+    model_config: ModelConfig, mm_processor_kwargs: dict[str, Any] | None
+) -> bool:
     """Whether to add each video's audio track as an audio item, with the request's
     setting taking precedence over the server's."""
     kwargs = mm_processor_kwargs or {}
@@ -272,7 +274,10 @@ class MultiModalContentParser(BaseMultiModalContentParser):
         self._tracker._validate_add("video")
         audio_url = (
             video_url
-            if video_url and _loads_audio_from_video(self._tracker.model_config, self._mm_processor_kwargs)
+            if video_url
+            and _loads_audio_from_video(
+                self._tracker.model_config, self._mm_processor_kwargs
+            )
             else None
         )
         if audio_url is not None:
@@ -294,7 +299,7 @@ class MultiModalContentParser(BaseMultiModalContentParser):
         if audio_url is not None:
             try:
                 audio = self._connector.fetch_audio(audio_url)
-            except SONARUnprocessableEntityError as exc:
+            except SonarUnprocessableEntityError as exc:
                 if isinstance(exc.__cause__, MediaFetchDeadlineExceededError):
                     exc.parameter = "video_url"
                 raise
@@ -373,7 +378,9 @@ class AsyncMultiModalContentParser(BaseMultiModalContentParser):
         if not self.model_config.enable_prompt_embeds:
             raise SonarValidationError(_ENABLE_PROMPT_EMBEDS_ERROR, parameter="prompt_embeds")
 
-        self._tracker.add("prompt_embeds", partial(self._load_prompt_embeds_async, data))
+        self._tracker.add(
+            "prompt_embeds", partial(self._load_prompt_embeds_async, data)
+        )
         self._add_placeholder("prompt_embeds", PROMPT_EMBEDS_PLACEHOLDER_TOKEN)
 
     async def _load_prompt_embeds_async(self, data: str) -> tuple[torch.Tensor, None]:
@@ -501,7 +508,9 @@ class AsyncMultiModalContentParser(BaseMultiModalContentParser):
         self._add_placeholder("video", placeholder)
 
         # `load_audio_from_video` is replacing `use_audio_in_video` in Transformers
-        if video_url and _loads_audio_from_video(self._tracker.model_config, self._mm_processor_kwargs):
+        if video_url and _loads_audio_from_video(
+            self._tracker.model_config, self._mm_processor_kwargs
+        ):
             audio_placeholder = self._tracker.add("audio", partial(self._audio_with_uuid_async, video_url, uuid))
             self._add_placeholder("audio", audio_placeholder)
 

@@ -152,8 +152,8 @@ def _merge_embeds(
             if isinstance(field, MultiModalFlatField) and field.slices:
                 slices = [s if isinstance(s, slice) else s[field.dim] for s in field.slices]
                 if [s.stop - s.start for s in slices] != [item[key].shape[field.dim] for item in data_items]:
-                    raise SONARValidationError(f"Each item's {key} must match the size given by its metadata.")
-    except SONARValidationError:
+                    raise SonarValidationError(f"Each item's {key} must match the size given by its metadata.")
+    except SonarValidationError:
         raise
     except Exception:
         logger.exception("Error when parsing merged embeddings. Falling back to auto-detected fields.")
@@ -334,7 +334,7 @@ class BaseMultiModalItemTracker(ABC, Generic[_T]):
         skip_validation = False
         if mm_config is not None and original_modality.endswith("_embeds"):
             if not mm_config.is_mm_embeds_enabled(input_modality):
-                raise SONARValidationError(
+                raise SonarValidationError(
                     f"`{original_modality}` inputs are disabled via `--limit-mm-per-prompt`",
                     parameter=original_modality,
                 )

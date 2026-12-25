@@ -22,7 +22,7 @@ import torch
 from typing_extensions import override
 
 from sonar import envs
-from sonar.exceptions import ChatTemplateResolutionError, SONARValidationError
+from sonar.exceptions import ChatTemplateResolutionError, SonarValidationError
 from sonar.inputs import EmbedsPrompt, TokensPrompt
 from sonar.inputs.engine import MultiModalInput
 from sonar.logger import init_logger

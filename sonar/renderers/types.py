@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.renderers.params import (
     ChatParams,
     map_reasoning_effort,
@@ -130,7 +130,7 @@ class MultiModalRequestPolicy:
             return
 
         if mm_processor_kwargs:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 "Per-request mm_processor_kwargs are disabled by default because "
                 "they can change multimodal preprocessing resource usage. Start "
                 "the server with --trust-request-mm-kwargs only when clients "
@@ -138,7 +138,7 @@ class MultiModalRequestPolicy:
                 parameter="mm_processor_kwargs",
             )
         if media_io_kwargs:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 "Per-request media_io_kwargs are disabled by default because "
                 "they can change multimodal media loading resource usage. Start "
                 "the server with --trust-request-mm-kwargs only when clients "

@@ -37,7 +37,7 @@ logger = init_logger(__name__)
 def _generate_shm_name() -> str:
     # Fit macOS's 30-character limit without truncating the UUID.
     encoded_uuid = pybase64.urlsafe_b64encode(uuid.uuid4().bytes).decode("ascii")
-    return "sonar_mm_" + encoded_uuid.rstrip("=")
+    return "sonar_" + encoded_uuid.rstrip("=")
 
 
 def _get_default_shm_name() -> str:

@@ -100,8 +100,8 @@ def _unreachable_reason(exc: Exception) -> str:
 
 def _wrap_media_fetch_error(
     url: str, exc: Exception, *, request_field: str = "image_url"
-) -> SONARUnprocessableEntityError | Exception:
-    """Convert media fetch exceptions to SONARUnprocessableEntityError.
+) -> SonarUnprocessableEntityError | Exception:
+    """Convert media fetch exceptions to SonarUnprocessableEntityError.
 
     HTTP error responses (4xx/5xx), malformed URLs, and exceeded media fetch
     deadlines or size limits produce a 422 Unprocessable Entity error.
@@ -113,7 +113,7 @@ def _wrap_media_fetch_error(
     reached. Local resource exhaustion (e.g. EMFILE) is returned as-is.
 
     Returns:
-        SONARUnprocessableEntityError for HTTP error responses, invalid URLs,
+        SonarUnprocessableEntityError for HTTP error responses, invalid URLs,
             exceeded deadlines/size limits, and transient errors whose retries
             are exhausted
         Original exception for local resource exhaustion or other exceptions
@@ -123,14 +123,14 @@ def _wrap_media_fetch_error(
         return exc
 
     if (status_code := extract_http_status_code(exc)) is not None:
-        return SONARUnprocessableEntityError(
+        return SonarUnprocessableEntityError(
             f"Failed to fetch media from URL: HTTP {status_code} error",
             parameter=request_field,
             value=url,
         )
 
     if _is_retryable(exc) and not _is_local_resource_error(exc):
-        return SONARUnprocessableEntityError(
+        return SonarUnprocessableEntityError(
             f"Failed to fetch media from URL: {_unreachable_reason(exc)}",
             parameter=request_field,
             value=url,
@@ -151,7 +151,7 @@ def _wrap_media_fetch_error(
         )
 
     if isinstance(exc, MediaFetchDeadlineExceededError):
-        return SONARUnprocessableEntityError(
+        return SonarUnprocessableEntityError(
             f"Failed to fetch media from URL: {exc}",
             parameter=request_field,
             value=url,
@@ -443,7 +443,7 @@ class MediaConnector:
                     "image_url",
                 )
                 wrapped = _wrap_media_fetch_error(url, e, request_field=request_field)
-                if isinstance(wrapped, SONARUnprocessableEntityError):
+                if isinstance(wrapped, SonarUnprocessableEntityError):
                     raise wrapped from e
                 raise
 

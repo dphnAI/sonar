@@ -29,7 +29,7 @@ from sonar.connections import (
     HTTPResponseSizeExceededError,
     MediaRequestDownloadBudget,
 )
-from sonar.exceptions import SONARUnprocessableEntityError, SONARValidationError
+from sonar.exceptions import SonarUnprocessableEntityError, SonarValidationError
 from sonar.multimodal.image import convert_image_mode
 from sonar.multimodal.inputs import PlaceholderRange
 from sonar.multimodal.media import MediaConnector
@@ -312,11 +312,11 @@ async def test_fetch_image_data_url_enforces_file_size():
     image_url = f"data:image/png;base64,{base64.b64encode(image_bytes).decode()}"
     connector = MediaConnector(media_io_kwargs={"image": {"max_filesize_mb": 1}})
 
-    with pytest.raises(SONARValidationError, match="max_filesize_mb") as exc_info:
+    with pytest.raises(SonarValidationError, match="max_filesize_mb") as exc_info:
         connector.fetch_image(image_url)
     assert exc_info.value.parameter == "max_filesize_mb"
 
-    with pytest.raises(SONARValidationError, match="max_filesize_mb") as exc_info:
+    with pytest.raises(SonarValidationError, match="max_filesize_mb") as exc_info:
         await connector.fetch_image_async(image_url)
     assert exc_info.value.parameter == "max_filesize_mb"
 
@@ -350,11 +350,11 @@ async def test_fetch_image_http_enforces_file_size():
     thread.start()
 
     try:
-        with pytest.raises(SONARValidationError) as exc_info:
+        with pytest.raises(SonarValidationError) as exc_info:
             connector.fetch_image(image_url)
         assert exc_info.value.parameter == "max_filesize_mb"
 
-        with pytest.raises(SONARValidationError) as exc_info:
+        with pytest.raises(SonarValidationError) as exc_info:
             await connector.fetch_image_async(image_url)
         assert exc_info.value.parameter == "max_filesize_mb"
     finally:
@@ -588,14 +588,14 @@ async def test_ssrf_bypass_backslash_in_url(local_asset_server):
     # After the fix the request is made to 127.0.0.1 (the local asset
     # server) using the normalised URL.  The normalised path will be
     # /%5C@example.com/<asset> which won't match any file the server
-    # knows about, so we expect an HTTP error — but crucially NOT a
+    # knows about, so we expect an HTTP error - but crucially NOT a
     # successful fetch from example.com. The local server answers 5xx,
     # which is reported as 422 once the fetch retries are exhausted.
-    with pytest.raises(SONARUnprocessableEntityError) as exc_info:
+    with pytest.raises(SonarUnprocessableEntityError) as exc_info:
         connector.fetch_image(bypass_url)
     assert isinstance(exc_info.value.__cause__, requests.exceptions.HTTPError)
 
-    with pytest.raises(SONARUnprocessableEntityError) as exc_info:
+    with pytest.raises(SonarUnprocessableEntityError) as exc_info:
         await connector.fetch_image_async(bypass_url)
     assert isinstance(exc_info.value.__cause__, aiohttp.ClientResponseError)
 

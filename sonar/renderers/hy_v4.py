@@ -7,7 +7,7 @@ from typing_extensions import override
 from .hf import HfRenderer
 
 if TYPE_CHECKING:
-    from sonar.entrypoints.chat_utils import ChatTemplateContentFormat
+    from sonar.renderers.chat_utils import ChatTemplateContentFormat
 
     from .params import ChatParams
 

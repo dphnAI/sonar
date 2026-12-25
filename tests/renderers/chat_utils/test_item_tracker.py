@@ -8,7 +8,7 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.renderers.chat_utils import AsyncMultiModalItemTracker
 from sonar.renderers.chat_utils.item_tracker import _get_embeds_data
@@ -47,7 +47,7 @@ def test_get_embeds_data_checks_rows_per_item(rows, extra, valid):
         merged = _get_embeds_data("image", items, processor)
         assert merged["image_embeds"].shape == (sum(rows), hidden_size)
     else:
-        with pytest.raises(SONARValidationError, match="image_embeds"):
+        with pytest.raises(SonarValidationError, match="image_embeds"):
             _get_embeds_data("image", items, processor)
 
 

@@ -90,7 +90,7 @@ from enum import StrEnum
 from typing import Any
 
 from sonar.config import SonarConfig
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.renderers.chat_utils import (
     ChatCompletionMessageParam,
     ConversationMessage,
@@ -716,7 +716,7 @@ class CohereRenderer(BaseHfRenderer[HfTokenizer]):
     """
 
     def validate_request_chat_template(self) -> None:
-        raise SONARValidationError(
+        raise SonarValidationError(
             "Cohere tokenizer mode does not support request-supplied chat "
             "templates. Use --chat-template to configure a server template.",
             parameter="chat_template",

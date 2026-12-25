@@ -6,14 +6,14 @@ Pure implementation of Inkling chat rendering, kept deliberately free of
 Sonar imports. It depends only on the `InklingTextTokenizer` protocol
 and speaks OpenAI-style message dicts. If a standalone Inkling
 input-processing library becomes available, this module is the unit to
-swap out — the swap point is marked in `sonar/renderers/inkling.py`.
+swap out - the swap point is marked in `sonar/renderers/inkling.py`.
 
 Multimodal parts follow the contract of Sonar's Inkling multimodal processor
 (`InklingMultiModalProcessor` anchors prompt updates on the bare
 content-kind marker and inserts the per-patch placeholder run itself):
 
-* image parts emit only `<|content_image|>` — no seed placeholder id;
-* audio parts emit `<|content_audio_input|><|audio_end|>` — no seed
+* image parts emit only `<|content_image|>` - no seed placeholder id;
+* audio parts emit `<|content_audio_input|><|audio_end|>` - no seed
   placeholder id between them.
 
 `reasoning_effort` (a float in [0, 0.99], sourced from
@@ -97,7 +97,7 @@ class InklingTextTokenizer(Protocol):
 
 
 # Content-part type spellings that mean image / audio (rendering only
-# needs the kind, not the bytes — the bytes are handled by the MM processor).
+# needs the kind, not the bytes - the bytes are handled by the MM processor).
 _IMAGE_PART_TYPES = frozenset({"image", "input_image", "image_url", "image_pil"})
 _AUDIO_PART_TYPES = frozenset({"audio", "input_audio", "audio_url"})
 

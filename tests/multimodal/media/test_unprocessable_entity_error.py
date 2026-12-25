@@ -20,7 +20,7 @@ from sonar.connections import (
     MediaRequestDownloadSizeExceededError,
 )
 from sonar.entrypoints.serve import create_error_response
-from sonar.exceptions import SonarUnprocessableEntityError
+from sonar.exceptions import SonarClientError, SonarUnprocessableEntityError
 from sonar.multimodal.media import MediaConnector
 
 pytestmark = [pytest.mark.cpu_test, pytest.mark.skip_global_cleanup]
@@ -53,8 +53,8 @@ def status_server() -> Generator[tuple[str, list[str]], None, None]:
         server.server_close()
 
 
-class TestSONARUnprocessableEntityError:
-    """Tests for SONARUnprocessableEntityError exception."""
+class TestSonarUnprocessableEntityError:
+    """Tests for SonarUnprocessableEntityError exception."""
 
     def test_creation(self):
         exc = SonarUnprocessableEntityError("Test error")
@@ -70,9 +70,9 @@ class TestSONARUnprocessableEntityError:
         assert "parameter=image_url" in str(exc)
         assert "value=https://example.com/image.jpg" in str(exc)
 
-    def test_is_value_error_subclass(self):
+    def test_is_client_error_subclass(self):
         exc = SonarUnprocessableEntityError("Test")
-        assert isinstance(exc, ValueError)
+        assert isinstance(exc, SonarClientError)
 
 
 class TestMediaConnectorErrorHandling:
@@ -100,7 +100,7 @@ class TestMediaConnectorErrorHandling:
         url = f"{base_url}/status/{status}"
 
         try:
-            with pytest.raises(SONARUnprocessableEntityError) as exc_info:
+            with pytest.raises(SonarUnprocessableEntityError) as exc_info:
                 if use_async:
                     await connector.fetch_image_async(url)
                 else:
@@ -128,7 +128,7 @@ class TestMediaConnectorErrorHandling:
                 os_error=OSError(-2, "Name or service not known"),
             )
 
-            with pytest.raises(SONARUnprocessableEntityError) as exc_info:
+            with pytest.raises(SonarUnprocessableEntityError) as exc_info:
                 await connector.fetch_image_async("https://nonexistent.example/image.jpg")
 
             assert exc_info.value.parameter == "image_url"
@@ -142,7 +142,7 @@ class TestMediaConnectorErrorHandling:
         with patch.object(connector.connection, "async_get_bytes", new_callable=AsyncMock) as mock_get:
             mock_get.side_effect = aiohttp.ServerTimeoutError("Timeout on reading")
 
-            with pytest.raises(SONARUnprocessableEntityError) as exc_info:
+            with pytest.raises(SonarUnprocessableEntityError) as exc_info:
                 await connector.fetch_image_async("https://example.com/image.jpg")
 
             assert "Request timed out" in str(exc_info.value)
@@ -170,7 +170,7 @@ class TestMediaConnectorErrorHandling:
                 "HTTPConnectionPool(host='10.0.0.5', port=80): Max retries exceeded"
             )
 
-            with pytest.raises(SONARUnprocessableEntityError) as exc_info:
+            with pytest.raises(SonarUnprocessableEntityError) as exc_info:
                 connector.fetch_image("https://example.com/image.jpg")
 
             # The message must not echo the internal host or address.
@@ -186,7 +186,7 @@ class TestMediaConnectorErrorHandling:
         dns_error = requests.exceptions.ConnectionError("Name or service not known")
         with (
             patch.object(requests.Session, "get", side_effect=dns_error) as mock_get,
-            pytest.raises(SONARUnprocessableEntityError) as exc_info,
+            pytest.raises(SonarUnprocessableEntityError) as exc_info,
         ):
             connector.fetch_image("https://nonexistent.example/image.jpg")
 

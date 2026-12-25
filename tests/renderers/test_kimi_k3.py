@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-# SPDX-FileCopyrightText: Copyright contributors to the Aphrodite project
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -177,7 +176,7 @@ def test_apply_chat_template_reports_encoder_assertion_as_validation_error():
     renderer = _make_renderer(AssertingTokenizer([]), model_type="kimi_k31")
     params = ChatParams(chat_template_kwargs={"reasoning_effort": "medium"})
 
-    with pytest.raises(SONARValidationError, match="Unsupported thinking_effort"):
+    with pytest.raises(SonarValidationError, match="Unsupported thinking_effort"):
         renderer._apply_chat_template([{"role": "user", "content": "hi"}], params)
 
 

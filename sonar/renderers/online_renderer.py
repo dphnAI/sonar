@@ -138,9 +138,10 @@ def _reused_prompt_token_ids(
     `kv_transfer_params` so the decode stage can skip re-tokenizing. Removing
     the key keeps the id list out of the engine's sampling metadata.
 
-    Returns None when the request needs rendered prompt text or includes media.
-    Otherwise raises SonarValidationError if the ids are malformed or out of
-    vocabulary.
+    Returns None when the request needs rendered prompt text or includes
+    media, or when neither a transfer connector nor explicit token-id reuse
+    is enabled. Otherwise raises SonarValidationError if the ids are malformed
+    or out of vocabulary.
     """
     kv = getattr(request, "kv_transfer_params", None)
     if not isinstance(kv, dict):
@@ -742,7 +743,7 @@ class OnlineRenderer:
     ) -> ErrorResponse | None:
         try:
             self.renderer.validate_chat_template(request_chat_template, chat_template_kwargs)
-        except SONARValidationError as error:
+        except SonarValidationError as error:
             return self.create_error_response(error)
         return None
 

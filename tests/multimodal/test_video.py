@@ -1629,7 +1629,7 @@ def test_video_backend_handles_edit_list_trimmed_video(
     hides the decode lead-in: the header still counts every physical sample
     while sequential decode only yields the visible frames. Sampling over the
     header count used to collapse such videos to the few indices below the
-    visible count (a single frame for the Qwen loaders) — the loader must
+    visible count (a single frame for the Qwen loaders) - the loader must
     resample over the true stream length instead.
     """
     with monkeypatch.context() as m:
@@ -2065,33 +2065,6 @@ def test_torchcodec_backend_returns_target_frames_not_keyframes():
             119,
             id="molmo2-fps",
         ),
-        # uniform sampling + pyav codec (same frame counts as opencv)
-        pytest.param(
-            "opencv",
-            {"num_frames": 32, "backend": "pyav"},
-            32,
-            id="pyav-num_frames",
-        ),
-        pytest.param("opencv", {"fps": 2, "backend": "pyav"}, 120, id="pyav-fps"),
-        pytest.param(
-            "opencv",
-            {"num_frames": 500, "fps": 2, "backend": "pyav"},
-            120,
-            id="pyav-num_frames_wins_fps",
-        ),
-        # dynamic sampling + pyav codec
-        pytest.param(
-            "opencv_dynamic",
-            {"fps": 1, "max_duration": 60, "backend": "pyav"},
-            60,
-            id="pyav_dynamic-within_max_duration",
-        ),
-        pytest.param(
-            "opencv_dynamic",
-            {"fps": 2, "max_duration": 30, "backend": "pyav"},
-            60,
-            id="pyav_dynamic-exceeds_max_duration",
-        ),
         # glm46v dynamic FPS (1800 frames @ 30fps = 60s)
         # 60s falls in (30, 300] → target_fps=1.0, extract_t = 60*1.0*2 = 120
         pytest.param(
@@ -2127,20 +2100,7 @@ def test_torchcodec_backend_returns_target_frames_not_keyframes():
             60,
             id="torchcodec_dynamic-exceeds_max_duration",
         ),
-        # glm46v dynamic FPS (1800 frames @ 30fps = 60s)
-        # 60s falls in (30, 300] → target_fps=1.0, extract_t = 60*1.0*2 = 120
-        pytest.param(
-            "glm46v",
-            {"backend": "opencv"},
-            120,
-            id="glm46v-60s",
-        ),
-        pytest.param(
-            "glm46v",
-            {"backend": "pyav"},
-            120,
-            id="glm46v-pyav-60s",
-        ),
+        # glm46v dynamic FPS + torchcodec codec
         pytest.param(
             "glm46v",
             {"backend": "torchcodec"},
