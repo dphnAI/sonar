@@ -2,23 +2,24 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Build a `SchedulerOutput` for an exact batch, without the scheduler."""
 
+from array import array
 from dataclasses import dataclass
 
 import numpy as np
 
 from sonar.benchmarks.forward.shapes import BenchCase
 from sonar.sampling_params import SamplingParams
+from sonar.v1.core.kv_cache_utils import resolve_dcp_kv_block_size
 from sonar.v1.core.sched.output import NewRequestData, SchedulerOutput
-from sonar.v1.kv_cache_interface import (
-    CircularBufferSpec,
-    KVCacheSpec,
-    MambaSpec,
-    SlidingWindowSpec,
-    UniformTypeKVCacheSpecs,
+from sonar.v1.core.single_type_kv_cache_manager import (
+    CircularBufferManager,
+    MambaManager,
+    SlidingWindowManager,
 )
+from sonar.v1.kv_cache_interface import KVCacheGroup, KVCacheSpec
 
 
-@dataclass
+@dataclass(slots=True)
 class BenchBatch:
     scheduler_output: SchedulerOutput
     # req_id -> token IDs of the query tokens, in order.
@@ -50,20 +51,19 @@ def kv_block_size(spec: KVCacheSpec, dcp_size: int) -> int:
     return spec.block_size * (dcp_size if spec.dcp_sharded else 1)
 
 
-def _num_blocks(spec: KVCacheSpec, computed: int, kv_len: int, dcp_size: int) -> tuple[int, int]:
+def _num_blocks(group: KVCacheGroup, computed: int, kv_len: int, dcp_size: int) -> tuple[int, int]:
     """Return (leading null blocks, live blocks) for one request."""
-    block_size = kv_block_size(spec, dcp_size)
-    if isinstance(spec, UniformTypeKVCacheSpecs):
-        spec = spec.first_spec
-    if isinstance(spec, MambaSpec):
-        return 0, 1 + spec.num_speculative_blocks
-    if isinstance(spec, CircularBufferSpec):
+    block_size = resolve_dcp_kv_block_size(group, dcp_size)
+    config = group.manager_config
+    if isinstance(config.params, MambaManager.Params):
+        return 0, 1 + config.params.num_speculative_blocks
+    if issubclass(config.manager_cls, CircularBufferManager):
         return 0, 1
     total = -(-kv_len // block_size)
     skipped = 0
-    if isinstance(spec, SlidingWindowSpec):
+    if isinstance(config.params, SlidingWindowManager.Params):
         # Blocks wholly before the window are freed to the null block.
-        skipped = max(0, computed - spec.sliding_window + 1) // block_size
+        skipped = max(0, computed - config.params.sliding_window + 1) // block_size
     return skipped, total - skipped
 
 
@@ -97,7 +97,7 @@ def build_batch(
     replay_start = num_computed_tokens = P - R.
     """
     replay_window = max(
-        (group.kv_cache_spec.prefix_replay_tokens for group in kv_cache_groups),
+        (group.prefix_replay_tokens for group in kv_cache_groups),
         default=0,
     )
     if sampling_params is None:
@@ -114,8 +114,8 @@ def build_batch(
         computed = req.prefix_len - replay
         block_ids = []
         for group, ranges in zip(kv_cache_groups, group_block_ranges):
-            skipped, live = _num_blocks(group.kv_cache_spec, computed, req.kv_len + lookahead, dcp_size)
-            block_ids.append([0] * skipped + list(range(cursor, cursor + live)))
+            skipped, live = _num_blocks(group, computed, req.kv_len + lookahead, dcp_size)
+            block_ids.append(array("i", [0] * skipped + list(range(cursor, cursor + live))))
             ranges.append((cursor, cursor + live))
             cursor += live
         tokens = rng.integers(0, vocab_size, req.kv_len, dtype=np.int64)
@@ -130,7 +130,7 @@ def build_batch(
                 mm_features=[],
                 sampling_params=sampling_params,
                 pooling_params=None,
-                block_ids=tuple(block_ids),
+                packed_block_ids=tuple(block_ids),
                 num_computed_tokens=computed,
                 lora_request=None,
                 replay_start=computed if replay else 0,

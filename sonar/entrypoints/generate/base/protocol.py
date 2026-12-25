@@ -17,13 +17,14 @@ import sonar.envs as envs
 from sonar.config.utils import replace
 from sonar.entrypoints.serve.engine.protocol import OpenAIBaseModel, UsageInfo
 from sonar.exceptions import SonarValidationError
-from sonar.logger import init_logger
 from sonar.renderers.chat_utils import make_tool_call_id
 from sonar.sampling_params import StructuredOutputsParams
 
-logger = init_logger(__name__)
-
 StopParam: TypeAlias = str | Annotated[list[str], Field(max_length=envs.SONAR_MAX_STOP_STRINGS)] | None
+
+StopTokenIdsParam: TypeAlias = Annotated[list[int], Field(max_length=envs.SONAR_MAX_STOP_TOKEN_IDS)] | None
+
+BadWordsParam: TypeAlias = Annotated[list[str], Field(max_length=envs.SONAR_MAX_NUM_BAD_WORDS)] | None
 
 # `top_logprobs` is nullable in the OpenAI spec; null means the same as omitted.
 TopLogprobsParam: TypeAlias = Annotated[
@@ -31,7 +32,7 @@ TopLogprobsParam: TypeAlias = Annotated[
     BeforeValidator(lambda v: 0 if v is None else v, json_schema_input_type=int | None),
 ]
 
-MMPayload: TypeAlias = Literal["tensors", "none"]
+MMPayload: TypeAlias = Literal["tensors", "metadata", "none"]
 
 # Range of a request priority, in the body or the `X-Sonar-Priority` header:
 # int32, the type of `priority` in the Rust frontend.
@@ -58,39 +59,27 @@ def validate_cache_salt(cache_salt: object) -> None:
         )
 
 
+def validate_beam_search_request(data: dict) -> None:
+    """Reject logprob options that beam search does not compute."""
+    if not data.get("use_beam_search"):
+        return
+    if data.get("logprob_token_ids"):
+        raise SonarValidationError(
+            "`logprob_token_ids` is not supported with beam search.",
+            parameter="logprob_token_ids",
+        )
+    if data.get("prompt_logprobs") is not None:
+        raise SonarValidationError(
+            "`prompt_logprobs` is not supported with beam search.",
+            parameter="prompt_logprobs",
+        )
+
+
 def resolve_return_mm_kwargs_alias(data: Any) -> Any:
     """Map the deprecated `return_mm_kwargs=False` onto `mm_payload="none"`."""
     if isinstance(data, dict) and data.get("return_mm_kwargs") is False and "mm_payload" not in data:
         data = {**data, "mm_payload": "none"}
     return data
-
-
-def validate_request_mm_kwargs(
-    *,
-    mm_processor_kwargs: dict[str, Any] | None,
-    media_io_kwargs: dict[str, dict[str, Any]] | None,
-    trust_request_mm_kwargs: bool,
-) -> None:
-    """Reject untrusted per-request multimodal kwarg overrides."""
-    if trust_request_mm_kwargs:
-        return
-
-    if mm_processor_kwargs:
-        raise SonarValidationError(
-            "Per-request mm_processor_kwargs are disabled by default because "
-            "they can change multimodal preprocessing resource usage. Start "
-            "the server with --trust-request-mm-kwargs only when clients "
-            "are trusted.",
-            parameter="mm_processor_kwargs",
-        )
-    if media_io_kwargs:
-        raise SonarValidationError(
-            "Per-request media_io_kwargs are disabled by default because "
-            "they can change multimodal media loading resource usage. Start "
-            "the server with --trust-request-mm-kwargs only when clients "
-            "are trusted.",
-            parameter="media_io_kwargs",
-        )
 
 
 class SpeculativeDecodingMetrics(OpenAIBaseModel):
@@ -110,13 +99,16 @@ class SpeculativeDecodingMetrics(OpenAIBaseModel):
     num_accepted_draft_tokens: int
     num_draft_tokens: int
     num_spec_tokens: int
+    num_verified_draft_tokens: int
     # Ordered per-verify-step arrays; populated only at the `detailed` level.
     per_step_accepted: list[int] | None = None
     per_step_drafted: list[int] | None = None
+    per_step_verified: list[int] | None = None
 
 
 class PerRequestMetrics(OpenAIBaseModel):
     time_to_first_token_ms: float | None = None
+    time_to_first_content_token_ms: float | None = None
     generation_time_ms: float | None = None
     queue_time_ms: float | None = None
     mean_itl_ms: float | None = None

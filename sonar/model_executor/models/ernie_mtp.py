@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 # Copyright 2025 The Baidu team.
-# Copyright 2023 The vLLM team.
+# Copyright 2023 The Sonar team.
 # Copyright 2022 EleutherAI and the HuggingFace Inc. team. All rights reserved.
 #
 # This code is based on EleutherAI's GPT-NeoX library and the GPT-NeoX
@@ -37,7 +37,7 @@ from sonar.model_executor.layers.vocab_parallel_embedding import (
 )
 from sonar.sequence import IntermediateTensors
 
-from .llama import LlamaDecoderLayer
+from .ernie45_moe import Ernie4_5_MoeDecoderLayer
 from .utils import AutoWeightsLoader, WeightsMapper, maybe_prefix
 
 
@@ -53,7 +53,12 @@ class ErnieMultiTokenPredictorLayer(nn.Module):
         self.mtp_emb_norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.mtp_hidden_norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.mtp_linear_proj = nn.Linear(config.hidden_size * 2, config.hidden_size, bias=False)
-        self.mtp_block = LlamaDecoderLayer(sonar_config, prefix)
+        self.mtp_block = Ernie4_5_MoeDecoderLayer(
+            config=config,
+            cache_config=sonar_config.cache_config,
+            quant_config=sonar_config.quant_config,
+            prefix=prefix,
+        )
 
     def forward(
         self,
@@ -100,6 +105,7 @@ class ErnieMultiTokenPredictor(nn.Module):
         self.embed_tokens = VocabParallelEmbedding(
             config.vocab_size,
             config.hidden_size,
+            prefix=maybe_prefix(prefix, "embed_tokens"),
         )
         self.logits_processor = LogitsProcessor(config.vocab_size)
 

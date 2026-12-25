@@ -16,7 +16,7 @@ from sonar.v1.attention.backend import (
     CommonAttentionMetadata,
     MultipleOf,
 )
-from sonar.v1.kv_cache_interface import CircularBufferSpec, KVCacheLayout
+from sonar.v1.kv_cache_interface import KVCacheLayout, MLAAttentionSpec
 
 MAIN_BLOCK_SIZE = 256
 SWA_BLOCK_SIZE = 128
@@ -184,7 +184,9 @@ class DeepseekV41B12xMetadataBuilder(AttentionMetadataBuilder[DeepseekV41B12xMet
         self.requests = sonar_config.scheduler_config.max_num_seqs
         self.ratio = int(kv_cache_spec.tokens_per_state)
         self.page = int(kv_cache_spec.num_states)
-        self.circular = isinstance(kv_cache_spec, CircularBufferSpec)
+        # Only compressor rings use plain AttentionSpec; byte-record attention
+        # caches use MLAAttentionSpec. Scheduling policy is no longer in the spec.
+        self.circular = not isinstance(kv_cache_spec, MLAAttentionSpec)
         if self.ratio not in (1, 2) or self.page <= 0:
             raise ValueError("V4.1 metadata requires ratio1/2 and nonempty pages")
 

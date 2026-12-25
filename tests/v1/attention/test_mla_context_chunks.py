@@ -15,14 +15,28 @@ import pytest
 import torch
 
 import sonar.utils.gpu_sync_debug as gsd
+from sonar.config import (
+    CacheConfig,
+    DeviceConfig,
+    ParallelConfig,
+    SchedulerConfig,
+    SonarConfig,
+)
 from sonar.model_executor.layers.attention.mla_attention import (
+    accumulate_mla_context_chunk,
     build_mla_chunked_context_metadata,
     init_mla_context_partial,
     reorg_kvcache,
 )
 from sonar.model_executor.layers.attention.sparse_mla_attention import (
+    SparseMLACommonMetadata,
     SparseMLACommonMetadataBuilder,
 )
+from sonar.platforms import current_platform
+from sonar.utils.torch_utils import set_random_seed
+from sonar.v1.attention.backend import CommonAttentionMetadata
+from sonar.v1.attention.ops.merge_attn_states import _merge_attn_states_torch
+from sonar.v1.kv_cache_interface import MLAAttentionSpec
 
 BLOCK_SIZE = 16
 
@@ -57,6 +71,7 @@ def test_sparse_context_lengths_do_not_force_gpu_sync(monkeypatch):
     """Sparse MLA must pin computed context lengths before the H2D copy."""
     builder = SimpleNamespace(
         _context_lens_cpu=torch.empty(2, dtype=torch.int32, pin_memory=True),
+        _align_chunked_context_indptr=False,
         chunked_prefill_workspace=torch.empty((2048, 1)),
         chunked_prefill_workspace_size=1024,
         kv_cache_spec=SimpleNamespace(block_size=BLOCK_SIZE),
@@ -85,48 +100,129 @@ def test_sparse_context_lengths_do_not_force_gpu_sync(monkeypatch):
     assert metadata.context_lens.tolist() == [2048, 320]
 
 
-def test_sparse_context_lengths_cover_both_pcp_rows(monkeypatch):
-    from sonar.model_executor.layers.attention import sparse_mla_attention as sparse_mla
-
-    config = SimpleNamespace(
-        model_config=SimpleNamespace(
-            dtype=torch.float32,
+@pytest.mark.parametrize("pcp_world_size", [1, 2, 4])
+def test_sparse_context_lengths_pcp_preallocation(pcp_world_size: int):
+    """Zigzag PCP preallocates _context_lens_cpu to 2 * max_num_seqs in __init__."""
+    max_num_seqs = 4
+    sonar_config = SonarConfig(
+        cache_config=CacheConfig(block_size=BLOCK_SIZE),
+        device_config=DeviceConfig(device="cpu"),
+        parallel_config=ParallelConfig(
+            prefill_context_parallel_size=pcp_world_size,
+            distributed_executor_backend="mp",
+        ),
+        scheduler_config=SchedulerConfig(
+            max_num_seqs=max_num_seqs,
+            max_num_batched_tokens=256,
             max_model_len=256,
-            hf_text_config=SimpleNamespace(index_topk=8),
-            model_arch_config=SimpleNamespace(total_num_attention_heads=1),
-        ),
-        scheduler_config=SimpleNamespace(max_num_seqs=2, max_num_batched_tokens=32),
-        cache_config=SimpleNamespace(block_size=BLOCK_SIZE, cache_dtype="auto"),
-        parallel_config=SimpleNamespace(
-            prefill_context_parallel_size=2,
-            decode_context_parallel_size=1,
-            cp_kv_cache_interleave_size=1,
-        ),
-        compilation_config=SimpleNamespace(
-            static_forward_context={"layer": SimpleNamespace(prefill_backend=None, use_shardq=False)}
+            is_encoder_decoder=False,
         ),
     )
-    monkeypatch.setattr(sparse_mla, "PIN_MEMORY", False)
-    monkeypatch.setattr(sparse_mla, "get_dcp_group", lambda: SimpleNamespace(world_size=1))
-    monkeypatch.setattr(
-        sparse_mla,
-        "get_mla_dims",
-        lambda _: SimpleNamespace(kv_lora_rank=8, qk_nope_head_dim=8, qk_rope_head_dim=0, v_head_dim=8),
+    sonar_config.model_config = SimpleNamespace(  # type: ignore[assignment]
+        dtype=torch.bfloat16,
+        max_model_len=256,
+        hf_text_config=SimpleNamespace(
+            index_topk=128,
+            kv_lora_rank=16,
+            qk_nope_head_dim=16,
+            qk_rope_head_dim=8,
+            v_head_dim=16,
+        ),
+        model_arch_config=SimpleNamespace(total_num_attention_heads=4),
     )
-    builder: SparseMLACommonMetadataBuilder = SparseMLACommonMetadataBuilder(
-        SimpleNamespace(block_size=BLOCK_SIZE), ["layer"], config, torch.device("cpu")
+    sonar_config.compilation_config.static_forward_context["layer"] = SimpleNamespace(  # type: ignore[assignment]
+        prefill_backend=None,
+        kv_cache_dtype="auto",
+        impl=SimpleNamespace(masked_mha_available=False),
+        get_attn_backend=lambda: SimpleNamespace(get_name=lambda: "FLASHMLA_SPARSE"),
+        use_shardq=False,
     )
-    common = SimpleNamespace(
-        seq_lens_cpu_upper_bound=torch.tensor([34, 51, 68, 85], dtype=torch.int32),
-        query_start_loc_cpu=torch.tensor([0, 2, 5, 9, 14], dtype=torch.int32),
+    kv_cache_spec = MLAAttentionSpec(
+        block_size=BLOCK_SIZE,
+        num_kv_heads=1,
+        head_size=24,
+        dtype=torch.bfloat16,
     )
-    with warnings.catch_warnings():
-        warnings.simplefilter("error", UserWarning)
-        metadata = builder._build_chunked_context_fields(
-            common, num_decodes=0, num_prefills=4, prefill_query_lens_cpu=torch.tensor([2, 3, 4, 5])
+
+    builder: SparseMLACommonMetadataBuilder[SparseMLACommonMetadata] = SparseMLACommonMetadataBuilder(
+        kv_cache_spec,
+        ["layer"],
+        sonar_config,
+        torch.device("cpu"),
+    )
+
+    expected_capacity = max_num_seqs if pcp_world_size == 1 else 2 * max_num_seqs
+    assert builder._context_lens_cpu.shape == (expected_capacity,)
+
+    if pcp_world_size > 1:
+        num_prefills = 2 * max_num_seqs
+        initial_ptr = builder._context_lens_cpu.data_ptr()
+        expected_context_lens = [BLOCK_SIZE * (i + 1) for i in range(num_prefills)]
+        query_len = 4
+        seq_lens = torch.tensor([c + query_len for c in expected_context_lens], dtype=torch.int32)
+        query_start_loc = torch.arange(0, (num_prefills + 1) * query_len, query_len, dtype=torch.int32)
+        common_metadata = CommonAttentionMetadata(
+            query_start_loc=query_start_loc,
+            query_start_loc_cpu=query_start_loc,
+            seq_lens=seq_lens,
+            seq_lens_cpu_upper_bound=seq_lens,
+            num_reqs=num_prefills,
+            num_actual_tokens=num_prefills * query_len,
+            max_query_len=query_len,
+            max_seq_len=int(seq_lens[-1].item()),
+            block_table_tensor=torch.zeros((num_prefills, 1), dtype=torch.int32),
+            slot_mapping=torch.arange(num_prefills * query_len, dtype=torch.int64),
         )
-    assert metadata is not None
-    assert metadata.context_lens.tolist() == [32, 48, 64, 80]
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            metadata = builder._build_chunked_context_fields(
+                common_metadata,
+                num_decodes=0,
+                num_prefills=num_prefills,
+                prefill_query_lens_cpu=torch.full((num_prefills,), query_len, dtype=torch.int32),
+            )
+        assert not [w for w in caught if "resized" in str(w.message)]
+        assert builder._context_lens_cpu.data_ptr() == initial_ptr
+        assert metadata is not None
+        assert metadata.context_lens.tolist() == expected_context_lens
+
+
+@pytest.mark.parametrize("pcp_partitioned", [False, True])
+def test_sparse_mla_builder_propagates_pcp_partitioned(pcp_partitioned: bool):
+    """SparseMLACommonMetadataBuilder must forward pcp_partitioned to metadata."""
+    builder = object.__new__(SparseMLACommonMetadataBuilder)
+    builder.metadata_cls = SparseMLACommonMetadata
+    builder.reorder_batch_threshold = None
+    builder.use_pcp = True
+    builder.use_shardq = False
+    builder.dcp_shardq = None
+    builder._prefill_backend = None
+    builder.sonar_config = SimpleNamespace(attention_config=SimpleNamespace(hisparse_config=None))
+    builder.kv_cache_spec = SimpleNamespace(block_size=BLOCK_SIZE)
+    builder.topk_tokens = 128
+    builder.cp_kv_cache_interleave_size = 1
+    builder.device = torch.device("cpu")
+    builder._build_req_id_per_token = lambda _: torch.zeros(4, dtype=torch.int32)
+    builder._build_prefill_fields = lambda *_: (
+        torch.tensor([0, 4], dtype=torch.int32),
+        4,
+        torch.tensor([4], dtype=torch.int32),
+    )
+
+    common_attn_metadata = SimpleNamespace(
+        num_reqs=1,
+        max_query_len=4,
+        max_seq_len=4,
+        num_actual_tokens=4,
+        query_start_loc=torch.tensor([0, 4], dtype=torch.int32),
+        query_start_loc_cpu=torch.tensor([0, 4], dtype=torch.int32),
+        slot_mapping=torch.arange(4, dtype=torch.int64),
+        block_table_tensor=torch.zeros((1, 1), dtype=torch.int32),
+        seq_lens=torch.tensor([4], dtype=torch.int32),
+        pcp_partitioned=pcp_partitioned,
+    )
+    metadata = builder.build(common_prefix_len=0, common_attn_metadata=common_attn_metadata)
+    assert metadata.pcp_partitioned is pcp_partitioned
 
 
 @pytest.mark.parametrize(
@@ -219,6 +315,63 @@ def test_continuation_is_confined_to_a_chunks_first_request():
         assert chunk.query_start_loc.tolist() == [
             offset - chunk.token_slice.start for offset in query_start_loc[request_start : request_end + 1]
         ]
+
+
+@pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="CUDA/ROCm only")
+def test_continuation_merge_matches_an_out_of_place_merge():
+    """A continuation chunk merges into the running partial in place.
+
+    With V padded to the 192-wide qk head dim, 16 heads put head 5 across two
+    thread blocks of the native merge kernel, so one block can read the lse
+    another block already merged.
+    """
+    query_lens = [32, 32, 32]
+    metadata = build_chunked_context([768, 512, 512], query_lens, 1024)
+    assert metadata is not None
+    first, second = metadata.chunks
+    assert second.is_continuation
+    num_tokens, num_heads, head_size = sum(query_lens), 16, 192
+    device = torch.device(current_platform.device_type)
+
+    def random_partial(chunk):
+        chunk_tokens = chunk.token_slice.stop - chunk.token_slice.start
+        out = torch.randn(chunk_tokens, num_heads, head_size, dtype=torch.bfloat16, device=device)
+        return out, torch.randn(num_heads, chunk_tokens, device=device)
+
+    set_random_seed(0)
+    first_out, first_lse = random_partial(first)
+    second_out, second_lse = random_partial(second)
+    merged = slice(second.token_slice.start, second.continuation_token_end)
+    num_merged = merged.stop - merged.start
+    expected = torch.empty(num_tokens, num_heads, head_size, dtype=torch.bfloat16, device=device)
+    expected_lse = torch.empty(num_heads, num_tokens, device=device)
+    expected[first.token_slice] = first_out
+    expected_lse[:, first.token_slice] = first_lse
+    _merge_attn_states_torch(
+        expected[merged],
+        expected[merged].clone(),
+        expected_lse[:, merged].clone(),
+        second_out[:num_merged],
+        second_lse[:, :num_merged],
+        expected_lse[:, merged],
+    )
+    expected[merged.stop : second.token_slice.stop] = second_out[num_merged:]
+    expected_lse[:, merged.stop : second.token_slice.stop] = second_lse[:, num_merged:]
+
+    # A busy side stream staggers the merge kernel's thread blocks, which
+    # exposes the race.
+    side_stream = torch.cuda.Stream()
+    busy = torch.randn(8192, 8192, dtype=torch.bfloat16, device=device)
+    for _ in range(20):
+        output, output_lse = init_mla_context_partial(metadata, first_out, first_lse, num_tokens=num_tokens)
+        accumulate_mla_context_chunk(first, first_out, first_lse, output, output_lse)
+        torch.accelerator.synchronize()
+        with torch.cuda.stream(side_stream):
+            busy @ busy
+        accumulate_mla_context_chunk(second, second_out, second_lse, output, output_lse)
+        torch.accelerator.synchronize()
+        torch.testing.assert_close(output, expected)
+        torch.testing.assert_close(output_lse, expected_lse)
 
 
 def test_tail_splitting_minimizes_chunks():

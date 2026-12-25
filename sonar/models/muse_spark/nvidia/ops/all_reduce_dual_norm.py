@@ -266,6 +266,8 @@ class AllReduceDualNorm(LLColumnGather):
         self._mailbox = to_cute(self.state.contribution_mailbox.tensor.flatten(), 16)
         self._mailbox_multicast = Int64(self.state.contribution_mailbox.multicast_address)
         self._stage_state = to_cute(self.state.stage_state, 4)
+        # Read by LLColumnGather._publish(), no push_plane in mailbox mode.
+        self._half_elements = Int64(0)  # unref: ignore[unused-attribute]
         self._publisher = compile_shared_only_publish(
             hidden=hidden_size,
             tp=tp_size,
@@ -314,15 +316,6 @@ class AllReduceDualNorm(LLColumnGather):
             make_fake_compact_tensor(Int32, (2,), assumed_align=4),
             Int32(self.capacity_m),
             current_cu_stream(),
-        )
-
-    def fits(self, partial: torch.Tensor) -> bool:
-        return (
-            partial.dim() == 2
-            and 1 <= partial.shape[0] <= self.capacity_m
-            and partial.shape[1] == self.hidden_size
-            and partial.dtype == torch.bfloat16
-            and partial.is_contiguous()
         )
 
     def __call__(

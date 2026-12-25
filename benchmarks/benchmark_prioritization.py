@@ -3,7 +3,6 @@
 """Benchmark offline prioritization."""
 
 import argparse
-import dataclasses
 import json
 import random
 import time
@@ -74,7 +73,7 @@ def run_sonar(
 ) -> float:
     from sonar import LLM, SamplingParams
 
-    llm = LLM(**dataclasses.asdict(engine_args))
+    llm = LLM.from_engine_args(engine_args)
 
     assert all(llm.llm_engine.model_config.max_model_len >= (request[1] + request[2]) for request in requests), (
         "Please ensure that max_model_len is greater than the sum of input_len and output_len for all requests."

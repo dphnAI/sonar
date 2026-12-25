@@ -322,41 +322,6 @@ impl WireNdArray {
         let bytes = self.data.as_raw_view()?;
         Some(bytes.chunks_exact(4).map(|c| decode(c.try_into().unwrap())).collect())
     }
-
-    /// The values of an inline floating-point array, widened to `f64`, like
-    /// Python's `tensor.tolist()`.
-    pub fn to_f64_vec(&self) -> Option<Vec<f64>> {
-        fn decode<const N: usize>(
-            bytes: &[u8],
-            endianness: Endianness,
-            from: impl Fn([u8; N]) -> f64,
-        ) -> Vec<f64> {
-            bytes
-                .chunks_exact(N)
-                .map(|chunk| {
-                    let mut raw: [u8; N] = chunk.try_into().unwrap();
-                    let big = match endianness {
-                        Endianness::Big => true,
-                        Endianness::Little => false,
-                        Endianness::Native => cfg!(target_endian = "big"),
-                    };
-                    if big {
-                        raw.reverse();
-                    }
-                    from(raw)
-                })
-                .collect()
-        }
-        let bytes = self.data.as_raw_view()?;
-        let endianness = self.dtype.endianness;
-        Some(match self.dtype.scalar {
-            TensorDtype::F64 => decode(bytes, endianness, f64::from_le_bytes),
-            TensorDtype::F32 => decode(bytes, endianness, |raw| f32::from_le_bytes(raw).into()),
-            TensorDtype::F16 => decode(bytes, endianness, |raw| f16::from_le_bytes(raw).into()),
-            TensorDtype::Bf16 => decode(bytes, endianness, |raw| bf16::from_le_bytes(raw).into()),
-            _ => return None,
-        })
-    }
 }
 
 /// Python array/tensor payload reference inside [`WireNdArray`].
@@ -377,6 +342,24 @@ pub enum WireArrayData {
 }
 
 impl WireTensor {
+    /// Decode an inline floating-point tensor into float32 values.
+    pub fn to_f32_vec(&self) -> Result<Vec<f32>, String> {
+        self.validate_inline()?;
+        let data = self.data.as_raw_view().expect("validated inline tensor");
+        let decode: fn(&[u8]) -> f32 = match self.dtype {
+            TensorDtype::F32 => |b| f32::from_ne_bytes(b.try_into().unwrap()),
+            TensorDtype::F16 => |b| f16::from_ne_bytes(b.try_into().unwrap()).to_f32(),
+            TensorDtype::Bf16 => |b| bf16::from_ne_bytes(b.try_into().unwrap()).to_f32(),
+            dtype => {
+                return Err(format!(
+                    "expected a floating-point tensor, got {}",
+                    dtype.as_str()
+                ));
+            }
+        };
+        Ok(data.chunks_exact(self.dtype.element_size()).map(decode).collect())
+    }
+
     /// Validate the shape and storage of an inline tensor.
     pub fn validate_inline(&self) -> Result<(), String> {
         let expected = self
@@ -531,7 +514,21 @@ mod tests {
         assert_eq!(array.dtype, NumpyDtype::native(TensorDtype::F32));
         let bytes = rmp_serde::to_vec_named(&array).unwrap();
         let wire: Value = rmp_serde::from_slice(&bytes).unwrap();
-        assert_eq!(wire.as_array().unwrap()[0], Value::from("=f4"));
+        // Native byte order is spelled as the plain name, which a tensor
+        // reads too: Python sends tensor fields this way.
+        assert_eq!(wire.as_array().unwrap()[0], Value::from("float32"));
+        let tensor: WireTensor = rmp_serde::from_slice(&bytes).unwrap();
+        assert_eq!(tensor.dtype, TensorDtype::F32);
+
+        // An explicit byte order is a NumPy descriptor only.
+        let array = WireNdArray::from_raw_bytes(
+            NumpyDtype::little(TensorDtype::F32),
+            vec![1],
+            Bytes::from_static(&[0; 4]),
+        );
+        let bytes = rmp_serde::to_vec_named(&array).unwrap();
+        let wire: Value = rmp_serde::from_slice(&bytes).unwrap();
+        assert_eq!(wire.as_array().unwrap()[0], Value::from("<f4"));
         assert!(rmp_serde::from_slice::<WireTensor>(&bytes).is_err());
     }
 
@@ -602,6 +599,21 @@ mod tests {
     fn constructors_validate_shape_product() {
         let err = WireTensor::from_f32(vec![2, 2], vec![1.0, 2.0]).unwrap_err();
         assert!(err.contains("does not match shape"));
+    }
+
+    #[test]
+    fn floating_point_tensors_decode_to_f32() {
+        let f32_tensor = WireTensor::from_f32(vec![2], vec![1.0, -2.5]).unwrap();
+        assert_eq!(f32_tensor.to_f32_vec().unwrap(), vec![1.0, -2.5]);
+
+        let f16_tensor =
+            WireTensor::from_f16(vec![2], vec![f16::from_f32(1.0), f16::from_f32(-2.5)]).unwrap();
+        assert_eq!(f16_tensor.to_f32_vec().unwrap(), vec![1.0, -2.5]);
+
+        let bf16_tensor =
+            WireTensor::from_bf16(vec![2], vec![bf16::from_f32(1.0), bf16::from_f32(-2.5)])
+                .unwrap();
+        assert_eq!(bf16_tensor.to_f32_vec().unwrap(), vec![1.0, -2.5]);
     }
 
     #[test]

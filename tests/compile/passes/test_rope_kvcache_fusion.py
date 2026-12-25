@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+import itertools
+
 import pytest
 import torch
 from torch._higher_order_ops import auto_functionalized
@@ -8,7 +10,6 @@ from torch._higher_order_ops import auto_functionalized
 import sonar.config
 from sonar._aiter_ops import is_aiter_found_and_supported, rocm_aiter_ops
 from sonar.compilation.passes.fusion import rope_kvcache_fusion
-from sonar.compilation.passes.fusion.matcher_utils import ROTARY_OP
 from sonar.compilation.passes.fusion.rope_kvcache_fusion import RopeKVCacheFusionPass
 from sonar.compilation.passes.utility.noop_elimination import NoOpEliminationPass
 from sonar.compilation.passes.utility.post_cleanup import PostCleanupPass
@@ -38,7 +39,7 @@ from sonar.v1.attention.backend import (
 )
 from sonar.v1.attention.backends.registry import AttentionBackendEnum
 from sonar.v1.kv_cache_interface import (
-    FullAttentionSpec,
+    AttentionSpec,
     KVCacheLayout,
 )
 from tests.compile.backend import TestBackend
@@ -48,7 +49,6 @@ from tests.v1.attention.utils import (
     dense_kv_cache_views,
 )
 
-INDEX_SELECT_OP = torch.ops.aten.index.Tensor
 SONAR_UNIFIED_KV_CACHE_UPDATE_OP = torch.ops.sonar.unified_kv_cache_update
 FP8_DTYPE = current_platform.fp8_dtype()
 
@@ -77,9 +77,10 @@ def test_kv_cache_update_ops_fake_tensor_metadata(monkeypatch: pytest.MonkeyPatc
     )
     runtime_output = rope_kvcache_fusion.fused_rope_and_unified_kv_cache_update_impl(*args)
     fake_output = rope_kvcache_fusion.fused_rope_and_unified_kv_cache_update_fake(*args)
-    assert runtime_output.shape == fake_output.shape
-    assert runtime_output.dtype == fake_output.dtype
-    assert runtime_output.device == fake_output.device
+    for runtime_tensor, fake_tensor in zip(runtime_output, fake_output):
+        assert runtime_tensor.shape == fake_tensor.shape
+        assert runtime_tensor.dtype == fake_tensor.dtype
+        assert runtime_tensor.device == fake_tensor.device
 
 
 def test_rope_kvcache_fusion_default_keeps_large_ranges_unfused():
@@ -108,6 +109,7 @@ class QKRoPEKVCacheTestModel(torch.nn.Module):
         dtype: torch.dtype,
         device: torch.device,
         prefix: str = "model.layers.0.self_attn.attn",
+        rotary_dim: int | None = None,
     ):
         super().__init__()
         self.num_heads = num_heads
@@ -123,15 +125,12 @@ class QKRoPEKVCacheTestModel(torch.nn.Module):
 
         self.rotary_emb = RotaryEmbedding(
             head_size,
-            rotary_dim=head_size,
+            rotary_dim=rotary_dim or head_size,
             max_position_embeddings=4096,
             base=10000,
             is_neox_style=is_neox,
             dtype=self.dtype,
         )
-
-        # Whether to check for the RoPE custom op or component index_select
-        self.enable_rope_custom_op = self.rotary_emb.enabled()
 
         # Register layer metadata for the fusion pass via Attention.
         self.attn = Attention(
@@ -157,7 +156,7 @@ class QKRoPEKVCacheTestModel(torch.nn.Module):
         # Mirror the worker spec-collection loop: the backend publishes its
         # packing (e.g. ROCM_ATTN's separate K/V head groups).
         self.kv_cache_spec = self.attn_backend.customize_spec(
-            FullAttentionSpec(
+            AttentionSpec(
                 block_size=self.block_size,
                 num_kv_heads=self.num_kv_heads,
                 head_size=self.head_size,
@@ -205,9 +204,9 @@ class QKRoPEKVCacheTestModel(torch.nn.Module):
         )[0]
 
         # Build attn metadata
-        attn_metadata = self.builder.build(common_prefix_len=0, common_attn_metadata=common_attn_metadata)
+        self.builder.build(common_prefix_len=0, common_attn_metadata=common_attn_metadata)
 
-        return attn_metadata
+        return common_attn_metadata
 
     def forward(
         self, qkv: torch.Tensor, positions: torch.Tensor
@@ -225,14 +224,7 @@ class QKRoPEKVCacheTestModel(torch.nn.Module):
         return q, k, v, kv_cache_dummy_dep
 
     def ops_in_model_before(self) -> list[torch._ops.OpOverload]:
-        ops = []
-        if self.enable_rope_custom_op:
-            if rocm_aiter_ops.is_triton_rotary_embed_enabled():
-                ops.append(torch.ops.sonar.rocm_aiter_triton_rotary_embedding.default)
-            else:
-                ops.append(ROTARY_OP)
-        else:
-            ops.append(INDEX_SELECT_OP)
+        ops = [torch.ops.sonar_ir.rotary_embedding.default]
         ops.append(torch.ops.sonar.unified_kv_cache_update.default)
         return ops
 
@@ -268,14 +260,7 @@ class QKRoPEStaticQKVCacheTestModel(QKRoPEKVCacheTestModel):
         return q, k, v, kv_cache_dummy_dep
 
     def ops_in_model_before(self) -> list[torch._ops.OpOverload]:
-        ops = []
-        if self.enable_rope_custom_op:
-            if rocm_aiter_ops.is_triton_rotary_embed_enabled():
-                ops.append(torch.ops.sonar.rocm_aiter_triton_rotary_embedding.default)
-            else:
-                ops.append(ROTARY_OP)
-        else:
-            ops.append(INDEX_SELECT_OP)
+        ops = [torch.ops.sonar_ir.rotary_embedding.default]
         ops.append(torch.ops.sonar.unified_kv_cache_update.default)
         return ops
 
@@ -292,14 +277,21 @@ class QKRoPEStaticQKVCacheTestModel(QKRoPEKVCacheTestModel):
         AttentionBackendEnum.ROCM_AITER_FA,
     ],
 )
-@pytest.mark.parametrize("enable_rope_custom_op", [True])  # [True, False])
-@pytest.mark.parametrize("enable_aiter_triton_rope", [True, False])
 @pytest.mark.parametrize("num_heads", [64])
 @pytest.mark.parametrize("num_kv_heads", [8])
 @pytest.mark.parametrize("head_size", [64])
 @pytest.mark.parametrize("block_size", [16])
-@pytest.mark.parametrize("is_neox", [True, False])
 @pytest.mark.parametrize("dtype", [torch.bfloat16])
+# Fused RoPE+KV-cache kernels only rotate whole heads; partial rotary stays unfused.
+# That rejection depends only on the cos/sin cache width, so partial rotary runs
+# with one set of RoPE flags instead of every combination.
+@pytest.mark.parametrize(
+    "enable_rope_custom_op, enable_aiter_triton_rope, is_neox, rotary_ratio",
+    [
+        *(pytest.param(*flags, 1.0) for flags in itertools.product([True, False], repeat=3)),
+        pytest.param(True, True, True, 0.5, id="partial_rotary"),
+    ],
+)
 @pytest.mark.parametrize("kv_cache_dtype", ["auto", "fp8"])
 # ROCM_ATTN layers switched to the interleaved V cache (by the QK-norm fusion)
 # must still get the same cache from the fused op as from the unfused write.
@@ -320,6 +312,7 @@ def test_rope_kvcache_fusion(
     dtype: torch.dtype,
     kv_cache_dtype: CacheDType,
     interleaved_v: bool,
+    rotary_ratio: float,
     monkeypatch: pytest.MonkeyPatch,
 ):
     if interleaved_v and attn_backend != AttentionBackendEnum.ROCM_ATTN:
@@ -348,7 +341,14 @@ def test_rope_kvcache_fusion(
         ),
     )
 
-    with sonar.config.set_current_sonar_config(sonar_config), monkeypatch.context() as m:
+    rope_priority = ["aiter", "native"] if enable_aiter_triton_rope else ["native"]
+    sonar_config.kernel_config.ir_op_priority.rotary_embedding = rope_priority
+
+    with (
+        sonar.config.set_current_sonar_config(sonar_config),
+        monkeypatch.context() as m,
+        sonar_config.kernel_config.ir_op_priority.set_priority(),
+    ):
         m.setenv("SONAR_ROCM_USE_AITER", "1")
         m.setenv("SONAR_ROCM_USE_AITER_TRITON_ROPE", "1" if enable_aiter_triton_rope else "0")
         rocm_aiter_ops.refresh_env_variables()
@@ -362,6 +362,7 @@ def test_rope_kvcache_fusion(
             is_neox=is_neox,
             dtype=dtype,
             device=torch.get_default_device(),
+            rotary_dim=int(head_size * rotary_ratio),
         )
         if interleaved_v:
             model.attn.impl.set_interleaved_v_cache()
@@ -386,8 +387,8 @@ def test_rope_kvcache_fusion(
 
         with set_forward_context(None, sonar_config):
             forward_context = get_forward_context()
-            attn_metadata = model.build_attn_metadata(T)
-            forward_context.slot_mapping = {model.layer_name: attn_metadata.slot_mapping}
+            common = model.build_attn_metadata(T)
+            forward_context.slot_mapping = {model.layer_name: common.slot_mapping}
             q_unfused, k_unfused, v_unfused, dummy = model(qkv_unfused, pos_unfused)
             attn_layer = forward_context.no_compile_layers[model.layer_name]
             kv_cache_unfused = attn_layer.kv_cache
@@ -398,17 +399,19 @@ def test_rope_kvcache_fusion(
         with set_forward_context(None, sonar_config):
             model_fused = torch.compile(model, backend=backend)
             forward_context = get_forward_context()
-            attn_metadata = model_fused.build_attn_metadata(T)
-            forward_context.slot_mapping = {model.layer_name: attn_metadata.slot_mapping}
+            common = model_fused.build_attn_metadata(T)
+            forward_context.slot_mapping = {model.layer_name: common.slot_mapping}
             q_fused, k_fused, v_fused, dummy = model_fused(qkv, pos)
             attn_layer = forward_context.no_compile_layers[model.layer_name]
             kv_cache_fused = attn_layer.kv_cache
         del dummy
 
-        assert fusion_pass.matched_count == 1
-
-        backend.check_before_ops(model.ops_in_model_before())
-        backend.check_after_ops(model.ops_in_model_after())
+        if rotary_ratio < 1.0:
+            assert fusion_pass.matched_count == 0
+        else:
+            assert fusion_pass.matched_count == 1
+            backend.check_before_ops(model.ops_in_model_before())
+            backend.check_after_ops(model.ops_in_model_after())
 
         if dtype == torch.float16:
             ATOL, RTOL = (2e-3, 2e-3)
@@ -432,7 +435,7 @@ def test_rope_kvcache_fusion(
     "attn_backend",
     [AttentionBackendEnum.ROCM_AITER_UNIFIED_ATTN],
 )
-@pytest.mark.parametrize("enable_rope_custom_op", [True])
+@pytest.mark.parametrize("enable_rope_custom_op", [True, False])
 @pytest.mark.parametrize("enable_aiter_triton_rope", [True, False])
 @pytest.mark.parametrize("num_heads", [64])
 @pytest.mark.parametrize("num_kv_heads", [8])
@@ -486,7 +489,14 @@ def test_rope_static_qquant_kvcache_fusion(
         ),
     )
 
-    with sonar.config.set_current_sonar_config(sonar_config), monkeypatch.context() as m:
+    rope_priority = ["aiter", "native"] if enable_aiter_triton_rope else ["native"]
+    sonar_config.kernel_config.ir_op_priority.rotary_embedding = rope_priority
+
+    with (
+        sonar.config.set_current_sonar_config(sonar_config),
+        monkeypatch.context() as m,
+        sonar_config.kernel_config.ir_op_priority.set_priority(),
+    ):
         m.setenv("SONAR_ROCM_USE_AITER", "1")
         m.setenv("SONAR_ROCM_USE_AITER_TRITON_ROPE", "1" if enable_aiter_triton_rope else "0")
         rocm_aiter_ops.refresh_env_variables()
@@ -521,8 +531,8 @@ def test_rope_static_qquant_kvcache_fusion(
 
         with set_forward_context(None, sonar_config):
             forward_context = get_forward_context()
-            attn_metadata = model.build_attn_metadata(T)
-            forward_context.slot_mapping = {model.layer_name: attn_metadata.slot_mapping}
+            common = model.build_attn_metadata(T)
+            forward_context.slot_mapping = {model.layer_name: common.slot_mapping}
             q_unfused, k_unfused, v_unfused, dummy = model(qkv_unfused, pos_unfused)
             attn_layer = forward_context.no_compile_layers[model.layer_name]
             kv_cache_unfused = attn_layer.kv_cache
@@ -533,8 +543,8 @@ def test_rope_static_qquant_kvcache_fusion(
         with set_forward_context(None, sonar_config):
             model_fused = torch.compile(model, backend=backend)
             forward_context = get_forward_context()
-            attn_metadata = model_fused.build_attn_metadata(T)
-            forward_context.slot_mapping = {model.layer_name: attn_metadata.slot_mapping}
+            common = model_fused.build_attn_metadata(T)
+            forward_context.slot_mapping = {model.layer_name: common.slot_mapping}
             q_fused, k_fused, v_fused, dummy = model_fused(qkv, pos)
             attn_layer = forward_context.no_compile_layers[model.layer_name]
             kv_cache_fused = attn_layer.kv_cache
@@ -575,8 +585,8 @@ def test_rope_static_qquant_kvcache_fusion(
             with set_forward_context(None, sonar_config):
                 model_generic = torch.compile(model, backend=generic_backend)
                 forward_context = get_forward_context()
-                attn_metadata = model_generic.build_attn_metadata(T)
-                forward_context.slot_mapping = {model.layer_name: attn_metadata.slot_mapping}
+                common = model_generic.build_attn_metadata(T)
+                forward_context.slot_mapping = {model.layer_name: common.slot_mapping}
                 model_generic(qkv, pos)
             # op_count reads the post-pass graph, so it also confirms the pass ran
             # (a no-op pass would raise instead of silently passing on count 0).

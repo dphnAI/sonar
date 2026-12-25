@@ -11,8 +11,8 @@ from tests.models.utils import softmax
 @pytest.mark.parametrize(
     "model",
     [
-        "vllm-project/Qwen2.5-1.5B-apeach",
-        "vllm-project/xlm-roberta-base-language-detection",
+        "vllm/Qwen2.5-1.5B-apeach",
+        "vllm/xlm-roberta-base-language-detection",
     ],
 )
 @pytest.mark.parametrize("dtype", ["half"])
@@ -50,7 +50,7 @@ def test_classify_models_using_activation(
 @pytest.mark.parametrize(
     "model",
     [
-        "vllm-project/multilingual-e5-small",
+        "vllm/multilingual-e5-small",
     ],
 )
 @pytest.mark.parametrize("dtype", ["half"])
@@ -101,6 +101,7 @@ def test_reward_models_using_activation(
         model,
         max_model_len=1024,
         dtype=dtype,
+        trust_remote_code=True,
         pooler_config=PoolerConfig(use_activation=False),
     ) as sonar_model:
         wo_activation = sonar_model.token_classify(example_prompts)
@@ -109,6 +110,7 @@ def test_reward_models_using_activation(
         model,
         max_model_len=1024,
         dtype=dtype,
+        trust_remote_code=True,
         pooler_config=PoolerConfig(use_activation=True),
     ) as sonar_model:
         w_activation = sonar_model.token_classify(example_prompts)
@@ -124,7 +126,7 @@ def test_reward_models_using_activation(
 @pytest.mark.parametrize(
     "model",
     [
-        "vllm-project/multilingual-e5-small",
+        "vllm/multilingual-e5-small",
     ],
 )
 @pytest.mark.parametrize("dtype", ["half"])

@@ -130,7 +130,7 @@ guide: |
   ### Tensor Parallel + MTP (FP8 on 4xH200)
 
   ```bash
-  sonar run zai-org/GLM-4.7-FP8 \
+  sonar serve zai-org/GLM-4.7-FP8 \
       --tensor-parallel-size 4 \
       --speculative-config.method mtp \
       --speculative-config.num_speculative_tokens 1 \
@@ -143,7 +143,7 @@ guide: |
 
   ```bash
   SAFETENSORS_FAST_GPU=1 \
-  sonar run zai-org/GLM-4.7 \
+  sonar serve zai-org/GLM-4.7 \
       --tensor-parallel-size 8 \
       --no-enable-prefix-caching \
       --trust-remote-code
@@ -171,7 +171,7 @@ guide: |
   ## Benchmarking
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --model zai-org/GLM-4.7-FP8 \
     --dataset-name random \
     --random-input-len 8000 \

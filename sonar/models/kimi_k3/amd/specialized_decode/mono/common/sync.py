@@ -98,7 +98,7 @@ def ld_health(health, i):
     return fx.Int32(bo.buffer_load(rsrc(health), i, vec_width=1, dtype=T.i32, cache_modifier=CM_SYS))
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class Addr:
     """A mailbox region's address: the region's name and space, recorded when the
     kernel is traced (`trace`), and the traced address. The space also

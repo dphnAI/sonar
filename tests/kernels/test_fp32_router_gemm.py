@@ -16,6 +16,7 @@ import torch
 
 from sonar._custom_ops import fp32_router_gemm
 from sonar.platforms import current_platform
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 # (hidden_size, num_experts)
 SHAPES = [(3072, 256), (6144, 128), (5120, 256), (4096, 352), (8192, 256)]
@@ -171,8 +172,10 @@ def test_rejects_invalid_inputs(hidden_dim, num_experts):
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="CUDA required")
 @pytest.mark.parametrize("tokens", [*range(1, 17), 17, 24, 32, 33, 40, 48, 56, 64, 65, 128])
 @pytest.mark.parametrize("hidden_dim,num_experts", [(5120, 256), (4096, 352), (8192, 256)])
+@pytest.mark.skip_global_cleanup
+@override_parallel_groups(SingleRankGroup())
 @torch.inference_mode()
-def test_router_retains_fp32_weights_and_logits(default_sonar_config, dist_init, tokens, hidden_dim, num_experts):
+def test_router_retains_fp32_weights_and_logits(default_sonar_config, tokens, hidden_dim, num_experts):
     """Low-latency routing must retain FP32 weight precision and logits."""
     from sonar.model_executor.layers.fused_moe.router.gate_linear import GateLinear
     from sonar.platforms import current_platform

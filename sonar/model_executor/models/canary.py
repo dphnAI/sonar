@@ -302,10 +302,6 @@ class CanaryDummyInputsBuilder(BaseDummyInputsBuilder[CanaryProcessingInfo]):
 class CanaryMultiModalProcessor(EncDecMultiModalProcessor[CanaryProcessingInfo]):
     skip_decoder_start_token: bool = True
 
-    @property
-    def pad_dummy_encoder_prompt(self) -> bool:
-        return True
-
     def create_encoder_prompt(
         self,
         prompt: list[int],
@@ -415,7 +411,6 @@ class CanaryForConditionalGeneration(nn.Module, SupportsTranscription, SupportsM
 
     supported_languages = CANARY_SUPPORTED_LANGS
     supports_transcription_only = True
-    skip_warmup_audio_preprocessing = True
     # TODO: canary-1b-v2 handles long-form audio with dynamic chunking in NeMo;
     # confirm the right per-chunk limit for Sonar's chunker.
     max_audio_clip_s: ClassVar[int] = 40

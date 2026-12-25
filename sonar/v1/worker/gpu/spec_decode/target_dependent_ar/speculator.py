@@ -40,7 +40,7 @@ class TargetDependentARSpeculator(AutoRegressiveSpeculator):
             self.sonar_config,
             self.device,
             cudagraph_mode,
-            self.sonar_config.get_decode_cudagraph_query_lens(self.num_speculative_steps + 1),
+            self.sonar_config.get_decode_cudagraph_query_lens(self.sonar_config.uniform_decode_query_len),
             # Draft prefill shares the target's padded attention metadata.
             varlen_decode=self.enable_adaptive_verification,
         )

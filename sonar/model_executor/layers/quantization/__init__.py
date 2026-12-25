@@ -29,7 +29,6 @@ QuantizationMethods = Literal[
     "awq_marlin",
     "humming",
     "compressed-tensors",
-    "bitsandbytes",
     "experts_int8",
     "exl3",
     "quark",
@@ -40,6 +39,8 @@ QuantizationMethods = Literal[
     "gpt_oss_mxfp4",
     "deepseek_v4_fp8",
     "deepseek_v41_fp8",
+    "inkling2",
+    "mistral5",
     "online",
     # Below are online quant shorthand names (see sonar.config.quantization).
     # Listed here as strings to avoid a circular import; kept in sync with
@@ -49,6 +50,7 @@ QuantizationMethods = Literal[
     "fp8_per_channel",
     "int8_per_channel_weight_only",
     "nvfp4_per_token",
+    "nvfp4_weight_only",
     "mxfp8",
     "mxfp6",
     "nf12",
@@ -142,9 +144,11 @@ def get_quantization_config(quantization: str) -> type[QuantizationConfig]:
 
         deepseek_config = DeepseekV4FP8Config
 
+    from sonar.models.inkling2.quant_config import Inkling2QuantConfig
+    from sonar.models.mistral.mistral5.quant_config import Mistral5QuantConfig
+
     from .auto_awq import AutoAWQConfig
     from .auto_gptq import AutoGPTQConfig
-    from .bitsandbytes import BitsAndBytesConfig
     from .compressed_tensors.compressed_tensors import (
         CompressedTensorsConfig,
     )
@@ -168,7 +172,6 @@ def get_quantization_config(quantization: str) -> type[QuantizationConfig]:
     from .w4afp8 import W4AFP8Config
 
     method_to_config: dict[str, type[QuantizationConfig]] = {
-        "bitsandbytes": BitsAndBytesConfig,
         "awq": AutoAWQConfig,
         "awq_marlin": AutoAWQConfig,
         "auto_awq": AutoAWQConfig,
@@ -193,6 +196,8 @@ def get_quantization_config(quantization: str) -> type[QuantizationConfig]:
         "mxfp4": Mxfp4Config,
         "gpt_oss_mxfp4": GptOssMxfp4Config,
         "deepseek_v4_fp8": deepseek_config,
+        "inkling2": Inkling2QuantConfig,
+        "mistral5": Mistral5QuantConfig,
         "humming": HummingConfig,
         "online": OnlineQuantizationConfig,
         # MiniMax-style checkpoints tag `quant_method: "mxfp8"`; load with the

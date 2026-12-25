@@ -2,7 +2,6 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import torch
 
-from sonar.logger import init_logger
 from sonar.triton_utils import tl, triton
 from sonar.utils.torch_utils import async_tensor_h2d
 
@@ -241,6 +240,3 @@ class CopyBufferAllocator:
             self._free_buffers.extend(buffers)
         else:
             raise RuntimeError("Attempted to free more buffers than allocated")
-
-
-logger = init_logger(__name__)

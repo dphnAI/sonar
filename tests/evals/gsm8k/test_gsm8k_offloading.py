@@ -17,7 +17,7 @@ configs with `assert_reload`, so elsewhere a silently skipped reload
 
 Covers both KV offloading connectors (OffloadingConnector and
 SimpleCPUOffloadConnector) across four architecture families, plus
-UMBPStoreConnector on ROCm for Gemma 4:
+UMBPStoreConnector on ROCm for Gemma 4 and Qwen 3.8:
   - Hybrid Mamba (NemotronH: attention + Mamba)
   - Heterogeneous head dim (Gemma 4)
   - Hybrid GDN (Qwen 3.5: attention + GatedDeltaNet)
@@ -128,7 +128,7 @@ def _external_kv_tokens(base_url: str) -> float:
     )
 
 
-@dataclass
+@dataclass(slots=True)
 class OffloadingModelConfig:
     id: str
     model: str
@@ -136,9 +136,14 @@ class OffloadingModelConfig:
     accuracy_threshold: float
     tolerance: float = 0.05
     extra_server_args: list[str] = field(default_factory=list)
+    env_dict: dict[str, str] = field(default_factory=dict)
     cpu_offload_gib: int = 4
     startup_timeout: int = 600
     assert_reload: bool = False
+    num_shots: int = NUM_FEWSHOT
+    max_tokens: int = 256
+    use_chat_completions: bool = False
+    chat_template_kwargs: dict[str, object] | None = None
 
 
 MODELS = [
@@ -147,8 +152,12 @@ MODELS = [
         id="offloading-nemotron-h-8b",
         model="nvidia/Nemotron-H-8B-Base-8K",
         connector="OffloadingConnector",
-        # Baseline ~0.49 on 200 questions (measured on GB200).
-        accuracy_threshold=0.39,
+        # Block size is 1088 (Mamba align): 5-shot prompts (~730 tokens) never
+        # fill a block, so nothing is offloaded. 12 shots (~2.5k tokens) share
+        # two blocks. Scores 0.715-0.755 on H200.
+        num_shots=12,
+        accuracy_threshold=0.68,
+        assert_reload=True,
         cpu_offload_gib=1,
     ),
     OffloadingModelConfig(
@@ -194,7 +203,11 @@ MODELS = [
         id="simple-nemotron-h-8b",
         model="nvidia/Nemotron-H-8B-Base-8K",
         connector="SimpleCPUOffloadConnector",
-        accuracy_threshold=0.45,
+        # Same as offloading-nemotron-h-8b: needs 12 shots to fill a 1088 block.
+        # Scores 0.720-0.740 on H200.
+        num_shots=12,
+        accuracy_threshold=0.68,
+        assert_reload=True,
     ),
     OffloadingModelConfig(
         id="simple-gemma-4-e4b-it",
@@ -246,6 +259,35 @@ MODELS = [
             reason="requires ROCm and MORI built with UMBP",
         ),
     ),
+    pytest.param(
+        OffloadingModelConfig(
+            id="umbp-qwen3.8-flash-next-fp8",
+            model="Qwen/Qwen3.8-Flash-Next-FP8",
+            connector="UMBPStoreConnector",
+            # Block size is 832 (Mamba align): 5-shot prompts (~750 tokens)
+            # rarely fill a block, so 12 shots are used as for Nemotron-H.
+            # The model needs the chat template with thinking off; in
+            # completions mode it scores 0.
+            # Scores 0.980-0.990 on 4x MI350X.
+            num_shots=12,
+            accuracy_threshold=0.90,
+            assert_reload=True,
+            max_tokens=1024,
+            use_chat_completions=True,
+            chat_template_kwargs={"enable_thinking": False},
+            extra_server_args=["--tensor-parallel-size", "4"],
+            env_dict={
+                "SONAR_ROCM_USE_AITER": "1",
+            },
+            cpu_offload_gib=16,
+            startup_timeout=2400,
+        ),
+        id="umbp-qwen3.8-flash-next-fp8",
+        marks=pytest.mark.skipif(
+            not (current_platform.is_rocm() and mori_has_umbp()),
+            reason="requires ROCm and MORI built with UMBP",
+        ),
+    ),
 ]
 
 
@@ -265,7 +307,6 @@ def test_gsm8k_offloading_correctness(cfg: OffloadingModelConfig):
         "--no-disable-hybrid-kv-cache-manager",
         "--kv-transfer-config",
         _kv_transfer_config(cfg.connector, cfg.cpu_offload_gib),
-        "--trust-remote-code",
         "--disable-uvicorn-access-log",
         *cfg.extra_server_args,
     ]
@@ -274,7 +315,7 @@ def test_gsm8k_offloading_correctness(cfg: OffloadingModelConfig):
         cfg.model,
         server_args,
         # /reset_prefix_cache requires dev mode.
-        env_dict={"SONAR_SERVER_DEV_MODE": "1"},
+        env_dict={**cfg.env_dict, "SONAR_SERVER_DEV_MODE": "1"},
         max_wait_seconds=cfg.startup_timeout,
     ) as server:
         base_url = f"http://{server.host}:{server.port}"
@@ -282,7 +323,10 @@ def test_gsm8k_offloading_correctness(cfg: OffloadingModelConfig):
         for run_idx in range(1, 3):
             results = evaluate_gsm8k(
                 num_questions=NUM_QUESTIONS,
-                num_shots=NUM_FEWSHOT,
+                num_shots=cfg.num_shots,
+                max_tokens=cfg.max_tokens,
+                use_chat_completions=cfg.use_chat_completions,
+                chat_template_kwargs=cfg.chat_template_kwargs,
                 host=f"http://{server.host}",
                 port=server.port,
             )

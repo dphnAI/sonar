@@ -2,8 +2,8 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import os
 import threading
-from collections.abc import Iterator
-from contextlib import contextmanager
+from collections.abc import Generator
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
@@ -405,7 +405,7 @@ class DeepEPLLAll2AllManager(DeepEPAll2AllManagerBase):
         DeepEPLLAll2AllManager._last_mask[rank] = int(masked)
 
 
-@dataclass
+@dataclass(slots=True)
 class _NixlEPBufferState:
     buffer: Any
     max_num_ep_ranks: int
@@ -460,9 +460,11 @@ class NixlEPAll2AllManager(All2AllManagerBase):
             num_experts=max_num_global_experts,
         )
         assert NixlEPAll2AllManager._buffer is None, "NIXL EP buffer already initialized"
+        timeout_s = parallel_config.all2all_timeout_seconds
         buffer = Buffer(
             rank=self.rank,
             tcp_store_group=self.tcp_store_group.store,
+            **({} if timeout_s is None else {"timeout_ms": timeout_s * 1000}),
         )
         buffer.update_memory_buffers(
             num_ranks=max_num_ep_ranks,
@@ -490,6 +492,17 @@ class NixlEPAll2AllManager(All2AllManagerBase):
         state.connected_ep_size = ep_size
         if make_active:
             state.active_ep_size = ep_size
+
+    def disconnect_failed_ranks(self, ranks: list[int]) -> None:
+        """Disconnect already-masked failed peers, preserving original EP slots.
+
+        EP sizes describe the original slot range, not the live rank count.
+        The caller must mask failed ranks before disconnecting them.
+        """
+        with NixlEPAll2AllManager._lock:
+            state = NixlEPAll2AllManager._buffer
+            assert state is not None
+            state.buffer.disconnect_ranks(ranks)
 
     def _disconnect_to_ep_size(self, ep_size: int) -> None:
         assert NixlEPAll2AllManager._buffer is not None
@@ -545,7 +558,7 @@ class NixlEPAll2AllManager(All2AllManagerBase):
             self._unmask_connected_ranks(target_ep_size)
 
     @contextmanager
-    def mask_remote_ranks(self) -> Iterator[None]:
+    def mask_remote_ranks(self) -> Generator[None]:
         peers = [rank for rank in range(self.world_size) if rank != self.rank]
         assert NixlEPAll2AllManager._buffer is not None
         buffer = NixlEPAll2AllManager._buffer.buffer
@@ -701,9 +714,7 @@ class FlashInferNVLinkTwoSidedManager(All2AllManagerBase):
             top_k=top_k,
             max_tokens_per_rank=max_num_tokens,
             hidden_size=hidden_size,
-            # Received rows past a source rank's token count keep expert id
-            # num_experts, which no rank owns.
-            invalid_expert_id=num_experts,
+            invalid_expert_id=-1,
         )
         config = NVLinkTwoSidedConfig(comm_backend=CustomCommunicator(self.cpu_group))
         # Bootstrap metadata must stay on the CPU even when model layers are
@@ -728,10 +739,42 @@ class FlashInferNVLinkTwoSidedManager(All2AllManagerBase):
         self.communications.clear()
 
 
+def _require_single_node_without_mnnvl() -> None:
+    """Fail clearly if one-sided all2all would span hosts without MNNVL.
+
+    GB200/GB300/VR200 connect hosts over MNNVL. On other hardware (HGX B200 and
+    B300) the NVLink domain ends at the node, so every rank must share one host.
+    """
+    from sonar.config.parallel import _is_gb200_gb300_or_vr200
+    from sonar.distributed.parallel_state import get_node_count
+
+    if _is_gb200_gb300_or_vr200():
+        return
+    try:
+        node_count = get_node_count()
+    except AssertionError:
+        # Used outside Sonar's distributed environment: the node count is unknown.
+        return
+    if node_count == 1:
+        return
+    auto = False
+    with suppress(Exception):
+        auto = get_current_sonar_config().parallel_config._all2all_backend_auto_one_sided
+    origin = " It was picked by default (all2all_backend='auto'), which assumes a single physical node." if auto else ""
+    raise RuntimeError(
+        "The 'flashinfer_nvlink_one_sided' all2all backend needs every rank on "
+        "one physical node on this GPU, which has no NVLink between hosts, but "
+        f"the ranks span {node_count} nodes.{origin} Switch to the "
+        "'allgather_reducescatter' backend manually with "
+        "`--all2all-backend allgather_reducescatter`."
+    )
+
+
 class FlashInferNVLinkOneSidedManager(All2AllManagerBase):
     """MoE EP communication using FlashInfer's NVLink one-sided wrapper."""
 
     def __init__(self, cpu_group):
+        _require_single_node_without_mnnvl()
         assert has_flashinfer_nvlink_one_sided(), (
             "FlashInfer MoEEpCommunication NVLink one-sided API not found. Please install FlashInfer 0.7.2 or later."
         )
@@ -812,14 +855,12 @@ class FlashInferNVLinkOneSidedManager(All2AllManagerBase):
             device=torch.accelerator.current_device_index(),
             process_group=self.cpu_group,
         )
+        timeout_s = get_current_sonar_config().parallel_config.all2all_timeout_seconds
         config = NVLinkOneSidedConfig(
             extra_payload_bytes_per_token=extra_payload_bytes_per_token,
             use_low_precision_combine=envs.SONAR_FLASHINFER_MOE_A2A_LOW_PRECISION_COMBINE,
             comm_backend=CustomCommunicator(self.cpu_group),
-            # Keep the fence transport; FlashInfer otherwise picks CFT counted
-            # writes or the Lamport transport where the platform supports them.
-            cft=False,
-            lamport=False,
+            **({} if timeout_s is None else {"timeout_sec": timeout_s}),
         )
         if communication is not None:
             # Growth happens during model initialization, before graph capture.
@@ -1020,7 +1061,7 @@ def _mori_epv2_arena_bytes(cfg) -> int:
 _MORI_EPV2_WINDOW_ALIGN = 4 << 30
 
 
-@dataclass
+@dataclass(slots=True)
 class _MoriEPv2Window:
     comm: Any
     free_bytes: int
@@ -1143,6 +1184,7 @@ class DeepEPV2All2AllManager(All2AllManagerBase):
         use_fp8_dispatch: bool,
     ) -> dict:
         allow_hybrid_mode = envs.SONAR_DEEPEP_V2_ALLOW_HYBRID_MODE
+        timeout_s = get_current_sonar_config().parallel_config.all2all_timeout_seconds
         return dict(
             group=self._device_group if self._device_group is not None else self.cpu_group,
             num_max_tokens_per_rank=num_max_tokens_per_rank,
@@ -1155,11 +1197,15 @@ class DeepEPV2All2AllManager(All2AllManagerBase):
             prefer_overlap_with_compute=envs.SONAR_DEEPEP_V2_PREFER_OVERLAP,
             allow_multiple_reduction=(envs.SONAR_DEEPEP_V2_ALLOW_MULTIPLE_REDUCTION),
             explicitly_destroy=True,
+            **({} if timeout_s is None else {"num_gpu_timeout_secs": timeout_s}),
         )
 
     def _check_gin_support(self, group) -> None:
         from sonar.utils.nccl import query_nccl_gin_type
 
+        # ProcessGroupNCCL creates communicators lazily. Initialize this exact
+        # group before querying so a null comm pointer is not mistaken for
+        # missing GIN support.
         probe = torch.zeros(1, device="cuda")
         torch.distributed.all_reduce(probe, group=group)
         # DeepEPv2 respects EP_DISABLE_GIN, so skip the GIN requirement check.
@@ -1175,7 +1221,8 @@ class DeepEPV2All2AllManager(All2AllManagerBase):
             raise RuntimeError(
                 "DeepEPv2 requires NCCL GIN (GPU-Initiated Networking). "
                 "This usually means IBGDA-capable InfiniBand NICs or drivers "
-                "are not available. See tools/ep_kernels/README.md for requirements."
+                "are not available. See tools/ep_kernels/README.md for "
+                "requirements."
             )
 
     def get_handle(self, kwargs):

@@ -111,10 +111,14 @@ class MultiModalHasher:
 
             return cls.iter_item_to_bytes("image", data)
 
-        if isinstance(obj, MediaWithBytes) and isinstance(obj.media, Image.Image):
-            image_id = _get_image_id_bytes(obj.media)
-            if image_id is not None:
-                return _framed(image_id)
+        # A 3D tensor is a CHW image decoded by torchcodec; video frames are 4D.
+        if isinstance(obj, MediaWithBytes) and (
+            isinstance(obj.media, Image.Image) or (isinstance(obj.media, torch.Tensor) and obj.media.ndim == 3)
+        ):
+            if isinstance(obj.media, Image.Image):
+                image_id = _get_image_id_bytes(obj.media)
+                if image_id is not None:
+                    return _framed(image_id)
 
             if obj.io_config:
                 return cls.iter_item_to_bytes(
@@ -128,6 +132,11 @@ class MultiModalHasher:
             # Both np.ndarray and torch.Tensor expose .nbytes.
             if frames.nbytes < len(obj.original_bytes):
                 return cls.iter_item_to_bytes("video", frames)
+            if obj.io_config:
+                return cls.iter_item_to_bytes(
+                    "video",
+                    {"io_config": obj.io_config, "data": obj.original_bytes},
+                )
             return cls.iter_item_to_bytes("video", obj.original_bytes)
 
         if isinstance(obj, torch.Tensor):
@@ -216,7 +225,7 @@ class MultiModalHasher:
     @classmethod
     def hash_kwargs(
         cls,
-        algorithm: MMHasherAlgorithm = "blake3",
+        algorithm: MMHasherAlgorithm,
         /,
         **kwargs: object,
     ) -> str:

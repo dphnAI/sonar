@@ -41,14 +41,6 @@ How many API server processes to run. Defaults to data_parallel_size if not spec
 
 Read CLI options from a config file. Must be a YAML with the following options: <https://sonar.dphn.ai/en/latest/configuration/serve_args.html>
 
-### `--grpc`
-
-`--grpc`
-
-Launch the Python gRPC (SMG VllmEngine) server on --port instead of the HTTP OpenAI-compatible server. Requires sonar[grpc] from the Sonar wheel index. Cannot be combined with --grpc-port, which enables the Rust frontend's gRPC services.
-
-Default: `False`.
-
 ### `--disable-log-stats`
 
 `--disable-log-stats`
@@ -77,7 +69,7 @@ Default: `False`.
 
 `--shutdown-timeout SHUTDOWN_TIMEOUT`
 
-Shutdown timeout in seconds. 0 = abort, >0 = wait.
+Shutdown timeout in seconds. 0 = abort in-flight requests, >0 = wait up to this long for them, then abort the rest.
 
 Default: `0`.
 
@@ -175,6 +167,17 @@ enable this when API clients are trusted.
 
 Default: `False`.
 
+### `--enable-prompt-token-ids`
+
+`--enable-prompt-token-ids, --disable-prompt-token-ids`
+
+Whether to honor `kv_transfer_params.prompt_token_ids` without a KV
+transfer connector. Disabled by default, so aggregated servers render
+`messages` instead. Only enable this for callers trusted to supply ids
+matching the model tokenizer and rendered prompt.
+
+Default: `False`.
+
 ### `--default-chat-template-kwargs`
 
 `--default-chat-template-kwargs DEFAULT_CHAT_TEMPLATE_KWARGS`
@@ -194,8 +197,8 @@ Should either be a valid JSON string or JSON keys passed individually.
 JSON mapping that rewrites a request's reasoning effort to a value the
 chat template supports, for templates that silently fall back on efforts
 they do not recognize. Applies to the effort set through the Chat
-Completions, Responses and Anthropic Messages APIs; efforts not listed
-pass through unchanged. Example: '{"medium": "low", "xhigh": "max"}'
+Completions, Responses, Anthropic Messages and `/tokenize` APIs; efforts
+not listed pass through unchanged. Example: '{"medium": "low", "xhigh": "max"}'
 for a template that only knows low, high and max.
 
 Should either be a valid JSON string or JSON keys passed individually.
@@ -238,7 +241,7 @@ Default: `False`.
 
 ### `--tool-call-parser`
 
-`--tool-call-parser {apertus,beam,cohere_command3,cohere_command4,deepseek_v3,deepseek_v31,deepseek_v32,deepseek_v4,deepseek_v41,dots,ernie45,functiongemma,gemma4,gigachat3,glm45,glm47,granite,granite-20b-fc,granite4,granite_toolcall_parser,hermes,hf,hunyuan_a13b,hy_v3,hy_v4,inkling,internlm,jamba,k2_horizon,kimi_k2,kimi_k3,lfm2,ling3,llama3_json,llama4_json,llama4_pythonic,longcat,mimo,minicpm5,minimax_m2,minimax_m3,minimax_m3_rust,mistral,muse,muse_glimmer,musespark,olmo3,openai,phi4_mini_json,plamo3,poolside_v1,pythonic,qwen3_coder,qwen3_json,qwen3_xml,ripple,seed_oss,step3,step3p5,step5,xlam,zaya,zaya_xml} or name registered in --tool-parser-plugin`
+`--tool-call-parser {apertus,beam,cohere_command3,cohere_command4,deepseek_v3,deepseek_v31,deepseek_v32,deepseek_v4,deepseek_v41,dots,ergo,ernie45,functiongemma,gemma4,gigachat3,glm45,glm47,granite,granite-20b-fc,granite4,granite_toolcall_parser,hermes,hf,hunyuan_a13b,hy_v3,hy_v4,inkling,intellect4,internlm,k2_horizon,kimi_k2,kimi_k3,lfm2,ling3,llama3_json,llama4_json,llama4_pythonic,longcat,mimo,minicpm5,minimax_m2,minimax_m3,mistral,muse,muse_glimmer,musespark,olmo3,openai,phi4_mini_json,plamo3,poolside_v1,pythonic,qwen3_coder,qwen3_json,qwen3_xml,qwen4,ripple,seed_oss,step3,step3p5,step5,xlam,zaya,zaya_xml} or name registered in --tool-parser-plugin`
 
 Select the tool call parser depending on the model that you're using.
 This is used to parse the model-generated tool call into OpenAI API format.
@@ -436,6 +439,17 @@ always register their required endpoints regardless of this flag.
 
 Default: `False`.
 
+### `--skip-model-name-validation`
+
+`--skip-model-name-validation, --no-skip-model-name-validation`
+
+If set, accept any model name in the `model` field of requests, served
+by the base model unless it names a loaded LoRA adapter. Useful behind
+proxies and gateways that send other names. Replaces the deprecated
+`SONAR_SKIP_MODEL_NAME_VALIDATION` environment variable.
+
+Default: `False`.
+
 ### `--fingerprint-mode`
 
 `--fingerprint-mode FINGERPRINT_MODE`
@@ -462,6 +476,17 @@ Default: `full`.
 
 Literal fingerprint string used when `--fingerprint-mode=custom`.
 
+### `--max-tokenize-tokens`
+
+`--max-tokenize-tokens MAX_TOKENIZE_TOKENS`
+
+Maximum number of tokens allowed in `/tokenize`, `/detokenize`, and
+`/v1/messages/count_tokens` requests. Defaults to `SONAR_MAX_TOKENIZE_TOKENS`
+if set, otherwise `max(max_model_len * 2, 131072)`. Set to `<= 0` to
+disable the limit.
+Currently enforced on standard template rendering paths
+in the Python frontend (GPT-OSS Harmony rendering is not yet covered).
+
 ### `--host`
 
 `--host HOST`
@@ -476,14 +501,27 @@ Port number.
 
 Default: `2242`.
 
+### `--mm-tensor-refs-config`
+
+`--mm-tensor-refs-config MM_TENSOR_REFS_CONFIG`
+
+Enable `features.kwargs_refs` in `/inference/v1/generate`, which loads
+processed multimodal tensors that clients upload to an S3-compatible store
+or Azure Blob Storage. Requires `--enable-scale-out` or `--tokens-only`.
+Off by default. Examples:
+`'{"s3_allowed_uri_prefix": "s3://bucket/prefix"}'` or
+`'{"azure_allowed_uri_prefix": "az://container/prefix"}'`.
+
+Should either be a valid JSON string or JSON keys passed individually.
+
 ### `--grpc-port`
 
 `--grpc-port GRPC_PORT`
 
 Enable the Rust frontend's additional gRPC Inference and Control services
-on this port. Requires `SONAR_USE_RUST_FRONTEND=1 sonar serve`; HTTP remains on
-`--port`. Binds on `--host`, or 127.0.0.1 with `--uds`. Cannot be combined
-with the Python gRPC server's `--grpc` flag.
+on this port, which makes `sonar serve` choose the Rust frontend; not available
+with `SONAR_USE_RUST_FRONTEND=0`. HTTP remains on `--port`. Binds on `--host`,
+or 127.0.0.1 with `--uds`.
 
 ### `--data-parallel-supervisor-port`
 
@@ -594,7 +632,7 @@ If provided, the server will require one of these keys to be presented in
 the header.
 
 Warning: this only authenticates endpoints under the `/v1`, `/v2`,
-`/inference`, and `/cohere` path prefixes. Other endpoints on the same
+`/inference`, `/cohere`, and `/api` path prefixes. Other endpoints on the same
 server, including `/invocations` (which exposes the same inference
 capabilities as `/v1`), remain unauthenticated. Do not rely on `--api-key`
 alone to secure Sonar; see
@@ -715,6 +753,26 @@ path instead of the fused Triton kernel.
 
 Default: `True`.
 
+### `--endpoint-plugin-stop-timeout`
+
+`--endpoint-plugin-stop-timeout ENDPOINT_PLUGIN_STOP_TIMEOUT`
+
+Total seconds the API server waits for all endpoint plugin `stop` hooks
+during shutdown. Must be positive.
+
+Default: `5`.
+
+### `--keep-alive-on-engine-death`
+
+`--keep-alive-on-engine-death, --no-keep-alive-on-engine-death`
+
+If set, the API server keeps running (returning errors for new
+requests) after the engine becomes permanently unhealthy, instead of
+shutting down. Replaces the deprecated `SONAR_KEEP_ALIVE_ON_ENGINE_DEATH`
+environment variable.
+
+Default: `False`.
+
 ## ModelConfig
 
 Configuration for the model.
@@ -761,7 +819,7 @@ name or path will be used.
 
 ### `--tokenizer-mode`
 
-`--tokenizer-mode ['alpamayo2_super', 'auto', 'cohere', 'deepseek_v32', 'deepseek_v4', 'glm5_next', 'hf', 'inkling', 'kimi_k3', 'mistral']`
+`--tokenizer-mode ['alpamayo2_super', 'auto', 'cohere', 'deepseek_v32', 'deepseek_v4', 'ergo', 'glm5_next', 'hf', 'hy_v4', 'inkling', 'intellect4', 'kimi_k3', 'mistral']`
 
 Tokenizer mode:
 
@@ -774,6 +832,8 @@ Tokenizer mode:
   trajectory and special tokens added; selected automatically for
   `nvidia/Alpamayo2-Super`.
 
+- "hy_v4" uses the HF tokenizer with HYV4 VL chat rendering.
+
 - "mistral" will always use the tokenizer from `mistral_common`.
 
 - "deepseek_v32" will always use the tokenizer from `deepseek_v32`.
@@ -782,13 +842,26 @@ Tokenizer mode:
 
 - "deepseek_v41" will use the DeepSeek V4.1 prompt encoder.
 
+- "ergo" uses the SentencePiece Ergo tokenizer and its native chat
+  encoder; selected automatically for `ErgoForCausalLM`.
+
 - "kimi_k3" requires a tokenizer with native Kimi K3 XTML chat encoding.
   It rejects the generic Hugging Face Jinja fallback.
+
+- "qwen4" uses the checkpoint's native Qwen4 segment-based chat encoder.
 
 - "glm5_next" uses the "hf" tokenizer and renderer on the Python frontend;
   the Rust frontend renders GLM-5.3 and GLM-5.3-Flash prompts natively,
   and selects this under "auto" for the `glm5_next` model type
-  (GLM-5.3-Flash).
+  (GLM-5.3-Flash). GLM-5.3-Flash multimodal inputs require the Rust
+  frontend; Python supports text-only inference with image and video
+  limits set to zero.
+
+- "intellect4" will always use the "hf" tokenizer but render chat
+  prompts with the INTELLECT-4 encoding instead of a Jinja template.
+  INTELLECT-4 checkpoints are `DeepseekV4ForCausalLM`, so "auto" does
+  not select it; pair it with `--reasoning-parser intellect4` and
+  `--tool-call-parser intellect4`.
 
 - "cohere" uses the standard HF tokenizer but renders the chat template
   via the `cohere_melody` library (cmd3 / cmd4 templates) instead of
@@ -1051,12 +1124,6 @@ model does not support sliding window, this argument is ignored.
 
 Default: `False`.
 
-### `--disable-cascade-attn`
-
-`--disable-cascade-attn, --enable-cascade-attn`
-
---disable-cascade-attn is deprecated and has no effect since cascade attention has been removed. It will be removed in v0.33.0.
-
 ### `--skip-tokenizer-init`
 
 `--skip-tokenizer-init, --no-skip-tokenizer-init`
@@ -1196,8 +1263,7 @@ Default: `cumem`.
 
 `--sleep-mode-offload-cudagraph, --no-sleep-mode-offload-cudagraph`
 
-Back up CUDA graph memory to CPU during sleep, restored in place on wake.
-Takes effect with enable_sleep_mode, the cumem backend and CUDA graphs.
+Release the CUDA graph memory pool on sleep; graph executables stay resident.
 
 Default: `False`.
 
@@ -1212,6 +1278,14 @@ Use `draft.<name>` for draft-private parameters, or `draft.*` for all.
 The sender must omit these parameters; loaders must preserve their storage.
 
 Default: `[]`.
+
+### `--masked-token-ids`
+
+`--masked-token-ids MASKED_TOKEN_IDS`
+
+Token ids that are never sampled (their logits are set to -inf before
+sampling), e.g. the lm_head rows past the tokenizer or placeholder tokens.
+Prompt logprobs are unaffected.
 
 ### `--enable-cumem-allocator`
 
@@ -1241,7 +1315,7 @@ Default: `False`.
 
 Prepare each engine for a process checkpoint once it starts, as
 `/checkpoint/prepare` does. It serves only after `/checkpoint/restore`.
-Requires sleep mode.
+Requires sleep mode and an engine core in its own process.
 
 Default: `False`.
 
@@ -1285,11 +1359,16 @@ server started by `sonar serve`) to parallelize tokenization, chat
 template rendering, and multimodal preprocessing across concurrent
 requests.
 
+If unset, defaults to 4 for the async renderer path, or to 1 for pooling
+runners (their preprocessing runs on the renderer workers, which is not
+compatible with the multimodal processor cache when multi-threaded). A
+single worker serializes tokenization of long prompts in each API server
+process and can cap the request rate well below what the engine can
+sustain.
+
 The offline `LLM` entrypoint uses the synchronous renderer path and
 processes prompts (including multimodal preprocessing) serially, so
-this setting has no effect there.
-
-Default: `1`.
+this setting has no effect there (the offline default is 1).
 
 ## LoadConfig
 
@@ -1315,6 +1394,8 @@ The format of the model weights to load.
 - "ipc_cache" will map post-quantized weights from a local weight cache
   daemon via CUDA IPC for fast engine restarts. Launch the daemon with
   `sonar preload` first.
+
+- "model_share" copies weights from a peer engine over Mooncake RDMA.
 
 - "npcache" will load the weights in pytorch format and store a numpy cache
   to speed up the loading.
@@ -1357,13 +1438,13 @@ cache directory of Hugging Face.
 
 Specifies the loading strategy for safetensors weights.
 
-- None (default): Uses memory-mapped (lazy) loading. When an NFS
-  filesystem is detected and the total checkpoint size fits within 90%
-  of available RAM, prefetching is enabled automatically.
+- None (default): Uses memory-mapped (lazy) loading. On NFS, Lustre,
+  and WekaFS, prefetching is enabled automatically when the total
+  checkpoint size fits within 90% of available RAM.
 
 - "lazy": Weights are memory-mapped from the file. This enables
   on-demand loading and is highly efficient for models on local storage.
-  Unlike the default (None), auto-prefetch on NFS is not performed.
+  Unlike the default (None), automatic prefetching is disabled.
 
 - "eager": The entire file is read into CPU memory upfront before loading.
   This is recommended for models on network filesystems (e.g., Lustre, NFS)
@@ -1436,6 +1517,21 @@ weights.
 
 Default: `True`.
 
+### `--release-weight-page-cache`
+
+`--release-weight-page-cache, --no-release-weight-page-cache`
+
+Drop the checkpoint files from the OS page cache once every worker of
+the engine has loaded its weights, including a speculative drafter such as
+MTP that reads the same files (`posix_fadvise(POSIX_FADV_DONTNEED)` on
+every file), and again after each weight reload from disk.
+The pages are clean and are not read again after loading, so releasing
+them returns the checkpoint's size in host memory to the node; the cost is
+a cold re-read of the files on the next start. Only local files are
+affected. Off by default.
+
+Default: `False`.
+
 ### `--pt-load-map-location`
 
 `--pt-load-map-location PT_LOAD_MAP_LOCATION`
@@ -1471,7 +1567,8 @@ Configuration for attention mechanisms in Sonar.
 
 `--attention-backend ATTENTION_BACKEND`
 
-Attention backend to use. Use "auto" or None for automatic selection.
+Attention backend to use. Use "auto" or None for automatic
+selection. TORCH_SDPA is reserved for multi-modal encoder attention.
 
 ## MambaConfig
 
@@ -1510,7 +1607,8 @@ Default: `MambaBackendEnum.TRITON`.
 
 `--enable-mamba-cache-stochastic-rounding, --disable-mamba-cache-stochastic-rounding`
 
-Enable stochastic rounding when writing SSM state to fp16 cache.
+Enable stochastic rounding when writing SSM state to an FP16, INT8 or
+FP8 cache.
 Uses random bits to unbias the rounding error, which can improve
 numerical stability for long sequences. The Triton backend requires
 compute capability 10.0 on CUDA or gfx950 on ROCm.
@@ -1559,22 +1657,27 @@ Configuration for the distributed execution.
 
 `--distributed-executor-backend ['external_launcher', 'mp', 'ray', 'uni']`
 
-Backend to use for distributed model workers, either "ray" or "mp"
-(multiprocessing). If the product of pipeline_parallel_size and tensor_parallel_size
-is less than or equal to the number of GPUs available, "mp" will be used to
-keep processing on a single host. Otherwise, an error will be raised. To use "mp"
-you must also set nnodes, and to use "ray" you must manually set
-distributed_executor_backend to "ray".
+Backend for model workers. A single GPU worker defaults to `uni`. For multiple
+GPU workers, Sonar applies the following rules in order when the backend is unset.
+
+- On CUDA with `nnodes > 1`, use multiprocessing (`mp`).
+
+- On CUDA with `nnodes=1`, raise an error if the requested world size exceeds
+  the local GPU count. To use a Ray cluster, explicitly select `ray`.
+
+- Use `ray` inside a Ray placement group or when `data_parallel_backend` is `ray`.
+
+- Otherwise, use `mp`.
 
 Note:
-    [TPU](https://docs.vllm.ai/projects/tpu/en/latest/) platform only supports Ray
+    [TPU](https://sonar.dphn.ai/projects/tpu/en/latest/) platform only supports Ray
     for distributed inference.
 
 ### `--pipeline-parallel-size`
 
 `--pipeline-parallel-size, -pp PIPELINE_PARALLEL_SIZE`
 
-Number of pipeline parallel groups.
+Number of pipeline stages per model replica. Set to 1 to disable PP.
 
 Default: `1`.
 
@@ -1693,7 +1796,7 @@ Comma-separated physical GPU device IDs or UUIDs to use (e.g. --device-ids "2,3,
 
 `--tensor-parallel-size, -tp TENSOR_PARALLEL_SIZE`
 
-Number of tensor parallel groups.
+Number of ranks in each tensor parallel group.
 
 Default: `1`.
 
@@ -1703,7 +1806,9 @@ Default: `1`.
 
 Number of ranks that shard the decode KV cache. DCP does not expand
 the process world size. Without PCP, DCP reuses TP ranks. With PCP, DCP
-either spans the PCP axis or the full TP x PCP block.
+either spans the PCP axis or the full TP x PCP block. GQA models whose
+attention kernels and KV cache layout support groups spanning whole KV
+heads can declare `supports_multi_kv_head_dcp = True` on the model class.
 
 Default: `1`.
 
@@ -1719,10 +1824,16 @@ Communication backend for Decode Context Parallel (DCP).
   combine with Triton kernel. Reduces NCCL calls from 3 to 2
   per layer for MLA models.
 
+- "flashinfer_a2a_fused": FlashInfer's fused A2A exchange + LSE reduce in one
+  kernel. Requires FlashInfer >= 0.7.6, an MLA model, DCP ranks in one
+  NVLink domain, and no PCP. Switches the worker's PyTorch symmetric-memory
+  backend to NCCL. Batches larger than the DCP workspace use the "a2a"
+  combine.
+
 `None` selects the model default, which is "ag_rs" unless the model
 overrides it via [`set_dcp_defaults`][sonar.config.ParallelConfig.set_dcp_defaults].
 
-Choices: `a2a`, `ag_rs`, `None`.
+Choices: `a2a`, `ag_rs`, `flashinfer_a2a_fused`, `None`.
 
 ### `--dcp-q-replicate`
 
@@ -1763,7 +1874,7 @@ Block_size should be greater than or equal to cp_kv_cache_interleave_size.
 Block_size should be divisible by cp_kv_cache_interleave_size.
 
 When --cp-kv-cache-interleave-size is omitted (None), the interleave size
-is resolved automatically based on NIXL transfer requirements.
+is resolved automatically based on NIXL or MoRIIO transfer requirements.
 Explicit settings take priority.
 
 ### `--prefill-context-parallel-size`
@@ -1813,6 +1924,16 @@ Address of data parallel cluster head-node.
 `--data-parallel-rpc-port, -dpp DATA_PARALLEL_RPC_PORT`
 
 Fixed port for data parallel RPC communication. All nodes must use the same port.
+
+### `--data-parallel-coordinator-startup-timeout-seconds`
+
+`--data-parallel-coordinator-startup-timeout-seconds DATA_PARALLEL_COORDINATOR_STARTUP_TIMEOUT_SECONDS`
+
+Seconds the frontend waits for the DP coordinator to report its ZMQ
+socket addresses at startup. The wait must fit in a signed 32-bit
+millisecond count.
+
+Default: `120`.
 
 ### `--data-parallel-backend`
 
@@ -1905,6 +2026,12 @@ Default: `False`.
 
 All2All backend for MoE expert parallel communication. Available options:
 
+- "auto": "flashinfer_nvlink_one_sided" for expert parallelism without
+  elastic EP, with any data-parallel size on GB200/GB300/VR200 or on a
+  single HGX B200/B300 node launched by Sonar (any parallel layout), for
+  BF16/FP16, ModelOpt NVFP4 or 128x128 block FP8 models without LoRA or a
+  MoE-EP backend; "allgather_reducescatter" otherwise
+
 - "allgather_reducescatter": All2all based on allgather and reducescatter
 
 - "alltoall_batched": All2all based on all_to_all_single, routing each
@@ -1928,6 +2055,8 @@ All2All backend for MoE expert parallel communication. Available options:
 
 - "nixl_ep": Use nixl-ep kernels
 
+- "mooncake_ep": Use Mooncake EP low-latency kernels with elastic buffers
+
 - "flashinfer_nvlink_one_sided": Use flashinfer high-throughput a2a kernels
 
 - "flashinfer_nvlink_two_sided": Use flashinfer two-sided kernels for mnnvl
@@ -1936,9 +2065,31 @@ All2All backend for MoE expert parallel communication. Available options:
   itself (e.g. the FlashInfer MoE-EP megakernels). Bound automatically for
   such MoE backends; not selectable from the CLI.
 
-Choices: `allgather_reducescatter`, `alltoall_batched`, `deepep_high_throughput`, `deepep_low_latency`, `deepep_v2`, `flashinfer_all2allv`, `flashinfer_nvlink_one_sided`, `flashinfer_nvlink_two_sided`, `moonep`, `mori`, `mori_high_throughput`, `mori_low_latency`, `naive`, `nixl_ep`, `pplx`.
+Choices: `allgather_reducescatter`, `alltoall_batched`, `auto`, `deepep_high_throughput`, `deepep_low_latency`, `deepep_v2`, `flashinfer_all2allv`, `flashinfer_nvlink_one_sided`, `flashinfer_nvlink_two_sided`, `mooncake_ep`, `moonep`, `mori`, `mori_high_throughput`, `mori_low_latency`, `naive`, `nixl_ep`, `pplx`.
 
-Default: `allgather_reducescatter`.
+Default: `auto`.
+
+### `--all2all-timeout-seconds`
+
+`--all2all-timeout-seconds ALL2ALL_TIMEOUT_SECONDS`
+
+GPU kernel timeout (in seconds) for all2all dispatch and combine.
+
+If a rank waits longer than this duration for a peer during dispatch or
+combine:
+
+- `nixl_ep` marks the peer as invalid and masks it out. Its built-in
+  timeout is 30 s.
+
+- `deepep_v2` and `flashinfer_nvlink_one_sided` trap, which crashes the
+  process. Their built-in timeouts are 100 s and 300 s, respectively.
+
+A value that is too short can treat a peer that is only slow, for example one
+compiling kernels on its first step, as failed: the engine reports a fault
+on `nixl_ep` and crashes on `deepep_v2` and `flashinfer_nvlink_one_sided`.
+
+Defaults to each backend's built-in timeout if `None`. Setting it with any
+other all2all backend is an error.
 
 ### `--enable-dbo`
 
@@ -2014,6 +2165,18 @@ processed in a single batch.
 
 Default: `512`.
 
+### `--dbo-schedule`
+
+`--dbo-schedule DBO_SCHEDULE`
+
+What one microbatch overlaps with the other's compute:
+`dispatch-combine-overlap` its expert all-to-all, `all-reduce-overlap` its
+TP all-reduces. `all-reduce-overlap` needs tensor parallelism on one DP rank;
+it is the default without expert parallelism and opt-in with expert
+parallelism. Everywhere else the default is `dispatch-combine-overlap`.
+
+Choices: `all-reduce-overlap`, `dispatch-combine-overlap`, `None`.
+
 ### `--disable-nccl-for-dp-synchronization`
 
 `--disable-nccl-for-dp-synchronization, --enable-nccl-for-dp-synchronization`
@@ -2038,7 +2201,7 @@ Default: `False`.
 Expert parallelism configuration.
 Should either be a valid JSON string or JSON keys passed individually.
 
-Default: `EPLBConfig(window_size=1000, step_interval=3000, num_redundant_experts=None, log_balancedness=False, log_balancedness_interval=1, use_async=True, policy='default', communicator=None, enable_migration_batching=False)`.
+Default: `EPLBConfig(window_size=1000, step_interval=3000, num_redundant_experts=None, draft_num_redundant_experts=None, log_balancedness=False, log_balancedness_interval=1, use_async=True, policy=None, communicator=None, initial_placement=None, rebalance=True, enable_migration_batching=False)`.
 
 ### `--expert-placement-strategy`
 
@@ -2122,7 +2285,7 @@ Default: `False`.
 The configurations for fault tolerance.
 Should either be a valid JSON string or JSON keys passed individually.
 
-Default: `FaultToleranceConfig(engine_recovery_timeout_sec=120)`.
+Default: `FaultToleranceConfig(engine_recovery_timeout_sec=120, request_failure_policy='fail')`.
 
 ## CacheConfig
 
@@ -2137,7 +2300,7 @@ Accepts None (meaning "use default"). After construction, always int.
 
 ### `--gpu-memory-utilization`
 
-`--gpu-memory-utilization, --device-memory-utilization, -gmu GPU_MEMORY_UTILIZATION`
+`--gpu-memory-utilization, --device-memory-utilization GPU_MEMORY_UTILIZATION`
 
 The fraction of GPU memory to be used for the model executor, which can
 range from 0 to 1. For example, a value of 0.5 would imply 50% GPU memory
@@ -2188,20 +2351,37 @@ Examples:
 Reserve the KV cache address range with device virtual memory and commit
 physical pages after warmup, so the cache is sized from the memory actually
 free after CUDA graph capture rather than from a profiling estimate. If
-unspecified, enabled on CUDA and ROCm unless kv_cache_memory_bytes is set,
-or NIXL on device memory has no IMEX channel; falls back to estimate-based
-sizing where the driver lacks VMM support. Explicitly requesting it where
-unsupported is an error. On unpartitioned discrete ROCm GPUs, the sizing
-adds back free memory that HIP hides by counting each allocation as at
-least 2 MiB, so gpu_memory_utilization bounds exact device memory use
-there. When a KV connector registers the KV cache for RDMA or exports it to
-another process, each segment is backed by a single physical allocation;
-connectors declare this by overriding
+unspecified, enabled on CUDA and ROCm (off on XPU) unless kv_cache_memory_bytes is
+set, or NIXL on device memory has no IMEX channel; falls back to
+estimate-based sizing where the driver lacks VMM support. Explicitly
+requesting it where unsupported is an error. On unpartitioned discrete ROCm
+GPUs, the sizing adds back free memory that HIP hides by counting each
+allocation as at least 2 MiB, so gpu_memory_utilization bounds exact device
+memory use there. When a KV connector registers the KV cache for RDMA or
+exports it to another process, each segment is backed by a single physical
+allocation; connectors declare this by overriding
 `KVConnectorBase_V1.kv_cache_access`.
+
+### `--kv-cache-host-pinned`
+
+`--kv-cache-host-pinned, --no-kv-cache-host-pinned`
+
+Back the KV cache with host-pinned memory instead of device memory.
+Integrated (unified-memory) GPUs only, such as GB10 / DGX Spark or Thor, and
+refused elsewhere: on those parts device allocations cannot be registered
+for RDMA (no GPUDirect RDMA, no dma-buf) while host-pinned memory can. With
+the NIXL connector the KV cache is then registered as DRAM and transferred
+zero-copy, without the staging copy through a host bounce buffer.
+The memory is THP-backed and registered with cudaHostRegister, which the
+GPU caches in L2 on parts with sysmem full coherency, so prefill attention
+and decode over shared prefixes run at device speed. Not supported with
+sleep mode.
+
+Default: `False`.
 
 ### `--kv-cache-dtype`
 
-`--kv-cache-dtype ['auto', 'bfloat16', 'float16', 'fp8', 'fp8_ds_mla', 'fp8_e4m3', 'fp8_e5m2', 'fp8_inc', 'fp8_per_token_head', 'int4_per_token_head', 'int8_per_token_head', 'mxfp4_mla', 'nvfp4', 'nvfp4_4over6', 'nvfp4_ds_mla', 'octave_k3v3', 'octave_k3v3_compact', 'octave_k3v4', 'turboquant_3bit_nc', 'turboquant_4bit_nc', 'turboquant_k3v4_nc', 'turboquant_k8v4', 'ultraquant_4bit']`
+`--kv-cache-dtype ['auto', 'bfloat16', 'float16', 'fp8', 'fp8_ds_mla', 'fp8_e4m3', 'fp8_e5m2', 'fp8_inc', 'fp8_per_token_head', 'int4_per_token_head', 'int8_per_token_head', 'mxfp4_mla', 'nvfp4', 'nvfp4_4over6', 'nvfp4_4over6_swa_fp8', 'nvfp4_ds_mla', 'nvfp4_swa_fp8', 'octave_k3v3', 'octave_k3v3_compact', 'octave_k3v4', 'turboquant_3bit_nc', 'turboquant_4bit_nc', 'turboquant_k3v4_nc', 'turboquant_k8v4', 'ultraquant_4bit']`
 
 Data type for kv cache storage. If "auto", will use model data type.
 An explicit float16 or bfloat16 must match the model data type.
@@ -2214,6 +2394,10 @@ bfloat16 instead, this is an invalid option for models that do not default
 to fp8.
 "nvfp4_4over6" uses the NVFP4 layout and selects between max/6 and max/4
 scales per 16 values by minimizing squared reconstruction error.
+"nvfp4_swa_fp8" and "nvfp4_4over6_swa_fp8" store full-attention layers in
+"nvfp4" / "nvfp4_4over6" and sliding-window layers in "fp8".
+On dense MLA models, "nvfp4" stores the latent as NVFP4 and the RoPE dims as
+fp8 (FLASHINFER_MLA on SM100/SM103).
 
 Default: `auto`.
 
@@ -2263,10 +2447,11 @@ Default: `sha256`.
 
 Token interval between retained sliding-window and Mamba prefix-cache
 checkpoints. `0` retains only semantic checkpoints, including the latest
-replay boundary and shared-prefix junctions. Positive values additionally
-retain periodic checkpoints at the specified interval, which must be a
-multiple of the scheduler block size. `None` retains checkpoints densely.
-Applies only to sliding-window and Mamba cache groups.
+replay boundary and shared-prefix junctions. `None` retains checkpoints
+densely. Positive values additionally retain periodic checkpoints at the
+specified interval, which must be a multiple of the scheduler block size;
+positive values apply only to sliding-window cache groups (Mamba and hybrid
+Mamba models only allow `0` or `None`).
 
 Default: `0`.
 
@@ -2322,9 +2507,13 @@ Default: `auto`.
 
 The data type to use for the Mamba cache (ssm state only, conv state will
 still be controlled by mamba_cache_dtype). If set to 'auto', the data type
-for the ssm state will be determined by mamba_cache_dtype.
+for the ssm state will be determined by mamba_cache_dtype. 'int8' and 'fp8'
+(E4M3FN) store one FP32 scale per state row; only Mamba2 decode and prefill
+backends that declare these dtypes accept them (currently FlashInfer
+ReplaySSM with Triton prefill). Decode writes honor the Mamba
+stochastic-rounding settings; prefill uses nearest rounding.
 
-Choices: `auto`, `bfloat16`, `float16`, `float32`.
+Choices: `auto`, `bfloat16`, `float16`, `float32`, `fp8`, `int8`.
 
 Default: `auto`.
 
@@ -2342,26 +2531,26 @@ Can be set only when prefix caching is enabled.
 The finest token boundary (in tokens) a prefix-cache hit can land on.
 
 Prefix-cache keys are computed every `prefix_match_unit` tokens. It can
-be set finer than the physical KV cache block sizes as long as every KV
-cache group's `block_size` is divisible by it.
+be set finer than the physical KV cache block sizes (e.g. 32 vs a
+1024-token hybrid-model block) as long as every KV cache group's
+`block_size` is divisible by it, enabling cache hits at boundaries
+inside a physical block. It controls matching granularity only, not how
+often states are stored.
 
-### `--mamba-cache-mode`
+An explicit value fails at startup if prefix-cache hits would fall back
+to the scheduler block size (for example, when a sliding-window group
+requires block-aligned lookups).
 
-`--mamba-cache-mode MAMBA_CACHE_MODE`
-
---mamba-cache-mode is deprecated and will be removed in v0.34.0. It has no effect: Mamba prefix caching follows --enable-prefix-caching.
-
-Choices: `align`, `none`.
+This equals to the `hash_block_size` used throughout the KV cache code.
 
 ### `--enable-mamba-shared-prefix-checkpoint`
 
 `--enable-mamba-shared-prefix-checkpoint, --disable-mamba-shared-prefix-checkpoint`
 
-Also register a Mamba "align" checkpoint at the shared-prefix junction --
-where an EAGLE/MTP sibling was observed to resume -- instead of only at the
-prompt tail. Off by default; only takes effect with prefix caching enabled,
-EAGLE on the Mamba group, and a prefix match unit smaller than the Mamba
-block size.
+Also register a Mamba checkpoint at the shared-prefix junction --
+where a sibling request was observed to resume -- instead of only at the
+prompt tail. Off by default; only takes effect with prefix caching enabled
+and a prefix match unit smaller than the Mamba block size.
 
 Default: `False`.
 
@@ -2390,8 +2579,8 @@ Default: `False`.
 
 `--prefix-cache-eviction PREFIX_CACHE_EVICTION`
 
-Evict by recency (`lru`), prefill cost per freed block (`gds`), or
-FCFS prefix priority (`queueguard`). GDS requires frontier checkpoints.
+Evict by recency ("lru"), prefill cost per freed block ("gds"), or
+FCFS prefix priority ("queueguard"). GDS requires frontier checkpoints.
 QueueGuard protects waiting prefixes without a prefill cost model.
 
 Choices: `gds`, `lru`, `queueguard`.
@@ -2435,10 +2624,11 @@ Default: `per_position`.
 
 `--replayssm-buffer-len REPLAYSSM_BUFFER_LEN`
 
-ReplaySSM logical history length B for Mamba2. Triton standard decode
-uses B physical rows; FlashInfer and Triton speculative decoding use B+T,
-where T is the target verification length. Kimi-K3 speculative decode does
-not use B. Default 16.
+ReplaySSM logical history length B. Mamba2 Triton standard decode and
+Gated DeltaNet (Qwen3.5, Qwen4Exp) use B physical rows, at most 32 for Gated
+DeltaNet; FlashInfer and Triton speculative decoding use B+T, where T is
+the target verification length. Kimi-K3 speculative decode does not use B.
+Default 16.
 
 Default: `16`.
 
@@ -2446,12 +2636,14 @@ Default: `16`.
 
 `--use-replayssm, --no-use-replayssm`
 
-Use the ReplaySSM Mamba2 decode kernel: cache recent SSM inputs and skip
-the per-step full-state store, writing the checkpoint back only on flush.
-Triton and FlashInfer support the 'none' and 'align' Mamba cache modes.
-Mamba2 speculative decoding supports both backends. Pipeline parallelism is not
-supported. Flushes are most efficient when mamba_block_size is a
-multiple of replayssm_buffer_len, but this is not required.
+Use the ReplaySSM decode kernels for Mamba2 and Gated DeltaNet (Qwen3.5,
+Qwen4Exp): cache recent SSM inputs and skip the per-step full-state store,
+writing the checkpoint back only on flush. Triton and FlashInfer support
+Mamba prefix caching on and off. Mamba2 speculative decoding supports both
+backends; Gated DeltaNet supports Triton standard and speculative decode.
+Pipeline parallelism is not supported. Flushes are most efficient when
+mamba_block_size is a multiple of replayssm_buffer_len, but this is not
+required.
 
 Default: `False`.
 
@@ -2590,7 +2782,8 @@ Default: `False`.
 The maximum number of input items and options allowed per
 prompt for each modality.
 
-Defaults to 999 for each modality.
+Defaults to 999 for each modality unless the model processor provides a
+lower default.
 
 Legacy format (count only):
     {"image": 16, "video": 2}
@@ -2602,6 +2795,10 @@ Configurable format (with options):
 Mixed format (combining both):
     {"image": 16, "video": {"count": 1, "num_frames": 32, "width": 512,
     "height": 512}}
+
+Set `"allow_embeds": false` to reject pre-computed embeddings of a modality
+even when `enable_mm_embeds` is on:
+    {"image": 0, "video": {"count": 0, "allow_embeds": false}}
 
 Should either be a valid JSON string or JSON keys passed individually.
 
@@ -2703,6 +2900,15 @@ shared memory cache. Only effective when `mm_processor_cache_type` is
 
 Default: `128`.
 
+### `--mm-shm-cache-buffer-name`
+
+`--mm-shm-cache-buffer-name MM_SHM_CACHE_BUFFER_NAME`
+
+Name of the shared memory buffer used by the multi-modal processor cache.
+Only effective when `mm_processor_cache_type` is `"shm"`.
+
+Default: a unique name generated at startup.
+
 ### `--mm-encoder-only`
 
 `--mm-encoder-only, --no-mm-encoder-only`
@@ -2782,6 +2988,17 @@ calibration set do not overflow FP8 range. Default 1.5.
 
 Default: `1.5`.
 
+### `--mm-encoder-fp8-scale-save-every-wrap`
+
+`--mm-encoder-fp8-scale-save-every-wrap, --no-mm-encoder-fp8-scale-save-every-wrap`
+
+With `mm_encoder_fp8_scale_save_path`, rewrite the scale file every
+time the amax history wraps instead of only the first time, so the file
+ends with the scales of the last window (e.g. the images of an evaluation
+that follows warm-up traffic).
+
+Default: `False`.
+
 ### `--interleave-mm-strings`
 
 `--interleave-mm-strings, --no-interleave-mm-strings`
@@ -2849,7 +3066,7 @@ Device the HF multi-modal processor runs the image/video transform on. Convenien
 
 "auto" uses the accelerator on encoder instances of an encode/prefill/decode deployment -- an EC producer that is not also a consumer allocates no KV cache, so its accelerator is not contended by the language model -- and then only when `--mm-tensor-ipc=torch_shm` can carry device tensors, since every other transport would copy the result back to the host and that copy costs more than it saves. "auto" resolves to "cpu" everywhere else.
 
-Choices: `auto`, `cpu`, `cuda`.
+Choices: `auto`, `cpu`.
 
 Default: `auto`.
 
@@ -2875,6 +3092,8 @@ Default: `0`.
 
 Move the do_normalize computation in the mm preprocessing to before the ViT,
 and let the device do it, so that CPU computation can be saved.
+When enabled, image and video pixels passed as NumPy arrays or tensors must
+be `uint8`.
 
 ## LoRAConfig
 
@@ -2904,6 +3123,30 @@ Choices: `1`, `8`, `16`, `32`, `64`, `128`, `256`, `320`, `512`.
 
 Default: `16`.
 
+### `--max-expert-lora-rank`
+
+`--max-expert-lora-rank MAX_EXPERT_LORA_RANK`
+
+Max LoRA slot rank for routed MoE experts. Defaults to `max_lora_rank`.
+Must be at most `max_lora_rank`. Dense and attention layers use
+`max_lora_rank`.
+
+### `--lora-split-k-reduction`
+
+`--lora-split-k-reduction LORA_SPLIT_K_REDUCTION`
+
+Triton LoRA linear shrink split-K reduction. `atomic` (default):
+accumulate partial results using atomic adds in one kernel.
+`kernel` sums FP32 partials in a separate fixed-order kernel.
+Does not enable model-wide batch invariance or affect fused MoE LoRA.
+A matching `SONAR_TUNED_CONFIG_FOLDER` shrink config takes precedence, followed
+by `SONAR_BATCH_INVARIANT=1` (which selects `kernel`), then this option.
+See <https://github.com/vllm-project/vllm/issues/70061>.
+
+Choices: `atomic`, `kernel`.
+
+Default: `atomic`.
+
 ### `--lora-dtype`
 
 `--lora-dtype LORA_DTYPE`
@@ -2918,10 +3161,10 @@ Default: `auto`.
 
 `--enable-tower-connector-lora, --disable-tower-connector-lora`
 
-If `True`, LoRA support for the tower (vision encoder) and connector
-of multimodal models will be enabled. This is an experimental feature and
-currently only supports some MM models such as the Qwen VL series. The default
-is False.
+Enable LoRA for the tower (vision encoder) and connector of multimodal
+models. This automatically enables LoRA, so you can omit `--enable-lora`.
+This experimental feature supports select multimodal
+models, such as the Qwen VL series. Defaults to False.
 
 Default: `False`.
 
@@ -2947,8 +3190,17 @@ Default: `False`.
 `--lora-target-modules LORA_TARGET_MODULES`
 
 Restrict LoRA to specific module suffixes (e.g., ["o_proj", "qkv_proj"]).
-If None, all supported LoRA modules are used. This allows deployment-time
-control over which modules have LoRA applied, useful for performance tuning.
+An explicit list takes precedence over `enable_lora_embedding_modules`.
+
+### `--enable-lora-embedding-modules`
+
+`--enable-lora-embedding-modules, --disable-lora-embedding-modules`
+
+Enable LoRA on input embeddings and `lm_head` alongside the default
+LoRA modules. Both are skipped by default. Ignored when
+`lora_target_modules` is specified.
+
+Default: `False`.
 
 ### `--default-mm-loras`
 
@@ -3016,9 +3268,9 @@ Sonar logging. Default `dictConfig` adds a formatted stream handler.
 
 Supply a JSON object with `--logging-config` or individual fields with
 dotted arguments such as `--logging-config.log_level DEBUG` and
-`--logging-config.formatter json`. `--log-level` and legacy
-`--log-config-file` override their matching fields. Set
-`configure_logging` to false to skip applying a `dictConfig`.
+`--logging-config.formatter json`. `--log-level` overrides
+`log_level`. Set `configure_logging` to false to skip applying a
+`dictConfig`.
 
 ### `--logging-config`
 
@@ -3034,12 +3286,6 @@ Should either be a valid JSON string or JSON keys passed individually.
 Shortcut for --logging-config.log_level. Overrides that field if both are specified.
 
 Choices: `CRITICAL`, `ERROR`, `WARNING`, `INFO`, `DEBUG`, `NOTSET`.
-
-### `--log-config-file`
-
-`--log-config-file PYLOGGING_CONFIG_FILE`
-
---log-config-file is deprecated and will be removed in v0.33.0. Use --logging-config.pylogging_config_file instead.
 
 ## ObservabilityConfig
 
@@ -3134,8 +3380,11 @@ Should either be a valid JSON string or JSON keys passed individually.
 
 `--cudagraph-metrics, --no-cudagraph-metrics`
 
-Enable CUDA graph metrics (number of padded/unpadded tokens, runtime cudagraph
-dispatch modes, and their observed frequencies at every logging interval).
+Log, at every stats logging interval, how the steps ran: their share per CUDA
+graph mode and batch kind, token counts and padding, and how many eager steps
+were too large for any graph. The same data is exported as Prometheus metrics
+whenever stats logging is enabled. See
+<https://docs.vllm.ai/en/latest/design/cuda_graphs/#checking-cuda-graph-coverage>.
 
 Default: `False`.
 
@@ -3164,7 +3413,22 @@ Default: `False`.
 Enable detailed logging of iteration details.
 If set, sonar EngineCore will log iteration details
 This includes number of context/generation requests and tokens
-and the elapsed cpu time for the iteration.
+and, where the output worker measures it with CUDA events, the
+elapsed GPU time for the iteration.
+
+Stat loggers also receive two workload summaries, which are not printed
+in the log; read them in a custom stat logger. Each iteration record has
+`scheduled_workload`, a summary of the KV context lengths of the requests
+that iteration scheduled, and `SchedulerStats` has `queued_workload`, a
+summary of the requests that are still waiting.
+
+Stat loggers also get a `SchedulerStats` with `engine_idle` set to `True`
+when the engine has no work left and stops stepping, and one with `False`
+when it resumes.
+
+With `--api-server-count` above 1, the engine sends the stats of each
+step to only one of the API servers, so the stat loggers of any one
+server receive only part of the iterations.
 
 Default: `False`.
 
@@ -3366,6 +3630,27 @@ long_prefill_token_threshold is nonzero.
 
 Default: `False`.
 
+### `--pp-microbatch-min-tokens`
+
+`--pp-microbatch-min-tokens PP_MICROBATCH_MIN_TOKENS`
+
+Lower bound on the per-step prefill token limit for pipeline parallelism.
+Sonar computes the limit by dividing the uncached prefill backlog by the
+number of stages and rounding up. Individual chunks can be smaller.
+Set to 0 to disable this limit without disabling chunked prefill.
+
+Default: `4096`.
+
+### `--enable-prefill-progress`
+
+`--enable-prefill-progress, --disable-prefill-progress`
+
+Report per-request prefill progress to the frontend, so a router can
+price a running request by what the worker has left instead of by what it
+charged at admission.
+
+Default: `False`.
+
 ### `--scheduling-policy`
 
 `--scheduling-policy SCHEDULING_POLICY`
@@ -3404,6 +3689,26 @@ some image tokens can be scheduled (like TTTTIIIII, leaving IIIII),
 it will be scheduled as TTTT in one step and IIIIIIIIII in the next.
 
 Default: `False`.
+
+### `--encoder-cache-size`
+
+`--encoder-cache-size ENCODER_CACHE_SIZE`
+
+Multimodal encoder cache size in tokens, only used in V1, or None to
+derive it from `max_num_batched_tokens`.
+
+This is a *capacity*: how many tokens of encoder output may stay resident,
+including across requests, so a later request reusing the same image can skip
+the encoder. It is unrelated to how much encoder work one step may do
+(`max_num_encoder_input_tokens`), and deriving it from a per-step batch budget
+caps cross-request reuse at `max_num_batched_tokens / tokens_per_item` items.
+Size it as `in_flight_items * tokens_per_item` when a workload sends several
+requests against the same image.
+
+Raised to the largest single item if that would not fit. Costs GPU memory at
+the model's multimodal embedding width, which is taken from the KV cache.
+
+Resolved in `__post_init__`; never None afterwards.
 
 ### `--scheduler-cls`
 
@@ -3448,6 +3753,45 @@ already-admitted prompt, so a long prompt can take up to N times as many
 steps to finish prefilling.
 
 Default: `1`.
+
+### `--enable-prefill-hold`
+
+`--enable-prefill-hold, --disable-prefill-hold`
+
+Hold prefills across data-parallel MoE ranks and release them together.
+
+With DP attention + EP all ranks step in lockstep, so a prefill on any rank
+slows every rank's decodes. When enabled, all ranks coordinate to hold
+prefills briefly and run them in the same steps.
+
+Requires data parallelism on a MoE model, cannot be combined with
+`prefill_schedule_interval`, and performs a per-step DP CPU all-reduce
+(overriding `dp_sync_interval`).
+
+Default: `False`.
+
+### `--prefill-hold-ttft-weight`
+
+`--prefill-hold-ttft-weight PREFILL_HOLD_TTFT_WEIGHT`
+
+Weight of waiting requests' TTFT against running decodes' stall time
+under `enable_prefill_hold`; the main control of how long prefills are
+held. At 1.0 (the default), the hold targets end-to-end latency. Higher
+values hold less (favouring TTFT, including at low arrival rates); lower
+values hold longer (favouring ITL).
+
+Default: `1.0`.
+
+### `--prefill-hold-max-wait`
+
+`--prefill-hold-max-wait PREFILL_HOLD_MAX_WAIT`
+
+Longest a hold under `enable_prefill_hold` may last, in seconds. A
+backstop: holds usually end sooner on `prefill_hold_ttft_weight`. A prompt
+that takes several steps to prefill can be held this long before each of
+them.
+
+Default: `1.0`.
 
 ### `--cache-aware-admission-window`
 
@@ -3499,6 +3843,21 @@ and starting configuration.
 If set to False, disable async scheduling. Async scheduling helps to
 avoid gaps in GPU utilization, leading to better latency and throughput.
 
+### `--async-scheduling-depth`
+
+`--async-scheduling-depth ASYNC_SCHEDULING_DEPTH`
+
+Maximum number of batches in flight with async scheduling on a single
+pipeline stage. Each additional stage adds one batch, for a total of
+`pipeline_parallel_size + async_scheduling_depth - 1` batches.
+The default of 2 overlaps one step's host work
+(output processing, scheduling, input preparation) with the next step's GPU
+work. A deeper queue helps when the host round trip is longer than a GPU
+step, as in low-batch decode across nodes with speculative decoding.
+Ignored without async scheduling.
+
+Default: `2`.
+
 ### `--stream-interval`
 
 `--stream-interval STREAM_INTERVAL`
@@ -3528,7 +3887,6 @@ The rest has three parts:
     - [`backend`][sonar.config.CompilationConfig.backend]
     - [`custom_ops`][sonar.config.CompilationConfig.custom_ops]
     - [`splitting_ops`][sonar.config.CompilationConfig.splitting_ops]
-    - [`compile_mm_encoder`][sonar.config.CompilationConfig.compile_mm_encoder]
 
 - CudaGraph capture:
     - [`cudagraph_mode`][sonar.config.CompilationConfig.cudagraph_mode]
@@ -3546,8 +3904,6 @@ The rest has three parts:
     [sonar.config.CompilationConfig.max_decode_cudagraph_capture_requests]
     - [`cudagraph_num_of_warmups`]
     [sonar.config.CompilationConfig.cudagraph_num_of_warmups]
-    - [`cudagraph_copy_inputs`]
-    [sonar.config.CompilationConfig.cudagraph_copy_inputs]
 
 - Inductor compilation:
     - [`compile_sizes`][sonar.config.CompilationConfig.compile_sizes]
@@ -3628,7 +3984,7 @@ v0.34.0. Kernels will be selected by the platform, as for other custom ops.
 
 Should either be a valid JSON string or JSON keys passed individually.
 
-Default: `IrOpPriorityConfig(rms_norm=[], fused_add_rms_norm=[], gelu_and_mul_sparse=[])`.
+Default: `IrOpPriorityConfig(rms_norm=[], fused_add_rms_norm=[], gelu_and_mul_sparse=[], rotary_embedding=[], rotary_embedding_query_only=[])`.
 
 ### `--enable-flashinfer-autotune`
 
@@ -3637,25 +3993,33 @@ Default: `IrOpPriorityConfig(rms_norm=[], fused_add_rms_norm=[], gelu_and_mul_sp
 Benchmark FlashInfer kernel implementations during warmup and use the
 fastest. Enabled by default except at `-O0`; disable for faster startup.
 
+### `--enable-triton-autotune`
+
+`--enable-triton-autotune, --disable-triton-autotune`
+
+Tune Triton launch configs that have no table yet during kernel warmup,
+and use the tables tuned by earlier runs. When off, tuned tables are not
+read: kernels use the bundled tables, or your own in
+`SONAR_TUNED_CONFIG_FOLDER`.
+
 ### `--monokernel`
 
 `--monokernel, --no-monokernel`
 
-If True, run the eligible layers of decode steps on the model's
-MonoKernel: a persistent kernel that runs most or all of one decoder layer
-in a single launch (DeepSeek-V4.1 on MI355X, DeepSeek-V4-Pro at TP8 on
-MI355X; Muse Spark MXFP4 on MI355X with tensor parallel size 8, expert
-parallelism and a 7-token DSpark draft, for speculative verify steps of 1-16
-requests, with bf16 MoE activations instead of the checkpoint's MXFP4). A
-deployment that cannot run it is refused at startup.
+If True, run decode steps on the model's specialized decode (RFC #60904),
+e.g. a persistent kernel covering most or all of a decoder layer. Equivalent
+to `--additional-config '{"decode_backend": "latency_specialized"}'`. Which
+models, hardware and parallel layouts support it is model-specific; an
+unsupported deployment is refused at startup.
 
 Default: `False`.
 
 ### `--moe-backend`
 
-`--moe-backend MOE_BACKEND`
+`--moe-backend ['aiter', 'aiter_flydsl_mxfp4_bf16', 'aiter_mega_moe', 'aiter_triton_mxfp4_bf16', 'aiter_triton_mxfp4_mxfp4', 'aiter_triton_mxfp4_mxfp8', 'aiter_triton_mxfp8_mxfp8', 'auto', 'b12x', 'batched_triton', 'cutlass', 'deep_gemm', 'deep_gemm_mega_moe', 'emulation', 'flashinfer_b12x', 'flashinfer_cutedsl', 'flashinfer_cutlass', 'flashinfer_moe_ep_cutedsl', 'flashinfer_moe_ep_mega_deep_gemm', 'flashinfer_trtllm', 'flydsl', 'hpc', 'humming', 'marlin', 'rdna3', 'rdna3_int4_int8', 'rdna_hybrid', 'swordfish', 'triton', 'triton_unfused']`
 
-Backend for MoE expert computation kernels. Available options:
+Backend for MoE expert computation kernels. Out-of-tree platforms can
+add names to the in-tree options:
 
 - "auto": Automatically select the best backend based on model and hardware
 
@@ -3666,7 +4030,8 @@ Backend for MoE expert computation kernels. Available options:
 
 - "deep_gemm": Use DeepGEMM kernels (FP8 block-quantized only)
 
-- "deep_gemm_mega_moe": Use DeepGEMM mega MoE kernels
+- "deep_gemm_mega_moe": Use DeepGEMM mega MoE kernels with MXFP4, MXFP8,
+  NVFP4 or BF16 experts on SM100, or MXFP4 or 128x128 block-FP8 on SM90
 
 - "cutlass": Use Sonar CUTLASS kernels
 
@@ -3674,12 +4039,16 @@ Backend for MoE expert computation kernels. Available options:
 
 - "flashinfer_cutlass": Use FlashInfer with CUTLASS kernels
 
-- "flashinfer_cutedsl": Use FlashInfer with CuteDSL kernels (FP4 only)
+- "flashinfer_cutedsl": Use FlashInfer with CuteDSL kernels (NVFP4,
+  MXFP4 with the clamped squared ReLU activation, and MXFP8 with
+  `--all2all-backend deepep_low_latency` or `nixl_ep`, on Blackwell;
+  unquantized bf16/fp16 on Hopper)
 
 - "flashinfer_moe_ep_cutedsl": Use FlashInfer's CuTeDSL MoE-EP
-  mega-kernel with NVFP4 weights (MXFP4 checkpoints are requantized at
-  load) on Blackwell, or with block-FP8 (128x128) weights on Hopper;
-  requires expert parallelism and NVSHMEM
+  mega-kernel with NVFP4 or MXFP4 weights on Blackwell (SM100/SM103,
+  where MXFP4 checkpoints are requantized to NVFP4 at load, or SM107,
+  where MXFP4 runs with MXFP8 activations), or with block-FP8 (128x128)
+  or MXFP4 weights on Hopper; requires expert parallelism and NVSHMEM
 
 - "flashinfer_b12x": Use FlashInfer CuteDSL fused MoE for SM12x
   (RTX Pro 6000 / DGX Spark)
@@ -3712,16 +4081,32 @@ Backend for MoE expert computation kernels. Available options:
 - "aiter_triton_mxfp4_mxfp4": Use the AITER Triton/Gluon MXFP4 W4A4
   (moe_gemm_a4w4) MoE kernel (ROCm gfx1250)
 
+- "aiter_triton_mxfp4_mxfp8": Use the AITER Triton/Gluon MXFP4 MoE kernel with
+  MXFP8 activations (moe_gemm_a8w4, ROCm gfx1250; non-gated ReLU² only)
+
+- "aiter_flydsl_mxfp4_bf16": Use the AITER FlyDSL MXFP4 SiTU MoE kernel
+  (a8w4/a4w4, ROCm gfx1250; Kimi-K3). Opt-in only, never auto-selected.
+
+- "aiter_triton_mxfp8_mxfp8": Use the AITER Triton MXFP8 W8A8
+  (moe_gemm_a8w8) MoE kernel (ROCm gfx942)
+
 - "flydsl": Use AMD FlyDSL kernels (ROCm only)
 
 - "rdna3": Use the fused RDNA3 W4A16 HIP kernel (ROCm gfx1100 only)
+
+- "rdna3_int4_int8": Int4 MoE decode with int8 activations per 32 values
+  on RDNA3/RDNA3.5 (ROCm gfx11) for up to 64 tokens, Triton WNA16
+  otherwise; auto-selected for `quantization_config.moe.activation`
+  `int8_per_group_32`
+
+- "rdna_hybrid": Use the hybrid W4A16 kernels, HIP skinny GEMM for decode
+  and Triton for prefill (ROCm gfx115x only, symmetric int4 with
+  group size 128)
 
 - "hpc": Use HPC kernels (FP8 and Hopper only)
 
 - "emulation": use BF16/FP16 GEMM, dequantizing weights and
                running QDQ on activations.
-
-Choices: `aiter`, `aiter_mega_moe`, `aiter_triton_mxfp4_bf16`, `aiter_triton_mxfp4_mxfp4`, `auto`, `b12x`, `batched_triton`, `cutlass`, `deep_gemm`, `deep_gemm_mega_moe`, `emulation`, `flashinfer_b12x`, `flashinfer_cutedsl`, `flashinfer_cutlass`, `flashinfer_moe_ep_cutedsl`, `flashinfer_moe_ep_mega_deep_gemm`, `flashinfer_trtllm`, `flydsl`, `hpc`, `humming`, `marlin`, `rdna3`, `swordfish`, `triton`, `triton_unfused`.
 
 Default: `auto`.
 
@@ -3761,13 +4146,14 @@ automatic selection.
 
 - "aiter": Use AMD AITer kernels (ROCm only)
 
+- "flydsl": Use FlyDSL MXFP4 weights with static or per-token FP8 activations on
+  ROCm RDNA4 (gfx1200/gfx1201)
+
 - "machete": Use Machete kernels (mixed-precision)
 
 - "fbgemm": Use FBGEMM kernels
 
 - "conch": Use Conch mixed-precision kernels
-
-- "exllama": Use Exllama mixed-precision kernels
 
 - "emulation": Use slow dequant-to-BF16 emulation (for testing only)
 
@@ -3775,7 +4161,7 @@ automatic selection.
 
 - "xpu_woq": Use XPU kernels for weight-only quantization (e.g. W8A16)
 
-Choices: `aiter`, `auto`, `b12x`, `conch`, `cutlass`, `deep_gemm`, `emulation`, `exllama`, `fbgemm`, `flashinfer_b12x`, `flashinfer_cudnn`, `flashinfer_cutedsl`, `flashinfer_cutlass`, `flashinfer_trtllm`, `humming`, `machete`, `marlin`, `swordfish`, `torch`, `triton`, `xpu`, `xpu_woq`.
+Choices: `aiter`, `auto`, `b12x`, `conch`, `cutlass`, `deep_gemm`, `emulation`, `fbgemm`, `flashinfer_b12x`, `flashinfer_cudnn`, `flashinfer_cutedsl`, `flashinfer_cutlass`, `flashinfer_trtllm`, `flydsl`, `humming`, `machete`, `marlin`, `swordfish`, `torch`, `triton`, `xpu`, `xpu_woq`.
 
 Default: `auto`.
 
@@ -3783,10 +4169,12 @@ Default: `auto`.
 
 `--sparse-indexer-topk-backend SPARSE_INDEXER_TOPK_BACKEND`
 
-Backend for the DSA sparse indexer decode top-k kernel. Available options:
+Backend for the DSA sparse indexer top-k kernel. Available options:
 
-- "auto": The pre-existing chain (cooperative -> persistent -> per_row)
-  on CUDA and per_row on ROCm; the other backends are opt-in
+- "auto": Decode uses the pre-existing chain (cooperative -> persistent ->
+  per_row) on CUDA and per_row on ROCm; prefill ranks BF16 logits with
+  DeepSelect on SM100a/SM103a (except under SONAR_BATCH_INVARIANT) and uses
+  top_k_per_row_prefill elsewhere. The other backends are opt-in
 
 - "deep_select": Use DeepSelect kernels (SM100a/SM103a only)
 
@@ -3833,7 +4221,7 @@ Should either be a valid JSON string or JSON keys passed individually.
 
 ### `--spec-method`
 
-`--spec-method ['bailing_hybrid_mtp', 'bailing_hybrid_v3_mtp', 'deepseek_mtp', 'dflash', 'dots3_note_mtp', 'draft_model', 'dspark', 'eagle', 'eagle3', 'ernie_mtp', 'exaone4_5_mtp', 'exaone_moe_mtp', 'extract_hidden_states', 'gemma4_mtp', 'glm4_moe_lite_mtp', 'glm4_moe_mtp', 'glm5_next_mtp', 'glm_ocr_mtp', 'hy_v3_mtp', 'hy_v4_mtp', 'inkling_mtp', 'kimi_k3_mtp', 'longcat_flash_mtp', 'mimo_mtp', 'mimo_v2_mtp', 'minimax_m3_mtp', 'mtp', 'nemotron3_5_transcribe_mtp', 'nemotron_h_mtp', 'ngram', 'ngram_gpu', 'pangu_ultra_moe_mtp', 'qwen3_5_mtp', 'qwen3_next_mtp', 'qwen4_exp_mtp', 'step3p5_mtp', 'step5_mtp', 'suffix']`
+`--spec-method ['bailing_hybrid_mtp', 'bailing_hybrid_v3_mtp', 'deepseek_mtp', 'dflash', 'dfly', 'dots3_note_mtp', 'double_forward', 'draft_model', 'dspark', 'eagle', 'eagle3', 'ernie_mtp', 'exaone4_5_mtp', 'exaone_moe_mtp', 'extract_hidden_states', 'gemma4_mtp', 'glm4_moe_lite_mtp', 'glm4_moe_mtp', 'glm5_next_mtp', 'glm_ocr_mtp', 'hy_v3_mtp', 'hy_v4_mtp', 'inkling_mtp', 'kimi_k3_mtp', 'longcat_flash_mtp', 'mimo_mtp', 'mimo_v2_mtp', 'minimax_m3_mtp', 'mistral5_mtp', 'mtp', 'nemotron3_5_transcribe_mtp', 'nemotron_h_mtp', 'nemotron_shortcut_mtp', 'ngram', 'ngram_gpu', 'pangu_ultra_moe_mtp', 'qwen3_5_mtp', 'qwen3_next_mtp', 'qwen4_exp_mtp', 'single_forward', 'step3p5_mtp', 'step5_mtp', 'suffix']`
 
 The name of the speculative method to use. If users provide and set the
 `model` param, the speculative method type will be detected automatically
@@ -3924,7 +4312,7 @@ You can specify the full compilation config like so:
 `{"mode": 3, "cudagraph_capture_sizes": [1, 2, 4, 8]}`
 Should either be a valid JSON string or JSON keys passed individually.
 
-Default: `{'mode': None, 'debug_dump_path': None, 'cache_dir': '', 'compile_cache_save_format': 'binary', 'backend': 'inductor', 'custom_ops': [], 'ir_enable_torch_wrap': None, 'splitting_ops': None, 'compile_mm_encoder': False, 'cudagraph_mm_encoder': False, 'encoder_cudagraph_token_budgets': [], 'encoder_cudagraph_max_token_budget': 5120, 'encoder_cudagraph_max_vision_items_per_batch': 0, 'encoder_cudagraph_max_frames_per_batch': None, 'cudagraph_decoder_replay': True, 'decoder_replay_cudagraph_capture_sizes': [], 'decoder_replay_trim_threshold': 768, 'compile_sizes': None, 'compile_ranges_endpoints': None, 'inductor_compile_config': {'enable_auto_functionalized_v2': False, 'combo_kernels': True, 'benchmark_combo_kernel': True}, 'inductor_passes': {}, 'cudagraph_mode': None, 'use_breakable_cudagraph': None, 'cudagraph_num_of_warmups': 0, 'cudagraph_capture_sizes': None, 'prefill_cudagraph_capture_token_sizes': None, 'max_prefill_cudagraph_capture_tokens': None, 'decode_cudagraph_capture_request_sizes': None, 'max_decode_cudagraph_capture_requests': None, 'max_decode_cudagraph_capture_tokens': None, 'cudagraph_copy_inputs': False, 'cudagraph_specialize_lora': True, 'use_inductor_graph_partition': None, 'pass_config': {}, 'max_cudagraph_capture_size': None, 'dynamic_shapes_config': {'type': <DynamicShapesType.BACKED: 'backed'>, 'evaluate_guards': False, 'assume_32_bit_indexing': False}, 'local_cache_dir': None, 'fast_moe_cold_start': None, 'static_all_moe_layers': []}`.
+Default: `{'mode': None, 'debug_dump_path': None, 'cache_dir': '', 'compile_cache_save_format': 'binary', 'backend': 'inductor', 'custom_ops': [], 'ir_enable_torch_wrap': None, 'splitting_ops': None, 'compile_mm_encoder': False, 'cudagraph_mm_encoder': False, 'encoder_cudagraph_token_budgets': [], 'encoder_cudagraph_max_token_budget': 5120, 'encoder_cudagraph_max_vision_items_per_batch': 0, 'encoder_cudagraph_max_frames_per_batch': None, 'cudagraph_decoder_replay': True, 'decoder_replay_cudagraph_capture_sizes': [], 'decoder_replay_trim_threshold': 768, 'compile_sizes': None, 'compile_ranges_endpoints': None, 'inductor_compile_config': {'enable_auto_functionalized_v2': False}, 'inductor_passes': {}, 'cudagraph_mode': None, 'use_breakable_cudagraph': None, 'cudagraph_num_of_warmups': 0, 'cudagraph_capture_sizes': None, 'prefill_cudagraph_capture_token_sizes': None, 'max_prefill_cudagraph_capture_tokens': None, 'decode_cudagraph_capture_request_sizes': None, 'max_decode_cudagraph_capture_requests': None, 'max_decode_cudagraph_capture_tokens': None, 'cudagraph_copy_inputs': False, 'cudagraph_specialize_lora': True, 'use_inductor_graph_partition': None, 'pass_config': {}, 'max_cudagraph_capture_size': None, 'dynamic_shapes_config': {'type': <DynamicShapesType.BACKED: 'backed'>, 'evaluate_guards': False, 'assume_32_bit_indexing': False}, 'local_cache_dir': None, 'fast_moe_cold_start': None, 'static_all_moe_layers': []}`.
 
 ### `--attention-config`
 
@@ -3933,13 +4321,20 @@ Default: `{'mode': None, 'debug_dump_path': None, 'cache_dir': '', 'compile_cach
 Attention configuration.
 Should either be a valid JSON string or JSON keys passed individually.
 
-Default: `AttentionConfig(backend=None, minimax_m3_msa_decode_backend='cutlass', backend_per_kind={}, flash_attn_version=None, flash_attn_max_num_splits_for_cuda_graph=32, tokenspeed_mla_min_split_kv=1, tq_max_kv_splits_for_cuda_graph=32, use_trtllm_attention=None, disable_flashinfer_q_quantization=False, mla_prefill_backend=None, use_prefill_query_quantization=False, trtllm_ragged_backend='trtllm-gen', indexer_kv_dtype='auto', indexer_decode_cp=False, indexer_sparse_logits=None, indexer_logits_dtype='auto', indexer_tp_shard_min_rows=65536, sparse_mla_shard_q=True, sparse_mla_shard_q_min_tokens=1024, minimax_m3_indexer_cp=False, hisparse_config=None, use_non_causal=False, sparse_mla_force_mqa=False, sparse_mla_prefill_workspace_factor=None, flex_attn_block_m=None, flex_attn_block_n=None, flex_attn_q_block_size=None, flex_attn_kv_block_size=None)`.
+Default: `AttentionConfig(backend=None, minimax_m3_msa_decode_backend='cutlass', backend_per_kind={}, flash_attn_version=None, flash_attn_max_num_splits_for_cuda_graph=32, tokenspeed_mla_min_split_kv=1, tq_max_kv_splits_for_cuda_graph=32, use_trtllm_attention=None, disable_flashinfer_q_quantization=False, mla_prefill_backend=None, use_prefill_query_quantization=False, flashinfer_paged_backend='trtllm-gen', trtllm_ragged_backend='trtllm-gen', indexer_kv_dtype='auto', indexer_decode_cp=False, indexer_sparse_logits=None, indexer_logits_dtype='auto', indexer_tp_shard_min_rows=65536, sparse_mla_shard_q=True, sparse_mla_shard_q_mode='default', sparse_mla_shard_q_min_tokens=1024, sparse_mla_shard_q_min_avg_context=None, minimax_m3_indexer_cp=False, hisparse_config=None, use_non_causal=False, sparse_mla_force_mqa=False, sparse_mla_prefill_workspace_factor=None, flex_attn_block_m=None, flex_attn_block_n=None, flex_attn_q_block_size=None, flex_attn_kv_block_size=None)`.
 
 ### `--engram-config`
 
 `--engram-config ENGRAM_CONFIG`
 
 N-gram embedding storage and sharding settings.
+Should either be a valid JSON string or JSON keys passed individually.
+
+### `--ec-events-config`
+
+`--ec-events-config EC_EVENTS_CONFIG`
+
+The configurations for encoder cache event publishing.
 Should either be a valid JSON string or JSON keys passed individually.
 
 ### `--dphn-network`
@@ -3971,7 +4366,7 @@ Should either be a valid JSON string or JSON keys passed individually.
 Kernel configuration.
 Should either be a valid JSON string or JSON keys passed individually.
 
-Default: `KernelConfig(ir_op_priority=IrOpPriorityConfig(rms_norm=[], fused_add_rms_norm=[], gelu_and_mul_sparse=[]), enable_flashinfer_autotune=None, enable_rocm_segmented_attn_autotune=False, enable_rocm_aiter_gemm_warmup=False, enable_cutedsl_warmup=True, enable_jit_warmup=True, monokernel=False, moe_backend='auto', sparse_indexer_topk_backend='auto', flashinfer_sparse_mla_kernel='auto', linear_backend='auto', linear_backend_per_quant=None, rdna_hybrid_w4a16_prefill_dequant='disable')`.
+Default: `KernelConfig(ir_op_priority=IrOpPriorityConfig(rms_norm=[], fused_add_rms_norm=[], gelu_and_mul_sparse=[], rotary_embedding=[], rotary_embedding_query_only=[]), enable_flashinfer_autotune=RuntimeDefault(), enable_triton_autotune=RuntimeDefault(), enable_flashinfer_mm_encoder_autotune=False, enable_rocm_segmented_attn_autotune=False, enable_rocm_aiter_gemm_warmup=False, enable_cutedsl_warmup=True, enable_jit_warmup=True, deepep_v2_do_expand=False, deepep_v2_do_cpu_sync=False, monokernel=False, monokernel_tp_experts=False, amd_kernels=AmdKernelsConfig(enabled=True, serving_transient_gib=None, disabled_routes=[], indexer_max_ctx=0, ergo_replicated_vocab_table=False, prefill_warmup=True, ergo_attn_proj_dual_weights=False, ergo_ffn_packed_weights=False, ergo_fused_ep_prefill=False, ergo_fused_ep_shared_mxfp8=False, ergo_prefill_fp8kv_max_query_len=4096), moe_backend='auto', step5_attention_backend='native', sparse_indexer_topk_backend='auto', flashinfer_sparse_mla_kernel='auto', linear_backend='auto', linear_backend_per_quant=None, rdna_hybrid_w4a16_prefill_dequant='disable', enable_compressed_scales=None, b12x_moe_uncompressed_scales=False)`.
 
 ### `--additional-config`
 
@@ -3999,7 +4394,7 @@ Default: `StructuredOutputsConfig(backend='auto', disable_any_whitespace=False, 
 Execution auxiliary output configuration.
 Should either be a valid JSON string or JSON keys passed individually.
 
-Default: `AuxOutputConfig(enable_return_routed_experts=False, max_bytes=None)`.
+Default: `AuxOutputConfig(enable_return_routed_experts=False, compact_layers=False, enable_return_hidden_states=False, return_topk_logprobs=None, max_bytes=None, object_key_prefix=None, object_store='mooncake', object_store_extra_config={})`.
 
 ### `--profiler-config`
 
@@ -4043,6 +4438,13 @@ graphs, more aggressive batching, throughput-oriented kernels).
 Choices: `balanced`, `interactivity`, `throughput`.
 
 Default: `balanced`.
+
+### `--model-share-config`
+
+`--model-share-config MODEL_SHARE_CONFIG`
+
+Configuration for copying weights from live peer Sonar engines.
+Should either be a valid JSON string or JSON keys passed individually.
 
 ### `--weight-transfer-config`
 

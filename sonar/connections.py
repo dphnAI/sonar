@@ -3,6 +3,7 @@
 
 import asyncio
 import functools
+import socket
 import threading
 import time
 from collections.abc import Callable, Coroutine, Mapping, MutableMapping
@@ -12,6 +13,7 @@ from typing import Any, ParamSpec, TypeVar
 import aiohttp
 import requests
 from urllib3.util import parse_url
+from urllib3.util.ssltransport import SSLTransport
 
 import sonar.envs as envs
 from sonar.exceptions import SonarValidationError
@@ -40,7 +42,7 @@ class HTTPResponseSizeExceededError(SonarValidationError):
         super().__init__(
             "Maximum file size exceeded: HTTP response exceeded maximum size "
             f"of {max_bytes} bytes (received at least {received_bytes} bytes)",
-            parameter="audio_filesize_mb",
+            parameter="max_filesize_mb",
             value=received_bytes / MiB_bytes,
         )
 
@@ -56,6 +58,10 @@ class MediaDownloadSizeExceededError(ValueError):
         if received_bytes is not None:
             message += f" (received at least {received_bytes} bytes)"
         super().__init__(message)
+
+
+class MediaFetchDeadlineExceededError(ValueError):
+    """Raised when a synchronous media download exceeds its total time limit."""
 
 
 class MediaRequestDownloadSizeExceededError(ValueError):
@@ -139,13 +145,77 @@ def _append_chunk(
     return received_bytes
 
 
+def _remaining_media_timeout(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
+    if remaining <= 0:
+        raise MediaFetchDeadlineExceededError("Media fetch exceeded its time limit")
+    return remaining
+
+
+class _BodyReadSocket:
+    """Apply the deadline to I/O below HTTP buffering and content decoding."""
+
+    def __init__(self, sock: socket.socket | SSLTransport, deadline: float) -> None:
+        self._sock = sock
+        self._deadline = deadline
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._sock, name)
+
+    def _call(self, operation: Callable[..., _T], *args: Any) -> _T:
+        remaining = _remaining_media_timeout(self._deadline)
+        timeout = self._sock.gettimeout()
+        if timeout is not None and timeout <= remaining:
+            return operation(*args)
+        self._sock.settimeout(remaining)
+        try:
+            return operation(*args)
+        finally:
+            self._sock.settimeout(timeout)
+
+    def recv_into(self, buffer: memoryview) -> int | bytes | None:
+        sock = self._sock
+        if isinstance(sock, SSLTransport):
+            # HTTPS proxies can do several socket reads within one TLS read.
+            transport = sock.socket
+            sock.socket = _BodyReadSocket(transport, self._deadline)  # type: ignore[assignment]
+            try:
+                return sock.recv_into(buffer)
+            finally:
+                sock.socket = transport
+        return self._call(sock.recv_into, buffer)
+
+    def recv(self, size: int) -> int | bytes:
+        return self._call(self._sock.recv, size)
+
+    def sendall(self, data: bytes) -> None:
+        self._call(self._sock.sendall, data)
+
+
+def _set_body_read_deadline(response: requests.Response, *, deadline: float, **_: Any) -> None:
+    try:
+        _remaining_media_timeout(deadline)
+        # urllib3 1.x can otherwise return partial data after a premature EOF.
+        response.raw.enforce_content_length = True
+        # The stock Requests adapter uses http.client for urllib3 1.x and
+        # 2.x. Each response owns its SocketIO, even on a reused connection.
+        original = response.raw._original_response
+        if original is not None and original.fp is not None:
+            raw: Any = original.fp.raw
+            raw._sock = _BodyReadSocket(raw._sock, deadline)
+    except Exception:
+        response.close()
+        raise
+
+
 def _read_response_bytes(
     response: requests.Response,
     max_bytes: int | None,
     request_budget: MediaRequestDownloadBudget | None = None,
+    deadline: float | None = None,
 ) -> bytes:
     max_bytes, media_download_limit = _get_response_size_limit(max_bytes)
-    if max_bytes is None and request_budget is None:
+    if max_bytes is None and request_budget is None and deadline is None:
         return response.content
 
     _check_content_length(
@@ -155,7 +225,11 @@ def _read_response_bytes(
     )
     chunks: list[bytes] = []
     received_bytes = 0
+    if deadline is not None:
+        _remaining_media_timeout(deadline)
     for chunk in response.iter_content(_RESPONSE_READ_CHUNK_SIZE):
+        if deadline is not None:
+            _remaining_media_timeout(deadline)
         received_bytes = _append_chunk(
             chunks,
             chunk,
@@ -164,6 +238,8 @@ def _read_response_bytes(
             media_download_limit,
             request_budget,
         )
+    if deadline is not None:
+        _remaining_media_timeout(deadline)
     return b"".join(chunks)
 
 
@@ -189,6 +265,15 @@ async def _async_read_response_bytes(
             request_budget,
         )
     return b"".join(chunks)
+
+
+def extract_http_status_code(exc: Exception) -> int | None:
+    """Return the HTTP status code from a requests or aiohttp response error."""
+    if isinstance(exc, aiohttp.ClientResponseError):
+        return exc.status
+    if isinstance(exc, requests.exceptions.HTTPError) and exc.response is not None:
+        return exc.response.status_code
+    return None
 
 
 def _is_retryable(exc: Exception) -> bool:
@@ -233,11 +318,9 @@ def _is_retryable(exc: Exception) -> bool:
     # aiohttp server-side disconnects
     if isinstance(exc, aiohttp.ServerDisconnectedError):
         return True
-    # requests 5xx -- raise_for_status() throws HTTPError
-    if isinstance(exc, requests.exceptions.HTTPError) and exc.response is not None and exc.response.status_code >= 500:
-        return True
-    # aiohttp 5xx -- raise_for_status() throws ClientResponseError
-    return isinstance(exc, aiohttp.ClientResponseError) and exc.status >= 500
+    # HTTP 5xx -- raise_for_status() throws HTTPError / ClientResponseError
+    status_code = extract_http_status_code(exc)
+    return status_code is not None and status_code >= 500
 
 
 def _log_retry(
@@ -284,14 +367,20 @@ def _sync_retry(
     @functools.wraps(fn)
     def wrapper(*args: Any, **kwargs: Any) -> _T:
         base_timeout: float | None = kwargs.get("timeout")
+        deadline: float | None = kwargs.get("deadline")
         max_retries = max(envs.SONAR_MEDIA_FETCH_MAX_RETRIES, 1)
 
         for attempt in range(max_retries):
             attempt_timeout = base_timeout * (_RETRY_BACKOFF_FACTOR**attempt) if base_timeout is not None else None
+            if deadline is not None:
+                remaining = _remaining_media_timeout(deadline)
+                attempt_timeout = min(attempt_timeout or remaining, remaining)
             kwargs["timeout"] = attempt_timeout
             try:
                 return fn(*args, **kwargs)
             except Exception as e:
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise MediaFetchDeadlineExceededError("Media fetch exceeded its time limit") from e
                 if not _is_retryable(e) or attempt + 1 >= max_retries:
                     raise
                 backoff = _RETRY_BACKOFF_FACTOR**attempt
@@ -305,7 +394,7 @@ def _sync_retry(
                     backoff,
                     base_timeout,
                 )
-                time.sleep(backoff)
+                time.sleep(max(0, min(backoff, deadline - time.monotonic())) if deadline is not None else backoff)
 
         raise AssertionError("unreachable")
 
@@ -326,14 +415,20 @@ def _async_retry(
     @functools.wraps(fn)
     async def wrapper(*args: Any, **kwargs: Any) -> _T:
         base_timeout: float | None = kwargs.get("timeout")
+        deadline: float | None = kwargs.get("deadline")
         max_retries = max(envs.SONAR_MEDIA_FETCH_MAX_RETRIES, 1)
 
         for attempt in range(max_retries):
             attempt_timeout = base_timeout * (_RETRY_BACKOFF_FACTOR**attempt) if base_timeout is not None else None
+            if deadline is not None:
+                remaining = _remaining_media_timeout(deadline)
+                attempt_timeout = min(attempt_timeout or remaining, remaining)
             kwargs["timeout"] = attempt_timeout
             try:
                 return await fn(*args, **kwargs)
             except Exception as e:
+                if deadline is not None and time.monotonic() >= deadline:
+                    raise MediaFetchDeadlineExceededError("Media fetch exceeded its time limit") from e
                 if not _is_retryable(e) or attempt + 1 >= max_retries:
                     raise
                 backoff = _RETRY_BACKOFF_FACTOR**attempt
@@ -347,6 +442,8 @@ def _async_retry(
                     backoff,
                     base_timeout,
                 )
+                if deadline is not None:
+                    backoff = max(0.0, min(backoff, deadline - time.monotonic()))
                 await asyncio.sleep(backoff)
 
         raise AssertionError("unreachable")
@@ -396,11 +493,38 @@ class HTTPConnection:
         timeout: float | None = None,
         extra_headers: Mapping[str, str] | None = None,
         allow_redirects: bool = True,
+        deadline: float | None = None,
+    ):
+        return self._get_response(
+            url,
+            stream=stream,
+            timeout=timeout,
+            extra_headers=extra_headers,
+            allow_redirects=allow_redirects,
+            deadline=deadline,
+        )
+
+    def _get_response(
+        self,
+        url: str,
+        *,
+        stream: bool,
+        timeout: float | None,
+        allow_redirects: bool,
+        deadline: float | None,
+        extra_headers: Mapping[str, str] | None = None,
+        response_hook: Callable[..., None] | None = None,
     ):
         self._validate_http_url(url)
 
         client = self.get_sync_client()
         extra_headers = extra_headers or {}
+        response_hooks: list[Callable[..., None]] = []
+        if deadline is not None:
+            response_hooks.append(functools.partial(_set_body_read_deadline, deadline=deadline))
+        if response_hook is not None:
+            response_hooks.append(response_hook)
+        hooks = {"response": [*response_hooks, *client.hooks.get("response", ())]} if response_hooks else None
 
         return client.get(
             url,
@@ -408,6 +532,7 @@ class HTTPConnection:
             stream=stream,
             timeout=timeout,
             allow_redirects=allow_redirects,
+            hooks=hooks,
         )
 
     async def get_async_response(
@@ -439,16 +564,37 @@ class HTTPConnection:
         allow_redirects: bool = True,
         max_bytes: int | None = None,
         request_budget: MediaRequestDownloadBudget | None = None,
+        deadline: float | None = None,
     ) -> bytes:
-        with self.get_response(
+        redirect_body: bytes | None = None
+
+        def handle_redirect(response: requests.Response, **_: Any) -> None:
+            nonlocal redirect_body
+            if not response.is_redirect or not response.headers.get("Location"):
+                return
+
+            # Requests accesses .content when following redirects and when
+            # preparing Response.next. Provide it before either path can read.
+            with response:
+                body = b""
+                if not allow_redirects:
+                    body = _read_response_bytes(response, max_bytes, request_budget, deadline)
+                    redirect_body = body
+            response._content = body
+
+        with self._get_response(
             url,
             stream=True,
             timeout=timeout,
             allow_redirects=allow_redirects,
+            deadline=deadline,
+            response_hook=handle_redirect,
         ) as r:
             r.raise_for_status()
 
-            return _read_response_bytes(r, max_bytes, request_budget)
+            if redirect_body is not None:
+                return redirect_body
+            return _read_response_bytes(r, max_bytes, request_budget, deadline)
 
     @_async_retry
     async def async_get_bytes(
@@ -459,6 +605,7 @@ class HTTPConnection:
         allow_redirects: bool = True,
         max_bytes: int | None = None,
         request_budget: MediaRequestDownloadBudget | None = None,
+        deadline: float | None = None,
     ) -> bytes:
         async with await self.get_async_response(
             url,

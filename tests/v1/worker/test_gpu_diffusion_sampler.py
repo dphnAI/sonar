@@ -89,6 +89,13 @@ def test_tiled_projection_matches_full(monkeypatch, top_k):
         torch.manual_seed(0)
         sampler, states = _make_sampler(num_reqs, canvas_len, vocab, hidden, weight, top_k)
         monkeypatch.setattr(torch.accelerator, "get_memory_info", lambda free=free: (free, 2**60))
+        # device_memory_info() bypasses get_memory_info on integrated GPUs and
+        # reads host memory instead, which would make the mock above a no-op
+        # there and always leave the sampler with headroom.
+        monkeypatch.setattr(
+            "sonar.model_executor.models.diffusion_gemma.device_memory_info",
+            lambda *a, free=free: (free, 2**60),
+        )
         out = sampler(hs.clone(), _make_batch(num_reqs, valid_lens))
         results.append((out, states))
 
@@ -114,6 +121,13 @@ def test_tiling_bounds_peak_memory(monkeypatch):
         torch.manual_seed(0)
         sampler, _ = _make_sampler(num_reqs, canvas_len, vocab, hidden, weight)
         monkeypatch.setattr(torch.accelerator, "get_memory_info", lambda free=free: (free, 2**60))
+        # device_memory_info() bypasses get_memory_info on integrated GPUs and
+        # reads host memory instead, which would make the mock above a no-op
+        # there and always leave the sampler with headroom.
+        monkeypatch.setattr(
+            "sonar.model_executor.models.diffusion_gemma.device_memory_info",
+            lambda *a, free=free: (free, 2**60),
+        )
         sampler(hs.clone(), _make_batch(num_reqs, valid_lens))
         torch.accelerator.synchronize()
         torch.accelerator.reset_peak_memory_stats()

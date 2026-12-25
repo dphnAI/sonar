@@ -9,10 +9,10 @@
 // Adapted from b12x_moe_fused_sm120.cu in vLLM-Moet
 // (https://github.com/kacper-daftcode/vLLM-Moet,
 // tools/dsv41_sm120/b12x_moe_fused), Copyright 2026 the vLLM-Moet authors,
-// licensed under the Apache License, Version 2.0. Changes: the device code is
-// unchanged; the host entry points use the stable ABI and launch on the current
-// stream with the served defaults (two CTAs per SM, four K64 slices prefetched,
-// 512 ns backoff cap, no trace).
+// licensed under the Apache License, Version 2.0. FC1 indexes shared memory in
+// 16-byte vectors. The host entry points use the stable ABI and launch on the
+// current stream with two CTAs per SM, four K64 slices prefetched, a 512 ns
+// backoff cap and no trace.
 //
 // The kernel keeps a small control block (work counter, per-expert flags) that
 // its last CTA resets, so a launch replays from a CUDA graph. Work items are
@@ -368,7 +368,10 @@ __device__ __forceinline__ void fc1_tile(const Args& a, Tables& T,
     for (int i = 0; i < 2; ++i) {  // kb
       const int idx = tid + i * kThreads;
       const int l = idx & 31, w = (idx >> 5) & 3, kb = idx >> 7;
-      const uint32_t dst = st + kF1A + ((kb * 4 + w) * 32 + l) * 16;
+      // A uniform byte offset can make ptxas 13.2 emit an invalid LDGSTS
+      // cache descriptor on SM120. Form the address in 16-byte vectors.
+      static_assert(kF1Stage % 16 == 0 && kF1A % 16 == 0);
+      const uint32_t dst = ((st >> 4) + kF1A / 16 + idx) << 4;
       if (w < n32_chunks)
         cp_async16_ef(
             dst,

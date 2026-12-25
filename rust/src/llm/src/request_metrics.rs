@@ -10,8 +10,8 @@ use sonar_engine_core_client::protocol::output::{
 };
 use sonar_engine_core_client::protocol::stats::PrefillStats;
 use sonar_metrics::{
-    EngineLabels, FinishedReasonLabels, HistogramMetric, METRICS, PromptTokenSourceLabels,
-    U64Counter, WatermarkStatusLabels,
+    AdmissionRejectionLabels, EngineLabels, FinishedReasonLabels, HistogramMetric, METRICS,
+    PromptTokenSourceLabels, U64Counter, WatermarkStatusLabels,
 };
 use tracing::info;
 
@@ -21,22 +21,14 @@ const PROMPT_TOKEN_SOURCE_LOCAL_COMPUTE: &str = "local_compute";
 const PROMPT_TOKEN_SOURCE_LOCAL_CACHE_HIT: &str = "local_cache_hit";
 const PROMPT_TOKEN_SOURCE_EXTERNAL_KV_TRANSFER: &str = "external_kv_transfer";
 
-/// Env var mirroring Python's `SONAR_REQUEST_LEVEL_METRICS`.
-/// When truthy (the default), the frontend logs one line per finished request
-/// and suppresses the periodic aggregate log. When falsy, it emits only the
-/// aggregate log.
-const REQUEST_LEVEL_METRICS_ENV: &str = "SONAR_REQUEST_LEVEL_METRICS";
-
-/// Returns true when per-request metrics logging is enabled.
-///
-/// Matches Python's `envs.SONAR_REQUEST_LEVEL_METRICS` parsing: the env var
-/// is interpreted as an integer and any non-zero value enables the feature.
-/// Unset or unparsable values fall back to the Python default of `1` (enabled).
+/// Log completions instead of periodic engine summaries by default.
 pub(crate) fn request_level_metrics_enabled() -> bool {
     static CACHED: OnceLock<bool> = OnceLock::new();
-    *CACHED.get_or_init(|| match std::env::var(REQUEST_LEVEL_METRICS_ENV) {
-        Ok(raw) => raw.trim().parse::<i64>().map(|v| v != 0).unwrap_or(true),
-        Err(_) => true,
+    *CACHED.get_or_init(|| {
+        std::env::var("SONAR_REQUEST_LEVEL_METRICS")
+            .ok()
+            .and_then(|v| v.trim().parse::<i64>().ok())
+            != Some(0)
     })
 }
 
@@ -254,11 +246,39 @@ impl WatermarkRequestCounters {
     }
 }
 
+/// `sonar:admission_rejections` counters, one per queue limit.
+#[derive(Debug)]
+pub(crate) struct AdmissionRejectionCounters {
+    /// Rejections by `--max-num-queued-reqs`.
+    pub(crate) queued_reqs: U64Counter,
+    /// Rejections by `--max-num-queued-tokens`.
+    pub(crate) queued_tokens: U64Counter,
+}
+
+impl AdmissionRejectionCounters {
+    /// Create the series for both limits, whether or not they are set, like
+    /// Python's `PrometheusStatLogger`.
+    pub(crate) fn resolve(model_name: &str) -> Self {
+        let counter = |reason| {
+            METRICS
+                .request
+                .admission_rejections
+                .get_or_create_owned(&AdmissionRejectionLabels {
+                    model_name: model_name.to_string(),
+                    reason,
+                })
+        };
+        Self {
+            queued_reqs: counter("max_num_queued_reqs"),
+            queued_tokens: counter("max_num_queued_tokens"),
+        }
+    }
+}
+
 /// Cached handles for request metrics derived from engine-core lifecycle
 /// events (`QUEUED`, `SCHEDULED`, `PREEMPTED`), which engines only emit when
 /// they record stats.
 struct EventMetricHandles {
-    num_preemptions: U64Counter,
     request_num_preemptions: HistogramMetric,
     request_queue_time_seconds: HistogramMetric,
     request_prefill_time_seconds: HistogramMetric,
@@ -325,11 +345,11 @@ impl RequestMetricsTracker {
             self.observe_events(events);
         }
 
-        // Only outputs that actually carry tokens drive token-timing metrics.
-        // A terminal output with no new tokens (e.g. the synthesized abort
-        // output) must not log a stray time-to-first-token or inter-token
-        // sample.
-        if !output.new_token_ids.is_empty() {
+        // Only outputs that carry tokens or a pooling tensor drive
+        // output-timing metrics. A terminal output with neither (e.g. the
+        // synthesized abort output) must not log a stray time-to-first-token
+        // or inter-token sample.
+        if !output.new_token_ids.is_empty() || output.pooling_output.is_some() {
             if self.is_prefilling {
                 if let Some(prefill_stats) = &output.prefill_stats {
                     self.record_prompt_tokens(prefill_stats);
@@ -500,12 +520,9 @@ impl RequestMetricsTracker {
                         self.scheduled_ts = event.timestamp;
                     }
                 }
-                EngineCoreEventType::Preempted => {
-                    self.num_preemptions += 1;
-                    if let Some(events) = &self.handles.events {
-                        events.num_preemptions.inc();
-                    }
-                }
+                // `sonar:num_preemptions` counts from scheduler stats; the
+                // event only feeds this request's preemption histogram.
+                EngineCoreEventType::Preempted => self.num_preemptions += 1,
             }
         }
     }
@@ -570,7 +587,6 @@ pub(crate) fn resolve_request_metric_handles(
             .request_time_per_output_token_seconds
             .get_or_create_owned(&labels),
         events: engine_stats_enabled.then(|| EventMetricHandles {
-            num_preemptions: metrics.num_preemptions.get_or_create_owned(&labels),
             request_num_preemptions: metrics.request_num_preemptions.get_or_create_owned(&labels),
             request_queue_time_seconds: metrics
                 .request_queue_time_seconds

@@ -5,13 +5,16 @@ from collections.abc import Callable, Iterable
 from functools import partial
 from itertools import islice
 
+import numpy as np
 import regex as re
 import torch
 import torch.nn as nn
 
 import sonar.envs as envs
+from sonar._aiter_ops import rocm_aiter_ops
 from sonar.config import SonarConfig
 from sonar.distributed import (
+    get_pcp_group,
     get_pp_group,
     get_tensor_model_parallel_world_size,
     tensor_model_parallel_all_reduce,
@@ -26,6 +29,7 @@ from sonar.model_executor.kernels.mhc.triton import MHC_POST_COLLAPSE_RMS_NORM_K
 from sonar.model_executor.layers.fused_moe import (
     fused_moe_make_expert_params_mapping,
 )
+from sonar.model_executor.layers.fusion.quant_activation import QuantizedActivation
 from sonar.model_executor.layers.layernorm import RMSNorm
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
 from sonar.model_executor.layers.mhc import (
@@ -55,6 +59,7 @@ from sonar.model_executor.models.utils import (
     make_layers,
     maybe_prefix,
 )
+from sonar.model_executor.utils import refill_derived
 from sonar.models.common.ops.sequence_parallel import (
     sp_all_gather,
     sp_padding_mask,
@@ -65,18 +70,30 @@ from sonar.models.deepseek_v4.amd.mega_moe import finalize_mega_moe_weights
 from sonar.models.deepseek_v4.amd.model import (
     DeepseekV4MoE as DeepseekV4MoEBase,
 )
+from sonar.models.deepseek_v4.amd.model import takes_rocm_mxfp8_input
 from sonar.models.deepseek_v4.common.spec_decode import needs_mtp_hidden_buffer
+from sonar.models.deepseek_v41.amd import akr_draft, akr_hooks, akr_mhc, akr_moe
 from sonar.models.deepseek_v41.amd.engram import RocmEngram
 from sonar.models.deepseek_v41.amd.mhc import (
     MHC_OVERLAP_MAX_TOKENS,
+    MHC_SEAM_MIN_TOKENS,
     MHCOverlapStream,
+    mhc_pre_delayed_mxfp8,
     mhc_pre_delayed_overlap,
+    mhc_pre_delayed_seam,
     supports_mhc_overlap,
+    supports_mhc_seam,
 )
-from sonar.models.deepseek_v41.amd.mono_decode import MonoDecodeLayer
+from sonar.models.deepseek_v41.amd.mono import glue
+from sonar.models.deepseek_v41.amd.mono_decode import (
+    MonoDecodeLayer,
+    link_layers,
+)
+from sonar.models.deepseek_v41.amd.mono_decode import flush as mono_flush
 from sonar.models.deepseek_v41.amd.rocm import DeepseekV41ROCMAiterMLAAttention
 from sonar.models.deepseek_v41.attention import DeepseekV4Attention
 from sonar.models.deepseek_v41.decoder_replay_layers import DecoderReplayLayers
+from sonar.platforms.rocm import on_gfx942
 from sonar.sequence import IntermediateTensors
 from sonar.utils.math_utils import cdiv
 from sonar.v1.attention.backends.registry import AttentionBackendEnum
@@ -101,6 +118,7 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
     # TODO: revert once https://github.com/ROCm/aiter/pull/6598 is in the
     # pinned AITER; with the padding set, its FlyDSL MoE can output NaN.
     experts_intermediate_pad = 0
+    supports_eplb = True
 
     def __init__(
         self,
@@ -151,18 +169,35 @@ class DeepseekV4MoE(DeepseekV4MoEBase):
                 self.experts.router.bias_vl = self.gate.bias_vl
                 self.experts.router.image_sentinel_lo = self.image_sentinel_lo
         # Expose the MixtureOfExperts protocol fields expected by the V4.1
-        # outer model.  The current ROCm runner has no redundant EPLB copies,
-        # so logical and physical expert counts are identical.
-        self.n_logical_experts = self.n_routed_experts
-        self.n_physical_experts = self.n_routed_experts
-        self.n_local_physical_experts = self.n_local_experts
-        self.n_redundant_experts = 0
+        # outer model. MegaMoE sets them with its EPLB layout; the fused-MoE
+        # path has no redundant copies.
+        if not self.use_mega_moe:
+            if sonar_config.parallel_config.enable_eplb:
+                raise NotImplementedError("DeepSeek V4.1 on ROCm supports EPLB only with --moe-backend aiter_mega_moe.")
+            self.n_logical_experts = self.n_routed_experts
+            self.n_physical_experts = self.n_routed_experts
+            self.n_local_physical_experts = self.n_local_experts
+            self.n_redundant_experts = 0
+        # Under --monokernel on gfx942, decode steps too large for the mono
+        # decode layer run this block on the large-step kernels
+        # (`largestep.moe`, built after the weights load). The gate needs the
+        # mono decode layer's routed-expert copies, so MegaMoE never takes it.
+        self.largestep = None
+
+    def forward(
+        self,
+        hidden_states: torch.Tensor,
+        input_ids: torch.Tensor | None = None,
+        x_quant: QuantizedActivation | None = None,
+    ) -> torch.Tensor:
+        ls = self.largestep
+        if ls is not None and ls.takes(hidden_states):
+            return ls.forward(self, hidden_states, input_ids)
+        return super().forward(hidden_states, input_ids, x_quant)
 
 
 def _select_dsv4_attn_cls(sonar_config: SonarConfig) -> type[DeepseekV4Attention]:
     """Pick the ROCm sparse-MLA implementation for DeepSeek V4.1."""
-    if sonar_config.parallel_config.prefill_context_parallel_size > 1:
-        raise NotImplementedError("DeepSeek-V4.1 PCP currently supports NVIDIA CUDA only.")
     backend = sonar_config.attention_config.backend
     if backend is not None and backend not in (
         AttentionBackendEnum.ROCM_FLASHMLA_SPARSE_DSV4,
@@ -179,12 +214,37 @@ def _select_dsv4_attn_cls(sonar_config: SonarConfig) -> type[DeepseekV4Attention
     return DeepseekV41ROCMAiterMLAAttention
 
 
+def _validate_pcp_config(sonar_config: SonarConfig) -> None:
+    parallel_config = sonar_config.parallel_config
+    if parallel_config.prefill_context_parallel_size <= 1:
+        return
+    if (
+        parallel_config.pipeline_parallel_size != 1
+        or parallel_config.data_parallel_size != 1
+        or parallel_config.decode_context_parallel_size != 1
+        or parallel_config.use_ubatching
+        or sonar_config.speculative_config is not None
+        or sonar_config.kv_transfer_config is not None
+        or sonar_config.cache_config.enable_prefix_caching
+        or sonar_config.kernel_config.moe_backend == "aiter_mega_moe"
+        or sonar_config.kernel_config.monokernel
+    ):
+        raise NotImplementedError(
+            "DeepSeek-V4.1 PCP on ROCm currently requires PP=DP=DCP=1, with no "
+            "microbatching, speculative decoding, KV transfer, prefix caching, "
+            "MegaMoE, or monokernel."
+        )
+
+
 def _use_sequence_parallel(sonar_config: SonarConfig) -> bool:
     # The ROCm fused-MoE path currently uses ordinary tensor/expert parallel.
     return False
 
 
 class DeepseekV4DecoderLayer(nn.Module):
+    # amd_kernels mHC routes of this layer (akr_mhc), set in __init__
+    akr_mhc: "akr_mhc.AkrMhc | None" = None
+
     def __init__(
         self,
         sonar_config,
@@ -291,6 +351,35 @@ class DeepseekV4DecoderLayer(nn.Module):
         # attn_norm / ffn_norm into its collapse, so the separate norms are
         # skipped for the seams it takes.
         self.fuse_seam_norm = HAS_AITER_MHC_FUSED_POST_PRE_DELAYED_RMS_NORM
+        # Mega-MHC runs those seams in one launch from packed copies of the fn
+        # weights. Its scratch is per stream and must exist before capture,
+        # which DBO's ubatch streams do not guarantee.
+        self.use_mega_mhc = (
+            self.fuse_seam_norm
+            and self.hc_mult == 4
+            and not sonar_config.parallel_config.use_ubatching
+            and bool(rocm_aiter_ops.is_mega_mhc_available())
+        )
+        self.hc_attn_fn_packed: torch.Tensor | None = None
+        self.hc_ffn_fn_packed: torch.Tensor | None = None
+        # Set at load: whether the attention / FFN seam also writes its layer
+        # input as MXFP8 for the first GEMM (fused_wqa_wkv / shared gate_up).
+        self.attn_seam_mxfp8 = False
+        self.ffn_seam_mxfp8 = False
+        # On gfx942, seams with a post block run as one AITER call
+        # from MHC_SEAM_MIN_TOKENS tokens.
+        self.mhc_seam = (
+            partial(mhc_pre_delayed_seam, self.mhc_pre_delayed)
+            if not self.fuse_seam_norm and supports_mhc_seam(self.hidden_size, self.hc_mult)
+            else None
+        )
+        if self.mhc_seam is not None:
+            logger.info_once(
+                "mhc_seam: aiter mhc_fused_post_pre_delayed from %d tokens",
+                MHC_SEAM_MIN_TOKENS,
+            )
+        # bound at load; None while all of them are off
+        self.akr_mhc = akr_mhc.create(self, sonar_config)
         # Decode steps of an eligible layer may run as the mono decode layer.
         self.mono = MonoDecodeLayer.create(self, sonar_config)
         if self.mono is not None and self.mono.ffn_only:
@@ -300,7 +389,28 @@ class DeepseekV4DecoderLayer(nn.Module):
 
     def process_weights_after_loading(self) -> None:
         if self.mono is not None:
-            self.mono.build_runner(self.attn_norm.weight.device)
+            self.mono.build_runner(self.attn_norm.weight.device, self)
+        if not self.use_mega_mhc or not self.hc_attn_fn.is_cuda:
+            return
+        # Reloads and in-place updates end here too; refilled in place, so
+        # captured graphs read the new weights.
+        for name in ("hc_attn_fn", "hc_ffn_fn"):
+            refill_derived(
+                self,
+                f"{name}_packed",
+                rocm_aiter_ops.mega_mhc_pack_fn(getattr(self, name)),
+            )
+        # Quantizing inside Mega-MHC is cheaper than a separate quant launch,
+        # but only where the GEMM reads row-major MXFP8 as is. Sequence
+        # parallel gathers the layer input first, which drops the copy.
+        if not self.use_sequence_parallel:
+            self.attn_seam_mxfp8 = takes_rocm_mxfp8_input(self.attn.fused_wqa_wkv)
+            shared = self.ffn.shared_experts
+            self.ffn_seam_mxfp8 = (
+                self.ffn.use_mega_moe and shared is not None and takes_rocm_mxfp8_input(shared.gate_up_proj)
+            )
+        if self.mhc_overlap is not None:
+            self.mhc_overlap.prepare_mega_mhc(self.hidden_size, self.hc_ffn_fn.device)
 
     @staticmethod
     def _hc_collapse(x: torch.Tensor, pre_mix: torch.Tensor) -> torch.Tensor:
@@ -333,10 +443,9 @@ class DeepseekV4DecoderLayer(nn.Module):
             )
             if out is not None:
                 return out
-        # Layer 0's attention seam projects the 2-D embedding with the folded
-        # hc_attn_fn_broadcast instead of the 4-stream residual with hc_attn_fn.
-        # The fused kernel only takes the latter, so that seam keeps the
-        # separate attn_norm.
+        # Layer 0's attention seam keeps the separate attn_norm: where the fused
+        # kernel exists (gfx950), that seam projects the 2-D embedding with the
+        # folded hc_attn_fn_broadcast, which the fused kernel does not take.
         fuse_attn_norm = self.fuse_seam_norm and not (residual is None and x.dim() == 2)
         mhc_overlap = self.mhc_overlap
         if mhc_overlap is not None and (
@@ -347,30 +456,53 @@ class DeepseekV4DecoderLayer(nn.Module):
             # Fork only inside FULL graph capture, where the joins become graph
             # edges; HIP event waits at runtime are unreliable here.
             mhc_overlap = None
+        num_tokens = positions.shape[0]
+        akr = self.akr_mhc
+        if akr is not None and akr.seam_ok(num_tokens):
+            # The amd_kernels seam keeps one scratch per device: serial only.
+            mhc_overlap = None
         mhc_pre = (
             partial(mhc_pre_delayed_overlap, self.mhc_pre_delayed, overlap=mhc_overlap)
             if mhc_overlap is not None
-            else self.mhc_pre_delayed
+            else self.mhc_seam or self.mhc_pre_delayed
         )
+        # The overlap's layer input comes from the Triton collapse, not Mega-MHC.
+        mxfp8_pre = partial(mhc_pre_delayed_mxfp8, self.mhc_pre_delayed)
+        attn_pre_fn = mxfp8_pre if mhc_overlap is None and self.attn_seam_mxfp8 else mhc_pre
+        ffn_pre_fn = mxfp8_pre if mhc_overlap is None and self.ffn_seam_mxfp8 else mhc_pre
+        step = akr.begin_step() if akr is not None else None
+        carried = isinstance(x, akr_mhc.SeamCarry)
+        carried_codes = None
+        aux_inputs = None
+        if akr is not None and step is not None:
+            # amd_kernels route `mhc_seam` (norm.mhc_post_pre_rmsnorm) in place
+            # of the seams below, falling back to them per call
+            mhc_pre = partial(akr.pre, mhc_pre)
+            attn_pre_fn = partial(akr.pre, attn_pre_fn)
+            ffn_pre_fn = partial(akr.pre, ffn_pre_fn)
+            if step.want_aux and residual is not None and not carried:
+                aux_inputs = (x, residual, post_mix, res_mix)
+            akr.want_aux = aux_inputs is not None
+            # The seam writes the layer input as MXFP8 too where the stock
+            # fused wq_a + wkv reads it.
+            akr.want_quant = not carried and akr.attn_wants_codes(num_tokens)
         # The reference collapses each sublayer's input with the *previous*
         # sublayer's pre-mix: attention uses the pre-mix carried in (identity
         # for the first layer), the FFN uses this layer's attention pre-mix.
-        if residual is None:
+        if carried:
+            # The previous layer's FFN epilogue chain ran this attention seam.
+            assert fuse_attn_norm and residual is not None
+            attn_pre, x, carried_codes = x.attn_pre, x.layer_input, x.codes
+        elif residual is None:
             if x.dim() == 2:
                 # First layer: the stream is the embedding broadcast to hc
                 # copies and the identity pre-mix selects copy 0.
-                assert self.hc_attn_fn_broadcast is not None
                 residual = x.unsqueeze(1).expand(-1, self.hc_mult, -1).contiguous()
-                # When layer 0 is a whole mono layer (gfx942), the
-                # entry seam projects the expanded residual with the
-                # unfolded hc_attn_fn, as K1 does, instead of the embedding
-                # with the folded copy. The hc copies are equal, so the
-                # products are the same and only their order of addition
-                # changes, and pre_mix None still selects copy 0 as the
-                # layer input. The AITER op mhc_pre_delayed_aiter takes this
-                # form. The folded form has no AITER kernel on gfx942 and runs
-                # the eager reference instead, about 120 small kernels a step.
-                unfolded = self.mono is not None and self.mono.unfolded_entry
+                # gfx942 projects the expanded residual with the unfolded hc_attn_fn,
+                # which AITER takes; the equal hc copies only reorder the additions.
+                unfolded = on_gfx942()
+                if not unfolded:
+                    assert self.hc_attn_fn_broadcast is not None
                 residual, post_mix, res_mix, x, attn_pre = mhc_pre(
                     residual,
                     self.hc_attn_fn if unfolded else self.hc_attn_fn_broadcast,
@@ -385,7 +517,7 @@ class DeepseekV4DecoderLayer(nn.Module):
                 )
             else:
                 residual = x
-                residual, post_mix, res_mix, x, attn_pre = mhc_pre(
+                residual, post_mix, res_mix, x, attn_pre = attn_pre_fn(
                     residual,
                     self.hc_attn_fn,
                     self.hc_attn_scale,
@@ -398,6 +530,7 @@ class DeepseekV4DecoderLayer(nn.Module):
                     pre_mix=pre_mix,
                     norm_weight=self.attn_norm.weight if self.fuse_seam_norm else None,
                     norm_eps=self.attn_norm.variance_epsilon,
+                    fn_packed=self.hc_attn_fn_packed,
                 )
         else:
             pre_args = (
@@ -422,12 +555,13 @@ class DeepseekV4DecoderLayer(nn.Module):
                     engram_hashes[:, self.engram.layer_hash_index],
                     engram_mask,
                 )
-                residual, post_mix, res_mix, x, attn_pre = mhc_pre(
+                residual, post_mix, res_mix, x, attn_pre = attn_pre_fn(
                     residual,
                     *pre_args,
                     pre_mix=pre_mix,
                     norm_weight=self.attn_norm.weight if self.fuse_seam_norm else None,
                     norm_eps=self.attn_norm.variance_epsilon,
+                    fn_packed=self.hc_attn_fn_packed,
                 )
             else:
                 (
@@ -436,7 +570,7 @@ class DeepseekV4DecoderLayer(nn.Module):
                     res_mix,
                     x,
                     attn_pre,
-                ) = mhc_pre(
+                ) = attn_pre_fn(
                     residual,
                     *pre_args,
                     pre_mix=pre_mix,
@@ -445,17 +579,46 @@ class DeepseekV4DecoderLayer(nn.Module):
                     comb_res_mix=res_mix,
                     norm_weight=self.attn_norm.weight if self.fuse_seam_norm else None,
                     norm_eps=self.attn_norm.variance_epsilon,
+                    fn_packed=self.hc_attn_fn_packed,
                 )
         if not fuse_attn_norm:
             x = self.attn_norm(x)
+        if akr is not None:
+            akr_mhc.attach_codes(x, carried_codes if carried else akr.quant_output(x.dtype))
+        if akr is not None and aux_inputs is not None:
+            # DSpark auxiliary hidden state of the previous layer: the mean of
+            # the streams this seam's post-mix formed.
+            akr.aux_out = akr.last_aux if akr.last_aux is not None else self.mhc_post(*aux_inputs).mean(dim=1)
 
         if self.use_sequence_parallel:
             x = sp_all_gather(x)[: positions.shape[0]]
 
-        x = self.attn(positions, x, None)
+        # amd_kernels route `mhc_wo_b` (gemm.mxfp8_postmix_gates_gemm,
+        # norm.mhc_gate_finish): wo_b with the attention post-mix as its
+        # epilogue, then the FFN seam. forward_codes does nothing and returns
+        # None where wo_a does not serve.
+        wo_a_out = None
+        ffn_quant = None
+        if akr is not None and akr.wo_b_chain_ok(num_tokens):
+            wo_a_out = self.attn.forward_codes(positions, x, None)
+        if akr is not None and wo_a_out is not None:
+            residual, post_mix, res_mix, x, ffn_pre, ffn_quant = akr.wo_b_chain(
+                wo_a_out,
+                residual,
+                post_mix,
+                res_mix,
+                attn_pre,
+                quant=akr_moe.wants_x_quant(self.ffn, num_tokens),
+                dtype=x.dtype,
+            )
+            akr_mhc.attach_codes(x, ffn_quant)
+        else:
+            x = self.attn(positions, x, None)
         if mhc_overlap is not None:
             mhc_overlap.join()
-        if self.use_sequence_parallel:
+        if wo_a_out is not None:
+            pass
+        elif self.use_sequence_parallel:
             x = sp_reduce_scatter(x)
         elif self.mono is not None and self.mono.ffn_only:
             out = self.mono.ffn(self, x, residual, post_mix, res_mix, attn_pre)
@@ -463,26 +626,61 @@ class DeepseekV4DecoderLayer(nn.Module):
                 return out
             x = tensor_model_parallel_all_reduce(x)
 
-        residual, post_mix, res_mix, x, ffn_pre = mhc_pre(
-            residual,
-            self.hc_ffn_fn,
-            self.hc_ffn_scale,
-            self.hc_ffn_base,
-            self.rms_norm_eps,
-            self.hc_eps,
-            self.hc_eps,
-            self.hc_post_alpha,
-            self.hc_sinkhorn_iters,
-            pre_mix=attn_pre,
-            sublayer_out=x,
-            post_layer_mix=post_mix,
-            comb_res_mix=res_mix,
-            norm_weight=self.ffn_norm.weight if self.fuse_seam_norm else None,
-            norm_eps=self.ffn_norm.variance_epsilon,
-        )
-        if not self.fuse_seam_norm:
-            x = self.ffn_norm(x)
-        x = self.ffn(x, input_ids)
+        if wo_a_out is None:
+            if akr is not None:
+                akr.want_quant = akr_moe.wants_x_quant(self.ffn, num_tokens)
+            residual, post_mix, res_mix, x, ffn_pre = ffn_pre_fn(
+                residual,
+                self.hc_ffn_fn,
+                self.hc_ffn_scale,
+                self.hc_ffn_base,
+                self.rms_norm_eps,
+                self.hc_eps,
+                self.hc_eps,
+                self.hc_post_alpha,
+                self.hc_sinkhorn_iters,
+                pre_mix=attn_pre,
+                sublayer_out=x,
+                post_layer_mix=post_mix,
+                comb_res_mix=res_mix,
+                norm_weight=self.ffn_norm.weight if self.fuse_seam_norm else None,
+                norm_eps=self.ffn_norm.variance_epsilon,
+                fn_packed=self.hc_ffn_fn_packed,
+            )
+            if not self.fuse_seam_norm:
+                x = self.ffn_norm(x)
+            if akr is not None:
+                ffn_quant = akr.quant_output(x.dtype)
+                if ffn_quant is None:
+                    # AITER's MXFP8 seam ran: its copy feeds the routes too
+                    ffn_quant = akr_mhc.attached_codes(x)
+                else:
+                    akr_mhc.attach_codes(x, ffn_quant)
+        # amd_kernels route `mhc_ffn` (gemm.mxfp8_postmix_gates_gemm,
+        # norm.mhc_gate_finish): shared-expert down + routed add + FFN post-mix
+        # as one GEMM epilogue, then the next layer's attention seam.
+        # forward_parts does nothing and returns None where the shared-expert
+        # route does not serve; every rank still makes exactly one
+        # routed-experts call per layer.
+        if akr is not None and step is not None and akr.ffn_chain_ok(num_tokens, step.next_layer):
+            parts = akr_moe.forward_parts(self.ffn, x, input_ids, ffn_quant)
+            if parts is not None:
+                routed, shared_act = parts
+                residual, post_mix, res_mix, carry = akr.ffn_chain(
+                    step.next_layer,
+                    shared_act,
+                    routed,
+                    residual,
+                    post_mix,
+                    res_mix,
+                    ffn_pre,
+                    aux=step.chain_aux,
+                )
+                return carry, residual, post_mix, res_mix, ffn_pre
+        if ffn_quant is None:
+            x = self.ffn(x, input_ids)
+        else:
+            x = self.ffn(x, input_ids, x_quant=ffn_quant)
         if mhc_overlap is not None:
             mhc_overlap.join()
         return x, residual, post_mix, res_mix, ffn_pre
@@ -502,7 +700,12 @@ class DeepseekV4DecoderLayer(nn.Module):
         # The replay batch rules out Engram and sequence parallel here.
         assert self.engram is None and not self.use_sequence_parallel
         fuse_attn_norm = self.fuse_seam_norm
-        residual, post_mix, res_mix, x, _attn_pre = self.mhc_pre_delayed(
+        pre_fn = (
+            partial(mhc_pre_delayed_mxfp8, self.mhc_pre_delayed)
+            if self.attn_seam_mxfp8
+            else self.mhc_seam or self.mhc_pre_delayed
+        )
+        residual, post_mix, res_mix, x, _attn_pre = pre_fn(
             residual,
             self.hc_attn_fn,
             self.hc_attn_scale,
@@ -518,6 +721,7 @@ class DeepseekV4DecoderLayer(nn.Module):
             comb_res_mix=res_mix,
             norm_weight=self.attn_norm.weight if fuse_attn_norm else None,
             norm_eps=self.attn_norm.variance_epsilon,
+            fn_packed=self.hc_attn_fn_packed,
         )
         if not fuse_attn_norm:
             x = self.attn_norm(x)
@@ -525,6 +729,11 @@ class DeepseekV4DecoderLayer(nn.Module):
 
 
 class DeepseekV4Model(nn.Module, EagleModelMixin):
+    _mono_link_key: tuple[int, ...] | None = None
+    # amd_kernels mHC tail (set at load) and its per-step aux request
+    akr_tail_ready = False
+    akr_tail_aux = False
+
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = ""):
         super().__init__()
 
@@ -533,6 +742,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
         self.config = config
         self.quant_config = quant_config
         self.parallel_config = sonar_config.parallel_config
+        _validate_pcp_config(sonar_config)
         self.use_mega_moe = sonar_config.kernel_config.moe_backend == "aiter_mega_moe"
         self.use_sequence_parallel = _use_sequence_parallel(sonar_config)
         if self.use_mega_moe and not sonar_config.parallel_config.enable_expert_parallel:
@@ -695,7 +905,17 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
             self._mtp_hidden_buffer = None
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
+        if glue.step_glue_on():
+            fused = glue.fused_embedding(self.embed_tokens, input_ids)
+            if fused is not None:
+                return fused
         return self.embed_tokens(input_ids)
+
+    def _link_mono(self) -> None:
+        key = tuple(self.aux_hidden_state_layers)
+        if key != self._mono_link_key:
+            self._mono_link_key = key
+            link_layers(list(islice(self.layers, self.start_layer, self.end_layer)), key)
 
     def make_empty_intermediate_tensors(
         self,
@@ -757,17 +977,23 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
                 # Image-span tokens are dead: they break n-grams (hash op
                 # takes True=dead) and their gate is zeroed (Engram.forward
                 # takes True=keep).
-                image_mask = image_sentinel_mask(input_ids)
-                engram_mask = ~image_mask
                 if lookback_token_ids is None:
                     raise NotImplementedError("engram needs `lookback_token_ids` from the model runner")
+                if glue.step_glue_on() and input_ids.ndim == 1 and input_ids.is_contiguous():
+                    image_mask, engram_mask, lookback_dead = glue.engram_masks(
+                        input_ids, lookback_token_ids, IMAGE_SENTINEL_BASE_ID
+                    )
+                else:
+                    image_mask = image_sentinel_mask(input_ids)
+                    engram_mask = ~image_mask
+                    lookback_dead = image_sentinel_mask(lookback_token_ids)
                 engram_hashes = self.engram_hash(
                     input_ids,
                     positions,
                     swa_metadata.query_start_loc,
                     image_mask,
                     lookback_token_ids,
-                    image_sentinel_mask(lookback_token_ids),
+                    lookback_dead,
                 )
             else:
                 # DP-sharded lookups are collective, so a replica skipping the
@@ -791,11 +1017,21 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
             hidden_states = sp_shard(hidden_states)
             input_ids = sp_shard(input_ids)
 
+        if (
+            input_ids is not None
+            and self.parallel_config.prefill_context_parallel_size > 1
+            and not self.parallel_config.enable_expert_parallel
+        ):
+            input_ids = get_pcp_group().all_gather(input_ids, dim=0)
+
         residual, post_mix, res_mix = None, None, None
         pre_mix: torch.Tensor | None = None
         if not get_pp_group().is_first_rank:
             assert intermediate_tensors is not None
             pre_mix = intermediate_tensors["pre_mix"]
+        self._link_mono()
+        # The aux layers' hc means run as one launch after the layers.
+        defer_aux_mean = glue.step_glue_on() and self.decoder_replay_layers is None and not self.use_sequence_parallel
         (
             hidden_states,
             residual,
@@ -817,11 +1053,16 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
             engram_hashes,
             engram_mask,
             full_num_tokens,
+            defer_aux_mean=defer_aux_mean,
         )
+        if defer_aux_mean:
+            aux_hidden_states = glue.mean_hc(aux_hidden_states)
         # Replay collapses inside its own batch. The early loop still sets
         # ran_layers, so that flag alone must not post again on the full batch.
         collapsed = False
         if self.decoder_replay_layers is not None:
+            if self.decoder_replay_layers.uses_replay_batch():
+                mono_flush()
             hidden_states, pre_mix, *late_aux = self.decoder_replay_layers(
                 hidden_states,
                 positions,
@@ -834,6 +1075,25 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
             aux_hidden_states.extend(late_aux)
             final_aux_recon = None
             collapsed = True
+        mono_flush()
+        if (
+            ran_layers
+            and not collapsed
+            and get_pp_group().is_last_rank
+            and akr_mhc.tail_ok(self, hidden_states.shape[0])
+        ):
+            # amd_kernels route `mhc_tail` (norm.mhc_post_collapse_rmsnorm)
+            assert pre_mix is not None
+            return akr_mhc.model_tail(
+                self,
+                hidden_states,
+                residual,
+                post_mix,
+                res_mix,
+                pre_mix,
+                aux_hidden_states,
+                final_aux_recon,
+            )
         if ran_layers and not collapsed:
             if self.end_layer in self.aux_hidden_state_layers and final_aux_recon is not None:
                 hidden_states = final_aux_recon
@@ -874,6 +1134,7 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
         engram_hashes: torch.Tensor | None,
         engram_mask: torch.Tensor | None,
         full_num_tokens: int,
+        defer_aux_mean: bool = False,
     ) -> tuple[
         torch.Tensor,
         torch.Tensor | None,
@@ -887,9 +1148,20 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
         aux_hidden_states: list[torch.Tensor] = []
         final_aux_recon: torch.Tensor | None = None
         ran_layers = False
+        self.akr_tail_aux = False
+        akr_aux_layers: set[int] = set()
         for idx in layer_ids:
             ran_layers = True
-            hidden_states, residual, post_mix, res_mix, pre_mix = self.layers[idx](
+            layer = self.layers[idx]
+            mhc = getattr(layer, "akr_mhc", None)
+            if mhc is not None:
+                nxt = idx + 1
+                mhc.plan_step(
+                    want_aux=idx in akr_aux_layers,
+                    next_layer=(self.layers[nxt] if nxt in layer_ids and nxt < self.end_layer else None),
+                    chain_aux=nxt in self.aux_hidden_state_layers,
+                )
+            hidden_states, residual, post_mix, res_mix, pre_mix = layer(
                 hidden_states,
                 positions,
                 input_ids,
@@ -900,13 +1172,35 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
                 engram_hashes,
                 engram_mask,
             )
+            if idx in akr_aux_layers:
+                aux_hidden_states.append(layer.akr_mhc.aux_out)
+            if isinstance(hidden_states, akr_mhc.SeamCarry):
+                # residual is already the post-mixed stream
+                if idx + 1 in self.aux_hidden_state_layers:
+                    aux_hidden_states.append(
+                        hidden_states.aux if hidden_states.aux is not None else residual.mean(dim=1)
+                    )
+                    final_aux_recon = None
+                continue
+            if idx + 1 in self.aux_hidden_state_layers and akr_mhc.defer_aux(
+                self, idx + 1, layer_ids, hidden_states.shape[0]
+            ):
+                # The next seam (or the model tail) emits the stream mean.
+                if idx + 1 == self.end_layer:
+                    self.akr_tail_aux = True
+                else:
+                    akr_aux_layers.add(idx + 1)
+                final_aux_recon = None
+                continue
             # The aux id of the first replay layer is the post of the last
             # full-batch layer. Capture it on the trimmed rows instead.
             if idx + 1 in self.aux_hidden_state_layers and not (
                 self.decoder_replay_layers is not None and idx + 1 == self.decoder_replay_start
             ):
+                mono_flush()
                 aux_recon = self.mhc_post(hidden_states, residual, post_mix, res_mix)
-                aux_hidden_state = aux_recon.mean(dim=1)
+                # Deferred: the caller means every aux stream in one launch.
+                aux_hidden_state = aux_recon if defer_aux_mean else aux_recon.mean(dim=1)
                 if self.use_sequence_parallel:
                     aux_hidden_state = sp_all_gather(aux_hidden_state)[:full_num_tokens]
                 aux_hidden_states.append(aux_hidden_state)
@@ -939,9 +1233,13 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
         """
         # Post of the layer before the cut. These rows are already trimmed,
         # and sequence parallel is unsupported while replay is on.
+        # The aux layers' hc means run as one launch (glue.mean_hc).
+        defer_aux_mean = glue.step_glue_on()
         cut_aux: list[torch.Tensor] = []
         if self.decoder_replay_start in self.aux_hidden_state_layers:
-            cut_aux.append(self.mhc_post(hidden_states, residual, post_mix, res_mix).mean(dim=1))
+            mono_flush()
+            cut_recon = self.mhc_post(hidden_states, residual, post_mix, res_mix)
+            cut_aux.append(cut_recon if defer_aux_mean else cut_recon.mean(dim=1))
         (
             hidden_states,
             residual,
@@ -963,7 +1261,12 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
             None,
             None,
             positions.shape[0],
+            defer_aux_mean=defer_aux_mean,
         )
+        if defer_aux_mean:
+            means = glue.mean_hc(cut_aux + aux)
+            cut_aux, aux = means[: len(cut_aux)], means[len(cut_aux) :]
+        mono_flush()
         assert residual is not None and post_mix is not None
         assert res_mix is not None and pre_mix is not None
         if self.end_layer in self.aux_hidden_state_layers and final_aux_recon is not None:
@@ -1057,11 +1360,6 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
 
                 if is_pp_missing_parameter(name, self):
                     break
-                if name not in params_dict:
-                    head, _, leaf = name.rpartition(".")
-                    suffixed = f"{head}.base_layer.{leaf}"
-                    if suffixed in params_dict:
-                        name = suffixed
                 name = _resolve_param_name(name)
                 param = params_dict[name]
                 weight_loader = param.weight_loader
@@ -1105,13 +1403,6 @@ class DeepseekV4Model(nn.Module, EagleModelMixin):
                 else:
                     if is_pp_missing_parameter(name, self):
                         continue
-                    # Non-LoRA params on a LoRA-wrapped module live at
-                    # ``<head>.base_layer.<leaf>``; the checkpoint is plain.
-                    if name not in params_dict:
-                        head, _, leaf = name.rpartition(".")
-                        suffixed = f"{head}.base_layer.{leaf}"
-                        if suffixed in params_dict:
-                            name = suffixed
                     name = _resolve_param_name(name)
                     param = params_dict[name]
                     weight_loader = getattr(param, "weight_loader", default_weight_loader)
@@ -1191,8 +1482,6 @@ def _make_deepseek_v4_weights_mapper(expert_dtype: str, linear_scale_name: str =
         # ``w{1,2,3}_weight_scale`` (no _inv suffix). Linear scales use the
         # parameter name registered by their quantization method.
         scale_regex = {
-            # ``.base_layer.``-namespace variant (LoRA-wrapped experts).
-            re.compile(r"(\.experts\.\d+\.w[123]\.base_layer)\.scale$"): r"\1.weight_scale",
             re.compile(r"(\.experts\.\d+\.w[123])\.scale$"): r"\1.weight_scale",
             # The ``embed.weight`` -> ``embed_tokens.weight`` suffix rule
             # renames the engram fp8 table but not its scale; route the
@@ -1208,8 +1497,6 @@ def _make_deepseek_v4_weights_mapper(expert_dtype: str, linear_scale_name: str =
         # scales as ``w{13,2}_weight_scale_inv``. Map all ``.scale`` keys
         # there.
         scale_regex = {
-            # ``.base_layer.``-namespace variant of the above.
-            re.compile(r"(\.experts\.\d+\.w[123]\.base_layer)\.scale$"): r"\1.weight_scale_inv",
             # Same engram reroute as the fp4 branch above.
             re.compile(r"(engram\.embed)\.scale$"): r"\1_tokens.weight_scale_inv",
             # Quark exports spell the same tensor ``embed.weight_scale``,
@@ -1263,6 +1550,15 @@ class DeepseekV4MixtureOfExperts(MixtureOfExperts):
         self.num_shared_experts = example_moe.n_shared_experts
         self.num_redundant_experts = example_moe.n_redundant_experts
 
+    def initial_physical_to_logical_map(self) -> torch.Tensor | None:
+        """The EPLB initial placement (`EPLBConfig.initial_placement`) the
+        MegaMoE experts loaded their weights in, or None for the default."""
+        rows = [getattr(moe.experts, "phys2log", None) for moe in self.moe_mlp_layers]
+        if not rows or all(r is None for r in rows):
+            return None
+        assert all(r is not None for r in rows)
+        return torch.from_numpy(np.stack(rows))
+
     def update_physical_experts_metadata(
         self,
         num_physical_experts: int,
@@ -1300,6 +1596,8 @@ class DeepseekV41LLMForCausalLM(
 
     # The MTP draft head is not LoRA-adapted.
     lora_skip_prefixes = ["mtp."]
+
+    quantized_lm_head: ParallelLMHead | None = None
 
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = ""):
         super().__init__()
@@ -1360,24 +1658,36 @@ class DeepseekV41LLMForCausalLM(
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.model.embed_input_ids(input_ids)
 
+    def use_quantized_lm_head(self, head: ParallelLMHead) -> None:
+        object.__setattr__(self, "quantized_lm_head", head)
+
     def compute_logits(
         self,
         hidden_states: torch.Tensor,
     ) -> torch.Tensor | None:
-        logits = self.logits_processor(self.lm_head, hidden_states)
+        head = self.quantized_lm_head or self.lm_head
+        # amd_kernels route `lm_head` (gemm.bf16_gemm)
+        logits = akr_draft.lm_head_logits(self.logits_processor, head, hidden_states)
+        if logits is None:
+            logits = self.logits_processor(head, hidden_states)
         return logits
 
     def compute_logits_local(
         self,
         hidden_states: torch.Tensor,
     ) -> torch.Tensor:
-        return self.logits_processor(self.lm_head, hidden_states, skip_gather=True)
+        head = self.quantized_lm_head or self.lm_head
+        return self.logits_processor(head, hidden_states, skip_gather=True)
 
     @staticmethod
     def get_model_state_cls():
-        from ..nvidia.model_state import DeepseekV41ModelState
+        if envs.SONAR_DSV41_EXPERT_COUNTS:
+            from .expert_counts import ExpertCountsModelState
 
-        return DeepseekV41ModelState
+            return ExpertCountsModelState
+        from .model_state import DeepseekV41RocmModelState
+
+        return DeepseekV41RocmModelState
 
     @property
     def token_lookback_depth(self) -> int:
@@ -1420,6 +1730,7 @@ class DeepseekV41LLMForCausalLM(
     def process_weights_after_loading(self) -> None:
         self.model.finalize_mega_moe_weights()
         self.model.finalize_mhc_broadcast_weights()
+        akr_hooks.run_post_load(self)
 
     def get_expert_mapping(self) -> list[tuple[str, str, int, str]]:
         return self.model.get_expert_mapping()

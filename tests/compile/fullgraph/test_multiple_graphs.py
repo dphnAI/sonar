@@ -19,7 +19,6 @@ from sonar.config import (
     set_current_sonar_config,
 )
 from sonar.forward_context import BatchDescriptor, set_forward_context
-from sonar.utils.torch_utils import is_torch_equal_or_newer
 
 from ...utils import create_new_process_for_each_test
 
@@ -197,9 +196,6 @@ def run_model(
 def test_multi_graph_piecewise_compile(use_inductor_graph_partition: bool, use_bytecode_hook: bool, monkeypatch):
     # Set the environment variable for this test
     monkeypatch.setenv("SONAR_USE_BYTECODE_HOOK", "1" if use_bytecode_hook else "0")
-
-    if use_inductor_graph_partition and not is_torch_equal_or_newer("2.9.0.dev"):
-        pytest.skip("inductor graph partition is only available in PyTorch 2.9+")
 
     outputs = []
 

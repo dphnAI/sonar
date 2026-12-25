@@ -28,7 +28,6 @@ from sonar.v1.attention.backends.mla.flashmla_sparse import (
 )
 from sonar.v1.kv_cache_interface import (
     KVCacheConfig,
-    KVCacheGroupSpec,
     KVCacheLayout,
     KVCacheTensor,
     MLAAttentionSpec,
@@ -38,6 +37,7 @@ from sonar.v1.worker.utils import (
     allocate_kv_cache,
     prepare_kernel_block_sizes,
 )
+from tests.v1.core.utils import new_kv_cache_group
 
 SM90 = DeviceCapability(major=9, minor=0)
 SM100 = DeviceCapability(major=10, minor=0)
@@ -110,7 +110,7 @@ def test_flashmla_bf16_nope_accepts_packed_manager_blocks():
                 block_stride=len(layers) * page_size,
             )
         ],
-        kv_cache_groups=[KVCacheGroupSpec(layers, spec)],
+        kv_cache_groups=[new_kv_cache_group(layers, spec)],
     )
     groups = [[AttentionGroup(FlashMLASparseBackend, layers, spec, 0)]]
 

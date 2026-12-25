@@ -30,7 +30,7 @@ from typing import Any, Optional
 import numpy as np
 import torch
 
-from sonar.config import SonarConfig
+from sonar.config import KVTransferConfig, SonarConfig
 from sonar.distributed.kv_transfer.kv_connector.v1.base import (
     KVConnectorBase_V1,
     KVConnectorMetadata,
@@ -58,7 +58,11 @@ from sonar.distributed.kv_transfer.kv_connector.v1.metrics import (
     PromMetric,
     PromMetricT,
 )
-from sonar.distributed.parallel_state import get_tensor_model_parallel_rank
+from sonar.distributed.parallel_state import (
+    get_pp_group,
+    get_tensor_model_parallel_rank,
+    get_tensor_model_parallel_world_size,
+)
 from sonar.forward_context import ForwardContext
 from sonar.logger import init_logger
 from sonar.v1.attention.backend import AttentionMetadata
@@ -69,7 +73,7 @@ from sonar.v1.metrics.utils import create_metric_per_engine
 from sonar.v1.request import Request
 
 HF3FS_AVAILABLE = True
-Hf3fsClient = None
+Hf3fsClient: "type[_RealClient] | type[_MockClient]"
 try:
     from hf3fs_fuse.io import deregister_fd  # noqa: F401
 
@@ -84,7 +88,7 @@ except Exception:
         Hf3fsClient as _MockClient,
     )
 
-    Hf3fsClient = _MockClient  # type: ignore
+    Hf3fsClient = _MockClient
 
 # Constants
 DEFAULT_MAX_IO_ENTRIES = 8
@@ -92,9 +96,31 @@ DEFAULT_MAX_IO_ENTRIES = 8
 logger = init_logger(__name__)
 
 
+def _ptrs_to_int64(ptrs: list[int]) -> list[int]:
+    """Reinterpret unsigned 64-bit addresses as int64 bit patterns.
+
+    torch has no general uint64 support, so pointers are stored in an int64
+    tensor. Addresses >= 2**63 (e.g. on XPU) are mapped to their two's-
+    complement negative value; the Triton gather/scatter kernels cast int64 ->
+    pointer as a pure bit reinterpretation, so they round-trip unchanged.
+    """
+    return [p - (1 << 64) if p >= (1 << 63) else p for p in ptrs]
+
+
 # ============================================================================
 # Async Operation Management
 # ============================================================================
+
+
+class _SaveGather:
+    """When a save task has copied its blocks into device buffers."""
+
+    def __init__(self) -> None:
+        # Set once the gather is enqueued, or when the task ends without one.
+        self.enqueued = threading.Event()
+        # Recorded on the save stream after the gather.
+        # None if the task failed, after any gather it began was synchronized.
+        self.cuda_event: torch.cuda.Event | None = None
 
 
 class AsyncOperationManager:
@@ -113,11 +139,16 @@ class AsyncOperationManager:
 
         # Operation tracking
         self._save_futures: dict[str, list[Future]] = {}
+        self._save_gathers: dict[str, list[_SaveGather]] = {}
         self._load_futures: dict[str, Future] = {}
         self._pending_finished_requests: set[str] = set()
+        # A failure to fence save-stream work; blocks may then still be read.
+        self._fence_error: Exception | None = None
+        # Save buffers that a failed fence leaves possibly in use.
+        self._unfenced_buffers: list[torch.Tensor] = []
 
         # Initialize resources
-        self._init_cuda_resources()
+        self._init_device_resources()
         self._init_worker_threads()
 
         # Metrics
@@ -125,12 +156,12 @@ class AsyncOperationManager:
 
         logger.info("AsyncOperationManager initialized for rank %d", self._rank)
 
-    def _init_cuda_resources(self) -> None:
-        """Initialize CUDA streams, events and buffer allocators."""
-        # CUDA streams for async operations
-        self._save_stream = torch.cuda.Stream()
-        self._load_stream = torch.cuda.Stream()
-        self._save_event = torch.cuda.Event()
+    def _init_device_resources(self) -> None:
+        """Initialize accelerator streams, events and buffer allocators."""
+        # Accelerator streams for async operations
+        self._save_stream = torch.Stream(device=self._device)
+        self._load_stream = torch.Stream(device=self._device)
+        self._save_event = torch.Event(device=self._device)
 
         # Buffer allocators for data copying
         self._save_buffer_allocator = CopyBufferAllocator(
@@ -168,14 +199,16 @@ class AsyncOperationManager:
     def submit_save_operation(self, request_id: str, block_ids, block_hashes) -> Future:
         """Submit a save operation for async execution."""
         future: Future[Any] = Future()
-        main_stream_event = torch.cuda.Event()
+        main_stream_event = torch.Event(device=self._device)
         main_stream_event.record()
-        task = (request_id, block_ids, block_hashes, future, main_stream_event)
+        gather = _SaveGather()
+        task = (request_id, block_ids, block_hashes, future, main_stream_event, gather)
         self._save_queue.put(task)
 
         if request_id not in self._save_futures:
             self._save_futures[request_id] = []
         self._save_futures[request_id].append(future)
+        self._save_gathers.setdefault(request_id, []).append(gather)
         return future
 
     def submit_load_operation(self, request_id: str, block_ids, block_hashes) -> Future:
@@ -189,6 +222,8 @@ class AsyncOperationManager:
     def get_finished_operations(self, finished_req_ids: set[str]) -> tuple[set[str], set[str]]:
         completed_saves = self._check_completed_saves(finished_req_ids)
         completed_loads = self._check_completed_loads()
+        # A failed fence is recorded before its save completes, so check it after.
+        self._raise_if_unfenced()
 
         if completed_saves or completed_loads:
             logger.info(
@@ -208,6 +243,7 @@ class AsyncOperationManager:
             if request_id in self._save_futures and self._all_saves_done(request_id):
                 completed.add(request_id)
                 self._save_futures.pop(request_id)
+                self._save_gathers.pop(request_id, None)
                 self._pending_finished_requests.remove(request_id)
 
         # Process newly finished requests
@@ -216,6 +252,7 @@ class AsyncOperationManager:
                 if self._all_saves_done(request_id):
                     completed.add(request_id)
                     self._save_futures.pop(request_id)
+                    self._save_gathers.pop(request_id, None)
                 else:
                     self._pending_finished_requests.add(request_id)
             else:
@@ -236,17 +273,40 @@ class AsyncOperationManager:
         """Check if all save operations for a request are completed."""
         return all(future.done() for future in self._save_futures[request_id])
 
+    def wait_for_gathers(self, request_ids: set[str]) -> None:
+        """Block until every queued save of these requests has gathered its blocks.
+
+        The write to 3FS and the metadata confirm read only the device buffers.
+        So they don't need to finish before the blocks are reused.
+        """
+        self._raise_if_unfenced()
+        for request_id in request_ids:
+            for gather in self._save_gathers.get(request_id, ()):
+                gather.enqueued.wait()
+                self._raise_if_unfenced()
+                if gather.cuda_event is not None:
+                    gather.cuda_event.synchronize()
+
+    def _raise_if_unfenced(self) -> None:
+        """Stop before blocks are reused if save-stream reads could not be fenced."""
+        if self._fence_error is not None:
+            raise RuntimeError("HF3FS could not fence its save stream") from self._fence_error
+
     def _save_worker(self) -> None:
         """Background worker for handling save operations."""
         torch.accelerator.set_device_index(self._device)
         while not self._stop_event.is_set():
             try:
                 task = self._save_queue.get(block=True, timeout=1)
-                self._handle_save_task(task)
             except Empty:
                 continue
+            try:
+                self._handle_save_task(task)
             except Exception as e:
                 logger.error("Save worker error: %s", e)
+            finally:
+                # A failed task has already synchronized any gather it began.
+                task[-1].enqueued.set()
 
     def _load_worker(self) -> None:
         """Background worker for handling load operations."""
@@ -262,7 +322,7 @@ class AsyncOperationManager:
 
     def _handle_save_task(self, task) -> None:
         """Handle individual save task with proper stream synchronization."""
-        request_id, block_ids, block_hashes, future, main_stream_event = task
+        request_id, block_ids, block_hashes, future, main_stream_event, gather = task
         start_time = time.perf_counter()
         buffers = None
         try:
@@ -287,12 +347,14 @@ class AsyncOperationManager:
                 )
 
             # Synchronize streams and gather data
-            with torch.cuda.stream(self._save_stream):
+            with self._save_stream:
                 self._save_stream.wait_event(main_stream_event)  # Wait for main stream
                 self._connector._gather_or_scatter_kv_caches(block_ids, buffers, "gather")
 
-                save_stream_event = torch.cuda.Event()
+                save_stream_event = torch.Event(device=self._device)
                 save_stream_event.record(self._save_stream)  # Record gather completion
+            gather.cuda_event = save_stream_event
+            gather.enqueued.set()
 
             # Step3: Write data in batches
             write_futures = []
@@ -323,7 +385,17 @@ class AsyncOperationManager:
 
         except Exception as e:
             if buffers is not None:
-                self._save_buffer_allocator.free_buffer(buffers)
+                try:
+                    # Gathers enqueued before the error may still read the blocks.
+                    # They also still write into the buffers.
+                    self._save_stream.synchronize()
+                except Exception as sync_error:
+                    # Keep the buffers alive and out of the pool.
+                    logger.error("Save stream sync failed: %s", sync_error)
+                    self._fence_error = sync_error
+                    self._unfenced_buffers.extend(buffers)
+                else:
+                    self._save_buffer_allocator.free_buffer(buffers)
             return self._fail_task("Saved", f"Task execution error: {e}", request_id, future)
 
     def _handle_load_task(self, task) -> None:
@@ -368,7 +440,7 @@ class AsyncOperationManager:
                 return self._fail_task("Loaded", "Read operation failed", request_id, future)
 
             # Step3: Scatter data back to KV cache
-            with torch.cuda.stream(self._load_stream):
+            with self._load_stream:
                 self._connector._gather_or_scatter_kv_caches(block_ids, buffers, "scatter")
 
             self._load_stream.synchronize()
@@ -427,6 +499,14 @@ class AsyncOperationManager:
 
 class HF3FSKVConnector(KVConnectorBase_V1):
     """HF3FS KV Connector implementation."""
+
+    @classmethod
+    def supports_lookahead_block_hashes(cls, kv_transfer_config: KVTransferConfig) -> bool:
+        return False
+
+    @property
+    def supports_transfer_polling(self) -> bool:
+        return True
 
     def __init__(
         self,
@@ -514,28 +594,29 @@ class HF3FSKVConnector(KVConnectorBase_V1):
             content_dim,
         ]
 
-        self._kvcache_ptrs = torch.tensor(
-            [cache.data_ptr() for cache in self._kv_caches.values()],
-            dtype=torch.int64,
-            device=self._device,
-        )
+        ptrs = _ptrs_to_int64([cache.data_ptr() for cache in self._kv_caches.values()])
+        self._kvcache_ptrs = torch.tensor(ptrs, dtype=torch.int64, device=self._device)
 
     def _setup_storage_clients(self):
         os.makedirs(self._storage_path, exist_ok=True)
 
-        self._rank = get_tensor_model_parallel_rank()
+        # Pipeline stages hold different layers, so each (PP, TP) rank needs its
+        # own data file and metadata rank.
+        self._rank = (
+            get_pp_group().rank_in_group * get_tensor_model_parallel_world_size() + get_tensor_model_parallel_rank()
+        )
         file_path = os.path.join(self._storage_path, f"hf3fs_sonar_data_file_{self._rank}")
 
         try:
             # Initialize HF3FS clients
             self._ac = AtomicCounter(self._numjobs)
-            assert Hf3fsClient is not None
             self._clients = [
                 Hf3fsClient(
                     path=file_path,
                     size=self._file_size,
                     bytes_per_page=self._bytes_per_page,
                     entries=DEFAULT_MAX_IO_ENTRIES,
+                    device=self._device,
                 )
                 for _ in range(self._numjobs)
             ]
@@ -547,6 +628,22 @@ class HF3FSKVConnector(KVConnectorBase_V1):
         except Exception as e:
             logger.error("HF3FS client initialization failed: %s", e)
             raise
+
+    def handle_preemptions(self, kv_connector_metadata: KVConnectorMetadata) -> None:
+        """Finish the gathers of preempted requests before their blocks are reused.
+
+        A save gathers its blocks on the save thread, after the step that wrote them.
+        Preemption frees the blocks at once.
+        This step's forward or a load can then write another request's KV into them.
+        Waiting here keeps the gather reading the preempted request's own KV.
+        The host waits for the gather because loads scatter on their own stream.
+        """
+        if not isinstance(kv_connector_metadata, HF3FSConnectorMetadata):
+            return
+        manager = getattr(self, "_async_manager", None)
+        if manager is None or not kv_connector_metadata.preempted_req_ids:
+            return
+        manager.wait_for_gathers(kv_connector_metadata.preempted_req_ids)
 
     def save_kv_layer(
         self,
@@ -697,6 +794,7 @@ class HF3FSKVConnector(KVConnectorBase_V1):
     def build_connector_meta(self, scheduler_output: SchedulerOutput) -> KVConnectorMetadata:
         """Build connector metadata for scheduling step."""
         metadata = HF3FSConnectorMetadata()
+        metadata.preempted_req_ids = set(scheduler_output.preempted_req_ids or ())
 
         for request_id in scheduler_output.finished_req_ids:
             self._scheduling_states.pop(request_id, None)

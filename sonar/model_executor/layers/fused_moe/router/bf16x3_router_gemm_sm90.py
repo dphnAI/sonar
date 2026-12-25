@@ -498,7 +498,7 @@ def _pick_config(num_tokens: int, K: int, E: int, num_sms: int) -> tuple:
 
 
 class Sm90BF16x3RouterGemmKernel(SonarCuTeDSLJitKernel["Sm90BF16x3RouterGemmKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         k: int
         block_t: int
@@ -515,7 +515,7 @@ class Sm90BF16x3RouterGemmKernel(SonarCuTeDSLJitKernel["Sm90BF16x3RouterGemmKern
             split_k=compile_key.split_k,
         )
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         num_tokens: int,

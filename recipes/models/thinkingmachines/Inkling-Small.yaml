@@ -4,7 +4,7 @@ meta:
   provider: "Thinking Machines Lab"
   description: "Natively multimodal 276B-parameter MoE from Thinking Machines Lab — 12B active parameters, text/image/audio in, text out, and up to 1M context."
   date_added: 2026-07-30
-  date_updated: 2026-09-29
+  date_updated: 2026-11-17
   tasks:
     - multimodal
   performance_headline: "276B total / 12B active Inkling architecture for lower-cost, lower-latency deployment"
@@ -17,7 +17,6 @@ meta:
 model:
   model_id: "thinkingmachines/Inkling-Small-NVFP4"
   min_vllm_version: "0.26.0"
-  nightly_required: true
   install:
     docker:
     pip:
@@ -280,7 +279,7 @@ guide: |
   - **Hardware:** B300/GB300 TP1, B200/GB200/H200 TP2, or H100 TP4 for NVFP4;
     B300/GB200/GB300/MI300X/MI325X/MI355X TP4 or B200/H200 TP8 for BF16;
     MI355X TP1 or MI300X/MI325X TP2 for AMD MXFP4.
-  - **Sonar:** A nightly build with Inkling support.
+  - **vLLM:** 0.26.0 or newer.
   - **Audio:** Install the optional `sonar[audio]` extra only when serving audio inputs.
 
   ## Client Usage
@@ -289,7 +288,7 @@ guide: |
   ```bash
   export FLASH_ATTENTION_CUTE_DSL_CACHE_ENABLED=1
 
-  sonar run thinkingmachines/Inkling-Small-NVFP4 \
+  sonar serve thinkingmachines/Inkling-Small-NVFP4 \
     --tokenizer-mode inkling \
     --reasoning-parser inkling \
     --tool-call-parser inkling \
@@ -319,7 +318,7 @@ guide: |
   export SONAR_ROCM_USE_AITER_MOE=1
   export INKLING_GFX950_GLUON=0
 
-  sonar run EmbeddedLLM/Inkling-Small-MXFP4 \
+  sonar serve EmbeddedLLM/Inkling-Small-MXFP4 \
     --tensor-parallel-size 1 \
     --tokenizer-mode inkling \
     --reasoning-parser inkling \

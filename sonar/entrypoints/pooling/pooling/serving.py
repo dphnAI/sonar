@@ -6,10 +6,9 @@ from fastapi.responses import Response, StreamingResponse
 
 from sonar.entrypoints.serve.utils.api_utils import create_json_response
 from sonar.exceptions import SonarValidationError
-from sonar.logger import init_logger
 from sonar.outputs import PoolingRequestOutput
 from sonar.tasks import SupportedTask
-from sonar.utils.serial_utils import EmbedDType, Endianness
+from sonar.utils.serial_utils import EmbedDType, EncodingFormat, Endianness
 
 from ..base.io_processor import PoolingIOProcessor
 from ..base.serving import PoolingBaseServing
@@ -28,8 +27,6 @@ from .protocol import (
     PoolingResponse,
     PoolingResponseData,
 )
-
-logger = init_logger(__name__)
 
 
 class ServingPooling(PoolingBaseServing):
@@ -102,7 +99,7 @@ class ServingPooling(PoolingBaseServing):
             # for IOProcessorResponse
             return create_json_response(ctx.response)
 
-        encoding_format = ctx.request.encoding_format
+        encoding_format: EncodingFormat = ctx.request.encoding_format
         embed_dtype = ctx.request.embed_dtype
         endianness = ctx.request.endianness
 
@@ -146,23 +143,21 @@ class ServingPooling(PoolingBaseServing):
             endianness=endianness,
         )
 
-        items: list[PoolingResponseData] = []
-
+        items = []
         for idx, final_res in enumerate(final_res_batch):
-            item = PoolingResponseData(
-                index=idx,
-                data=encode_fn(final_res),
-            )
-
+            item = PoolingResponseData(index=idx, data="").model_dump()
+            # Keep float outputs out of Pydantic's list conversion.
+            item["data"] = encode_fn(final_res)
             items.append(item)
 
         response = PoolingResponse(
             id=request_id,
             created=created_time,
             model=model_name,
-            data=items,
+            data=[],
             usage=get_pooling_usage(final_res_batch),
-        )
+        ).model_dump()
+        response["data"] = items
         return create_json_response(response)
 
     def request_output_to_pooling_bytes_response(

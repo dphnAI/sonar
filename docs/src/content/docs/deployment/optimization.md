@@ -271,11 +271,87 @@ For online MXFP4, an explicit `activation: null` requests BF16 activations,
 while an omitted activation uses the method's default.
 
 ModelOpt `INT8_PB_WO` checkpoints use `--quantization modelopt_int8` and require
-checkpoint `group_size` metadata. This supports dense linear layers, not MoE.
+checkpoint `group_size` metadata. Dense layers support NVIDIA kernels and
+ROCm Triton. MoE experts support NVIDIA WNA16 kernels, with one format and
+group size across every expert and projection of a layer.
 
 The b12x backend for SM120/SM121 ships with FlashInfer 0.7.2 or newer.
 No separate b12x package install is needed. Select attention with
 `--attention-backend b12x`.
+
+### Methods, schemes, and kernel selection
+
+A quantization method loads a checkpoint format. A scheme specifies tensor
+data and scale formats. Kernels are chosen per layer from that scheme and
+the available hardware. A registry entry does not guarantee a usable kernel.
+`--linear-backend` selects a global linear backend;
+`--kernel-config '{"linear_backend_per_quant":{"nvfp4_w4a16":"marlin"}}'`
+overrides one quantization family. MoE uses `--moe-backend` separately.
+Check the backend table logged at model load for the selected implementation.
+
+By default, kernel selection may retain quantized weights but fall back to
+16-bit activations. Set `SONAR_STRICT_QUANT_SCHEME=1` to reject dropping or
+changing the requested activation quantization. Selection can still choose a
+slower compatible kernel. This does not constrain per-shape fallbacks inside
+a kernel or kernels that add activation quantization to a weight-only request.
+
+TorchAO is deprecated. Prefer online quantization or a supported
+compressed-tensors, GPTQ, AWQ, or FP8 checkpoint.
+
+### Online conversion
+
+`nvfp4_weight_only` quantizes linear weights while keeping model-dtype
+activations and leaving MoE unquantized. It also works as a drafter's
+`quantization` setting. Online-created quantized weights stay on GPU even
+with `--cpu-offload-gb`; only non-online-quantized layers remain offloaded.
+
+Eligible ModelOpt NVFP4 linears, serialized dynamic-activation FP8 experts,
+and supported MXFP4 experts can be converted to another online scheme.
+Use `targets` to limit conversion and validate quality, particularly when
+converting NVFP4 to MXFP4. Unconverted layers still require native checkpoint
+format support. `targets` cannot be combined with the `linear`/`moe` fields.
+
+To quantize an unquantized output head, explicitly name `lm_head` in a target
+pattern, such as `re:.*lm_head$`. Broad wildcard targets do not select it.
+Supported schemes are per-channel FP8 or weight-only
+`int4_per_group_32_asym`. Weight-only FP8 requires CUDA/XPU; use
+`fp8_per_channel` on ROCm. A checkpoint-quantized head cannot be requantized.
+Tied heads support only asymmetric INT4 and retain the original embedding
+weight alongside the new copy, increasing memory. Do not combine a tied
+INT4 head with weight updates, or any online head with
+`draft_lm_head_quantization` or models that read head weights directly.
+
+On XPU, scaled FP8 linears use W8A8 on native-FP8 Xe3p and default to W8A16
+elsewhere. `xpu` forces W8A8 and `xpu_woq` selects W8A16.
+Quark MXFP8 weight-only checkpoints keep activations unquantized unless
+explicitly overridden.
+
+On ROCm, `--quantization-config.moe.weight int4_per_group_32` selects symmetric
+INT4/BF16 experts, using AITER on gfx942 when enabled and Triton otherwise.
+For INT4 checkpoints on gfx11, selecting
+`--quantization-config.moe.activation int8_per_group_32` uses the RDNA3
+INT4/INT8 path for batches up to 64 tokens and WNA16 for larger batches.
+
+### Attention choices
+
+`--attention-backend CAKE` selects FlashInfer Cake on SM100/SM103. Shapes
+outside its optimized routes use a slower reference kernel.
+On gfx950, AITER FA automatically uses FlyDSL GQA decode/verify for supported
+FP8 unshuffled caches, head size 64, GQA ratio 8, up to 16 local KV heads,
+and uniform 1–8-query batches without sinks, soft cap, or ALiBi.
+
+ROCm Octave supports RDNA3, CDNA3, and RDNA4 for the supported partial-RoPE
+head layout (256 dimensions, 64 rotary). RDNA4 also supports additional
+positive integer GQA ratios. It does not support full RoPE, sliding windows,
+sinks, ALiBi, soft cap, or encoder attention. Select a supported
+`octave_k3v3_compact`, `octave_k3v3`, or `octave_k3v4` cache dtype and evaluate
+quality on the served model.
+
+With `deepep_low_latency`, batched FP8 DeepGEMM honors a model's
+`swiglu_limit` before SiLU and activation quantization. No extra flag is
+needed. HPC fused MoE does not implement this clamp: affected models exclude
+it automatically, and explicitly selecting HPC fails rather than dropping
+the clamp.
 
 ### NF12 from BF16 checkpoints
 
@@ -283,7 +359,7 @@ CUDA installations include the `nf12` package. To encode supported weights
 during loading:
 
 ```bash
-sonar run Qwen/Qwen3-0.6B --dtype bfloat16 --quantization nf12
+sonar serve Qwen/Qwen3-0.6B --dtype bfloat16 --quantization nf12
 ```
 
 NF12 requires an NVIDIA GPU with compute capability 8.0 or newer. It stores
@@ -309,7 +385,7 @@ From a Sonar checkout, convert a local safetensors checkpoint into a new directo
 ```bash
 uv run --no-sync python tools/convert_nf12_checkpoint.py \
   --model /models/bf16-model --output /models/nf12-model --devices 0
-sonar run /models/nf12-model --dtype bfloat16 --quantization nf12
+sonar serve /models/nf12-model --dtype bfloat16 --quantization nf12
 ```
 
 The converter keeps an encoded BF16 matrix only when it saves space and verifies
@@ -500,9 +576,13 @@ divisible by 512 in the range 512–8192; other shapes retain provider kernels.
 
 ### Experimental checked PCIe collectives
 
-Set `SONAR_ALLREDUCE_USE_PCIE_PULL=1` to select the experimental paired
-transport. Initial support targets the native DeepSeek-V4.1 backend on four
-SM120 GPUs in one node. The default `paired` transport requires CUDA peer reads
+Set `SONAR_ALLREDUCE_USE_PCIE_PULL=1` on all ranks to select the experimental
+paired transport. This disables automatic selection of FlashInfer PCIe IPC.
+Explicitly setting `SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC=1` as well causes
+startup to fail.
+
+Initial support targets the native DeepSeek-V4.1 backend on four SM120 GPUs
+in one node. The default `paired` transport requires CUDA peer reads
 and writes between all selected GPU pairs without crossing a NUMA system link.
 
 This path requires the V2 model runner, BF16 activations, and a model hidden
@@ -636,6 +716,24 @@ deprecated. Larger graph grids increase startup time and consume cache memory.
 sonar serve MODEL \
   --compilation-config '{"decode_cudagraph_capture_request_sizes": []}'
 ```
+
+On ROCm gfx10xx, automatic capture now uses the traditional shared grid
+instead of NVIDIA SM100's larger separate grids. To retain the former bounds,
+explicitly set `max_prefill_cudagraph_capture_tokens: 8192`,
+`max_decode_cudagraph_capture_requests` to `max_num_seqs`, and
+`max_decode_cudagraph_capture_tokens: 8192`. These are compatibility values,
+not tuned recommendations.
+
+For custom ops, use JSON list entries separately, for example
+`--compilation-config.custom_ops '["all","-op_name"]'`.
+
+`SONAR_BATCH_INVARIANT=1` selects fixed reduction paths, including separate
+MoE LoRA shrink/expand kernels and supported invariant weight-only linears.
+For vision FlashAttention, it disables Split-KV with FA3 on Hopper and selects
+FA2 on B200. This can change performance and does not replace quality testing.
+
+To replace supported HF fast tokenizers with fastokens, install fastokens
+0.3.6 or newer before setting `SONAR_USE_FASTOKENS=1`.
 
 ## Optimize startup
 

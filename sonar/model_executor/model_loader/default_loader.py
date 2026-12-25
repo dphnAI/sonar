@@ -39,12 +39,14 @@ from sonar.model_executor.model_loader.weight_utils import (
     filter_mm_encoder_only_safetensors_files,
     filter_safetensors_files_by_weight_name,
     get_quant_config,
+    get_safetensors_files_in_index,
     instanttensor_weights_iterator,
     maybe_download_from_modelscope,
     multi_thread_pt_weights_iterator,
     multi_thread_safetensors_weights_iterator,
     np_cache_weights_iterator,
     pt_weights_iterator,
+    record_checkpoint_files,
     resolve_mm_encoder_only_lm_prefixes,
     safetensors_weights_iterator,
 )
@@ -66,7 +68,7 @@ class DefaultModelLoader(BaseModelLoader):
     # default number of thread when enable multithread weight loading
     DEFAULT_NUM_THREADS = 8
 
-    @dataclasses.dataclass
+    @dataclasses.dataclass(slots=True)
     class Source:
         """A source for weights."""
 
@@ -98,6 +100,7 @@ class DefaultModelLoader(BaseModelLoader):
     def __init__(self, load_config: LoadConfig):
         super().__init__(load_config)
         self.local_expert_ids: set[int] | None = None
+        self.ep_filter_enabled = False
         # Set in load_weights when --mm-encoder-only; used to drop LM-only shards.
         self._encoder_only_lm_prefixes: tuple[str, ...] | None = None
         self._encoder_only_weights_mapper: WeightsMapper | None = None
@@ -124,7 +127,9 @@ class DefaultModelLoader(BaseModelLoader):
         if not isinstance(enable_multithread_load, bool):
             raise ValueError(f"enable_multithread_load must be a bool, got {type(enable_multithread_load).__name__}")
         num_threads = extra_config.get("num_threads")
-        if num_threads is not None and not (isinstance(num_threads, int) and num_threads > 0):
+        if num_threads is not None and not (
+            isinstance(num_threads, int) and not isinstance(num_threads, bool) and num_threads > 0
+        ):
             raise ValueError(f"num_threads must be a positive integer, got {num_threads!r}")
 
         self.enable_weights_track: bool | None = extra_config.get("enable_weights_track", None)
@@ -218,6 +223,24 @@ class DefaultModelLoader(BaseModelLoader):
         hf_weights_files: list[str] = []
         for pattern in allow_patterns:
             hf_weights_files += glob.glob(os.path.join(hf_folder, pattern))
+            if not hf_weights_files and allow_patterns_overrides is None and pattern.endswith(".safetensors"):
+                # The index may list shards in a subdirectory, like tensors/.
+                # A Hub snapshot has them without the index if the repo
+                # listing failed or the model is in a subfolder.
+                if (
+                    not is_local
+                    and not os.path.isfile(os.path.join(hf_folder, index_file))
+                    and any(glob.iglob(os.path.join(hf_folder, "**", pattern), recursive=True))
+                ):
+                    download_safetensors_index_file_from_hf(
+                        model_name_or_path,
+                        index_file,
+                        cache_dir=self.load_config.download_dir,
+                        subfolder=subfolder,
+                        revision=revision,
+                    )
+                index_files = get_safetensors_files_in_index(hf_folder, index_file)
+                hf_weights_files = [f for f in index_files or () if os.path.isfile(f)]
             if len(hf_weights_files) > 0:
                 if pattern.endswith(".safetensors"):
                     use_safetensors = True
@@ -229,7 +252,7 @@ class DefaultModelLoader(BaseModelLoader):
             # safetensors file. Using both breaks.
             # Here, we download the `model.safetensors.index.json` and filter
             # any files not found in the index.
-            if not is_local and len(hf_weights_files) > 1:
+            if not is_local and len(hf_weights_files) > 1 and not os.path.isfile(os.path.join(hf_folder, index_file)):
                 download_safetensors_index_file_from_hf(
                     model_name_or_path,
                     index_file,
@@ -304,7 +327,10 @@ class DefaultModelLoader(BaseModelLoader):
                 )
             else:
                 hf_weights_files = filter_safetensors_files_by_weight_name(hf_weights_files, unused_weight)
-        total_bytes = _get_checkpoints_size_bytes(hf_weights_files)
+        if self.load_config.release_weight_page_cache:
+            record_checkpoint_files(hf_weights_files)
+        # One byte counter covers all sources. Suppress the individual shard bars.
+        total_bytes = _get_checkpoints_size_bytes(hf_weights_files) if self.load_config.use_tqdm_on_load else 0
 
         if nf12_checkpoint:
             weights_iterator = nf12_weights_iterator(
@@ -312,7 +338,7 @@ class DefaultModelLoader(BaseModelLoader):
                 local_expert_ids=self.local_expert_ids,
                 is_unused_weight=source.is_unused_weight,
                 use_fastsafetensors=self.load_config.load_format == "fastsafetensors",
-                use_tqdm_on_load=self.load_config.use_tqdm_on_load,
+                use_tqdm_on_load=False,
             )
         elif self.load_config.load_format == "npcache":
             # Currently np_cache only support *.bin checkpoints
@@ -322,35 +348,36 @@ class DefaultModelLoader(BaseModelLoader):
                 self.load_config.download_dir,
                 hf_folder,
                 hf_weights_files,
-                self.load_config.use_tqdm_on_load,
+                False,
             )
         elif use_safetensors:
             if self.load_config.load_format == "fastsafetensors":
                 weights_iterator = fastsafetensors_weights_iterator(
                     hf_weights_files,
-                    self.load_config.use_tqdm_on_load,
+                    False,
                 )
             elif self.load_config.load_format == "instanttensor":
                 sonar_config = get_current_sonar_config_or_none()
                 engram_config = sonar_config.engram_config if sonar_config else None
                 weights_iterator = instanttensor_weights_iterator(
                     hf_weights_files,
-                    self.load_config.use_tqdm_on_load,
+                    False,
                     local_expert_ids=self.local_expert_ids,
+                    ep_filter_enabled=self.ep_filter_enabled,
                     load_engram_on_cpu=bool(engram_config and engram_config.cpu_offload),
                 )
             else:
                 if extra_config.get("enable_multithread_load"):
                     weights_iterator = multi_thread_safetensors_weights_iterator(
                         hf_weights_files,
-                        self.load_config.use_tqdm_on_load,
+                        False,
                         max_workers=extra_config.get("num_threads", self.DEFAULT_NUM_THREADS),
                         shuffle_safetensors_files=(self.load_config.shuffle_safetensors_files),
                     )
                 else:
                     weights_iterator = safetensors_weights_iterator(
                         hf_weights_files,
-                        self.load_config.use_tqdm_on_load,
+                        False,
                         self.load_config.safetensors_load_strategy,
                         local_expert_ids=self.local_expert_ids,
                         safetensors_prefetch_num_threads=(self.load_config.safetensors_prefetch_num_threads),
@@ -361,14 +388,14 @@ class DefaultModelLoader(BaseModelLoader):
             if extra_config.get("enable_multithread_load"):
                 weights_iterator = multi_thread_pt_weights_iterator(
                     hf_weights_files,
-                    self.load_config.use_tqdm_on_load,
+                    False,
                     self.load_config.pt_load_map_location,
                     max_workers=extra_config.get("num_threads", self.DEFAULT_NUM_THREADS),
                 )
             else:
                 weights_iterator = pt_weights_iterator(
                     hf_weights_files,
-                    self.load_config.use_tqdm_on_load,
+                    False,
                     self.load_config.pt_load_map_location,
                 )
 
@@ -444,14 +471,12 @@ class DefaultModelLoader(BaseModelLoader):
             self._encoder_only_weights_mapper = None
             return
 
-        # Derive from _language_model_names; fail-closed on shared HF roots
-        # (Molmo/Phi-4-MM/Muse). Qwen nested/flat keys classified via mapper.
-        weights_mapper = cast("WeightsMapper | None", getattr(model, "hf_to_sonar_mapper", None))
+        # Derive from _language_model_names. Qwen nested/flat keys are classified
+        # via the mapper when filtering shards.
         self._encoder_only_lm_prefixes = resolve_mm_encoder_only_lm_prefixes(
-            getattr(model, "_language_model_names", None),
-            weights_mapper=weights_mapper,
+            getattr(model, "_language_model_names", None)
         )
-        self._encoder_only_weights_mapper = weights_mapper if self._encoder_only_lm_prefixes is not None else None
+        self._encoder_only_weights_mapper = cast("WeightsMapper | None", getattr(model, "hf_to_sonar_mapper", None))
 
     def _init_ep_weight_filter(self, model: nn.Module, model_config: ModelConfig) -> None:
         """Compute local expert ids for EP weight filtering.
@@ -491,6 +516,10 @@ class DefaultModelLoader(BaseModelLoader):
         pcp_rank = get_pcp_group().rank_in_group if pcp_size > 1 else 0
         ep_size = dp_size * pcp_size * tp_size
         ep_rank = dp_rank * pcp_size * tp_size + pcp_rank * tp_size + tp_rank
+
+        # From the config alone, so that every rank agrees on it: the layout
+        # check below can differ across pipeline stages.
+        self.ep_filter_enabled = ep_size > 1 and not parallel_config.enable_elastic_ep
 
         if parallel_config.enable_eplb:
             # Redundant slots replicate experts from other ranks' shards, so

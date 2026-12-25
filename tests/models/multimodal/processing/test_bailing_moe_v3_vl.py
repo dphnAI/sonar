@@ -10,7 +10,7 @@ from tokenizers import Tokenizer, decoders, models, pre_tokenizers
 from transformers import TokenizersBackend
 
 from sonar.config import ModelConfig
-from sonar.model_executor.models.bailing_moe_v3_vl import (
+from sonar.models.bailing_v3.common.multimodal import (
     IMAGE_PLACEHOLDER,
     IMAGE_TOKEN,
     VIDEO_PLACEHOLDER,

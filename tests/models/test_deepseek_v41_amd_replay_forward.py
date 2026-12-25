@@ -54,7 +54,7 @@ class _RocmKvInsert:
         self.kv = torch.randn(num_tokens, _HEAD_DIM, dtype=torch.bfloat16, device=DEVICE)
         prefix = "replay.swa"
         slot_mapping = torch.arange(num_tokens, dtype=torch.int64, device=DEVICE)
-        self.metadata = {prefix: SimpleNamespace(slot_mapping=slot_mapping, block_size=_BLOCK)}
+        self.metadata = {prefix: SimpleNamespace(slot_mapping=slot_mapping, block_size=_BLOCK, pcp_partitioned=False)}
         self.context = ForwardContext({}, self.metadata, {})
         inv_freq = 1.0 / (10000 ** (torch.arange(0, 64, 2, dtype=torch.float32, device=DEVICE) / 64))
         freqs = torch.outer(torch.arange(num_tokens + 8, dtype=torch.float32, device=DEVICE), inv_freq)
@@ -225,9 +225,10 @@ def _model(monkeypatch):
         saved_aux.append(list(result[5]))
         return result
 
-    model._run_layers = wrapped
+    monkeypatch.setattr(model, "_run_layers", wrapped)
     scattered: list[tuple[torch.Tensor, ...]] = []
     replay = model.decoder_replay_layers
+    assert replay is not None
     run = replay._run
 
     def wrapped_run(*args, **kwargs):
@@ -235,7 +236,7 @@ def _model(monkeypatch):
         scattered.append(result)
         return result
 
-    replay._run = wrapped_run
+    monkeypatch.setattr(replay, "_run", wrapped_run)
     return model, layers, calls, saved_aux, scattered, insert
 
 

@@ -12,12 +12,17 @@ Requires a CUDA or XPU GPU and the Qwen2-VL-2B-Instruct model.
 import time
 
 import pytest
+import torch
+from PIL import Image
 from tqdm import tqdm
 
 from sonar import LLM, SamplingParams
 from sonar.assets.image import ImageAsset
 from sonar.config import ECTransferConfig
+from sonar.multimodal.utils import encode_image_url
 from sonar.platforms import current_platform
+from sonar.utils.serial_utils import tensor2base64
+from sonar.v1.metrics.reader import Counter
 
 MODEL = "Qwen/Qwen2-VL-2B-Instruct"
 EC_CPU_BYTES = 500 << 20  # 500 MiB
@@ -157,3 +162,41 @@ def test_ec_cpu_offloading() -> None:
         _accuracy_test(llm)
     finally:
         del llm
+
+
+@pytest.mark.parametrize("connector", ["ECCPUConnector", "ECTieringConnector"])
+def test_mixed_prompt_embeds_skip_ec_save(sonar_runner, connector: str) -> None:
+    """Only the image is saved, both on first use and on a GPU cache hit."""
+    with sonar_runner(
+        MODEL,
+        enforce_eager=True,
+        enable_prefix_caching=False,
+        enable_prompt_embeds=True,
+        disable_log_stats=False,
+        gpu_memory_utilization=0.5,
+        ec_transfer_config=ECTransferConfig(
+            ec_connector=connector,
+            ec_role="ec_both",
+            ec_connector_extra_config={"ec_cpu_bytes": EC_CPU_BYTES},
+        ),
+    ) as runner:
+        llm = runner.llm
+        config = llm.model_config
+        embeds = torch.zeros(3, config.get_hidden_size(), dtype=config.dtype)
+        url = encode_image_url(Image.new("RGB", (224, 224), "red"))
+        content = [
+            {"type": "image_url", "image_url": {"url": url}},
+            {"type": "prompt_embeds", "data": tensor2base64(embeds)},
+        ]
+        messages = [{"role": "user", "content": content}]
+        params = SamplingParams(temperature=0, max_tokens=4)
+        for _ in range(2):
+            [result] = llm.chat(messages, params, use_tqdm=False)
+            assert result.outputs[0].token_ids
+
+        assert result.prompt_token_ids is not None
+        image_tokens = result.prompt_token_ids.count(config.hf_config.image_token_id)
+        assert image_tokens > 0
+        [saved] = [m for m in llm.get_metrics() if m.name == "sonar:ec_cpu_save_bytes"]
+        assert isinstance(saved, Counter)
+        assert saved.value == image_tokens * embeds[0].nbytes

@@ -18,11 +18,6 @@ from sonar.envs import (
 from sonar.exceptions import SonarValidationError
 
 
-def test_object_storage_shm_default_name():
-    """The generated name must fit macOS's shared-memory name limit."""
-    assert len(envs._generate_shm_name()) <= 30
-
-
 def test_getattr_without_cache(monkeypatch: pytest.MonkeyPatch):
     assert envs.SONAR_HOST_IP == ""
     assert envs.SONAR_PORT is None
@@ -61,6 +56,25 @@ def test_chat_template_fuel_is_not_compile_factor(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setenv("SONAR_CHAT_TEMPLATE_FUEL", "2000000")
 
     assert "SONAR_CHAT_TEMPLATE_FUEL" not in envs.compile_factors()
+
+
+def test_frontend_and_install_envs_are_not_compile_factors(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    # Switching between the Python and Rust frontends, or between worktrees
+    # with their own sonar-rs, must not invalidate the compile cache.
+    frontend_envs = {
+        "SONAR_USE_PRECOMPILED": "1",
+        "SONAR_USE_PRECOMPILED_RUST": "1",
+        "SONAR_SKIP_PRECOMPILED_VERSION_SUFFIX": "1",
+        "SONAR_USE_RUST_FRONTEND": "1",
+        "SONAR_USE_RUST_BENCH": "1",
+        "SONAR_RUST_FRONTEND_PATH": "/opt/sonar-rs",
+    }
+    for name, value in frontend_envs.items():
+        monkeypatch.setenv(name, value)
+
+    assert frontend_envs.keys().isdisjoint(envs.compile_factors())
 
 
 def test_p2p_side_channel_defaults_and_override(monkeypatch: pytest.MonkeyPatch):
@@ -140,7 +154,7 @@ def test_getattr_with_cache(monkeypatch: pytest.MonkeyPatch):
 
     # Reset envs.__getattr__ back to none-cached version to
     # avoid affecting other tests
-    envs.__getattr__ = envs.__getattr__.__wrapped__
+    envs.__getattr__ = envs.__getattr__.__wrapped__  # type: ignore[attr-defined]
 
 
 def test_getattr_with_reset(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -180,13 +194,32 @@ def test_is_envs_cache_enabled() -> None:
     assert not envs._is_envs_cache_enabled()
 
 
-def test_rust_bench_auto_path_missing_fails_fast() -> None:
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, None), ("0", False), ("1", True), ("auto", None), (" AUTO ", None)],
+)
+def test_use_rust_frontend(value: str | None, expected: bool | None) -> None:
+    env = {} if value is None else {"SONAR_USE_RUST_FRONTEND": value}
+    with patch.dict(os.environ, env, clear=True):
+        assert environment_variables["SONAR_USE_RUST_FRONTEND"]() is expected
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"SONAR_USE_RUST_FRONTEND": "1"},
+        {"SONAR_USE_RUST_FRONTEND": "auto"},
+        {"SONAR_USE_RUST_BENCH": "1"},
+    ],
+)
+def test_rust_path_missing_is_none(env: dict[str, str]) -> None:
+    """`enable_envs_cache` reads the path in every process, so a missing binary
+    is left to the consumers that need it."""
     with (
-        patch.dict(os.environ, {"SONAR_USE_RUST_BENCH": "1"}, clear=True),
+        patch.dict(os.environ, env, clear=True),
         patch("sonar.envs.os.path.isfile", return_value=False),
-        pytest.raises(FileNotFoundError, match="sonar-rs binary was not found"),
     ):
-        environment_variables["SONAR_RUST_FRONTEND_PATH"]()
+        assert environment_variables["SONAR_RUST_FRONTEND_PATH"]() is None
 
 
 class TestEnvWithChoices:
@@ -275,6 +308,21 @@ def test_gdn_decode_kernel_env(monkeypatch: pytest.MonkeyPatch):
     for value in ("fused", "invalid"):
         monkeypatch.setenv("SONAR_GDN_DECODE_KERNEL", value)
         with pytest.raises(ValueError, match="SONAR_GDN_DECODE_KERNEL"):
+            env_func()
+
+
+def test_rocm_vit_fp8_pad_head_dim_env(monkeypatch: pytest.MonkeyPatch):
+    env_func = environment_variables["SONAR_ROCM_VIT_FP8_PAD_HEAD_DIM"]
+    monkeypatch.delenv("SONAR_ROCM_VIT_FP8_PAD_HEAD_DIM", raising=False)
+    assert env_func() == 16
+
+    for value, expected in (("", 16), ("0", 16), ("16", 16), ("128", 128)):
+        monkeypatch.setenv("SONAR_ROCM_VIT_FP8_PAD_HEAD_DIM", value)
+        assert env_func() == expected
+
+    for value in ("32", "100", "256", "-1", "abc"):
+        monkeypatch.setenv("SONAR_ROCM_VIT_FP8_PAD_HEAD_DIM", value)
+        with pytest.raises(ValueError, match="SONAR_ROCM_VIT_FP8_PAD_HEAD_DIM"):
             env_func()
 
 

@@ -726,14 +726,12 @@ def test_sparse_full_nvfp4(num_tokens, num_kv_heads, block_size, kv_scales):
 @pytest.mark.parametrize("heads_per_rank", [1, 2])
 @pytest.mark.parametrize("kv_scales", [(0.5, 2.0), (1.0, 1.0)])
 def test_nvfp4_kv_head_major_slots_match_insert(num_tokens, block_size, heads_per_rank, kv_scales):
-    """The MSA NVFP4 spec's `kv_head_major_slots` claim holds for the bytes
-    the fused insert writes: slicing a TP1 page by KV head at the spec's byte
-    offsets, as NIXL does for a hetero-TP transfer, gives exactly the page a
-    decode rank holding those heads writes itself."""
+    """Slicing an MSA NVFP4 page by KV head gives exactly the bytes a decode
+    rank holding those heads writes with the fused insert."""
     from sonar.models.minimax_m3.nvidia.sparse_attention_msa import (
         MiniMaxM3SparseMSANvfp4Backend,
     )
-    from sonar.v1.kv_cache_interface import FullAttentionSpec, KVQuantMode
+    from sonar.v1.kv_cache_interface import AttentionSpec, KVHeadSlotLayout, KVQuantMode
 
     torch.manual_seed(7)
     device, dtype, eps = "cuda", torch.bfloat16, 1e-6
@@ -742,7 +740,7 @@ def test_nvfp4_kv_head_major_slots_match_insert(num_tokens, block_size, heads_pe
     row_bytes = HEAD_DIM // 2 + HEAD_DIM // 16
 
     spec = MiniMaxM3SparseMSANvfp4Backend.customize_spec(
-        FullAttentionSpec(
+        AttentionSpec(
             block_size=block_size,
             num_kv_heads=num_kv_heads,
             head_size=HEAD_DIM,
@@ -750,7 +748,7 @@ def test_nvfp4_kv_head_major_slots_match_insert(num_tokens, block_size, heads_pe
             kv_quant_mode=KVQuantMode.NVFP4,
         )
     )
-    assert spec.kv_head_major_slots
+    assert spec.head_slot_layout == KVHeadSlotLayout.HEAD_MAJOR
     assert spec.page_size_bytes == 2 * num_kv_heads * block_size * row_bytes
     head_bytes = spec.page_size_bytes // num_kv_heads
 

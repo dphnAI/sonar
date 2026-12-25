@@ -6,7 +6,7 @@ import pytest
 
 from sonar.model_executor.warmup.kernel_warmup import (
     _aiter_gemm_m_buckets,
-    _rocm_aiter_gemm_warmup,
+    rocm_aiter_gemm_warmup,
 )
 
 pytestmark = pytest.mark.cpu_test
@@ -36,12 +36,14 @@ def test_buckets_reach_every_padded_m(max_m: int) -> None:
 @pytest.mark.parametrize("enabled", [False, True])
 def test_warmup_runs_each_size_once_when_enabled(enabled: bool) -> None:
     calls = []
-    worker = SimpleNamespace(
-        sonar_config=SimpleNamespace(kernel_config=SimpleNamespace(enable_rocm_aiter_gemm_warmup=enabled)),
-        scheduler_config=SimpleNamespace(max_num_batched_tokens=512),
-        model_runner=SimpleNamespace(_dummy_run=lambda num_tokens, **kwargs: calls.append((num_tokens, kwargs))),
+    runner = SimpleNamespace(
+        sonar_config=SimpleNamespace(
+            kernel_config=SimpleNamespace(enable_rocm_aiter_gemm_warmup=enabled),
+            scheduler_config=SimpleNamespace(max_num_batched_tokens=512),
+        ),
+        _dummy_run=lambda num_tokens, **kwargs: calls.append((num_tokens, kwargs)),
     )
-    _rocm_aiter_gemm_warmup(worker)
+    rocm_aiter_gemm_warmup(runner)
     if not enabled:
         assert calls == []
         return

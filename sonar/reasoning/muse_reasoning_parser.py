@@ -38,7 +38,10 @@ _HEADER_PAT = r"to=[^\s<]+<\|message\|>"
 # Collapse the gap between reasoning blocks so multiple to=self spans join.
 _COLLAPSE_RE = re.compile(r"<\|eom\|>(?:(?!to=self<\|message\|>).)*?to=self<\|message\|>", re.DOTALL)
 _REASONING_RE = re.compile(r"to=self<\|message\|>(.*?)<\|eom\|>", re.DOTALL)
-_CONTENT_RE = re.compile(r"to=user<\|message\|>(.*?)(?=<\|eot\|>|<\|eom\|>|$)", re.DOTALL)
+_CONTENT_RE = re.compile(
+    r"to=(?:user|commentary)<\|message\|>(.*?)(?=<\|eot\|>|<\|eom\|>|$)",
+    re.DOTALL,
+)
 # Strip a CLOSED reasoning span (header .. <|eom|>).
 _STRIP_REASONING_RE = re.compile(r"(?:<\|start\|>assistant\s*)?to=self<\|message\|>.*?<\|eom\|>", re.DOTALL)
 # An UNTERMINATED trailing reasoning span. The model sometimes leaves the
@@ -191,8 +194,7 @@ class MuseReasoningParser(ReasoningParser):
 
     def count_reasoning_tokens(self, token_ids: Sequence[int]) -> int:
         """Count reasoning-body tokens, excluding header and marker tokens."""
-        if self._glimmer_compat:
-            return super().count_reasoning_tokens(token_ids)
+        reasoning_recipients = ("self",) if self._glimmer_compat else (None, "self")
         if self._marker_ids is None:
             vocab = self.vocab
             boundaries = {vocab[m] for m in (_EOM, _EOT, "<|start|>") if m in vocab}
@@ -207,7 +209,7 @@ class MuseReasoningParser(ReasoningParser):
                 header = self.model_tokenizer.decode(list(token_ids[header_start:i]))
                 match = _TRAILING_RECIPIENT_RE.search(header)
                 recipient = match.group("recipient") if match else None
-                in_reasoning = recipient in (None, "self")
+                in_reasoning = recipient in reasoning_recipients
                 header_start = i + 1
             elif token_id in boundary_ids:
                 in_reasoning = False
@@ -244,7 +246,7 @@ class MuseReasoningParser(ReasoningParser):
             return ""
         scoped = cls._scoped_turn(text)
         for match in _CHANNEL_HEADER_RE.finditer(scoped):
-            if match.group("recipient") not in ("self", "user"):
+            if match.group("recipient") not in ("self", "user", "commentary"):
                 return scoped[match.start() :]
         return ""
 
@@ -288,7 +290,7 @@ class MuseReasoningParser(ReasoningParser):
                 reasoning_parts.append(body)
             elif (
                 # Never surface tool XML echoed into a user channel.
-                recipient == "user" and _FUNCTION_CALLS_OPEN not in body and "<atem:invoke" not in body
+                recipient in ("user", "commentary") and _FUNCTION_CALLS_OPEN not in body and "<atem:invoke" not in body
             ):
                 content_parts.append(body)
             if terminators and body_end in (eom, eot):
@@ -352,9 +354,9 @@ class MuseReasoningParser(ReasoningParser):
         remainder = _STRIP_OPEN_REASONING_RE.sub("", remainder)
         if "<atem:invoke" in remainder or _FUNCTION_CALLS_OPEN in remainder:
             return reasoning, (remainder or None)
-        content_match = _CONTENT_RE.search(model_output)
-        if content_match:
-            content = content_match.group(1) or None
+        content_bodies = _CONTENT_RE.findall(model_output)
+        if content_bodies:
+            content = "".join(content_bodies) or None
         elif _REASONING_OPEN in model_output:
             content = None
         else:
@@ -417,6 +419,9 @@ class MuseReasoningParser(ReasoningParser):
                 handoff = remainder
                 self._tool_handoff_done = True
         if handoff:
+            # Only the tool parser emits content once the handoff is returned.
+            if content_delta:
+                handoff = f"to=commentary<|message|>{content_delta}<|eom|>{handoff}"
             return DeltaMessage(reasoning=reasoning_delta or None, content=handoff)
         if reasoning_delta and content_delta:
             return DeltaMessage(reasoning=reasoning_delta, content=content_delta)

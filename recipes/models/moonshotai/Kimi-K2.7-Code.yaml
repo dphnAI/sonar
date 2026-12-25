@@ -121,7 +121,7 @@ guide: |
   Serve on a single H200 node with TP8 (vision encoder in data-parallel mode):
 
   ```bash
-  sonar run moonshotai/Kimi-K2.7-Code \
+  sonar serve moonshotai/Kimi-K2.7-Code \
     --tensor-parallel-size 8 \
     --mm-encoder-tp-mode data \
     --trust-remote-code \
@@ -147,7 +147,7 @@ guide: |
   export SONAR_ROCM_USE_AITER=1
   export SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=INT4
 
-  sonar run moonshotai/Kimi-K2.7-Code \
+  sonar serve moonshotai/Kimi-K2.7-Code \
     --host 0.0.0.0 \
     --port 8000 \
     --trust-remote-code \
@@ -167,7 +167,7 @@ guide: |
   export SONAR_ROCM_USE_AITER=1
   export SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=INT4
 
-  sonar run moonshotai/Kimi-K2.7-Code \
+  sonar serve moonshotai/Kimi-K2.7-Code \
     --tensor-parallel-size 8 \
     --trust-remote-code \
     --mm-encoder-tp-mode data \

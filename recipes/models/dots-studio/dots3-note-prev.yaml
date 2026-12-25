@@ -139,7 +139,7 @@ guide: |
   for text workloads.
 
   ```bash
-  sonar run dots-studio/dots3-note-prev \
+  sonar serve dots-studio/dots3-note-prev \
     --served-model-name dots3-note-prev \
     --host 0.0.0.0 \
     --tensor-parallel-size 8 \
@@ -157,7 +157,7 @@ guide: |
   deployment, but it does not enable expert parallelism.
 
   ```bash
-  sonar run dots-studio/dots3-note-prev-fp8 \
+  sonar serve dots-studio/dots3-note-prev-fp8 \
     --served-model-name dots3-note-prev \
     --host 0.0.0.0 \
     --tensor-parallel-size 8 \
@@ -174,7 +174,7 @@ guide: |
   experts are distributed across the eight expert-parallel ranks.
 
   ```bash
-  sonar run dots-studio/dots3-note-prev-fp8 \
+  sonar serve dots-studio/dots3-note-prev-fp8 \
     --served-model-name dots3-note-prev \
     --host 0.0.0.0 \
     --tensor-parallel-size 8 \
@@ -193,7 +193,7 @@ guide: |
   It therefore needs more GPU memory than TP+EP.
 
   ```bash
-  sonar run dots-studio/dots3-note-prev-fp8 \
+  sonar serve dots-studio/dots3-note-prev-fp8 \
     --served-model-name dots3-note-prev \
     --host 0.0.0.0 \
     --data-parallel-size 8 \
@@ -212,7 +212,7 @@ guide: |
   The option can be combined with TP, TP+EP, or DP+EP.
 
   ```bash
-  sonar run dots-studio/dots3-note-prev-fp8 \
+  sonar serve dots-studio/dots3-note-prev-fp8 \
     --served-model-name dots3-note-prev \
     --host 0.0.0.0 \
     --tensor-parallel-size 8 \
@@ -232,7 +232,7 @@ guide: |
   loading a separate draft model. The example uses TP+EP with the native FP8 checkpoint.
 
   ```bash
-  sonar run dots-studio/dots3-note-prev-fp8 \
+  sonar serve dots-studio/dots3-note-prev-fp8 \
     --served-model-name dots3-note-prev \
     --host 0.0.0.0 \
     --tensor-parallel-size 8 \
@@ -252,7 +252,7 @@ guide: |
   with any parallel strategy, `--language-model-only`, and MTP speculative decoding.
 
   ```bash
-  sonar run dots-studio/dots3-note-prev-fp8 \
+  sonar serve dots-studio/dots3-note-prev-fp8 \
     --served-model-name dots3-note-prev \
     --host 0.0.0.0 \
     --tensor-parallel-size 8 \

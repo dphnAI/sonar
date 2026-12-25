@@ -178,9 +178,7 @@ class DCPTopkPackKernel(SonarCuTeDSLJitKernel["DCPTopkPackKernel.CompileKey"]):
 
         return host_entrypoint
 
-    def dispatch(  # type: ignore[override]
-        self, *, local_topk: int, has_row_ends: bool = False
-    ) -> CompileKey:
+    def dispatch(self, *, local_topk: int, has_row_ends: bool = False) -> CompileKey:
         return self.CompileKey(local_topk=local_topk, has_row_ends=has_row_ends)
 
     def get_warmup_keys(self, *, local_topk: int, has_row_ends: bool = False) -> list[CompileKey]:
@@ -542,8 +540,6 @@ class DCPTopkSelectKernel(SonarCuTeDSLJitKernel["DCPTopkSelectKernel.CompileKey"
     - 1))` and release `flags[rank][t] = seq2[t] + 1`. Never waits.
     """
 
-    tb_size = _TB_SIZE
-    radix_bits = _RADIX_BITS
     num_bins = _NUM_BINS
 
     @dataclass(frozen=True)
@@ -916,7 +912,7 @@ class DCPTopkSelectKernel(SonarCuTeDSLJitKernel["DCPTopkSelectKernel.CompileKey"
 
         return host_entrypoint
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         topk: int,
@@ -1070,7 +1066,7 @@ def _dummy_table(device: torch.device) -> torch.Tensor:
     return _dummy(device, "table", (1, 1), torch.int32)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _ExactArgs:
     """Rescue state for one exact merge call (one ubatch of a workspace)."""
 
@@ -1116,9 +1112,7 @@ class DCPTopkRescueKernel(SonarCuTeDSLJitKernel["DCPTopkRescueKernel.CompileKey"
     outputs and bumps `seq2[row]`.
     """
 
-    tb_size = _TB_SIZE
-
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         topk: int
         local_topk: int
@@ -1321,7 +1315,7 @@ class DCPTopkRescueKernel(SonarCuTeDSLJitKernel["DCPTopkRescueKernel.CompileKey"
 
         return host_entrypoint
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         topk: int,
@@ -1386,7 +1380,7 @@ def _num_sms(device: torch.device) -> int:
     return torch.cuda.get_device_properties(device).multi_processor_count
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _RowsOutput:
     req_id: torch.Tensor
     block_table: torch.Tensor

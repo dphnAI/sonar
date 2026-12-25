@@ -8,11 +8,8 @@ import msgspec
 
 from sonar.config import ModelConfig, PoolerConfig
 from sonar.exceptions import SonarValidationError
-from sonar.logger import init_logger
 from sonar.sampling_params import RequestOutputKind
 from sonar.tasks import PoolingTask, check_removed_pooling_task
-
-logger = init_logger(__name__)
 
 
 class LateInteractionParams(

@@ -15,7 +15,8 @@ from transformers.utils import chat_template_utils as hf_chat_utils
 
 from sonar.logger import init_logger
 from sonar.renderers.chat_utils import ChatCompletionMessageParam
-from sonar.tokenizers.protocol import TokenizerLike
+from sonar.tokenizers.detokenizer_utils import decode_utf8_with_offsets
+from sonar.tokenizers.protocol import SupportsPromptOffsets, TokenizerLike
 from sonar.transformers_utils.repo_utils import hf_api
 
 logger = init_logger(__name__)
@@ -47,7 +48,7 @@ def _load_tiktoken_encoding(vocab_file: Path, special_tokens: dict[str, int]) ->
     return tokenizer, special_tokens
 
 
-class KimiAudioTokenizer(TokenizerLike):
+class KimiAudioTokenizer(TokenizerLike, SupportsPromptOffsets):
     """TikToken tokenizer for Kimi-Audio."""
 
     @classmethod
@@ -298,6 +299,9 @@ class KimiAudioTokenizer(TokenizerLike):
             special_ids = set(self._special_tokens.values())
             ids = [token_id for token_id in ids if token_id not in special_ids]
         return self._tokenizer.decode(ids)
+
+    def decode_prompt_with_offsets(self, ids: list[int]) -> tuple[str, list[int]]:
+        return decode_utf8_with_offsets(self._tokenizer.decode_tokens_bytes(ids))
 
     @overload
     def convert_tokens_to_ids(self, tokens: str) -> int: ...

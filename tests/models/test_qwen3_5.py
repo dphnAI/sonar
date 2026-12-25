@@ -1,17 +1,30 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+import importlib
+
+import pytest
+from transformers import Qwen3_5Config
+
+from sonar.engine.arg_utils import EngineArgs
+from sonar.platforms import current_platform
+
 
 def test_qwen3_5_models_use_platform_specific_implementation():
     from sonar.models.qwen3_5 import Qwen3_5ForCausalLM, Qwen3_5MTP
-    from sonar.platforms import current_platform
 
-    # Only the NVIDIA variant drops torch.compile; ROCm and other platforms
+    # NVIDIA, XPU and ROCm variants drop torch.compile; other platforms
     # keep the previous torch.compile implementation in
     # sonar/model_executor/models/qwen3_5{,_mtp}.py.
     if current_platform.is_cuda():
         model_module = "sonar.models.qwen3_5.nvidia.model"
         mtp_module = "sonar.models.qwen3_5.nvidia.mtp"
+    elif current_platform.is_xpu():
+        model_module = "sonar.models.qwen3_5.xpu.model"
+        mtp_module = "sonar.models.qwen3_5.xpu.mtp"
+    elif current_platform.is_rocm():
+        model_module = "sonar.models.qwen3_5.amd.model"
+        mtp_module = "sonar.models.qwen3_5.amd.mtp"
     else:
         model_module = "sonar.model_executor.models.qwen3_5"
         mtp_module = "sonar.model_executor.models.qwen3_5_mtp"
@@ -19,12 +32,14 @@ def test_qwen3_5_models_use_platform_specific_implementation():
     assert Qwen3_5MTP.__module__ == mtp_module
 
 
-def test_qwen3_5_nvidia_models_do_not_use_torch_compile_wrapper():
-    # Import the NVIDIA modules directly so the assertion is independent of
+@pytest.mark.parametrize("platform", ["nvidia", "xpu", "amd"])
+def test_qwen3_5_platform_models_do_not_use_torch_compile_wrapper(platform: str):
+    # Import the platform modules directly so the assertion is independent of
     # the platform this test runs on.
     from sonar.compilation.wrapper import TorchCompileWithNoGuardsWrapper
-    from sonar.models.qwen3_5.nvidia import model as model_module
-    from sonar.models.qwen3_5.nvidia import mtp as mtp_module
+
+    model_module = importlib.import_module(f"sonar.models.qwen3_5.{platform}.model")
+    mtp_module = importlib.import_module(f"sonar.models.qwen3_5.{platform}.mtp")
 
     assert not issubclass(model_module.Qwen3_5Model, TorchCompileWithNoGuardsWrapper)
     assert not issubclass(mtp_module.Qwen3_5MultiTokenPredictor, TorchCompileWithNoGuardsWrapper)
@@ -32,8 +47,8 @@ def test_qwen3_5_nvidia_models_do_not_use_torch_compile_wrapper():
 
 
 def test_qwen3_5_legacy_models_keep_torch_compile_wrapper():
-    # The legacy implementation in sonar/model_executor/models/ serves ROCm and
-    # other non-NVIDIA platforms; it must keep the torch.compile wrapper.
+    # The legacy implementation in sonar/model_executor/models/ serves the
+    # other platforms; it must keep the torch.compile wrapper.
     from sonar.compilation.wrapper import TorchCompileWithNoGuardsWrapper
     from sonar.model_executor.models import qwen3_5 as model_module
     from sonar.model_executor.models import qwen3_5_mtp as mtp_module
@@ -41,3 +56,42 @@ def test_qwen3_5_legacy_models_keep_torch_compile_wrapper():
     assert issubclass(model_module.Qwen3_5Model, TorchCompileWithNoGuardsWrapper)
     assert issubclass(mtp_module.Qwen3_5MultiTokenPredictor, TorchCompileWithNoGuardsWrapper)
     assert issubclass(mtp_module.Qwen3_5MTP, TorchCompileWithNoGuardsWrapper)
+
+
+def test_clef_flash_uses_checkpoint_ssm_dtype(tmp_path):
+    (tmp_path / "joint_head_config.json").write_text("{}")
+    Qwen3_5Config(
+        architectures=["Qwen3_5ForConditionalGeneration"],
+        text_config={"mamba_ssm_dtype": "bfloat16"},
+    ).save_pretrained(tmp_path)
+
+    config = EngineArgs(model=str(tmp_path), skip_tokenizer_init=True).create_engine_config()
+    assert config.cache_config.mamba_ssm_cache_dtype == "bfloat16"
+
+
+@pytest.mark.parametrize(
+    "module",
+    [
+        "sonar.model_executor.models.qwen3_5",
+        "sonar.models.qwen3_5.nvidia.model",
+        "sonar.models.qwen3_5.xpu.model",
+        "sonar.models.qwen3_5.amd.model",
+    ],
+)
+def test_qwen3_5_text_only_mapper_accepts_vl_checkpoint(module: str):
+    mapper = importlib.import_module(module).Qwen3_5ForCausalLM.hf_to_sonar_mapper
+
+    assert mapper.apply_list(
+        [
+            "model.language_model.layers.0.mlp.up_proj.weight",
+            "model.visual.patch_embed.proj.weight",
+            # Bare `Qwen3_5Model`
+            "language_model.embed_tokens.weight",
+            "visual.merger.linear_fc1.weight",
+            "score.weight",
+        ]
+    ) == [
+        "model.layers.0.mlp.up_proj.weight",
+        "model.embed_tokens.weight",
+        "score.weight",
+    ]

@@ -2,12 +2,12 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import functools
 from copy import copy
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
 
 from sonar.config import CacheConfig, SonarConfig
-from sonar.logger import init_logger
 from sonar.model_executor.layers.attention import Attention
 from sonar.utils.math_utils import cdiv
 from sonar.v1.attention.backend import (
@@ -18,19 +18,18 @@ from sonar.v1.attention.backend import (
     subclass_attention_backend_with_overrides,
 )
 from sonar.v1.attention.selector import get_attn_backend
+from sonar.v1.core.single_type_kv_cache_manager import CrossAttentionManager
 from sonar.v1.kv_cache_interface import (
-    CrossAttentionSpec,
-    KVCacheSpec,
+    AttentionSpec,
+    KVCacheLayerConfig,
     get_kv_quant_mode,
 )
-
-logger = init_logger(__name__)
 
 
 def _get_cross_slot_mapping(
     encoder_seq_lens: np.ndarray,
     block_table_tensor: torch.Tensor,
-    kv_cache_spec: CrossAttentionSpec,
+    kv_cache_spec: AttentionSpec,
     device: torch.device,
 ) -> torch.Tensor:
     """Get cross-attention slot mappings."""
@@ -74,10 +73,13 @@ def create_cross_attention_backend(
     underlying_attn_backend: type[AttentionBackend],
 ) -> type[AttentionBackend]:
     prefix = "CrossAttention_"
-    underlying_builder = underlying_attn_backend.get_builder_cls()
+    if TYPE_CHECKING:
+        from sonar.v1.attention.backend import _BackendBuilder as UnderlyingBuilder
+    else:
+        UnderlyingBuilder = underlying_attn_backend.get_builder_cls()
     underlying_impl = underlying_attn_backend.get_impl_cls()
 
-    class CrossAttentionBuilder(underlying_builder):  # type: ignore
+    class CrossAttentionBuilder(UnderlyingBuilder):
         def build(
             self,
             common_prefix_len: int,
@@ -220,11 +222,12 @@ class CrossAttention(Attention):
             **kwargs,
         )
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec:
-        return CrossAttentionSpec(
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
+        spec = AttentionSpec(
             block_size=sonar_config.cache_config.block_size,
             num_kv_heads=self.num_kv_heads,
             head_size=self.head_size,
             dtype=self.kv_cache_torch_dtype,
             kv_quant_mode=get_kv_quant_mode(self.kv_cache_dtype),
         )
+        return CrossAttentionManager.layer_config(spec)

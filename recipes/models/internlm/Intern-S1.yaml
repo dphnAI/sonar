@@ -113,7 +113,7 @@ guide: |
   BF16 on 8xH800:
 
   ```bash
-  sonar run internlm/Intern-S1 \
+  sonar serve internlm/Intern-S1 \
     --trust-remote-code \
     --tensor-parallel-size 8 \
     --enable-auto-tool-choice \
@@ -124,7 +124,7 @@ guide: |
   FP8 on 4xH800:
 
   ```bash
-  sonar run internlm/Intern-S1-FP8 \
+  sonar serve internlm/Intern-S1-FP8 \
     --trust-remote-code \
     --tensor-parallel-size 4 \
     --enable-auto-tool-choice \
@@ -137,7 +137,7 @@ guide: |
   ```bash
   export SONAR_ROCM_USE_AITER=1
   export SONAR_ROCM_USE_AITER_MOE=0
-  sonar run internlm/Intern-S1-FP8 \
+  sonar serve internlm/Intern-S1-FP8 \
     --trust-remote-code --tensor-parallel-size 8 \
     --enable-auto-tool-choice --reasoning-parser deepseek_r1 --tool-call-parser internlm
   ```

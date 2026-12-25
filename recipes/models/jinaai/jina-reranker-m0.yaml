@@ -73,7 +73,7 @@ guide: |
   ## Launch command
 
   ```bash
-  sonar run jinaai/jina-reranker-m0 \
+  sonar serve jinaai/jina-reranker-m0 \
     --host 0.0.0.0 \
     --port 8000 \
     --tensor_parallel_size 2 \
@@ -84,7 +84,7 @@ guide: |
 
   ```bash
   export SONAR_ROCM_USE_AITER=1
-  sonar run jinaai/jina-reranker-m0 \
+  sonar serve jinaai/jina-reranker-m0 \
     --tensor_parallel_size 2 --max-num-seqs 32
   ```
 

@@ -118,7 +118,7 @@ guide: |
   export HF_TOKEN=<your HF token>
   export TP=1
   export MAX_MODEL_LEN=4096
-  sonar run Qwen/Qwen3-4B \
+  sonar serve Qwen/Qwen3-4B \
     --seed 42 \
     --gpu-memory-utilization 0.98 \
     --max-num-batched-tokens 1024 \
@@ -129,7 +129,7 @@ guide: |
 
   ### Single GPU (BF16)
   ```bash
-  sonar run Qwen/Qwen3-4B \
+  sonar serve Qwen/Qwen3-4B \
     --host 0.0.0.0 \
     --port 8000
   ```
@@ -160,7 +160,7 @@ guide: |
   Launch the server with `--no-enable-prefix-caching` for consistent measurements.
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --host 0.0.0.0 \
     --port 8000 \
     --model Qwen/Qwen3-4B \
