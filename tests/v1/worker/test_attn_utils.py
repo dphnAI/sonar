@@ -18,18 +18,6 @@ import torch
 
 import sonar.v1.hisparse.binding as attn_utils_module
 import sonar.v1.hisparse.runtime as hisparse_runtime_module
-from tests.v1.attention.utils import (
-    BatchSpec,
-    create_common_attn_metadata,
-    create_sonar_config,
-    dense_kv_cache_views,
-)
-from tests.v1.core.utils import (
-    full_layer,
-    mamba_layer,
-    new_kv_cache_group,
-    new_kv_cache_spec,
-)
 from sonar.config import ModelConfig, ParallelConfig, SonarConfig
 from sonar.config.attention import HiSparseConfig
 from sonar.config.compilation import CompilationConfig, CUDAGraphMode
@@ -90,7 +78,14 @@ from sonar.v1.worker.utils import (
 from tests.v1.attention.utils import (
     BatchSpec,
     create_common_attn_metadata,
+    create_sonar_config,
     dense_kv_cache_views,
+)
+from tests.v1.core.utils import (
+    full_layer,
+    mamba_layer,
+    new_kv_cache_group,
+    new_kv_cache_spec,
 )
 
 
@@ -1506,7 +1501,12 @@ def test_packed_token_cache_cannot_be_split():
 def test_packed_token_cache_block_table_writes_address_original_storage():
     row, stride_rows = 132, 2048
     group = _packed_group(1, row, [64], spec_cls=SelfAddressedMLASpec)
-    group.create_metadata_builders(_SONAR_CONFIG, "cpu", kernel_block_size=1024)
+    group.create_metadata_builders(
+        _SONAR_CONFIG,
+        "cpu",
+        kernel_block_size=1024,
+        kv_cache_group=_kv_cache_group(group),
+    )
     backing = torch.arange(3 * stride_rows).repeat_interleave(row)
     manager = backing.view(3, 1, stride_rows, row)[:, :, :1024]
     pages = map_kv_caches_to_kernel_blocks({"layer.0": manager}, [group])["layer.0"]
@@ -1519,7 +1519,8 @@ def test_packed_token_cache_block_table_writes_address_original_storage():
     assert manager[2, 0, 7, 0] == -1
 
 
-def test_copy_kv_cache_blocks_overlaid_views_copy_whole_block():
+@pytest.mark.parametrize("device", _DEVICES)
+def test_copy_kv_cache_blocks_overlaid_views_copy_whole_block(device: str):
     """Hybrid overlays: a Mamba state view and an attention view of one tensor
     share a base address but span different bytes per block, and several such
     tensors live in one allocation (so the whole-storage fast path is off).

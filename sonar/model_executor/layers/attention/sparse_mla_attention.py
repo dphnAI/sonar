@@ -355,9 +355,6 @@ class SparseMLACommonMetadataBuilder(AttentionMetadataBuilder[T]):
             dtype=torch.int32,
             device=device,
         )
-        parallel_config = sonar_config.parallel_config
-        self.pcp_world_size = parallel_config.prefill_context_parallel_size
-        self.use_pcp = self.pcp_world_size > 1
         # Zigzag PCP splits each prefill request into up to 2 chunks per rank
         # (matching PCPManager's max_num_local_reqs = 2 * max_num_reqs).
         max_num_reqs = sonar_config.scheduler_config.max_num_seqs
@@ -1008,10 +1005,6 @@ class SparseMLACommonImpl(MLACommonBaseImpl[T], SharedTopkIndicesBuffer, Generic
             and parallel_config.prefill_context_parallel_size == 1
             and cudagraph_mode.mixed_mode() != CUDAGraphMode.FULL
         )
-
-    def record_logical_topk_ready(self) -> None:
-        if self.index_group is not None:
-            self.index_group.set_logical_topk_ready(self.index_group_index)
 
     def prepare_for_batch(self, attn_metadata: T | None) -> None:
         if self.index_group is not None:

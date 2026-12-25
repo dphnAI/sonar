@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Tests for GDNAttentionMetadataBuilder.build() — specifically the
+"""Tests for GDNAttentionMetadataBuilder.build() - specifically the
 reclassification of non-spec decodes as prefills when spec decodes exist.
 Covers the fix for https://github.com/vllm-project/vllm/issues/34845.
 """
@@ -10,12 +10,6 @@ from dataclasses import dataclass
 import pytest
 import torch
 
-from tests.v1.attention.utils import (
-    BatchSpec,
-    create_common_attn_metadata,
-    create_sonar_config,
-    register_mamba_layers,
-)
 from sonar._aiter_ops import rocm_aiter_ops
 from sonar.config import SpeculativeConfig
 from sonar.config.compilation import CUDAGraphMode
@@ -34,6 +28,7 @@ from tests.v1.attention.utils import (
     BatchSpec,
     create_common_attn_metadata,
     create_sonar_config,
+    register_mamba_layers,
 )
 
 BLOCK_SIZE = 16
@@ -67,7 +62,7 @@ GDN_BUILD_TEST_CASES = {
         expected_num_prefill_tokens=1,
         expected_num_spec_decodes=1,
     ),
-    # All requests are spec decodes — no reclassification needed
+    # All requests are spec decodes - no reclassification needed
     "pure_spec_decode": GDNBuildTestCase(
         seq_lens=[50, 30],
         query_lens=[3, 3],
@@ -89,7 +84,7 @@ GDN_BUILD_TEST_CASES = {
         expected_num_prefill_tokens=0,
         expected_num_spec_decodes=2,
     ),
-    # No speculative config at all — standard decode path
+    # No speculative config at all - standard decode path
     "pure_regular_decode": GDNBuildTestCase(
         seq_lens=[40, 30, 20],
         query_lens=[1, 1, 1],
@@ -111,7 +106,7 @@ GDN_BUILD_TEST_CASES = {
         expected_num_prefill_tokens=50,
         expected_num_spec_decodes=0,
     ),
-    # Multi-token prefill alongside spec decode — no decode to reclassify
+    # Multi-token prefill alongside spec decode - no decode to reclassify
     "spec_decode_with_real_prefill": GDNBuildTestCase(
         seq_lens=[100, 20],
         query_lens=[50, 3],
@@ -122,7 +117,7 @@ GDN_BUILD_TEST_CASES = {
         expected_num_prefill_tokens=50,
         expected_num_spec_decodes=1,
     ),
-    # All three types in one batch — decode gets reclassified
+    # All three types in one batch - decode gets reclassified
     "prefill_decode_and_spec_decode": GDNBuildTestCase(
         seq_lens=[100, 65, 20],
         query_lens=[50, 1, 3],
@@ -804,3 +799,14 @@ def test_flashinfer_kda_prefill_warmup_keys():
         Key(-5.0, torch.bfloat16, False, False),
         Key(-5.0, torch.bfloat16, False, True),
     ]
+
+
+@pytest.mark.parametrize("num_spec", [0, 3])
+def test_earlier_prefill_checkpoint_survives_block_table_change(num_spec):
+    # A non-final prefill can export earlier than the last aligned offset (96).
+    builder, common, kwargs = _create_checkpoint_builder_and_batch(num_spec, checkpoint_offset=64)
+    common = common.replace(block_table_tensor=common.block_table_tensor + 100)
+    checkpoint = builder.build(0, common, **kwargs).checkpoint
+    assert checkpoint is not None
+    assert checkpoint.checkpoint_offsets.tolist() == ([64, 0] if num_spec else [0, 64, 0])
+    assert checkpoint.state_indices[-2].item() == 41

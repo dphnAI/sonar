@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from sonar.model_executor.layers.linear import ColumnParallelLinear
     from sonar.model_executor.layers.quantization.utils.quant_utils import QuantKey
     from sonar.platforms.interface import DeviceCapability
+    from sonar.v1.attention.backends.mla.index_group import SparseMLAIndexGroup
     from sonar.v1.kv_cache_interface import (
         KVCacheLayout,
         KVCacheSpec,
@@ -473,10 +474,6 @@ class CommonAttentionMetadata:
     (num_computed_tokens < num_prompt_tokens). Used by some backends to
     distinguish actual decodes from short extends."""
 
-    prefill_checkpoint_positions: list[int] | None = None
-    """(batch_size,) absolute Mamba checkpoint positions for non-final
-    prefill chunks; 0 for rows without an override, None when absent."""
-
     seq_lens_cpu_upper_bound: torch.Tensor | None = None
     """(batch_size,) CPU upper bound on seq_lens. Precise for prefill rows
     and for all rows outside async spec decode; optimistic for async-spec
@@ -851,6 +848,9 @@ class AttentionImplBase(ABC, Generic[T]):
     def prepare_for_batch(self, attn_metadata: T | None) -> None:
         """Prepare implementation-specific state for the current batch."""
 
+    def reserve_workspace(self) -> None:
+        """Claim persistent workspace during memory profiling."""
+
 
 class AttentionImpl(AttentionImplBase[T], Generic[T]):
     """Standard attention implementation with forward method."""
@@ -1022,6 +1022,13 @@ class MLAAttentionImpl(AttentionImplBase[T], Generic[T]):
     # SparseMLACommonImpl. Platform-specific sparse MLA backends inherit the
     # safe default and continue to route prefills through MQA.
     masked_mha_available: bool = False
+    use_shardq: bool = False
+    index_group: "SparseMLAIndexGroup | None" = None
+    index_group_index: int = 0
+
+    def record_logical_topk_ready(self) -> None:
+        if self.index_group is not None:
+            self.index_group.set_logical_topk_ready(self.index_group_index)
 
     def get_fp8_ds_mla_row_bytes(self) -> int:
         return 656
@@ -1077,11 +1084,6 @@ class MLAAttentionImpl(AttentionImplBase[T], Generic[T]):
         """MQA-style decode forward pass."""
         raise NotImplementedError
 
-    def reserve_workspace(self) -> None:
-        """Called in the memory profiling run to claim persistent workspace
-        that is otherwise reserved after profiling."""
-        return
-
     def decode_query_padded_num_heads(self, attn_metadata: T) -> int | None:
         """Head count forward_mqa pads this step's query to by repeating each
         head, so the caller may hand it the padded query directly; None when
@@ -1125,87 +1127,12 @@ class MLAAttentionImpl(AttentionImplBase[T], Generic[T]):
         )
 
 
-class SparseMLAAttentionImpl(AttentionImplBase[T], Generic[T]):
-    """Sparse MLA attention implementation with only forward_mqa method.
+class SparseMLAAttentionImpl(MLAAttentionImpl[T]):
+    """MQA-only sparse MLA, including prefill rows."""
 
-    Sparse MLA implementations only support decode (MQA-style) attention.
-    They do not support prefill (MHA-style) attention.
-    """
-
-    is_sparse: ClassVar[bool] = True
-    supports_dense_mha_prefill: bool = False
-
-    def fused_output_quant_supported(self, quant_key: "QuantKey"):
-        """
-        Does this attention implementation support fused output quantization.
-        Since MLA quantization is done manually in forward_impl (common code),
-        all MLA backends support it by default.
-        """
-        return quant_key in (
-            kFp8StaticTensorSym,
-            kNvfp4Dynamic,
-            kFp8Dynamic128Sym,
-            kFp8Dynamic64Sym,
-        )
-
-    @abstractmethod
-    def __init__(
-        self,
-        num_heads: int,
-        head_size: int,
-        scale: float,
-        num_kv_heads: int,
-        alibi_slopes: list[float] | None,
-        sliding_window: int | None,
-        kv_cache_dtype: str,
-        logits_soft_cap: float | None,
-        attn_type: str,
-        kv_sharing_target_layer_name: str | None,
-        # MLA Specific Arguments
-        q_lora_rank: int | None,
-        kv_lora_rank: int,
-        qk_nope_head_dim: int,
-        qk_rope_head_dim: int,
-        qk_head_dim: int,
-        v_head_dim: int,
-        kv_b_proj: "ColumnParallelLinear",
-        indexer: object | None = None,
-        q_pad_num_heads: int | None = None,
-    ) -> None:
-        raise NotImplementedError
-
-    @abstractmethod
-    def forward_mqa(
-        self,
-        q: torch.Tensor | tuple[torch.Tensor, torch.Tensor],
-        kv_c_and_k_pe_cache: torch.Tensor,
-        attn_metadata: T,
-        layer: AttentionLayer,
-    ) -> tuple[torch.Tensor, torch.Tensor | None]:
-        """MQA-style decode forward pass."""
-        raise NotImplementedError
-
-    def do_kv_cache_update(
-        self,
-        kv_c_normed: torch.Tensor,
-        k_pe: torch.Tensor,
-        kv_cache: torch.Tensor,
-        slot_mapping: torch.Tensor,
-        kv_cache_dtype: str,
-        k_scale: torch.Tensor,
-    ) -> None:
-        if kv_cache.numel() == 0:
-            return
-        from sonar import _custom_ops as ops
-
-        ops.concat_and_cache_mla(
-            kv_c_normed,
-            k_pe.squeeze(1),
-            kv_cache,
-            slot_mapping.flatten(),
-            kv_cache_dtype=kv_cache_dtype,
-            scale=k_scale,
-        )
+    is_sparse = True
+    supports_dense_mha_prefill = False
+    supports_pcp = False
 
 
 def subclass_attention_backend(

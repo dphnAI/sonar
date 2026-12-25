@@ -54,7 +54,7 @@ if _fa4_available():
         FlashAttentionMetadataBuilder,
         _make_mm_prefix_mask_mod,
     )
-    from sonar.v1.kv_cache_interface import FullAttentionSpec, get_kv_quant_mode
+    from sonar.v1.kv_cache_interface import AttentionSpec, get_kv_quant_mode
     from sonar.vllm_flash_attn.flash_attn_interface import flash_attn_varlen_func
     from tests.v1.attention.test_attention_backends import (
         MockAttentionLayer,
@@ -652,7 +652,7 @@ def test_mm_prefix_kv_cache_path(head_size: int):
     Blackwell FA4 rejects 512 via TMEM, so that case runs on H100 only.
 
     Tensors, kv_cache_spec, and FlashAttentionImpl must all use the same
-    `head_size` — `run_attention_backend` / `create_standard_kv_cache_spec`
+    `head_size` - `run_attention_backend` / `create_standard_kv_cache_spec`
     read `get_head_size()` (=512 for Gemma4), so this test builds them
     explicitly. The sliding window is set on the impl; mm_prefix encodes it in
     mask_mod and clears FA's built-in window at forward time.

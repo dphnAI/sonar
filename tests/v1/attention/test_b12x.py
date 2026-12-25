@@ -19,7 +19,7 @@ from sonar.v1.attention.backends.b12x import (
     _max_page_table_width,
 )
 from sonar.v1.attention.backends.registry import AttentionBackendEnum
-from sonar.v1.kv_cache_interface import FullAttentionSpec, KVCacheLayout
+from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheLayout
 from tests.v1.attention.test_attention_backends import (
     BATCH_SPECS,
     _test_backend_correctness,
@@ -177,21 +177,14 @@ def test_b12x_attention_runtime_page_size_comes_from_cache() -> None:
         _kv_page_size(key_cache, torch.empty((3, 128, 4, 128), device="meta"))
 
 
-def test_b12x_attention_impl_accepts_default_block_size(workspace_init) -> None:
-    """The impl is constructed with the model, before the platform applies
-    get_preferred_block_size(); it must not reject the default block size.
-
-    Regression test: `--attention-backend b12x` without `--block-size`
-    used to fail with "b12x requires --block-size in (64, 128), got 16".
-    """
+def test_b12x_attention_impl_defers_block_size_validation(workspace_init) -> None:
+    """The platform can change the page size after constructing the model."""
     _require_b12x_paged_attention()
     from sonar.config import set_current_sonar_config
     from tests.v1.attention.utils import create_sonar_config
 
-    sonar_config = create_sonar_config(model_name="Qwen/Qwen3-0.6B", dtype=torch.bfloat16)
-    cache_config = sonar_config.cache_config
-    assert cache_config.block_size == cache_config.DEFAULT_BLOCK_SIZE
-    assert not B12xPagedAttentionBackend.supports_block_size(cache_config.block_size)
+    sonar_config = create_sonar_config(model_name="Qwen/Qwen3-0.6B", dtype=torch.bfloat16, block_size=16)
+    assert not B12xPagedAttentionBackend.supports_block_size(sonar_config.cache_config.block_size)
 
     with set_current_sonar_config(sonar_config):
         impl = B12xPagedAttentionImpl(

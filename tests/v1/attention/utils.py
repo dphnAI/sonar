@@ -45,6 +45,7 @@ from sonar.v1.kv_cache_interface import (
     MambaSpec,
     compute_layout_strides,
     create_kv_cache_views,
+    get_kv_quant_mode,
 )
 
 

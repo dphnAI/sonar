@@ -438,6 +438,47 @@ def test_mla_post_load_preserves_runtime_weight_addresses(monkeypatch):
     torch.testing.assert_close(layer.W_UK_T, old_w_uk_t + 100)
 
 
+@pytest.mark.skipif(
+    not (current_platform.is_cuda() and current_platform.is_device_capability_family(120)),
+    reason="SM12x cuBLAS TMA loads",
+)
+@pytest.mark.parametrize("heads,nope,rope,tokens", [(16, 256, 0, 2), (5, 192, 64, 12)])
+@torch.no_grad()
+def test_mla_projections_at_mapping_boundary(monkeypatch, heads, nope, rope, tokens):
+    """GLM-5.3 and 4.7 at TP4. Leave the page after each input unmapped."""
+    from sonar.utils.extensible_tensor import ExtensibleTensor
+
+    rank, value = 512, 256
+    weight = torch.empty(heads * (nope + value), rank, dtype=torch.bfloat16, device="cuda")
+    weight.random_(-2, 3)
+    layer = _bare_mla_layer(monkeypatch, weight, heads, nope, value)
+    layer.act_dtype = torch.bfloat16
+    layer.qk_rope_head_dim = rope
+    layer.q_pad_num_heads = None
+    layer.kv_cache_dtype = "auto"
+    layer.process_weights_after_loading()
+
+    buf = ExtensibleTensor(64 << 20, device="cuda")
+    try:
+        buf.resize_per_segment_(buf.granularity)
+        page = buf.segment_view(0).view(torch.bfloat16)
+        q = page[-tokens * heads * (nope + rope) :].view(tokens, heads, nope + rope)
+        q.random_(-2, 3)
+        projected, tail = layer._prepare_mqa_query(q, qrep_decode=False, gather_query=False)
+        expected = torch.einsum("thp,hpl->thl", q[..., :nope].float(), layer.W_UK_T.float())
+        torch.testing.assert_close(projected, expected.bfloat16(), rtol=0, atol=0)
+        torch.testing.assert_close(tail, q[..., nope:], rtol=0, atol=0)
+
+        x = page[-tokens * heads * rank :].view(tokens, heads, rank)
+        x.random_(-2, 3)
+        out = x.new_empty(tokens, heads, value)
+        layer._v_up_proj(x, out)
+        expected = torch.einsum("thl,hlv->thv", x.float(), layer.W_UV.float())
+        torch.testing.assert_close(out, expected.bfloat16(), rtol=0, atol=0)
+    finally:
+        buf.free()
+
+
 # Kimi-K2 MLA at TP8.
 _KIMI_TP8_MLA_DIMS = dict(num_heads=8, kv_lora_rank=512, qk_nope_head_dim=128, qk_rope_head_dim=64)
 
@@ -1185,7 +1226,7 @@ class MockMLAAttentionLayer(MLAAttention):
     `static_forward_context` by `isinstance(layer, MLAAttention)` (e.g.
     FlashInfer prefill, which reads sm_scale through that filter) see the
     mock as a real MLA layer. MLAAttention.__init__ is intentionally
-    skipped — it would create its own impl/prefill_backend and self-register
+    skipped - it would create its own impl/prefill_backend and self-register
     in static_forward_context, which fights what the test sets up below.
     """
 

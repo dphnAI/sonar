@@ -27,16 +27,21 @@ from sonar.distributed.kv_transfer.kv_connector.v1.hisparse.worker import (
     HiSparseConnectorWorker,
 )
 from sonar.forward_context import set_forward_context
-from sonar.model_executor.layers.attention import mla_attention
+from sonar.model_executor.layers.attention import (
+    mla_attention,
+)
 from sonar.model_executor.layers.attention import (
     sparse_mla_attention as sparse_mla_module,
 )
 from sonar.model_executor.layers.attention.mla_attention import (
     MLADims,
+    _canonicalize_sparse_mla_kv_cache_dtype,
 )
 from sonar.model_executor.layers.attention.sparse_mla_attention import (
     GLOBAL_TOPK_MASK_MAX_BYTES,
+    SharedTopkIndicesBuffer,
     SparseMLACommonImpl,
+    SparseMLACommonMetadata,
     SparseMLACommonMetadataBuilder,
     SparseMLAPrefillMetadata,
     _is_masked_mha_available,
@@ -47,6 +52,8 @@ from sonar.model_executor.layers.attention.sparse_mla_attention import (
 from sonar.model_executor.layers.linear import ColumnParallelLinear
 from sonar.platforms import current_platform
 from sonar.platforms.interface import DeviceCapability
+from sonar.v1.attention.backends.mla.prefill.registry import MLAPrefillBackendEnum
+from sonar.v1.attention.backends.mla.sparse_utils import SparseMLAPrefillRoute
 from tests.v1.attention.test_mla_backends import (
     BATCH_SPECS,
     BatchSpec,
@@ -68,13 +75,6 @@ if not (current_platform.is_cuda() or current_platform.is_rocm() or current_plat
         allow_module_level=True,
     )
 
-from sonar.model_executor.layers.attention.mla_attention import (
-    _canonicalize_sparse_mla_kv_cache_dtype,
-)
-from sonar.model_executor.layers.attention.sparse_mla_attention import (
-    SharedTopkIndicesBuffer,
-    SparseMLACommonMetadata,
-)
 from sonar.utils.flashinfer import has_flashinfer_prims_ts_sparse_mla
 from sonar.utils.math_utils import cdiv
 from sonar.utils.platform_utils import num_compute_units
@@ -507,17 +507,21 @@ def test_flashinfer_sparse_mla_attends_tokens_past_grid_limit(
         torch.testing.assert_close(out[t].float(), ref, atol=2e-2, rtol=2e-2)
 
 
-def test_hisparse_routes_prefill_to_sparse_mqa():
-    class DensePrefillImpl:
-        def forward_mha(self, *args, **kwargs):
-            pytest.fail("HiSparse selection must not execute dense prefill")
+_DENSE = SparseMLAPrefillRoute.DENSE_MHA
+_MASKED = SparseMLAPrefillRoute.MASKED_MHA
+_MQA = SparseMLAPrefillRoute.SPARSE_MQA
 
-    layer = SimpleNamespace(impl=DensePrefillImpl(), hisparse_cache=object())
 
 @pytest.mark.parametrize(("route", "uses_mha"), [(_DENSE, True), (_MASKED, True), (_MQA, False)])
 def test_layer_takes_mha_for_mha_routes(route, uses_mha):
     metadata = SimpleNamespace(prefill=SimpleNamespace(route=route))
-    assert mla_attention.MLAAttention._use_sparse_mha(None, metadata) is uses_mha
+
+    class DensePrefillImpl:
+        def forward_mha(self, *args, **kwargs):
+            pytest.fail("Route selection must not execute attention")
+
+    layer = SimpleNamespace(impl=DensePrefillImpl())
+    assert mla_attention.MLAAttention._use_sparse_mha(layer, metadata) is uses_mha
 
 
 @pytest.mark.parametrize(
@@ -1672,7 +1676,7 @@ def test_index_group_convert_during_piecewise_capture():
         with capture:
             marker.add_(1)
             # Record inside a captured segment, convert in the eager
-            # break — mirrors mla.py -> unified_mla_attention_with_output.
+            # break - mirrors mla.py -> unified_mla_attention_with_output.
             group.set_logical_topk_ready(layer_index)
             capture.add_eager(
                 lambda: group.convert_logical_to_physical_topk(

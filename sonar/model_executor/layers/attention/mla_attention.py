@@ -138,7 +138,7 @@ W          Workspace rows, i.e. the context rows we may gather at once,
 The context is scheduled per request: requests are packed in order, splitting
 the next request on an aligned boundary when needed to fill `W`.
 So a chunk covers a contiguous run of prefills and only ever the tokens and
-context rows of those prefills — attention, up-projection and merging are
+context rows of those prefills - attention, up-projection and merging are
 charged only to the requests it covers, and no chunk contains an empty context
 span. See `plan_mla_context_chunks`.
 
@@ -881,7 +881,7 @@ class MLAAttention(nn.Module, AttentionLayerBase):
 
     def _uses_flat_kv_cache(self) -> bool:
         backend = self.attn_backend.get_name()
-        return backend in ("FLASHINFER_MLA_SPARSE", "FLASH_ATTN_MLA_SPARSE_FA4") or (
+        return backend in ("FLASHINFER_MLA_SPARSE", "FLASHINFER_MLA_SPARSE_SM120", "FLASH_ATTN_MLA_SPARSE_FA4") or (
             backend == "FLASHMLA_SPARSE" and self.kv_cache_dtype not in ("fp8_ds_mla", "nvfp4_ds_mla")
         )
 
@@ -1141,25 +1141,6 @@ class MLAAttention(nn.Module, AttentionLayerBase):
         ):
             kv_cache = kv_cache.view(current_platform.fp8_dtype())
 
-        # sm89 sparse local-prefill under DCP. When every prefill request is a
-        # fresh prompt, its full KV is computable on-rank from the replicated
-        # activations, so prefill tokens attend locally (no q all-gather, no
-        # LSE combine) and only decode tokens take the DCP path. The metadata
-        # builder sets prefill_local only for Sm89MLASparseImpl batches that
-        # qualify; other impls/metadata lack the attribute.
-        sparse_dcp_local_prefill = (
-            self.impl.is_sparse
-            and self.impl.dcp_world_size > 1
-            and not self.use_pcp
-            and getattr(attn_metadata, "prefill_local", None) is not None
-        )
-        if sparse_dcp_local_prefill:
-            # Build the per-forward shadow pool of this batch's fresh prompt
-            # KV before the attention kernels below consume it.
-            self.impl.build_local_prefill_pool(  # type: ignore[attr-defined]
-                k_c_normed, k_pe, attn_metadata, self._k_scale
-            )
-
         assert (
             attn_metadata.num_decodes is not None
             and attn_metadata.num_prefills is not None
@@ -1273,17 +1254,20 @@ class MLAAttention(nn.Module, AttentionLayerBase):
             # call decode attn
             if not self.impl.is_sparse:
                 assert attn_metadata.decode is not None
-            attn_out, lse = self.impl.forward_mqa(  # type: ignore[attr-defined]
-                mqa_q, mqa_kv_cache, mqa_metadata, self
-            )
-            if shardq is not None:
-                attn_out = unshard_out(attn_out, shardq, decode_out)
+            if mqa_output_slice.shape[0] > 0:
+                attn_out, lse = self.impl.forward_mqa(  # type: ignore[attr-defined]
+                    mqa_q, mqa_kv_cache, mqa_metadata, self
+                )
+                if shardq is not None:
+                    attn_out = unshard_out(attn_out, shardq, decode_out)
+            else:
+                attn_out, lse = None, None
 
             # correct dcp attn_out with lse.
-            if self.impl.dcp_world_size > 1 and gathered_context is None:
+            if self.impl.dcp_world_size > 1 and gathered_context is None and attn_out is not None:
                 assert lse is not None
                 assert self.dcp_manager is not None
-                decode_metadata = attn_metadata.decode
+                decode_metadata = getattr(attn_metadata, "decode", None)
                 if not use_mha and not attn_metadata.pcp_partitioned:
                     seq_lens = cast(torch.Tensor, attn_metadata.seq_lens)  # type: ignore[attr-defined]
                     query_start_loc = attn_metadata.query_start_loc
@@ -1327,7 +1311,7 @@ class MLAAttention(nn.Module, AttentionLayerBase):
                     attn_out = finalize_mla_pcp_decode(attn_out, self.num_heads)
 
             # v_up projection, unless the DCP merge already applied it
-            if not use_fused_v_up_proj:
+            if attn_out is not None and not use_fused_v_up_proj:
                 self._v_up_proj(attn_out, out=mqa_output_slice)
 
         if quant_key is not None:
@@ -1528,6 +1512,8 @@ class MLAAttention(nn.Module, AttentionLayerBase):
         else:
             # Pads the head_dim if necessary (for the underlying kernel)
             N, B, P = mqa_q_nope.shape
+            if self._pack_mla_bmm_input:
+                mqa_q_nope = mqa_q_nope.contiguous()
             W_UK_T = self.W_UK_T_dcp_qrep if qrep_decode else self.W_UK_T
             assert W_UK_T is not None
             _, _, L = W_UK_T.shape
@@ -1586,6 +1572,8 @@ class MLAAttention(nn.Module, AttentionLayerBase):
         return mqa_q
 
     def _use_sparse_mha(self, attn_metadata: "MLACommonMetadata") -> bool:
+        if getattr(type(self.impl), "forward_mha", None) in (None, MLAAttentionImpl.forward_mha):
+            return False
         prefill = attn_metadata.prefill
         return (
             prefill is not None and prefill.route is not SparseMLAPrefillRoute.SPARSE_MQA  # type: ignore[attr-defined]
@@ -1593,6 +1581,11 @@ class MLAAttention(nn.Module, AttentionLayerBase):
 
     def process_weights_after_loading(self) -> None:
         act_dtype = self.act_dtype
+        # SM12x cuBLAS can issue TMA reads beyond the last token when
+        # heads are interleaved. Pack only the activation, not the weights.
+        self._pack_mla_bmm_input = (
+            act_dtype == torch.bfloat16 and current_platform.is_cuda() and current_platform.is_device_capability_family(120)
+        )
         # Let per-backend impls do their own weight packing first (no-op
         # unless overridden), mirroring Attention.process_weights_after_loading.
         self.impl.process_weights_after_loading(act_dtype)
@@ -1839,6 +1832,8 @@ class MLAAttention(nn.Module, AttentionLayerBase):
             )
         else:
             # Multiply + Transpose (N, B, L) x (N, L, V)->(N, B, V)->(B, N, V)
+            if self._pack_mla_bmm_input:
+                x = x.contiguous()
             torch.bmm(x, self.W_UV, out=out.transpose(0, 1))
 
         self._apply_lora_projection(lora_input, out, is_query=False)

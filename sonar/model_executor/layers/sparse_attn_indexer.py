@@ -53,6 +53,7 @@ from sonar.model_executor.kernels.attention.dsa.sm120_indexer import (
     sm120_fp8_paged_mqa_logits,
     use_sm120_dsa_indexer,
 )
+from sonar.model_executor.layers.attention.mla_attention import MLACommonMetadata
 from sonar.model_executor.layers.indexer_topk import (
     RADIX_TOPK_WORKSPACE_SIZE,
     deep_select_topk,
@@ -97,6 +98,7 @@ from sonar.v1.attention.backends.mla.indexer import (
 from sonar.v1.attention.backends.mla.sm89_mla_sparse import (
     use_sm89_dsa as _use_sm89_dsa,
 )
+from sonar.v1.attention.backends.mla.sparse_utils import SparseMLAPrefillRoute
 from sonar.v1.attention.ops.common import pack_seq_triton, unpack_seq_triton
 from sonar.v1.attention.ops.pcp import maybe_gather_indexer_k
 from sonar.v1.worker.workspace import current_workspace_manager
@@ -109,7 +111,6 @@ if TYPE_CHECKING:
 
 if current_platform.is_xpu():
     from sonar._xpu_ops import xpu_ops
-
 
 DCP_TOPK_GATHER_MAX_BYTES = 256 * 1024 * 1024
 
@@ -209,6 +210,14 @@ def _merge_dcp_topk_global(
         stable_topk_from_gathered_candidates_cutedsl,
     )
 
+    score_bits = dcp_topk_score_bits(logits_dtype)
+    id_bits = 32 if num_positions is None else dcp_topk_id_bits(num_positions)
+    if 0 < topk_indices.shape[0] <= direct_max_rows:
+        workspace = _get_direct_dcp_topk_workspace(topk_indices.device, direct_max_rows, topk_tokens)
+        assert workspace is not None
+        workspace.merge(logits, topk_indices, cp_interleave, row_starts, score_bits, id_bits)
+        return
+
     gathered_bytes_per_row = dcp_world_size * topk_tokens * 2 * torch.float32.itemsize
     rows_per_collective = max(1, DCP_TOPK_GATHER_MAX_BYTES // gathered_bytes_per_row)
     for row_start in range(0, topk_indices.shape[0], rows_per_collective):
@@ -235,8 +244,8 @@ def _merge_dcp_topk_global(
             gathered.view(dcp_world_size, *packed.shape),
             topk_tokens,
             out=indices_chunk,
-            score_bits=dcp_topk_score_bits(logits_dtype),
-            id_bits=32 if num_positions is None else dcp_topk_id_bits(num_positions),
+            score_bits=score_bits,
+            id_bits=id_bits,
         )
 
 
@@ -621,7 +630,6 @@ def sparse_attn_indexer(
     dcp_world_size: int = 1,
     cp_kv_cache_interleave_size: int = 1,
     skip_topk_buffer_clear: bool = False,
-    dcp_local_prefill_shadow_rows: int = 0,
     candidate_blocks: torch.Tensor | None = None,
     candidate_block_size: int = 0,
     candidate_write: bool = False,
@@ -691,13 +699,6 @@ def sparse_attn_indexer(
             scales_spec,
             ((RADIX_TOPK_WORKSPACE_SIZE,), torch.uint8),
         ]
-        if dcp_local_prefill_shadow_rows > 0:
-            profile_specs.append(
-                (
-                    (dcp_local_prefill_shadow_rows, head_dim + head_dim // quant_block_size * 4),
-                    torch.uint8,
-                )
-            )
         if use_pcp and dcp_world_size > 1:
             # The PCP+DCP path needs an all-gather destination and de-interleaved result.
             gather_spec = _gather_workspace_shapes(total_seq_lens, head_dim, fp8_dtype, use_fp4_cache)
@@ -876,46 +877,19 @@ def sparse_attn_indexer(
             fp8_dtype,
             use_fp4_cache,
         )
-        local_prefill = getattr(prefill_metadata, "dcp_local_prefill", False)
-        gather_src_cache = kv_cache
         # PCP+DCP requires rank-major gather destinations and de-interleaved outputs.
-        pcp_chunks = [
-            (c, c.pcp_deinterleave_idx) for c in prefill_metadata.chunks if c.pcp_deinterleave_idx is not None
-        ]
+        pcp_chunks = [(c, c.pcp_deinterleave_idx) for c in prefill_chunks if c.pcp_deinterleave_idx is not None]
         gather_specs: list[tuple[tuple[int, ...], torch.dtype]] = []
         if pcp_chunks:
             gathered_rows = max(dcp_world_size * c.local_total_seq_lens for c, _ in pcp_chunks)
             deinterleaved_rows = max(idx.shape[0] for _, idx in pcp_chunks)
             for rows in (gathered_rows, deinterleaved_rows):
                 gather_specs.extend(_gather_workspace_shapes(rows, head_dim, fp8_dtype, use_fp4_cache))
-        shadow_specs: list[tuple[tuple[int, ...], torch.dtype]] = []
-        if local_prefill:
-            # Replicated fresh prompts use a full shadow cache rather than this
-            # rank's DCP-sharded cache. Their top-k is already globally ranked.
-            assert not use_fp4_cache, "local prefill requires the FP8 indexer cache"
-            assert k is not None and scale_fmt is not None
-            assert prefill_metadata.shadow_slot_mapping is not None
-            shadow_specs.append(
-                ((prefill_metadata.shadow_num_pages, kv_cache.shape[1], kv_cache.shape[2]), torch.uint8)
-            )
-        k_quant_full, k_scale_full, *extra_bufs = workspace_manager.get_simultaneous(
+        k_quant_full, k_scale_full, *gather_bufs = workspace_manager.get_simultaneous(
             values_spec,
             scales_spec,
             *gather_specs,
-            *shadow_specs,
         )
-        gather_bufs = extra_bufs[: len(gather_specs)]
-        if local_prefill:
-            assert k is not None and scale_fmt is not None
-            shadow_kv_cache = extra_bufs[-1]
-            ops.indexer_k_quant_and_cache(
-                k[num_decode_tokens:num_tokens],
-                shadow_kv_cache,
-                prefill_metadata.shadow_slot_mapping,
-                quant_block_size,
-                scale_fmt,
-            )
-            gather_src_cache = shadow_kv_cache
         # Under ShardQ the chunks index the shardq_gather_indices tokens. The
         # caller may have computed the query and weights of just those.
         prefill_q, prefill_q_scale, prefill_weights = q_quant, q_scale, weights
@@ -932,7 +906,7 @@ def sparse_attn_indexer(
             k_scale = k_scale_full[: chunk.max_local_total_seq_lens]
             if not chunk.skip_kv_gather and chunk.local_total_seq_lens > 0:
                 ops.cp_gather_indexer_k_quant_cache(
-                    gather_src_cache,
+                    prefill_kv_cache,
                     k_quant,
                     k_scale,
                     chunk.block_table,
@@ -1160,8 +1134,8 @@ def sparse_attn_indexer(
                             topk_tokens,
                         )
 
-            # Replicated local prefill and PCP's whole-context top-k need no merge.
-            if not local_prefill and deinterleave_idx is None:
+            # PCP's whole-context top-k needs no cross-rank merge.
+            if deinterleave_idx is None:
                 _merge_dcp_topk_global(
                     logits,
                     topk_indices,
@@ -1267,7 +1241,23 @@ def sparse_attn_indexer(
         decode_width = max_model_len
         if decode_metadata.global_seq_lens is not None:
             decode_width = dcp_decode_logits_width(max_model_len, dcp_world_size, cp_kv_cache_interleave_size)
-        if current_platform.is_xpu():
+        use_compact_candidates = sm120_candidate_geometry and supports_sm120_candidate_decode(
+            padded_q_quant_cast, kv_cache, decode_weights, seq_lens, candidate_blocks
+        )
+        topk_indices = topk_indices_buffer[:num_padded_tokens, :topk_tokens]
+        if use_compact_candidates:
+            assert candidate_blocks is not None
+            sm120_fp8_candidate_topk(
+                padded_q_quant_cast,
+                kv_cache,
+                decode_weights,
+                seq_lens,
+                decode_metadata.block_table,
+                candidate_blocks,
+                max_model_len,
+                topk_indices,
+            )
+        elif current_platform.is_xpu():
             seq_lens_xpu = seq_lens[:, -1].contiguous() if seq_lens.ndim == 2 else seq_lens
             if xpu_sparse_consumer and next_n == 1:
                 assert candidate_blocks is not None and padded_q_scale is not None
@@ -1285,7 +1275,7 @@ def sparse_attn_indexer(
                     padded_q_quant_cast,
                     padded_q_scale,
                     kv_cache,
-                    weights[:num_padded_tokens].to(torch.bfloat16),
+                    decode_weights.to(torch.bfloat16),
                     sparse_metadata,
                     decode_candidates.shape[1],
                     candidate_block_size,
@@ -1295,7 +1285,7 @@ def sparse_attn_indexer(
                     seq_lens_xpu,
                     decode_candidates,
                     candidate_block_size,
-                    topk_indices_buffer[:num_padded_tokens, :topk_tokens],
+                    topk_indices,
                 )
                 return topk_indices_buffer
             if mayiuse_deepklox():
@@ -1303,7 +1293,7 @@ def sparse_attn_indexer(
                     padded_q_quant_cast,
                     padded_q_scale,
                     kv_cache,
-                    weights[:num_padded_tokens],
+                    decode_weights,
                     seq_lens_xpu,
                     decode_metadata.block_table,
                     decode_metadata.schedule_metadata,
@@ -1316,12 +1306,46 @@ def sparse_attn_indexer(
                 logits = torch.ops.sonar.xpu_fp8_paged_mqa_logits(
                     padded_q_quant_cast,
                     kv_cache,
-                    weights[:num_padded_tokens],
+                    decode_weights,
                     seq_lens_xpu,
                     decode_metadata.block_table,
                     decode_metadata.schedule_metadata,
                     decode_width,
                 )
+        elif _use_sm89_dsa():
+            # Must be checked before the deep_gemm branch; deep_gemm may be
+            # pip-installed on sm89 even though its kernels cannot run there.
+            # schedule_metadata is the (P+1, 2) partition table built by
+            # sm89_paged_mqa_logits_metadata in the indexer metadata builder.
+            assert padded_q_scale is None
+            # Each row is written for columns [0, seq_len); the topk kernels
+            # below read the same range, so clean_logits is unnecessary (this
+            # mirrors clean_logits=False on the deep_gemm path).
+            logits = torch.empty(
+                (num_padded_tokens, decode_width),
+                dtype=torch.float32,
+                device=padded_q_quant_cast.device,
+            )
+            ops.sm89_fp8_paged_mqa_logits(
+                padded_q_quant_cast.view(torch.uint8),
+                kv_cache,
+                decode_weights,
+                seq_lens,
+                decode_metadata.block_table,
+                decode_metadata.schedule_metadata,
+                logits,
+                False,
+            )
+        elif use_sm120_decode:
+            assert padded_q_scale is None
+            logits = sm120_fp8_paged_mqa_logits(
+                padded_q_quant_cast,
+                kv_cache,
+                decode_weights,
+                seq_lens,
+                decode_metadata.block_table,
+                decode_width,
+            )
         else:
             padded_q_scale, decode_weights = mqa_logits_mx_inputs(
                 padded_q_quant_cast, padded_q_scale, decode_weights, logits_dtype
@@ -1396,6 +1420,7 @@ def sparse_attn_indexer(
                     cp_kv_cache_interleave_size,
                     logits_dtype=logits_dtype,
                     num_positions=max_model_len,
+                    direct_max_rows=dcp_direct_topk_max_rows,
                 )
         if needs_padded_path:
             # Restore packed request order after selecting padded query rows.
@@ -1432,7 +1457,6 @@ def sparse_attn_indexer_fake(
     dcp_world_size: int = 1,
     cp_kv_cache_interleave_size: int = 1,
     skip_topk_buffer_clear: bool = False,
-    dcp_local_prefill_shadow_rows: int = 0,
     candidate_blocks: torch.Tensor | None = None,
     candidate_block_size: int = 0,
     candidate_write: bool = False,
@@ -1525,16 +1549,22 @@ class SparseAttnIndexer(CustomOp):
         self.dcp_rank = get_dcp_group().rank_in_group if self.dcp_world_size > 1 else 0
         self.use_pcp = parallel_config.prefill_context_parallel_size > 1
         self.pcp_shard_decode_requests = parallel_config.pcp_shard_decode_requests
-        # Worst-case row count for the sm89 DCP local-prefill shadow K cache
-        # (see sparse_attn_indexer), every prefill token plus up to one
-        # 64-token page of alignment padding per request. Used only to
-        # reserve workspace during the profiling run; 0 disables it.
-        self.dcp_local_prefill_shadow_rows = 0
-        if self.dcp_world_size > 1 and (_use_sm89_dsa() or use_sm120_dsa_indexer()):
-            scheduler_config = get_current_sonar_config().scheduler_config
-            self.dcp_local_prefill_shadow_rows = (
-                round_up(scheduler_config.max_num_batched_tokens, 64) + 64 * scheduler_config.max_num_seqs
-            )
+        self.dcp_direct_topk_max_rows = 0
+        if (
+            self.dcp_world_size > 1
+            and not self.use_pcp
+            and parallel_config.dcp_comm_backend == "a2a"
+            and not parallel_config.use_ubatching
+            and current_platform.is_cuda()
+            and has_cutedsl()
+        ):
+            from sonar.v1.attention.ops.dcp import get_dcp_workspace_max_num_tokens
+
+            # Rendezvous now, while every rank is constructing the model.
+            max_rows = get_dcp_workspace_max_num_tokens(sonar_config)
+            workspace = _get_direct_dcp_topk_workspace(topk_indices_buffer.device, max_rows, topk_tokens)
+            if workspace is not None:
+                self.dcp_direct_topk_max_rows = max_rows
         if current_platform.is_cuda() and not has_deep_gemm() and not _use_sm89_dsa() and not use_sm120_dsa_indexer():
             raise RuntimeError(
                 "Sparse Attention Indexer CUDA op requires DeepGEMM support in the current Sonar environment."
@@ -1633,7 +1663,7 @@ class SparseAttnIndexer(CustomOp):
             self.dcp_rank,
             self.dcp_world_size,
             self._parallel_config.cp_kv_cache_interleave_size,
-            dcp_local_prefill_shadow_rows=self.dcp_local_prefill_shadow_rows,
+            skip_topk_buffer_clear=self.skip_topk_buffer_clear,
             candidate_blocks=self.candidate_blocks,
             candidate_block_size=self.candidate_block_size,
             candidate_write=self.candidate_write,

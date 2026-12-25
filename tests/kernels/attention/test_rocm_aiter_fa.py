@@ -416,14 +416,14 @@ def test_extend_warmup_registers_when_enabled(monkeypatch, enable_jit_warmup):
     """Selecting the backend registers a compile when JIT warmup is on."""
     from unittest.mock import MagicMock
 
-    from tests.v1.attention.utils import (
-        create_standard_kv_cache_spec,
-        create_sonar_config,
-    )
     from sonar.config import set_current_sonar_config
     from sonar.model_executor.layers.attention import Attention
     from sonar.model_executor.warmup.jit_warmup import JitWarmupRegistry
     from sonar.v1.attention.backends import rocm_aiter_fa
+    from tests.v1.attention.utils import (
+        create_sonar_config,
+        create_standard_kv_cache_spec,
+    )
 
     config = create_sonar_config(dtype="bfloat16")
     config.kernel_config.enable_jit_warmup = enable_jit_warmup
@@ -998,12 +998,6 @@ def test_aiter_fa_fp8_query_extend_matches_reference(monkeypatch, head_size, num
     with the layer's static q scale (an FP8 query also rounds the probabilities
     to FP8, so single elements of rows that attend over a few keys differ by
     more than an elementwise tolerance would allow)."""
-    from tests.v1.attention.utils import (
-        BatchSpec,
-        create_common_attn_metadata,
-        create_standard_kv_cache_spec,
-        create_sonar_config,
-    )
     from sonar._aiter_ops import rocm_aiter_ops
     from sonar.config import set_current_sonar_config
     from sonar.model_executor.layers.attention import Attention
@@ -1011,6 +1005,12 @@ def test_aiter_fa_fp8_query_extend_matches_reference(monkeypatch, head_size, num
         AiterFlashAttentionBackend,
         AiterFlashAttentionImpl,
         AiterFlashAttentionMetadataBuilder,
+    )
+    from tests.v1.attention.utils import (
+        BatchSpec,
+        create_common_attn_metadata,
+        create_sonar_config,
+        create_standard_kv_cache_spec,
     )
 
     _assert_aiter_supported()
@@ -1146,12 +1146,6 @@ def test_aiter_fa_fp8_query_extend_matches_reference(monkeypatch, head_size, num
 def test_aiter_fa_sliding_window_builder_skips_chunked_context(monkeypatch, layer_windows, skips_chunks):
     """Only builders whose layers all have a sliding window skip the chunked
     context metadata, and every layer still matches the reference."""
-    from tests.v1.attention.utils import (
-        BatchSpec,
-        create_common_attn_metadata,
-        create_standard_kv_cache_spec,
-        create_sonar_config,
-    )
     from sonar._aiter_ops import rocm_aiter_ops
     from sonar.config import set_current_sonar_config
     from sonar.model_executor.layers.attention import Attention
@@ -1159,6 +1153,12 @@ def test_aiter_fa_sliding_window_builder_skips_chunked_context(monkeypatch, laye
         AiterFlashAttentionBackend,
         AiterFlashAttentionImpl,
         AiterFlashAttentionMetadataBuilder,
+    )
+    from tests.v1.attention.utils import (
+        BatchSpec,
+        create_common_attn_metadata,
+        create_sonar_config,
+        create_standard_kv_cache_spec,
     )
 
     _assert_aiter_supported()
@@ -1573,17 +1573,17 @@ def test_aiter_fa_metadata_build_does_not_sync(sliding_window, num_speculative_t
     With speculative decoding, the decode row is a verification row of
     1 + num_speculative_tokens tokens. It must stay a decode, and its
     overstated CPU bound must not reach the extend or prefill rows."""
-    from tests.v1.attention.utils import (
-        BatchSpec,
-        create_common_attn_metadata,
-        create_standard_kv_cache_spec,
-        create_sonar_config,
-    )
     from sonar.config import SpeculativeConfig, set_current_sonar_config
     from sonar.model_executor.layers.attention import Attention
     from sonar.v1.attention.backends.rocm_aiter_fa import (
         AiterFlashAttentionBackend,
         AiterFlashAttentionMetadataBuilder,
+    )
+    from tests.v1.attention.utils import (
+        BatchSpec,
+        create_common_attn_metadata,
+        create_sonar_config,
+        create_standard_kv_cache_spec,
     )
 
     _assert_aiter_supported()

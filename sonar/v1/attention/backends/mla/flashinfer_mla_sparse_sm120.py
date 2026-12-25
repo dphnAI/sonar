@@ -36,6 +36,9 @@ class FlashInferMLASparseSM120Impl(SparseMLACommonImpl[FlashInferMLASparseMetada
     """SM120 FlashInfer sparse-MLA implementation."""
 
     is_sparse = True
+    can_return_lse_for_decode = True
+    supports_dcp = True
+    lse_base_on_e = False
     # Opt in only when the model's sparse indices enforce the window.
     supports_indexed_sliding_window = False
 

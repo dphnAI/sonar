@@ -11,7 +11,7 @@ import pytest
 import torch
 from torch.nn.attention.flex_attention import create_block_mask, flex_attention
 
-from sonar.config import set_current_sonar_config
+from sonar.config import AttentionConfig, SonarConfig, set_current_sonar_config
 from sonar.platforms import current_platform
 from sonar.utils.torch_utils import (
     is_strictly_contiguous,
@@ -19,7 +19,7 @@ from sonar.utils.torch_utils import (
     set_random_seed,
 )
 from sonar.v1.attention.backends.utils import PerLayerParameters
-from sonar.v1.kv_cache_interface import FullAttentionSpec, KVCacheLayout, KVQuantMode
+from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheLayout, KVQuantMode
 from tests.kernels.attention.test_trtllm_kvfp8_dequant import make_random_kv_cache
 from tests.v1.attention.test_attention_backends import create_and_prepopulate_kv_cache
 from tests.v1.attention.utils import (
@@ -212,7 +212,7 @@ def _create_nvfp4_hnd_kv_cache(
         layout=KVCacheLayout.LBHNC,
     )
 
-    # (num_blocks, 2 * num_kv_heads, block_size, full_dim) - K heads first, then V heads.
+    # (num_blocks, 2 * num_kv_heads, block_size, full_dim) - K heads first, then V heads
     full_dim = nvfp4_kv_cache_full_dim(head_size)
     nvfp4_cache = torch.zeros(
         (num_blocks, 2 * num_kv_heads, block_size, full_dim),

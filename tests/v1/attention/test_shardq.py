@@ -41,7 +41,6 @@ from sonar.v1.attention.ops.shardq import (
     unshard_out,
     zigzag_split,
 )
-from tests.v1.attention.utils import BatchSpec, create_common_attn_metadata
 
 
 @pytest.mark.parametrize("num_tokens", [1, 7, 8, 9, 1025, 8192])

@@ -37,7 +37,7 @@ from sonar.utils.deep_gemm import (
 )
 from sonar.utils.math_utils import round_down
 from sonar.utils.platform_utils import num_compute_units
-from sonar.utils.torch_utils import PIN_MEMORY, async_tensor_h2d, np_to_pinned_tensor
+from sonar.utils.torch_utils import PIN_MEMORY, async_tensor_h2d
 from sonar.v1.attention.backend import (
     AttentionBackend,
     AttentionCGSupport,
@@ -52,6 +52,7 @@ from sonar.v1.attention.backends.utils import (
     get_dcp_local_seq_lens,
     split_decodes_and_prefills,
 )
+from sonar.v1.attention.ops.pcp import PCPTokenMapping
 from sonar.v1.attention.ops.shardq import ShardQSplit, build_shardq_split
 from sonar.v1.kv_cache_interface import (
     AttentionSpec,
@@ -667,16 +668,6 @@ class BuildPrefillChunkMetadataKernel(SonarTritonJitKernel["BuildPrefillChunkMet
 @dataclass(slots=True)
 class DeepseekV32IndexerPrefillMetadata:
     chunks: list[DeepseekV32IndexerPrefillChunkMetadata]
-    # sm89 DCP local-prefill mode (fresh prompts only). Chunk metadata was
-    # built with global (dcp=1) row bounds, chunk.block_table points into a
-    # per-forward shadow K cache quantized locally from this batch's k, and
-    # the cross-rank top-k merge is skipped. See Sm89LocalPrefillMetadata.
-    dcp_local_prefill: bool = False
-    # int64 [num_prefill_tokens] block-aligned identity slots for writing the
-    # prefill tokens' quantized K into the shadow cache.
-    shadow_slot_mapping: torch.Tensor | None = None
-    # Number of (block_size-token) pages in the shadow cache.
-    shadow_num_pages: int = 0
     max_prefill_seq_len: int = -1
     # Under ShardQ, the chunks cover the decode tokens and this TP rank's
     # tokens, gathered compactly in the order their top-k is written: the
@@ -728,6 +719,7 @@ class DeepseekV32IndexerMetadata:
     prefill: DeepseekV32IndexerPrefillMetadata | None = None
     positions: torch.Tensor | None = None
     block_table: torch.Tensor | None = None
+    pcp_token_mapping: PCPTokenMapping | None = None
     # See CommonAttentionMetadata.pcp_partitioned.
     pcp_partitioned: bool = False
 
@@ -804,7 +796,7 @@ def compute_kpool_tail_slot_mapping(
         )
         return out
     # Torch fallback: CPU tensors (the CPU unit tests), non-1D or empty inputs.
-    # Production always takes the Triton path above — spec-decode tokens arrive
+    # Production always takes the Triton path above - spec-decode tokens arrive
     # flattened token-major, so slot_mapping is 1D there too.
     out.copy_(slot_mapping)
     if num_actual_tokens == 0:
@@ -1117,10 +1109,12 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
             device=self.device,
         )
 
-        # See: DeepGMM/csrc/apis/attention.hpp. Sized for one slot per SM;
-        # build() narrows it to whatever the kernel actually schedules.
+        # DeepGEMM schedules up to one slot per SM. The SM89 kernel uses
+        # a fixed grid of 256 partitions, with one terminal scheduler row.
+        self.use_sm89_dsa = use_sm89_dsa()
+        partitions = 256 if self.use_sm89_dsa else num_compute_units(self.device.index)
         self.scheduler_metadata_buffer = torch.empty(
-            (num_compute_units(self.device.index) + 1, 2),
+            (partitions + 1, 2),
             dtype=torch.int32,
             device=self.device,
         )
@@ -1240,73 +1234,6 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
                 "DCP indexer kernel warmup failed; kernels will be JIT-compiled on first use instead.",
                 exc_info=True,
             )
-
-    def _use_dcp_local_prefill(
-        self,
-        num_decodes: int,
-        num_prefills: int,
-        seq_lens_cpu: torch.Tensor,
-        prefill_query_lens_cpu: torch.Tensor,
-    ) -> bool:
-        """Whether this batch qualifies for the native DCP local-prefill path.
-
-        Fresh prompts only (context length 0 for every prefill request). The
-        full prompt K is then computable on-rank from the replicated
-        activations, so top-k can be selected over the local full-prompt
-        logits and the cross-rank merge skipped. Continuation chunks fall back
-        to the existing sharded-gather + merge path for the whole batch. The
-        decision uses batch-level CPU metadata identical on all DCP ranks, so
-        collective participation stays aligned. Must mirror the gating in
-        Sm89MLASparseMetadataBuilder._build_local_prefill.
-        """
-        parallel_config = self.sonar_config.parallel_config
-        if (
-            not (self.use_sm89_dsa or self.use_sm120_dsa)
-            or self.dcp_world_size <= 1
-            or parallel_config.prefill_context_parallel_size > 1
-            # Speculative decoding can turn the first scheduler step into a
-            # mixed prefill/decode sequence before the next metadata build.
-            # Keep it on the regular DCP gather-and-merge path; the ephemeral
-            # full-prompt shadow cache is only safe for non-speculative
-            # prefills.
-            or self.num_speculative_tokens > 0
-            or num_prefills == 0
-        ):
-            return False
-        prefill_seq_lens = np.asarray(seq_lens_cpu[num_decodes:], dtype=np.int64)
-        prefill_query_lens = np.asarray(prefill_query_lens_cpu, dtype=np.int64)
-        return np.array_equal(prefill_seq_lens, prefill_query_lens)
-
-    def _build_local_prefill_shadow_tensors(
-        self,
-        prefill_query_lens_cpu: torch.Tensor,
-        num_prefill_tokens: int,
-    ) -> tuple[torch.Tensor, torch.Tensor, int]:
-        """Identity block table + block-aligned slots for the shadow K cache.
-
-        Each prefill request gets a contiguous, page-aligned span of the
-        shadow cache (page alignment is required because the paged layout
-        interleaves per-page scale blocks). Returns (identity_block_table
-        [num_prefills, max_pages] int32, slot_mapping [num_prefill_tokens]
-        int64, num_pages).
-        """
-        block = self.kv_cache_spec.block_size
-        lens = np.asarray(prefill_query_lens_cpu, dtype=np.int64)
-        pages_per_req = (lens + block - 1) // block
-        page_starts = np.concatenate(([0], np.cumsum(pages_per_req)))
-        shadow_num_pages = int(page_starts[-1])
-        max_pages = int(pages_per_req.max())
-        ibt = (page_starts[:-1, None] + np.arange(max_pages, dtype=np.int64)[None, :]).astype(np.int32)
-        token_starts = np.concatenate(([0], np.cumsum(lens)))[:-1]
-        slots = (
-            np.repeat(page_starts[:-1] * block - token_starts, lens) + np.arange(num_prefill_tokens, dtype=np.int64)
-        ).astype(np.int64)
-
-        ibt_gpu = torch.empty(ibt.shape, dtype=torch.int32, device=self.device)
-        ibt_gpu.copy_(np_to_pinned_tensor(ibt), non_blocking=True)
-        slots_gpu = torch.empty(slots.shape, dtype=torch.int64, device=self.device)
-        slots_gpu.copy_(np_to_pinned_tensor(slots), non_blocking=True)
-        return ibt_gpu, slots_gpu, shadow_num_pages
 
     def _dcp_localize_decode_seq_lens(
         self,
@@ -1751,19 +1678,6 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
                     fused_mqa_topk_eligible=self.fused_mqa_topk_eligible,
                 )
 
-            # sm89 DCP local-prefill builds chunk metadata with global (dcp=1)
-            # row bounds so top-k runs over each rank's local full-prompt K
-            # (quantized from this batch's replicated k into the shadow cache)
-            # and the cross-rank merge is skipped.
-            local_prefill = self._use_dcp_local_prefill(num_decodes, num_prefills, seq_lens_cpu, prefill_query_lens_cpu)
-            shadow_block_table = None
-            shadow_slot_mapping = None
-            shadow_num_pages = 0
-            if local_prefill:
-                shadow_block_table, shadow_slot_mapping, shadow_num_pages = self._build_local_prefill_shadow_tensors(
-                    prefill_query_lens_cpu, num_prefill_tokens
-                )
-
             chunks = []
             for req_slice, query_slice in chunk_specs:
                 pcp_plan = None
@@ -1788,27 +1702,17 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
                     self.compress_ratio,
                     query_slice=query_slice,
                     skip_kv_gather=query_slice.start > 0,
-                    dcp_rank=0 if local_prefill else self.dcp_rank,
-                    dcp_world_size=1 if local_prefill else self.dcp_world_size,
+                    dcp_rank=self.dcp_rank,
+                    dcp_world_size=self.dcp_world_size,
                     cp_kv_cache_interleave_size=self.compressed_cp_interleave_size,
                     pcp_plan=pcp_plan,
                     positions=positions,
                 )
                 # Skip when total_seq_lens is 0 (i.e., no compressed token).
                 if metadata is not None:
-                    if local_prefill:
-                        assert shadow_block_table is not None
-                        # Gather this chunk's K from the shadow cache instead
-                        # of the (sharded) real cache.
-                        metadata.block_table = shadow_block_table[
-                            req_slice.start - num_decodes : req_slice.stop - num_decodes
-                        ]
                     chunks.append(metadata)
             prefill_metadata = DeepseekV32IndexerPrefillMetadata(
                 chunks,
-                dcp_local_prefill=local_prefill,
-                shadow_slot_mapping=shadow_slot_mapping,
-                shadow_num_pages=shadow_num_pages,
                 max_prefill_seq_len=(int(seq_lens_cpu[num_decodes:].max().item()) if num_prefills > 0 else 0),
                 shardq_gather_indices=shardq_gather_indices,
                 shardq_split=split,
@@ -2008,6 +1912,7 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
             prefill=prefill_metadata,
             decode=decode_metadata,
             block_table=common_attn_metadata.block_table_tensor,
+            positions=common_attn_metadata.positions,
             pcp_partitioned=common_attn_metadata.pcp_partitioned,
         )
 
@@ -2057,7 +1962,9 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
             decode.seq_lens.view(-1).copy_(metadata.seq_lens)
         decode.decode_lens.fill_(1)
 
-        if current_platform.is_cuda() and has_deep_gemm():
+        if self.use_sm89_dsa:
+            ops.sm89_paged_mqa_logits_metadata(decode.seq_lens, decode.schedule_metadata, 1)
+        elif current_platform.is_cuda() and has_deep_gemm() and not use_sm120_dsa_indexer(self.kv_cache_spec.num_states):
             # One slot per SM: drafts decode one token, so no KV multicast.
             schedule_metadata = get_paged_mqa_logits_metadata(
                 decode.seq_lens,

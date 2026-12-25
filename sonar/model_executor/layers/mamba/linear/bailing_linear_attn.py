@@ -128,6 +128,7 @@ def linear_attention_prefill_and_mix(
     hidden = []
     req_offset = getattr(attn_metadata, "num_decodes", 0)
     prefill_state_indices = getattr(attn_metadata, "state_indices_tensor_p", None)
+    checkpoint = getattr(attn_metadata, "checkpoint", None)
     for prefill_idx in range(getattr(attn_metadata, "num_prefills", 0)):
         if req_offset + prefill_idx + 1 >= len(attn_metadata.query_start_loc):
             break
@@ -141,22 +142,19 @@ def linear_attention_prefill_and_mix(
             slot_id = prefill_state_indices[prefill_idx]
         else:
             slot_id = state_indices_tensor[req_offset + prefill_idx]
-        qs = q[start:end].transpose(0, 1).contiguous()
-        ks = k[start:end].transpose(0, 1).contiguous()
-        vs = v[start:end].transpose(0, 1).contiguous()
         slice_layer_cache = kv_cache[slot_id, ...]
         # A checkpoint splits the prefill: the state after the first part is
         # copied out, and the second part continues from it.
-        bounds = [_start, _end]
+        bounds = [start, end]
         if checkpoint is not None:
             assert checkpoint.offsets is not None
-            if checkpoint.offsets[_prefill_idx]:
-                bounds.insert(1, _start + checkpoint.offsets[_prefill_idx])
+            if checkpoint.offsets[prefill_idx]:
+                bounds.insert(1, start + checkpoint.offsets[prefill_idx])
         for part, (part_start, part_end) in enumerate(zip(bounds, bounds[1:])):
             if part > 0:
                 assert checkpoint is not None
                 # The null block marks a checkpoint block that was not reserved.
-                dst = checkpoint.state_indices[_prefill_idx]
+                dst = checkpoint.state_indices[prefill_idx]
                 kv_cache[dst] = torch.where(dst != NULL_BLOCK_ID, slice_layer_cache, kv_cache[dst])
             out_slice = prefix_fn(
                 q[part_start:part_end].transpose(0, 1).contiguous(),

@@ -26,6 +26,7 @@ def _set_arch(
     *,
     cuda: bool = True,
     deep_gemm: bool = True,
+    sm120_native: bool = False,
     xpu: bool = False,
 ):
     monkeypatch.setattr(current_platform, "is_cuda", lambda: cuda)

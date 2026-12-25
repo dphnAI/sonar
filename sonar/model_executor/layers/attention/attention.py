@@ -41,7 +41,6 @@ from sonar.utils.torch_utils import (
 )
 from sonar.v1.attention.backend import (
     AttentionBackend,
-    AttentionImpl,
     AttentionMetadata,
     AttentionType,
 )
@@ -268,17 +267,11 @@ class Attention(nn.Module, AttentionLayerBase):
         use_mm_prefix: bool = True,
         attn_backend: type[AttentionBackend] | None = None,
         head_size_v: int | None = None,
-        cache_num_kv_heads: int | None = None,
         query_pre_quantized: bool = False,
         **extra_impl_args,
     ) -> None:
         """The KV cache is stored inside this class and is accessed via
         `self.kv_cache`.
-
-        `cache_num_kv_heads` can increase the number of KV heads stored in
-        each cache block without changing the number projected by the
-        attention implementation. DFlash and DSpark use this under DCP to
-        replicate the draft KV heads needed by gathered query heads.
         """
         super().__init__()
         sliding_window: int | None
@@ -359,10 +352,6 @@ class Attention(nn.Module, AttentionLayerBase):
         self.head_size = head_size
         self.head_size_v = self.head_size if head_size_v is None else head_size_v
         self.num_kv_heads = num_kv_heads
-        self.cache_num_kv_heads = num_kv_heads if cache_num_kv_heads is None else cache_num_kv_heads
-        assert self.cache_num_kv_heads % num_kv_heads == 0, (
-            f"cache_num_kv_heads ({self.cache_num_kv_heads}) must be a multiple of num_kv_heads ({num_kv_heads})"
-        )
         self.sliding_window = sliding_window
         self.has_sink = extra_impl_args.get("sinks") is not None
 
@@ -666,7 +655,7 @@ class Attention(nn.Module, AttentionLayerBase):
             kv_cache_spec = self.attn_backend.customize_spec(
                 AttentionSpec(
                     block_size=1,
-                    num_kv_heads=self.cache_num_kv_heads,
+                    num_kv_heads=self.num_kv_heads,
                     head_size=self.head_size,
                     head_size_v=self.head_size_v,
                     dtype=self.kv_cache_torch_dtype,
@@ -705,7 +694,7 @@ class Attention(nn.Module, AttentionLayerBase):
                 )
             spec = AttentionSpec(
                 block_size=sw_block_size,
-                num_kv_heads=self.cache_num_kv_heads,
+                num_kv_heads=self.num_kv_heads,
                 head_size=self.head_size,
                 head_size_v=self.head_size_v,
                 dtype=self.kv_cache_torch_dtype,
@@ -726,7 +715,7 @@ class Attention(nn.Module, AttentionLayerBase):
         else:
             spec = AttentionSpec(
                 block_size=block_size,
-                num_kv_heads=self.cache_num_kv_heads,
+                num_kv_heads=self.num_kv_heads,
                 head_size=self.head_size,
                 head_size_v=self.head_size_v,
                 dtype=self.kv_cache_torch_dtype,
@@ -838,7 +827,7 @@ def unified_attention_with_output(
     layer_name = _resolve_layer_name(layer_name)
     attn_metadata, self, kv_cache, _ = get_attention_context(layer_name)
 
-    cast(AttentionImpl, self.impl).forward(
+    self.impl.forward(
         self,
         query,
         key,

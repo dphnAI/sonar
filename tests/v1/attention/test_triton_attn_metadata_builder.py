@@ -13,6 +13,7 @@ from sonar.v1.attention.backends.triton_attn_diffkv import (
     TritonAttentionDiffKVMetadataBuilder,
 )
 from sonar.v1.kv_cache_interface import AttentionSpec
+from tests.v1.attention.utils import BatchSpec, create_common_attn_metadata
 
 
 # 64 segments only while num_seqs * num_kv_heads * 16 < 188 SMs on SM12.0 and
@@ -205,11 +206,11 @@ def test_split_k_segments_follow_cu_occupancy_cdna3(
 
 def test_whisper_block_pooling_preserves_expanded_slot_mapping():
     """The wrapper's cache writer needs pooled slots, including padding."""
-    from tests.v1.attention.utils import create_sonar_config
     from sonar.model_executor.models.whisper_causal import (
         create_whisper_attention_backend_with_block_pooling,
     )
     from sonar.v1.attention.backends.triton_attn import TritonAttentionBackend
+    from tests.v1.attention.utils import create_sonar_config
 
     config = create_sonar_config(max_num_seqs=2, max_num_batched_tokens=16)
     spec = AttentionSpec(block_size=16, num_kv_heads=1, head_size=128, dtype=torch.bfloat16)

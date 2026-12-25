@@ -182,7 +182,11 @@ class RocmSegmentedAttentionImpl(RocmAttentionImpl):
 
         fp8 = kv_cache_dtype in ("fp8", "fp8_e4m3")
         arch_supported = on_gfx12x() if fp8 else on_rdna()
-        gqa_ratio_supported = num_kv_heads > 0 and num_heads % num_kv_heads == 0 and 1 <= self.num_queries_per_kv <= 16
+        gqa_ratio_supported = (
+            num_kv_heads > 0
+            and num_heads % num_kv_heads == 0
+            and 1 <= self.num_queries_per_kv <= 16
+        )
         if not (
             arch_supported
             and attn_type == AttentionType.DECODER

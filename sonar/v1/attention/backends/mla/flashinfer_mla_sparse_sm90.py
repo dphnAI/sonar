@@ -17,7 +17,7 @@ encoded by the indexer's selection, so `causal=False`.
 CUDA-graph handling: `plan()` copies its inputs to host unconditionally,
 so it must stay outside graph capture. Each metadata builder owns a wrapper,
 reserved capture-stable device buffers, and the plan parameters. The wrapper
-bakes the per-row `kv_len` into its int schedule at plan() time — `run()`
+bakes the per-row `kv_len` into its int schedule at plan() time - `run()`
 never reads the device-side buffer. The builder plans (outside capture) from
 sync-free host upper bounds and clamps each scheduled work item's `kv_end`
 on device to the exact valid count, so the kernel never reads past a row's
@@ -806,7 +806,7 @@ class FlashInferMLASparseSM90Impl(SparseMLACommonImpl[FlashInferMLASparseSM90Met
 
         _, block_stride_rows = flat_kv_row_view(kv_c_and_k_pe_cache, attn_metadata.block_size)
         # return_valid_counts=True keeps the compacted-prefix layout: valid
-        # entries at [0, valid_count), -1 past it — exactly the prefix the
+        # entries at [0, valid_count), -1 past it - exactly the prefix the
         # planned per-row lengths address.
         if self.use_index_group_remap is not None and self.use_index_group_remap():
             topk_slots, _ = self._convert_logical_to_physical_topk(

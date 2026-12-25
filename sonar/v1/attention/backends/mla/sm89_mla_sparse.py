@@ -24,7 +24,6 @@ from sonar.config.cache import CacheDType
 from sonar.logger import init_logger
 from sonar.platforms import current_platform
 from sonar.platforms.interface import DeviceCapability
-from sonar.utils.math_utils import cdiv, round_up
 from sonar.utils.torch_utils import np_to_pinned_tensor
 from sonar.v1.attention.backend import (
     AttentionBackend,
@@ -148,30 +147,6 @@ class Sm89MLASparseBackend(AttentionBackend):
 
 
 @dataclass
-class Sm89LocalPrefillMetadata:
-    """DCP local-prefill (fresh prompts only) metadata.
-
-    Present iff every prefill request in the batch starts at context length 0.
-    Every DCP rank then holds the complete prompt activations (replicated
-    across the DCP group, which reuses the TP group), so each rank can build
-    the prompt's full KV locally in a per-forward shadow pool and attend with
-    its local heads, skipping the q all-gather, LSE combine, and indexer
-    top-k merge for these tokens.
-    """
-
-    # int32 [num_prefill_tokens] per-token prefill request index (0-based
-    # within the prefill segment); feeds the prefill-workspace branch of the
-    # topk index conversion kernel.
-    workspace_request_ids: torch.Tensor
-    # int32 [num_prefills] row offset of each request's prompt in the shadow
-    # pool (its query start within the prefill token segment).
-    workspace_starts: torch.Tensor
-    # int64 [num_prefill_tokens] identity slots (arange) for writing the
-    # prefill tokens' fp8_ds_mla rows into the shadow pool.
-    shadow_slot_mapping: torch.Tensor
-
-
-@dataclass
 class Sm89MLASparseMetadata(AttentionMetadata):
     num_reqs: int
     max_query_len: int
@@ -190,11 +165,12 @@ class Sm89MLASparseMetadata(AttentionMetadata):
     block_size: int = 64
     topk_tokens: int = 2048
     cp_kv_cache_interleave_size: int = 1
-    prefill_local: Sm89LocalPrefillMetadata | None = None
+    pcp_partitioned: bool = False
 
 
 class Sm89MLASparseMetadataBuilder(AttentionMetadataBuilder[Sm89MLASparseMetadata]):
     _cudagraph_support: ClassVar[AttentionCGSupport] = AttentionCGSupport.UNIFORM_BATCH
+    requires_block_table_width = True
 
     def __init__(
         self,
@@ -202,6 +178,8 @@ class Sm89MLASparseMetadataBuilder(AttentionMetadataBuilder[Sm89MLASparseMetadat
         layer_names: list[str],
         sonar_config: SonarConfig,
         device: torch.device,
+        *,
+        block_table_width: int,
     ) -> None:
         self.sonar_config = sonar_config
         self.layer_names = layer_names
@@ -218,30 +196,10 @@ class Sm89MLASparseMetadataBuilder(AttentionMetadataBuilder[Sm89MLASparseMetadat
             device=device,
         )
         parallel_config = sonar_config.parallel_config
-        # Local-prefill eligibility (static part). PCP shards prefill tokens
-        # across ranks, breaking the premise that each rank holds the whole
-        # prompt's activations; speculative decode changes the decode/prefill
-        # split rules, so keep the gate simple and fall back.
-        num_speculative_tokens = (
-            sonar_config.speculative_config.num_speculative_tokens if sonar_config.speculative_config is not None else 0
-        )
-        self.allow_local_prefill = (
-            parallel_config.decode_context_parallel_size > 1
-            and parallel_config.prefill_context_parallel_size == 1
-            and num_speculative_tokens == 0
-        )
-        if self.allow_local_prefill:
-            # Identity slot mapping for the local-prefill shadow pool; prefill
-            # token i (in batch order) lands in shadow row i.
-            self.local_prefill_slot_buffer = torch.arange(
-                sonar_config.scheduler_config.max_num_batched_tokens,
-                dtype=torch.int64,
-                device=device,
-            )
         if parallel_config.decode_context_parallel_size > 1:
-            self._warmup_dcp_kernels()
+            self._warmup_dcp_kernels(block_table_width)
 
-    def _warmup_dcp_kernels(self) -> None:
+    def _warmup_dcp_kernels(self, block_table_width: int) -> None:
         """Pre-compile the Triton index-conversion kernel variants used under DCP.
 
         The startup profile/capture dummy runs never execute the sparse
@@ -253,39 +211,15 @@ class Sm89MLASparseMetadataBuilder(AttentionMetadataBuilder[Sm89MLASparseMetadat
         kernels write only -1 sentinels into throwaway buffers.
         """
         from sonar.distributed import get_dcp_group
-        from sonar.v1.worker.cp_utils import get_total_cp_world_size
 
         try:
             device = self.device
             parallel_config = self.sonar_config.parallel_config
             block_size = self.kv_cache_spec.block_size
             num_topk = self.topk_tokens
-            # Mirror the runner's persistent block-table width, which is part
-            # of the compile key (constexpr max_num_blocks_per_req). See
-            # MultiGroupBlockTable.__init__ for the width formula, including
-            # the 128-token alignment round-up.
-            width = cdiv(
-                self.model_config.max_model_len,
-                block_size * get_total_cp_world_size(),
-            )
-            if block_size <= 128:
-                mult = 128 // block_size
-                width = cdiv(width, mult) * mult
             req_id = torch.zeros(1, dtype=torch.int32, device=device)
-            block_table = torch.zeros((1, width), dtype=torch.int32, device=device)
+            block_table = torch.zeros((1, block_table_width), dtype=torch.int32, device=device)
             indices = torch.full((1, num_topk), -1, dtype=torch.int32, device=device)
-            # Local-prefill conversion (prefill-workspace branch); mirrors
-            # forward_mqa_local_prefill.
-            triton_convert_req_index_to_global_index(
-                req_id,
-                block_table,
-                indices,
-                BLOCK_SIZE=block_size,
-                NUM_TOPK_TOKENS=num_topk,
-                HAS_PREFILL_WORKSPACE=True,
-                prefill_workspace_request_ids=req_id,
-                prefill_workspace_starts=torch.zeros(1, dtype=torch.int32, device=device),
-            )
             # Decode/mixed DCP filter + compact conversion; mirrors forward_mqa
             # (also warmed by CUDA graph capture, kept for enforce-eager runs).
             block_n = num_topk if num_topk & (num_topk - 1) == 0 else 128
@@ -308,58 +242,6 @@ class Sm89MLASparseMetadataBuilder(AttentionMetadataBuilder[Sm89MLASparseMetadat
                 exc_info=True,
             )
 
-    def _build_local_prefill(
-        self,
-        cm: CommonAttentionMetadata,
-        seg_lengths: np.ndarray,
-        starts: np.ndarray,
-        num_decodes: int,
-        num_decode_tokens: int,
-    ) -> "Sm89LocalPrefillMetadata | None":
-        """Local-prefill metadata for fresh DCP prompts, or None if inapplicable.
-
-        Active only when every prefill request is a fresh prompt (context
-        length 0), so the whole prompt's KV is computable on-rank from the
-        replicated activations. Continuation chunks (context > 0) fall back to
-        the existing full-DCP path for the entire batch, since the gate must
-        be batch-uniform for every DCP rank to issue the same collectives.
-        """
-        if not self.allow_local_prefill:
-            return None
-        num_prefills = cm.num_reqs - num_decodes
-        num_prefill_tokens = cm.num_actual_tokens - num_decode_tokens
-        if num_prefills == 0:
-            return None
-        # Exact for prefill rows (see CommonAttentionMetadata docstring).
-        seq_lens_cpu = cm.seq_lens_cpu_upper_bound
-        assert seq_lens_cpu is not None
-        prefill_query_lens = seg_lengths[num_decodes:]
-        all_fresh = np.array_equal(
-            np.asarray(seq_lens_cpu[num_decodes:], dtype=np.int64),
-            prefill_query_lens.astype(np.int64),
-        )
-        if not all_fresh:
-            # Expected for continuation chunks (chunked prompts, preemption
-            # resumes, prefix-cache partial hits); logged once so a fast path
-            # that never engages (e.g. a gating regression) is visible.
-            logger.info_once(
-                "DCP local-prefill fast path inactive for this batch "
-                "(non-fresh prefill present); using the full-DCP prefill path."
-            )
-            return None
-
-        ws_starts = (starts[num_decodes:-1] - num_decode_tokens).astype(np.int32)
-        ws_req_ids = np.repeat(np.arange(num_prefills, dtype=np.int32), prefill_query_lens)
-        workspace_starts = torch.empty(num_prefills, dtype=torch.int32, device=self.device)
-        workspace_starts.copy_(np_to_pinned_tensor(ws_starts), non_blocking=True)
-        workspace_request_ids = torch.empty(num_prefill_tokens, dtype=torch.int32, device=self.device)
-        workspace_request_ids.copy_(np_to_pinned_tensor(ws_req_ids), non_blocking=True)
-        return Sm89LocalPrefillMetadata(
-            workspace_request_ids=workspace_request_ids,
-            workspace_starts=workspace_starts,
-            shadow_slot_mapping=self.local_prefill_slot_buffer[:num_prefill_tokens],
-        )
-
     def build(
         self,
         common_prefix_len: int,
@@ -377,14 +259,12 @@ class Sm89MLASparseMetadataBuilder(AttentionMetadataBuilder[Sm89MLASparseMetadat
             np_to_pinned_tensor(req_id_per_token), non_blocking=True
         )
 
-        # Match the indexer's split even when local prefill is disabled: the
-        # shared MLA wrapper uses these counts for MQA routing and DCP merging.
+        # Match the indexer split for MQA routing and DCP merging.
         num_decodes, num_prefills, num_decode_tokens, _ = split_decodes_and_prefills(
             cm,
             decode_threshold=self.reorder_batch_threshold or 1,
             require_uniform=True,
         )
-        prefill_local = self._build_local_prefill(cm, seg_lengths, starts, num_decodes, num_decode_tokens)
 
         return Sm89MLASparseMetadata(
             num_reqs=cm.num_reqs,
@@ -402,7 +282,7 @@ class Sm89MLASparseMetadataBuilder(AttentionMetadataBuilder[Sm89MLASparseMetadat
             topk_tokens=self.topk_tokens,
             cp_kv_cache_interleave_size=(self.sonar_config.parallel_config.cp_kv_cache_interleave_size),
             num_decode_tokens=num_decode_tokens,
-            prefill_local=prefill_local,
+            pcp_partitioned=cm.pcp_partitioned,
         )
 
 
@@ -459,25 +339,9 @@ class Sm89MLASparseImpl(SparseMLAAttentionImpl[Sm89MLASparseMetadata]):
 
         sonar_config = get_current_sonar_config()
         max_tokens = sonar_config.scheduler_config.max_num_batched_tokens
-        dcp_world_size = sonar_config.parallel_config.decode_context_parallel_size
-        self.prefill_local_pool: torch.Tensor | None = None
-        self.prefill_local_pool_paged: torch.Tensor | None = None
-        if dcp_world_size > 1:
-            # DCP local-prefill shadow pool, one fp8_ds_mla row (656 B) per
-            # prefill token, written each forward with an identity slot
-            # mapping. Rounded up to the 64-token cache block so it can be
-            # viewed with the paged shape concat_and_cache_mla expects; with
-            # identity slots the paged view is exactly the flat row view.
-            pool_rows = round_up(max_tokens, 64)
-            self.q_concat_buffer, self.prefill_local_pool = current_workspace_manager().get_simultaneous(
-                ((max_tokens, num_heads, head_size), torch.bfloat16),
-                ((pool_rows, 656), torch.uint8),
-            )
-            self.prefill_local_pool_paged = self.prefill_local_pool.view(pool_rows // 64, 64, 656)
-        else:
-            (self.q_concat_buffer,) = current_workspace_manager().get_simultaneous(
-                ((max_tokens, num_heads, head_size), torch.bfloat16),
-            )
+        (self.q_concat_buffer,) = current_workspace_manager().get_simultaneous(
+            ((max_tokens, num_heads, head_size), torch.bfloat16),
+        )
 
     def forward_mqa(
         self,
@@ -509,10 +373,6 @@ class Sm89MLASparseImpl(SparseMLAAttentionImpl[Sm89MLASparseMetadata]):
             # topk is not a power of two (tl.arange constraint).
             num_topk = topk_indices.shape[1]
             block_n = num_topk if num_topk & (num_topk - 1) == 0 else 128
-            # Slice req_id_per_token to the tokens covered by q; under the DCP
-            # local-prefill split q holds only the leading decode tokens (the
-            # conversion grid is sized from this tensor). A full q makes this
-            # slice a no-op.
             topk_indices, topk_lens = triton_filter_and_convert_dcp_index(
                 attn_metadata.req_id_per_token[:num_actual_toks],
                 attn_metadata.block_table,
@@ -551,78 +411,3 @@ class Sm89MLASparseImpl(SparseMLAAttentionImpl[Sm89MLASparseMetadata]):
         ops.sm89_sparse_mla_fwd(q, kv_pool, topk_indices, attn_out, lse, self.softmax_scale, topk_lens)
         return attn_out, lse if self.need_to_return_lse_for_decode else None
 
-    def build_local_prefill_pool(
-        self,
-        kv_c_normed: torch.Tensor,
-        k_pe: torch.Tensor,
-        attn_metadata: Sm89MLASparseMetadata,
-        k_scale: torch.Tensor,
-    ) -> None:
-        """Quantize this batch's fresh-prompt KV into the local shadow pool.
-
-        Uses the same concat_and_cache_mla fp8_ds_mla kernel as the real cache
-        write, so shadow rows are numerically identical to what the DCP path
-        would read back from the sharded cache. Identity slots, prefill token
-        i (batch order) -> shadow row i. Runs on every DCP rank with
-        identical, replicated inputs; no collective involved.
-        """
-        prefill_local = attn_metadata.prefill_local
-        assert prefill_local is not None
-        assert self.prefill_local_pool_paged is not None
-        num_decode_tokens = attn_metadata.num_decode_tokens
-        ops.concat_and_cache_mla(
-            kv_c_normed[num_decode_tokens:],
-            k_pe[num_decode_tokens:].squeeze(1),
-            self.prefill_local_pool_paged,
-            prefill_local.shadow_slot_mapping,
-            kv_cache_dtype="fp8_ds_mla",
-            scale=k_scale,
-        )
-
-    def forward_mqa_local_prefill(
-        self,
-        q: torch.Tensor,
-        attn_metadata: Sm89MLASparseMetadata,
-    ) -> torch.Tensor:
-        """Collective-free sparse attention for fresh-prompt prefill tokens.
-
-        q carries only this rank's local heads (no DCP all-gather). The
-        indexer produced per-request global token positions (its DCP merge is
-        skipped in this mode), which map affinely into the shadow pool via the
-        prefill-workspace branch of the conversion kernel. Since the shadow
-        pool holds the complete prompt, single-pass local attention is exact
-        and no LSE combine is needed.
-        """
-        prefill_local = attn_metadata.prefill_local
-        assert prefill_local is not None
-        assert self.prefill_local_pool is not None
-        assert self.topk_indices_buffer is not None
-        num_decode_tokens = attn_metadata.num_decode_tokens
-        num_prefill_tokens = q.shape[0]
-        token_slice = slice(num_decode_tokens, num_decode_tokens + num_prefill_tokens)
-
-        topk_indices = self.topk_indices_buffer[token_slice]
-        topk_indices = triton_convert_req_index_to_global_index(
-            attn_metadata.req_id_per_token[token_slice],
-            attn_metadata.block_table,
-            topk_indices,
-            BLOCK_SIZE=attn_metadata.block_size,
-            NUM_TOPK_TOKENS=topk_indices.shape[1],
-            HAS_PREFILL_WORKSPACE=True,
-            prefill_workspace_request_ids=prefill_local.workspace_request_ids,
-            prefill_workspace_starts=prefill_local.workspace_starts,
-        )
-
-        num_heads = q.shape[1]
-        attn_out = q.new_empty((num_prefill_tokens, num_heads, self.kv_lora_rank))
-        lse = q.new_empty((num_prefill_tokens, num_heads), dtype=torch.float32)
-        ops.sm89_sparse_mla_fwd(
-            q,
-            self.prefill_local_pool,
-            topk_indices,
-            attn_out,
-            lse,
-            self.softmax_scale,
-            None,
-        )
-        return attn_out

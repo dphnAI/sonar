@@ -18,7 +18,7 @@ from sonar.v1.attention.backends.flashinfer import (
     TRTLLMPrefill,
 )
 from sonar.v1.attention.backends.utils import PerLayerParameters
-from sonar.v1.kv_cache_interface import FullAttentionSpec
+from sonar.v1.kv_cache_interface import AttentionSpec
 from tests.v1.attention.utils import (
     BatchSpec,
     create_common_attn_metadata,

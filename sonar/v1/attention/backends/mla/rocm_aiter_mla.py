@@ -1390,13 +1390,13 @@ class AiterMLAMetadataBuilder(MLACommonMetadataBuilder[AiterMLAMetadata]):
             max_num_reqs: Maximum number of concurrent requests.
             max_prefill_qlen: Maximum Q-length for a single request in one
                 prefill batch.  Should be `min(max_model_len,
-                max_num_batched_tokens)` — a single request never exceeds
+                max_num_batched_tokens)` - a single request never exceeds
                 `max_model_len` tokens, nor the per-batch token budget.
             max_num_batched_tokens: Maximum number of tokens scheduled in one
                 batch.  The `final_lse` scratch is sized by `total_q` (the
                 summed Q-length over all prefill requests in the batch), which
                 is bounded by this budget rather than by a single request's
-                `max_prefill_qlen` — concurrent requests can sum to more than
+                `max_prefill_qlen` - concurrent requests can sum to more than
                 `max_model_len` when `max_model_len < max_num_batched_tokens`.
             attn_out_dtype: Dtype of the attention output buffer, used to size
                 the padded-head output scratch (small head counts only).
@@ -2519,7 +2519,13 @@ class AiterMLAHelper:
         m = AiterMLAHelper._AITER_MIN_MLA_HEADS
         if aligned <= m:
             return aligned
-        from aiter import get_mla_decode_shape_support
+        import aiter
+
+        # AITER 0.1.21.post2 supports aligned heads but has no shape probe
+        # for choosing a wider native kernel.
+        get_mla_decode_shape_support = getattr(aiter, "get_mla_decode_shape_support", None)
+        if get_mla_decode_shape_support is None:
+            return aligned
 
         qlens = range(1, max_qlen + 1)
         shapes = [(qlen, dcp, True) for qlen in ((1,) if dcp else qlens)]

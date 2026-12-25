@@ -189,6 +189,7 @@ def test_paged_prefill_indices_match_gathered_prefill(monkeypatch, model: str, c
         build_prefill_topk_ragged_indices,
     )
     from sonar.v1.kv_cache_interface import MLAAttentionSpec
+    from tests.v1.attention.utils import create_sonar_config
 
     rocm = importlib.import_module(f"sonar.models.{model}.amd.rocm")
     builder_cls = (
@@ -352,6 +353,7 @@ def _swa_forward_mqa_case(monkeypatch, rocm, builder_cls, layer_cls, num_heads: 
     )
     from sonar.v1.attention.backend import CommonAttentionMetadata
     from sonar.v1.kv_cache_interface import MLAAttentionSpec
+    from tests.v1.attention.utils import create_sonar_config
 
     device = torch.device("cuda")
     head_dim, nope_dim, rope_dim = 512, 448, 64

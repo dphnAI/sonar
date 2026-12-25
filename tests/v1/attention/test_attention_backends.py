@@ -46,6 +46,7 @@ from tests.v1.attention.utils import (
     create_common_attn_metadata,
     create_sonar_config,
     create_standard_kv_cache_spec,
+    registered_attention_layers,
     try_backend_includes_kv_cache_update,
     try_get_attention_backend,
 )
@@ -973,7 +974,6 @@ def test_flashinfer_forward_uses_metadata_layout():
     wrapper.run.side_effect = run
     metadata = FlashInferMetadata(
         num_actual_tokens=1,
-        slot_mapping=torch.zeros(1, dtype=torch.int64),
         q_data_type_prefill=query.dtype,
         q_data_type_decode=query.dtype,
         num_decodes=1,
@@ -997,8 +997,12 @@ def test_flashinfer_forward_uses_metadata_layout():
     torch.testing.assert_close(v_cache, physical[..., 4:])
 
 
-def test_flashinfer_xqa_bmm1_scale_matches_decode_q_dtype():
-    """XQA decode should only apply q_scale when decode Q is FP8."""
+@pytest.mark.skipif(
+    AttentionBackendEnum.FLASHINFER not in BACKENDS_TO_TEST,
+    reason="FlashInfer is not available.",
+)
+def test_flashinfer_bmm1_scale_matches_decode_q_dtype():
+    """Apply q_scale only when decode Q is FP8."""
     from sonar.v1.attention.backends import flashinfer as flashinfer_backend
 
     class MockLayer:

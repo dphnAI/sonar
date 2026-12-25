@@ -21,7 +21,7 @@ from sonar.v1.attention.backends.zentorch_sdpa import (
     zentorch_sdpa_attn,
 )
 from sonar.v1.attention.selector import AttentionSelectorConfig
-from sonar.v1.kv_cache_interface import EncoderOnlyAttentionSpec
+from sonar.v1.kv_cache_interface import AttentionSpec
 from tests.v1.attention.utils import (
     BatchSpec,
     create_common_attn_metadata,

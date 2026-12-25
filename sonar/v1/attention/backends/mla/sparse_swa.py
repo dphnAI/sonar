@@ -15,8 +15,8 @@ from sonar.model_executor.warmup.jit_warmup import (
 )
 from sonar.model_executor.warmup.jit_warmup_triton_helper import (
     LaunchSpec,
-    SonarTritonJitKernel,
     TritonWarmupTensor,
+    SonarTritonJitKernel,
 )
 from sonar.platforms import current_platform
 from sonar.transformers_utils.deepseek_v4_utils import get_compress_ratios
@@ -345,7 +345,9 @@ class ComputePrefillMetadataKernel(SonarTritonJitKernel["ComputePrefillMetadataK
     @staticmethod
     @triton.jit(do_not_specialize=["num_prefills", "num_decodes", "window_size"])
     def kernel(
+        # Outputs
         prefill_gather_lens_ptr,
+        # Inputs
         seq_lens_ptr,
         query_start_loc_ptr,
         replay_start_ptr,
@@ -357,6 +359,9 @@ class ComputePrefillMetadataKernel(SonarTritonJitKernel["ComputePrefillMetadataK
         """Compute prefill gather_lens in a single pass."""
         offset = tl.arange(0, BLOCK_SIZE)
         mask = offset < num_prefills
+        # SM12x + Triton 3.6 raises IMA on out-of-bounds address arithmetic for
+        # masked-off lanes even though the load mask gates the actual read, so
+        # clamp the offset. Caller guarantees num_prefills > 0.
         safe_offset = tl.minimum(offset, num_prefills - 1)
 
         seq_len = tl.load(seq_lens_ptr + num_decodes + safe_offset, mask=mask)

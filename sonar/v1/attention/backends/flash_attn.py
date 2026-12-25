@@ -200,7 +200,7 @@ class FA4DenseAttentionKernel(SonarJitKernel["FA4DenseAttentionKernel.CompileKey
         masks = WarmupChoices("causal")
         seqlen_k_capacity = FA4_DENSE_MAX_SEQLEN_K
         if major in (10, 11) and (8 <= head_dim <= 128 or head_dim == 256):
-            from sonar.sonar_flash_attn.cute.interface import BIN_BATCH_SEARCH_THRESH
+            from sonar.vllm_flash_attn.cute.interface import BIN_BATCH_SEARCH_THRESH
 
             max_model_len = sonar_config.model_config.max_model_len
             # SwapAB splits per sequence by block-table capacity.
@@ -234,7 +234,7 @@ class FA4DenseAttentionKernel(SonarJitKernel["FA4DenseAttentionKernel.CompileKey
             if sonar_config.scheduler_config.max_num_seqs > BIN_BATCH_SEARCH_THRESH:
                 batch_lookups = WarmupChoices(False, True)
         elif major == 9 and head_dim == 512 and window_size == (-1, -1) and softcap == 0:
-            from sonar.sonar_flash_attn.cute.cute_dsl_utils import get_l2_cache_bytes
+            from sonar.vllm_flash_attn.cute.cute_dsl_utils import get_l2_cache_bytes
 
             # SM90 forward has split/non-split variants; its transitive
             # combine specializes at 32/64/128/256 splits.
@@ -281,7 +281,7 @@ class FA4DenseAttentionKernel(SonarJitKernel["FA4DenseAttentionKernel.CompileKey
 
     def compile(self, compile_key: CompileKey) -> None:
         assert compile_flash_attn_varlen_func_from_specs is not None
-        from sonar.sonar_flash_attn.cute.interface import BIN_BATCH_SEARCH_THRESH
+        from sonar.vllm_flash_attn.cute.interface import BIN_BATCH_SEARCH_THRESH
 
         capability = current_platform.get_device_capability()
         is_sm100_family = capability is not None and capability.major in (10, 11)
@@ -362,6 +362,9 @@ class FA4DenseAttentionKernel(SonarJitKernel["FA4DenseAttentionKernel.CompileKey
         if compile_key.head_dim == 512 and compile_key.num_splits > 1:
             from torch._subclasses.fake_tensor import FakeTensorMode
 
+            from sonar.vllm_flash_attn.cute.cute_dsl_utils import (
+                get_num_sms_for_selection,
+            )
             from sonar.vllm_flash_attn.cute.interface import _flash_attn_fwd_combine
 
             # FA4's forward compile-only entry returns before its transitive
@@ -668,7 +671,7 @@ class FlashAttentionMetadata:
     # Reference Sliding Window Attention (R-SWA) fields.
     # rswa_prefix_lens:  per-request prompt lengths [num_reqs], int32, CUDA.
     # rswa_window:       sliding window size (scalar int, for logic checks).
-    # rswa_window_tensor: [1] int32 CUDA tensor — pre-allocated in build() so
+    # rswa_window_tensor: [1] int32 CUDA tensor - pre-allocated in build() so
     #   no CPU→CUDA copy is needed inside forward() during CUDA graph capture.
     # Only populated when the model uses R-SWA (Unlimited-OCR).
     rswa_prefix_lens: torch.Tensor | None = None
@@ -818,7 +821,7 @@ class FlashAttentionMetadataBuilder(AttentionMetadataBuilder[FlashAttentionMetad
         # softcap and sinks, which can keep a layer on FA3.
         layers = get_layers_from_sonar_config(sonar_config, Attention, layer_names)
         fa_versions = {
-            impl.sonar_flash_attn_version
+            impl.flash_attn_version
             for layer in layers.values()
             if (impl := find_attention_impl_variant(layer.impl, FlashAttentionImpl)) is not None
         }
@@ -1259,7 +1262,7 @@ class FlashAttentionImpl(AttentionImpl):
         # per-tensor scale of 1.0 (FP8 KV cache without calibrated scales) needs
         # none. Per-head scales keep their tensor: their float mirror holds only
         # the maximum.
-        if self.sonar_flash_attn_version == 4 and scale.numel() == 1 and scale_float == 1.0:
+        if self.flash_attn_version == 4 and scale.numel() == 1 and scale_float == 1.0:
             return None
         # A (1, 1) expanded view (one sequence, one KV head per rank) counts
         # as contiguous, so FA4 skips its copy and its CuTe layout check then
@@ -1427,7 +1430,7 @@ class FlashAttentionImpl(AttentionImpl):
                     sliding_window_left=sw_val,
                 )
                 mm_aux = [mm_prefix_query_ranges, attn_metadata.query_start_loc]
-                # mm_prefix is (causal ∧ window) ∨ bidirectional-range —
+                # mm_prefix is (causal ∧ window) ∨ bidirectional-range -
                 # not ⊆ causal. FA #155 stopped auto-clearing causal/local
                 # when mask_mod is set, so the caller must disable them or
                 # the built-in causal path shorts out / clips the mask_mod.
@@ -1451,7 +1454,7 @@ class FlashAttentionImpl(AttentionImpl):
 
             dynamic_causal = None
             if isinstance(causal, torch.Tensor):
-                fa_version = self.sonar_flash_attn_version
+                fa_version = self.flash_attn_version
                 if fa_version != 4 and not (current_platform.is_xpu() and fa_version == 2):
                     raise NotImplementedError(
                         f"Per-sequence causal requires FA4 or XPU FA2. Current version: FA{fa_version}"
@@ -1670,7 +1673,7 @@ class FlashAttentionImpl(AttentionImpl):
             q=query,
             k=key,
             v=value,
-            out=dcp_query_out,
+            out=output,
             cu_seqlens_q=cu_seqlens_q,
             max_seqlen_q=max_seqlen_q,
             cu_seqlens_k=cu_seqlens_q,
@@ -1889,8 +1892,8 @@ def _make_rswa_mask_mod():
       AND (kv_idx < prefix_len           (global prefix is always visible)
            OR  abs_q - kv_idx < window)  (generated tokens: sliding window)
 
-    aux_tensors[0]: prefix_lens [num_reqs] int32 — per-request prefill length.
-    aux_tensors[1]: rswa_window [1]        int32 — decode sliding window size.
+    aux_tensors[0]: prefix_lens [num_reqs] int32 - per-request prefill length.
+    aux_tensors[1]: rswa_window [1]        int32 - decode sliding window size.
 
     use_fast_sampling=True lets FA4 skip fully-masked KV blocks (gap blocks)
     without loading their data.

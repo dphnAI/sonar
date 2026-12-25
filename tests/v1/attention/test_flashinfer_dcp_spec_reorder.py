@@ -20,6 +20,7 @@ from sonar.v1.attention.backends.flashinfer import (
 )
 from sonar.v1.attention.backends.utils import PerLayerParameters
 from sonar.v1.kv_cache_interface import AttentionSpec
+from tests.v1.attention.utils import create_sonar_config
 
 
 def test_flashinfer_gqa_dcp_spec_decode_clamps_reorder_threshold(monkeypatch):

@@ -17,6 +17,7 @@ from sonar.platforms import current_platform
 from sonar.v1.attention.backends.rocm_octave_attn import RocmOctaveAttentionBackend
 from sonar.v1.attention.ops import rocm_octave as sq
 from sonar.v1.kv_cache_interface import AttentionSpec, get_kv_quant_mode
+from tests.v1.attention.utils import dense_kv_cache_views
 
 
 def _arch() -> str | None:
@@ -797,12 +798,12 @@ def test_prefill_preserves_finite_bf16_values_above_fp16_range(path, kernel):
 
 @pytest.mark.skipif(ARCH != "rdna4", reason="RDNA4 packed-prefix dispatch")
 def test_uniform_cached_prefill_dispatch_uses_shortest_prefix(kernel):
-    from tests.v1.attention.utils import BatchSpec, create_common_attn_metadata
     from sonar.config import SchedulerConfig, SonarConfig
     from sonar.v1.attention.backends.rocm_octave_rdna4_attn import (
         RocmOctaveRdna4MetadataBuilder,
     )
     from sonar.v1.kv_cache_interface import AttentionSpec
+    from tests.v1.attention.utils import BatchSpec, create_common_attn_metadata
 
     cfg = SonarConfig(
         scheduler_config=SchedulerConfig(max_model_len=32768, max_num_batched_tokens=8192, is_encoder_decoder=False)
@@ -1229,7 +1230,7 @@ def test_rdna4_precompiled_runtime_never_invokes_a_compiler(monkeypatch):
 
 @pytest.mark.parametrize("layout", RocmOctaveAttentionBackend.supported_kv_cache_layouts())
 def test_kernels_follow_declared_cache_layouts(layout, kernel):
-    """Store, decode and prefill on the cache view Sonar allocates for each
+    """Store, decode and prefill on the cache view vLLM allocates for each
     declared layout match a contiguous cache bit for bit. Two KV heads, so the
     head and token strides differ between layouts."""
     torch.manual_seed(4)
