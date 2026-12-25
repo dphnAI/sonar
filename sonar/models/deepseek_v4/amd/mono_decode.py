@@ -157,8 +157,8 @@ def _deployment_error(layer: "DeepseekV4DecoderLayer", sonar_config) -> str | No
     experts = getattr(getattr(layer.ffn, "experts", None), "routed_experts", None)
     if experts is not None:  # else not a routed MoE: the layer checks decline it
         backend = getattr(experts.quant_method, "mxfp4_backend", None)
-        if backend != Mxfp4MoeBackend.AITER_MXFP4_BF16:
-            return f"needs the AITER_MXFP4_BF16 MoE backend, not {backend}"
+        if backend != Mxfp4MoeBackend.AITER_MXFP4_MXFP8:
+            return f"needs the AITER_MXFP4_MXFP8 MoE backend, not {backend}"
     if not rocm_aiter_ops.is_linear_fp8_enabled():
         return "needs AITER's FP8 linears (SONAR_ROCM_USE_AITER_LINEAR)"
     if not envs.SONAR_ROCM_FP8_PADDING:

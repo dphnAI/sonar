@@ -15,14 +15,15 @@ from sonar.platforms import current_platform
 from sonar.v1.attention.backends.mla.indexer import DeepseekV32IndexerBackend
 from sonar.v1.attention.backends.mla.sparse_utils import (
     _CONVERT_REQ_INDEX_TO_GLOBAL_INDEX_KERNEL,
+    SparseMLAPrefillRoute,
     flat_kv_row_view,
 )
 from sonar.v1.attention.backends.registry import AttentionBackendEnum
 from sonar.v1.attention.backends.utils import get_supported_kv_cache_layouts
 from sonar.v1.core.kv_cache_planning import get_kv_cache_config_from_groups
-from sonar.v1.kv_cache_interface import KVCacheGroupSpec, UniformTypeKVCacheSpecs
+from sonar.v1.kv_cache_interface import KVCacheGroup
 from sonar.v1.kv_cache_layout import KVCacheLayout
-from sonar.v1.worker.utils import allocate_kv_cache, customize_attention_spec
+from sonar.v1.worker.utils import allocate_kv_cache, customize_layer_config
 
 pytestmark = pytest.mark.skip_global_cleanup
 
@@ -46,7 +47,7 @@ def test_sparse_mha_requires_an_implemented_forward(mha_method):
         prefill_backend=None,
         _sonar_config=SimpleNamespace(attention_config=SimpleNamespace(sparse_mla_force_mqa=False)),
     )
-    metadata = SimpleNamespace(prefill=SimpleNamespace(use_dense_mha=True))
+    metadata = SimpleNamespace(prefill=SimpleNamespace(route=SparseMLAPrefillRoute.DENSE_MHA))
 
     assert MLAAttention._use_sparse_mha(layer, metadata) is (mha_method == "implemented")
 
@@ -60,19 +61,16 @@ def test_sparse_mqa_only_backend_declares_no_dense_prefill():
     assert Sm89MLASparseImpl.get_fp8_ds_mla_row_bytes(None) == 656
 
 
-@pytest.mark.parametrize("allow_local_prefill", [False, True])
 @pytest.mark.parametrize(
-    "query_lens,seq_lens,expected_counts,fresh_prefill",
+    "query_lens,seq_lens,expected_counts",
     [
-        ([1, 1], [9, 12], (2, 0, 2), False),
-        ([1, 1, 4, 3], [9, 12, 4, 3], (2, 2, 2), True),
-        ([1, 1, 4, 3], [9, 12, 8, 3], (2, 2, 2), False),
+        ([1, 1], [9, 12], (2, 0, 2)),
+        ([1, 1, 4, 3], [9, 12, 4, 3], (2, 2, 2)),
+        ([1, 1, 4, 3], [9, 12, 8, 3], (2, 2, 2)),
     ],
     ids=["decode-only", "mixed-fresh", "mixed-continuation"],
 )
-def test_sm89_metadata_retains_wrapper_counts(
-    monkeypatch, allow_local_prefill, query_lens, seq_lens, expected_counts, fresh_prefill
-):
+def test_sm89_metadata_retains_wrapper_counts(monkeypatch, query_lens, seq_lens, expected_counts):
     from sonar.v1.attention.backend import CommonAttentionMetadata
     from sonar.v1.attention.backends.mla import sm89_mla_sparse as sm89
 
@@ -95,10 +93,8 @@ def test_sm89_metadata_retains_wrapper_counts(
     )
     builder = object.__new__(sm89.Sm89MLASparseMetadataBuilder)
     builder.device = torch.device("cpu")
-    builder.allow_local_prefill = allow_local_prefill
     builder.reorder_batch_threshold = 1
     builder.req_id_per_token_buffer = torch.full((num_tokens + 3,), -1, dtype=torch.int32, device="cpu")
-    builder.local_prefill_slot_buffer = torch.arange(num_tokens, dtype=torch.int64, device="cpu")
     builder.kv_cache_spec = SimpleNamespace(block_size=64)
     builder.topk_tokens = 2048
     builder.sonar_config = SimpleNamespace(parallel_config=SimpleNamespace(cp_kv_cache_interleave_size=64))
@@ -112,14 +108,6 @@ def test_sm89_metadata_retains_wrapper_counts(
     assert metadata.block_table is common.block_table_tensor
     assert metadata.req_id_per_token.tolist() == [req for req, count in enumerate(query_lens) for _ in range(count)]
     assert builder.req_id_per_token_buffer[num_tokens:].tolist() == [0, 0, 0]
-    if allow_local_prefill and fresh_prefill:
-        local = metadata.prefill_local
-        assert local is not None
-        assert local.workspace_starts.tolist() == [0, 4]
-        assert local.workspace_request_ids.tolist() == [0, 0, 0, 0, 1, 1, 1]
-        assert local.shadow_slot_mapping.tolist() == list(range(num_tokens - metadata.num_decode_tokens))
-    else:
-        assert metadata.prefill_local is None
 
 
 @pytest.mark.parametrize(
@@ -169,20 +157,21 @@ def test_allocation_and_warmup_follow_addressing_mode(monkeypatch, layout, backe
         topk_buffer_width=None,
         sliding_window=None,
         indexer=None,
-        non_causal_multi_token_decode=False,
     )
     layer._uses_flat_kv_cache = MethodType(MLAAttention._uses_flat_kv_cache, layer)
-    spec = customize_attention_spec(backend, MLAAttention.get_kv_cache_spec(layer, config))
+    layer_config = customize_layer_config(backend, MLAAttention.get_kv_cache_config(layer, config), "layer.0")
+    spec = layer_config.spec
     indexer = SimpleNamespace(cache_config=config.cache_config, head_dim=132, dtype=torch.uint8)
-    index_spec = DeepseekV32IndexerCache.get_kv_cache_spec(indexer, config)
+    index_config = DeepseekV32IndexerCache.get_kv_cache_config(indexer, config)
+    index_spec = index_config.spec
     assert index_spec.block_stride_alignment is None
     assert layout in get_supported_kv_cache_layouts(
         # indexer backend has no impl class
         [backend, DeepseekV32IndexerBackend]  # type: ignore[type-abstract]
     )
     specs = {"mla": spec, "indexer": index_spec}
-    group = KVCacheGroupSpec(list(specs), UniformTypeKVCacheSpecs(block_size=64, kv_cache_specs=specs))
-    cache = get_kv_cache_config_from_groups(config, [group], 2**20)
+    group = KVCacheGroup.from_layers({"mla": layer_config, "indexer": index_config})
+    cache = get_kv_cache_config_from_groups(config, [group], num_blocks=16)
     views = allocate_kv_cache(cache, torch.device(device), layout)
     register = MagicMock()
     monkeypatch.setattr(_CONVERT_REQ_INDEX_TO_GLOBAL_INDEX_KERNEL, "register_warmup", register)

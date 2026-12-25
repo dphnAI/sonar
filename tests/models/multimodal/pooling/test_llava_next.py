@@ -49,7 +49,7 @@ HF_IMAGE_PROMPTS = IMAGE_ASSETS.prompts(
     }
 )
 
-MODELS = ["vllm-project/e5-v"]
+MODELS = ["vllm/e5-v"]
 
 
 def _run_test(

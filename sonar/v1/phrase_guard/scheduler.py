@@ -8,16 +8,14 @@ from sonar.sampling_params import SamplingParams
 from sonar.tokenizers.registry import cached_tokenizer_from_config
 from sonar.v1.core.sched.async_scheduler import AsyncScheduler
 from sonar.v1.core.sched.utils import check_stop
-from sonar.v1.engine.detokenizer import FastIncrementalDetokenizer, IncrementalDetokenizer
-from sonar.v1.kv_cache_interface import (
-    ChunkedLocalAttentionSpec,
-    FullAttentionSpec,
-    MambaSpec,
-    MLAAttentionSpec,
-    SlidingWindowMLASpec,
-    SlidingWindowSpec,
+from sonar.v1.core.single_type_kv_cache_manager import (
+    ChunkedLocalAttentionManager,
+    FullAttentionManager,
+    MambaManager,
+    SlidingWindowManager,
 )
-from sonar.v1.phrase_guard.logprobs import PendingLogprobs, join_logprobs
+from sonar.v1.engine.detokenizer import FastIncrementalDetokenizer, IncrementalDetokenizer
+from sonar.v1.phrase_guard.logprobs import PendingLogprobs, pack_logprobs
 from sonar.v1.phrase_guard.matcher import MAX_RETRIES, PendingText, validate_phrases
 from sonar.v1.phrase_guard.processor import RETRY_KEY, PhraseRetryProcessor
 from sonar.v1.request import RequestStatus
@@ -69,15 +67,8 @@ class PhraseScheduler(AsyncScheduler):
         if not self.cache_config.enable_prefix_caching:
             raise ValueError("PhraseScheduler requires prefix caching for replay")
         if any(
-            type(group.kv_cache_spec)
-            not in (
-                FullAttentionSpec,
-                MLAAttentionSpec,
-                MambaSpec,
-                SlidingWindowSpec,
-                SlidingWindowMLASpec,
-                ChunkedLocalAttentionSpec,
-            )
+            group.manager_cls
+            not in (FullAttentionManager, MambaManager, SlidingWindowManager, ChunkedLocalAttentionManager)
             for group in self.kv_cache_config.kv_cache_groups
         ):
             raise ValueError("Unsupported cache layout for experimental PhraseScheduler")
@@ -203,7 +194,7 @@ class PhraseScheduler(AsyncScheduler):
                     ready_logprobs.extend(guard.logprobs.take(len(final)))
                 stopped = True
                 break
-        guard.output_logprobs = join_logprobs(ready_logprobs)
+        guard.output_logprobs = ready_logprobs
         if not stopped and not rewound and request.status == RequestStatus.RUNNING:
             self.kv_cache_manager.cache_blocks(request, request.num_computed_tokens - request.num_output_placeholders)
         return ready, stopped
@@ -243,18 +234,26 @@ class PhraseScheduler(AsyncScheduler):
         if not self.logprob_guards:
             return super().update_from_output(scheduler_output, model_runner_output)
         guards = {rid: self.guards[rid] for rid in model_runner_output.req_ids if rid in self.logprob_guards}
+        if not guards:
+            return super().update_from_output(scheduler_output, model_runner_output)
+        # A flush can release more tokens than this step sampled. Defer packing
+        # and save ordinary row indices before the scheduler frees finished requests.
+        logprobs = model_runner_output.logprobs
+        ordinary = {}
         prompt_logprobs = dict(model_runner_output.prompt_logprobs_dict)
         prompt_token_id_logprobs = dict(model_runner_output.prompt_token_id_logprobs_dict)
         for index, rid in enumerate(model_runner_output.req_ids):
             guard = guards.get(rid)
             if guard is None:
+                if logprobs is not None and (request := self.requests.get(rid)) is not None:
+                    params = request.sampling_params
+                    if params is not None and params.num_logprobs is not None:
+                        ordinary[rid] = index
                 continue
             guard.step_logprobs = None
             guard.output_logprobs = None
-            if guard.logprobs is not None and model_runner_output.logprobs is not None:
-                guard.step_logprobs = model_runner_output.logprobs.slice_request(
-                    index, len(model_runner_output.sampled_token_ids[index])
-                )
+            if guard.logprobs is not None and logprobs is not None:
+                guard.step_logprobs = logprobs.slice_request(index, len(model_runner_output.sampled_token_ids[index]))
             if rid in prompt_logprobs:
                 guard.prompt_logprobs = prompt_logprobs.pop(rid)
             if rid in prompt_token_id_logprobs:
@@ -263,18 +262,31 @@ class PhraseScheduler(AsyncScheduler):
             scheduler_output,
             replace(
                 model_runner_output,
+                logprobs=None,
                 prompt_logprobs_dict=prompt_logprobs,
                 prompt_token_id_logprobs_dict=prompt_token_id_logprobs,
             ),
         )
         for batch in outputs.values():
+            rows = []
+            starts = []
+            count = 0
             for output in batch.outputs:
+                starts.append(count)
                 if output_guard := guards.get(output.request_id):
-                    output.new_logprobs = output_guard.output_logprobs
+                    if output_guard.output_logprobs:
+                        rows.extend(output_guard.output_logprobs)
+                        count += len(output_guard.output_logprobs)
+                        output_guard.output_logprobs = None
                     output.new_prompt_logprobs_tensors = output_guard.prompt_logprobs
                     output_guard.prompt_logprobs = None
                     output.prompt_token_id_logprobs = output_guard.prompt_token_id_logprobs
                     output_guard.prompt_token_id_logprobs = None
+                elif output.request_id in ordinary and output.new_token_ids:
+                    n = len(output.new_token_ids)
+                    rows.append(logprobs.slice_request(ordinary[output.request_id], n))
+                    count += n
+            batch.packed_logprobs = pack_logprobs(rows, starts)
         for guard in guards.values():
             guard.step_logprobs = None
         return outputs

@@ -9,6 +9,7 @@ from mteb.types import Array
 from torch.utils.data import DataLoader
 
 import tests.ci_envs as ci_envs
+from sonar.utils.collection_utils import chunk_list
 from tests.models.utils import (
     EmbedModelInfo,
     check_embeddings_close,
@@ -112,9 +113,10 @@ class SonarMtebEncoder(MtebEmbedMixin):
 
 
 class OpenAIClientMtebEncoder(MtebEmbedMixin):
-    def __init__(self, model_name: str, client):
+    def __init__(self, model_name: str, client, *, batch_size: int):
         self.model_name = model_name
         self.client = client
+        self.batch_size = batch_size
         self.rng = np.random.default_rng(seed=42)
 
     def encode(
@@ -129,8 +131,10 @@ class OpenAIClientMtebEncoder(MtebEmbedMixin):
         r = self.rng.permutation(len(sentences))
         sentences = [sentences[i] for i in r]
 
-        embeddings = self.client.embeddings.create(model=self.model_name, input=sentences)
-        outputs = [d.embedding for d in embeddings.data]
+        outputs: list[list[float]] = []
+        for batch in chunk_list(sentences, self.batch_size):
+            embeddings = self.client.embeddings.create(model=self.model_name, input=batch)
+            outputs.extend(item.embedding for item in embeddings.data)
         embeds = np.array(outputs)
         embeds = embeds[np.argsort(r)]
         return embeds
@@ -224,6 +228,7 @@ def mteb_test_embed_models(
             revision=model_info.revision,
             is_sentence_transformer=True,
             dtype=ci_envs.SONAR_CI_HF_DTYPE or model_info.hf_dtype,
+            trust_remote_code=model_info.trust_remote_code,
         ) as hf_model:
             # e.g. setting default parameters for the encode method of hf_runner
             if hf_model_callback is not None:

@@ -12,12 +12,8 @@ from transformers import AutoTokenizer
 
 from sonar import LLM, SamplingParams
 from sonar.assets.audio import AudioAsset
-from sonar.utils import FlexibleArgumentParser
+from sonar.utils.argparse_utils import FlexibleArgumentParser
 
-# Input audio and question
-# audio_path = os.path.join(os.path.dirname(os.path.realpath(__file__)),
-#                          "mary_had_lamb.ogg")
-# audio_and_sample_rate = librosa.load(audio_path, sr=None)
 audio_assets = [AudioAsset("mary_had_lamb"), AudioAsset("winning_call")]
 question_per_audio_count = {
     0: "What is 1+1?",

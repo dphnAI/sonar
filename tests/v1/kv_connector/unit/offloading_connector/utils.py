@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -12,6 +13,7 @@ from sonar import SamplingParams
 from sonar.config import (
     KVEventsConfig,
     KVTransferConfig,
+    SonarConfig,
     set_current_sonar_config,
 )
 from sonar.distributed.kv_transfer.kv_connector.v1 import KVConnectorRole
@@ -31,15 +33,26 @@ from sonar.v1.core.kv_cache_utils import (
 )
 from sonar.v1.core.sched.async_scheduler import AsyncScheduler
 from sonar.v1.core.sched.scheduler import Scheduler
+from sonar.v1.core.single_type_kv_cache_manager import (
+    CircularBufferManager,
+    FullAttentionManager,
+    MambaManager,
+    SingleTypeKVCacheManager,
+    SlidingWindowManager,
+)
 from sonar.v1.kv_cache_interface import (
     AttentionSpec,
-    FullAttentionSpec,
     KVCacheConfig,
-    KVCacheGroupSpec,
+    KVCacheGroup,
+    KVCacheLayerConfig,
+    KVCacheSpec,
     KVCacheTensor,
+    MambaSpec,
+    ManagerConfig,
 )
 from sonar.v1.kv_offload.base import (
     CanonicalKVCaches,
+    CommittedHits,
     DevicePointers,
     GPULoadStoreSpec,
     LoadStoreSpec,
@@ -50,18 +63,88 @@ from sonar.v1.kv_offload.base import (
     OffloadKey,
     PrepareStoreOutput,
     RequestOffloadingContext,
+    StepEndContext,
+    StepResult,
+    StoreTrigger,
     TransferResult,
     make_offload_key,
 )
 from sonar.v1.kv_offload.config import OffloadingConfig
-from sonar.v1.metrics.cache_hit_source import CacheHitSource
+from sonar.v1.kv_offload.cpu.shared_offload_region import (
+    REGION_SEGMENTS,
+    SharedOffloadRegion,
+)
+from sonar.v1.kv_offload.tiering.spec import TieringOffloadingSpec
 from sonar.v1.request import Request
 from sonar.v1.structured_output import StructuredOutputManager
+from sonar.v1.worker.utils import allocate_kv_cache
+from tests.v1.core.utils import uniform_spec
 from tests.v1.kv_connector.unit.utils import (
     EOS_TOKEN_ID,
+    as_single_stage,
     create_model_runner_output,
     create_sonar_config,
 )
+
+
+def make_kv_cache_group_from_specs(
+    specs: dict[str, KVCacheSpec],
+    manager_cls: type[SingleTypeKVCacheManager] | None = None,
+    manager_config: ManagerConfig | None = None,
+    **kwargs,
+) -> KVCacheGroup:
+    """Group of the given per-layer specs under one manager, defaulting to
+    full attention (or Mamba, for `MambaSpec` layers)."""
+    if manager_cls is None:
+        first = next(iter(specs.values()))
+        manager_cls = MambaManager if isinstance(first, MambaSpec) else FullAttentionManager
+    config = manager_config or manager_cls.config()
+    return KVCacheGroup.from_layers(
+        {name: KVCacheLayerConfig(config, spec) for name, spec in specs.items()},
+        **kwargs,
+    )
+
+
+def make_kv_cache_group(
+    layer_names: list[str],
+    layer: KVCacheSpec | KVCacheLayerConfig,
+    manager_cls: type[SingleTypeKVCacheManager] | None = None,
+    manager_config: ManagerConfig | None = None,
+    **kwargs,
+) -> KVCacheGroup:
+    """Group of layers sharing one spec (or layer config)."""
+    if isinstance(layer, KVCacheLayerConfig):
+        assert manager_cls is None and manager_config is None
+        return KVCacheGroup.from_layers(dict.fromkeys(layer_names, layer), **kwargs)
+    return make_kv_cache_group_from_specs(dict.fromkeys(layer_names, layer), manager_cls, manager_config, **kwargs)
+
+
+def sliding_window_layer(*, sliding_window: int, extra_retained_tokens: int = 0, **spec_kwargs) -> KVCacheLayerConfig:
+    """Sliding-window attention layer with a `AttentionSpec` layout."""
+    return SlidingWindowManager.layer_config(
+        AttentionSpec(**spec_kwargs),
+        sliding_window=sliding_window,
+        extra_retained_tokens=extra_retained_tokens,
+    )
+
+
+def mamba_layer(
+    *,
+    spec_cls: Callable[..., MambaSpec] = MambaSpec,
+    enable_prefix_caching: bool = False,
+    num_speculative_blocks: int = 0,
+    **spec_kwargs,
+) -> KVCacheLayerConfig:
+    return MambaManager.layer_config(
+        spec_cls(**spec_kwargs),
+        enable_prefix_caching=enable_prefix_caching,
+        num_speculative_blocks=num_speculative_blocks,
+    )
+
+
+def circular_buffer_layer(**spec_kwargs) -> KVCacheLayerConfig:
+    """Per-request ring (scratch) layer with a `AttentionSpec` layout."""
+    return CircularBufferManager.layer_config(AttentionSpec(**spec_kwargs))
 
 
 def to_key(int_hash: int) -> OffloadKey:
@@ -75,6 +158,9 @@ def to_keys(int_hashes: Iterable[int]) -> list[OffloadKey]:
 class MockLoadStoreSpec(LoadStoreSpec):
     def __init__(self, offload_keys: Iterable[OffloadKey]):
         self.offload_keys: list[OffloadKey] = list(offload_keys)
+
+    def select_chunks(self, indices: Sequence[int]) -> "MockLoadStoreSpec":
+        return MockLoadStoreSpec([self.offload_keys[i] for i in indices])
 
     def __repr__(self) -> str:
         return repr(self.offload_keys)
@@ -134,16 +220,48 @@ class MockOffloadingWorker(OffloadingWorker):
         self.flushed_jobs |= job_ids
         self.complete_jobs(job_ids)
 
+    def make_compute_wait(self, job_ids: set[int]) -> None:
+        self.flushed_jobs |= job_ids
+        self.complete_jobs(job_ids)
+
+
+def record_transfers(manager: MagicMock, context: StepEndContext) -> StepResult:
+    """Record each completed transfer as a complete_load() or complete_store()
+    call on the mocked manager, so tests can assert on single jobs."""
+    for transfer in context.transfers:
+        if transfer.trigger is None:
+            manager.complete_load(transfer.keys, transfer.req_context)
+        else:
+            manager.complete_store(
+                transfer.keys,
+                transfer.positions,
+                transfer.req_context,
+                trigger=transfer.trigger,
+                success=transfer.success,
+            )
+    return StepResult()
+
 
 class MockOffloadingSpec(OffloadingSpec):
+    STORE_TRIGGERS_ALLOWED = (
+        StoreTrigger.ON_COMPUTE,
+        StoreTrigger.ON_PREEMPTION,
+    )
+    extra_config_keys = OffloadingSpec.extra_config_keys | {"async_init"}
+
     def __init__(self, config: OffloadingConfig):
         super().__init__(config)
+        self.async_init = bool(self.extra_config.get("async_init", False))
 
         self.manager = MagicMock(spec=OffloadingManager)
-        self.manager.prepare_load = lambda keys, req_context: MockLoadStoreSpec(keys)
+        self.manager.prepare_load = lambda keys, positions, req_context: MockLoadStoreSpec(keys)
         self.manager.lookup.return_value = LookupResult.MISS
-        self.manager.get_load_source.return_value = CacheHitSource.EXTERNAL_UNSPECIFIED
-        self.manager.get_stats.return_value = None
+        self.manager.commit_hits.return_value = CommittedHits({}, readable=True)
+        self.manager.prepare_store.return_value.keys_to_retry = []
+        self.manager.on_schedule_end.return_value = False
+        self.manager.complete_load = MagicMock()
+        self.manager.complete_store = MagicMock()
+        self.manager.on_step_end.side_effect = partial(record_transfers, self.manager)
         self.manager.config_info.return_value = [{}]
         self.manager.on_new_request.return_value = RequestOffloadingContext()
 
@@ -160,7 +278,7 @@ class MockOffloadingSpec(OffloadingSpec):
 
         _cm.resolve_device_pointers = _tracking_resolve
 
-    def get_manager(self) -> OffloadingManager:
+    def get_manager(self, offloading_parent) -> OffloadingManager:
         return self.manager
 
     def get_worker(self, _: CanonicalKVCaches) -> OffloadingWorker:
@@ -180,13 +298,13 @@ class MockOffloadingSpec(OffloadingSpec):
         return specs
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class GPUBlock:
     group_idx: int
     request_block_offset: int
 
 
-@dataclass
+@dataclass(slots=True)
 class TransferSummary:
     gpu_blocks: list[GPUBlock]
     offload_addresses: list[Any]
@@ -199,15 +317,16 @@ class RequestRunner:
         num_gpu_blocks: int,
         blocks_per_chunk: int = 1,
         async_scheduling: bool = True,
-        kv_cache_groups: list[KVCacheGroupSpec] | None = None,
+        kv_cache_groups: list[KVCacheGroup] | None = None,
         extra_config_overrides: dict[str, Any] | None = None,
         worker_count: int = 1,
         retention_interval: int | None = None,
         speculative_config: Any | None = None,
+        enable_prefix_caching: bool = True,
     ):
-        assert blocks_per_chunk == 1 or all(
-            group.kv_cache_spec.block_size == block_size for group in kv_cache_groups or ()
-        ), "blocks_per_chunk > 1 requires every group to use block_size"
+        assert blocks_per_chunk == 1 or all(group.block_size == block_size for group in kv_cache_groups or ()), (
+            "blocks_per_chunk > 1 requires every group to use block_size"
+        )
 
         self.blocks_per_chunk: int = blocks_per_chunk
         self.block_size: int = block_size
@@ -224,6 +343,7 @@ class RequestRunner:
         sonar_config.scheduler_config.async_scheduling = async_scheduling
         sonar_config.parallel_config.world_size = worker_count
         sonar_config.cache_config.prefix_cache_retention_interval = retention_interval
+        sonar_config.cache_config.enable_prefix_caching = enable_prefix_caching
         if speculative_config is not None:
             sonar_config.speculative_config = speculative_config
 
@@ -239,6 +359,11 @@ class RequestRunner:
         if blocks_per_chunk > 1:
             extra_config["block_size"] = block_size * blocks_per_chunk
         if extra_config_overrides:
+            if (
+                extra_config_overrides.get("store_trigger") == "on_preemption"
+                and "offload_prompt_only" not in extra_config_overrides
+            ):
+                extra_config.pop("offload_prompt_only", None)
             extra_config.update(extra_config_overrides)
 
         sonar_config.kv_transfer_config = KVTransferConfig(
@@ -257,9 +382,9 @@ class RequestRunner:
 
         if kv_cache_groups is None:
             kv_cache_groups = [
-                KVCacheGroupSpec(
+                make_kv_cache_group(
                     ["layer"],
-                    FullAttentionSpec(
+                    AttentionSpec(
                         block_size=block_size,
                         num_kv_heads=1,
                         head_size=1,
@@ -269,55 +394,48 @@ class RequestRunner:
             ]
 
         # Groups overlay one allocation, sized by the largest group.
-        block_stride = max(group.kv_cache_spec.page_size_bytes * len(group.layer_names) for group in kv_cache_groups)
+        block_stride = max(group.page_size_bytes for group in kv_cache_groups)
         kv_cache_tensors = [
             KVCacheTensor(
                 size=block_stride * num_gpu_blocks,
                 layers=list(group.layer_names),
-                layer_stride=group.kv_cache_spec.page_size_bytes * num_gpu_blocks,
-                block_stride=group.kv_cache_spec.page_size_bytes,
+                layer_stride=uniform_spec(group).page_size_bytes * num_gpu_blocks,
+                block_stride=uniform_spec(group).page_size_bytes,
             )
             for group in kv_cache_groups
         ]
 
-        kv_cache_config = KVCacheConfig(
-            num_blocks=num_gpu_blocks,
-            kv_cache_tensors=kv_cache_tensors,
-            kv_cache_groups=kv_cache_groups,
+        kv_cache_config = as_single_stage(
+            KVCacheConfig(
+                num_blocks=num_gpu_blocks,
+                kv_cache_tensors=kv_cache_tensors,
+                kv_cache_groups=kv_cache_groups,
+                prefix_cache_retention_interval=retention_interval,
+            )
         )
         sonar_config.cache_config.num_gpu_blocks = num_gpu_blocks
         self.num_kv_groups = len(kv_cache_config.kv_cache_groups)
 
-        scheduler_block_size, tokens_per_hash = resolve_kv_cache_block_sizes(kv_cache_config, sonar_config)
+        scheduler_block_size, hash_block_size = resolve_kv_cache_block_sizes(kv_cache_config, sonar_config)
 
         scheduler_cls = AsyncScheduler if async_scheduling else Scheduler
         self.scheduler = scheduler_cls(
             sonar_config=sonar_config,
             kv_cache_config=kv_cache_config,
-            log_stats=True,
+            collect_stats=True,
             structured_output_manager=StructuredOutputManager(sonar_config),
             block_size=scheduler_block_size,
-            hash_block_size=tokens_per_hash,
+            hash_block_size=hash_block_size,
         )
 
         self.worker_connector = OffloadingConnector(sonar_config, KVConnectorRole.WORKER, kv_cache_config)
 
         # register worker kv_caches to enable OffloadingWorker creations
-        kv_caches: dict[str, torch.Tensor] = {}
-        for group in kv_cache_groups:
-            spec = group.kv_cache_spec
-            assert isinstance(spec, AttentionSpec)
-            for layer_name in group.layer_names:
-                # Shape follows FlashAttention layout:
-                # Shape: (num_blocks, 2, block_size, num_kv_heads, head_size)
-                kv_caches[layer_name] = torch.empty(
-                    num_gpu_blocks,
-                    2,
-                    spec.block_size,
-                    spec.num_kv_heads,
-                    spec.head_size,
-                    dtype=spec.dtype,
-                )
+        kv_caches = allocate_kv_cache(
+            kv_cache_config,
+            torch.device("cpu"),
+            sonar_config.cache_config.get_resolved_kv_cache_layout(),
+        )
 
         with set_current_sonar_config(sonar_config):
             self.worker_connector.register_kv_caches(kv_caches)
@@ -342,7 +460,7 @@ class RequestRunner:
             self.connector_scheduler.config.kv_group_configs,
             kv_cache_config.kv_cache_groups,
         ):
-            tokens_per_block = kv_cache_group.kv_cache_spec.block_size
+            tokens_per_block = kv_cache_group.block_size
             assert group_config.tokens_per_block == tokens_per_block
             assert group_config.tokens_per_chunk == tokens_per_block * blocks_per_chunk
 
@@ -510,11 +628,13 @@ class RequestRunner:
             # Strict-always-False frees the request immediately on EOS, but
             # the worker may still have a deferred store queued. In production
             # the next request's step drains it; in single-request tests we
-            # must keep stepping until the scheduler sees no in-flight jobs
-            # and no pending finished_req_ids awaiting build_connector_meta.
+            # must keep stepping until the scheduler sees no in-flight jobs,
+            # no pending finished_req_ids awaiting build_connector_meta, and no
+            # drain that another idle step can advance.
             if (
                 not self.scheduler.requests
                 and not self.connector_scheduler._job_statuses
+                and not self.connector_scheduler._retry_drains
                 and not self.scheduler.finished_req_ids
             ):
                 break
@@ -544,6 +664,7 @@ class RequestRunner:
                 reqs=self.scheduler.running,
                 finished_sending=transfer_results.finished_sending,
                 finished_recving=transfer_results.finished_recving,
+                invalid_block_ids=self.worker_connector.get_block_ids_with_load_errors(),
                 token_id=token_id or 0,
                 kv_connector_worker_meta=worker_meta,
                 failed_recving=transfer_results.failed_recving,
@@ -586,11 +707,14 @@ class RequestRunner:
                     engine_outputs = self.scheduler.update_from_output(prev_scheduler_output, prev_model_runner_output)
                     self._record_kv_connector_stats(engine_outputs)
                     prev_model_runner_output = None
-                    if self.scheduler.finished_req_ids:
-                        continue
-                if complete_transfers and not self.scheduler.requests and self.connector_scheduler._job_statuses:
-                    continue
-                break
+                if self.scheduler.requests:
+                    # Request still running, just exhausted decoded_tokens.
+                    break
+                if not self.scheduler.finished_req_ids and (
+                    not complete_transfers
+                    or not (self.connector_scheduler._job_statuses or self.connector_scheduler._retry_drains)
+                ):
+                    break
 
         self._parse_transfers()
 
@@ -678,6 +802,7 @@ def request_runner():
         worker_count=1,
         retention_interval=None,
         speculative_config=None,
+        enable_prefix_caching=True,
     ):
         runner = RequestRunner(
             block_size=block_size,
@@ -689,11 +814,54 @@ def request_runner():
             worker_count=worker_count,
             retention_interval=retention_interval,
             speculative_config=speculative_config,
+            enable_prefix_caching=enable_prefix_caching,
         )
         runners.append(runner)
         return runner
 
     yield runner_factory  # pass factory to the test
+
+
+def create_worker_offload_region(
+    sonar_config: SonarConfig,
+    kv_cache_config: KVCacheConfig,
+) -> SharedOffloadRegion:
+    """Map the shared file a join-only tiering scheduler opens.
+
+    The scheduler refuses to create that file. A test that builds no worker
+    maps it first. `unlink_owner` stays false: the scheduler joins the file
+    and unlinks it.
+    """
+    from sonar.distributed.kv_transfer.kv_connector.v1.offloading.config import (
+        build_offloading_config,
+    )
+
+    spec = TieringOffloadingSpec(build_offloading_config(sonar_config, as_single_stage(kv_cache_config)))
+    assert spec._scheduler_maps_region
+    # Rank 0 is this process's only worker. No barrier: nothing else joins.
+    return SharedOffloadRegion(
+        engine_id=spec.config.engine_id,
+        num_chunks=spec.num_chunks,
+        rank=0,
+        kv_bytes_per_chunk=spec.kv_bytes_per_chunk,
+        cpu_page_size=spec.cpu_page_size_per_worker,
+        unlink_owner=False,
+        num_segments=REGION_SEGMENTS,
+        populate=False,
+    )
+
+
+def release_worker_region_on_shutdown(scheduler, region: SharedOffloadRegion) -> None:
+    """Release `region` when `scheduler.shutdown` runs."""
+    close_scheduler = scheduler.shutdown
+
+    def shutdown() -> None:
+        try:
+            close_scheduler()
+        finally:
+            region.cleanup()
+
+    scheduler.shutdown = shutdown  # type: ignore[method-assign]
 
 
 def generate_store_output(keys: Iterable[OffloadKey]):

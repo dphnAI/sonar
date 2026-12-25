@@ -50,7 +50,7 @@ class AIMv2SwiGLUFFN(nn.Module):
             quant_config=quant_config,
             prefix=f"{prefix}.fc2",
         )
-        self.act_fn = SiluAndMul()
+        self.act_fn = SiluAndMul(enforce_enable=True)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         x, _ = self.fc13(x)
@@ -68,11 +68,11 @@ class AIMv2PatchEmbed(nn.Module):
             kernel_size=(config.patch_size, config.patch_size),
             stride=(config.patch_size, config.patch_size),
         )
-        self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps, enforce_enable=True)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = self.proj(x).flatten(2).transpose(1, 2)
-        x = self.norm.forward_native(x)
+        x = self.proj(x).flatten(2).transpose(1, 2).contiguous()
+        x = self.norm(x)
         return x
 
 
@@ -157,13 +157,14 @@ class AIMv2Block(nn.Module):
     ):
         super().__init__()
         self.attn = AIMv2Attention(config, quant_config=quant_config, prefix=f"{prefix}.attn")
-        self.norm_1 = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.norm_1 = RMSNorm(config.hidden_size, eps=config.rms_norm_eps, enforce_enable=True)
         self.mlp = AIMv2SwiGLUFFN(config, quant_config=quant_config, prefix=f"{prefix}.mlp")
-        self.norm_2 = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+        self.norm_2 = RMSNorm(config.hidden_size, eps=config.rms_norm_eps, enforce_enable=True)
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
-        x = x + self.attn(self.norm_1.forward_native(x))
-        x = x + self.mlp(self.norm_2.forward_native(x))
+        attn_out = self.attn(self.norm_1(x))
+        normed, x = self.norm_2(attn_out, residual=x)
+        x = x + self.mlp(normed)
         return x
 
 
@@ -182,7 +183,9 @@ class AIMv2Transformer(nn.Module):
             [AIMv2Block(config, quant_config, prefix=f"{prefix}.blocks.{i}") for i in range(config.num_hidden_layers)]
         )
         if require_post_norm:
-            self.post_trunk_norm: RMSNorm | None = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
+            self.post_trunk_norm: RMSNorm | None = RMSNorm(
+                config.hidden_size, eps=config.rms_norm_eps, enforce_enable=True
+            )
         else:
             self.post_trunk_norm = None
 

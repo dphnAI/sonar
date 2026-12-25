@@ -755,7 +755,7 @@ guide: |
   ### DGX Station Single-GPU
 
   ```bash
-  sonar run deepseek-ai/DeepSeek-V4-Flash \
+  sonar serve deepseek-ai/DeepSeek-V4-Flash \
     --tensor-parallel-size 1 --pipeline-parallel-size 1 \
     --kv-cache-dtype fp8 --trust-remote-code --block-size 256 \
     --compilation-config '{"cudagraph_mode":"FULL_AND_PIECEWISE","custom_ops":["all"]}' \
@@ -796,7 +796,7 @@ guide: |
   /usr/bin/python3.12 -m pip install -U --pre flashinfer-jit-cache \
   --index-url https://flashinfer.ai/whl/nightly/cu130
 
-  sonar run deepseek-ai/DeepSeek-V4-Flash-0731 \
+  sonar serve deepseek-ai/DeepSeek-V4-Flash-0731 \
   --trust-remote-code \
   --kv-cache-dtype fp8 \
   --block-size 256 \
@@ -826,7 +826,7 @@ guide: |
   ```bash
   export SONAR_ROCM_USE_AITER=1
 
-  sonar run deepseek-ai/DeepSeek-V4-Flash \
+  sonar serve deepseek-ai/DeepSeek-V4-Flash \
     --host 0.0.0.0 \
     --port 8002 \
     --tensor-parallel-size 1 \
@@ -855,7 +855,7 @@ guide: |
   ```bash
   export SONAR_ROCM_USE_AITER=1
 
-  sonar run deepseek-ai/DeepSeek-V4-Flash \
+  sonar serve deepseek-ai/DeepSeek-V4-Flash \
     --host localhost \
     --port 8001 \
     --dtype auto \

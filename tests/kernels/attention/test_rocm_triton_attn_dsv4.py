@@ -67,12 +67,13 @@ def enable_aiter_mqa(monkeypatch):
 @pytest.mark.parametrize("column_scales", [False, True], ids=["vector", "column"])
 @torch.inference_mode()
 def test_unpaged_mqa_logits_preserves_intervals_and_scale_layout(column_scales, monkeypatch, enable_aiter_mqa) -> None:
-    """The Sonar AITER dispatch honors ragged intervals and per-token scales."""
+    """The vLLM AITER dispatch honors ragged intervals and per-token scales."""
+    import aiter.mqa_logits as aiter_mqa_logits
+
     from sonar._aiter_ops import rocm_aiter_ops
     from sonar.v1.attention.ops import rocm_aiter_mla_sparse as mod
 
     assert rocm_aiter_ops.is_enabled(), "AITER is required on gfx950"
-    assert mod.mqa_logits_module() is not None, "AITER MQA logits are required"
     torch.manual_seed(42)
     device = torch.device("cuda")
     dtype = current_platform.fp8_dtype()
@@ -85,8 +86,9 @@ def test_unpaged_mqa_logits_preserves_intervals_and_scale_layout(column_scales, 
     starts = torch.tensor([0, 3, 128, 5, 0, 257, 259], device=device, dtype=torch.int32)
     ends = torch.tensor([1, 129, 259, 5, 259, 259, 259], device=device, dtype=torch.int32)
 
-    module = mod.mqa_logits_module()
-    implementation = module.fp8_mqa_logits
+    # gfx950 goes through AITER's shape dispatch, which picks Triton or FlyDSL
+    # (on 256 CUs this 32-head shape takes the smallest tuned FlyDSL row).
+    implementation = aiter_mqa_logits.mqa_logits
     calls = 0
 
     def traced_implementation(*args, **kwargs):
@@ -94,7 +96,7 @@ def test_unpaged_mqa_logits_preserves_intervals_and_scale_layout(column_scales, 
         calls += 1
         return implementation(*args, **kwargs)
 
-    monkeypatch.setattr(module, "fp8_mqa_logits", traced_implementation)
+    monkeypatch.setattr(aiter_mqa_logits, "mqa_logits", traced_implementation)
     actual = mod.rocm_fp8_mqa_logits(q, (k, scales), weights, starts, ends)
     assert calls == 1
     score = torch.einsum("mhd,nd->mhn", q.float(), k.float()) * scales.reshape(-1)
@@ -332,6 +334,7 @@ def _launch_sparse_decode_reduce(
         HAS_ATTN_SINK=False,
         ADAPTIVE_SPLITS=adaptive_splits,
         COMB_DIM=HEAD_DIM,
+        COMB_BLOCK=HEAD_DIM,
         BLOCK_H=1,
         NUM_SPLITS=num_splits,
         SPLITS_PAD=1 << (num_splits - 1).bit_length(),
@@ -623,6 +626,82 @@ def test_sparse_attn_decode_bf16_split_k_matches_ragged(num_splits: int, with_si
         num_splits=num_splits,
     )
     torch.testing.assert_close(actual, expected, atol=2e-2, rtol=2e-2)
+
+
+def _sparse_mla_reference(
+    q: torch.Tensor,
+    kv: torch.Tensor,
+    rows: list[list[int]],
+    scale: float,
+    out_dim: int,
+    attn_sink: torch.Tensor | None,
+) -> torch.Tensor:
+    """Float32 sparse MLA reference, ignoring invalid KV slots.
+
+    Attention sinks contribute to normalization but not the output.
+    """
+    out = torch.zeros(q.shape[0], q.shape[1], out_dim, device=q.device)
+    for i, row in enumerate(rows):
+        slots = [slot for slot in row if 0 <= slot < kv.shape[0]]
+        if not slots:
+            continue
+        k = kv[slots].float()
+        logits = (q[i].float() @ k.T) * scale
+        if attn_sink is not None:
+            logits = torch.cat([logits, attn_sink[:, None]], dim=-1)
+        probs = torch.softmax(logits, dim=-1)[:, : len(slots)]
+        out[i] = probs @ k[:, :out_dim]
+    return out
+
+
+@pytest.mark.parametrize(
+    ("nope_dim", "rope_dim", "out_dim"),
+    [(512, 0, 512), (512, 64, 512), (512, 64, 576)],
+    ids=["nope_only", "rope_nope_out", "rope_full_out"],
+)
+@pytest.mark.parametrize("num_splits", [1, 3, 32])
+@pytest.mark.parametrize("with_sink", [False, True])
+@torch.inference_mode()
+def test_sparse_attn_decode_bf16_matches_reference(
+    nope_dim: int, rope_dim: int, out_dim: int, num_splits: int, with_sink: bool
+) -> None:
+    """Check BF16 sparse decode across padded widths and split counts."""
+    from sonar.v1.attention.ops.rocm_aiter_mla_sparse import (
+        rocm_sparse_attn_decode_bf16,
+    )
+
+    device = torch.device("cuda")
+    set_random_seed(0)
+    head_dim = nope_dim + rope_dim
+    num_heads = 12
+    num_kv = 4096
+    # Cover empty splits, invalid indices, and rows with no valid KV.
+    rows = [torch.randperm(num_kv)[:n].tolist() for n in (0, 1, 37, 600, 2048)]
+    rows[-1][:2] = [-1, num_kv]
+    rows.append([-1, -1])
+    indices, indptr = _ragged_from_rows(rows, device)
+    q = torch.randn(len(rows), num_heads, head_dim, device=device).bfloat16()
+    kv = torch.randn(num_kv, head_dim, device=device).bfloat16()
+    attn_sink = torch.randn(num_heads, dtype=torch.float32, device=device) * 2 if with_sink else None
+    output = torch.empty(len(rows), num_heads, out_dim, dtype=torch.bfloat16, device=device)
+    scale = head_dim**-0.5
+
+    rocm_sparse_attn_decode_bf16(
+        q=q,
+        kv=kv.view(num_kv, 1, head_dim),
+        scale=scale,
+        head_dim=head_dim,
+        nope_head_dim=nope_dim,
+        rope_head_dim=rope_dim,
+        attn_sink=attn_sink,
+        output=output,
+        ragged_indices=indices,
+        ragged_indptr=indptr,
+        num_splits=num_splits,
+    )
+
+    expected = _sparse_mla_reference(q, kv, rows, scale, out_dim, attn_sink)
+    torch.testing.assert_close(output.float(), expected, atol=2e-2, rtol=2e-2)
 
 
 def _sparse_prefill_ragged_inputs(nope_dim: int, rope_dim: int) -> dict:
@@ -1229,22 +1308,24 @@ def test_sparse_decode_bf16_num_splits_floor_and_tile_clamp(monkeypatch) -> None
 @pytest.mark.parametrize("num_splits", [1, 2, 3, 4, 8])
 @pytest.mark.parametrize("with_extra", [True, False])
 @pytest.mark.parametrize("with_sink", [True, False])
+@pytest.mark.parametrize("num_heads", [3, 32, 64])
 @torch.inference_mode()
-def test_sparse_attn_decode_split_k_kernel(monkeypatch, num_splits: int, with_extra: bool, with_sink: bool) -> None:
+def test_sparse_attn_decode_split_k_kernel(
+    monkeypatch, num_splits: int, with_extra: bool, with_sink: bool, num_heads: int
+) -> None:
     """Flash-decode split-K decode path (partial + reduce kernels).
 
     This path is the gfx942/gfx950 production path, so the test only runs on
     those architectures. The split count is pinned so the partial/reduce kernels are
     exercised across split counts. `num_splits=8` drives splits past the
     shortest segment length, covering the empty-split edge case handled by the
-    reduce kernel.
+    reduce kernel. 32 and 64 heads take gfx942's 32-head workgroups.
     """
     from sonar.v1.attention.ops import rocm_aiter_mla_sparse as mod
 
     device = torch.device("cuda")
     torch.manual_seed(7)
     block_size = 4
-    num_heads = 3
     main_use_fnuz = current_platform.is_fp8_fnuz()
 
     main_rows = [[0, 2, 4, 6, 1, 3, 7, 5], [4, 1, 6, 0, 2]]
@@ -1259,13 +1340,15 @@ def test_sparse_attn_decode_split_k_kernel(monkeypatch, num_splits: int, with_ex
     extra_indices: torch.Tensor | None = None
     extra_indptr: torch.Tensor | None = None
     if with_extra:
-        rows = [[1, 3, 0, 5, 2, 4], [3, 0, 6]]
+        # 70 entries reach the paired-tile loop of the extra segment; runs of
+        # one slot make a dropped tile change the result.
+        rows = [[(i // 10) % 7 for i in range(70)], [3, 0, 6]]
         extra_kv = torch.randn(7, HEAD_DIM, dtype=torch.bfloat16, device=device) * 0.125
         extra_rows = rows
         extra_cache = _pack_fp8_ds_mla_cache(extra_kv, block_size, use_fnuz=False)
         extra_indices, extra_indptr = _ragged_from_rows(rows, device)
 
-    attn_sink = torch.tensor([-0.1, 0.0, 0.1], dtype=torch.float32, device=device) if with_sink else None
+    attn_sink = torch.linspace(-0.1, 0.1, num_heads, dtype=torch.float32, device=device) if with_sink else None
     scale = HEAD_DIM**-0.5
 
     # Pin the split count so each parametrized value is exercised deterministically.
@@ -1724,7 +1807,7 @@ def test_dsv4_adaptive_mla_swa_metadata_graph_replay(monkeypatch) -> None:
     )
     from sonar.v1.attention.backend import AttentionCGSupport, CommonAttentionMetadata
     from sonar.v1.attention.ops import rocm_aiter_mla_sparse as mod
-    from sonar.v1.kv_cache_interface import MLAAttentionSpec, SlidingWindowMLASpec
+    from sonar.v1.kv_cache_interface import MLAAttentionSpec
     from tests.v1.attention.utils import create_sonar_config
 
     device = torch.device("cuda")
@@ -1764,12 +1847,11 @@ def test_dsv4_adaptive_mla_swa_metadata_graph_replay(monkeypatch) -> None:
         cache_dtype_str="fp8_ds_mla",
         model_version="deepseek_v4",
     )
-    swa_spec = SlidingWindowMLASpec(
+    swa_spec = MLAAttentionSpec(
         block_size=block_size,
         num_kv_heads=1,
         head_size=HEAD_DIM,
         dtype=torch.bfloat16,
-        sliding_window=window_size,
         cache_dtype_str="fp8_ds_mla",
         model_version="deepseek_v4",
     )
@@ -1961,7 +2043,7 @@ def test_dsv41_adaptive_mla_swa_metadata_graph_replay(monkeypatch) -> None:
     )
     from sonar.v1.attention.backend import AttentionCGSupport, CommonAttentionMetadata
     from sonar.v1.attention.ops import rocm_aiter_mla_sparse as mod
-    from sonar.v1.kv_cache_interface import MLAAttentionSpec, SlidingWindowMLASpec
+    from sonar.v1.kv_cache_interface import MLAAttentionSpec
     from tests.v1.attention.utils import create_sonar_config
 
     device = torch.device("cuda")
@@ -2001,12 +2083,11 @@ def test_dsv41_adaptive_mla_swa_metadata_graph_replay(monkeypatch) -> None:
         cache_dtype_str="fp8_ds_mla",
         model_version="deepseek_v4",
     )
-    swa_spec = SlidingWindowMLASpec(
+    swa_spec = MLAAttentionSpec(
         block_size=block_size,
         num_kv_heads=1,
         head_size=HEAD_DIM,
         dtype=torch.uint8,
-        sliding_window=32,
         cache_dtype_str="fp8_ds_mla",
         model_version="deepseek_v4",
     )
@@ -2848,7 +2929,7 @@ def test_indexer_insert_default_layout_unchanged() -> None:
 def test_sparse_mla_backend_forward_mqa_fp8_ds_mla_merged_cache() -> None:
     """ROCMAiterMLASparseImpl reads the fp8_ds_mla section of a merged cache:
     real cache writer in, forward_mqa over ragged top-k, fp32 reference."""
-    import sonar._C_stable_libtorch  # noqa: F401  (registers _C_cache_ops)
+    import sonar._C  # noqa: F401  (registers _C_cache_ops)
 
     from sonar import _custom_ops as ops
     from sonar.v1.attention.backends.mla.rocm_aiter_mla_sparse import (
@@ -2916,10 +2997,13 @@ def test_sparse_mla_backend_forward_mqa_fp8_ds_mla_merged_cache() -> None:
     impl.topk_indices_buffer = topk_buf
     impl.owns_indexer = True
     impl.index_epoch = 0
+    impl.dcp_world_size = 1
+    impl.num_heads = num_heads
 
     metadata = SimpleNamespace(
         num_actual_tokens=num_q,
         topk_tokens=topk,
+        topk_start=0,
         req_id_per_token=torch.zeros(num_q, dtype=torch.int32, device=device),
         block_table=torch.arange(num_units, dtype=torch.int32, device=device)[None],
         paged_kv_indptr=indptr,

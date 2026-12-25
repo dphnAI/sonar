@@ -3,6 +3,7 @@
 
 import torch
 
+import sonar.envs as envs
 from sonar.triton_utils import tl, triton
 
 
@@ -72,7 +73,10 @@ def conv_residual_norm(
     rows, width = hidden.shape
     block = triton.next_power_of_2(width)
     if num_warps is None:
-        num_warps = 16 if rows <= 256 else (8 if rows < 4096 else 4)
+        if envs.SONAR_BATCH_INVARIANT:
+            num_warps = 8
+        else:
+            num_warps = 16 if rows <= 256 else (8 if rows < 4096 else 4)
     # Extra 64-lane wavefronts replicate the block, and a replica can reload
     # RESIDUAL after another wavefront has updated it in place.
     # https://github.com/triton-lang/triton/issues/12616

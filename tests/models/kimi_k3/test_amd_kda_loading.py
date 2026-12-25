@@ -7,7 +7,7 @@ import torch
 
 from sonar.platforms import current_platform
 
-pytestmark = pytest.mark.skipif(not current_platform.is_rocm(), reason="ROCm KDA projection loader")
+pytestmark = pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="KDA projection loader on GPU")
 
 
 @pytest.mark.parametrize("alignment", [16, 128])
@@ -16,11 +16,13 @@ pytestmark = pytest.mark.skipif(not current_platform.is_rocm(), reason="ROCm KDA
 def test_padded_kda_load_completes_and_clears_padding(default_sonar_config, dist_init, alignment, reverse, online):
     from sonar.config import ModelConfig
     from sonar.config.quantization import QuantizationConfigArgs
+    from sonar.model_executor.layers.mamba.gdn.kimi_gdn_linear_attn import (
+        _KimiGDNMergedColumnParallelLinear,
+    )
     from sonar.model_executor.layers.quantization.online.base import (
         OnlineQuantizationConfig,
     )
     from sonar.model_executor.model_loader.reload.layerwise import get_layerwise_info
-    from sonar.models.kimi_k3.amd.kda import _PaddedKimiGDNMergedColumnParallelLinear
 
     default_sonar_config.model_config = ModelConfig(model="facebook/opt-125m", dtype="bfloat16")
     # The TP8 local Kimi geometry, with a smaller input dimension for this test.
@@ -28,9 +30,9 @@ def test_padded_kda_load_completes_and_clears_padding(default_sonar_config, dist
     padding = -sum(rows) % alignment
     quant = OnlineQuantizationConfig(QuantizationConfigArgs(linear="fp8_per_channel")) if online else None
     with torch.device("cuda"), torch.no_grad():
-        layer = _PaddedKimiGDNMergedColumnParallelLinear(
+        layer = _KimiGDNMergedColumnParallelLinear(
             256,
-            rows + [padding],
+            rows,
             replicated_shard_id=4,
             tp_size=1,
             padding_size=padding,
@@ -51,3 +53,4 @@ def test_padded_kda_load_completes_and_clears_padding(default_sonar_config, dist
         else:
             expected = torch.cat(shards + [torch.zeros(padding, 256, dtype=torch.bfloat16)])
             torch.testing.assert_close(layer.weight, expected, atol=0, rtol=0)
+        assert layer.pop_missing_shards() == []

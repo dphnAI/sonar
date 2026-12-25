@@ -51,6 +51,7 @@ def _create_sonar_config_for_dsd(
 
     sonar_config = MagicMock(spec=SonarConfig)
     sonar_config.compilation_config = compilation_config
+    sonar_config.model_config.max_model_len = 8192
     sonar_config.scheduler_config = SchedulerConfig.default_factory(
         max_num_seqs=max_num_seqs,
         max_num_batched_tokens=max_capture_tokens,

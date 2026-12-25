@@ -16,8 +16,6 @@ from typing_extensions import override
 
 from sonar.config import SonarConfig
 from sonar.config.cache import CacheDType
-from sonar.logger import init_logger
-from sonar.platforms import current_platform
 from sonar.platforms.interface import DeviceCapability
 from sonar.utils.torch_utils import PIN_MEMORY
 from sonar.v1.attention.backend import (
@@ -34,10 +32,6 @@ from sonar.v1.attention.backends.utils import (
     split_decodes_and_prefills,
 )
 from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheLayout, KVCacheSpec
-
-logger = init_logger(__name__)
-
-FP8_DTYPE = current_platform.fp8_dtype()
 
 
 def _get_fp8_dtype_for_kv_cache(kv_cache_dtype: str) -> torch.dtype:
@@ -269,7 +263,6 @@ class HpcAttentionBackend(AttentionBackend):
     KV cache layout: LBNHC (num_blocks, num_kv_heads, block_size, 2 * head_size).
     """
 
-    accept_output_buffer: bool = True
     supported_dtypes: ClassVar[list[torch.dtype]] = [
         torch.float16,
         torch.bfloat16,
@@ -290,10 +283,6 @@ class HpcAttentionBackend(AttentionBackend):
     @staticmethod
     def get_name() -> str:
         return "HPC_ATTN"
-
-    @classmethod
-    def supports_sliding_window(cls) -> bool:
-        return True
 
     @staticmethod
     def get_impl_cls() -> type["HpcAttentionImpl"]:
@@ -378,8 +367,6 @@ class HpcAttentionImpl(AttentionImpl[HpcAttnMetadata]):
         self.num_kv_heads = num_kv_heads
         self.kv_cache_dtype = kv_cache_dtype
         self.kv_sharing_target_layer_name = kv_sharing_target_layer_name
-
-        self.num_queries_per_kv = num_queries_per_kv
 
         if sliding_window is None:
             self.sliding_window = (-1, -1)

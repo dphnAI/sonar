@@ -28,17 +28,16 @@ from sonar.v1.core.kv_cache_utils import get_request_block_hasher, resolve_kv_ca
 from sonar.v1.core.sched.async_scheduler import AsyncScheduler
 from sonar.v1.core.sched.output import SchedulerOutput
 from sonar.v1.core.sched.scheduler import Scheduler
-from sonar.v1.core.single_type_kv_cache_manager import register_all_kvcache_specs
+from sonar.v1.core.single_type_kv_cache_manager import CircularBufferManager
 from sonar.v1.kv_cache_interface import (
-    CircularBufferSpec,
-    FullAttentionSpec,
+    AttentionSpec,
     KVCacheConfig,
-    KVCacheGroupSpec,
     MambaSpec,
 )
 from sonar.v1.outputs import ModelRunnerOutput
 from sonar.v1.request import Request, RequestStatus
 from sonar.v1.structured_output import StructuredOutputManager
+from tests.v1.core.utils import full_layer, mamba_layer, new_kv_cache_group
 from tests.v1.kv_connector.unit.utils import MockKVConnector
 
 EOS = 2
@@ -89,7 +88,7 @@ def make_hybrid_scheduler(
     long_prefill_token_threshold: int = 0,
     checkpoint_alignment: int | None = 16,
     ring: int = 4,
-    resume_catchup: str | None = "decode",
+    resume_catchup: Literal["prefill", "decode"] | None = "decode",
     hash_block_size: int | None = None,
     attention_block_size: int | None = None,
     kv_transfer_config: KVTransferConfig | None = None,
@@ -130,7 +129,6 @@ def make_hybrid_scheduler(
         cache_config=CacheConfig(
             block_size=block_size,
             enable_prefix_caching=True,
-            mamba_cache_mode="align",
             **cache_kwargs,
         ),
     )
@@ -141,23 +139,27 @@ def make_hybrid_scheduler(
     if compact_layout:
         sonar_config.cache_config.mamba_spec_state_layout = "compact"
     groups = [
-        KVCacheGroupSpec(
+        new_kv_cache_group(
             ["attn"],
-            FullAttentionSpec(
-                block_size=attention_block_size or block_size,
-                num_kv_heads=1,
-                head_size=1,
-                dtype=torch.float32,
+            full_layer(
+                AttentionSpec(
+                    block_size=attention_block_size or block_size,
+                    num_kv_heads=1,
+                    head_size=1,
+                    dtype=torch.float32,
+                )
             ),
         ),
         *(
-            KVCacheGroupSpec(
+            new_kv_cache_group(
                 [f"mamba{i}"],
-                MambaSpec(
-                    block_size=block_size,
-                    shapes=((1, 1),),
-                    dtypes=(torch.float32,),
-                    mamba_cache_mode="align",
+                mamba_layer(
+                    MambaSpec(
+                        block_size=block_size,
+                        shapes=((1, 1),),
+                        dtypes=(torch.float32,),
+                    ),
+                    enable_prefix_caching=True,
                     num_prefill_checkpoint_blocks=int(checkpoint_alignment is not None),
                     prefill_checkpoint_alignment=checkpoint_alignment,
                     num_speculative_blocks=num_speculative_blocks,
@@ -168,22 +170,23 @@ def make_hybrid_scheduler(
     ]
     if ring:
         groups.append(
-            KVCacheGroupSpec(
+            new_kv_cache_group(
                 ["ring"],
-                CircularBufferSpec(
-                    block_size=ring,
-                    num_kv_heads=2,
-                    head_size=1,
-                    head_size_v=0,
-                    dtype=torch.bfloat16,
-                    dcp_sharded=False,
+                CircularBufferManager.layer_config(
+                    AttentionSpec(
+                        block_size=ring,
+                        num_kv_heads=2,
+                        head_size=1,
+                        head_size_v=0,
+                        dtype=torch.bfloat16,
+                        dcp_sharded=False,
+                    ),
                     resume_catchup=resume_catchup,
                     compression_ratio=ring_compression_ratio,
                 ),
             )
         )
     kv_cache_config = KVCacheConfig(num_blocks=num_blocks, kv_cache_tensors=[], kv_cache_groups=groups)
-    register_all_kvcache_specs(sonar_config)
     scheduler_block_size, resolved_hash_block_size = resolve_kv_cache_block_sizes(kv_cache_config, sonar_config)
     scheduler_cls = AsyncScheduler if async_scheduling else Scheduler
     return scheduler_cls(
@@ -192,7 +195,7 @@ def make_hybrid_scheduler(
         structured_output_manager=StructuredOutputManager(sonar_config),
         block_size=scheduler_block_size,
         hash_block_size=hash_block_size or resolved_hash_block_size,
-        log_stats=True,
+        collect_stats=True,
     )
 
 

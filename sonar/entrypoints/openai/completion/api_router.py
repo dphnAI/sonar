@@ -22,9 +22,6 @@ from sonar.entrypoints.serve.utils.api_utils import (
 )
 from sonar.entrypoints.serve.utils.orca_metrics import metrics_header
 from sonar.entrypoints.serve.utils.sse_keep_alive import with_sse_keep_alive
-from sonar.logger import init_logger
-
-logger = init_logger(__name__)
 
 router = APIRouter()
 ENDPOINT_LOAD_METRICS_FORMAT_HEADER_LABEL = "endpoint-load-metrics-format"

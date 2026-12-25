@@ -9,10 +9,7 @@ import numpy as np
 import torch
 
 import sonar.envs as envs
-from sonar.logger import init_logger
 from sonar.platforms import current_platform
-
-logger = init_logger(__name__)
 
 # CUmemcpySrcAccessOrder values (CUDA driver API). STREAM(1): source read in
 # stream order, safe when the source may still be written. ANY(3): source may

@@ -49,6 +49,8 @@ from sonar.v1.engine import (
     EngineCoreReadyResponse,
     EngineCoreRequest,
     EngineCoreRequestType,
+    EngineHealthState,
+    KVCacheGroupMetadata,
     PauseMode,
     ReconfigureDistributedRequest,
     ReconfigureRankType,
@@ -113,7 +115,7 @@ class EngineCoreClient(ABC):
         asyncio_mode: bool,
         sonar_config: SonarConfig,
         executor_class: type[Executor],
-        log_stats: bool,
+        collect_stats: bool,
         renderer: BaseRenderer | None = None,
     ) -> "EngineCoreClient":
         # renderer is passed through to the multiprocess clients, which start
@@ -133,7 +135,7 @@ class EngineCoreClient(ABC):
             return EngineCoreClient.make_async_mp_client(
                 sonar_config,
                 executor_class,
-                log_stats,
+                collect_stats,
                 renderer=renderer,
             )
 
@@ -141,18 +143,18 @@ class EngineCoreClient(ABC):
             return SyncMPClient(
                 sonar_config,
                 executor_class,
-                log_stats,
+                collect_stats,
                 renderer=renderer,
             )
 
-        return InprocClient(sonar_config, executor_class, log_stats)
+        return InprocClient(sonar_config, executor_class, collect_stats)
 
     @staticmethod
     @instrument(span_name="Overall Loading")
     def make_async_mp_client(
         sonar_config: SonarConfig,
         executor_class: type[Executor],
-        log_stats: bool,
+        collect_stats: bool,
         client_addresses: dict[str, Any] | None = None,
         client_count: int = 1,
         client_index: int = 0,
@@ -162,7 +164,7 @@ class EngineCoreClient(ABC):
         client_args = (
             sonar_config,
             executor_class,
-            log_stats,
+            collect_stats,
             client_addresses,
             client_count,
             client_index,
@@ -191,6 +193,9 @@ class EngineCoreClient(ABC):
         raise NotImplementedError
 
     def get_supported_tasks(self) -> tuple[SupportedTask, ...]:
+        raise NotImplementedError
+
+    def get_kv_cache_group_metadata(self) -> list[KVCacheGroupMetadata]:
         raise NotImplementedError
 
     def add_request(self, request: EngineCoreRequest) -> None:
@@ -237,6 +242,12 @@ class EngineCoreClient(ABC):
         raise NotImplementedError
 
     async def execute_dummy_batch_async(self) -> None:
+        raise NotImplementedError
+
+    def get_engine_ranks(self) -> list[int]:
+        raise NotImplementedError
+
+    async def check_health_generate_async(self, engine_rank: int) -> EngineHealthState:
         raise NotImplementedError
 
     async def set_weight_version_async(self, weight_version: str) -> None:
@@ -333,7 +344,7 @@ class EngineCoreClient(ABC):
     async def is_sleeping_async(self) -> bool:
         raise NotImplementedError
 
-    async def checkpoint_prepare_async(self, mode: PauseMode) -> str | None:
+    async def checkpoint_prepare_async(self, mode: PauseMode, release_weights: bool = False) -> str | None:
         raise NotImplementedError
 
     async def checkpoint_restore_async(self) -> None:
@@ -377,6 +388,12 @@ class EngineCoreClient(ABC):
     async def dphn_snapshot_async(self, output_dir: str) -> list[dict[str, Any]]:
         raise NotImplementedError
 
+    async def stage_weights_async(self, update_info: Any) -> None:
+        raise NotImplementedError
+
+    async def staging_status_async(self) -> list[tuple[bool, str | None]]:
+        raise NotImplementedError
+
     async def handle_fault(self, fault_tolerance_request: FaultToleranceRequest) -> FaultToleranceResult:
         raise NotImplementedError
 
@@ -400,14 +417,14 @@ class InprocClient(EngineCoreClient):
         self,
         sonar_config: SonarConfig,
         executor_class: type[Executor],
-        log_stats: bool,
+        collect_stats: bool,
         *,
         executor_fail_callback: Callable | None = None,
     ):
         self.engine_core = EngineCore(
             sonar_config,
             executor_class,
-            log_stats,
+            collect_stats,
             executor_fail_callback=executor_fail_callback,
         )
         # Release the executor's workers when the client is collected, as
@@ -515,7 +532,7 @@ class InprocClient(EngineCoreClient):
         return False
 
 
-@dataclass
+@dataclass(slots=True)
 class BackgroundResources:
     """Used as a finalizer for clean shutdown, avoiding
     circular reference back to the client object."""
@@ -605,7 +622,7 @@ class BackgroundResources:
             raise EngineDeadError()
 
 
-@dataclass
+@dataclass(slots=True)
 class ElasticScalingCache:
     existing_core_engines: list[EngineIdentity]
     num_new_core_engines: int
@@ -629,7 +646,7 @@ class MPClient(EngineCoreClient):
         asyncio_mode: bool,
         sonar_config: SonarConfig,
         executor_class: type[Executor],
-        log_stats: bool,
+        collect_stats: bool,
         client_addresses: dict[str, Any] | None = None,
         renderer: BaseRenderer | None = None,
     ):
@@ -637,6 +654,7 @@ class MPClient(EngineCoreClient):
         self._renderer: BaseRenderer | None = renderer
         self._effective_attention_block_sizes: set[int | None] = set()
         self._kv_event_sources: dict[int, KVEventsConfig] = {}
+        self._kv_cache_groups: list[KVCacheGroupMetadata] = []
 
         # ZMQ setup.
         sync_ctx = zmq.Context(io_threads=2)
@@ -707,7 +725,7 @@ class MPClient(EngineCoreClient):
                     outputs=[self.resources.output_socket.getsockopt(zmq.LAST_ENDPOINT).decode()],
                 )
 
-                with launch_core_engines(sonar_config, executor_class, log_stats, addresses) as engine_launch:
+                with launch_core_engines(sonar_config, executor_class, collect_stats, addresses) as engine_launch:
                     self.resources.coordinator = engine_launch.coordinator
                     self.resources.engine_manager = engine_launch.engine_manager
                     coordinator = engine_launch.coordinator
@@ -756,17 +774,20 @@ class MPClient(EngineCoreClient):
             self.core_engines: list[EngineIdentity] = [rank.to_bytes(2, "little") for rank in self.engine_ranks_managed]
 
             # Wait for ready messages from each engine on the input socket.
+            # There is no deadline unless one is set explicitly: the launcher
+            # already aborts startup if a local engine exits.
+            ready_timeout_ms = (
+                envs.SONAR_ENGINE_READY_TIMEOUT_S * 1000 if envs.is_set("SONAR_ENGINE_READY_TIMEOUT_S") else None
+            )
             identities = set(self.core_engines)
             sync_input_socket = zmq.Socket.shadow(self.input_socket)
             while identities:
-                if not sync_input_socket.poll(
-                    timeout=SONAR_ENGINE_READY_TIMEOUT_S * 1000  # convert to ms
-                ):
+                if not sync_input_socket.poll(timeout=ready_timeout_ms):
                     raise TimeoutError(
                         f"Timed out waiting for engine core processes to "
                         f"start. This is often caused by slow weight loading "
                         f"for large models. Waited "
-                        f"{SONAR_ENGINE_READY_TIMEOUT_S}s (configured by "
+                        f"{envs.SONAR_ENGINE_READY_TIMEOUT_S}s (configured by "
                         f"SONAR_ENGINE_READY_TIMEOUT_S). To increase the "
                         f"timeout, set the environment variable: "
                         f"SONAR_ENGINE_READY_TIMEOUT_S=<seconds>"
@@ -844,6 +865,9 @@ class MPClient(EngineCoreClient):
 
         Thread(target=monitor_engine_cores, daemon=True, name="MPClientEngineMonitor").start()
 
+    def get_kv_cache_group_metadata(self) -> list[KVCacheGroupMetadata]:
+        return self._kv_cache_groups
+
     def _apply_ready_response(self, payload: bytes) -> None:
         """Decode an EngineCoreReadyResponse and sync any post-initialization
         config changes (e.g. auto-fitted max_model_len) back to the frontend."""
@@ -860,9 +884,11 @@ class MPClient(EngineCoreClient):
             return
         if response.dphn_network_enabled != (sonar_config.dphn_network_config is not None):
             raise ValueError("DPHN weight-receipt mode differs between frontend and engine")
-        if not hasattr(self, "capacity_reports"):
-            self.capacity_reports: dict[int, EngineCoreReadyResponse] = {}
-        self.capacity_reports[response.data_parallel_rank] = response
+        if groups := response.kv_cache_groups:
+            if not self._kv_cache_groups:
+                self._kv_cache_groups = groups
+            else:
+                assert groups == self._kv_cache_groups, "DP engines reported different KV cache groups"
         sonar_config.model_config.max_model_len = min(sonar_config.model_config.max_model_len, response.max_model_len)
 
         # Setup KV cache config with initialization state from
@@ -951,14 +977,14 @@ class SyncMPClient(MPClient):
         self,
         sonar_config: SonarConfig,
         executor_class: type[Executor],
-        log_stats: bool,
+        collect_stats: bool,
         renderer: BaseRenderer | None = None,
     ):
         super().__init__(
             asyncio_mode=False,
             sonar_config=sonar_config,
             executor_class=executor_class,
-            log_stats=log_stats,
+            collect_stats=collect_stats,
             renderer=renderer,
         )
 
@@ -1139,7 +1165,7 @@ class AsyncMPClient(MPClient):
         self,
         sonar_config: SonarConfig,
         executor_class: type[Executor],
-        log_stats: bool,
+        collect_stats: bool,
         client_addresses: dict[str, Any] | None = None,
         client_count: int = 1,
         client_index: int = 0,
@@ -1149,7 +1175,7 @@ class AsyncMPClient(MPClient):
             asyncio_mode=True,
             sonar_config=sonar_config,
             executor_class=executor_class,
-            log_stats=log_stats,
+            collect_stats=collect_stats,
             client_addresses=client_addresses,
             renderer=renderer,
         )
@@ -1362,8 +1388,8 @@ class AsyncMPClient(MPClient):
     async def is_sleeping_async(self) -> bool:
         return await self.call_utility_consensus_async("is_sleeping")
 
-    async def checkpoint_prepare_async(self, mode: PauseMode) -> str | None:
-        return await self.call_utility_async("checkpoint_prepare", mode)
+    async def checkpoint_prepare_async(self, mode: PauseMode, release_weights: bool = False) -> str | None:
+        return await self.call_utility_async("checkpoint_prepare", mode, release_weights)
 
     async def checkpoint_restore_async(self) -> None:
         await self.call_utility_async("checkpoint_restore")
@@ -1375,6 +1401,13 @@ class AsyncMPClient(MPClient):
     async def execute_dummy_batch_async(self) -> None:
         await self.call_utility_async("execute_dummy_batch")
 
+    def get_engine_ranks(self) -> list[int]:
+        return [int.from_bytes(engine, "little") for engine in self.core_engines]
+
+    async def check_health_generate_async(self, engine_rank: int) -> EngineHealthState:
+        state = await self._call_utility_async("check_health_generate", engine=engine_rank.to_bytes(2, "little"))
+        return EngineHealthState(state)
+
     async def set_weight_version_async(self, weight_version: str) -> None:
         await self.call_utility_async("set_weight_version", weight_version)
 
@@ -1382,7 +1415,7 @@ class AsyncMPClient(MPClient):
         return await self.call_utility_consensus_async("get_weight_version")
 
     async def add_lora_async(self, lora_request: LoRARequest) -> bool:
-        return await self.call_utility_async("add_lora", lora_request)
+        return await self.call_utility_consensus_async("add_lora", lora_request)
 
     async def remove_lora_async(self, lora_id: int) -> bool:
         return await self.call_utility_async("remove_lora", lora_id)
@@ -1405,10 +1438,20 @@ class AsyncMPClient(MPClient):
         args: tuple = (),
         kwargs: dict[str, Any] | None = None,
     ) -> list[_R]:
-        return await self.call_utility_async("collective_rpc", method, timeout, args, kwargs)
+        per_engine = await self.call_utility_all_async("collective_rpc", method, timeout, args, kwargs)
+        return [result for workers in per_engine for result in workers]
 
-    async def compute_weight_checksums_async(self) -> list[dict[str, str]]:
-        per_engine = await self.call_utility_all_async("compute_weight_checksums")
+    async def stage_weights_async(self, update_info: Any) -> None:
+        # Every engine, as the status poll checks every engine.
+        await self.call_utility_all_async("collective_rpc", "stage_weights", None, (), {"update_info": update_info})
+
+    async def staging_status_async(self) -> list[tuple[bool, str | None]]:
+        """`staging_status` of every worker of every engine."""
+        per_engine = await self.call_utility_all_async("collective_rpc", "staging_status", None, (), None)
+        return [status for workers in per_engine for status in workers]
+
+    async def compute_weight_checksums_async(self, model: str = "target") -> list[dict[str, str]]:
+        per_engine = await self.call_utility_all_async("compute_weight_checksums", model)
         return [worker for workers in per_engine for worker in workers]
 
     async def dphn_prove_async(self, request_id: str, nonce: str, output_token_ids: list[int]) -> list[dict[str, Any]]:
@@ -1428,6 +1471,13 @@ class AsyncMPClient(MPClient):
 
     async def handle_fault(self, ft_request: FaultToleranceRequest) -> FaultToleranceResult:
         status = self._engine_status[self.engine_ranks_managed[0]]
+        is_pause = ft_request.instruction == "pause"
+        if is_pause and status["status"] != "healthy":
+            return FaultToleranceResult(
+                request_id=ft_request.request_id,
+                success=False,
+                reason=f"cannot pause: status is {status['status'].upper()}",
+            )
 
         # Reject a second recovery while one is in flight
         if status.get("ft_state") == "recovering":
@@ -1437,9 +1487,10 @@ class AsyncMPClient(MPClient):
                 reason="another recovery is in progress",
             )
 
-        status["ft_state"] = "recovering"
-        status["last_ft_request_id"] = ft_request.request_id
-        status.pop("ft_error", None)
+        if not is_pause:
+            status["ft_state"] = "recovering"
+            status["last_ft_request_id"] = ft_request.request_id
+            status.pop("ft_error", None)
 
         try:
             res = await self.call_utility_async(FT_UTILITY_METHOD, ft_request)
@@ -1447,7 +1498,7 @@ class AsyncMPClient(MPClient):
         except Exception as e:
             result = FaultToleranceResult(ft_request.request_id, False, str(e))
 
-        if not result.success:
+        if not result.success and not is_pause:
             # Status pushes replace the cached entry; re-read before recording.
             status = self._engine_status[self.engine_ranks_managed[0]]
             status["ft_state"] = "failed"
@@ -1477,7 +1528,7 @@ class DPAsyncMPClient(AsyncMPClient):
         self,
         sonar_config: SonarConfig,
         executor_class: type[Executor],
-        log_stats: bool,
+        collect_stats: bool,
         client_addresses: dict[str, Any] | None = None,
         client_count: int = 1,
         client_index: int = 0,
@@ -1492,7 +1543,7 @@ class DPAsyncMPClient(AsyncMPClient):
         super().__init__(
             sonar_config,
             executor_class,
-            log_stats,
+            collect_stats,
             client_addresses,
             client_count,
             client_index,
@@ -1686,7 +1737,7 @@ class DPLBAsyncMPClient(DPAsyncMPClient):
         self,
         sonar_config: SonarConfig,
         executor_class: type[Executor],
-        log_stats: bool,
+        collect_stats: bool,
         client_addresses: dict[str, Any] | None = None,
         client_count: int = 1,
         client_index: int = 0,
@@ -1705,7 +1756,7 @@ class DPLBAsyncMPClient(DPAsyncMPClient):
         super().__init__(
             sonar_config,
             executor_class,
-            log_stats,
+            collect_stats,
             client_addresses,
             client_count,
             client_index,

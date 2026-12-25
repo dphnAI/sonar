@@ -47,6 +47,11 @@ Set `SONAR_MEDIA_CACHE` to a directory to cache URL downloads on disk. It is
 disabled by default. Keep source URLs accessible because an evicted entry may
 need to be downloaded again.
 
+Failed remote image, audio, or video fetches return HTTP 422. The Python
+frontend retries eligible failures according to `SONAR_MEDIA_FETCH_MAX_RETRIES`
+(default `3`); the Rust frontend makes one attempt. Synchronous body streaming
+and retries are bounded by twice the modality's configured per-read timeout.
+
 ## Limit items per prompt
 
 ```bash
@@ -56,6 +61,19 @@ sonar serve MODEL \
 
 Limits protect encoder memory and preprocessing capacity. The model processor
 can impose a lower limit.
+
+With `--enable-mm-embeds`, a zero item count disables raw media but still
+accepts embeddings and reserves encoder cache for them. EC/KV consumers can
+enable embeddings automatically. To disable a modality completely, use:
+
+```bash
+sonar serve MODEL --enable-mm-embeds \
+  --limit-mm-per-prompt '{"image": 0, "video": {"count": 0, "allow_embeds": false}}'
+```
+
+Only accept precomputed embeddings from trusted clients. Invalid serialized
+payloads return HTTP 400; valid payloads can still exhaust server memory.
+NumPy image/video embeddings support either byte order, but not object arrays.
 
 ## Configure preprocessing
 
@@ -76,6 +94,69 @@ For supported encoder CUDA graphs,
 generated capture budgets at `5120` tokens by default. Larger batches run
 eagerly. Explicit `encoder_cudagraph_token_budgets` override this cap.
 
+Qwen3-ASR and Qwen3-Omni audio towers can capture their transformer layers and
+output projection with `FLASH_ATTN` or `TRITON_ATTN`. Their convolution frontend
+stays eager. Budgets count encoder output tokens, with a minimum of one
+104-token attention window. `encoder_cudagraph_max_vision_items_per_batch`
+also limits audio clips.
+
+Nemotron VL supports opt-in GPU resizing with CV-CUDA and
+`--mm-processor-kwargs '{"device_resize": true}'`. Install the `cvcuda` extra
+for the installed Sonar build. This uploads source-resolution pixels and
+reserves up to 512 MiB of CV-CUDA scratch during startup profiling.
+
+For supported encoders, `--mm-encoder-tp-mode data` replicates encoder weights
+across TP ranks and splits media work. Supported models include Gemma 4,
+HY4 VL/Flash VL, Kimi-K2.5/K2.6, and MiMo-V2.6. Account for replicated
+encoder memory and benchmark the actual media batch.
+
+### Image decoding
+
+Pillow is the default. To decode supported JPEG, PNG, WebP, and AVIF inputs
+into CHW `uint8` tensors, use TorchCodec 0.16 or newer:
+
+```bash
+sonar serve Qwen/Qwen2.5-VL-7B-Instruct \
+  --media-io-kwargs '{"image": {"image_backend": "torchcodec"}}'
+```
+
+Missing TorchCodec, transparency, CMYK, 16-bit or animated inputs, and non-RGB
+image modes fall back to Pillow. Processors that require PIL images, including
+InternVL, DeepSeek-VL2, DeepSeek-OCR, Step3-VL, and Kimi-VL, cannot use this path.
+
+### Model-specific inputs
+
+GLM-5.3-Flash image/video inputs require the Rust frontend:
+
+```bash
+SONAR_USE_RUST_FRONTEND=1 sonar serve zai-org/GLM-5.3-Flash
+```
+
+Selecting `glm5_next` tokenizer mode alone does not enable it. For Python
+text-only inference, disable both image and video inputs with
+`--limit-mm-per-prompt '{"image": 0, "video": 0}'`.
+Nemotron Nano VL/Omni checkpoints support image/video inputs through Rust,
+but audio requires the Python frontend.
+
+Gemma 4 uses checkpoint resize settings. With `do_resize: false`, image
+dimensions must be divisible by the pooled patch size (normally 48) and fit
+`max_soft_tokens`. Unresized video frames are limited to 70 soft tokens each.
+Granite Docling checkpoints with a fine-route connector accept
+`fine_route: true`, using four times as many image tokens per tile.
+Per-request processor overrides require `--trust-request-mm-kwargs`.
+
+With the Transformers modeling backend, configure `load_audio_from_video`
+at engine startup rather than per request. Set `--limit-mm-per-prompt.audio 1`
+for processors that accept only one audio, such as OmniASR.
+
+### Media identities
+
+Client-supplied UUIDs replace content-based media identity. Sonar does not
+verify that a UUID matches the media, and matching cache keys can share
+processor or encoder outputs across callers. Never reuse an ID for changing
+content. Disabling processor and prefix caches does not discard supplied IDs.
+See [tenant isolation](/deployment/security/#isolate-tenants).
+
 ## Configure video decoding
 
 Sonar decodes video bytes into frames using a selectable decoding backend.
@@ -83,14 +164,12 @@ Sonar decodes video bytes into frames using a selectable decoding backend.
 | Backend | Device | Description |
 | --- | --- | --- |
 | `opencv` (default) | CPU | OpenCV-based decoder |
-| `pyav` | CPU | PyAV decoder |
 | `torchcodec` | CPU | TorchCodec (PyTorch-native) decoder |
 | `pynvvideocodec` | GPU | NVIDIA PyNvVideoCodec decoder |
 | `deepstream` | GPU | NVIDIA DeepStream decoder |
 
-The three CPU backends are ultimately backed by FFmpeg. `torchcodec` lets you
-choose which FFmpeg version is used, while `opencv` and `pyav` rely on the
-FFmpeg build they were linked against.
+`torchcodec` lets you choose the FFmpeg version. `opencv` uses the FFmpeg
+build it was linked against.
 
 Select the decoder with `--media-io-kwargs`:
 

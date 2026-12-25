@@ -42,7 +42,10 @@ from sonar.model_executor.models.qwen3_dspark import (
 from sonar.model_executor.models.utils import maybe_prefix
 
 from .mega_moe import finalize_mega_moe_weights
-from .model import DeepseekV4DecoderLayer
+from .model import (
+    DeepseekV4DecoderLayer,
+    DeepseekV4ForCausalLM,
+)
 
 logger = init_logger(__name__)
 
@@ -182,8 +185,9 @@ class DSparkDeepseekV4Model(nn.Module):
                 res_mix,
                 residual,
             )
-        if self.layers[-1].use_fused_mhc:
-            hidden_states = self.layers[-1].hc_post(hidden_states, residual, post_mix, res_mix)
+        last_layer = self.layers[-1]
+        if last_layer.use_fused_mhc:
+            hidden_states = last_layer.hc_post(hidden_states, residual, post_mix, res_mix)
         # hc_head reduces the hc copies; return the PRE-norm head hidden
         hidden_states = self.hc_head_op(
             hidden_states,
@@ -223,11 +227,6 @@ def _insert_context_kv(
         swa_2d = swa_cache.view(swa_cache.shape[0], -1)
         torch.ops._C.fused_deepseek_v4_qnorm_rope_kv_rope_quant_insert(
             dummy_q,
-            torch.empty(
-                (n_ctx, attn.padded_heads, attn.head_dim),
-                dtype=kv.dtype,
-                device=kv.device,
-            ),
             kv,
             swa_2d,
             slot_mapping,
@@ -276,6 +275,8 @@ class DSparkDeepseekV4ForCausalLM(nn.Module):
     has_own_lm_head = False
     # Full-vocab draft: draft ids are target ids, no remapping needed.
     draft_id_to_target_id = None
+
+    packed_modules_mapping = DeepseekV4ForCausalLM.packed_modules_mapping
 
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = "") -> None:
         super().__init__()

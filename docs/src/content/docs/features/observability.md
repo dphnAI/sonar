@@ -17,6 +17,11 @@ curl --fail http://localhost:2242/health
 Data-parallel supervisor deployments also provide `/ready` and `/readyz`. Give
 startup probes enough time for model loading, compilation, and graph capture.
 
+The Python `/health_generate` endpoint checks readiness with engine
+responsiveness and, when idle, a dummy forward. Use it for readiness rather
+than liveness; a sleeping engine should not be restarted by that probe.
+See [probe timeouts](/deployment/production/#health-and-readiness).
+
 ## Prometheus metrics
 
 ```bash
@@ -36,6 +41,25 @@ Track these metric groups:
 
 Alert on sustained queue growth and tail latency. A short GPU utilization spike
 does not require an alert.
+
+CPU offload publishes `sonar:kv_offload_cpu_cache_usage_perc` for chunks
+pinned by in-flight transfers, with `_write_usage_perc` and `_read_usage_perc`
+variants. These can fall to zero while the cache remains full.
+`sonar:kv_offload_cpu_cache_resident_perc` measures occupied chunk slots;
+`sonar:kv_offload_cpu_cache_retained_perc` measures the subset kept by leases.
+All divide by `cpu_num_chunks` in `sonar:kv_offload_config_info`, not RSS.
+Clearing entries need not release the allocated pool.
+
+CPU chunk eviction metrics distinguish `ever_used`, residency lifetime,
+idle time before eviction, and time to first demand. A demand is a scheduled
+load, peer fetch, or KVCR pin, even if it later fails. Partial stores and
+cache resets do not count as capacity evictions.
+
+The tiered offload `sonar:kv_offload_tiering_lookup_sync_delay_seconds`
+metric is deprecated. Divide the rates of
+`sonar:kv_offload_tiering_lookup_sync_time_seconds` by
+`sonar:kv_offload_tiering_lookup_keys_queried`, grouped by tier, for mean
+blocking lookup time per key.
 
 ## Request correlation
 
@@ -69,6 +93,20 @@ you compare requests.
 
 Server-side TTFT is not client-side TTFT. Network latency and output buffering
 can increase the time before a client receives its first text.
+
+### Per-request API metrics
+
+Enable `--enable-per-request-metrics` for the response `metrics` object.
+Its TTFT starts at scheduling, unlike the arrival-based completion log.
+`time_to_first_content_token_ms` measures the first engine output batch
+that produces nonempty content, excluding reasoning and tool calls. It is
+streaming-only and can exceed TTFT; non-streaming returns null.
+No content means no observed first-content time. It does not measure the
+final answer across multiple tool turns.
+
+Chat/completion streams return metrics with final usage when requested.
+Responses streams attach them to the final response in
+`response.completed` or `response.incomplete`, not intermediate events.
 
 ## OpenTelemetry traces
 

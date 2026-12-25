@@ -16,7 +16,6 @@ from torch._dynamo.utils import counters
 import sonar.envs as envs
 from sonar.compilation.counter import compilation_counter
 from sonar.config import CompilationConfig, CompilationMode, CUDAGraphMode, PassConfig
-from sonar.utils.torch_utils import is_torch_equal_or_newer
 
 from ...utils import create_new_process_for_each_test, requires_spawn_multiprocessing
 
@@ -26,7 +25,6 @@ MODEL = "microsoft/Phi-tiny-MoE-instruct"
 def _run_sonar(sonar_runner):
     with sonar_runner(
         MODEL,
-        trust_remote_code=False,
         max_model_len=256,
         max_num_batched_tokens=1024,
         load_format="dummy",
@@ -77,8 +75,7 @@ def test_moe_startup(monkeypatch, sonar_runner, fresh_sonar_cache, mega_aot_arti
         num_compiled_artifacts_saved=0,
     ):
         _run_sonar(sonar_runner)
-    mega_aot_active = envs.SONAR_USE_MEGA_AOT_ARTIFACT and is_torch_equal_or_newer("2.10.0")
-    if mega_aot_active:
+    if envs.SONAR_USE_MEGA_AOT_ARTIFACT:
         # MEGA_AOT_ARTIFACT is enabled, so we expect no aot_autograd running on
         # subgraphs.
         assert counters["aot_autograd"]["total"] == 0
@@ -134,8 +131,8 @@ MODEL_SPECS = [
             hf_overrides={"text_config": _SMALL_MOE_OVERRIDES},
             cold_artifacts_saved=4,
             # https://github.com/vllm-project/vllm/issues/38051
-            warm_artifacts_saved=0 if is_torch_equal_or_newer("2.12.0") else 4,
-            warm_artifacts_loaded=4 if is_torch_equal_or_newer("2.12.0") else 0,
+            warm_artifacts_saved=0,
+            warm_artifacts_loaded=4,
         ),
         id="kimi_k2.5",
     ),
@@ -165,7 +162,6 @@ MODEL_SPECS = [
 def _run_model(sonar_runner, spec: ModelStartupSpec):
     with sonar_runner(
         spec.model,
-        trust_remote_code=True,
         max_model_len=256,
         max_num_batched_tokens=1024,
         block_size=64,

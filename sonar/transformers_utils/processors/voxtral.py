@@ -6,7 +6,12 @@ from math import ceil
 import numpy as np
 import torch
 from mistral_common.tokens.tokenizers.audio import AudioEncoder
-from transformers import BatchFeature, ProcessorMixin, SequenceFeatureExtractor, TensorType
+from transformers import (
+    BatchFeature,
+    ProcessorMixin,
+    SequenceFeatureExtractor,
+    TensorType,
+)
 from transformers.audio_utils import AudioInput
 
 from sonar.tokenizers.mistral import MistralTokenizer
@@ -14,7 +19,7 @@ from sonar.tokenizers.mistral import MistralTokenizer
 
 class MistralCommonFeatureExtractor(SequenceFeatureExtractor):
     """Provide a HF-compatible interface for
-    `mistral_common.tokens.tokenizers.multimodal.AudioEncoder`.
+    `mistral_common.tokens.tokenizers.audio.AudioEncoder`.
     """
 
     def __init__(self, audio_encoder: AudioEncoder) -> None:

@@ -9,7 +9,6 @@ from compressed_tensors.quantization import (
     QuantizationArgs,
 )
 
-from sonar.logger import init_logger
 from sonar.model_executor.layers.fused_moe import (
     RoutedExperts,
     SharedExperts,
@@ -45,10 +44,13 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
 )
 from sonar.model_executor.utils import replace_parameter, set_weight_attrs
 
-logger = init_logger(__name__)
-
 
 class CompressedTensorsWNA16MoEMethod(CompressedTensorsMoEMethod):
+    @property
+    def supports_expert_substitution(self) -> bool:
+        # The MXINT4 layout repacks weights and group scales by physical row.
+        return self.num_bits == 4 and self.group_size == 32 and self.symmetric
+
     def __init__(
         self,
         weight_quant: QuantizationArgs,
@@ -351,11 +353,7 @@ class CompressedTensorsWNA16MoEMethod(CompressedTensorsMoEMethod):
             backend=self.wna16_backend,
             routing_tables=layer._expert_routing_tables(),
         )
-
-        if self.wna16_backend == WNA16MoEBackend.ZEN_CPU:
-            # Monolithic experts route inside apply(), so like the unquantized
-            # CPU path they need the router config that only the layer carries.
-            self.moe_kernel.fused_experts.process_weights_after_loading(layer)
+        self.moe_kernel.fused_experts.process_weights_after_loading(layer)
 
     def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
         from sonar.model_executor.layers.fused_moe.experts.cpu_moe import (
@@ -428,7 +426,7 @@ class CompressedTensorsWNA16MoEMethod(CompressedTensorsMoEMethod):
 
         # CPU fused_experts_cpu and the RDNA3 HIP kernel require zero points
         # even for symmetric quant (the oracle synthesizes them).
-        # EMULATION bakes ZP into the dequantized bf16 weights — ZP is None.
+        # EMULATION bakes ZP into the dequantized bf16 weights - ZP is None.
         if (
             not self.symmetric or self.wna16_backend in (WNA16MoEBackend.CPU, WNA16MoEBackend.RDNA3)
         ) and self.wna16_backend != WNA16MoEBackend.EMULATION:
@@ -474,6 +472,7 @@ class CompressedTensorsWNA16MoEMethod(CompressedTensorsMoEMethod):
         x: torch.Tensor,
         router_logits: torch.Tensor,
         input_ids: torch.Tensor | None = None,
+        x_scale: torch.Tensor | None = None,
     ) -> torch.Tensor:
         assert self.is_monolithic
         assert self.moe_kernel is not None
@@ -491,6 +490,7 @@ class CompressedTensorsWNA16MoEMethod(CompressedTensorsMoEMethod):
             e_score_correction_bias=layer.e_score_correction_bias,
             routed_scaling_factor=layer.routed_scaling_factor,
             routing_sink=layer.routing_sink,
+            a1q_scale=x_scale,
         )
 
     def apply(

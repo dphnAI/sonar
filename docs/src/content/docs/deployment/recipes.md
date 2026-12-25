@@ -83,6 +83,23 @@ MiniMax M3 can reuse sparse top-k indices on ROCm with
 `--hf-overrides '{"text_config":{"use_index_cache":true,"index_topk_freq":4}}'`.
 Index sharing is disabled by default.
 
+HY4 Flash and DFly require gfx950 on ROCm; gfx942 is rejected for those paths.
+Use `SONAR_ROCM_USE_AITER=1` and
+`SONAR_ROCM_USE_AITER_TRITON_SPARSE_MLA=1`. The default AITER sparse kernel
+can read incorrect rows when a layer's cache exceeds 4 GiB.
+HY4 Flash accepts `auto`, `bfloat16`, or `fp8_ds_mla` KV with OCP FP8,
+does not support LoRA, and supports PP only on CUDA.
+
+Inkling 2 Small on ROCm requires CDNA3/CDNA4 and an all-MXFP8 expert checkpoint
+such as `thinkingmachines/Inkling-2-Small-MXFP8`. NVFP4 experts are CUDA-only.
+Inkling 2 Mini, LoRA, and routed-expert return are unsupported on ROCm.
+
+On gfx950 with TP and AITER, MuseSpark can opt into
+`--additional-config '{"ulysses_prefill":"full"}'` for token-sharded eager
+steps. It keeps full FP8 QKV/output projection copies on each rank, reducing
+KV capacity, and cannot use LoRA. `output_only` keeps only the output copy.
+Large decode batches can also use this path; it is disabled by default.
+
 ## DeepSeek V4.1 Engram tables
 
 Packed MXFP4 Engram tables are selected by checkpoint metadata and support CPU
@@ -95,6 +112,25 @@ the same fresh `--engram-config.peer_group_store PATH` for every engine.
 `N` is the total GPU count across the engines. This requires CUDA fabric
 handles/IMEX, TP=1, and PP=1. Weight reload is unsupported; restart the whole
 group when any engine restarts.
+
+`peer_group_transport=nvlink` can instead place offloaded shards in Grace
+Extended GPU Memory. This needs host NUMA VMM support and sufficient Grace
+memory in addition to IMEX. `peer_group_transport=rdma` gathers from host
+or HBM shards through mlx5 devices; use a trusted network because peers
+exchange memory keys. Host-shard peers on one node must share a user and
+PID namespace. `peer_group_rdma_inflight` defaults to eight and limits
+prefill-sized gathers when engines step independently.
+
+Qwen3.8-Flash-Next-FP8 can use this pool with `peer_group_fetch=sync`.
+Keep `disk_offload` and `embedding_across_dp` false. Use a full checkpoint,
+not `ipc_cache` or `sharded_state`; weight updates require group restart.
+Without UVA on NVIDIA, Qwen4Exp can stage rows from host memory per step,
+but each DP replica then holds its own table.
+
+`SONAR_ROCM_ENGRAM_HIP_VMM=1` opts into HIP VMM shared host tables.
+Leave it off on affected amdgpu drivers: allocated host memory can remain
+unreclaimable after process exit until reboot
+([ROCm issue](https://github.com/ROCm/rocm-systems/issues/13573)).
 
 ## Jetson Thor
 
@@ -118,3 +154,32 @@ SONAR_TARGET_DEVICE=cpu sonar serve SMALL_MODEL \
 
 Set `SONAR_CPU_KVCACHE_SPACE` to a conservative GiB value. CPU serving is
 useful for functional tests and low-rate workloads.
+
+With `SONAR_CPU_OMP_THREADS_BIND=nobind`, `OMP_NUM_THREADS` controls the
+OpenMP thread count. With binding enabled and Intel OpenMP preloaded, Sonar
+sets worker affinity and defaults `KMP_BLOCKTIME=5` and `KMP_TPAUSE=0`.
+Explicit values for the latter two are preserved.
+
+## Nemotron Labs Diffusion
+
+These checkpoints use masked block diffusion by default. Set
+`--diffusion-config` for `canvas_length`, `selection_policy`, and
+`confidence_threshold` model options. Request temperature still applies.
+For ordinary autoregressive generation from the same checkpoint, use
+`--hf-overrides '{"ar_mode":true}'`.
+
+## Alpamayo 2 Edge
+
+`nvidia/Alpamayo2-Edge` serves visual reasoning and meta-actions, not the
+trajectory expert. For pre-resized driving cameras, set
+`--mm-processor-kwargs '{"do_resize":false}'`; per-request overrides require
+`--trust-request-mm-kwargs`. To stop after meta-actions, supply the token ID
+of `<|traj_future_start|>` in `stop_token_ids`. Follow the checkpoint's
+reference prompt; routine scenes may produce `<NOMINAL>`.
+
+## Intel XPU
+
+Qwen3.5 uses eager execution on XPU. MoE decode fusion is opt-in; use the
+configuration and deployment restrictions in
+`sonar/models/qwen3_5/xpu/specialized_decode/README.md` rather than CUDA
+tuning flags.

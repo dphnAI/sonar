@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from dataclasses import dataclass, field
-from typing import Any, ClassVar, cast
+from typing import Any, ClassVar
 
 import torch
 from transformers import DeepseekV4Config
@@ -36,10 +36,10 @@ from sonar.v1.attention.backends.mla.compressor_utils import (
 from sonar.v1.attention.backends.utils import split_decodes_and_prefills
 from sonar.v1.attention.ops.flashmla import FlashMLASchedMeta, get_mla_metadata
 from sonar.v1.attention.ops.metadata import compute_token_to_req_indices
+from sonar.v1.core.single_type_kv_cache_manager import SlidingWindowManager
 from sonar.v1.kv_cache_interface import (
-    KVCacheSpec,
+    KVCacheLayerConfig,
     MLAAttentionSpec,
-    SlidingWindowMLASpec,
     get_kv_quant_mode,
 )
 
@@ -114,7 +114,7 @@ class DeepseekV4SWACache(torch.nn.Module, AttentionLayerBase):
         # [B, H=1, N, C] -> [B, N, C]
         self.kv_cache = kv_cache.squeeze(1)
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec:
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
         # fp8_ds_mla's UE8M0 paged layout rounds its page up to the decode
         # kernel's TMA stride; contiguous bf16/fp8 cache uses the natural
         # element-size page.
@@ -122,14 +122,12 @@ class DeepseekV4SWACache(torch.nn.Module, AttentionLayerBase):
             "fp8_ds_mla",
             "nvfp4_ds_mla",
         )
-        return SlidingWindowMLASpec(
-            bounded_replay=self.bounded_replay,
+        spec = MLAAttentionSpec(
             block_size=self.block_size,
             num_kv_heads=1,
             max_tp_shards=1,
             head_size=self.head_dim,
             dtype=self.dtype,
-            sliding_window=self.window_size,
             cache_dtype_str=self.cache_config.cache_dtype,
             state_content_bytes=(self.packed_bytes_per_token if uses_fp8_ds_mla_layout else None),
             # Packed page alignment; 512B for FlashInfer sparse (#44577).
@@ -137,6 +135,9 @@ class DeepseekV4SWACache(torch.nn.Module, AttentionLayerBase):
             block_stride_alignment=(self.packed_block_stride_alignment if uses_fp8_ds_mla_layout else None),
             model_version="deepseek_v4",
             kv_quant_mode=get_kv_quant_mode(self.cache_config.cache_dtype),
+        )
+        return SlidingWindowManager.layer_config(
+            spec, sliding_window=self.window_size, bounded_replay=self.bounded_replay
         )
 
     def forward(self): ...
@@ -216,6 +217,8 @@ class DeepseekSparseSWAMetadata:
     # PCP cache writes use the gathered slots; queries use rank-local slots.
     cache_slot_mapping: torch.Tensor | None = None
     cache_positions: torch.Tensor | None = None
+    # See CommonAttentionMetadata.pcp_partitioned.
+    pcp_partitioned: bool = False
 
     # Number of decode/prefill requests/tokens (batch is reordered: decodes first)
     num_decodes: int = 0
@@ -335,14 +338,16 @@ class DeepseekSparseSWAMetadata:
 
 
 class ComputePrefillMetadataKernel(SonarTritonJitKernel["ComputePrefillMetadataKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         block_size: int
 
     @staticmethod
     @triton.jit(do_not_specialize=["num_prefills", "num_decodes", "window_size"])
     def kernel(
+        # Outputs
         prefill_gather_lens_ptr,
+        # Inputs
         seq_lens_ptr,
         query_start_loc_ptr,
         replay_start_ptr,
@@ -354,6 +359,9 @@ class ComputePrefillMetadataKernel(SonarTritonJitKernel["ComputePrefillMetadataK
         """Compute prefill gather_lens in a single pass."""
         offset = tl.arange(0, BLOCK_SIZE)
         mask = offset < num_prefills
+        # SM12x + Triton 3.6 raises IMA on out-of-bounds address arithmetic for
+        # masked-off lanes even though the load mask gates the actual read, so
+        # clamp the offset. Caller guarantees num_prefills > 0.
         safe_offset = tl.minimum(offset, num_prefills - 1)
 
         seq_len = tl.load(seq_lens_ptr + num_decodes + safe_offset, mask=mask)
@@ -369,7 +377,7 @@ class ComputePrefillMetadataKernel(SonarTritonJitKernel["ComputePrefillMetadataK
 
         tl.store(prefill_gather_lens_ptr + offset, gather_len, mask=mask)
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         num_prefills: int,
@@ -439,8 +447,8 @@ class DeepseekSparseSWAMetadataBuilder(AttentionMetadataBuilder):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        assert isinstance(self.kv_cache_spec, SlidingWindowMLASpec | MLAAttentionSpec)
-        mla_spec = cast(SlidingWindowMLASpec | MLAAttentionSpec, self.kv_cache_spec)
+        assert isinstance(self.kv_cache_spec, MLAAttentionSpec)
+        mla_spec = self.kv_cache_spec
         self.head_size = mla_spec.head_size  # Already considered quantization.
         assert isinstance(mla_spec.tokens_per_state, int)
         self.compress_ratio = mla_spec.tokens_per_state
@@ -583,7 +591,9 @@ class DeepseekSparseSWAMetadataBuilder(AttentionMetadataBuilder):
 
         # Split into decode and prefill portions using configurable threshold
         (num_decodes, num_prefills, num_decode_tokens, num_prefill_tokens) = split_decodes_and_prefills(
-            common_attn_metadata, decode_threshold=self.decode_threshold
+            common_attn_metadata,
+            decode_threshold=self.decode_threshold,
+            treat_short_extends_as_decodes=(not common_attn_metadata.pcp_partitioned),
         )
 
         # NOTE: Ensure all metadata tensors maintain fixed memory addresses
@@ -716,6 +726,7 @@ class DeepseekSparseSWAMetadataBuilder(AttentionMetadataBuilder):
             query_start_loc_cpu=query_start_loc_cpu,
             block_table=block_table,
             slot_mapping=slot_mapping,
+            pcp_partitioned=common_attn_metadata.pcp_partitioned,
             is_valid_token=is_valid_token,
             token_to_req_indices=token_to_req_indices,
             decode_swa_indices=decode_swa_indices[:num_decode_tokens],
@@ -1076,7 +1087,7 @@ def _compute_swa_indices_and_lens_kernel(
 
 
 class ComputeSWAIndicesAndLensKernel(SonarTritonJitKernel["ComputeSWAIndicesAndLensKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         window_size: int
         index_width: int
@@ -1086,7 +1097,7 @@ class ComputeSWAIndicesAndLensKernel(SonarTritonJitKernel["ComputeSWAIndicesAndL
 
     kernel = staticmethod(_compute_swa_indices_and_lens_kernel)
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         **compile_key_fields: int,
     ) -> CompileKey:
@@ -1170,7 +1181,7 @@ class ComputeSWAIndicesAndLensKernel(SonarTritonJitKernel["ComputeSWAIndicesAndL
 
 
 class ComputeDSparkNoncausalSWAIndicesKernel(SonarTritonJitKernel["ComputeDSparkNoncausalSWAIndicesKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         window_size: int
         index_width: int
@@ -1256,7 +1267,7 @@ class ComputeDSparkNoncausalSWAIndicesKernel(SonarTritonJitKernel["ComputeDSpark
                 mask=offset < index_width,
             )
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         window_size: int,

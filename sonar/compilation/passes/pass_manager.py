@@ -30,7 +30,10 @@ if rocm_aiter_ops.is_enabled() or rocm_aiter_ops.is_rdna_aiter_enabled():
     )
 
 if current_platform.is_cuda_alike() or current_platform.is_xpu():
-    from .fusion.add_rms_fusion import AddRMSNormFusionPass, RMSNormReshapeFusionPass
+    from .fusion.add_rms_fusion import (
+        AddRMSNormFusionPass,
+        RMSNormReshapeFusionPass,
+    )
     from .fusion.qk_norm_rope_fusion import QKNormRoPEFusionPass
     from .utility.split_coalescing import SplitCoalescingPass
 
@@ -93,8 +96,7 @@ def with_pattern_match_debug(fn: Callable[P, R]) -> Callable[P, R]:
 class PostGradPassManager(CustomGraphPass):  # type: ignore[misc]
     """The pass manager for post-grad passes.
     It handles configuration, adding custom passes, and running passes.
-    It supports uuid for the Inductor code cache. That includes torch<2.6
-    support using pickling (in .inductor_pass.CustomGraphPass).
+    It supports uuid for the Inductor code cache.
 
     The order of the post-grad post-passes is:
     1. passes (constructor parameter)
@@ -128,6 +130,12 @@ class PostGradPassManager(CustomGraphPass):  # type: ignore[misc]
         # DCE handles mutating ops correctly as well.
         self.ir_lowering(graph)
         SonarInductorPass.dump_prefix += 1
+        if self.post_lowering_noop_elimination is not None:
+            # Lowered impls add reshapes that can cancel out the caller's
+            # (e.g. RoPE's per-head view after QK-norm); left in place, they
+            # block Inductor fusions.
+            self.post_lowering_noop_elimination(graph)
+            SonarInductorPass.dump_prefix += 1
         self.clone_elimination(graph)
         SonarInductorPass.dump_prefix += 1
 
@@ -172,10 +180,14 @@ class PostGradPassManager(CustomGraphPass):  # type: ignore[misc]
             if self.pass_config.fuse_allreduce_rms:
                 if rocm_aiter_ops.is_enabled():
                     self.passes += [RocmAiterAllReduceFusionPass(config)]
-                else:
+                elif current_platform.is_cuda():
                     self.passes += [AllReduceFusionPass(config)]
+                else:
+                    logger.warning_once("Skipping all-reduce RMSNorm fusion: requires CUDA or ROCm with AITER enabled.")
 
             if enable_transformers_norm_canonicalization:
+                # Let AR+RMS match before moving output reshapes ahead of the
+                # remaining RMSNorms, exposing them to RMS+Quant fusion.
                 self.passes += [RMSNormReshapeFusionPass(config)]
 
             if self.pass_config.fuse_norm_quant:
@@ -215,14 +227,6 @@ class PostGradPassManager(CustomGraphPass):  # type: ignore[misc]
                     "MuseGlimmerForConditionalGeneration",
                 }
             )
-            if self.pass_config.fuse_mla_dual_rms_norm and rocm_aiter_ops.is_enabled():
-                self.passes += [MLADualRMSNormFusionPass(config)]
-
-            if self.pass_config.fuse_rope_kvcache:
-                self.passes += [SplitCoalescingPass(config)]
-                self.passes += [ScatterSplitReplacementPass(config)]
-                self.passes += [RopeKVCacheFusionPass(config)]
-
             if self.pass_config.fuse_qk_norm_rope_kvcache or muse_qk_rope_cache:
                 self.passes += [SplitCoalescingPass(config)]
                 self.passes += [ScatterSplitReplacementPass(config)]
@@ -230,6 +234,14 @@ class PostGradPassManager(CustomGraphPass):  # type: ignore[misc]
                     self.passes += [MuseGlimmerQkRopeCacheFusionPass(config)]
                 if self.pass_config.fuse_qk_norm_rope_kvcache:
                     self.passes += [QkNormRopeKvCacheFusionPass(config)]
+
+            if self.pass_config.fuse_mla_dual_rms_norm and rocm_aiter_ops.is_enabled():
+                self.passes += [MLADualRMSNormFusionPass(config)]
+
+            if self.pass_config.fuse_rope_kvcache:
+                self.passes += [SplitCoalescingPass(config)]
+                self.passes += [ScatterSplitReplacementPass(config)]
+                self.passes += [RopeKVCacheFusionPass(config)]
 
             if self.pass_config.fuse_rope_kvcache_cat_mla:
                 self.passes += [MLARoPEKVCacheCatFusionPass(config)]
@@ -243,6 +255,9 @@ class PostGradPassManager(CustomGraphPass):  # type: ignore[misc]
                 self.passes += [QKNormRoPEFusionPass(config)]
 
             self.ir_lowering = SonarIRLoweringPass(config)
+            self.post_lowering_noop_elimination: NoOpEliminationPass | None = None
+            if self.pass_config.eliminate_noops:
+                self.post_lowering_noop_elimination = NoOpEliminationPass(config, graph_may_mutate=True)
             self.clone_elimination = UnsafeCloneEliminationPass(config)
             self.post_cleanup = PostCleanupPass(config)
             self.fix_functionalization = FixFunctionalizationPass(config)
@@ -264,6 +279,8 @@ class PostGradPassManager(CustomGraphPass):  # type: ignore[misc]
 
         passes.append(self.post_cleanup.uuid())
         passes.append(self.ir_lowering.uuid())
+        if self.post_lowering_noop_elimination is not None:
+            passes.append(self.post_lowering_noop_elimination.uuid())
         passes.append(self.clone_elimination.uuid())
         passes.append(self.post_cleanup.uuid())
         passes.append(self.fix_functionalization.uuid())

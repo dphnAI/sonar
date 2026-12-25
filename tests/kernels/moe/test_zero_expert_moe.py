@@ -20,10 +20,12 @@ from sonar.model_executor.layers.fused_moe.router.zero_expert_router import (
     ZeroExpertRouter,
 )
 from sonar.v1.worker.workspace import init_workspace_manager
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 
 @pytest.fixture
-def zero_expert_moe(dist_init, default_sonar_config):
+@override_parallel_groups(SingleRankGroup())
+def zero_expert_moe(default_sonar_config):
     """Create a FusedMoEFactory layer with zero experts."""
     num_experts = 4
     top_k = 2

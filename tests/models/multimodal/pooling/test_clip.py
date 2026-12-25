@@ -30,12 +30,23 @@ def _run_test(
     model: str,
     *,
     dtype: str,
+    mm_device_do_normalize: bool,
 ) -> None:
     # NOTE: take care of the order. run Sonar first, and then run HF.
     # Sonar needs a fresh new process without cuda initialization.
     # if we run HF first, the cuda initialization will be done and it
     # will hurt multiprocessing backend with fork method (the default method).
-    with sonar_runner(model, runner="pooling", dtype=dtype, enforce_eager=True, max_model_len=77) as sonar_model:
+    with sonar_runner(
+        model,
+        runner="pooling",
+        dtype=dtype,
+        enforce_eager=True,
+        max_model_len=77,
+        mm_device_do_normalize=mm_device_do_normalize,
+    ) as sonar_model:
+        mm_config = sonar_model.llm.llm_engine.model_config.multimodal_config
+        assert mm_config.mm_device_do_normalize == mm_device_do_normalize
+
         sonar_outputs_per_case = [
             sonar_model.embed(input_texts, images=input_images) for input_texts, input_images in input_cases
         ]
@@ -110,12 +121,14 @@ def _run_test(
 
 @pytest.mark.parametrize("model", MODELS)
 @pytest.mark.parametrize("dtype", ["float"])
+@pytest.mark.parametrize("mm_device_do_normalize", [True, False])
 def test_models(
     hf_runner,
     sonar_runner,
     image_assets,
     model: str,
     dtype: str,
+    mm_device_do_normalize: bool,
 ) -> None:
     text_images = [None] * len(HF_TEXT_PROMPTS)
     images = [asset.pil_image for asset in image_assets]
@@ -131,4 +144,5 @@ def test_models(
         input_cases,
         model,
         dtype=dtype,
+        mm_device_do_normalize=mm_device_do_normalize,
     )

@@ -1,24 +1,23 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Tests whether bitsandbytes computation is enabled correctly.
-
-Run `pytest tests/models/quantization/test_bitsandbytes.py`.
-"""
-
-import types
-from unittest.mock import MagicMock, patch
+"""End-to-end tests for external BitsAndBytes plugins registered with Sonar."""
 
 import pytest
 from packaging.version import Version
 from transformers import BitsAndBytesConfig
 from transformers import __version__ as TRANSFORMERS_VERSION
 
-from sonar.model_executor.model_loader import bitsandbytes_loader as bnb
+from sonar.model_executor.layers.quantization import QUANTIZATION_METHODS
 from sonar.platforms import current_platform
+from sonar.plugins import load_general_plugins
 from tests.quantization.utils import is_quant_method_supported
 
 from ...utils import compare_two_settings, multi_gpu_test
 from ..utils import check_embeddings_close, check_logprobs_close
+
+load_general_plugins()
+if "bitsandbytes" not in QUANTIZATION_METHODS:
+    pytest.skip("No BitsAndBytes plugin registered with Sonar", allow_module_level=True)
 
 if current_platform.is_rocm():
     from sonar.platforms.rocm import on_cdna
@@ -280,25 +279,3 @@ def validate_generated_texts(
             f"HF Output: '{hf_str}'\n"
             f"Sonar Output: '{sonar_str}'"
         )
-
-
-def test_bitsandbytes_passes_revision_by_name():
-    # revision must reach download_safetensors_index_file_from_hf as the
-    # ``revision`` keyword, not a positional slot.
-    fake_self = types.SimpleNamespace(
-        load_config=types.SimpleNamespace(download_dir="/cache"),
-        _get_weight_files=MagicMock(return_value=("/folder", ["/folder/model.safetensors"], "*.safetensors")),
-    )
-    with (
-        patch.object(bnb, "download_safetensors_index_file_from_hf") as mock_idx,
-        patch.object(
-            bnb,
-            "filter_duplicate_safetensors_files",
-            return_value=["/folder/model.safetensors"],
-        ),
-    ):
-        bnb.BitsAndBytesModelLoader._prepare_weights(fake_self, "org/model", "myrev")  # type: ignore[arg-type]
-
-    mock_idx.assert_called_once()
-    assert mock_idx.call_args.kwargs.get("revision") == "myrev"
-    assert "myrev" not in mock_idx.call_args.args

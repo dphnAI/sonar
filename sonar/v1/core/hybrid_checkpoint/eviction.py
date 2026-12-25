@@ -39,7 +39,7 @@ from sonar.v1.core.kv_cache_utils import (
     get_group_id,
     make_block_hash_with_group_id,
 )
-from sonar.v1.kv_cache_interface import MambaSpec
+from sonar.v1.core.single_type_kv_cache_manager import MambaManager
 
 if TYPE_CHECKING:
     from sonar.v1.core.kv_cache_coordinator import KVCacheCoordinator
@@ -116,7 +116,7 @@ class GreedyDualSizeEviction:
         self.block_size = coordinator.scheduler_block_size
         self.hashes_per_block = self.block_size // self.pool.hash_block_size
         groups = coordinator.kv_cache_config.kv_cache_groups
-        self.mamba = tuple(i for i, g in enumerate(groups) if isinstance(g.kv_cache_spec, MambaSpec))
+        self.mamba = tuple(i for i, g in enumerate(groups) if issubclass(g.manager_cls, MambaManager))
         self.every = tuple(range(len(groups)))
         self.page_groups = tuple(i for i in self.every if i not in self.mamba)
         self.clock = 0.0

@@ -9,7 +9,12 @@ import stat
 import sys
 import tempfile
 from argparse import Namespace
-from collections.abc import AsyncIterable, AsyncIterator, Awaitable, Callable
+from collections.abc import (
+    AsyncGenerator,
+    AsyncIterable,
+    Awaitable,
+    Callable,
+)
 from http import HTTPStatus
 from io import BytesIO, StringIO
 from pathlib import Path
@@ -17,7 +22,7 @@ from typing import IO, Any, NoReturn, TypeAlias, TypedDict
 from urllib.parse import urlparse
 
 import aiohttp
-import orjson
+import meteorjson
 import pybase64 as base64
 import pydantic
 import torch
@@ -253,8 +258,8 @@ class BatchRequestOutput(OpenAIBaseModel):
         if self._raw_body is None:
             return self.model_dump_json()
         line = self.model_dump(mode="json")
-        line["response"]["body"] = orjson.Fragment(self._raw_body)
-        return orjson.dumps(line).decode()
+        line["response"]["body"] = meteorjson.Fragment(self._raw_body)
+        return meteorjson.dumps(line).decode()
 
 
 @config
@@ -387,7 +392,7 @@ def staging_file(tmp_dir: str | None, prefix: str) -> IO[str]:
 
 
 @contextlib.asynccontextmanager
-async def open_batch_input(path_or_url: str, tmp_dir: str | None) -> AsyncIterator[IO[str]]:
+async def open_batch_input(path_or_url: str, tmp_dir: str | None) -> AsyncGenerator[IO[str]]:
     """Yield the batch as a seekable text file, so it can be read twice.
 
     A non-seekable source is staged via `staging_file`. A URL is downloaded to
@@ -484,7 +489,7 @@ async def upload_data(output_url: str, data_or_file: str | bytes, from_file: boo
 
 
 @contextlib.asynccontextmanager
-async def batch_output_writer(path_or_url: str, output_tmp_dir: str | None) -> AsyncIterator[IO[str]]:
+async def batch_output_writer(path_or_url: str, output_tmp_dir: str | None) -> AsyncGenerator[IO[str]]:
     """Yield a file that receives responses in input order.
 
     A local file holds the responses for a prefix of the input if the run

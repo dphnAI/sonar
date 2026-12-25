@@ -3,7 +3,7 @@
 
 from abc import abstractmethod
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Annotated, Literal, Protocol, TypeAlias, TypeVar
+from typing import Annotated, Literal, Protocol, TypeAlias, TypeVar, cast
 
 import torch
 import torch.nn as nn
@@ -22,6 +22,7 @@ from sonar.config import SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.inputs import MultiModalDataDict
 from sonar.model_executor.layers.activation import get_act_fn
+from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from sonar.model_executor.layers.linear import ColumnParallelLinear, RowParallelLinear
 from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.multimodal import MULTIMODAL_REGISTRY
@@ -309,6 +310,17 @@ class PixtralHFProcessingInfo(BaseLlavaProcessingInfo):
     def get_hf_processor(self, **kwargs: object):
         return self.ctx.get_hf_processor(PixtralProcessor, **kwargs)
 
+    def get_vision_encoder_info(
+        self,
+        mm_processor_kwargs: Mapping[str, object] | None = None,
+    ) -> PixtralHFEncoderInfo:
+        size = self.get_hf_processor().image_processor.size
+        merged_mm_kwargs = self._merge_and_resolve_mm_processor_kwargs(mm_processor_kwargs or {})
+        if override_size := merged_mm_kwargs.get("images_kwargs", {}).get("size"):
+            size = size | override_size
+
+        return PixtralHFEncoderInfo(self.get_hf_config(), size["longest_edge"])
+
 
 class PixtralHFMultiModalProcessor(BaseMultiModalProcessor[PixtralHFProcessingInfo]):
     def _get_hf_mm_text(self, mm_counts: Mapping[str, int]) -> str:
@@ -361,7 +373,7 @@ class PixtralHFMultiModalProcessor(BaseMultiModalProcessor[PixtralHFProcessingIn
 
         assert isinstance(hf_config.vision_config, PixtralVisionConfig)
         assert isinstance(hf_config, LlavaConfig)
-        encoder_info = PixtralHFEncoderInfo(hf_config)
+        encoder_info = self.info.get_vision_encoder_info(hf_processor_mm_kwargs)
 
         def get_replacement(item_idx: int):
             images = mm_items.get_items("image", ImageProcessorItems)
@@ -401,16 +413,17 @@ def _build_llava_or_pixtral_hf_processor(
     info: _I,
     dummy_inputs: BaseDummyInputsBuilder[_I],
 ) -> BaseMultiModalProcessor:
+    # The registry constructs the builder with this same info instance.
     if isinstance(info, PixtralHFProcessingInfo):
         return PixtralHFMultiModalProcessor(
             info,
-            dummy_inputs,  # type: ignore
+            cast(BaseDummyInputsBuilder[PixtralHFProcessingInfo], dummy_inputs),
         )
 
     if isinstance(info, LlavaProcessingInfo):
         return LlavaMultiModalProcessor(
             info,
-            dummy_inputs,  # type: ignore
+            cast(BaseDummyInputsBuilder[LlavaProcessingInfo], dummy_inputs),
         )
 
     raise NotImplementedError(type(info))
@@ -439,6 +452,7 @@ def init_vision_tower_for_llava(
     hf_config: LlavaLikeConfig,
     quant_config: QuantizationConfig | None,
     *,
+    pixtral_input_norm: nn.Module | None = None,
     require_post_norm: bool | None = None,
     prefix: str = "",
 ) -> CLIPVisionModel | SiglipVisionModel | PixtralHFVisionModel:
@@ -467,6 +481,7 @@ def init_vision_tower_for_llava(
         return PixtralHFVisionModel(
             vision_config,
             quant_config=quant_config,
+            input_norm=pixtral_input_norm,
             num_hidden_layers_override=num_hidden_layers,
             require_post_norm=require_post_norm,
             prefix=prefix,
@@ -505,6 +520,7 @@ class LlavaForConditionalGeneration(
     )
 
     supports_tower_connector_lora = True
+    supports_mm_device_do_normalize = True
 
     @classmethod
     def get_placeholder_str(cls, modality: str, i: int) -> str | None:
@@ -535,10 +551,13 @@ class LlavaForConditionalGeneration(
         if config.projector_hidden_act is None and config.vision_config.hidden_act == "gelu":
             config.projector_hidden_act = "gelu"
 
+        is_pixtral = config.vision_config.model_type == "pixtral"
         with self._mark_tower_model(sonar_config, "image"):
+            self.input_norm = build_mm_input_norm(sonar_config.model_config, layout="pcl" if is_pixtral else "bchw")
             self.vision_tower = init_vision_tower_for_llava(
                 config,
                 quant_config=quant_config,
+                pixtral_input_norm=self.input_norm if is_pixtral else None,
                 require_post_norm=False,
                 prefix=maybe_prefix(prefix, "vision_tower"),
             )
@@ -609,6 +628,8 @@ class LlavaForConditionalGeneration(
         inputs: LlavaImagePixelInputs | PixtralHFImagePixelInputs,
     ) -> torch.Tensor | tuple[torch.Tensor, ...]:
         pixel_values = inputs["pixel_values"]
+        if inputs["type"] == "pixel_values":
+            pixel_values = self.input_norm(pixel_values, self.vision_tower.dtype)
 
         return self._image_pixels_to_features(self.vision_tower, pixel_values)
 
@@ -720,4 +741,13 @@ class LlavaForConditionalGeneration(
         num_mm_embeds: int,
     ) -> tuple[int, int | None]:
         del modality, mm_kwargs
+        if isinstance(self.config.vision_config, CLIPVisionConfig):
+            encoder_info = get_vision_encoder_info(self.config)
+            image_size = encoder_info.get_image_size()
+            num_vision_tokens = encoder_info.get_num_image_tokens(image_width=image_size, image_height=image_size)
+            num_selected_tokens = get_num_selected_vision_tokens(
+                num_vision_tokens, self.config.vision_feature_select_strategy
+            )
+            num_images = num_mm_embeds // num_selected_tokens
+            return num_images * num_vision_tokens, num_mm_embeds
         return num_mm_embeds, num_mm_embeds

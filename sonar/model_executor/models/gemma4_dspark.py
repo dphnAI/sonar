@@ -12,7 +12,7 @@ from sonar import _custom_ops as ops
 from sonar.compilation.decorators import support_torch_compile
 from sonar.config import CacheConfig, SonarConfig, get_current_sonar_config
 from sonar.model_executor.layers.layernorm import RMSNorm
-from sonar.model_executor.layers.linear import ColumnParallelLinear, ReplicatedLinear
+from sonar.model_executor.layers.linear import ColumnParallelLinear
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
 from sonar.model_executor.layers.quantization import QuantizationConfig
 from sonar.model_executor.layers.vocab_parallel_embedding import (
@@ -27,13 +27,14 @@ from .qwen3_dflash import (
     DFlashQwen3Model,
     _dflash_layer_causal,
     _reads_raw_weights,
+    dflash_context_fc,
 )
 from .qwen3_dspark import (
     DSparkConfidenceHead,
     DSparkMarkovHead,
     Qwen3DSparkForCausalLM,
 )
-from .utils import extract_layer_index, get_draft_quant_config, maybe_prefix
+from .utils import extract_layer_index, maybe_prefix
 
 
 class Gemma4DSparkAttention(Gemma4MTPAttention):
@@ -65,7 +66,6 @@ class Gemma4DSparkAttention(Gemma4MTPAttention):
             attn_logits_soft_cap=getattr(config, "attn_logit_softcapping", None),
             prefix=prefix,
         )
-        self.is_kv_shared_layer = False
         self.causal = _dflash_layer_causal(config, layer_idx)
         self.kv_size = self.num_kv_heads * self.head_dim
         attn_bias = getattr(config, "attention_bias", False)
@@ -158,7 +158,7 @@ class Gemma4DSparkModel(DFlashQwen3Model):
         self.target_layer_ids = tuple(getattr(config, "dspark_target_layer_ids", None) or config.target_layer_ids)
         current_sonar_config = get_current_sonar_config()
         cache_config = current_sonar_config.cache_config
-        quant_config = get_draft_quant_config(sonar_config)
+        quant_config = current_sonar_config.quant_config
 
         self.embed_tokens = VocabParallelEmbedding(
             config.vocab_size,
@@ -170,13 +170,11 @@ class Gemma4DSparkModel(DFlashQwen3Model):
             torch.tensor(config.hidden_size**0.5, dtype=sonar_config.model_config.dtype),
             persistent=False,
         )
-        self.fc = ReplicatedLinear(
+        self.fc = dflash_context_fc(
             config.hidden_size * len(self.target_layer_ids),
             config.hidden_size,
-            bias=False,
-            return_bias=False,
-            quant_config=quant_config,
-            prefix=maybe_prefix(prefix, "fc"),
+            quant_config,
+            maybe_prefix(prefix, "fc"),
         )
         self.hidden_norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.layers = nn.ModuleList(
@@ -226,7 +224,6 @@ class Gemma4DSparkModel(DFlashQwen3Model):
         self._kv_size = attn0.kv_size
         self._head_dim = attn0.head_dim
         self._num_kv_heads = attn0.num_kv_heads
-        self._dcp_kv_replicas = getattr(attn0, "dcp_kv_replicas", 1)
         self._rms_norm_eps = attn0.q_norm.variance_epsilon
         self._attn_layers = [layer.self_attn.attn for layer in self.layers]
 
@@ -296,7 +293,6 @@ class Gemma4DSparkModel(DFlashQwen3Model):
 class Gemma4DSparkForCausalLM(Qwen3DSparkForCausalLM):
     """Gemma4 DSpark speculator over a self-contained draft checkpoint."""
 
-    dspark_shares_target_embeddings = False
     packed_modules_mapping = {"gate_up_proj": ["gate_proj", "up_proj"]}
 
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = "") -> None:

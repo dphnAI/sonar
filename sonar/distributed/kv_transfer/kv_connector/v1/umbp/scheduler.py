@@ -5,8 +5,9 @@
 from __future__ import annotations
 
 import logging
+import math
 import time
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Mapping, Sequence
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field, replace
 from functools import lru_cache
@@ -15,7 +16,7 @@ from typing import Any, cast
 
 from sonar.config import SonarConfig
 from sonar.distributed.kv_events import BlockRemoved, BlockStored, KVCacheEventType
-from sonar.distributed.kv_transfer.kv_connector.v1.base import KVConnectorMetadata
+from sonar.distributed.kv_transfer.kv_connector.v1.base import KVLoadRange
 from sonar.logger import init_logger
 from sonar.utils.math_utils import cdiv
 from sonar.v1.attention.backends.utils import NULL_BLOCK_ID
@@ -24,30 +25,36 @@ from sonar.v1.core.kv_cache_coordinator import (
     get_kv_cache_coordinator,
     replay_boundaries,
 )
-from sonar.v1.core.kv_cache_manager import KVCacheBlocks
+from sonar.v1.core.kv_cache_manager import (
+    BlockHashInfo,
+    KVCacheBlocks,
+    KVCacheManager,
+)
 from sonar.v1.core.kv_cache_utils import (
     BlockHash,
     BlockHashWithGroupId,
     KVCacheBlock,
     get_block_hash,
     get_group_id,
+    is_mamba_group,
+    is_mamba_prefix_caching_group,
     make_block_hash_with_group_id,
     maybe_convert_block_hash,
     resolve_dcp_kv_block_size,
     resolve_kv_cache_block_sizes,
 )
-from sonar.v1.core.sched.output import SchedulerOutput
-from sonar.v1.kv_cache_interface import (
-    FullAttentionSpec,
-    KVCacheConfig,
-    KVCacheSpec,
-    MambaSpec,
-    SlidingWindowSpec,
-    SparseCacheRole,
-    UniformTypeKVCacheSpecs,
-    iter_layer_specs,
+from sonar.v1.core.sched.output import KVConnectorBlockState, SchedulerOutput
+from sonar.v1.core.single_type_kv_cache_manager import (
+    FullAttentionManager,
+    MambaManager,
+    SlidingWindowManager,
 )
-from sonar.v1.kv_cache_spec_registry import KVCacheSpecRegistry
+from sonar.v1.kv_cache_interface import (
+    KVCacheConfig,
+    MambaSpec,
+    SparseCacheRole,
+    prefix_lookup_groups,
+)
 from sonar.v1.outputs import KVConnectorOutput
 from sonar.v1.request import Request
 
@@ -93,31 +100,7 @@ def _decode_lazy_block_hash(
     return group_id, block_hash, codec.key(block_hash, group_id)
 
 
-def _free_to_cached_front(pool: BlockPool, block_ids: Sequence[int]) -> None:
-    """Free blocks so they are the first cached blocks the pool evicts.
-
-    Core keeps uncached blocks at the front of the free queue, to be reused
-    first. `evict_first` alone would put these blocks ahead of them and drop a
-    prefix-cache hit while empty blocks are still free.
-    """
-    queue = pool.free_block_queue
-    uncached = 0
-    for block in queue.iter_blocks_after(None):
-        if block.block_hash is not None:
-            break
-        uncached += 1
-    front = queue.popleft_n(uncached)
-    pool.free_blocks((pool.blocks[block_id] for block_id in block_ids), evict_first=True)
-    queue.prepend_n(front)
-
-
-def _unwrap_store_spec(spec: KVCacheSpec) -> KVCacheSpec:
-    if isinstance(spec, UniformTypeKVCacheSpecs):
-        return next(iter(spec.kv_cache_specs.values()))
-    return spec
-
-
-@dataclass
+@dataclass(slots=True)
 class _StoreEvent:
     plan_groups: tuple[Sequence[BlockTransferPlan], ...]
     result: StoreEventResult = field(default_factory=StoreEventResult)
@@ -146,37 +129,42 @@ class _StoreEvent:
                 yield from (plan.block_id for plan in plans)
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _LookupContext:
     request: Request
     local_tokens: int
     num_tokens: int
     hashes: tuple[bytes, ...]
+    full_only: bool
     objects: dict[int, list[tuple[bytes, tuple[str, ...]]]]
     keys: list[str]
 
+    @property
+    def object_keys(self) -> list[tuple[str, ...]]:
+        return [keys for group in self.objects.values() for _, keys in group]
 
-@dataclass(frozen=True)
+
+@dataclass(frozen=True, slots=True)
 class _PendingLookup:
     context: _LookupContext
     future: Future[Sequence[bool | None]]
 
 
-@dataclass
+@dataclass(slots=True)
 class _EventObject:
     serial: int
     plan: BlockTransferPlan | None
     published: bool = False
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _EventLookup:
     objects: tuple[tuple[tuple[int, bytes], int], ...]
     future: Future[Sequence[bool | None]]
 
 
-_LazyCandidate = tuple[KVCacheBlock, str, int, bytes]
-"""Block, key, group and hash of one lazy store candidate."""
+_LazyCandidate = tuple[int, str, int, bytes]
+"""Block ID, key, group and hash of one lazy store candidate."""
 
 
 class _LookupBlockPool(BlockPool):
@@ -230,20 +218,23 @@ class UMBPStoreConnectorScheduler:
         dcp_size = sonar_config.parallel_config.decode_context_parallel_size
         self._dcp_size = dcp_size
         self._retention_interval = kv_cache_config.prefix_cache_retention_interval
+        self._pd_load_ends_early = any(
+            issubclass(group.manager_cls, (SlidingWindowManager, MambaManager))
+            for group in kv_cache_config.kv_cache_groups
+        )
         self.group_block_sizes = {
-            group_id: resolve_dcp_kv_block_size(group.kv_cache_spec, dcp_size)
+            group_id: resolve_dcp_kv_block_size(group, dcp_size)
             for group_id, group in enumerate(kv_cache_config.kv_cache_groups)
         }
-        # Mamba "align" block tables are not append-only: a position may hold
-        # the live state the next step writes, or a speculative block core will
+        # Mamba block tables are not append-only: a position may hold the live
+        # state the next step writes, or a speculative block core will
         # relocate, so positional stores would read or pin the wrong block.
         # Core hands off each committed boundary state instead
         # (_add_boundary_state_plans).
         self._boundary_handoff_groups = frozenset(
             group_id
             for group_id, group in enumerate(kv_cache_config.kv_cache_groups)
-            if isinstance(group.kv_cache_spec, MambaSpec)
-            and getattr(group.kv_cache_spec, "mamba_cache_mode", None) == "align"
+            if is_mamba_prefix_caching_group(group)
         )
         self.runtime = runtime
         self.enable_kv_cache_events = bool(
@@ -260,7 +251,7 @@ class UMBPStoreConnectorScheduler:
             or any(
                 isinstance(spec, MambaSpec) or getattr(spec, "cache_role", None) == SparseCacheRole.INDEXER
                 for group in kv_cache_config.kv_cache_groups
-                for spec in iter_layer_specs(group.kv_cache_spec)
+                for spec in group.kv_cache_specs.values()
             )
         ):
             # Core accepts only request-level load failures for several cache
@@ -280,27 +271,21 @@ class UMBPStoreConnectorScheduler:
         # connectors; it never offloads its own KV.
         self.store_enabled = getattr(transfer_config, "kv_role", None) != "kv_consumer"
         self.lazy_offload = self.store_enabled and bool(extra.get("lazy_offload", False))
-        self.enable_partial_hash_hits = bool(extra.get("enable_partial_hash_hits", False))
         # Request.block_hashes are computed at this size; keys index into them.
         self.hash_block_size = resolved_hash_block_size
+        # Mamba checkpoints sit on prompt-tail hash boundaries, which
+        # block-granular lookups almost never reach.
+        self.enable_partial_hash_hits = bool(
+            extra.get(
+                "enable_partial_hash_hits",
+                bool(self._boundary_handoff_groups) and self.hash_block_size < self.block_size,
+            )
+        )
         lookup_groups = [
             kv_cache_config.kv_cache_groups[group_id] for group_id in kv_cache_config.prefix_cacheable_group_ids
         ]
         model_config = getattr(sonar_config, "model_config", None)
-        speculative_config = getattr(sonar_config, "speculative_config", None)
         self.num_hash_lookahead_tokens = sonar_config.num_hash_lookahead_tokens
-        use_eagle = bool(
-            speculative_config is not None
-            and speculative_config.use_eagle_block_drop()
-            and not self.num_hash_lookahead_tokens
-        )
-        self.use_eagle = use_eagle
-        explicit_eagle_groups = {
-            group_id for group_id, group in enumerate(kv_cache_config.kv_cache_groups) if group.is_eagle_group
-        }
-        self._eagle_store_groups = (
-            (explicit_eagle_groups or set(kv_cache_config.prefix_cacheable_group_ids)) if use_eagle else set()
-        )
         max_model_len = getattr(
             model_config,
             "max_model_len",
@@ -316,33 +301,18 @@ class UMBPStoreConnectorScheduler:
                 kv_cache_config=lookup_config,
                 max_model_len=max_model_len,
                 max_in_flight_tokens=sonar_config.max_in_flight_tokens,
-                use_eagle=use_eagle,
                 enable_caching=True,
                 enable_kv_cache_events=False,
                 dcp_world_size=dcp_size,
-                pcp_world_size=getattr(
-                    sonar_config.parallel_config,
-                    "prefill_context_parallel_size",
-                    1,
-                ),
                 scheduler_block_size=self.block_size,
                 hash_block_size=self.hash_block_size,
-                # As core's scheduler builds its coordinator.
-                num_prefill_lookahead=sonar_config.num_prefill_lookahead_tokens,
                 allow_partial_hash_hits=self.enable_partial_hash_hits,
             )
             if lookup_groups
-            and (
-                len(lookup_groups) > 1
-                or not isinstance(
-                    _unwrap_store_spec(lookup_groups[0].kv_cache_spec),
-                    FullAttentionSpec,
-                )
-            )
+            and (len(lookup_groups) > 1 or not issubclass(lookup_groups[0].manager_cls, FullAttentionManager))
             else None
         )
         self._lookup_pool = _LookupBlockPool(self.hash_block_size, self.num_hash_lookahead_tokens)
-        self._local_cache_lookup: Callable[[int, bytes], bool] | None = None
         if self._lookup_coordinator is not None:
             self._lookup_coordinator.block_pool = self._lookup_pool
             for manager in self._lookup_coordinator.single_type_managers:
@@ -359,6 +329,25 @@ class UMBPStoreConnectorScheduler:
             )
             for group_id in kv_cache_config.prefix_cacheable_group_ids
         }
+        self._full_attention_block_sizes = {
+            group_id: self.group_block_sizes[group_id]
+            for group_id in self._lookup_units
+            if issubclass(
+                kv_cache_config.kv_cache_groups[group_id].manager_cls,
+                FullAttentionManager,
+            )
+        }
+        # Set by a range-aware MultiConnector.
+        self._range_aware_load = bool(extra.get("range_aware_load", False))
+        # A load range starts at the one local hit that core reports for every
+        # full-attention group, so those groups must share one prefix lookup.
+        self._one_full_attention_lookup = (
+            sum(
+                issubclass(lookup.manager_cls, FullAttentionManager)
+                for lookup in prefix_lookup_groups(kv_cache_config.kv_cache_groups)
+            )
+            == 1
+        )
         self._pending_lookups: dict[str, _PendingLookup] = {}
         self._lookup_executor = ThreadPoolExecutor(
             max_workers=int(extra.get("lookup_workers", 2)),
@@ -367,7 +356,7 @@ class UMBPStoreConnectorScheduler:
         self._requests: dict[str, Request] = {}
         self._request_trackers: dict[str, RequestTracker] = {}
         self._pending_finished_stores: dict[str, list[BlockTransferPlan]] = {}
-        self._gpu_block_pool: BlockPool | None = None
+        self._kv_cache_manager: KVCacheManager | None = None
         self._store_events: dict[int, _StoreEvent] = {}
         self._kv_events: list[KVCacheEventType] = []
         self._event_objects: dict[tuple[int, bytes], _EventObject] = {}
@@ -428,27 +417,21 @@ class UMBPStoreConnectorScheduler:
         for group_id, group in enumerate(kv_cache_config.kv_cache_groups):
             if group_id not in prefix_group_ids:
                 continue
-            spec = group.kv_cache_spec
-            block_size = resolve_dcp_kv_block_size(spec, dcp_size)
-            if isinstance(spec, MambaSpec):
+            block_size = resolve_dcp_kv_block_size(group, dcp_size)
+            if is_mamba_group(group):
                 target += 2
-            elif isinstance(spec, SlidingWindowSpec):
-                target += cdiv(spec.sliding_window, block_size) + 1
+            elif isinstance(p := group.manager_config.params, SlidingWindowManager.Params):
+                target += cdiv(p.sliding_window, block_size) + 1
             else:
                 target += cdiv(max_num_batched_tokens, block_size)
         return 2 * target
 
-    def bind_gpu_block_pool(self, gpu_block_pool: BlockPool) -> None:
-        self._gpu_block_pool = gpu_block_pool
-
-    def bind_local_cache_lookup(self, lookup: Callable[[int, bytes], bool]) -> None:
-        self._local_cache_lookup = lookup
+    def bind_kv_cache_manager(self, kv_cache_manager: KVCacheManager) -> None:
+        self._kv_cache_manager = kv_cache_manager
 
     def _has_local_block(self, group_id: int, block_hash: bytes) -> bool:
-        if self._local_cache_lookup is not None:
-            return self._local_cache_lookup(group_id, block_hash)
-        pool = self._gpu_block_pool
-        return pool is not None and bool(pool.get_cached_block(cast(BlockHash, block_hash), [group_id]))
+        kv_cache_manager = self._kv_cache_manager
+        return kv_cache_manager is not None and kv_cache_manager.has_cached_block(cast(BlockHash, block_hash), group_id)
 
     def bind_namespace(self, runtime: UMBPSchedulerHandle, codec: BlockIdentityCodec) -> None:
         self.runtime = runtime
@@ -461,6 +444,7 @@ class UMBPStoreConnectorScheduler:
             logger.warning_once("UMBP lookup is disabled until workers report their namespace")
             return 0, False
         hashes = tuple(request.block_hashes)
+        full_only = self._full_attention_lookup(request)
         pending = self._pending_lookups.get(request.request_id)
         if pending is not None:
             context = pending.context
@@ -468,6 +452,7 @@ class UMBPStoreConnectorScheduler:
                 context.request is not request
                 or context.local_tokens != num_computed_tokens
                 or context.num_tokens != request.num_tokens
+                or context.full_only != full_only
                 or context.hashes != hashes
             ):
                 self._pending_lookups.pop(request.request_id)
@@ -484,17 +469,22 @@ class UMBPStoreConnectorScheduler:
         # Sonar must execute at least the final prompt token. Returning a hit
         # for the entire prompt leaves the scheduler with no new token to run.
         max_external_token = request.num_tokens - 1
+        if self._pd_load_ends_early and full_only:
+            # The P/D connector restores windows and Mamba states one token
+            # before the prompt end, where P stops. Stop short of it to leave
+            # that connector a range.
+            max_external_token -= 1
         if max_external_token <= num_computed_tokens:
             self._load_specs.pop(request.request_id, None)
             return 0, False
         if pending is not None and not pending.future.done():
             return None, False
         if pending is None:
-            context = self._build_lookup_context(request, num_computed_tokens, hashes)
+            context = self._build_lookup_context(request, num_computed_tokens, hashes, full_only, max_external_token)
             if self.lookup_async:
                 self._pending_lookups[request.request_id] = _PendingLookup(
                     context,
-                    self._lookup_executor.submit(self.runtime.lookup, context.keys),
+                    self._lookup_executor.submit(self._lookup_all_ranks, context.object_keys),
                 )
                 return None, False
         else:
@@ -503,7 +493,9 @@ class UMBPStoreConnectorScheduler:
             # An unavailable rank cannot serve a load, so it counts as a miss.
             hits = [
                 bool(hit)
-                for hit in (pending.future.result() if pending is not None else self.runtime.lookup(context.keys))
+                for hit in (
+                    pending.future.result() if pending is not None else self._lookup_all_ranks(context.object_keys)
+                )
             ]
         except Exception as exc:
             logger.debug("UMBP lookup failed request=%s: %s", request.request_id, exc)
@@ -519,9 +511,9 @@ class UMBPStoreConnectorScheduler:
         assert self.codec is not None
         offset = 0
         logical_hits_by_group: dict[int, list[bool]] = {}
-        for group_id in group_ids:
+        for group_id, objects in logical_objects_by_group.items():
             per_rank = self.codec.keys_per_object(self.topology, group_id)
-            group_size = len(logical_objects_by_group[group_id]) * per_rank
+            group_size = len(objects) * per_rank
             group_hits = hits[offset : offset + group_size]
             offset += group_size
             logical_hits_by_group[group_id] = (
@@ -547,11 +539,10 @@ class UMBPStoreConnectorScheduler:
                 if group_hits[index]:
                     matched_units = index + 1
                     break
-            if self.use_eagle:
-                # As core's coordinator: the drafter recomputes the last block.
-                matched_units = max(0, matched_units - units_per_block)
             need_to_load = matched_units * self._lookup_units[group_id]
             block_hashes_by_group: tuple[tuple[bytes | None, ...], ...] = ()
+        elif full_only:
+            need_to_load, block_hashes_by_group = self._full_attention_hit(context, logical_hits_by_group)
         else:
             need_to_load, block_hashes_by_group = self._coordinate_external_hits(
                 list(context.hashes),
@@ -586,14 +577,26 @@ class UMBPStoreConnectorScheduler:
             load_async = False
         return need_to_load, load_async
 
-    def _build_lookup_context(self, request: Request, local_tokens: int, hashes: tuple[bytes, ...]) -> _LookupContext:
+    def _build_lookup_context(
+        self,
+        request: Request,
+        local_tokens: int,
+        hashes: tuple[bytes, ...],
+        full_only: bool,
+        max_external_token: int,
+    ) -> _LookupContext:
         assert self.codec is not None
         objects: dict[int, list[tuple[bytes, tuple[str, ...]]]] = {}
         keys: list[str] = []
-        lookup_limit = min(request.num_tokens - 1, len(hashes) * self.hash_block_size)
-        if self.use_eagle and self._lookup_coordinator is not None:
-            lookup_limit = min(request.num_tokens, len(hashes) * self.hash_block_size)
-        for group_id, unit in self._lookup_units.items():
+        # Hybrid range hits consume only complete full-attention blocks.
+        # The single-group path can still use a partial tail.
+        if full_only and self._lookup_coordinator is not None:
+            units = self._full_attention_block_sizes
+        else:
+            units = self._lookup_units
+            max_external_token = request.num_tokens - 1
+        lookup_limit = min(max_external_token, len(hashes) * self.hash_block_size)
+        for group_id, unit in units.items():
             group_objects = []
             for token_end in range(local_tokens + unit, lookup_limit + 1, unit):
                 block_hash = self._object_hash_at_token_end(hashes, token_end)
@@ -601,7 +604,38 @@ class UMBPStoreConnectorScheduler:
                 group_objects.append((block_hash, rank_keys))
                 keys.extend(rank_keys)
             objects[group_id] = group_objects
-        return _LookupContext(request, local_tokens, request.num_tokens, hashes, objects, keys)
+        return _LookupContext(request, local_tokens, request.num_tokens, hashes, full_only, objects, keys)
+
+    def _lookup_all_ranks(self, objects: Sequence[Sequence[str]]) -> list[bool | None]:
+        """Look up each object's rank keys, first rank first, as one flat list.
+
+        Callers only use whether every rank holds an object. Ranks store an
+        object together, and a hash-granular lookup probes far more positions
+        than hold anything, so the first rank is asked about every object and
+        the other ranks only about the objects it holds. Every key of any other
+        object repeats the first rank's answer: missing, or `None` when that
+        rank is unavailable.
+        """
+        assert self.runtime is not None
+        if not objects:
+            return []
+        first = list(self.runtime.lookup([keys[0] for keys in objects]))
+        if len(first) != len(objects):
+            raise ValueError("lookup returned an invalid result length")
+        others = [key for keys, held in zip(objects, first, strict=True) if held for key in keys[1:]]
+        rest = list(self.runtime.lookup(others)) if others else []
+        if len(rest) != len(others):
+            raise ValueError("lookup returned an invalid result length")
+        hits: list[bool | None] = []
+        position = 0
+        for keys, held in zip(objects, first, strict=True):
+            if held:
+                hits.append(held)
+                hits.extend(rest[position : position + len(keys) - 1])
+                position += len(keys) - 1
+            else:
+                hits.extend([held] * len(keys))
+        return hits
 
     def _coordinate_external_hits(
         self,
@@ -629,7 +663,13 @@ class UMBPStoreConnectorScheduler:
                 for group_id in self.kv_cache_config.prefix_cacheable_group_ids
             ]
             if local_tokens:
+                groups = self.kv_cache_config.kv_cache_groups
                 for group_index, group_id in enumerate(self.kv_cache_config.prefix_cacheable_group_ids):
+                    if self.completes_divergent_hits and not issubclass(
+                        groups[group_id].manager_cls, FullAttentionManager
+                    ):
+                        # A diverged local hit gives lagging groups fresh blocks.
+                        continue
                     for token_end in range(
                         self._lookup_units[group_id],
                         local_tokens + 1,
@@ -653,8 +693,105 @@ class UMBPStoreConnectorScheduler:
         finally:
             self._reset_lookup_coordinator()
 
+    def _full_attention_lookup(self, request: Request) -> bool:
+        """Whether the lookup matches full-attention groups only: a
+        range-aware remote prefill, whose P/D connector restores the other
+        groups."""
+        return self._range_aware_load and bool((request.kv_transfer_params or {}).get("do_remote_prefill"))
+
+    def loaded_group_ids(self, request: Request) -> tuple[int, ...]:
+        """Groups that a load of the lookup hit for `request` restores."""
+        if self._full_attention_lookup(request):
+            return tuple(self._full_attention_block_sizes)
+        return self.kv_cache_config.prefix_cacheable_group_ids
+
+    def _full_attention_hit(
+        self,
+        context: _LookupContext,
+        logical_hits_by_group: dict[int, list[bool]],
+    ) -> tuple[int, tuple[tuple[bytes | None, ...], ...]]:
+        """Whole blocks that every full-attention group holds.
+
+        The P/D connector that loads the rest of a remote-prefill request
+        restores the other groups at the prompt end, so their objects need not
+        be in the pool.
+        """
+        group_ids = self.kv_cache_config.prefix_cacheable_group_ids
+        full = self._full_attention_block_sizes
+        if not full:
+            return 0, ()
+        alignment = math.lcm(*full.values())
+        local_tokens = context.local_tokens
+        if local_tokens % alignment:
+            return 0, ()
+        matched = min(
+            (hits.index(False) if False in hits else len(hits)) * full[group_id]
+            for group_id, hits in logical_hits_by_group.items()
+        )
+        matched -= matched % alignment
+        # Preserve absolute block indices without rehashing the local prefix.
+        return matched, tuple(
+            (None,) * (local_tokens // full[group_id])
+            + tuple(h for h, _ in context.objects[group_id][: matched // full[group_id]])
+            if group_id in full
+            else ()
+            for group_id in group_ids
+        )
+
     def _reset_lookup_coordinator(self) -> None:
         self._lookup_pool.clear_lookup()
+
+    @property
+    def supports_load_range(self) -> bool:
+        # The range covers full-attention groups only, so the other groups must
+        # be sliding windows or Mamba states that another connector restores.
+        return self.enable_lookup and all(
+            issubclass(
+                self.kv_cache_config.kv_cache_groups[group_id].manager_cls,
+                (FullAttentionManager, SlidingWindowManager, MambaManager),
+            )
+            for group_id in self.kv_cache_config.prefix_cacheable_group_ids
+        )
+
+    @property
+    def completes_divergent_hits(self) -> bool:
+        """Whether a local hit that only full-attention groups reach may stand:
+        as a range-aware child, the P/D connector restores the other groups.
+        Core keeps such a hit only on models with Mamba layers."""
+        return (
+            self._range_aware_load
+            and self.supports_load_range
+            and self.kv_cache_config.has_mamba_layers
+            and self._one_full_attention_lookup
+        )
+
+    def update_state_after_alloc_for_range(
+        self, request: Request, blocks: KVCacheBlocks, load_range: KVLoadRange
+    ) -> None:
+        """Load only the full-attention part of the lookup hit inside
+        `load_range`. A range ending inside a block loads that block's whole
+        object; D recomputes the tokens past the range."""
+        num_tokens = load_range.num_tokens
+        if num_tokens:
+            spec = self._load_specs[request.request_id]
+            end = load_range.end_token
+            if not spec.block_hashes_by_group:
+                # One full-attention group, whose keys are positional.
+                block_size = self.group_block_sizes[0]
+                end = min(cdiv(end, block_size) * block_size, spec.external_tokens)
+            groups = self.kv_cache_config.kv_cache_groups
+            narrowed: list[tuple[bytes | None, ...]] = []
+            for group_id, hashes in zip(
+                self.kv_cache_config.prefix_cacheable_group_ids,
+                spec.block_hashes_by_group,
+            ):
+                if not issubclass(groups[group_id].manager_cls, FullAttentionManager):
+                    narrowed.append((None,) * len(hashes))
+                    continue
+                narrowed.append(hashes[: cdiv(end, self.group_block_sizes[group_id])])
+            self._load_specs[request.request_id] = LoadSpec(load_range.start_token, end, tuple(narrowed))
+            num_tokens = end - load_range.start_token
+        self.update_state_after_alloc(request, blocks, num_tokens)
 
     def update_state_after_alloc(
         self,
@@ -691,7 +828,7 @@ class UMBPStoreConnectorScheduler:
         )
         self._pending_loads[request.request_id] = plans
 
-    def build_connector_meta(self, scheduler_output: SchedulerOutput) -> KVConnectorMetadata:
+    def build_connector_meta(self, scheduler_output: SchedulerOutput) -> UMBPConnectorMetadata:
         meta = UMBPConnectorMetadata(async_load=self.load_async)
         reserved_store_keys = {key for event in self._store_events.values() for key in event.iter_keys()}
         for request_id in scheduler_output.finished_req_ids:
@@ -738,7 +875,7 @@ class UMBPStoreConnectorScheduler:
 
         block_state = getattr(scheduler_output, "kv_connector_block_state", None)
         cached_reqs = scheduler_output.scheduled_cached_reqs
-        for request_id in cached_reqs.req_ids:
+        for request_index, request_id in enumerate(cached_reqs.req_ids):
             load_plans = self._pending_loads.pop(request_id, [])
             self._load_specs.pop(request_id, None)
             if load_plans:
@@ -747,7 +884,6 @@ class UMBPStoreConnectorScheduler:
                 cached_request = self._requests.get(request_id)
                 cached_tracker = self._request_trackers.get(request_id)
                 if cached_request is not None and cached_tracker is not None:
-                    request_index = cached_reqs.req_ids.index(request_id)
                     num_computed_tokens = cached_reqs.num_computed_tokens[request_index]
                     # num_tokens counts sampled tokens, so a decode step is still
                     # short of it; only the prompt bounds the prefill.
@@ -792,6 +928,24 @@ class UMBPStoreConnectorScheduler:
             if load_plans:
                 meta.load_requests[request_id] = load_plans
 
+        if not self.load_async and scheduler_output.new_block_ids_to_zero:
+            # Zeroing is queued on the forward stream, which a transfer is not
+            # ordered behind, so it could wipe a synchronous load. The load
+            # overwrites its blocks whole, as core relies on for async loads.
+            # Blocks a load fails to fill need no zeroing either: core zeroes
+            # them when it reallocates them, and with one cache group (the only
+            # layout loaded synchronously) their bytes never change precision.
+            loaded = {
+                block_id
+                for plans in meta.load_requests.values()
+                for block_id in (
+                    plans.block_ids if isinstance(plans, BlockLoadBatch) else (plan.block_id for plan in plans)
+                )
+            }
+            scheduler_output.new_block_ids_to_zero = [
+                block_id for block_id in scheduler_output.new_block_ids_to_zero if block_id not in loaded
+            ]
+
         for request_id in scheduler_output.preempted_req_ids or set():
             meta.preempted_request_ids.add(request_id)
             self._load_specs.pop(request_id, None)
@@ -800,7 +954,7 @@ class UMBPStoreConnectorScheduler:
 
         if self.store_enabled and block_state is not None and block_state.boundary_state_offloads:
             self._add_boundary_state_plans(
-                block_state.boundary_state_offloads,
+                block_state,
                 meta,
                 set(scheduler_output.finished_req_ids),
                 set(scheduler_output.preempted_req_ids or ()),
@@ -843,35 +997,27 @@ class UMBPStoreConnectorScheduler:
                 lazy_block_ids=tuple(dict.fromkeys(plan.block_id for plan in lazy_plans)),
                 lazy_window_block_ids=lazy_window,
             )
-            if self._gpu_block_pool is not None:
-                self._gpu_block_pool.touch(
-                    [
-                        self._gpu_block_pool.blocks[block_id]
-                        for block_id in dict.fromkeys(
-                            block_id
-                            for plans in event_plan_groups
-                            for block_id in (
-                                plans.block_ids
-                                if isinstance(plans, BlockStoreBatch)
-                                else (plan.block_id for plan in plans)
-                            )
+            if self._kv_cache_manager is not None:
+                self._kv_cache_manager.touch_block_ids(
+                    dict.fromkeys(
+                        block_id
+                        for plans in event_plan_groups
+                        for block_id in (
+                            plans.block_ids if isinstance(plans, BlockStoreBatch) else (plan.block_id for plan in plans)
                         )
-                    ]
+                    )
                 )
                 # Transfer ownership from request-finish pins to the event.
                 for plans in finished_stores.values():
-                    self._gpu_block_pool.free_blocks(
-                        self._gpu_block_pool.blocks[block_id]
-                        for block_id in dict.fromkeys(plan.block_id for plan in plans)
-                    )
+                    self._kv_cache_manager.free_block_ids(dict.fromkeys(plan.block_id for plan in plans))
         return meta
 
     def _prepare_lazy_store_plans(
         self,
     ) -> tuple[list[BlockTransferPlan], tuple[int, ...], bool]:
         """Return plans, their blocks found in the window, and lookup success."""
-        pool = self._gpu_block_pool
-        if pool is None or self.runtime is None or self.codec is None or self._lazy_target_blocks <= 0:
+        kv_cache_manager = self._kv_cache_manager
+        if kv_cache_manager is None or self.runtime is None or self.codec is None or self._lazy_target_blocks <= 0:
             self._lazy_scan_pending = False
             return [], (), True
         now = time.monotonic()
@@ -887,65 +1033,59 @@ class UMBPStoreConnectorScheduler:
         expanded_chains: dict[int, int] = {}
         visited_by_group: dict[int, int] = {}
         unhashed = 0
-        walked: list[KVCacheBlock] = []
+        walked: list[BlockHashInfo] = []
         window_position: dict[int, int] = {}
         in_flight_keys = {key for event in self._store_events.values() for key in event.iter_keys()}
-        aliases = getattr(pool, "cached_block_hashes_by_block", {})
         prefix_groups = self.kv_cache_config.prefix_cacheable_group_ids
         settled = self._lazy_settled
         if recheck:
             settled.clear()
 
         def add_candidate(
-            block: KVCacheBlock,
+            block_id: int,
             key: str,
             group_id: int,
             block_hash: bytes,
         ) -> None:
             observed_keys.add(key)
             if not recheck and self._lazy_confirmed.get(key) == (
-                block.block_id,
+                block_id,
                 block_hash,
             ):
                 return
             if key in seen_keys or key in in_flight_keys:
                 return
             seen_keys.add(key)
-            candidates.append((block, key, group_id, block_hash))
+            candidates.append((block_id, key, group_id, block_hash))
 
-        for covered, block in enumerate(pool.free_block_queue.iter_blocks_after(None)):
-            if covered >= self._lazy_target_blocks:
-                break
-            if block.is_null or block.block_hash is None:
+        for covered, info in enumerate(kv_cache_manager.iter_free_block_hashes(self._lazy_target_blocks)):
+            if info.block_id == NULL_BLOCK_ID or info.block_hash is None:
                 unhashed += 1
                 continue
-            window_position[block.block_id] = covered
+            window_position[info.block_id] = covered
             # Allocation moves this window nearly every step under load, so
             # most blocks were already resolved by an earlier scan.
-            if settled.get(block.block_id) == block.block_hash:
+            if settled.get(info.block_id) == info.block_hash:
                 continue
-            walked.append(block)
-            block_hashes = (
-                block.block_hash,
-                *aliases.get(block.block_id, ()),
-            )
+            walked.append(info)
+            block_hashes = (info.block_hash, *info.secondary_hashes)
             for block_hash_with_group in block_hashes:
                 group_id, block_hash, key = _decode_lazy_block_hash(self.codec, block_hash_with_group)
                 if group_id not in prefix_groups:
                     continue
                 visited_by_group[group_id] = visited_by_group.get(group_id, 0) + 1
-                add_candidate(block, key, group_id, block_hash)
+                add_candidate(info.block_id, key, group_id, block_hash)
 
-            chain_entry = self._lazy_prefix_chains_by_block.get(block.block_id)
+            chain_entry = self._lazy_prefix_chains_by_block.get(info.block_id)
             if chain_entry is None:
                 continue
             chain, chain_index = chain_entry
             _, _, tail_group_id, tail_hash = chain[chain_index]
             expected_tail_hash = make_block_hash_with_group_id(BlockHash(tail_hash), tail_group_id)
-            if expected_tail_hash != block.block_hash and expected_tail_hash not in aliases.get(block.block_id, ()):
+            if expected_tail_hash != info.block_hash and expected_tail_hash not in info.secondary_hashes:
                 # Block IDs are recycled. Do not expand a prefix chain whose
                 # tail identity no longer matches the free-queue block.
-                del self._lazy_prefix_chains_by_block[block.block_id]
+                del self._lazy_prefix_chains_by_block[info.block_id]
                 continue
             start = expanded_chains.get(id(chain), 0)
             if chain_index < start:
@@ -956,18 +1096,18 @@ class UMBPStoreConnectorScheduler:
             for block_id, key, group_id, block_hash in reversed(chain[start : chain_index + 1]):
                 if key in seen_keys or key in in_flight_keys:
                     continue
-                prefix_block = pool.blocks[block_id]
-                expected_hash = make_block_hash_with_group_id(BlockHash(block_hash), group_id)
-                if prefix_block.is_null or (
-                    expected_hash != prefix_block.block_hash and expected_hash not in aliases.get(block_id, ())
-                ):
+                if block_id == NULL_BLOCK_ID:
                     continue
-                add_candidate(prefix_block, key, group_id, block_hash)
+                prefix_info = kv_cache_manager.get_block_hash_info(block_id)
+                expected_hash = make_block_hash_with_group_id(BlockHash(block_hash), group_id)
+                if expected_hash != prefix_info.block_hash and expected_hash not in prefix_info.secondary_hashes:
+                    continue
+                add_candidate(block_id, key, group_id, block_hash)
 
         logger.debug(
             "UMBP lazy scan target=%d free=%d unhashed=%d walked=%d keys_by_group=%s candidates=%d",
             self._lazy_target_blocks,
-            getattr(pool.free_block_queue, "num_free_blocks", -1),
+            kv_cache_manager.get_num_free_blocks(),
             unhashed,
             len(walked),
             tuple(sorted(visited_by_group.items())),
@@ -1009,47 +1149,45 @@ class UMBPStoreConnectorScheduler:
         )
         return plans, tuple(window), ok
 
-    def _settle_lazy_blocks(self, walked: Sequence[KVCacheBlock]) -> None:
+    def _settle_lazy_blocks(self, walked: Sequence[BlockHashInfo]) -> None:
         """Mark walked blocks whose keys and prefix chain are all confirmed."""
-        assert self.codec is not None and self._gpu_block_pool is not None
-        pool = self._gpu_block_pool
-        aliases = getattr(pool, "cached_block_hashes_by_block", {})
+        assert self.codec is not None and self._kv_cache_manager is not None
+        kv_cache_manager = self._kv_cache_manager
         prefix_groups = self.kv_cache_config.prefix_cacheable_group_ids
         confirmed = self._lazy_confirmed
         closed: dict[int, int] = {}
-        for block in walked:
-            block_hash = block.block_hash
+        for info in walked:
+            block_id = info.block_id
+            block_hash = info.block_hash
             # Aliases can gain keys while the block is reused, which its
             # primary hash would not show.
-            if block_hash is None or block.block_id in aliases:
+            if block_hash is None or info.secondary_hashes:
                 continue
             group_id, raw_hash, key = _decode_lazy_block_hash(self.codec, block_hash)
             if group_id in prefix_groups and confirmed.get(key) != (
-                block.block_id,
+                block_id,
                 raw_hash,
             ):
                 continue
-            chain_entry = self._lazy_prefix_chains_by_block.get(block.block_id)
+            chain_entry = self._lazy_prefix_chains_by_block.get(block_id)
             if chain_entry is not None:
                 chain, chain_index = chain_entry
                 done = closed.get(id(chain))
                 if done is None:
                     done = 0
-                    for block_id, chain_key, chain_group, chain_hash in chain:
-                        if confirmed.get(chain_key) != (block_id, chain_hash):
+                    for prefix_id, chain_key, chain_group, chain_hash in chain:
+                        if confirmed.get(chain_key) != (prefix_id, chain_hash) and prefix_id != NULL_BLOCK_ID:
                             # The walk skips a recycled prefix block, so
                             # nothing is left to store for it.
-                            prefix_block = pool.blocks[block_id]
+                            prefix_info = kv_cache_manager.get_block_hash_info(prefix_id)
                             expected = make_block_hash_with_group_id(BlockHash(chain_hash), chain_group)
-                            if not prefix_block.is_null and (
-                                expected == prefix_block.block_hash or expected in aliases.get(block_id, ())
-                            ):
+                            if expected == prefix_info.block_hash or expected in prefix_info.secondary_hashes:
                                 break
                         done += 1
                     closed[id(chain)] = done
                 if done <= chain_index:
                     continue
-            self._lazy_settled[block.block_id] = block_hash
+            self._lazy_settled[block_id] = block_hash
 
     def _lazy_plans_for_hits(
         self,
@@ -1070,17 +1208,17 @@ class UMBPStoreConnectorScheduler:
             return [], False
         plans: list[BlockTransferPlan] = []
         offset = 0
-        for (block, key, group_id, block_hash), width in zip(candidates, widths, strict=True):
+        for (block_id, key, group_id, block_hash), width in zip(candidates, widths, strict=True):
             start = offset
             offset += width
             if all(hits[start : start + width]):
-                self._lazy_confirmed[key] = (block.block_id, block_hash)
+                self._lazy_confirmed[key] = (block_id, block_hash)
                 continue
             self._lazy_confirmed.pop(key, None)
             plans.append(
                 BlockTransferPlan(
                     key=key,
-                    block_id=block.block_id,
+                    block_id=block_id,
                     group_id=group_id,
                     block_hash=block_hash,
                     block_size=self.group_block_sizes[group_id],
@@ -1122,7 +1260,7 @@ class UMBPStoreConnectorScheduler:
 
     def _add_boundary_state_plans(
         self,
-        offloads: dict[str, list[tuple[int, int, int]]],
+        block_state: KVConnectorBlockState,
         meta: UMBPConnectorMetadata,
         finished: set[str],
         preempted: set[str],
@@ -1131,7 +1269,7 @@ class UMBPStoreConnectorScheduler:
         if self.codec is None:
             return
         prefix_groups = set(self.kv_cache_config.prefix_cacheable_group_ids)
-        for request_id, entries in offloads.items():
+        for request_id, entries in block_state.boundary_state_offloads.items():
             if request_id in finished or request_id in preempted:
                 logger.debug(
                     "UMBP boundary offloads dropped request=%s entries=%d: %s",
@@ -1149,8 +1287,27 @@ class UMBPStoreConnectorScheduler:
                     len(entries),
                 )
                 continue
+            boundaries = sorted({boundary for _, _, boundary in entries})
+            # Core hands off only state pages; a boundary inside an attention
+            # block also needs that block's page. It comes from core's current
+            # table: the tracker's grows only with eager stores.
+            pages: list[tuple[int, int, int]] = []
+            block_ids: tuple[list[int], ...] | None = None
+            for group_id in self.kv_cache_config.prefix_cacheable_group_ids:
+                group = self.kv_cache_config.kv_cache_groups[group_id]
+                if not issubclass(group.manager_cls, FullAttentionManager):
+                    continue
+                block_size = self.group_block_sizes[group_id]
+                for boundary in boundaries:
+                    if not boundary % block_size:
+                        continue
+                    if block_ids is None:
+                        block_ids = block_state.get_block_ids(request_id) or ()
+                    index = boundary // block_size
+                    if group_id < len(block_ids) and index < len(block_ids[group_id]):
+                        pages.append((group_id, block_ids[group_id][index], boundary))
             plans: list[BlockTransferPlan] = []
-            for group_id, block_id, boundary_tokens in entries:
+            for group_id, block_id, boundary_tokens in [*entries, *pages]:
                 if group_id not in prefix_groups or block_id == NULL_BLOCK_ID:
                     continue
                 if boundary_tokens <= 0:
@@ -1179,7 +1336,7 @@ class UMBPStoreConnectorScheduler:
                 request_id,
                 len(entries),
                 len(plans),
-                sorted({entry[2] for entry in entries}),
+                boundaries,
             )
             if plans:
                 meta.store_plans.extend(plans)
@@ -1373,25 +1530,22 @@ class UMBPStoreConnectorScheduler:
             ]
             for group_id, indices in block_ranges.items()
         }
-        keys = [
-            key
-            for group_id, indices in candidates.items()
-            for index in indices
-            for key in _rank_keys(
+        objects = [
+            _rank_keys(
                 self.codec,
                 self.topology,
                 self._object_hash_at_token_end(request.block_hashes, (index + 1) * self.group_block_sizes[group_id]),
                 group_id,
             )
+            for group_id, indices in candidates.items()
+            for index in indices
         ]
-        if not keys:
+        if not objects:
             return {}
         try:
-            hits = list(self.runtime.lookup(keys))
+            hits = self._lookup_all_ranks(objects)
         except Exception as exc:
             logger.debug("UMBP store residency check failed: %s", exc)
-            return {}
-        if len(hits) != len(keys):
             return {}
         offset = 0
         resident = {}
@@ -1415,27 +1569,21 @@ class UMBPStoreConnectorScheduler:
         if not indices:
             return []
         group = self.kv_cache_config.kv_cache_groups[group_id]
-        spec = _unwrap_store_spec(group.kv_cache_spec)
-        manager_cls = KVCacheSpecRegistry.get_manager_class(spec)
-        if manager_cls is None:
-            return None
         num_prompt_tokens = getattr(request, "num_prompt_tokens", None)
         reachable_boundaries = (
             ()
             if num_prompt_tokens is None
             else replay_boundaries(
                 num_prompt_tokens,
-                self.block_size,
-                use_eagle=self.use_eagle,
                 num_hash_lookahead_tokens=self.num_hash_lookahead_tokens,
             )
         )
-        mask = manager_cls.reachable_block_mask(
+        mask = group.manager_cls.reachable_block_mask(
             start_block=indices.start,
             end_block=indices.stop,
             alignment_tokens=self.block_size,
-            kv_cache_spec=spec,
-            use_eagle=group_id in self._eagle_store_groups,
+            block_size=group.block_size,
+            manager_config=group.manager_config,
             retention_interval=self._retention_interval,
             reachable_boundaries=reachable_boundaries,
             dcp_world_size=self._dcp_size,
@@ -1485,10 +1633,10 @@ class UMBPStoreConnectorScheduler:
         )
         if not plans:
             return
-        pool = self._gpu_block_pool
-        assert pool is not None
+        kv_cache_manager = self._kv_cache_manager
+        assert kv_cache_manager is not None
         # Full blocks end before the partial tail, so their pins never overlap.
-        pool.touch([pool.blocks[block_id] for block_id in dict.fromkeys(plans.block_ids)])
+        kv_cache_manager.touch_block_ids(dict.fromkeys(plans.block_ids))
         self._pending_finished_stores.setdefault(request.request_id, []).extend(plans)
 
     def _register_lazy_prefix_chains(
@@ -1511,8 +1659,8 @@ class UMBPStoreConnectorScheduler:
             return
 
         for group_id in self.kv_cache_config.prefix_cacheable_group_ids:
-            spec = self.kv_cache_config.kv_cache_groups[group_id].kv_cache_spec
-            if not isinstance(spec, FullAttentionSpec) or group_id >= len(block_ids):
+            group = self.kv_cache_config.kv_cache_groups[group_id]
+            if not issubclass(group.manager_cls, FullAttentionManager) or group_id >= len(block_ids):
                 continue
             group_block_size = self.group_block_sizes[group_id]
             num_blocks = min(save_to // group_block_size, len(block_ids[group_id]))
@@ -1541,8 +1689,8 @@ class UMBPStoreConnectorScheduler:
         partial_tail_offloads: list[tuple[int, int, int]],
     ) -> bool:
         """Pin finished boundary pages without delaying core request cleanup."""
-        pool = self._gpu_block_pool
-        if not self.store_enabled or self.codec is None or not partial_tail_offloads or pool is None:
+        kv_cache_manager = self._kv_cache_manager
+        if not self.store_enabled or self.codec is None or not partial_tail_offloads or kv_cache_manager is None:
             return False
         if request.request_id in self._pending_finished_stores:
             return False
@@ -1571,17 +1719,21 @@ class UMBPStoreConnectorScheduler:
         # Core hands off Mamba state pages. Include the matching FA tail page
         # so every group can resolve the same fine-grained prefix boundary.
         for group_id in prefix_groups:
-            spec = self.kv_cache_config.kv_cache_groups[group_id].kv_cache_spec
-            if isinstance(spec, FullAttentionSpec) and boundary % self.group_block_sizes[group_id]:
+            if (
+                issubclass(
+                    self.kv_cache_config.kv_cache_groups[group_id].manager_cls,
+                    FullAttentionManager,
+                )
+                and boundary % self.group_block_sizes[group_id]
+            ):
                 index = boundary // self.group_block_sizes[group_id]
                 if index >= len(block_ids[group_id]):
                     return False
                 sources.setdefault(group_id, block_ids[group_id][index])
         plans: list[BlockTransferPlan] = []
+        num_gpu_blocks = kv_cache_manager.kv_cache_config.num_blocks
         for group_id, block_id in sources.items():
-            if block_id == NULL_BLOCK_ID or not 0 <= block_id < len(pool.blocks):
-                return False
-            if pool.blocks[block_id].is_null:
+            if block_id == NULL_BLOCK_ID or not 0 <= block_id < num_gpu_blocks:
                 return False
             group_block_size = self.group_block_sizes[group_id]
             plans.append(
@@ -1596,7 +1748,7 @@ class UMBPStoreConnectorScheduler:
             )
         # A Mamba page is a state snapshot, not a token-addressable byte array.
         # Store full pages for both state and attention, matching restore.
-        pool.touch([pool.blocks[block_id] for block_id in dict.fromkeys(sources.values())])
+        kv_cache_manager.touch_block_ids(dict.fromkeys(sources.values()))
         self._pending_finished_stores[request.request_id] = plans
         return False
 
@@ -1604,7 +1756,7 @@ class UMBPStoreConnectorScheduler:
         metadata = output.kv_connector_worker_meta
         if not isinstance(metadata, UMBPConnectorWorkerMetadata):
             return
-        pool = self._gpu_block_pool
+        kv_cache_manager = self._kv_cache_manager
         for event_id, result in metadata.store_events.items():
             event = self._store_events.get(event_id)
             if event is None:
@@ -1615,19 +1767,20 @@ class UMBPStoreConnectorScheduler:
             del self._store_events[event_id]
             if event.lazy_block_ids:
                 self._record_lazy_store(event)
-            if pool is not None:
+            if kv_cache_manager is not None:
                 lazy_block_ids = set(event.lazy_block_ids)
                 window = set(event.lazy_window_block_ids)
                 block_ids = [
                     block_id for block_id in dict.fromkeys(event.block_ids()) if block_id not in lazy_block_ids
                 ]
-                pool.free_blocks(pool.blocks[block_id] for block_id in reversed(block_ids))
+                kv_cache_manager.free_block_ids(reversed(block_ids))
                 # Prefix blocks may come from the MRU end, so they are freed
                 # like a request's, tail first, not to the eviction end.
-                pool.free_blocks(pool.blocks[block_id] for block_id in event.lazy_block_ids if block_id not in window)
+                kv_cache_manager.free_block_ids(block_id for block_id in event.lazy_block_ids if block_id not in window)
                 if event.lazy_window_block_ids:
                     # These were picked because they were next to be evicted.
-                    _free_to_cached_front(pool, event.lazy_window_block_ids)
+                    kv_cache_manager.free_block_ids(event.lazy_window_block_ids)
+                    kv_cache_manager.deprioritize_block_ids(event.lazy_window_block_ids)
             if self.enable_kv_cache_events:
                 self._queue_event_objects(event)
         self._reconcile_kv_events()
@@ -1774,14 +1927,12 @@ class UMBPStoreConnectorScheduler:
         )
         if not candidates:
             return
-        keys = [
-            key
-            for (group_id, block_hash), _ in candidates
-            for key in _rank_keys(self.codec, self.topology, block_hash, group_id)
+        objects = [
+            _rank_keys(self.codec, self.topology, block_hash, group_id) for (group_id, block_hash), _ in candidates
         ]
         self._event_lookup = _EventLookup(
             tuple(candidates),
-            self._lookup_executor.submit(self.runtime.lookup, keys),
+            self._lookup_executor.submit(self._lookup_all_ranks, objects),
         )
 
     def take_events(self) -> list[KVCacheEventType]:

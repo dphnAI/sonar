@@ -15,7 +15,21 @@ from sonar.platforms import current_platform
 pytestmark = pytest.mark.skipif(not current_platform.is_rocm(), reason="requires a ROCm GPU")
 
 
-@pytest.mark.parametrize("num_tokens", [1, 33, 300, 1100, 5000])
+@pytest.mark.parametrize(
+    "num_tokens",
+    [
+        1,
+        33,
+        300,
+        # The 513-1024 row that ROCm splits off.
+        pytest.param(
+            700,
+            marks=pytest.mark.skipif(not current_platform.is_rocm(), reason="ROCm-only table row"),
+        ),
+        1100,
+        5000,
+    ],
+)
 def test_router_bf16x3_gemm_is_fp32_exact(num_tokens):
     """Three bf16 planes carry the fp32 router weight exactly, at every size."""
     torch.manual_seed(num_tokens)

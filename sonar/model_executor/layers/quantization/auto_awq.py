@@ -91,6 +91,19 @@ def _replace_or_register_parameter(
         layer.register_parameter(name, Parameter(value, requires_grad=False))
 
 
+def _partition_group_size(group_size: int, input_size: int, input_size_per_partition: int) -> int:
+    """Resolve group_size=-1 to input_size and check partition alignment."""
+    if group_size == -1:
+        group_size = input_size
+    if input_size_per_partition % group_size != 0:
+        raise ValueError(
+            "The input size is not aligned with the quantized "
+            "weight shape. This can be caused by too large "
+            "tensor parallel size."
+        )
+    return group_size
+
+
 def _convert_awq_to_standard_format(
     layer: torch.nn.Module,
     w_q_name: str,
@@ -297,11 +310,12 @@ class AutoAWQConfig(QuantizationConfig):
             if current_platform.is_cpu() or current_platform.is_xpu():
                 return AutoAWQMarlinLinearMethod(self)
 
-            # Check if Marlin is supported and not using batch invariant mode
-            # (Marlin kernels are not batch invariant)
+            # On CUDA and ROCm, use it when Marlin-style kernels are supported
+            # and not in batch invariant mode (the kernels are not batch
+            # invariant).
             use_marlin = (
                 not envs.SONAR_BATCH_INVARIANT
-                and current_platform.is_cuda()
+                and current_platform.is_cuda_alike()
                 and check_marlin_supported(self.quant_type, self.group_size, self.zero_point)
             )
 
@@ -368,7 +382,7 @@ class AutoAWQMarlinLinearMethod(LinearMethodBase):
     """Linear method for AWQ Marlin.
 
     Uses choose_mp_linear_kernel to select the best available kernel
-    (Conch, Exllama, or Marlin) for the current platform.
+    (e.g. Marlin, Humming or Conch) for the current platform.
 
     Args:
         quant_config: The AWQ Marlin quantization config.
@@ -408,11 +422,7 @@ class AutoAWQMarlinLinearMethod(LinearMethodBase):
     ) -> None:
         output_size_per_partition = sum(output_partition_sizes)
         weight_loader = extra_weight_attrs.get("weight_loader")
-
-        if self.quant_config.group_size != -1:
-            group_size = self.quant_config.group_size
-        else:
-            group_size = input_size
+        group_size = _partition_group_size(self.quant_config.group_size, input_size, input_size_per_partition)
 
         mp_linear_kernel_config = MPLinearLayerConfig(
             full_weight_shape=(input_size, output_size),
@@ -429,7 +439,7 @@ class AutoAWQMarlinLinearMethod(LinearMethodBase):
         kernel_type = choose_mp_linear_kernel(mp_linear_kernel_config)
 
         if kernel_type.__name__ not in self._kernel_backends_being_used:
-            logger.info("Using %s for AutoAWQMarlinLinearMethod", kernel_type.__name__)
+            logger.debug("Using %s for AutoAWQMarlinLinearMethod", kernel_type.__name__)
             self._kernel_backends_being_used.add(kernel_type.__name__)
 
         # Weights are loaded in AWQ checkpoint format (packed along output dim).
@@ -678,6 +688,7 @@ class AutoAWQMoEMethod(FusedMoEMethodBase):
             backend=self.wna16_moe_backend,
             routing_tables=layer._expert_routing_tables(),
         )
+        self.moe_kernel.fused_experts.process_weights_after_loading(layer)
 
     def get_fused_moe_quant_config(self, layer: RoutedExperts) -> FusedMoEQuantConfig:
         if self.wna16_moe_backend == WNA16MoEBackend.HUMMING:
@@ -736,6 +747,7 @@ class AutoAWQMoEMethod(FusedMoEMethodBase):
         x: torch.Tensor,
         router_logits: torch.Tensor,
         input_ids: torch.Tensor | None = None,
+        x_scale: torch.Tensor | None = None,
     ) -> torch.Tensor:
         assert self.is_monolithic
         assert self.moe_kernel is not None
@@ -753,6 +765,7 @@ class AutoAWQMoEMethod(FusedMoEMethodBase):
             e_score_correction_bias=layer.e_score_correction_bias,
             routed_scaling_factor=layer.routed_scaling_factor,
             routing_sink=layer.routing_sink,
+            a1q_scale=x_scale,
         )
 
 
@@ -772,18 +785,7 @@ class BaseAWQLinearMethod(LinearMethodBase):
         params_dtype: torch.dtype,
         **extra_weight_attrs,
     ):
-        # Normalize group_size
-        if self.quant_config.group_size != -1:
-            group_size = self.quant_config.group_size
-        else:
-            group_size = input_size
-
-        if input_size_per_partition % group_size != 0:
-            raise ValueError(
-                "The input size is not aligned with the quantized "
-                "weight shape. This can be caused by too large "
-                "tensor parallel size."
-            )
+        group_size = _partition_group_size(self.quant_config.group_size, input_size, input_size_per_partition)
 
         output_size_per_partition = sum(output_partition_sizes)
         if output_size_per_partition % self.quant_config.pack_factor != 0:

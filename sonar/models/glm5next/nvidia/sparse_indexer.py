@@ -11,7 +11,6 @@ from sonar.compilation.breakable_cudagraph import eager_break_during_capture
 from sonar.config import get_current_sonar_config_or_none
 from sonar.distributed import get_dcp_group
 from sonar.forward_context import get_forward_context
-from sonar.logger import init_logger
 from sonar.model_executor.custom_op import CustomOp
 from sonar.model_executor.kernels.attention.dsa.fused_mqa_topk import (
     fused_mqa_topk_chunk,
@@ -22,18 +21,18 @@ from sonar.model_executor.kernels.attention.dsa.fused_mqa_topk import (
 )
 from sonar.model_executor.layers.indexer_topk import get_indexer_topk
 from sonar.model_executor.layers.sparse_attn_indexer import (
+    _gather_workspace_shapes,
     _merge_dcp_topk_global,
     as_fp32_logits,
+    kv_cache_as_quant_view,
 )
 from sonar.models.glm5next.common.sparse_indexer import (
     RADIX_TOPK_WORKSPACE_SIZE,
-    _build_decode_scatter_indices,
+    _build_decode_gather_indices,
     _decode_topk_seq_lens,
     _fill_causal_indices,
     _fill_short_decode_causal_indices,
-    _gather_workspace_shapes,
-    _scatter_decode_tokens_by_request,
-    kv_cache_as_quant_view,
+    _gather_decode_tokens_by_request,
 )
 from sonar.models.glm5next.nvidia.ops import kpool_compress as kpool_ops
 from sonar.platforms import current_platform
@@ -60,7 +59,6 @@ from sonar.v1.worker.workspace import current_workspace_manager
 if current_platform.is_cuda_alike():
     from sonar import _custom_ops as ops
 
-logger = init_logger(__name__)
 
 # The specialized decode's kpool stage (specialized_decode/kpool.py), when
 # installed: CuTe kernels for the decode kernels below inside planned steps.
@@ -235,7 +233,7 @@ def sparse_attn_indexer_kpool(
             # kpool prefill write: pool kpool consecutive prefill tokens via
             # softmax(gate+ape)-weighted sum -> Hadamard -> fp8 -> pool slots.
             # Decode tokens (the first num_decode_tokens in the batch) cannot be
-            # pooled here — their pool's earlier tokens are not in this batch —
+            # pooled here - their pool's earlier tokens are not in this batch -
             # so they are deferred to the tail-buffer kernel in has_decode.
             # compress_ratio == index_kpool makes slot_mapping pool-granular.
             n_prefill = num_tokens - num_decode_tokens
@@ -512,32 +510,16 @@ def sparse_attn_indexer_kpool(
                 lmax = int(decode_metadata.decode_lens.max().item())
             if not use_uniform:
                 # Non-uniform decode_lens (mixed plain-decode + spec-verify, or
-                # a variable MTP-verify batch): scatter actual tokens into a
+                # a variable MTP-verify batch): gather actual tokens into a
                 # padded [B, lmax] layout. int32 tensors can't go through
-                # pack_seq_triton (float/uint8 only). The scatter indices are
-                # shared by all five scatters below (and the tail slot one).
-                scatter_idx = _build_decode_scatter_indices(group_lens, num_requests, num_decode_tokens)
-                dec_k = _scatter_decode_tokens_by_request(k[:num_decode_tokens], 0, num_requests, lmax, scatter_idx)
-                dec_gate = _scatter_decode_tokens_by_request(
-                    gate_score[:num_decode_tokens],
-                    0,
-                    num_requests,
-                    lmax,
-                    scatter_idx,
-                )
-                dec_slot = _scatter_decode_tokens_by_request(
-                    slot_mapping[:num_decode_tokens],
-                    -1,
-                    num_requests,
-                    lmax,
-                    scatter_idx,
-                )
-                dec_pos = _scatter_decode_tokens_by_request(
-                    positions[:num_decode_tokens].to(torch.int32),
-                    -1,
-                    num_requests,
-                    lmax,
-                    scatter_idx,
+                # pack_seq_triton (float/uint8 only). Reuse gather indices
+                # across keys, gates, slots, and positions.
+                gather_idx = _build_decode_gather_indices(group_lens, lmax)
+                dec_k = _gather_decode_tokens_by_request(k[:num_decode_tokens], 0, gather_idx)
+                dec_gate = _gather_decode_tokens_by_request(gate_score[:num_decode_tokens], 0, gather_idx)
+                dec_slot = _gather_decode_tokens_by_request(slot_mapping[:num_decode_tokens], -1, gather_idx)
+                dec_pos = _gather_decode_tokens_by_request(
+                    positions[:num_decode_tokens].to(torch.int32), -1, gather_idx
                 )
             else:
                 next_n = num_decode_tokens // num_requests
@@ -556,12 +538,8 @@ def sparse_attn_indexer_kpool(
             if tail_meta is None or tail_kv_cache is None:
                 dec_tail_slot = None
             elif not use_uniform:
-                dec_tail_slot = _scatter_decode_tokens_by_request(
-                    tail_meta.slot_mapping[:num_decode_tokens],
-                    -1,
-                    num_requests,
-                    lmax,
-                    scatter_idx,
+                dec_tail_slot = _gather_decode_tokens_by_request(
+                    tail_meta.slot_mapping[:num_decode_tokens], -1, gather_idx
                 )
             else:
                 dec_tail_slot = tail_meta.slot_mapping[:num_decode_tokens].view(shape2)
@@ -573,8 +551,8 @@ def sparse_attn_indexer_kpool(
                 # tokens in position order internally, preserving the
                 # pool-completion read-after-stash dependency that the loop
                 # provided. Inputs are already grouped per request (uniform:
-                # view; non-uniform: _scatter_decode_tokens_by_request padded to
-                # [B, lmax]) — no per-token .contiguous() copies needed.
+                # view; non-uniform: _gather_decode_tokens_by_request padded to
+                # [B, lmax]) - no per-token .contiguous() copies needed.
                 (
                     kpool_ops.kpool_decode_update_and_maybe_write_cache_batched
                     if kpool_stage is None

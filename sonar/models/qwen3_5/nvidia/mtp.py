@@ -11,16 +11,13 @@ from transformers import Qwen3_5MoeTextConfig, Qwen3_5TextConfig
 from sonar.config import SonarConfig
 from sonar.distributed import tensor_model_parallel_all_gather
 from sonar.kernels.triton.fused_pre_fc_norms import fused_pre_fc_norms
-from sonar.logger import init_logger
-from sonar.model_executor.layers.fused_allreduce_gemma_rms_norm import (
-    fused_allreduce_gemma_rms_norm,
-)
 from sonar.model_executor.layers.linear import ColumnParallelLinear
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
 from sonar.model_executor.layers.vocab_parallel_embedding import (
     ParallelLMHead,
     VocabParallelEmbedding,
 )
+from sonar.model_executor.model_loader.reload import weight_update_active
 from sonar.model_executor.models.interfaces import (
     LocalArgmaxMixin,
     MultiModalEmbeddings,
@@ -39,8 +36,6 @@ from sonar.model_executor.models.utils import (
 from sonar.sequence import IntermediateTensors
 
 from .model import Qwen3_5DecoderLayer, Qwen3_5Model, Qwen3_5RMSNorm
-
-logger = init_logger(__name__)
 
 
 class Qwen3_5MultiTokenPredictor(nn.Module):
@@ -81,16 +76,6 @@ class Qwen3_5MultiTokenPredictor(nn.Module):
             prefix=f"{prefix}.fc",
         )
 
-        # GPTQ: quantized checkpoints may exclude MTP from quantization via
-        # quantization_config.dynamic with "-:pattern" entries. When detected,
-        # disable quantization for MTP layers so they use unquantized params.
-        original_quant = sonar_config.quant_config
-        if quant_config and quant_config.get_name() not in ("modelopt_fp4",):
-            hf_qc = getattr(model_config.hf_config, "quantization_config", None)
-            if isinstance(hf_qc, dict):
-                dynamic = hf_qc.get("dynamic", {})
-                if any(k.startswith("-:") and "mtp" in k for k in dynamic):
-                    sonar_config.quant_config = None
         self.layers = torch.nn.ModuleList(
             Qwen3_5DecoderLayer(
                 sonar_config,
@@ -99,7 +84,6 @@ class Qwen3_5MultiTokenPredictor(nn.Module):
             )
             for idx in range(self.num_mtp_layers)
         )
-        sonar_config.quant_config = original_quant
         self.make_empty_intermediate_tensors = make_empty_intermediate_tensors_factory(
             ["hidden_states", "residual"], config.hidden_size
         )
@@ -147,6 +131,10 @@ class Qwen3_5MultiTokenPredictor(nn.Module):
         if mtp_layer.mlp_output_is_partial:
             # The MTP layer's MLP/MoE output is an un-reduced TP partial;
             # fuse its all-reduce into the final norm.
+            from sonar.model_executor.layers.fused_allreduce_gemma_rms_norm import (
+                fused_allreduce_gemma_rms_norm,
+            )
+
             hidden_states, _ = fused_allreduce_gemma_rms_norm(hidden_states, residual, self.norm)
         else:
             hidden_states, _ = self.norm(hidden_states, residual)
@@ -256,18 +244,29 @@ class Qwen3_5MTP(LocalArgmaxMixin, nn.Module, SupportsMultiModal, SupportsPP):
         return not name.startswith("mtp.") and not any(key in name for key in ["embed_tokens", "lm_head"])
 
     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
+        num_mtp_weights = 0
+
         def remap_weight_names(weights):
+            nonlocal num_mtp_weights
             for name, weight in weights:
                 if self.is_unused_checkpoint_weight(name):
                     continue
                 if name.startswith("mtp."):
+                    num_mtp_weights += 1
                     name = name.replace("mtp.", "model.")
                 elif "embed_tokens" in name:
                     name = name.replace("language_model.", "")
                 yield name, weight
 
         loader = AutoWeightsLoader(self)
-        return loader.load_weights(remap_weight_names(weights))
+        loaded_params = loader.load_weights(remap_weight_names(weights))
+        # A weight update may send the MTP weights in another call.
+        if num_mtp_weights == 0 and not weight_update_active():
+            raise ValueError(
+                "MTP speculative decoding needs the checkpoint's `mtp.*` weights, "
+                "but it has none (quantization tools may drop them)"
+            )
+        return loaded_params
 
 
 class Qwen3_5MoeMTP(Qwen3_5MTP, QwenNextMixtureOfExperts):

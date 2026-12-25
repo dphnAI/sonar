@@ -49,7 +49,7 @@ else:
 logger = init_logger(__name__)
 
 
-@dataclass
+@dataclass(slots=True)
 class RayWorkerHandle:
     """Handle for a Ray worker actor, compatible with MultiprocExecutor."""
 
@@ -175,6 +175,7 @@ class RayWorkerProc(WorkerProc):
             sonar_config = self._init_kwargs["sonar_config"]
             assert isinstance(sonar_config, SonarConfig)
             sonar_config.parallel_config.assigned_physical_gpu_ids = assigned_physical_gpu_ids
+            sonar_config.parallel_config.assigned_visible_device_ids = None
 
         self._init_kwargs["distributed_init_method"] = distributed_init_method
         self.local_rank = local_rank
@@ -347,7 +348,7 @@ class RayExecutorV2(MultiprocExecutor):
         wt_cfg = self.sonar_config.weight_transfer_config
         extra_actor_options: dict[str, object] = {}
         if wt_cfg is not None and wt_cfg.backend == "sharded_rdt":
-            from sonar.distributed.weight_transfer.sharded_rdt_common import (
+            from sonar.distributed.weight_transfer.sharded_rdt_engine import (
                 check_ray_rdt_version,
             )
 
@@ -528,14 +529,14 @@ class RayExecutorV2(MultiprocExecutor):
                 return
             self.shutting_down = True
 
-        self._join_monitor_thread()
-
         for handle in getattr(self, "ray_worker_handles", []):
             try:
                 ray.kill(handle.actor)
                 logger.debug("Killed actor rank=%d", handle.rank)
             except Exception:
                 logger.exception("Failed to kill actor rank=%d", handle.rank)
+
+        self._join_monitor_thread()
 
         if rpc_broadcast_mq := getattr(self, "rpc_broadcast_mq", None):
             rpc_broadcast_mq.shutdown()

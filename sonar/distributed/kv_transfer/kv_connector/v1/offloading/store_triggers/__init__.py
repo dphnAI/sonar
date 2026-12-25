@@ -9,9 +9,13 @@ from sonar.distributed.kv_transfer.kv_connector.v1.offloading.store_triggers.on_
 from sonar.distributed.kv_transfer.kv_connector.v1.offloading.store_triggers.on_handoff import (  # noqa: E501
     OnHandoffStoreHandler,
 )
+from sonar.distributed.kv_transfer.kv_connector.v1.offloading.store_triggers.on_preemption import (  # noqa: E501
+    OnPreemptionStoreHandler,
+)
 
 __all__ = [
     "OnHandoffStoreHandler",
     "OnComputeStoreHandler",
+    "OnPreemptionStoreHandler",
     "StoreTriggerHandler",
 ]

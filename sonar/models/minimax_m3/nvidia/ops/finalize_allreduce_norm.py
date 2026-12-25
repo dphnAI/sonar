@@ -676,6 +676,7 @@ def supports_fused_moe_finalize(sonar_config: SonarConfig) -> bool:
     if (
         get_tensor_model_parallel_world_size() <= 1
         or sonar_config.parallel_config.enable_expert_parallel
+        or sonar_config.parallel_config.disable_custom_all_reduce
         or not current_platform.is_cuda()
         or not current_platform.is_device_capability_family(100)
         or sonar_config.model_config.dtype != torch.bfloat16

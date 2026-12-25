@@ -7,7 +7,8 @@ import torch
 from sonar.v1.core.block_pool import BlockPool
 from sonar.v1.core.kv_cache_utils import BlockHash, make_block_hash_with_group_id
 from sonar.v1.core.single_type_kv_cache_manager import CircularBufferManager
-from sonar.v1.kv_cache_interface import CircularBufferSpec
+from sonar.v1.kv_cache_interface import AttentionSpec
+from tests.v1.core.utils import new_kv_cache_group
 
 pytestmark = pytest.mark.cpu_test
 
@@ -38,13 +39,19 @@ def test_all_cached_duplicates_follow_removal_and_reuse():
 
 def ring_manager(pool):
     manager = CircularBufferManager(
-        CircularBufferSpec(
-            block_size=8,
-            compression_ratio=4,
-            resume_catchup="decode",
-            num_kv_heads=1,
-            head_size=1,
-            dtype=torch.float32,
+        new_kv_cache_group(
+            ["ring"],
+            CircularBufferManager.layer_config(
+                AttentionSpec(
+                    block_size=8,
+                    num_kv_heads=1,
+                    head_size=1,
+                    dtype=torch.float32,
+                    dcp_sharded=False,
+                ),
+                compression_ratio=4,
+                resume_catchup="decode",
+            ),
         ),
         block_pool=pool,
         enable_caching=True,

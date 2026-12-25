@@ -2,6 +2,8 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 from collections.abc import Callable, Iterable, Sequence
+from copy import copy
+from dataclasses import replace
 from typing import Any
 
 from tqdm import tqdm
@@ -19,19 +21,19 @@ from sonar.exceptions import SonarValidationError
 from sonar.inputs import EngineInput
 from sonar.logger import init_logger
 from sonar.lora.request import LoRARequest
-from sonar.renderers import BaseRenderer, ChatParams, merge_kwargs
+from sonar.renderers import BaseRenderer, ChatParams, RawChatParams, merge_kwargs
 from sonar.renderers.chat_utils import (
     ChatCompletionMessageParam,
     ChatTemplateContentFormatOption,
 )
 from sonar.renderers.inputs.preprocess import (
     conversation_to_seq,
+    lora_request_to_seq,
     parse_model_prompt,
     prompt_to_seq,
 )
 from sonar.sampling_params import RequestOutputKind
 from sonar.utils.counter import Counter
-from sonar.utils.mistral import is_mistral_tokenizer
 from sonar.utils.tqdm_utils import maybe_tqdm
 from sonar.v1.engine.llm_engine import LLMEngine
 
@@ -54,7 +56,16 @@ class OfflineInferenceMixin:
     renderer: BaseRenderer
     llm_engine: "LLMEngine"
     model_config: ModelConfig
-    chat_template: str | None
+
+    @property
+    def chat_template(self) -> str | None:
+        """The default chat template stored on the renderer."""
+        return self.renderer.chat_template_config.chat_template
+
+    @chat_template.setter
+    def chat_template(self, template: str | None) -> None:
+        config = self.renderer.chat_template_config
+        self.renderer.set_chat_template_config(replace(config, chat_template=template))
 
     def _resolve_mm_lora(
         self,
@@ -149,43 +160,46 @@ class OfflineInferenceMixin:
         )
         return engine_input
 
-    def _preprocess_chat(
+    def _resolve_chat_params(
         self,
-        conversations: Sequence[list[ChatCompletionMessageParam]],
+        *,
         chat_template: str | None = None,
         chat_template_content_format: ChatTemplateContentFormatOption = "auto",
         chat_template_kwargs: dict[str, Any] | None = None,
         add_generation_prompt: bool = True,
         continue_final_message: bool = False,
         tools: list[dict[str, Any]] | None = None,
-        tokenization_kwargs: dict[str, Any] | None = None,
         mm_processor_kwargs: dict[str, Any] | None = None,
-    ) -> Sequence[EngineInput]:
-        """Convert a list of conversations into prompts so that they can then
-        be used as input for other LLM APIs.
-
-        Refer to [LLM.chat][] for a complete description of the arguments.
-
-        Returns:
-            A list of `EngineInput` objects ready to be passed into LLMEngine.
-
-        """
-        renderer = self.renderer
-
-        chat_params = ChatParams(
-            chat_template=(self.chat_template if chat_template is None else chat_template),
-            chat_template_content_format=chat_template_content_format,
-            chat_template_kwargs=merge_kwargs(
-                chat_template_kwargs,
-                dict(
-                    add_generation_prompt=add_generation_prompt,
-                    continue_final_message=continue_final_message,
-                    tools=tools,
-                    tokenize=(is_mistral_tokenizer(renderer.tokenizer) or self.model_config.enable_prompt_embeds),
-                ),
+    ) -> ChatParams:
+        kwargs = merge_kwargs(
+            chat_template_kwargs,
+            dict(
+                add_generation_prompt=add_generation_prompt,
+                continue_final_message=continue_final_message,
+                tools=tools,
             ),
-            mm_processor_kwargs=mm_processor_kwargs,
         )
+
+        return self.renderer.resolve_chat_params(
+            RawChatParams(
+                chat_template=chat_template,
+                chat_template_content_format=chat_template_content_format,
+                chat_template_kwargs=kwargs,
+                mm_processor_kwargs=mm_processor_kwargs,
+            )
+        )
+
+    def _preprocess_chat(
+        self,
+        conversations: Sequence[list[ChatCompletionMessageParam]],
+        chat_params: ChatParams | None = None,
+        tokenization_kwargs: dict[str, Any] | None = None,
+    ) -> Sequence[EngineInput]:
+        """Render conversations with the resolved chat parameters."""
+        renderer = self.renderer
+        if chat_params is None:
+            chat_params = self._resolve_chat_params()
+        mm_processor_kwargs = chat_params.mm_processor_kwargs
         # The chat template is responsible for emitting BOS/EOS, so do not let
         # the tokenizer add them again unless the caller asks for it. This
         # matches the online chat API (`ChatCompletionRequest.add_special_tokens`
@@ -207,32 +221,6 @@ class OfflineInferenceMixin:
 
         return engine_inputs
 
-    def _preprocess_chat_one(
-        self,
-        conversation: list[ChatCompletionMessageParam],
-        chat_template: str | None = None,
-        chat_template_content_format: ChatTemplateContentFormatOption = "auto",
-        chat_template_kwargs: dict[str, Any] | None = None,
-        add_generation_prompt: bool = True,
-        continue_final_message: bool = False,
-        tools: list[dict[str, Any]] | None = None,
-        tokenization_kwargs: dict[str, Any] | None = None,
-        mm_processor_kwargs: dict[str, Any] | None = None,
-    ) -> EngineInput:
-        (engine_input,) = self._preprocess_chat(
-            [conversation],
-            chat_template=chat_template,
-            chat_template_content_format=chat_template_content_format,
-            chat_template_kwargs=chat_template_kwargs,
-            add_generation_prompt=add_generation_prompt,
-            continue_final_message=continue_final_message,
-            tools=tools,
-            tokenization_kwargs=tokenization_kwargs,
-            mm_processor_kwargs=mm_processor_kwargs,
-        )
-
-        return engine_input
-
     def _params_to_seq(
         self,
         params: _P | Sequence[_P],
@@ -253,15 +241,7 @@ class OfflineInferenceMixin:
         lora_request: LoRARequest | None | Sequence[LoRARequest | None],
         num_requests: int,
     ) -> Sequence[LoRARequest | None]:
-        if isinstance(lora_request, Sequence):
-            if len(lora_request) != num_requests:
-                raise SonarValidationError(
-                    f"The lengths of prompts ({num_requests}) and lora_request ({len(lora_request)}) must be the same."
-                )
-
-            return lora_request
-
-        return [lora_request] * num_requests
+        return lora_request_to_seq(lora_request, num_requests)
 
     def _priority_to_seq(
         self,
@@ -395,29 +375,29 @@ class OfflineInferenceMixin:
         seq_lora_requests = self._lora_request_to_seq(lora_request, len(seq_convs))
         seq_priority = self._priority_to_seq(priority, len(seq_convs))
 
+        chat_params = self._resolve_chat_params(
+            chat_template=chat_template,
+            chat_template_content_format=chat_template_content_format,
+            chat_template_kwargs=chat_template_kwargs,
+            tools=tools,
+            add_generation_prompt=add_generation_prompt,
+            continue_final_message=continue_final_message,
+            mm_processor_kwargs=mm_processor_kwargs,
+        )
+
         # When thinking is enabled or tools are provided, and the model
         # uses special tokens for structured output (e.g. Gemma4's
         # <|channel>, <|tool_call>, <|"|>), automatically set
         # skip_special_tokens=False so these tokens are preserved in
         # output.text for downstream parsing.
-        needs_parsing = (chat_template_kwargs and chat_template_kwargs.get("enable_thinking")) or tools
-        if needs_parsing:
-            self._adjust_params_for_parsing(seq_params)
+        kwargs = chat_params.chat_template_kwargs
+        if kwargs.get("enable_thinking") or kwargs.get("tools"):
+            seq_params = self._adjust_params_for_parsing(seq_params)
 
         return self._render_and_add_requests(
             prompts=(
-                self._preprocess_chat_one(
-                    conversation,
-                    chat_template=chat_template,
-                    chat_template_content_format=chat_template_content_format,
-                    chat_template_kwargs=chat_template_kwargs,
-                    add_generation_prompt=add_generation_prompt,
-                    continue_final_message=continue_final_message,
-                    tools=tools,
-                    tokenization_kwargs=tokenization_kwargs,
-                    mm_processor_kwargs=mm_processor_kwargs,
-                )
-                for conversation in maybe_tqdm(
+                self._preprocess_chat([conv], chat_params, tokenization_kwargs)[0]
+                for conv in maybe_tqdm(
                     seq_convs,
                     use_tqdm=use_tqdm,
                     desc="Rendering conversations",
@@ -428,7 +408,9 @@ class OfflineInferenceMixin:
             priorities=seq_priority,
         )
 
-    def _adjust_params_for_parsing(self, params: Sequence[SamplingParams | PoolingParams]) -> None:
+    def _adjust_params_for_parsing(
+        self, params: Sequence[SamplingParams | PoolingParams]
+    ) -> Sequence[SamplingParams | PoolingParams]:
         """Set `skip_special_tokens=False` when the model encodes
         structured output syntax as special tokens.
 
@@ -465,9 +447,16 @@ class OfflineInferenceMixin:
             )
             needs_special = any(vocab.get(tok) in special_ids for tok in structured_tokens if tok in vocab)
             if needs_special:
-                for sp in params:
-                    if isinstance(sp, SamplingParams) and sp.skip_special_tokens:
-                        sp.skip_special_tokens = False
+                adjusted = list(params)
+                for index, param in enumerate(adjusted):
+                    if isinstance(param, SamplingParams) and param.skip_special_tokens:
+                        # Clone to avoid modifying the caller's sampling parameters.
+                        param = copy(param)
+                        param.skip_special_tokens = False
+                        adjusted[index] = param
+                return adjusted
+
+        return params
 
     def _render_and_run_requests(
         self,

@@ -4,7 +4,7 @@
 
 import math
 import sys
-from typing import cast
+from typing import TYPE_CHECKING, cast
 
 import torch
 
@@ -42,6 +42,7 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
     QuantKey,
     kFp8Dynamic128Sym,
     kFp8Static128BlockSym,
+    kFp8StaticTensorSym,
     kInt4Static,
     kInt8DynamicTokenSym,
     kInt8StaticChannelSym,
@@ -49,7 +50,10 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
 )
 from sonar.model_executor.utils import replace_parameter
 from sonar.platforms import CpuArchEnum, current_platform
-from sonar.utils.math_utils import round_up
+from sonar.utils.math_utils import cdiv, round_up
+
+if TYPE_CHECKING:
+    from sonar.model_executor.layers.fused_moe.routed_experts import RoutedExperts
 
 logger = init_logger(__name__)
 
@@ -58,6 +62,7 @@ _CPU_ACT_METHODS = {
     MoEActivation.GELU: CPUActMethod.GELU_AND_MUL,
     MoEActivation.GELU_TANH: CPUActMethod.GELU_TANH_AND_MUL,
     MoEActivation.SWIGLUOAI: CPUActMethod.SWIGLU,
+    MoEActivation.RELU2_NO_MUL: CPUActMethod.RELU2_NO_MUL,
 }
 
 # ===========================================================================
@@ -118,12 +123,20 @@ class _CPUPaddedIntermediateMixin:
         if padded_size == intermediate_size:
             return
 
+        is_gated = self.moe_config.activation.is_gated
         num_experts, _, hidden_size = layer.w13_weight.shape
 
-        new_w13 = layer.w13_weight.new_zeros(num_experts, 2 * padded_size, hidden_size)
-        new_w13[:, :intermediate_size] = layer.w13_weight[:, :intermediate_size]
-        new_w13[:, padded_size : padded_size + intermediate_size] = layer.w13_weight[:, intermediate_size:]
-        replace_parameter(layer, "w13_weight", new_w13)
+        def pad_w13(t: torch.Tensor, fill: float) -> torch.Tensor:
+            # Pads dim 1, which holds [gate | up] halves for gated activations.
+            new_t = t.new_full((num_experts, padded_size, *t.shape[2:]), fill)
+            new_t[:, :intermediate_size] = t[:, :intermediate_size]
+            if not is_gated:
+                return new_t
+            up = t.new_full(new_t.shape, fill)
+            up[:, :intermediate_size] = t[:, intermediate_size:]
+            return torch.cat([new_t, up], dim=1)
+
+        replace_parameter(layer, "w13_weight", pad_w13(layer.w13_weight, 0))
 
         new_w2 = layer.w2_weight.new_zeros(num_experts, hidden_size, padded_size)
         new_w2[:, :, :intermediate_size] = layer.w2_weight
@@ -133,19 +146,13 @@ class _CPUPaddedIntermediateMixin:
         # config is built before this runs and holds a reference to these very
         # objects, which is what feeds self.w1_bias / self.w1_scale in apply().
         if hasattr(layer, "w13_bias"):
-            new_bias = layer.w13_bias.new_zeros(num_experts, 2 * padded_size)
-            new_bias[:, :intermediate_size] = layer.w13_bias[:, :intermediate_size]
-            new_bias[:, padded_size : padded_size + intermediate_size] = layer.w13_bias[:, intermediate_size:]
-            layer.w13_bias.data = new_bias
+            layer.w13_bias.data = pad_w13(layer.w13_bias, 0)
 
         for name in ("w13_weight_scale", "w13_scale"):
             scale = getattr(layer, name, None)
             if scale is None:
                 continue
-            new_scale = scale.new_ones(num_experts, 2 * padded_size, *scale.shape[2:])
-            new_scale[:, :intermediate_size] = scale[:, :intermediate_size]
-            new_scale[:, padded_size : padded_size + intermediate_size] = scale[:, intermediate_size:]
-            scale.data = new_scale
+            scale.data = pad_w13(scale, 1)
 
 
 class CPUUnquantizedExperts(_CPUPaddedIntermediateMixin, mk.FusedMoEExpertsModular):
@@ -162,6 +169,10 @@ class CPUUnquantizedExperts(_CPUPaddedIntermediateMixin, mk.FusedMoEExpertsModul
     ):
         super().__init__(moe_config, quant_config)
         self._use_zentorch = False
+
+    @staticmethod
+    def _supports_expert_bias() -> bool:
+        return True
 
     @classmethod
     def _supports_grouped_gemm(
@@ -207,7 +218,7 @@ class CPUUnquantizedExperts(_CPUPaddedIntermediateMixin, mk.FusedMoEExpertsModul
 
     @staticmethod
     def _supports_no_act_and_mul() -> bool:
-        return False
+        return True
 
     @staticmethod
     def _supports_activation(activation: MoEActivation) -> bool:
@@ -216,6 +227,7 @@ class CPUUnquantizedExperts(_CPUPaddedIntermediateMixin, mk.FusedMoEExpertsModul
             MoEActivation.SWIGLUOAI,
             MoEActivation.GELU,
             MoEActivation.GELU_TANH,
+            MoEActivation.RELU2_NO_MUL,
         )
 
     @staticmethod
@@ -435,8 +447,43 @@ def prepare_fp8_moe_layer_for_cpu(
     return packed_w13, packed_w2
 
 
+_CPU_FP8_MOE_BLOCK = 128
+
+
+def _expand_fp8_tensor_scale(scale: torch.Tensor, w: torch.Tensor) -> torch.Tensor:
+    """Per-expert scales `[E]` as the `[E, N / 128, K / 128]` block grid the
+    kernel reads."""
+    num_experts, n, k = w.shape
+    return (
+        scale.to(torch.float32)
+        .reshape(num_experts, 1, 1)
+        .expand(
+            num_experts,
+            cdiv(n, _CPU_FP8_MOE_BLOCK),
+            cdiv(k, _CPU_FP8_MOE_BLOCK),
+        )
+        .contiguous()
+    )
+
+
 class CPUExpertsFp8(mk.FusedMoEExpertsModular):
-    """CPU FP8 W8A16 block-quantized modular MoE experts."""
+    """CPU FP8 W8A16 modular MoE experts, block- or per-tensor-quantized."""
+
+    @staticmethod
+    def prepare_fp8_weights(
+        layer: "RoutedExperts",
+        w13: torch.Tensor,
+        w2: torch.Tensor,
+        w13_scale: torch.Tensor,
+        w2_scale: torch.Tensor,
+        w13_input_scale: torch.Tensor | None,
+        w2_input_scale: torch.Tensor | None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        if w13_scale.dim() == 1:
+            w13_scale = _expand_fp8_tensor_scale(w13_scale, w13)
+            w2_scale = _expand_fp8_tensor_scale(w2_scale, w2)
+        w13, w2 = prepare_fp8_moe_layer_for_cpu(w13, w2)
+        return w13, w2, w13_scale, w2_scale
 
     def __init__(
         self,
@@ -466,7 +513,7 @@ class CPUExpertsFp8(mk.FusedMoEExpertsModular):
 
     @staticmethod
     def _supports_no_act_and_mul() -> bool:
-        return False
+        return True
 
     @staticmethod
     def _supports_activation(activation: MoEActivation) -> bool:
@@ -475,6 +522,7 @@ class CPUExpertsFp8(mk.FusedMoEExpertsModular):
             MoEActivation.SILU,
             MoEActivation.GELU,
             MoEActivation.GELU_TANH,
+            MoEActivation.RELU2_NO_MUL,
         )
 
     @staticmethod
@@ -484,12 +532,20 @@ class CPUExpertsFp8(mk.FusedMoEExpertsModular):
         return True
 
     @staticmethod
+    def executed_activation_key(
+        weight_key: QuantKey | None,
+        activation_key: QuantKey | None,
+    ) -> QuantKey | None:
+        return None
+
+    @staticmethod
     def _supports_quant_scheme(
         weight_key: QuantKey | None,
         activation_key: QuantKey | None,
     ) -> bool:
         SUPPORTED_W_A = [
-            (kFp8Static128BlockSym, kFp8Dynamic128Sym),
+            (kFp8Static128BlockSym, None),
+            (kFp8StaticTensorSym, None),
         ]
         return (weight_key, activation_key) in SUPPORTED_W_A
 
@@ -556,15 +612,14 @@ class CPUExpertsFp8(mk.FusedMoEExpertsModular):
             # also pre-apply it to hidden_states, double-weighting the
             # output. Not needed by any CPU FP8 model today.
             raise NotImplementedError("CPUExpertsFp8 does not support apply_router_weight_on_input=True.")
-        block_shape = (
-            list(self.quant_config.block_shape)
-            if self.quant_config.block_shape
-            else (
-                [self.quant_config._w1.shape.row, self.quant_config._w1.shape.col]
-                if self.quant_config._w1.shape is not None
-                else None
-            )
-        )
+        w1_shape = self.quant_config._w1.shape
+        if self.quant_config.block_shape:
+            block_shape = list(self.quant_config.block_shape)
+        elif w1_shape is not None and w1_shape.row > 0:
+            block_shape = [w1_shape.row, w1_shape.col]
+        else:
+            # Per-tensor scales, expanded to this grid in prepare_fp8_weights.
+            block_shape = [_CPU_FP8_MOE_BLOCK, _CPU_FP8_MOE_BLOCK]
 
         fused_experts_cpu(
             output,
@@ -611,6 +666,36 @@ def prepare_mxfp4_moe_layer_for_cpu(
 class CPUExpertsMxfp4(mk.FusedMoEExpertsModular):
     """CPU MXFP4 W4A16 modular MoE experts."""
 
+    @staticmethod
+    def prepare_mxfp4_weights(
+        layer: torch.nn.Module,
+        w13_weight: torch.Tensor,
+        w2_weight: torch.Tensor,
+        w13_weight_scale: torch.Tensor,
+        w2_weight_scale: torch.Tensor,
+        w13_bias: torch.Tensor | None,
+        w2_bias: torch.Tensor | None,
+        activation_key: QuantKey | None,
+    ) -> mk.Mxfp4MoEWeights:
+        packed_w13, packed_w2, packed_w13_scale, packed_w2_scale = prepare_mxfp4_moe_layer_for_cpu(
+            w13_weight.data,
+            w2_weight.data,
+            w13_weight_scale.data,
+            w2_weight_scale.data,
+        )
+        if w13_bias is not None:
+            w13_bias = w13_bias.data.to(torch.float32)
+        if w2_bias is not None:
+            w2_bias = w2_bias.data.to(torch.float32)
+        return (
+            packed_w13,
+            packed_w2,
+            packed_w13_scale,
+            packed_w2_scale,
+            w13_bias,
+            w2_bias,
+        )
+
     def __init__(
         self,
         moe_config: FusedMoEConfig,
@@ -628,6 +713,10 @@ class CPUExpertsMxfp4(mk.FusedMoEExpertsModular):
     @staticmethod
     def activation_format() -> mk.FusedMoEActivationFormat:
         return mk.FusedMoEActivationFormat.Standard
+
+    @staticmethod
+    def _supports_expert_bias() -> bool:
+        return True
 
     @staticmethod
     def _supports_current_device() -> bool:
@@ -676,6 +765,7 @@ class CPUExpertsMxfp4(mk.FusedMoEExpertsModular):
             RoutingMethodType.Default,
             RoutingMethodType.Renormalize,
             RoutingMethodType.RenormalizeNaive,
+            RoutingMethodType.DeepSeekV3,
             RoutingMethodType.DeepseekV4,
         ]
 
@@ -882,10 +972,13 @@ class CPUExpertsInt4(mk.FusedMoEExpertsModular):
         weight_key: QuantKey | None,
         activation_key: QuantKey | None,
     ) -> bool:
+        # Routing is done by CPURouter before apply(), so the scoring doesn't
+        # matter here.
         return routing_method in [
             RoutingMethodType.Default,
             RoutingMethodType.Renormalize,
             RoutingMethodType.RenormalizeNaive,
+            RoutingMethodType.DeepSeekV3,
         ]
 
     @staticmethod
@@ -1063,10 +1156,13 @@ class CPUExpertsInt8(_CPUPaddedIntermediateMixin, mk.FusedMoEExpertsModular):
         weight_key: QuantKey | None,
         activation_key: QuantKey | None,
     ) -> bool:
+        # Routing is done by CPURouter before apply(), so the scoring doesn't
+        # matter here.
         return routing_method in [
             RoutingMethodType.Default,
             RoutingMethodType.Renormalize,
             RoutingMethodType.RenormalizeNaive,
+            RoutingMethodType.DeepSeekV3,
         ]
 
     @staticmethod
@@ -1161,6 +1257,10 @@ class ArmCPUExpertsInt8(mk.FusedMoEExpertsModular):
     @staticmethod
     def activation_format() -> mk.FusedMoEActivationFormat:
         return mk.FusedMoEActivationFormat.Standard
+
+    @staticmethod
+    def _supports_expert_bias() -> bool:
+        return True
 
     @staticmethod
     def is_supported_config(
@@ -1319,6 +1419,10 @@ class PowerCPUExpertsInt8(mk.FusedMoEExpertsModular):
     @staticmethod
     def activation_format() -> mk.FusedMoEActivationFormat:
         return mk.FusedMoEActivationFormat.Standard
+
+    @staticmethod
+    def _supports_expert_bias() -> bool:
+        return True
 
     @staticmethod
     def is_supported_config(
@@ -1495,6 +1599,10 @@ class ZenCPUExpertsInt8(mk.FusedMoEExpertsModular):
         return mk.FusedMoEActivationFormat.Standard
 
     @staticmethod
+    def _supports_expert_bias() -> bool:
+        return True
+
+    @staticmethod
     def _supports_current_device() -> bool:
         return has_zentorch_op(["zentorch_fused_moe"])
 
@@ -1528,10 +1636,13 @@ class ZenCPUExpertsInt8(mk.FusedMoEExpertsModular):
         weight_key: QuantKey | None,
         activation_key: QuantKey | None,
     ) -> bool:
+        # Routing is done by CPURouter before apply(), so the scoring doesn't
+        # matter here.
         return routing_method in [
             RoutingMethodType.Default,
             RoutingMethodType.Renormalize,
             RoutingMethodType.RenormalizeNaive,
+            RoutingMethodType.DeepSeekV3,
         ]
 
     @staticmethod
@@ -1543,6 +1654,20 @@ class ZenCPUExpertsInt8(mk.FusedMoEExpertsModular):
 
     def supports_expert_map(self) -> bool:
         return False
+
+    def process_weights_after_loading(self, layer: torch.nn.Module) -> None:
+        """ZenDNN reorders the experts in place and needs room for an N * 4 byte
+        compensation row after each one; without that slack it falls back to
+        duplicating every expert."""
+        if not has_zentorch_op(["zentorch_preprocess_weights"]):
+            return
+
+        for name in ("w13_weight", "w2_weight"):
+            weight = getattr(layer, name).data
+            padded = torch.ops.zentorch.zentorch_preprocess_weights(weight)
+            # The op hands back its input when the weight is not eligible.
+            if padded.data_ptr() != weight.data_ptr():
+                replace_parameter(layer, name, padded)
 
     def workspace_shapes(
         self,
@@ -1641,6 +1766,19 @@ def prepare_fp8_w8a8_moe_layer_for_cpu(
 
 class CPUExpertsFp8W8A8(mk.FusedMoEExpertsModular):
     """CPU FP8 W8A8 block-quantized modular MoE experts."""
+
+    @staticmethod
+    def prepare_fp8_weights(
+        layer: "RoutedExperts",
+        w13: torch.Tensor,
+        w2: torch.Tensor,
+        w13_scale: torch.Tensor,
+        w2_scale: torch.Tensor,
+        w13_input_scale: torch.Tensor | None,
+        w2_input_scale: torch.Tensor | None,
+    ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        w13, w13_scale, w2, w2_scale = prepare_fp8_w8a8_moe_layer_for_cpu(w13, w2, w13_scale, w2_scale)
+        return w13, w2, w13_scale, w2_scale
 
     def __init__(
         self,

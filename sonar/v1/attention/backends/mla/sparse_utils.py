@@ -3,6 +3,7 @@
 """Utility functions for sparse MLA backends."""
 
 from dataclasses import dataclass, replace
+from enum import Enum
 from typing import Any
 
 import numpy as np
@@ -25,6 +26,22 @@ from sonar.utils.math_utils import cdiv
 from sonar.v1.kv_cache_interface import AttentionSpec, get_block_table_width
 
 
+class SparseMLAPrefillRoute(Enum):
+    """How a sparse MLA step runs its prefill tokens.
+
+    - DENSE_MHA: every prefill fits in the top-k, so MHA over all keys.
+    - MASKED_MHA: MHA with the top-k as a per-query key mask.
+    - SPARSE_MQA: the prefill tokens run in forward_mqa, like the decodes.
+
+    Set once per step by SparseMLACommonMetadataBuilder._prefill_route;
+    readers use it as is instead of re-deriving it.
+    """
+
+    DENSE_MHA = "dense_mha"
+    MASKED_MHA = "masked_mha"
+    SPARSE_MQA = "sparse_mqa"
+
+
 def request_row_bounds(req_idx: np.ndarray) -> np.ndarray:
     """Bounds of the runs of adjacent rows that belong to one request: run
     `r` is rows `[bounds[r], bounds[r + 1])`.
@@ -36,6 +53,24 @@ def request_row_bounds(req_idx: np.ndarray) -> np.ndarray:
     bounds = np.flatnonzero(np.r_[True, req_idx[1:] != req_idx[:-1], True])
     assert bounds.size - 1 == np.unique(req_idx).size, "rows of one request must be adjacent"
     return bounds
+
+
+def gathered_prefill_shards(row_req_idx: np.ndarray, row_shard_rows: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Under PCP+DCP, group this rank's prefill rows by request and take each
+    request's slice of this rank's KV shard.
+
+    PCP gives a rank two adjacent chunk rows of a split prefill; they share
+    one context, so the workspace holds it once. `row_shard_rows` is
+    `CommonAttentionMetadata.dcp_local_seq_lens_cpu_upper_bound`: the
+    largest DCP shard of the whole request on every row, identical on every
+    PCP rank, so the all-gather is shaped the same everywhere.
+
+    Returns the request row bounds and, per request, its shard rows.
+    """
+    row_bounds = request_row_bounds(row_req_idx)
+    shard_rows = row_shard_rows[row_bounds[:-1]].astype(np.int64)
+    assert np.all(shard_rows > 0), f"PCP+DCP prefill got an empty context: {shard_rows.tolist()}"
+    return row_bounds, shard_rows
 
 
 def align_blocks_to_rows(spec: AttentionSpec, rows: int = 1) -> AttentionSpec:
@@ -69,7 +104,7 @@ def flat_kv_row_view(
 
 
 class ConvertReqIndexToGlobalIndexKernel(SonarTritonJitKernel["ConvertReqIndexToGlobalIndexKernel.CompileKey"]):
-    @dataclass(frozen=True)
+    @dataclass(frozen=True, slots=True)
     class CompileKey:
         block_size: int
         block_stride_rows: int
@@ -147,7 +182,7 @@ class ConvertReqIndexToGlobalIndexKernel(SonarTritonJitKernel["ConvertReqIndexTo
 
         # Only token == -1 should propagate as -1
         is_invalid_tok = tok < 0
-        is_prefill = False
+        is_prefill = tl.zeros_like(is_invalid_tok)
         if HAS_PREFILL:
             prefill_req_id = tl.load(prefill_request_id_ptr + token_id)
             is_prefill = prefill_req_id >= 0
@@ -228,7 +263,7 @@ class ConvertReqIndexToGlobalIndexKernel(SonarTritonJitKernel["ConvertReqIndexTo
     # Keep the warmup wrapper interface while exposing a descriptive CUDA symbol.
     kernel = sparse_mla_index_remap_kernel
 
-    def dispatch(  # type: ignore[override]
+    def dispatch(
         self,
         *,
         BLOCK_SIZE: int,
@@ -306,7 +341,7 @@ class ConvertReqIndexToGlobalIndexKernel(SonarTritonJitKernel["ConvertReqIndexTo
                     DCP_INTERLEAVE=dcp_interleave,
                 )
             )
-        return self._trace_dispatch(self.dispatch)(
+        keys = self._trace_dispatch(self.dispatch)(
             zip_inputs(
                 dict(
                     HAS_PREFILL_WORKSPACE=False,
@@ -362,6 +397,28 @@ class ConvertReqIndexToGlobalIndexKernel(SonarTritonJitKernel["ConvertReqIndexTo
             NUM_TOPK_TOKENS=num_topk_tokens,
             max_num_blocks_per_req=max_num_blocks_per_req,
         )
+        if dcp_size > 1 and sonar_config.attention_config.sparse_mla_shard_q:
+            from sonar.v1.attention.ops.dcp_shardq import PAGE_TOKENS, TABLE_PAGES_ALIGN
+
+            # DCP ShardQ steps remap onto the gathered context's pages, without
+            # DCP (sonar.v1.attention.ops.dcp_shardq).
+            keys.append(
+                self.dispatch(
+                    BLOCK_SIZE=PAGE_TOKENS,
+                    BLOCK_STRIDE_ROWS=PAGE_TOKENS,
+                    BLOCK_N=128,
+                    NUM_TOPK_TOKENS=num_topk_tokens,
+                    HAS_PREFILL_WORKSPACE=False,
+                    HAS_IDX_MAPPING=False,
+                    COUNT_VALID=True,
+                    COMPACT_TO_FRONT=True,
+                    DCP_SIZE=1,
+                    DCP_RANK=0,
+                    DCP_INTERLEAVE=1,
+                    max_num_blocks_per_req=TABLE_PAGES_ALIGN,
+                )
+            )
+        return keys
 
     def warmup_inputs(self, compile_key: CompileKey) -> dict[str, Any]:
         int32_ptr = TritonWarmupTensor(torch.int32)
@@ -717,6 +774,81 @@ def triton_filter_and_convert_dcp_index(
 
 
 _CONVERT_REQ_INDEX_TO_GLOBAL_INDEX_KERNEL = ConvertReqIndexToGlobalIndexKernel()
+
+
+@triton.jit
+def _neutralize_dcp_empty_rows_kernel(
+    out_ptr,  # [num_tokens, num_heads, head_dim]
+    lse_ptr,  # [num_tokens, num_heads]
+    topk_ptr,  # int32 [num_tokens, topk]
+    out_stride_t,
+    out_stride_h,
+    out_stride_d,
+    lse_stride_t,
+    lse_stride_h,
+    topk_stride_t,
+    topk_stride_k,
+    num_heads,
+    head_dim,
+    topk,
+    BLOCK_K: tl.constexpr,
+    NUM_HEADS_PADDED: tl.constexpr,
+    HEAD_DIM_PADDED: tl.constexpr,
+):
+    token = tl.program_id(0)
+    k_offsets = tl.arange(0, BLOCK_K)
+    indices = tl.load(
+        topk_ptr + token * topk_stride_t + k_offsets * topk_stride_k,
+        mask=k_offsets < topk,
+        other=-1,
+    )
+    is_empty = tl.max(indices) < 0
+
+    head_offsets = tl.arange(0, NUM_HEADS_PADDED)
+    tl.store(
+        lse_ptr + token * lse_stride_t + head_offsets * lse_stride_h,
+        tl.full([NUM_HEADS_PADDED], float("-inf"), lse_ptr.dtype.element_ty),
+        mask=is_empty & (head_offsets < num_heads),
+    )
+    if is_empty:
+        d_offsets = tl.arange(0, HEAD_DIM_PADDED)
+        d_mask = d_offsets < head_dim
+        zeros = tl.zeros([HEAD_DIM_PADDED], out_ptr.dtype.element_ty)
+        for head in range(num_heads):
+            row_ptr = out_ptr + token * out_stride_t + head * out_stride_h
+            tl.store(row_ptr + d_offsets * out_stride_d, zeros, mask=d_mask)
+
+
+def neutralize_dcp_empty_rows_(
+    out: torch.Tensor,
+    lse: torch.Tensor,
+    topk_indices: torch.Tensor,
+) -> None:
+    """Set out to 0 and lse to -inf on rows where this DCP rank owns no top-k
+    slot (all -1), the identity of the cross-rank LSE merge."""
+    num_tokens, num_heads, head_dim = out.shape
+    assert lse.shape == (num_tokens, num_heads)
+    assert topk_indices.ndim == 2 and topk_indices.shape[0] == num_tokens
+    if num_tokens == 0:
+        return
+    _neutralize_dcp_empty_rows_kernel[(num_tokens,)](
+        out,
+        lse,
+        topk_indices,
+        out.stride(0),
+        out.stride(1),
+        out.stride(2),
+        lse.stride(0),
+        lse.stride(1),
+        topk_indices.stride(0),
+        topk_indices.stride(1),
+        num_heads,
+        head_dim,
+        topk_indices.shape[1],
+        BLOCK_K=triton.next_power_of_2(topk_indices.shape[1]),
+        NUM_HEADS_PADDED=triton.next_power_of_2(num_heads),
+        HEAD_DIM_PADDED=triton.next_power_of_2(head_dim),
+    )
 
 
 @triton.jit(do_not_specialize=["num_tokens"])

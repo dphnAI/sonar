@@ -137,7 +137,7 @@ guide: |
   ### Tensor Parallel + Expert Parallel (FP8 on 4 GPUs)
 
   ```bash
-  sonar run zai-org/GLM-4.5V-FP8 \
+  sonar serve zai-org/GLM-4.5V-FP8 \
        --tensor-parallel-size 4 \
        --tool-call-parser glm45 \
        --reasoning-parser glm45 \
@@ -153,7 +153,7 @@ guide: |
   ```bash
   export SONAR_ROCM_USE_AITER=1
 
-  sonar run zai-org/GLM-4.5V-FP8 \
+  sonar serve zai-org/GLM-4.5V-FP8 \
        --tensor-parallel-size 4 \
        --tool-call-parser glm45 \
        --reasoning-parser glm45 \
@@ -196,7 +196,7 @@ guide: |
   ## Benchmarking
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --backend openai-chat \
     --endpoint /v1/chat/completions \
     --model zai-org/GLM-4.5V-FP8 \

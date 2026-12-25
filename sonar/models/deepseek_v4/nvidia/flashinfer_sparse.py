@@ -22,12 +22,14 @@ from sonar.models.deepseek_v4.nvidia.ops.o_proj import (
     rope_quant_unsupported_reason,
 )
 from sonar.models.deepseek_v4.sparse_mla import (
+    _C128A_TOPK_ALIGNMENT,
     DeepseekV4FlashMLAMetadata,
     DeepseekV4SparseMLABackend,
     DeepseekV4SparseMLAMetadataBuilder,
 )
 from sonar.platforms.interface import DeviceCapability
 from sonar.utils.flashinfer import flashinfer_trtllm_batch_decode_sparse_mla_dsv4
+from sonar.utils.math_utils import cdiv, round_up
 from sonar.v1.attention.backend import AttentionCGSupport, MultipleOf
 from sonar.v1.attention.backends.mla.compressor_utils import (
     get_dspark_swa_index_width,
@@ -43,14 +45,24 @@ if TYPE_CHECKING:
 logger = init_logger(__name__)
 
 _FLASHINFER_DSV4_WORKSPACE_BUFFER_SIZE = 128 * 1024 * 1024
+_flashinfer_dsv4_workspace_bytes = _FLASHINFER_DSV4_WORKSPACE_BUFFER_SIZE
 _flashinfer_dsv4_workspace_by_device: dict[torch.device, torch.Tensor] = {}
+
+
+def _require_flashinfer_dsv4_workspace_bytes(num_bytes: int) -> None:
+    """Raise the shared workspace size. Call before the first get."""
+    global _flashinfer_dsv4_workspace_bytes
+    if num_bytes > _flashinfer_dsv4_workspace_bytes:
+        # Never reallocate: captured CUDA graphs hold the buffer's address.
+        assert not _flashinfer_dsv4_workspace_by_device
+        _flashinfer_dsv4_workspace_bytes = num_bytes
 
 
 def get_flashinfer_dsv4_workspace(device: torch.device) -> torch.Tensor:
     workspace = _flashinfer_dsv4_workspace_by_device.get(device)
     if workspace is None:
         workspace = torch.zeros(
-            _FLASHINFER_DSV4_WORKSPACE_BUFFER_SIZE,
+            _flashinfer_dsv4_workspace_bytes,
             dtype=torch.uint8,
             device=device,
         )
@@ -625,6 +637,16 @@ class DeepseekV4FlashInferSM120Attention(DeepseekV4Attention):
                 "Install a FlashInfer build containing "
                 "flashinfer-ai/flashinfer#4380."
             )
+        extra_topk = {
+            4: sonar_config.model_config.hf_config.index_topk,
+            128: round_up(
+                cdiv(sonar_config.model_config.max_model_len, 128),
+                _C128A_TOPK_ALIGNMENT,
+            ),
+        }.get(self.compress_ratio, 0)
+        # Split-K decode needs bf16 partials and fp32 LSEs for up to 64 tokens.
+        splits = cdiv(required_topk, 64) + cdiv(extra_topk, 64)
+        _require_flashinfer_dsv4_workspace_bytes(64 * self.padded_heads * (splits * (512 * 2 + 4) + 4))
         self._einsum_recipe, self._tma_aligned_scales = compute_fp8_einsum_recipe()
         # Per-tensor FP8 cache path scales.
         if self.kv_cache_torch_dtype != torch.float8_e4m3fn:
@@ -774,7 +796,6 @@ class DeepseekV4FlashInferSM120Attention(DeepseekV4Attention):
                     attn_metadata.block_table[:num_decodes],
                     block_size,
                     is_valid,
-                    output_buffers=self._global_topk_output_buffers(self.topk_indices_buffer[:num_decode_tokens]),
                 )
                 extra_sparse_indices = global_indices.view(num_decode_tokens, 1, -1)
             else:
@@ -854,7 +875,6 @@ class DeepseekV4FlashInferSM120Attention(DeepseekV4Attention):
                 attn_metadata.block_table,
                 block_size,
                 swa_metadata.is_valid_token[prefill_token_slice],
-                output_buffers=self._global_topk_output_buffers(local_topk_indices),
             )
 
         assert swa_metadata.prefill_swa_indices is not None

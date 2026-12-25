@@ -12,8 +12,20 @@ if (DEFINED ENV{TRITON_KERNELS_SRC_DIR})
 else()
   if (SONAR_TARGET_DEVICE STREQUAL "rocm")
     set(TRITON_GIT "https://github.com/ROCm/triton.git")
-    # Pinned from release/internal/3.8.x (includes the RDNA MXFP4 matmul config, ROCm/triton#952)
-    set(TRITON_KERNELS_TAG "3ef5021860f07f76820cce2e4c8e92d5e834bf39")
+    execute_process(
+      COMMAND "${Python_EXECUTABLE}" -c
+        "import triton; print(triton.__version__)"
+      OUTPUT_VARIABLE TRITON_VERSION
+      OUTPUT_STRIP_TRAILING_WHITESPACE
+      COMMAND_ERROR_IS_FATAL ANY)
+    if(TRITON_VERSION MATCHES "^3\\.7\\.")
+      # The ROCm 7.2.3 builder ships this revision. Its target_info lacks
+      # is_hip_gfx1250, which the 3.8 kernels import even on MI300X.
+      set(TRITON_KERNELS_TAG "f0b55c07da61c71775bef6d1a15ebf846430ac75")
+    else()
+      # release/internal/3.8.x includes the RDNA MXFP4 matmul config (ROCm/triton#952).
+      set(TRITON_KERNELS_TAG "3ef5021860f07f76820cce2e4c8e92d5e834bf39")
+    endif()
   else()
     set(TRITON_GIT "https://github.com/triton-lang/triton.git")
     set(TRITON_KERNELS_TAG "v3.5.1")

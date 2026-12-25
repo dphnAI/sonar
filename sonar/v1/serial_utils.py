@@ -313,7 +313,7 @@ class MsgpackDecoder:
             _log_insecure_serialization_warning()
 
     def decode(self, bufs: bytestr | Sequence[bytestr]) -> Any:
-        if isinstance(bufs, (bytes, bytearray, memoryview, zmq.Frame)):
+        if isinstance(bufs, bytestr):
             return self.decoder.decode(bufs)
 
         aux_buffers: Sequence[bytestr] = bufs
@@ -467,7 +467,7 @@ def run_method(
         except AttributeError:
             raise NotImplementedError(f"Method {method!r} is not implemented.") from None
     else:
-        func = partial(method, obj)  # type: ignore
+        func = partial(method, obj)
     return func(*args, **kwargs)
 
 
@@ -501,7 +501,7 @@ class PydanticMsgspecMixin:
             if name not in msgspec_fields:
                 # Skip ClassVar and other non-struct annotations.
                 continue
-            # Skip private fields — they are excluded from serialization
+            # Skip private fields - they are excluded from serialization
             # and should not appear in the generated JSON/OpenAPI schema.
             if name.startswith("_"):
                 continue

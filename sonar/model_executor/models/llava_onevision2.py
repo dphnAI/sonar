@@ -23,8 +23,6 @@ from __future__ import annotations
 
 import hashlib
 import importlib
-import json
-import os
 from collections.abc import Callable, Iterable, Mapping, Sequence, Sized
 from functools import lru_cache
 from typing import (
@@ -51,10 +49,6 @@ from transformers.models.qwen2_vl import Qwen2VLImageProcessor
 from transformers.models.qwen2_vl.image_processing_qwen2_vl import smart_resize
 from typing_extensions import Buffer
 
-from sonar.compilation.decorators import (
-    should_torch_compile_mm_encoder,
-    support_torch_compile,
-)
 from sonar.config import SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.distributed import parallel_state
@@ -62,6 +56,8 @@ from sonar.distributed import utils as dist_utils
 from sonar.inputs import ModalityData, MultiModalDataDict
 from sonar.logger import init_logger
 from sonar.model_executor.layers.attention import MMEncoderAttention
+from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
+from sonar.model_executor.layers.layernorm import LayerNorm
 from sonar.model_executor.layers.linear import (
     ColumnParallelLinear,
     QKVParallelLinear,
@@ -114,7 +110,7 @@ from sonar.multimodal.video import (
 )
 from sonar.sequence import IntermediateTensors
 from sonar.transformers_utils.processor import _merge_mm_kwargs
-from sonar.transformers_utils.repo_utils import hf_api
+from sonar.transformers_utils.repo_utils import get_hf_file_to_dict
 from sonar.transformers_utils.utils import convert_model_repo_to_path
 from sonar.utils.tensor_schema import TensorSchema, TensorShape
 
@@ -173,11 +169,8 @@ def _load_ov2_processor(
     # codec video backend keeps its configured defaults.
     codec_config: dict = {}
     try:
-        config_file = os.path.join(path, "preprocessor_config.json")
-        if not os.path.isfile(config_file):
-            config_file = hf_api().hf_hub_download(path, "preprocessor_config.json", revision=revision)
-        with open(config_file, encoding="utf-8") as f:
-            codec_config = json.load(f).get("codec", {}) or {}
+        preprocessor_config = get_hf_file_to_dict("preprocessor_config.json", path, revision)
+        codec_config = (preprocessor_config or {}).get("codec", {}) or {}
     except Exception:
         logger.debug("OV2: no codec defaults found in preprocessor_config.json")
 
@@ -568,7 +561,7 @@ def _expand_video_markers_in_prompt(
 # ``qwen_vl_utils.smart_nframes`` (the policy the OV2 hf-chat recipe validated)
 # -- frame count and index selection are byte-identical to qwen. The one
 # residual difference is the source frame *count*: qwen decodes via decord
-# whereas Sonar uses OpenCV/PyAV, whose ``CAP_PROP_FRAME_COUNT`` (a duration x
+# whereas Sonar uses OpenCV, whose ``CAP_PROP_FRAME_COUNT`` (a duration x
 # fps estimate) can differ by +/-1 frame on some containers, shifting sampled
 # indices by one frame on those files. Downstream metrics stay within noise.
 _OV2_FRAME_FACTOR = 2
@@ -616,8 +609,8 @@ class LlavaOnevision2VideoBackend(VideoBackend):
 
     Selected automatically for OV2 via the `video_processor` binding
     (`video_processor_type == "LlavaOnevision2VideoProcessor"` in the model's
-    `video_preprocessor_config.json`). Decoding uses the inherited OpenCV /
-    PyAV codecs; only the sampling index policy is overridden to match qwen.
+    `video_preprocessor_config.json`). Decoding uses the inherited video codecs.
+    The sampling index policy matches Qwen.
     """
 
     _sampling_suffix = "_llava_onevision2"
@@ -935,16 +928,6 @@ class LlavaOnevision2VisionAttn(nn.Module):
         return output
 
 
-@support_torch_compile(
-    dynamic_arg_dims={
-        "x": 0,
-        "cu_seqlens": 0,
-        "rotary_pos_emb": 0,
-        "sequence_lengths": 0,
-    },
-    enable_if=should_torch_compile_mm_encoder,
-    is_encoder=True,
-)
 class LlavaOnevision2VisionTowerBlock(nn.Module):
     def __init__(
         self,
@@ -957,8 +940,8 @@ class LlavaOnevision2VisionTowerBlock(nn.Module):
         use_data_parallel: bool = False,
     ) -> None:
         super().__init__()
-        self.layer_norm1 = nn.LayerNorm(dim, eps=norm_eps)
-        self.layer_norm2 = nn.LayerNorm(dim, eps=norm_eps)
+        self.layer_norm1 = LayerNorm(dim, eps=norm_eps, enforce_enable=True)
+        self.layer_norm2 = LayerNorm(dim, eps=norm_eps, enforce_enable=True)
         self.self_attn = LlavaOnevision2VisionAttn(
             embed_dim=dim,
             num_heads=num_heads,
@@ -984,14 +967,15 @@ class LlavaOnevision2VisionTowerBlock(nn.Module):
         max_seqlen: torch.Tensor | None = None,
         sequence_lengths: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        x = x + self.self_attn(
+        attn_out = self.self_attn(
             self.layer_norm1(x),
             cu_seqlens=cu_seqlens,
             rotary_pos_emb=rotary_pos_emb,
             max_seqlen=max_seqlen,
             sequence_lengths=sequence_lengths,
         )
-        x = x + self.mlp(self.layer_norm2(x))
+        normed, x = self.layer_norm2(attn_out, residual=x)
+        x = x + self.mlp(normed)
         return x
 
 
@@ -1066,6 +1050,7 @@ class LlavaOnevision2VisionTower(nn.Module):
         self,
         vision_config,
         text_hidden_size: int,
+        input_norm: nn.Module,
         norm_eps: float = 1e-6,
         quant_config: QuantizationConfig | None = None,
         prefix: str = "",
@@ -1094,6 +1079,7 @@ class LlavaOnevision2VisionTower(nn.Module):
         self.use_data_parallel = use_data_parallel
         self.tp_size = 1 if use_data_parallel else parallel_state.get_tensor_model_parallel_world_size()
 
+        self.input_norm = input_norm
         self.embeddings = LlavaOnevision2VisionEmbeddings(
             patch_size=patch_size, in_channels=in_channels, embed_dim=embed_dim
         )
@@ -1172,7 +1158,7 @@ class LlavaOnevision2VisionTower(nn.Module):
         grid_thw: torch.Tensor,
         patch_positions: torch.Tensor,
     ) -> torch.Tensor:
-        x = pixel_values.to(device=self.device, dtype=self.dtype)
+        x = self.input_norm(pixel_values.to(device=self.device), self.dtype)
         x = self.embeddings(x)
         x = self.layernorm_pre(x)
 
@@ -1883,6 +1869,8 @@ class LlavaOnevision2ForConditionalGeneration(nn.Module, SupportsMultiModal, Sup
         `model.` (fallback)            → `language_model.model.`
     """
 
+    supports_mm_device_do_normalize = True
+
     hf_to_sonar_mapper = WeightsMapper(
         orig_to_new_prefix={
             "model.language_model.": "language_model.model.",
@@ -1917,6 +1905,7 @@ class LlavaOnevision2ForConditionalGeneration(nn.Module, SupportsMultiModal, Sup
             self.visual = LlavaOnevision2VisionTower(
                 config.vision_config,
                 text_hidden_size=config.text_config.hidden_size,
+                input_norm=build_mm_input_norm(sonar_config.model_config),
                 norm_eps=getattr(config.vision_config, "layer_norm_eps", 1e-6),
                 quant_config=None,
                 prefix=maybe_prefix(prefix, "visual"),

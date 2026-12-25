@@ -29,6 +29,13 @@ faster.
 Use [`sonar bench`](/deployment/benchmarking/) with a prefix-repetition
 dataset for a controlled comparison.
 
+Divide the increase in `sonar:prefix_cache_hits` by the increase in
+`sonar:prefix_cache_queries` for a token-based hit rate. Enable
+`--enable-prompt-tokens-details` to return
+`usage.prompt_tokens_details.cached_tokens` on Chat Completions and Completions.
+Streaming also needs `stream_options: {"include_usage": true}`.
+Responses reports `usage.input_tokens_details.cached_tokens`.
+
 ## Disable prefix caching
 
 ```bash
@@ -63,6 +70,26 @@ cap, but does not support stochastic rounding. It has the same minimum buffer
 size and parallelism restrictions.
 
 Prefix reuse still needs a shared prefix with a saved Mamba checkpoint.
+
+Gated DeltaNet models such as Qwen3.5 and Qwen4Exp also support ReplaySSM with
+`--mamba-backend triton --use-replayssm`, with or without prefix caching.
+This path does not support speculation, stochastic rounding, or replay
+buffers above 32 tokens. Replay rings consume extra cache space, so compare
+both latency and capacity at the expected concurrency.
+
+## Hybrid checkpoint matching
+
+`--prefix-match-unit` enables finer matches inside Mamba blocks when it is
+smaller than the block size. It must divide every cacheable group's block
+size, match groups requiring block-aligned lookup, and respect state
+compression ratios. Invalid explicit values fail at startup.
+
+Under sparse retention, the final decode checkpoint lies on the common
+block grid. With DCP, a follow-up can recompute up to one common block.
+Superseded Mamba checkpoints are deprioritized automatically. The previous
+turn remains in normal LRU, as do shared-prefix junctions and fork points.
+Older states keep their hashes until reused but are evicted before ordinary
+cached blocks and after uncached blocks.
 
 ## Avoid ineffective layouts
 

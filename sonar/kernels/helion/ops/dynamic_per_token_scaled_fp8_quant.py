@@ -8,7 +8,6 @@ import torch
 
 from sonar.kernels.helion.case_key import CaseKey
 from sonar.kernels.helion.register import register_kernel
-from sonar.logger import init_logger
 from sonar.model_executor.layers.quantization.utils.quant_utils import (
     get_fp8_min_max,
 )
@@ -20,8 +19,6 @@ if not has_helion():
 
 import helion
 import helion.language as hl
-
-logger = init_logger(__name__)
 
 
 def generate_inputs() -> dict[CaseKey, tuple[Any, ...]]:

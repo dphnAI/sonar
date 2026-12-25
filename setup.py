@@ -67,10 +67,6 @@ def should_use_precompiled_rust() -> bool:
     return value.lower() in ("1", "true", "yes")
 
 
-def get_precompiled_rust_extension_paths() -> list[Path]:
-    return sorted((ROOT_DIR / "sonar").glob("_rust_*.so"))
-
-
 def is_metadata_only_build() -> bool:
     return bool({"egg_info", "dist_info"}.intersection(sys.argv[1:]))
 
@@ -500,10 +496,6 @@ def _is_metal() -> bool:
     return SONAR_TARGET_DEVICE == "metal"
 
 
-def _build_custom_ops() -> bool:
-    return _is_cuda() or _is_hip() or _is_metal()
-
-
 def get_rocm_version():
     # Get the Rocm version from the ROCM_HOME/bin/librocm-core.so
     # see https://github.com/ROCm/rocm-core/blob/d11f5c20d500f729c393680a01fa902ebf92094b/rocm_version.cpp#L21
@@ -722,6 +714,15 @@ def get_requirements() -> list[str]:
     return requirements
 
 
+def get_cvcuda_requirements() -> list[str]:
+    """CV-CUDA for Nemotron VL device resize, matched to this wheel's CUDA."""
+    if not _is_cuda():
+        return []
+    if torch.version.cuda.startswith("12."):
+        return ["cvcuda-cu12==0.19.0"]
+    return ["cvcuda-cu13==0.19.0"]
+
+
 def get_rocm_device_requirements() -> list[str]:
     """GPU kernel packages for TheRock builds.
 
@@ -751,55 +752,44 @@ if not _is_xpu():
     ext_modules.append(CMakeExtension(name="sonar.spinloop"))
     ext_modules.append(CMakeExtension(name="sonar.fs_io_C"))
 
-if _is_hip():
-    ext_modules.append(CMakeExtension(name="sonar._rocm_C"))
-
 if _is_cuda():
     ext_modules.append(CMakeExtension(name="sonar.vllm_flash_attn._vllm_fa2_C"))
-    if CUDA_HOME and get_nvcc_cuda_version() >= Version("12.3"):
-        # FA3 requires CUDA 12.3 or later
-        ext_modules.append(CMakeExtension(name="sonar.vllm_flash_attn._vllm_fa3_C"))
+    ext_modules.append(CMakeExtension(name="sonar.vllm_flash_attn._vllm_fa3_C"))
     # FA4 CuteDSL - Python-only component for FA4's cute DSL support
     # Optional since this doesn't produce a .so file, just copies Python files
     ext_modules.append(CMakeExtension(name="sonar.vllm_flash_attn._vllm_fa4_cutedsl_C", optional=True))
-    if CUDA_HOME and get_nvcc_cuda_version() >= Version("12.9"):
-        # FlashMLA requires CUDA 12.9 or later
-        # Optional since this doesn't get built (produce an .so file) when
-        # not targeting a hopper system
+    if SONAR_USE_PRECOMPILED or (CUDA_HOME and get_nvcc_cuda_version() >= Version("12.9")):
+        # These extensions are optional on unsupported GPU architectures.
         ext_modules.append(CMakeExtension(name="sonar._flashmla_C", optional=True))
-        ext_modules.append(CMakeExtension(name="sonar._flashmla_extension_C", optional=True))
-        # DeepSelect requires CUDA 12.9 or later (SM100a/SM103a only).
         ext_modules.append(CMakeExtension(name="sonar._deepselect_C", optional=True))
-    if CUDA_HOME and get_nvcc_cuda_version() >= Version("12.0"):
-        ext_modules.append(CMakeExtension(name="sonar._flashkda_C", optional=True))
-    if CUDA_HOME and get_nvcc_cuda_version() >= Version("12.3"):
-        # DeepGEMM requires CUDA 12.3+ (SM90/SM100)
-        # Optional since it won't build on unsupported architectures
         ext_modules.append(CMakeExtension(name="sonar._deep_gemm_C", optional=True))
+    ext_modules.append(CMakeExtension(name="sonar._flashkda_C", optional=True))
     # fmha_sm100 is a Python/CuTe-DSL package installed into sonar.third_party.
     ext_modules.append(CMakeExtension(name="sonar.fmha_sm100", optional=True))
     # tml-fa4 is copied into an isolated sonar.third_party package.
     ext_modules.append(CMakeExtension(name="sonar.tml_fa4", optional=True))
 
+if _is_cpu() or _is_cuda() or _is_hip():
+    ext_modules.append(CMakeExtension(name="sonar._C"))
+
 if _is_cpu():
     import platform
 
     if platform.machine() in ("x86_64", "AMD64"):
-        ext_modules.append(CMakeExtension(name="sonar._C"))
         ext_modules.append(CMakeExtension(name="sonar._C_AVX512"))
         ext_modules.append(CMakeExtension(name="sonar._C_AVX2"))
-    else:
-        ext_modules.append(CMakeExtension(name="sonar._C"))
 
-if _build_custom_ops():
-    if _is_metal():
-        # MLX/nanobind paged-attention Metal kernel (sonar/metal/metal/_paged_ops).
-        ext_modules.append(CMakeExtension(name="sonar.metal.metal._paged_ops", py_limited_api=False))
-    if _is_hip():
-        ext_modules.append(CMakeExtension(name="sonar._C"))
-    if _is_cuda() or _is_hip():
-        ext_modules.append(CMakeExtension(name="sonar._C_stable_libtorch"))
-        ext_modules.append(CMakeExtension(name="sonar._moe_C_stable_libtorch"))
+    if (
+        platform.machine() in ("aarch64",)
+        and torch.cpu.get_capabilities().get("sve", False)
+        and torch.cpu.get_capabilities().get("bf16", False)
+    ):
+        ext_modules.append(CMakeExtension(name="sonar._C_SVE256"))
+        ext_modules.append(CMakeExtension(name="sonar._C_SVE128"))
+
+if _is_metal():
+    # The MLX/nanobind bridge uses the interpreter-specific Python ABI.
+    ext_modules.append(CMakeExtension(name="sonar.metal.metal._paged_ops", py_limited_api=False))
 
 package_data = {
     "sonar": [
@@ -811,13 +801,26 @@ package_data = {
         # (e.g. tarball/sdist builds), which silently drops them from
         # the wheel and forces fallback to default launch configs.
         "model_executor/layers/mamba/ops/configs/selective_state_update/*.json",
+        # The ROCm Mamba stochastic-rounding kernels link this LLVM IR.
+        "model_executor/layers/mamba/ops/*.ll",
         "kernels/helion/configs/*/*.json",
+        "model_executor/layers/fused_moe/experts/flashinfer_cutedsl_configs/*.json",
+        # Expert placement plans (EPLB initial_placement)
+        "distributed/eplb/plans/*.npz",
         "model_executor/layers/quantization/utils/configs/*.json",
         "entrypoints/serve/instrumentator/static/*.js",
         "entrypoints/serve/instrumentator/static/*.css",
         "distributed/kv_transfer/kv_connector/v1/hf3fs/utils/*.cpp",
+        "models/deepseek_v41/nvidia/specialized_decode/attention/*.cu",
+        # Inkling2 TRT-LLM-gen expert GEMM binding (FlashInfer JIT)
+        "models/inkling2/nvidia/ops/*.cu",
+        # ZAYA1 gfx950 kernels, compiled at first use
+        "models/zaya/amd/*.hip",
         # Built-in multimodal chat template fallbacks (registry.py)
         "transformers_utils/chat_templates/*.jinja",
+        # numa_utils.py execs NUMA-bound workers through this wrapper (default
+        # best-effort binding and --numa-bind); .git-less builds need it listed.
+        "utils/numa_wrapper.sh",
         "third_party/flash_linear_attention/LICENSE",
         # DeepGEMM JIT include headers (vendored via cmake)
         "third_party/deep_gemm/include/**/*.cuh",
@@ -849,8 +852,6 @@ def add_sonar_package_data(filename: str) -> None:
 # pre-built in a separate Docker build stage), ship it as-is.
 if PRECOMPILED_RUST_FRONTEND_PATH.exists():
     add_sonar_package_data("sonar-rs")
-for rust_extension_path in get_precompiled_rust_extension_paths():
-    add_sonar_package_data(rust_extension_path.name)
 
 if _no_device():
     ext_modules = []
@@ -907,10 +908,10 @@ setup(
     install_requires=get_requirements(),
     extras_require={
         # AMD Zen CPU optimizations via zentorch
-        "zen": ["zentorch==2.14.0.2"],
+        "zen": ["zentorch==2.14.0.4"],
         "bench": ["pandas", "matplotlib", "seaborn", "datasets", "scipy", "plotly"],
         "tensorizer": ["tensorizer==2.12.1"],
-        "fastsafetensors": ["fastsafetensors >= 0.3.3"],
+        "fastsafetensors": ["fastsafetensors >= 0.5"],
         "instanttensor": ["instanttensor >= 0.2.2"],
         "runai": ["runai-model-streamer[s3,gcs,azure] >= 0.17.1"],
         "audio": [
@@ -924,17 +925,11 @@ setup(
         # NVIDIA DeepStream (NVDEC) GPU video-decode backend. Linux x86-64
         # only; also needs system GStreamer + libv4l (see docs).
         "deepstream": ["nvidia-deepstream-videodecode-cu13>=9.0.2"],
+        "cvcuda": get_cvcuda_requirements(),
         "flashinfer": [],  # Kept for backwards compatibility
         "b12x": [],  # Kept for backwards compatibility
         # Optional deps for Helion kernel development
         "helion": ["helion==1.4.0"],
-        # Optional deps for gRPC server (sonar serve --grpc)
-        "grpc": [
-            "smg-grpc-proto>=0.4.6",
-            "grpcio>=1.78.0",
-            "grpcio-reflection>=1.78.0",
-            "grpcio-health-checking>=1.78.0",
-        ],
         # Optional deps for OpenTelemetry tracing
         "otel": [
             "opentelemetry-sdk>=1.26.0",

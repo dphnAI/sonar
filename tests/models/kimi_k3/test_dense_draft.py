@@ -21,12 +21,13 @@ from sonar.v1.core.kv_cache_planning import (
     get_kv_cache_groups,
 )
 from sonar.v1.kv_cache_interface import (
+    AttentionSpec,
     MambaSpec,
     MLAAttentionSpec,
-    SlidingWindowSpec,
     SparseCacheRole,
 )
 from sonar.v1.kv_cache_layout import KVCacheLayout
+from tests.v1.core.utils import full_layer, mamba_layer, sliding_window_layer
 
 # Kimi-K3.1's text config: DSA with 128-dim indexer keys, on a KDA hybrid.
 K31_TEXT_CONFIG = SimpleNamespace(dsa_config=SimpleNamespace(index_head_dim=128), linear_attn_config={})
@@ -121,20 +122,25 @@ def test_gqa_draft_gets_its_own_group_and_a_fitting_block(block_size, draft_kv_h
         ),
         scheduler_config=SimpleNamespace(disable_hybrid_kv_cache_manager=False),
     )
-    mla = MLAAttentionSpec(block_size=block_size, num_kv_heads=1, head_size=576, dtype=torch.uint8)
-    kda = MambaSpec(
-        block_size=block_size,
-        shapes=((2, 512), (3, 32, 32)),
-        dtypes=(torch.float32, torch.float32),
-        page_size_padded=mla.page_size_bytes,
-        mamba_cache_mode="align",
+    mla_spec = MLAAttentionSpec(block_size=block_size, num_kv_heads=1, head_size=576, dtype=torch.uint8)
+    mla = full_layer(mla_spec)
+    kda = mamba_layer(
+        MambaSpec(
+            block_size=block_size,
+            shapes=((2, 512), (3, 32, 32)),
+            dtypes=(torch.float32, torch.float32),
+            page_size_padded=mla_spec.page_size_bytes,
+        ),
+        enable_prefix_caching=True,
     )
     target = {f"model.layers.{i}": mla if i % 4 == 3 or i == 92 else kda for i in range(93)}
-    draft = SlidingWindowSpec(
-        block_size=block_size,
-        num_kv_heads=draft_kv_heads,
-        head_size=64,
-        dtype=torch.bfloat16,
+    draft = sliding_window_layer(
+        AttentionSpec(
+            block_size=block_size,
+            num_kv_heads=draft_kv_heads,
+            head_size=64,
+            dtype=torch.bfloat16,
+        ),
         sliding_window=2048,
     )
     specs = target | {f"model.layers.{93 + i}.attn": draft for i in range(5)}
@@ -143,9 +149,9 @@ def test_gqa_draft_gets_its_own_group_and_a_fitting_block(block_size, draft_kv_h
 
     # The target keeps its 4 groups; the 5 draft layers form a fifth.
     assert [len(g.layer_names) for g in groups] == [23, 23, 23, 24, 5]
-    assert groups[-1].kv_cache_spec.block_size == draft_block_size
+    assert groups[-1].block_size == draft_block_size
     # The draft's pages are padded to the target's (one page size for all groups).
-    assert {g.kv_cache_spec.page_size_bytes for g in groups} == {mla.page_size_bytes}
+    assert {spec.page_size_bytes for g in groups for spec in g.kv_cache_specs.values()} == {mla_spec.page_size_bytes}
     # Without a draft, the default grouping is unchanged.
     assert GQADraftKVCacheGrouping.get_kv_cache_groups(sonar_config, target) == get_kv_cache_groups(
         sonar_config, target
@@ -170,14 +176,14 @@ def _kda_state(tp: int, num_spec: int) -> MambaSpec:
     return MambaSpec(block_size=1, shapes=shapes, dtypes=(torch.bfloat16, torch.float32))
 
 
-def _packed_block_size(monkeypatch, tp, state_bytes, speculative_config=None):
+def _packed_block_size(monkeypatch, tp, state_bytes, speculative_config=None, mla_bytes=MLA_BYTES):
     monkeypatch.setattr(dsa_cache, "kimi_k3_indexer_uses_fp4", lambda _: False)
     sonar_config = SimpleNamespace(
         model_config=SimpleNamespace(hf_text_config=K31_PACKED_TEXT_CONFIG),
         parallel_config=SimpleNamespace(tensor_parallel_size=tp),
         speculative_config=speculative_config,
     )
-    block_size = dsa_cache.packed_dsa_block_size(sonar_config, MLA_BYTES, state_bytes, 64)
+    block_size = dsa_cache.packed_dsa_block_size(sonar_config, mla_bytes, state_bytes, 64)
     assert block_size is not None and block_size % 64 == 0
     return block_size
 
@@ -198,7 +204,16 @@ def test_packed_dsa_block_fits_kda_states_tightly_and_pairs_across_tp(monkeypatc
     assert all(block_sizes[tp] == block_sizes[16] * 16 // tp for tp in block_sizes)
 
 
-def test_packed_dsa_block_counts_a_dense_mla_draft_in_the_row(monkeypatch):
+@pytest.mark.parametrize(
+    ("mla_cache", "draft_cache"),
+    [
+        # FlashMLA sparse's fp8_ds_mla, with the default fp8 draft.
+        (("fp8_ds_mla", torch.uint8, MLA_BYTES), ("fp8", torch.float8_e4m3fn, None)),
+        # SM10x's default fp8_e4m3, with an nvfp4 draft (352 B/token, not 576).
+        (("fp8_e4m3", torch.float8_e4m3fn, None), ("nvfp4", torch.uint8, 352)),
+    ],
+)
+def test_packed_dsa_block_counts_a_dense_mla_draft_in_the_row(monkeypatch, mla_cache, draft_cache):
     """A dense MLA draft (the K3.1 DSpark) groups with the target's DSA caches,
     widening every block row. The block must be sized for that row, or the KDA
     groups fill under 80% of it."""
@@ -206,13 +221,13 @@ def test_packed_dsa_block_counts_a_dense_mla_draft_in_the_row(monkeypatch):
     draft_layers = 5
     speculative_config = SimpleNamespace(
         method="dspark",
-        kv_cache_dtype="fp8",
+        kv_cache_dtype=draft_cache[0],
         draft_model_config=SimpleNamespace(
             hf_text_config=SimpleNamespace(kv_lora_rank=512, qk_rope_head_dim=64, num_hidden_layers=draft_layers)
         ),
     )
     kda = _kda_state(tp, num_spec)
-    block_size = _packed_block_size(monkeypatch, tp, kda.page_size_bytes, speculative_config)
+    block_size = _packed_block_size(monkeypatch, tp, kda.page_size_bytes, speculative_config, mla_cache[2] or 576)
 
     def mla(head_size, dtype=torch.uint8, **kwargs):
         return MLAAttentionSpec(
@@ -224,19 +239,25 @@ def test_packed_dsa_block_counts_a_dense_mla_draft_in_the_row(monkeypatch):
             **kwargs,
         )
 
+    def latent(cache):
+        cache_dtype, dtype, state_bytes = cache
+        return mla(
+            576,
+            dtype=dtype,
+            cache_dtype_str=cache_dtype,
+            state_content_bytes=state_bytes,
+        )
+
     specs = {}
     for i in K31_DSA_LAYERS:
-        specs[f"model.layers.{i}.self_attn"] = mla(576, cache_dtype_str="fp8_ds_mla", state_content_bytes=MLA_BYTES)
-        specs[f"model.layers.{i}.indexer"] = mla(INDEX_BYTES, cache_role=SparseCacheRole.INDEXER)
+        specs[f"model.layers.{i}.self_attn"] = full_layer(latent(mla_cache))
+        specs[f"model.layers.{i}.indexer"] = full_layer(mla(INDEX_BYTES, cache_role=SparseCacheRole.INDEXER))
     for i in K31_PACKED_TEXT_CONFIG.linear_attn_config["kda_layers"]:
-        specs[f"model.layers.{i}.kda"] = replace(kda, block_size=block_size)
+        specs[f"model.layers.{i}.kda"] = mamba_layer(replace(kda, block_size=block_size))
     for i in range(draft_layers):
-        specs[f"draft.layers.{i}.self_attn"] = mla(
-            576,
-            dtype=torch.float8_e4m3fn,
-            cache_dtype_str="fp8",
-            non_causal_multi_token_decode=True,
-        )
+        specs[f"draft.layers.{i}.self_attn"] = full_layer(latent(draft_cache))
+    mla_page = specs[f"model.layers.{K31_DSA_LAYERS[0]}.self_attn"].spec.page_size_bytes
+    draft_page = specs["draft.layers.0.self_attn"].spec.page_size_bytes
     sonar_config = SimpleNamespace(
         cache_config=SimpleNamespace(get_resolved_kv_cache_layout=lambda: KVCacheLayout.BLHNC),
         scheduler_config=SimpleNamespace(disable_hybrid_kv_cache_manager=False),
@@ -249,7 +270,7 @@ def test_packed_dsa_block_counts_a_dense_mla_draft_in_the_row(monkeypatch):
     # The draft shares the DSA row, and the block was sized for that row.
     dsa_group = next(g for g in groups if "draft.layers.0.self_attn" in g.layer_names)
     assert len(dsa_group.layer_names) == 2 * len(K31_DSA_LAYERS) + draft_layers
-    assert bytes_per_block == block_size * (len(K31_DSA_LAYERS) * (MLA_BYTES + INDEX_BYTES) + draft_layers * 576)
+    assert bytes_per_block == len(K31_DSA_LAYERS) * (mla_page + block_size * INDEX_BYTES) + draft_layers * draft_page
     kda_groups = [g for g in groups if g.layer_names[0].endswith(".kda")]
     assert [len(g.layer_names) for g in kda_groups] == [23, 23, 23]
     assert 23 * kda.page_size_bytes > 0.85 * bytes_per_block

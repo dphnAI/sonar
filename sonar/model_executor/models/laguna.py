@@ -57,17 +57,6 @@ from sonar.sequence import IntermediateTensors
 logger = init_logger(__name__)
 
 
-def get_mlp_layer_types(config) -> list[str]:
-    """Return which layers are MoE, rejecting configs predating Transformers support."""
-    mlp_layer_types = getattr(config, "mlp_layer_types", None)
-    if mlp_layer_types is None:
-        raise ValueError(
-            "Laguna requires the `LagunaConfig` from Transformers, which is "
-            "available from v5.17.0. Please update Transformers to run this model."
-        )
-    return mlp_layer_types
-
-
 class LagunaMLP(nn.Module):
     """Dense MLP for Laguna."""
 
@@ -190,14 +179,16 @@ class LagunaMoE(nn.Module):
         # Auxiliary-loss-free load-balancing bias (arXiv:2408.15664). The
         # checkpoint stores one [num_experts] tensor per MoE layer at
         # `mlp.experts.e_score_correction_bias`; registering it as a Parameter
-        # on the FusedMoEFactory lets the weight loader pick it up and the router
+        # on the MoERunner lets the weight loader pick it up and the router
         # add it during top-k selection. The fused top-k bias router requires
         # float32 regardless of model dtype.
         e_score_correction_bias = torch.nn.Parameter(
             torch.zeros(config.num_experts, dtype=torch.float32),
             requires_grad=False,
         )
-
+        # MoERunner with SIGMOID routing. Passing `shared_experts=` lets the
+        # layer overlap the shared-expert compute with the all2all dispatch.
+        # `routed_scale_mode=RoutedScaleMode.OUTPUT` makes MoERunner handle the
         # FusedMoEFactory with SIGMOID routing. Passing `shared_experts=` lets the
         # layer overlap the shared-expert compute with the all2all dispatch.
         # `routed_scale_mode=RoutedScaleMode.OUTPUT` makes FusedMoEFactory handle the
@@ -483,7 +474,7 @@ class LagunaDecoderLayer(nn.Module):
             attention_prefix=(f"{attention_prefix}.self_attn" if attention_prefix is not None else None),
         )
 
-        self.is_moe_layer = get_mlp_layer_types(config)[layer_idx] == "sparse" and config.num_experts > 0
+        self.is_moe_layer = config.mlp_layer_types[layer_idx] == "sparse" and config.num_experts > 0
 
         if self.is_moe_layer:
             self.mlp = LagunaMoE(

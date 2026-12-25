@@ -95,6 +95,22 @@ Set a maximum concurrency when production has an admission limit. Use the same
 API key and proxy path that production clients use when you need an end-to-end
 measurement.
 
+For structured decisions, use `--backend sonar-systemone --endpoint /v1/systemone`
+or `--backend openai-decisions --endpoint /v1/decisions`.
+Use one text prompt per request (`random` or custom JSONL); batched prompts
+are rejected. These backends measure latency, throughput, and input usage,
+not decision accuracy. They let the server apply the template.
+
+SPEED-Bench input preparation now comes from
+[NVIDIA-NeMo/Gym](https://github.com/NVIDIA-NeMo/Gym/blob/main/benchmarks/speed-bench/prepare.py).
+Download and inspect the script, then run it with `--format raw --config all`.
+`--output-dir` selects its destination; Gym's other formats are not accepted
+by this benchmark.
+
+For synthetic video, `--random-mm-video-encode-fps` changes the container's
+FPS metadata, not the model's sampling policy. Match the model's native
+sampling rate so processed frame counts match the intended workload.
+
 ## Measure startup
 
 ```bash
@@ -106,14 +122,39 @@ sonar bench startup \
 The startup benchmark separates cold and warm runs. Warm runs reuse model and
 compilation caches. Run it on the same storage used by production.
 
-## Inspect single-request performance
+By default this measures engine construction. To measure a new server's
+first usable response, pass its complete command:
 
 ```bash
-sonar bench perf --model Qwen/Qwen3-8B
+sonar bench startup \
+  --serve-cmd 'sonar serve Qwen/Qwen3-0.6B --port 8100' \
+  --num-iters-cold 1 --num-iters-warmup 1 --num-iters-warm 3 \
+  --output-json startup.json
 ```
 
-`perf` reports prompt and generation behavior across sequence lengths. Use it
-for a quick device check before a complete serving benchmark.
+The address must be idle. Each iteration starts a fresh server and measures
+launch-to-`/health` and launch-to-first-nonempty streamed completion text.
+Only starts whose complete text and returned token IDs match the first
+completed start enter summaries. Empty/EOS-only completions, missing
+`/v1/completions`, or token changes across starts fail verification, but
+per-iteration JSON retains observed timings.
+
+Cold runs empty Sonar, TorchInductor, and Triton caches; other library caches
+follow the environment. Warmup and warm runs reuse caller caches.
+`--server-ready-timeout` defaults to 1800 seconds. JSON includes server-log
+paths. Shutdown allows 30 seconds after SIGTERM; a timeout fails the iteration,
+skips subsequent starts, and kills remaining process-group workers.
+
+## Inspect sparse attention benchmarks
+
+Sparse MLA attention benchmarks report `actual_sparse_mla_route`; inspect it
+instead of inferring the executed kernel from the requested prefill backend.
+Python callers set `BenchmarkConfig.sparse_mla_route` to a
+`SparseMLAPrefillRoute` enum or leave it `None` for automatic routing.
+The old boolean/string route overrides are removed. `prefill_backends`
+comparisons force dense MHA up to top-k 2048, otherwise masked MHA, which
+requires FA4. Unsupported backends and FP8-output comparisons on sparse MQA
+fail rather than silently time another route.
 
 ## Run parameter sweeps
 
@@ -131,6 +172,21 @@ change the accepted workload.
 Sweep shutdown terminates workers in the server's process group. Workers that
 detach into a different process group need separate cleanup.
 
+## Standalone upstream harnesses
+
+`benchmarks/multi_turn/benchmark_serving_multi_turn.py` supports API keys,
+custom headers, configurable timeouts and retries. Record these settings
+with results because they change failure accounting and offered load.
+It accepts Hugging Face model identifiers as well as local tokenizer paths.
+
+`benchmarks/benchmark_serving_structured_output.py --random-prefix-len N`
+prepends one seeded token prefix to every prompt. The default is zero.
+This controls prefix reuse independently of the structured-output workload.
+
+Use `benchmarks/kernels/benchmark_lora.py` for dense and fused-MoE LoRA
+measurements. The duplicate `benchmarks/benchmark_lora.py` is removed.
+Kernel timings do not establish end-to-end serving improvements.
+
 ## Interpret results
 
 Compare time to first token, inter-token latency, request latency, and completed
@@ -138,3 +194,13 @@ throughput. Report percentiles instead of only an average.
 
 Warm up every configuration. Save JSON output and check that each run completed
 the same number of requests. A faster result with request failures is invalid.
+
+Peak output throughput is an estimate over fixed, nonoverlapping one-second
+buckets, weighting streamed outputs by each request's mean tokens per output.
+Variable chunk sizes, especially speculative output, can bias it above or
+below a peak computed from exact per-chunk token counts.
+
+For P/D synthetic tests, `PrefillBenchConnector` can bypass a configured
+number of cached prompt tokens. Its `uncached_prompt_tokens` must be positive,
+prefix caching must be disabled, and prefill output length must be one.
+Do not treat its simulated cache behavior as an end-to-end transfer benchmark.

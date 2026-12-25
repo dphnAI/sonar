@@ -239,6 +239,8 @@ class SwordfishExperts(mk.FusedMoEExpertsModular):
             and not apply_router_weight_on_input
             and hidden_states.dtype == torch.bfloat16
             and self.num_bits == 4
+            and self.group_size != -1
+            and not torch.cuda.is_current_stream_capturing()
             and K % 128 == 0
             and 2 * N % 128 == 0
             and N % 128 == 0

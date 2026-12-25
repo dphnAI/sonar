@@ -20,7 +20,3 @@ additional copy under the upstream NVFP4 filename is not required.
 interfaces. The removed sparse Marlin24 runtime is not a benchmark target.
 The permutation benchmark likewise uses the current scratch-based API rather
 than comparing against removed legacy permutation kernels.
-
-The retained `cutlass_benchmarks/`, RMSNorm, and hashing benchmarks remain
-available. `kernels/benchmark_bitblas.py` is a standalone benchmark of the
-external `bitblas` package, not an engine quantization backend.

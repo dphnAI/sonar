@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import copy
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from transformers import TokenizersBackend
 
@@ -18,7 +18,12 @@ def get_deepseek_v32_tokenizer(tokenizer: HfTokenizer) -> HfTokenizer:
 
     added_vocab = tokenizer.get_added_vocab()
 
-    class _DeepseekV32Tokenizer(tokenizer.__class__):  # type: ignore
+    if TYPE_CHECKING:
+        from transformers import PreTrainedTokenizerBase as Base
+    else:
+        Base = tokenizer.__class__
+
+    class _DeepseekV32Tokenizer(Base):
         def apply_chat_template(
             self,
             messages: list["ChatCompletionMessageParam"],
@@ -31,19 +36,25 @@ def get_deepseek_v32_tokenizer(tokenizer: HfTokenizer) -> HfTokenizer:
             thinking_mode = "thinking"
             if not thinking:
                 thinking_mode = "chat"
-            conversation = kwargs.get("conversation", messages)
-            messages = conversation.copy()
-            if tools is not None and len(tools) > 0:
-                messages.insert(0, {"role": "system"})
-                messages[0]["tools"] = tools  # type: ignore[typeddict-unknown-key]
+            # The DeepSeek encoder accepts extra fields outside the OpenAI TypedDict.
+            conversation = cast(list[dict[str, Any]], kwargs.get("conversation", messages))
+            if tools:
+                conversation = [{"role": "system", "tools": tools}, *conversation]
 
             # Historical reasoning content is dropped when a new user message
             # is introduced
-            drop_thinking = messages[-1]["role"] == "user"
+            add_generation_prompt = kwargs.get("add_generation_prompt", True)
+            continue_final_message = kwargs.get("continue_final_message", False)
+            drop_thinking = bool(conversation and conversation[-1]["role"] == "user")
 
-            encode_config = dict(thinking_mode=thinking_mode, drop_thinking=drop_thinking)
+            encode_config = dict(
+                thinking_mode=thinking_mode,
+                drop_thinking=drop_thinking,
+                add_generation_prompt=add_generation_prompt,
+                continue_final_message=continue_final_message,
+            )
 
-            prompt_str = encode_messages(messages, **encode_config)  # type: ignore
+            prompt_str = encode_messages(conversation, **encode_config)
 
             if kwargs.get("tokenize", True):
                 tokenizer_kwargs = {k: kwargs[k] for k in ("truncation", "max_length") if k in kwargs}

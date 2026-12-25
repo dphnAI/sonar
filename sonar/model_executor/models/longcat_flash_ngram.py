@@ -25,6 +25,7 @@ from sonar.model_executor.layers.vocab_parallel_embedding import (
     ParallelLMHead,
     VocabParallelEmbedding,
 )
+from sonar.utils.torch_utils import async_tensor_h2d
 from sonar.v1.core.sched.output import NewRequestData
 from sonar.v1.worker.gpu.input_batch import InputBatch
 from sonar.v1.worker.gpu.model_states.default import DefaultModelState
@@ -72,7 +73,6 @@ class NgramEmbedding(nn.Module):
     def _init_ngram_embeddings(self) -> None:
         self.num_embedders = self.k * (self.n - 1)
         oe_dim = self.config.hidden_size // self.num_embedders
-        self.oe_dim = oe_dim
 
         # Exclusive prefix sums of per-embedder table sizes; each embedder's
         # local id is offset into the single concatenated table.
@@ -81,7 +81,6 @@ class NgramEmbedding(nn.Module):
         for s in sizes:
             offsets.append(offsets[-1] + s)
         self._offsets = offsets  # len num_embedders + 1
-        self._sizes = sizes
 
         self.oe_embedder = VocabParallelEmbedding(offsets[-1], oe_dim, params_dtype=self._dtype)
         # Stacked projections: oe_projection[i] = post_projs[i].weight.T
@@ -167,6 +166,11 @@ class FlashNgramModel(FlashModel):
             self.ngram_embeddings = None
 
     def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
+        if not get_pp_group().is_first_rank:
+            return super().load_weights(
+                (name, weight) for name, weight in weights if not name.startswith("ngram_embeddings.")
+            )
+
         # Names arrive with the ``model.`` prefix already stripped (routed here
         # by AutoWeightsLoader). Split the concatenated/sharded ngram tables and
         # stacked projections; delegate everything else to FlashModel.
@@ -214,7 +218,10 @@ class LongcatFlashNgramForCausalLM(nn.Module, SupportsLoRA, SupportsPP):
         self.make_empty_intermediate_tensors = self.model.make_empty_intermediate_tensors
 
     @staticmethod
-    def get_model_state_cls() -> type["LongcatNgramModelState"]:
+    def get_model_state_cls() -> type[DefaultModelState]:
+        # Later pipeline stages consume intermediate tensors from the previous rank.
+        if not get_pp_group().is_first_rank:
+            return DefaultModelState
         return LongcatNgramModelState
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
@@ -290,7 +297,7 @@ class LongcatNgramModelState(DefaultModelState):
             lo = max(0, ncomp - self.ctx_len)
             toks = self._neg_eos(list(new_req_data.prefill_token_ids[lo:ncomp]))
             ctx[self.ctx_len - len(toks) :] = toks
-        self.token_context[req_index] = torch.tensor(ctx, dtype=torch.int32, device=self.token_context.device)
+        async_tensor_h2d(ctx, out=self.token_context[req_index])
 
     def prepare_inputs(self, input_batch: InputBatch, req_states: RequestState) -> dict[str, Any]:
         model_inputs = super().prepare_inputs(input_batch, req_states)  # positions
@@ -329,13 +336,13 @@ class LongcatNgramModelState(DefaultModelState):
 
         cur_neg = torch.where(cur == self.eos_id, -cur, cur)
         req_lens = qsl[1:] - qsl[:-1]
-        max_len = int(req_lens.max().item())
+        max_len = int(input_batch.num_scheduled_tokens.max())
         width = ctx_len + max_len
 
         # table[r] = [context(n-1) | current tokens | pad(-1)]
         table = torch.full((num_reqs, width), -1, dtype=torch.int32, device=device)
         table[:, :ctx_len] = self.token_context[idx_mapping]
-        tok_req = torch.repeat_interleave(torch.arange(num_reqs, device=device), req_lens.long())
+        tok_req = torch.repeat_interleave(req_lens.long(), output_size=num_tokens)
         col = ctx_len + (torch.arange(num_tokens, device=device) - qsl[:-1].long()[tok_req])
         table[tok_req, col] = cur_neg
 

@@ -95,7 +95,7 @@ guide: |
 
   ### Quick Start (Single GPU, BF16)
   ```bash
-  sonar run LiquidAI/LFM2.5-1.2B-JP
+  sonar serve LiquidAI/LFM2.5-1.2B-JP
   ```
 
   ### Docker (NVIDIA)
@@ -127,7 +127,7 @@ guide: |
 
   ## Configuration Tips
   - Set `--max-model-len` to match your workload (up to 32K); lowering it frees VRAM for KV cache.
-  - Sampling presets are per-request client defaults — don't bake them into `sonar run`.
+  - Sampling presets are per-request client defaults — don't bake them into `sonar serve`.
 
   ## References
   - [Model card](https://huggingface.co/LiquidAI/LFM2.5-1.2B-JP)

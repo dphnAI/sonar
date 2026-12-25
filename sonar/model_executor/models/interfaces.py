@@ -8,6 +8,7 @@ from collections.abc import (
     AsyncGenerator,
     Callable,
     Hashable,
+    Iterator,
     Mapping,
     MutableSequence,
     Sequence,
@@ -47,6 +48,7 @@ if TYPE_CHECKING:
         SpeechToTextConfig,
         SpeechToTextParams,
     )
+    from sonar.config.multimodal import VideoPruningMethod
     from sonar.inputs import PromptType, TokensPrompt
     from sonar.lora.model_manager import LoRAModelManager
     from sonar.model_executor.layers.fused_moe import MoERunner
@@ -63,7 +65,7 @@ if TYPE_CHECKING:
     from sonar.tasks import ScoreType
     from sonar.tokenizers import TokenizerLike
     from sonar.v1.attention.backends.registry import MambaAttentionBackendEnum
-    from sonar.v1.kv_cache_interface import KVCacheGroupSpec, KVCacheSpec
+    from sonar.v1.kv_cache_interface import KVCacheGroup, KVCacheLayerConfig
     from sonar.v1.worker.encoder_cudagraph_defs import (
         EncoderCudaGraphCaptureInputs,
         EncoderCudaGraphConfig,
@@ -98,9 +100,12 @@ MambaStateShapes: TypeAlias = (
         tuple[int, int],
         tuple[int, int, int],
         tuple[int, int, int],
-        tuple[int, int],
         tuple[int, int, int],
+        tuple[int, int],
+        tuple[int],
     ]
+    # Mamba2 with an 8-bit SSM state scale page and/or ReplaySSM rings.
+    | tuple[tuple[int, ...], ...]
 )
 
 
@@ -119,6 +124,36 @@ class StreamingTranscriptionPostProcessor:
 
     def process_delta(self, text_delta: str, finished: bool) -> str:
         return text_delta
+
+
+class StreamingDiarizedTranscriptParser:
+    """Stateful parser for streamed `diarized_json` output.
+
+    This default parses the output once generation has finished.
+    """
+
+    def __init__(self, model_cls: type["SupportsTranscription"], model_config: "ModelConfig") -> None:
+        self.model_cls = model_cls
+        self.model_config = model_config
+        self._text_parts: list[str] = []
+
+    def process_delta(self, text_delta: str, finished: bool) -> Iterator[DiarizedTranscriptionSegment]:
+        """Yield the segments that this raw decoded delta completes.
+
+        Raises:
+            ValueError: If the output is not a valid diarized transcript.
+
+        """
+        if text_delta:
+            self._text_parts.append(text_delta)
+        if not finished:
+            return
+        text = "".join(self._text_parts)
+        self._text_parts.clear()
+        segments = self.model_cls.parse_diarized_transcript(text, self.model_config)
+        if not segments:
+            raise ValueError("Model output did not contain a valid diarized transcript")
+        yield from segments
 
 
 def _require_is_multimodal(is_multimodal: Tensor | None) -> Tensor:
@@ -218,12 +253,12 @@ class SupportsMultiModal(SupportsMultiModalEmbeddings, Protocol):
     Set internally by `MultiModalRegistry.register_processor`.
     """
 
-    _language_model_names: list[str] = []
+    _language_model_names: tuple[str, ...] = ()
     """
     Set internally by `_mark_language_model`.
     """
 
-    _tower_model_names: list[str] = []
+    _tower_model_names: tuple[str, ...] = ()
     """
     Set internally by `_mark_tower_model`.
     """
@@ -335,7 +370,7 @@ class SupportsMultiModal(SupportsMultiModalEmbeddings, Protocol):
             ):
                 yield
 
-        self._language_model_names = children_names
+        self._language_model_names = tuple(children_names)
 
     @contextmanager
     def _mark_tower_model(
@@ -344,6 +379,7 @@ class SupportsMultiModal(SupportsMultiModalEmbeddings, Protocol):
         modalities: set[str] | str,
         *,
         targets: type[nn.Module] | tuple[type[nn.Module], ...] | None = None,
+        auto_offload: bool = True,
     ):
         """Mark each child module that was assigned to this model during this context
         as a tower model component.
@@ -352,12 +388,16 @@ class SupportsMultiModal(SupportsMultiModalEmbeddings, Protocol):
         is set to zero for all of their modalities, and on pipeline stages after the
         first, since encoders run on the first stage only.
 
-        If `targets` is set, instead include descendants that are an instance
-        of `targets`, even if they aren't direct children.
+        Args:
+            sonar_config: The Sonar config, used to read the per-modality limits.
+            modalities: The modalities the marked components encode.
+            targets: If set, mark descendants that are an instance of `targets`,
+                even if they aren't direct children.
+            auto_offload: Route the marked components through the active offloader
+                (when it supports tower offloading) on exit, since `make_layers`
+                only ever sees the decoder layer stack. Set to `False` if the caller
+                offloads them itself, e.g. once they are materialised.
 
-        Marked components are also routed through the active offloader (when
-        it supports tower offloading), since `make_layers` only ever sees the
-        decoder layer stack.
         """
         from sonar.distributed import get_pp_group
         from sonar.model_executor.offloader import get_offloader
@@ -386,13 +426,13 @@ class SupportsMultiModal(SupportsMultiModalEmbeddings, Protocol):
             ):
                 yield
 
-        self._tower_model_names = children_names
+        self._tower_model_names += tuple(children_names)
 
         # Towers are constructed directly, so `make_layers` never routes them
         # through the offloader. Do it here, at the same construction stage,
         # so offloaded tower weights are never allocated on the device.
         offloader = get_offloader()
-        if offloader.supports_tower_offload:
+        if auto_offload and offloader.supports_tower_offload:
             for name in children_names:
                 modules = (module for module in [attrgetter(name)(self)])
                 offloader.wrap_modules(modules, prefix=name)
@@ -524,7 +564,7 @@ class SupportsMultiModalPruning(Protocol):
     """
 
     supports_multimodal_pruning: ClassVar[Literal[True]] = True
-    supported_video_pruning_methods: ClassVar[tuple[str, ...]] = ("evs",)
+    supported_video_pruning_methods: ClassVar[tuple["VideoPruningMethod", ...]] = ("evs",)
 
     def recompute_mrope_positions(
         self,
@@ -674,8 +714,8 @@ class SupportsKVCacheGrouping(Protocol):
     def get_kv_cache_groups(
         cls,
         sonar_config: "SonarConfig",
-        kv_cache_spec: dict[str, "KVCacheSpec"],
-    ) -> list["KVCacheGroupSpec"]:
+        layer_configs: dict[str, "KVCacheLayerConfig"],
+    ) -> list["KVCacheGroup"]:
         """Split the model's layers into logical KV cache groups."""
         ...
 
@@ -807,11 +847,13 @@ class SupportsPP(Protocol):
         *,
         intermediate_tensors: "IntermediateTensors | None",
     ) -> "Tensor | IntermediateTensors | tuple[Tensor, list[Tensor]]":
-        """Accept [`IntermediateTensors`][sonar.sequence.IntermediateTensors] when
-        PP rank > 0.
+        """On every stage except the first, accept the previous stage's
+        [`IntermediateTensors`][sonar.sequence.IntermediateTensors].
 
-        Return [`IntermediateTensors`][sonar.sequence.IntermediateTensors] only
-        for the last PP rank.
+        On every stage except the last, return
+        [`IntermediateTensors`][sonar.sequence.IntermediateTensors] for the next stage.
+        The last stage returns the final hidden states and, when requested,
+        auxiliary hidden states.
         """
         ...
 
@@ -919,7 +961,7 @@ class HasInnerState(Protocol):
     """
         A flag that indicates this model has inner state.
         Models that has inner state usually need access to the scheduler_config
-        for max_num_seqs, etc. True for e.g. both Mamba and Jamba.
+        for max_num_seqs, etc. True for e.g. both Mamba2 and Zamba2.
     """
 
 
@@ -946,7 +988,7 @@ class IsAttentionFree(Protocol):
     """
         A flag that indicates this model has no attention.
         Used for block manager and attention backend selection.
-        True for Mamba but not Jamba.
+        True for Mamba2 but not Zamba2.
     """
 
 
@@ -966,7 +1008,7 @@ def is_attention_free(
 
 @runtime_checkable
 class IsHybrid(Protocol):
-    """The interface required for all models like Jamba that have both
+    """The interface required for all models like Zamba2 that have both
     attention and mamba blocks, indicates that
     hf_config has 'layers_block_type'"""
 
@@ -1001,7 +1043,7 @@ class IsHybrid(Protocol):
             to the Mamba states produced by the model. Each callable accepts
             (state, block_ids, cur_block_idx, num_accepted_tokens) and returns
             a MambaCopySpec describing the memory-copy parameters for prefix
-            caching in align mode.
+            caching.
 
         """
         ...
@@ -1130,9 +1172,12 @@ def get_mixture_of_experts_model(model: object) -> MixtureOfExperts | None:
         return model
 
     if isinstance(model, SupportsMultiModal):
+        from .utils import StageMissingLayer
+
         try:
             mm_language_model = model.get_language_model()
-            return mm_language_model if is_mixture_of_experts(mm_language_model) else None
+            if not isinstance(mm_language_model, StageMissingLayer) and (is_mixture_of_experts(mm_language_model)):
+                return mm_language_model
         except NotImplementedError:
             logger.info_once("Cannot fetch language_model from MultiModal model")
             return None
@@ -1308,7 +1353,15 @@ class SupportsRealtime(Protocol):
         audio_stream: AsyncGenerator[np.ndarray, None],
         input_stream: asyncio.Queue[list[int]],
         model_config: "ModelConfig",
-    ) -> AsyncGenerator["PromptType", None]: ...
+        language: str | None = None,
+        request_prompt: str = "",
+    ) -> AsyncGenerator["PromptType", None]:
+        """Turn the session's audio stream into prompts for the engine.
+
+        `language` and `request_prompt` are the `language` and `prompt` set in
+        the realtime `session.update`.
+        """
+        ...
 
 
 @overload
@@ -1357,6 +1410,13 @@ class SupportsTranscription(Protocol):
     `get_language_detection_prompt` and
     `parse_language_detection_output` and
     `get_language_token_ids`.
+    """
+
+    supports_temperature_fallback: ClassVar[bool] = False
+    """
+    Enables the HF/OpenAI Whisper temperature fallback for greedy transcription:
+    retry at increasing temperatures when the output looks degenerate (high
+    gzip compression ratio or low average logprob).
     """
 
     no_space_languages: ClassVar[set[str]] = {"ja", "zh"}
@@ -1415,6 +1475,18 @@ class SupportsTranscription(Protocol):
             )
 
     @classmethod
+    def validate_transcript_mode(cls, transcript_mode: str | None, model_config: "ModelConfig") -> str | None:
+        """Validate the transcript style of a transcription request (e.g.
+        `"verbatim"` keeps fillers and repetitions, `"clean"` removes them)
+        and return the mode to use, filling in the model's default when the
+        request leaves it out. Models that support modes override this; the
+        others reject an explicit mode.
+        """
+        if transcript_mode is not None:
+            raise ValueError(f"{cls.__name__} does not support transcript_mode (got {transcript_mode!r}).")
+        return None
+
+    @classmethod
     def get_speech_to_text_config(
         cls, model_config: "ModelConfig", task_type: Literal["transcribe", "translate"]
     ) -> "SpeechToTextConfig":
@@ -1461,6 +1533,18 @@ class SupportsTranscription(Protocol):
         override this method.
         """
         raise NotImplementedError
+
+    @classmethod
+    def get_streaming_diarized_parser_cls(
+        cls,
+    ) -> type[StreamingDiarizedTranscriptParser]:
+        """Return a stateful parser class for streamed `diarized_json` output.
+
+        The default sends all segments once the output is complete. Models
+        whose output marks where each segment ends can return a parser that
+        sends each segment as soon as it is final.
+        """
+        return StreamingDiarizedTranscriptParser
 
     @classmethod
     def get_streaming_post_processor_cls(
@@ -1532,7 +1616,7 @@ def supports_transcription(
 
 
 @runtime_checkable
-class SpeculativeDraftModel(Protocol):
+class SpeculativeDraftModel(Protocol):  # unref: ignore[unused-class]
     """The interface of a speculative decoding draft model which declares the
     speculator it's for. This is read through the model registry, so that it's
     available without importing the model.
@@ -1617,6 +1701,8 @@ class EagleModelMixin:
     start_layer: int
     end_layer: int
     aux_hidden_state_layers: tuple[int, ...] = ()
+    # Dtype of the aux hidden-state taps; None means the model dtype.
+    aux_hidden_state_dtype: ClassVar[torch.dtype | None] = None
     supports_aux_hidden_states_over_pp: ClassVar[bool] = False
     AUX_HIDDEN_STATE_KEY: ClassVar[str] = "aux_hidden_states_"
     _aux_slot_base_cached: int = 0
@@ -1895,7 +1981,15 @@ class SupportsEncoderCudaGraph(Protocol):
         `encoder_cudagraph_max_vision_items_per_batch` are not explicitly
         specified by the user.
         """
-        ...
+        # Min: about one small image (224x224, patch_size=14, 2x2 merge ->
+        # 64 tokens).
+        return (
+            64,
+            min(
+                sonar_config.scheduler_config.max_num_batched_tokens,
+                sonar_config.model_config.max_model_len,
+            ),
+        )
 
     def get_encoder_cudagraph_item_specs(
         self,
@@ -2000,7 +2094,7 @@ class SupportsEncoderCudaGraph(Protocol):
 
     def encoder_cudagraph_forward(
         self,
-        inputs: dict[str, torch.Tensor],
+        values: dict[str, torch.Tensor],
         path: str = "default",
     ) -> torch.Tensor:
         """Run the encoder forward pass with precomputed buffers.

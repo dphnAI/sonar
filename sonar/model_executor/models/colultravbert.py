@@ -20,6 +20,7 @@ from sonar.distributed import get_tensor_model_parallel_world_size
 from sonar.inputs import MultiModalDataDict
 from sonar.model_executor.layers.activation import get_act_and_mul_fn
 from sonar.model_executor.layers.attention import EncoderOnlyAttention
+from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from sonar.model_executor.layers.layernorm import RMSNorm
 from sonar.model_executor.layers.linear import (
     MergedColumnParallelLinear,
@@ -311,8 +312,7 @@ class ColUltraVBertProcessingInfo(Idefics3ProcessingInfo):
         )
 
     def get_hf_processor(self, **kwargs: object) -> Idefics3Processor:
-        return self.ctx.init_processor(
-            Idefics3Processor,
+        return Idefics3Processor(
             image_processor=self.get_image_processor(),
             tokenizer=self.get_tokenizer(),
             image_seq_len=self.get_hf_config().image_seq_len,
@@ -420,6 +420,7 @@ class ColUltraVBertMultiModalProcessor(Idefics3MultiModalProcessor):
 @default_pooling_type(seq_pooling_type="CLS", tok_pooling_type="ALL")
 class ColUltraVBertForRetrieval(nn.Module, SupportsMultiModal, SupportsLateInteraction):
     is_pooling_model = True
+    supports_mm_device_do_normalize = True
 
     packed_modules_mapping = {
         "qkv_proj": ["q_proj", "k_proj", "v_proj"],
@@ -446,6 +447,7 @@ class ColUltraVBertForRetrieval(nn.Module, SupportsMultiModal, SupportsLateInter
                 config.vision_config,
                 quant_config,
                 prefix=maybe_prefix(prefix, "vision_model"),
+                input_norm=build_mm_input_norm(sonar_config.model_config, layout="bchw"),
             )
             self.connector = ColUltraVBertConnector(config, quant_config, prefix=maybe_prefix(prefix, "connector"))
 
@@ -478,8 +480,7 @@ class ColUltraVBertForRetrieval(nn.Module, SupportsMultiModal, SupportsLateInter
         if image_input is None:
             return []
 
-        pixel_values = image_input["pixel_values"]
-        features = self.connector(self.vision_model(pixel_values.to(dtype=self.vision_model.dtype)))
+        features = self.connector(self.vision_model(image_input["pixel_values"]))
         num_patches = image_input["num_patches"].tolist()
         return [f.flatten(0, 1) for f in features.split(num_patches)]
 

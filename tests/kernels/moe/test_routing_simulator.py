@@ -29,6 +29,7 @@ from sonar.model_executor.layers.fused_moe.router.routing_simulator_router impor
     RoutingSimulator,
     RoutingSimulatorRouter,
 )
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 
 @pytest.fixture
@@ -159,7 +160,8 @@ def test_routing_strategy_integration(monkeypatch, device):
             assert topk_ids.max() < num_experts, f"Invalid expert ID (too large) for {strategy}"
 
 
-def test_simulated_bias_is_nonpersistent_buffer(monkeypatch, dist_init):
+@override_parallel_groups(SingleRankGroup())
+def test_simulated_bias_is_nonpersistent_buffer(monkeypatch):
     import sonar.envs as envs
     from sonar.model_executor.layers.fused_moe.layer import FusedMoEFactory
 

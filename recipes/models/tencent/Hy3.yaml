@@ -178,7 +178,7 @@ guide: |
   export SONAR_ROCM_USE_AITER_RMSNORM=1
   export SONAR_ROCM_USE_AITER_LINEAR=1
 
-  sonar run tencent/Hy3 \
+  sonar serve tencent/Hy3 \
     --tensor-parallel-size 8 \
     --tool-call-parser hy_v3 \
     --reasoning-parser hy_v3 \
@@ -199,7 +199,7 @@ guide: |
   MTP (recommended on AMD for lower latency, same flags as the NVIDIA path):
 
   ```bash
-  sonar run tencent/Hy3 \
+  sonar serve tencent/Hy3 \
     --tensor-parallel-size 8 \
     --speculative-config.method mtp \
     --speculative-config.num_speculative_tokens 2 \
@@ -216,7 +216,7 @@ guide: |
   ```bash
   # Switch to the trtllm all-reduce backend to work around an mnnvl workspace-size issue.
   export SONAR_FLASHINFER_ALLREDUCE_BACKEND=trtllm
-  sonar run tencent/Hy3 \
+  sonar serve tencent/Hy3 \
     --tensor-parallel-size 8 \
     --tool-call-parser hy_v3 \
     --reasoning-parser hy_v3 \
@@ -229,7 +229,7 @@ guide: |
   ```bash
   # Switch to the trtllm all-reduce backend to work around an mnnvl workspace-size issue.
   export SONAR_FLASHINFER_ALLREDUCE_BACKEND=trtllm
-  sonar run tencent/Hy3 \
+  sonar serve tencent/Hy3 \
     --tensor-parallel-size 8 \
     --speculative-config.method mtp \
     --speculative-config.num_speculative_tokens 2 \
@@ -258,7 +258,7 @@ guide: |
   ```bash
   # Switch to the trtllm all-reduce backend to work around an mnnvl workspace-size issue.
   export SONAR_FLASHINFER_ALLREDUCE_BACKEND=trtllm
-  sonar run tencent/Hy3 \
+  sonar serve tencent/Hy3 \
     --tensor-parallel-size 8 \
     --attention-backend HPC_ATTN
   ```
@@ -269,7 +269,7 @@ guide: |
   ```bash
   # Switch to the trtllm all-reduce backend to work around an mnnvl workspace-size issue.
   export SONAR_FLASHINFER_ALLREDUCE_BACKEND=trtllm
-  sonar run tencent/Hy3-FP8 \
+  sonar serve tencent/Hy3-FP8 \
     --tensor-parallel-size 8 \
     --moe-backend hpc \
     --kv-cache-dtype fp8_e4m3 \
@@ -365,7 +365,7 @@ guide: |
   The following benchmarks the FP8 checkpoint (8192→1024, concurrency 32, 160 prompts):
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --model tencent/Hy3-FP8 \
     --dataset-name random \
     --random-input-len 8192 \

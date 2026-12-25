@@ -170,7 +170,7 @@ guide: |
   ```bash
   export SONAR_FLASHINFER_ALLREDUCE_BACKEND=trtllm
 
-  sonar run nvidia/Kimi-K2.6-NVFP4 \
+  sonar serve nvidia/Kimi-K2.6-NVFP4 \
     --tensor-parallel-size 4 \
     --trust-remote-code \
     --kv-cache-dtype fp8 \
@@ -192,7 +192,7 @@ guide: |
   ```bash
   CPU_OFFLOAD_BYTES_PER_RANK=321854111744
 
-  sonar run nvidia/Kimi-K2.6-NVFP4 \
+  sonar serve nvidia/Kimi-K2.6-NVFP4 \
     --tensor-parallel-size 4 \
     --trust-remote-code \
     --kv-cache-dtype fp8 \
@@ -217,7 +217,7 @@ guide: |
   export SONAR_ROCM_USE_AITER=1
   export SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=INT4
 
-  sonar run moonshotai/Kimi-K2.6 \
+  sonar serve moonshotai/Kimi-K2.6 \
     --host 0.0.0.0 \
     --port 8000 \
     --trust-remote-code \
@@ -237,7 +237,7 @@ guide: |
   export SONAR_ROCM_USE_AITER=1
   export SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=INT4
 
-  sonar run moonshotai/Kimi-K2.6 \
+  sonar serve moonshotai/Kimi-K2.6 \
     --tensor-parallel-size 8 \
     --trust-remote-code \
     --mm-encoder-tp-mode data \

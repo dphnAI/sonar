@@ -22,9 +22,9 @@ import torch
 from sonar.model_executor.layers.fused_moe.experts.batched_deep_gemm_moe import (
     persistent_masked_m_silu_mul_quant,
 )
-from sonar.platforms import current_platform
 from sonar.triton_utils import tl, triton
 from sonar.utils.deep_gemm import is_deep_gemm_e8m0_used
+from sonar.utils.torch_utils import set_random_seed
 
 
 @triton.jit
@@ -202,7 +202,7 @@ def benchmark(
 ):
     def generate_data(seed_offset=0):
         """Generate input data with given seed offset."""
-        current_platform.seed_everything(42 + seed_offset)
+        set_random_seed(42 + seed_offset)
         y = torch.rand((E, T, 2 * H), dtype=torch.bfloat16, device="cuda").contiguous()
 
         if gen_strategy == "random_imbalanced":

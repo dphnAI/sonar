@@ -11,8 +11,8 @@ Mocking policy
 --------------
 - `create_ec_shared_region` is patched to inject a real `ECSharedRegion`
   (mmap backed) with deterministic small dimensions, so byte assertions
-  hit the actual mmap. The real responsibility of the worker — block
-  index → mmap byte mapping, stream coordination, dtype/shape — is
+  hit the actual mmap. The real responsibility of the worker - block
+  index → mmap byte mapping, stream coordination, dtype/shape - is
   exercised end to end against a real GPU.
 - `is_pin_memory_available` is patched per-test so the rank-gating
   path can be probed deterministically without depending on host caps.
@@ -40,6 +40,7 @@ from sonar.distributed.ec_transfer.ec_connector.cpu.ec_shared_region import (
 from sonar.distributed.ec_transfer.ec_connector.cpu.worker import (
     ECCPUTransferDirection,
     ECCPUWorker,
+    Transfer,
 )
 from sonar.platforms import current_platform
 from tests.v1.ec_connector.unit.utils import create_ec_sonar_config
@@ -76,7 +77,7 @@ _requires_swap_blocks_batch = pytest.mark.skipif(
 )
 
 # Cycles to stall the compute stream for. Must comfortably outlast the host-side
-# work the lifetime tests do while a copy is deliberately held back — ~0.5 s on
+# work the lifetime tests do while a copy is deliberately held back - ~0.5 s on
 # a current datacenter GPU.
 _STALL_CYCLES = 1_000_000_000
 
@@ -242,6 +243,7 @@ def test_load_path_delegates_transfer_submission(make_worker):
 
     dst_buf = MagicMock()
     dst_buf.data_ptr.return_value = 1000
+    dst_buf.nbytes = _BLOCK_SIZE_BYTES
 
     platform = Mock()
     platform.device_type = "cpu"
@@ -494,18 +496,14 @@ def test_start_load_caches_copies_with_correct_shape_dtype_and_bytes(make_worker
 @pytest.mark.parametrize(
     "loads,expected_sizes",
     [
-        ({"a": [2, 3], "b": [4, 5]}, [4 * _BLOCK_SIZE_BYTES]),
-        ({"b": [4, 5], "a": [2, 3]}, [4 * _BLOCK_SIZE_BYTES]),
+        ({"a": [2, 3], "b": [4, 5]}, [2 * _BLOCK_SIZE_BYTES] * 2),
+        ({"b": [4, 5], "a": [2, 3]}, [2 * _BLOCK_SIZE_BYTES] * 2),
         ({"a": [2, 3], "b": [6, 7]}, [2 * _BLOCK_SIZE_BYTES] * 2),
     ],
     ids=["adjacent-entries", "adjacent-entries-reversed", "gap-between-entries"],
 )
-def test_start_load_caches_coalesces_across_entries(make_worker, loads, expected_sizes):
-    """Blocks adjacent in the region share a descriptor across entries too.
-
-    Entries are ordered by first block, so whether they coalesce follows from
-    the region layout rather than the order the scheduler dispatched them.
-    """
+def test_start_load_caches_batches_independent_entries(make_worker, loads, expected_sizes):
+    """Coalesce within each entry and submit all entries together."""
     worker = make_worker()
     captured: list[list[int]] = []
 
@@ -513,9 +511,40 @@ def test_start_load_caches_coalesces_across_entries(make_worker, loads, expected
         "sonar.distributed.ec_transfer.ec_connector.cpu.worker.swap_blocks_batch",
         side_effect=lambda src, dst, sizes, **kw: captured.append(sizes.tolist()),
     ):
-        worker.start_load_caches({}, _meta(loads=loads))
+        meta = _meta(loads=loads)
+        meta.load_blocks_sorted = True
+        worker.start_load_caches({}, meta)
 
     assert captured == [expected_sizes]
+
+
+@_requires_accelerator
+@_requires_swap_blocks_batch
+def test_load_eviction_does_not_retain_batch_storage(make_worker):
+    worker = make_worker()
+    cache: dict[str, torch.Tensor] = {}
+    meta = _meta(loads={"cold": [0, 1], "hot": [2, 4]})
+    meta.load_blocks_sorted = True
+    worker.start_load_caches(cache, meta)
+    del cache["cold"]
+    hot = cache["hot"]
+    assert hot.untyped_storage().nbytes() == hot.nbytes
+
+
+@_requires_accelerator
+@_requires_swap_blocks_batch
+def test_load_fragmented_entry_with_partial_last_block(make_worker):
+    worker = make_worker()
+    cache: dict[str, torch.Tensor] = {}
+    # The last block is only partially occupied.
+    shape = (2, _HIDDEN_DIM - 1)
+    meta = ECCPUConnectorMetadata(loads={"hot": (1, [2, 4], shape)})
+    worker._region.blocks[2].view(_DTYPE).fill_(1)
+    worker._region.blocks[4].view(_DTYPE).fill_(2)
+    worker.start_load_caches(cache, meta)
+    hot = cache["hot"]
+    assert hot.shape == shape
+    assert hot.cpu().flatten().tolist() == [1] * _HIDDEN_DIM + [2] * (_HIDDEN_DIM - 2)
 
 
 @_requires_accelerator
@@ -532,7 +561,7 @@ def test_start_load_caches_noop_when_loads_is_empty(make_worker):
 @_requires_accelerator
 def test_start_load_caches_skips_cached_and_loads_new_in_same_step(make_worker):
     """Every hash in `meta.loads` is copied from mmap, including one whose
-    key is already resident in `encoder_cache` — there is no worker-side
+    key is already resident in `encoder_cache` - there is no worker-side
     skip."""
     worker = make_worker()
     n_blocks = 3
@@ -567,7 +596,7 @@ def test_start_load_caches_skips_cached_and_loads_new_in_same_step(make_worker):
     ids=["tp0-pcp0", "tp1-pcp0", "tp0-pcp1", "tp1-pcp1"],
 )
 def test_start_load_caches_works_on_all_ranks(make_worker, tp_rank, pcp_rank):
-    """All TP/PCP ranks must load from mmap — loads are NOT gated like saves."""
+    """All TP/PCP ranks must load from mmap - loads are NOT gated like saves."""
     worker = make_worker(tp_rank=tp_rank, pcp_rank=pcp_rank)
     n_blocks = 2
     src_orig = torch.arange(n_blocks * _HIDDEN_DIM, dtype=_DTYPE).reshape(n_blocks, _HIDDEN_DIM)
@@ -621,7 +650,7 @@ def test_save_survives_encoder_cache_free_before_copy_runs(make_worker):
     The model runner pops encoder cache entries on whatever step the scheduler
     asks it to, with no dependency on the save copy having landed. Dropping the
     last reference hands the GPU memory back to the caching allocator, which is
-    free to reuse it for the next same-sized allocation on the compute stream —
+    free to reuse it for the next same-sized allocation on the compute stream -
     the copy reads that memory on a different stream, so the allocator has no
     reason to hold it back.
 
@@ -651,8 +680,8 @@ def test_save_survives_encoder_cache_free_before_copy_runs(make_worker):
     encoder_cache.clear()
 
     # Same size on the same stream, so the allocator hands back the block just
-    # freed. Overwriting it from an ungated stream — and waiting for that write
-    # — orders the overwrite strictly before the still-stalled save copy.
+    # freed. Overwriting it from an ungated stream - and waiting for that write
+    # - orders the overwrite strictly before the still-stalled save copy.
     overwrite = torch.empty((len(block_ids), _HIDDEN_DIM), dtype=_DTYPE, device=DEVICE_TYPE)
     reused = overwrite.data_ptr() == saved_ptr
     other_stream = torch.cuda.Stream()
@@ -679,7 +708,7 @@ def test_load_buffer_survives_eviction_while_consumer_read_is_queued(make_worker
     `start_load_caches` allocates its destination inside the load stream's
     context, which ties that memory to the load stream in the caching allocator.
     Dropping the encoder cache entry returns it to the load stream's pool, where
-    the next load can claim it — while the model's read of it is still queued on
+    the next load can claim it - while the model's read of it is still queued on
     the compute stream.
     """
     worker = make_worker(pin_memory_available=True)
@@ -724,7 +753,7 @@ def test_load_buffer_survives_eviction_while_consumer_read_is_queued(make_worker
 @_requires_accelerator
 def test_buffer_pool_is_reused_across_save_steps(make_worker):
     """Once a save copy completes its descriptor buffers return to the pool and
-    are reused by the next flush — no reallocation.
+    are reused by the next flush - no reallocation.
 
     The buffers hold the addresses the copy reads, so they stay out of the pool
     until the transfer's end event fires.
@@ -752,7 +781,7 @@ def test_buffer_pool_is_reused_across_save_steps(make_worker):
 @_requires_accelerator
 def test_buffer_pool_is_reused_across_load_steps(make_worker):
     """Once a load copy completes its descriptor buffers return to the pool and
-    are reused by the next call — no reallocation."""
+    are reused by the next call - no reallocation."""
     worker = make_worker()
     worker._region.blocks[0].fill_(0x01)
     worker._region.blocks[1].fill_(0x02)
@@ -772,6 +801,66 @@ def test_buffer_pool_is_reused_across_load_steps(make_worker):
 
     assert len(worker._buf_pool._pool) == 1
     assert id(worker._buf_pool._pool[0].src_ptrs) == buf_id
+
+
+# ── metrics ──────────────────────────────────────────────────────────────────
+
+
+def _fake_completed_transfer(*, completions: list, num_bytes: int, elapsed_ms: float) -> Transfer:
+    end_event = Mock()
+    end_event.query.return_value = True
+    start_event = Mock()
+    start_event.elapsed_time.return_value = elapsed_ms
+    return Transfer(
+        start_event=start_event,
+        end_event=end_event,
+        completions=completions,
+        bufs=Mock(),
+        stream=Mock(),
+        num_bytes=num_bytes,
+    )
+
+
+def test_get_ec_connector_stats_records_completed_save(make_worker):
+    worker = make_worker()
+    worker._inflight_saves.append(_fake_completed_transfer(completions=["h"], num_bytes=1024, elapsed_ms=12.5))
+
+    worker.build_connector_worker_meta()
+    reduced = worker.get_ec_connector_stats().reduce()
+
+    assert reduced["sonar:ec_cpu_save_bytes"] == 1024
+    assert reduced["sonar:ec_cpu_save_time_seconds"] == pytest.approx(0.0125)
+    assert reduced["sonar:ec_cpu_save_size_bytes_count"] == 1
+    assert reduced["sonar:ec_cpu_save_size_bytes_sum"] == 1024
+
+
+def test_get_ec_connector_stats_records_completed_load(make_worker):
+    worker = make_worker()
+    worker._inflight_loads.append(_fake_completed_transfer(completions=[0], num_bytes=2048, elapsed_ms=5.0))
+
+    worker.build_connector_worker_meta()
+    reduced = worker.get_ec_connector_stats().reduce()
+
+    assert reduced["sonar:ec_cpu_load_bytes"] == 2048
+    assert reduced["sonar:ec_cpu_load_time_seconds"] == pytest.approx(0.005)
+    assert reduced["sonar:ec_cpu_load_size_bytes_count"] == 1
+    assert reduced["sonar:ec_cpu_load_size_bytes_sum"] == 2048
+
+
+def test_get_ec_connector_stats_resets_after_read(make_worker):
+    worker = make_worker()
+    worker._inflight_saves.append(_fake_completed_transfer(completions=["h"], num_bytes=1024, elapsed_ms=1.0))
+    worker.build_connector_worker_meta()
+
+    worker.get_ec_connector_stats()
+
+    assert worker.get_ec_connector_stats() is None
+
+
+def test_get_ec_connector_stats_returns_none_when_empty(make_worker):
+    worker = make_worker()
+
+    assert worker.get_ec_connector_stats() is None
 
 
 # ── lifecycle ────────────────────────────────────────────────────────────────
@@ -822,7 +911,7 @@ def test_init_pins_memory_when_available(pin_available, expected_pinned):
 
 
 def test_shutdown_calls_region_cleanup_and_swallows_errors(caplog, monkeypatch):
-    """`shutdown` must always call `region.cleanup` — and must never
+    """`shutdown` must always call `region.cleanup` - and must never
     raise."""
     worker = object.__new__(ECCPUWorker)
     mock_region = Mock(spec=ECSharedRegion)
@@ -924,6 +1013,7 @@ def test_e2e_scheduler_worker_save_then_load(make_worker, monkeypatch):
     # -- Step 3: scheduler emits load, worker loads --
     scheduler.update_state_after_alloc(_Request(), 0)
     meta_load = scheduler.build_connector_meta(scheduler_output=None)
+    assert meta_load.load_blocks_sorted
     assert "img_001" in meta_load.loads
     _, load_blocks, shape = meta_load.loads["img_001"]
     assert load_blocks == meta_save.saves["img_001"]
@@ -939,3 +1029,23 @@ def test_e2e_scheduler_worker_save_then_load(make_worker, monkeypatch):
     assert torch.equal(out.cpu(), src.cpu())
 
     scheduler.shutdown()
+
+
+def test_encoder_time_waits_for_completion(make_worker):
+    worker = make_worker()
+    start, end = Mock(), Mock()
+    start.elapsed_time.return_value = 12.5
+    end.query.side_effect = [False, True]
+    with (
+        patch.object(worker, "_acquire_event", side_effect=[start, end]),
+        worker.time_encoder_forward(),
+    ):
+        start.record.assert_called_once()
+        end.record.assert_not_called()
+    end.record.assert_called_once()
+    assert worker.get_ec_connector_stats() is None
+    assert worker.get_ec_connector_stats().reduce() == {
+        "sonar:ec_cpu_encoder_forward_seconds_count": 1,
+        "sonar:ec_cpu_encoder_forward_seconds_sum": pytest.approx(0.0125),
+    }
+    assert worker.get_ec_connector_stats() is None

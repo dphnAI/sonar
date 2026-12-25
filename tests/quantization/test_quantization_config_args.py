@@ -9,7 +9,6 @@ from sonar.config.quantization import (
     _WEIGHT_QUANT_KEY_NAMES,
     QUANT_KEY_NAMES,
     QuantizationConfigArgs,
-    QuantOverride,
     QuantSpec,
     resolve_quantization_config,
 )
@@ -25,6 +24,7 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
     kFp8Static128BlockSym,
     kFp8StaticTensorSym,
     kInt4Static32,
+    kInt8Static32Sym,
     kInt8StaticChannelSym,
     kLutBStatic,
     kMxfp4Dynamic,
@@ -111,6 +111,20 @@ def test_args_string_shorthand_missing_slot_raises():
     # has no defined spec and should raise rather than silently no-op.
     with pytest.raises(ValueError, match="does not define a linear spec"):
         quant_config_args(linear="int8_per_channel_weight_only")
+
+
+@pytest.mark.parametrize("field", ["lm_head", "draft_lm_head"])
+def test_args_lm_head_fields_take_linear_values(field):
+    assert getattr(quant_config_args(**{field: "nvfp4_weight_only"}), field) == QuantSpec(weight=kNvfp4Static)
+    # A bare weight name resolves through the weight names.
+    assert getattr(quant_config_args(**{field: "int8_per_group_32"}), field) == QuantSpec(weight=kInt8Static32Sym)
+    with pytest.raises(ValueError, match="does not define a linear spec"):
+        quant_config_args(**{field: "nvfp4_per_token"})
+
+
+def test_args_reject_lm_head_with_draft_lm_head():
+    with pytest.raises(ValueError, match="cannot be combined"):
+        quant_config_args(lm_head="fp8_per_channel", draft_lm_head="fp8_per_channel")
 
 
 @pytest.mark.parametrize(
@@ -226,15 +240,11 @@ def test_mxfp6_shorthand_uses_w6a8_and_preserves_routers(monkeypatch):
         resolved = config.resolve_quant_method_cls(layer_cls, "model.layers.0.mlp.down_proj")
         assert resolved is not None
         assert resolved[3].activation == kMxfp8Dynamic
-    assert args.overrides == [
-        QuantOverride(
-            pattern=r"re:(^|.*\.)(gate|router|shared_expert_gate|lm_head)$",
-            weight="bf16",
-        )
-    ]
+    for name in ("gate", "router", "shared_expert_gate", "lm_head"):
+        assert config.resolve_quant_method_cls(LinearBase, f"model.layers.0.mlp.{name}") is None
 
 
-def test_mxfp6_w6a6_and_ordered_overrides():
+def test_mxfp6_w6a6():
     args = resolve_quantization_config(
         "mxfp6",
         {
@@ -242,10 +252,6 @@ def test_mxfp6_w6a6_and_ordered_overrides():
                 "weight": "mxfp6_e2m3",
                 "activation": "mxfp6_e2m3_dynamic",
             },
-            "overrides": [
-                {"pattern": "re:.*\\.gate$", "weight": "mxfp6_e2m3"},
-                {"pattern": "model.layers.0.mlp.gate", "weight": "bf16"},
-            ],
         },
     )
     assert args is not None
@@ -253,57 +259,6 @@ def test_mxfp6_w6a6_and_ordered_overrides():
         weight=kMxfp6E2M3Static,
         activation=kMxfp6E2M3Dynamic,
     )
-    assert [rule.weight for rule in args.overrides] == [
-        "bf16",
-        kMxfp6E2M3Static,
-        "bf16",
-    ]
-
-
-def test_weight_override_preserves_omitted_activation():
-    config = OnlineQuantizationConfig(
-        QuantizationConfigArgs(
-            linear=QuantSpec(weight=kFp8StaticTensorSym),
-            overrides=[QuantOverride(pattern="projection", weight=kFp8Static128BlockSym)],
-        )
-    )
-    spec = config._resolve_spec("projection", config.args.linear)
-    assert spec is not None
-    assert spec.fields_set == frozenset({"weight"})
-    assert config.resolve_quant_method_cls(LinearBase, "projection") is not None
-
-
-def test_ordered_overrides_preserve_rotation_and_explicit_activation():
-    config = OnlineQuantizationConfig(
-        QuantizationConfigArgs(
-            linear=QuantSpec(weight=kMxfp4Static, activation=None, hadamard_size=32),
-            overrides=[QuantOverride(pattern="projection", weight="mxfp4")],
-        )
-    )
-    spec = config._resolve_spec("projection", config.args.linear)
-    assert spec is not None
-    assert spec.weight == kMxfp4Static
-    assert spec.activation is None
-    assert spec.hadamard_size == 32
-    assert spec.fields_set == frozenset({"weight", "activation", "hadamard_size"})
-
-
-def test_ordered_bf16_override_requires_weight_to_reenable():
-    config = OnlineQuantizationConfig(
-        QuantizationConfigArgs(
-            linear=QuantSpec(weight=kMxfp4Static),
-            overrides=[
-                QuantOverride(pattern="projection", weight="bf16"),
-                QuantOverride(pattern="projection", activation=kMxfp8Dynamic),
-            ],
-        )
-    )
-    assert config.resolve_quant_method_cls(LinearBase, "projection") is None
-    config.args.overrides.append(QuantOverride(pattern="projection", weight="mxfp4"))
-    resolved = config.resolve_quant_method_cls(LinearBase, "projection")
-    assert resolved is not None
-    assert resolved[3].weight == kMxfp4Static
-    assert resolved[3].activation == kMxfp8Dynamic
 
 
 def test_resolve_quantization_config_with_checkpoint_quantization():

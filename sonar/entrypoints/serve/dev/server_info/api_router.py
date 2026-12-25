@@ -13,10 +13,6 @@ from fastapi.responses import JSONResponse
 import sonar.envs as envs
 from sonar.collect_env import get_env_info
 from sonar.config import SonarConfig
-from sonar.logger import init_logger
-
-logger = init_logger(__name__)
-
 
 router = APIRouter()
 PydanticSonarConfig = pydantic.TypeAdapter(SonarConfig)

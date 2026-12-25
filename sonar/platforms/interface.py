@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-import contextlib
 import enum
 import functools
 import itertools
@@ -9,7 +8,7 @@ import os
 import platform
 import sys
 from datetime import timedelta
-from typing import TYPE_CHECKING, Any, NamedTuple
+from typing import TYPE_CHECKING, Any, NamedTuple, get_args
 
 import torch
 
@@ -19,9 +18,11 @@ from sonar.v1.attention.backends.registry import AttentionBackendEnum
 if TYPE_CHECKING:
     from torch.distributed import PrefixStore, ProcessGroup
 
-    from sonar.config import SonarConfig
+    from sonar.config import ParallelConfig, SonarConfig
+    from sonar.config.compilation import CUDAGraphCaptureDefaults
     from sonar.config.kernel import IrOpPriorityConfig
     from sonar.inputs import EngineInput
+    from sonar.model_executor.layers.fused_moe.modular_kernel import FusedMoEExperts
     from sonar.pooling_params import PoolingParams
     from sonar.sampling_params import SamplingParams
     from sonar.utils.argparse_utils import FlexibleArgumentParser
@@ -58,19 +59,21 @@ def log_extension_import_failure(
 
 
 _assigned_physical_gpu_ids: list[int] | None = None
+_assigned_visible_device_ids: list[int] | None = None
 
 
-def set_assigned_physical_gpu_ids(ids: list[int]) -> None:
+def set_assigned_physical_gpu_ids(ids: list[int], visible_ids: list[int] | None = None) -> None:
     """Set the physical GPU IDs assigned to this worker process.
     Called during worker init so that device_id_to_physical_device_id()
     can map local_rank to the correct physical device without relying
-    on CUDA_VISIBLE_DEVICES.
+    on CUDA_VISIBLE_DEVICES. Physical IDs can be ambiguous for MIG devices,
+    so visible_ids gives the visible ordinal of each ID when it is known.
 
     Idempotent: a second call with the same value is a no-op.
     Raises RuntimeError if called again with a different value.
 
     This is expected to run during single-threaded worker initialization."""
-    global _assigned_physical_gpu_ids
+    global _assigned_physical_gpu_ids, _assigned_visible_device_ids
     if _assigned_physical_gpu_ids is not None:
         if _assigned_physical_gpu_ids != ids:
             raise RuntimeError(
@@ -79,6 +82,7 @@ def set_assigned_physical_gpu_ids(ids: list[int]) -> None:
             )
         return
     _assigned_physical_gpu_ids = ids
+    _assigned_visible_device_ids = visible_ids
 
 
 def get_assigned_physical_gpu_ids() -> list[int] | None:
@@ -275,6 +279,13 @@ class Platform:
 
         return cumem_available
 
+    def defer_lora_linear_bias(self) -> bool:
+        """Whether row-parallel LoRA adds bias after the TP all-reduce.
+
+        Platforms that require matching GEMM graphs across TP ranks can opt in.
+        """
+        return False
+
     @classmethod
     def is_confidential_compute(cls) -> bool:
         """Whether the device runs in a confidential-computing mode that makes
@@ -287,19 +298,6 @@ class Platform:
         It will be registered as a custom pass under the current_platform.pass_key.
         """
         return "sonar.compilation.passes.pass_manager.PostGradPassManager"
-
-    @classmethod
-    def seed_everything(cls, seed: int | None = None) -> None:
-        """Seed the Python, NumPy, and torch RNGs. `torch.manual_seed`
-        seeds all devices; a None seed is a no-op."""
-        if seed is not None:
-            import random
-
-            import numpy as np
-
-            random.seed(seed)
-            np.random.seed(seed)
-            torch.manual_seed(seed)
 
     @classmethod
     def get_compile_backend(cls) -> str:
@@ -358,6 +356,11 @@ class Platform:
         at platform/topology boundaries. This helper performs the final
         translation needed by APIs such as `torch.device("cuda:N")`.
         """
+        if _assigned_physical_gpu_ids is None:
+            # Do not go through physical IDs: MIG devices can share one.
+            return device_id
+        if _assigned_visible_device_ids is not None:
+            return _assigned_visible_device_ids[device_id]
         physical_device_id = cls.device_id_to_physical_device_id(device_id)
         device_control_env = os.environ.get(cls.device_control_env_var, "")
         if not device_control_env:
@@ -401,8 +404,6 @@ class Platform:
             import sonar._C  # noqa: F401
         except ImportError as e:
             log_extension_import_failure("sonar._C", e)
-        with contextlib.suppress(ImportError):
-            import sonar._moe_C_stable_libtorch  # noqa: F401
 
     @classmethod
     def register_triton_kernel_overrides(cls) -> None:
@@ -411,10 +412,20 @@ class Platform:
         Platforms whose Triton kernels need replacement implementations
         override this method and call
         `sonar.triton_utils.dispatcher.register_kernels`
-        with their overrides. It runs during model runner init, before any
-        kernel launch. The default implementation does nothing.
+        with their overrides. Platforms that only need other launch values
+        (e.g. block sizes) call
+        `sonar.triton_utils.dispatcher.override_kernel_heuristics`.
+        It runs during model runner init, before any kernel launch. The
+        default implementation does nothing.
         """
         return
+
+    @classmethod
+    def get_moe_backends(cls) -> dict[str, type["FusedMoEExperts"]]:
+        """Out-of-tree MoE backends by `--moe-backend` name, in the priority
+        order used by `auto`. Names are lowercase with underscores and must not
+        reuse an in-tree backend's."""
+        return {}
 
     @classmethod
     def get_attn_backend_cls(
@@ -454,10 +465,10 @@ class Platform:
                 f"Backend {backend} is not supported for vit attention"
                 f"Supported backends are: {cls.get_supported_vit_attn_backends()}"
             )
-            logger.info_once(f"Using backend {backend} for vit attention")
+            logger.debug_once(f"Using backend {backend} for vit attention")
             return backend
 
-        logger.info_once(f"Using default backend {AttentionBackendEnum.TORCH_SDPA} for vit attention")
+        logger.debug_once(f"Using default backend {AttentionBackendEnum.TORCH_SDPA} for vit attention")
         return AttentionBackendEnum.TORCH_SDPA
 
     @classmethod
@@ -717,7 +728,13 @@ class Platform:
         default_block_size: int,
         sonar_config: "SonarConfig",
     ) -> int:
-        """Smallest block size every backend accepts.
+        """Block size every backend accepts.
+
+        One backend keeps its preferred size. When every backend accepts the
+        default, several backends keep that preference only when they all ask
+        for the same size and all accept it. Differing preferences keep the
+        default. If any backend rejects the default, the LCM search is
+        unchanged.
 
         `supports_block_size` may be overridden to accept exact sizes only
         (CPU_MLA takes 16 and no multiple of it), so candidates are the LCMs of
@@ -735,6 +752,15 @@ class Platform:
             if len(backend_classes) == 1:
                 return backend_classes[0].get_preferred_block_size(default_block_size)
             if all(b.supports_block_size(default_block_size) for b in backend_classes):
+                # Take a preference only when every backend asks for that same
+                # size. The max of disagreeing preferences would move
+                # DeepSeek-V4.1 from 64 to the SWA preference of 256.
+                preferences = [b.get_preferred_block_size(default_block_size) for b in backend_classes]
+                chosen = preferences[0]
+                if all(p == chosen for p in preferences) and all(
+                    b.supports_block_size(chosen) for b in backend_classes
+                ):
+                    return chosen
                 return default_block_size
             # A backend declaring no sizes accepts any, so it contributes 1.
             per_backend_sizes = [
@@ -792,9 +818,9 @@ class Platform:
             cls._align_hybrid_block_size(sonar_config, backend_classes[0])
 
         # Phase 3: Align block/page sizes when multiple KV dtypes share the
-        # block pool (for example, nvfp4 primary plus unquantized skip layers).
-        # This may override the user's --block-size.
-        if cache_config.kv_cache_dtype_skip_layers:
+        # block pool (e.g. nvfp4 primary + unquantized skip layers).
+        # May override the user's --block-size.
+        if cache_config.kv_cache_dtype_skip_layers or cache_config.sliding_window_cache_dtype is not None:
             cls._align_heterogeneous_kv_block_size(sonar_config, backend_classes[0])
         cls._check_aligned_block_size(sonar_config, backend_classes, pre_block_size)
 
@@ -834,7 +860,7 @@ class Platform:
         from sonar.utils.math_utils import cdiv
         from sonar.utils.torch_utils import STR_DTYPE_TO_TORCH_DTYPE
         from sonar.v1.attention.backend import MultipleOf
-        from sonar.v1.kv_cache_interface import FullAttentionSpec, get_kv_quant_mode
+        from sonar.v1.kv_cache_interface import AttentionSpec, get_kv_quant_mode
 
         cache_config = sonar_config.cache_config
         model_config = sonar_config.model_config
@@ -844,7 +870,7 @@ class Platform:
 
         def per_token_page_bytes(dtype: "torch.dtype", cache_dtype: str) -> int:
             """Bytes one token occupies in one layer, for the given dtype."""
-            spec = FullAttentionSpec(
+            spec = AttentionSpec(
                 block_size=1,
                 num_kv_heads=model_config.get_num_kv_heads(parallel_config),
                 head_size=model_config.get_head_size(),
@@ -865,6 +891,16 @@ class Platform:
         padded_pages: list[int] = []
         if cache_config.kv_cache_dtype_skip_layers:
             padded_pages.append(per_token_page_bytes(model_config.dtype, "auto"))
+        sliding_window_dtype = cache_config.sliding_window_cache_dtype
+        if sliding_window_dtype is not None:
+            padded_pages.append(
+                per_token_page_bytes(
+                    STR_DTYPE_TO_TORCH_DTYPE[sliding_window_dtype],
+                    sliding_window_dtype,
+                )
+            )
+        # To add the first/last-N sibling:
+        #   padded_pages.append(per_token_page_bytes(<sibling_dtype>, "auto"))
         if not padded_pages:
             return
 
@@ -897,7 +933,9 @@ class Platform:
             )
 
         shared_page = cache_config.block_size * primary_page
-        if cache_config.kv_cache_dtype_skip_layers:
+        # Sliding-window specs pad to `skip_page_size_padded` (see
+        # `Attention.get_kv_cache_config`), so it also covers their own dtype.
+        if cache_config.kv_cache_dtype_skip_layers or cache_config.sliding_window_cache_dtype is not None:
             cache_config.skip_page_size_padded = shared_page
         if cache_config.mamba_page_size_padded is not None:
             cache_config.mamba_page_size_padded = shared_page
@@ -917,14 +955,13 @@ class Platform:
         from sonar.model_executor.layers.mamba.abstract import (
             get_mamba_prefill_checkpoint_alignment,
         )
-        from sonar.model_executor.layers.mamba.mamba_utils import mamba_state_alignment
         from sonar.model_executor.models import ModelRegistry
         from sonar.utils.math_utils import cdiv
         from sonar.utils.torch_utils import STR_DTYPE_TO_TORCH_DTYPE
         from sonar.v1.attention.backend import MultipleOf
         from sonar.v1.kv_cache_interface import (
             DS_MLA_STATE_CONTENT_BYTES,
-            FullAttentionSpec,
+            AttentionSpec,
             MambaSpec,
             MLAAttentionSpec,
             get_kv_quant_mode,
@@ -945,14 +982,14 @@ class Platform:
         if model_config.use_mla:
             from sonar.v1.attention.ops.mxfp4_mla import row_bytes as mxfp4_row_bytes
 
-            attn_page_size_1_token = MLAAttentionSpec(
+            mla_spec = MLAAttentionSpec(
                 block_size=1,
                 num_kv_heads=model_config.get_num_kv_heads(parallel_config),
                 head_size=model_config.get_head_size(),
                 dtype=kv_cache_dtype,
                 cache_dtype_str=cache_config.cache_dtype,
                 kv_quant_mode=kv_quant_mode,
-                # Must match MLAAttention.get_kv_cache_spec, else the mamba
+                # Must match MLAAttention.get_kv_cache_config, else the mamba
                 # state no longer fits the real (smaller) MLA page.
                 # test_hybrid_block_size_matches_the_layer_page checks both.
                 state_content_bytes=(
@@ -960,13 +997,15 @@ class Platform:
                     if cache_config.cache_dtype == "mxfp4_mla"
                     else DS_MLA_STATE_CONTENT_BYTES.get(cache_config.cache_dtype)
                 ),
-            ).page_size_bytes
+            )
+            with set_current_sonar_config(sonar_config):
+                attn_page_size_1_token = backend_cls.customize_spec(mla_spec).page_size_bytes
         elif cache_config.cache_dtype.startswith("turboquant_") or cache_config.cache_dtype == "ultraquant_4bit":
             # TurboQuant and UltraQuant have packed K|V layouts; the standard
-            # FullAttentionSpec formula over-sizes them and trips
+            # AttentionSpec formula over-sizes them and trips
             # unify_kv_cache_spec_page_size when all attention layers are
             # packed. With mixed skip+packed the skip layers still use the
-            # standard layout — take max so mamba padding covers the largest
+            # standard layout - take max so mamba padding covers the largest
             # actual page. Each dtype packs via its own backend.
             _pack_backend: type[AttentionBackend]
             if cache_config.cache_dtype == "ultraquant_4bit":
@@ -982,7 +1021,7 @@ class Platform:
 
                 _pack_backend = TurboQuantAttentionBackend
 
-            tq_spec = FullAttentionSpec(
+            tq_spec = AttentionSpec(
                 block_size=1,
                 num_kv_heads=model_config.get_num_kv_heads(parallel_config),
                 head_size=model_config.get_head_size(),
@@ -991,7 +1030,7 @@ class Platform:
             )
             tq_page = _pack_backend.customize_spec(tq_spec).page_size_bytes
             if cache_config.kv_cache_dtype_skip_layers:
-                skip_page = FullAttentionSpec(
+                skip_page = AttentionSpec(
                     block_size=1,
                     num_kv_heads=model_config.get_num_kv_heads(parallel_config),
                     head_size=model_config.get_head_size(),
@@ -1004,7 +1043,7 @@ class Platform:
             else:
                 attn_page_size_1_token = tq_page
         else:
-            attn_spec = FullAttentionSpec(
+            attn_spec = AttentionSpec(
                 block_size=1,
                 num_kv_heads=model_config.get_num_kv_heads(parallel_config),
                 head_size=model_config.get_head_size(),
@@ -1014,11 +1053,32 @@ class Platform:
             # customize_spec may read the model config (e.g. Octave's rotary dim).
             with set_current_sonar_config(sonar_config):
                 attn_page_size_1_token = backend_cls.customize_spec(attn_spec).page_size_bytes
-            ds_blob_bytes = DS_MLA_STATE_CONTENT_BYTES.get(cache_config.cache_dtype)
-            if ds_blob_bytes is not None:
-                # Packed MLA rows include NoPE, RoPE, and scales rather than
-                # the plain quantized storage priced by the generic spec.
-                attn_page_size_1_token = ds_blob_bytes
+                ds_blob_bytes = DS_MLA_STATE_CONTENT_BYTES.get(cache_config.cache_dtype)
+                if ds_blob_bytes is not None:
+                    # Packed MLA rows include NoPE, RoPE, and scales rather than
+                    # the plain quantized storage priced by the generic spec.
+                    attn_page_size_1_token = ds_blob_bytes
+                # A drafter whose attention layers hold more KV per token than the
+                # target's (e.g. an EAGLE head with more KV heads) sets the common
+                # page; size the block for it too (lcm, as for the skip layers
+                # above), or every Mamba page is later padded up to the drafter's.
+                spec_config = sonar_config.speculative_config
+                if (
+                    spec_config is not None
+                    and (draft_config := spec_config.draft_model_config) is not None
+                    and not draft_config.use_mla
+                ):
+                    draft_parallel_config = spec_config.draft_parallel_config or parallel_config
+                    draft_spec = AttentionSpec(
+                        block_size=1,
+                        num_kv_heads=draft_config.get_num_kv_heads(draft_parallel_config),
+                        head_size=draft_config.get_head_size(),
+                        dtype=kv_cache_dtype,
+                        kv_quant_mode=kv_quant_mode,
+                    )
+                    draft_page_size_1_token = backend_cls.customize_spec(draft_spec).page_size_bytes
+                    if draft_page_size_1_token > attn_page_size_1_token:
+                        attn_page_size_1_token = lcm(attn_page_size_1_token, draft_page_size_1_token)
 
         # Compute mamba page size
         model_cls, _ = ModelRegistry.resolve_model_cls(
@@ -1032,7 +1092,6 @@ class Platform:
             mamba_page_size = MambaSpec(
                 shapes=model_cls.get_mamba_state_shape_from_config(sonar_config),
                 dtypes=model_cls.get_mamba_state_dtype_from_config(sonar_config),
-                state_alignment=mamba_state_alignment(sonar_config),
                 block_size=-1,
             ).page_size_bytes
 
@@ -1060,7 +1119,7 @@ class Platform:
                 # multiple of 128 so split kernel blocks keep that invariant.
                 kernel_block_alignment_size = max(kernel_block_alignment_size, 128)
         checkpoint_alignment = 1
-        if cache_config.mamba_cache_mode == "align":
+        if cache_config.enable_prefix_caching:
             # Internal prefill checkpoints land on block boundaries.
             checkpoint_alignment = get_mamba_prefill_checkpoint_alignment(sonar_config) or 1
             kernel_block_alignment_size = lcm(kernel_block_alignment_size, checkpoint_alignment)
@@ -1091,7 +1150,7 @@ class Platform:
                 attn_block_size,
             )
 
-        if cache_config.mamba_cache_mode == "align":
+        if cache_config.enable_prefix_caching:
             cache_config.mamba_block_size = cache_config.block_size
 
         if packed_block_size is not None:
@@ -1113,11 +1172,6 @@ class Platform:
                 "exactly equal.",
                 mamba_padding_pct,
             )
-
-    @classmethod
-    def register_custom_kv_cache_specs(cls, sonar_config: "SonarConfig") -> None:
-        """Register custom KVCacheSpec class on current platform."""
-        pass
 
     @classmethod
     def verify_model_arch(cls, model_arch: str) -> None:
@@ -1170,6 +1224,12 @@ class Platform:
         return True
 
     @classmethod
+    def is_uva_available(cls) -> bool:
+        """Checks whether Unified Virtual Addressing (UVA) is available."""
+        # Pinned host memory views are incoherent under confidential compute.
+        return cls.is_pin_memory_available() and not cls.is_confidential_compute()
+
+    @classmethod
     def get_current_memory_usage(cls, device: torch.types.Device | None = None) -> float:
         """Return the memory usage in bytes."""
         raise NotImplementedError
@@ -1204,11 +1264,71 @@ class Platform:
         return "sonar.distributed.device_communicators.base_device_communicator.DeviceCommunicatorBase"  # noqa
 
     @classmethod
+    def kv_cache_transient_reserve_bytes(cls, sonar_config: "SonarConfig") -> int:
+        """Bytes of torch memory growth to keep free for serving transients
+        when sizing the KV cache from the profile run (without the extensible
+        KV cache), at least. The sizing keeps the larger of this and the
+        profiled peak. 0: the profiled peak alone."""
+        return 0
+
+    @classmethod
+    def supports_eplb(cls) -> bool:
+        """Whether this platform can run expert parallel load balancing."""
+        return cls._enum in (PlatformEnum.CUDA, PlatformEnum.ROCM, PlatformEnum.XPU)
+
+    @classmethod
+    def check_and_update_eplb_config(cls, parallel_config: "ParallelConfig") -> None:
+        """Choose and validate the platform's EPLB policy and communicator.
+
+        Out-of-tree overrides validate their own policy and communicator names.
+        """
+        eplb_config = parallel_config.eplb_config
+        from sonar.config.parallel import EPLBCommunicatorBackend, EPLBPolicyOption
+
+        if eplb_config.policy is None:
+            eplb_config.policy = "default"
+        if eplb_config.policy not in get_args(EPLBPolicyOption):
+            raise ValueError(f"Unknown EPLB policy: {eplb_config.policy}")
+        if eplb_config.communicator is None:
+            # Prefer NIXL when available: zero-copy RDMA reads, compatible
+            # with both async EPLB and elastic EP.
+            # Fallbacks: pynccl for elastic EP (stateless groups need it),
+            # torch_gloo for static EP.  torch_nccl is avoided because NCCL
+            # is incompatible with async EPLB (multi-stream conflicts) and
+            # batched isend/irecv hangs under high load.
+            # See https://github.com/pytorch/pytorch/issues/174288
+            from sonar.distributed.nixl_utils import is_nixl_available
+
+            if cls._enum == PlatformEnum.XPU:
+                # On XPU, use the device-native XCCL P2P backend.
+                eplb_config.communicator = "torch_xccl"
+            elif is_nixl_available():
+                eplb_config.communicator = "nixl"
+            elif parallel_config.enable_elastic_ep:
+                eplb_config.communicator = "pynccl"
+            else:
+                eplb_config.communicator = "torch_gloo"
+
+        if eplb_config.communicator not in get_args(EPLBCommunicatorBackend):
+            raise ValueError(f"Unknown EPLB communicator: {eplb_config.communicator}")
+
+        if eplb_config.use_async and eplb_config.communicator in (
+            "torch_nccl",
+            "pynccl",
+        ):
+            raise ValueError(
+                f"{eplb_config.communicator} communicator is incompatible with "
+                "async EPLB due to NCCL multi-stream conflicts. Use "
+                "'torch_gloo' or 'nixl' instead, or leave communicator "
+                "unset for automatic selection."
+            )
+
+    @classmethod
     def is_integrated_gpu(cls, device_id: int | None = 0) -> bool:
         """Returns whether the GPU is an integrated (UMA) device that shares
         system memory with the CPU. device_id None means the current device.
 
-        On UMA systems (e.g. NVIDIA GH200, DGX Spark, Jetson Orin),
+        On UMA systems (e.g. NVIDIA DGX Spark, Jetson Orin),
         cudaMemGetInfo may underreport free memory because it does not
         account for reclaimable OS memory (page cache, buffers).
         """
@@ -1223,6 +1343,17 @@ class Platform:
         """Whether the current platform should enable multi-stream overlap
         for the given aux streams and attention metadata."""
         return False
+
+    @classmethod
+    def prepare_ubatch_streams(
+        cls,
+        device: torch.device,
+        streams: tuple[torch.cuda.Stream, ...],
+        num_threads: int,
+    ) -> None:
+        """Set up per-stream library state before dual batch overlap runs its
+        microbatches on `streams` from `num_threads` new threads."""
+        return
 
     @classmethod
     def supports_mx(cls) -> bool:
@@ -1317,10 +1448,46 @@ class Platform:
         """
         cls._global_graph_pool = None
 
+    def get_cudagraph_capture_defaults(self, sonar_config: "SonarConfig") -> "CUDAGraphCaptureDefaults":
+        """Return capture defaults without mutating user configuration.
+
+        The common resolver applies these only to unset settings; explicit
+        legacy settings retain their shared-grid semantics.
+        """
+        from sonar.config.compilation import CUDAGraphCaptureDefaults
+
+        return CUDAGraphCaptureDefaults()
+
+    @classmethod
+    def get_prefill_cudagraph_capture_grid(cls, max_tokens: int, dense_head: bool = False) -> list[int]:
+        """Return prefill token sizes within `max_tokens`; zero returns `[]`."""
+        from sonar.config.compilation import prefill_cudagraph_capture_grid
+
+        return prefill_cudagraph_capture_grid(max_tokens, dense_head)
+
+    @classmethod
+    def get_decode_cudagraph_capture_grid(cls, max_requests: int) -> list[int]:
+        """Return uniform decode request counts, independent of query length."""
+        from sonar.config.compilation import decode_cudagraph_capture_grid
+
+        return decode_cudagraph_capture_grid(max_requests)
+
+    @classmethod
+    def get_varlen_decode_cudagraph_capture_grid(cls, max_tokens: int, dense_head: bool = False) -> list[int]:
+        """Return adaptive verification token sizes within `max_tokens`."""
+        from sonar.config.compilation import varlen_decode_cudagraph_capture_grid
+
+        return varlen_decode_cudagraph_capture_grid(max_tokens, dense_head)
+
     @classmethod
     def get_static_graph_wrapper_cls(cls) -> str:
         """Get static graph wrapper class for static graph."""
         return "sonar.compilation.base_static_graph.AbstractStaticGraphWrapper"
+
+    @classmethod
+    def is_current_stream_capturing(cls) -> bool:
+        """Return whether the current accelerator stream is capturing a graph."""
+        return False
 
     @classmethod
     def stateless_init_device_torch_dist_pg(
@@ -1489,6 +1656,11 @@ class Platform:
 
         """
         return "sonar.v1.core.kv_cache_planning.DefaultKVCacheConfigBuilder"
+
+    @classmethod
+    def get_accelerator_view_from_cpu_tensor(cls, cpu_tensor: torch.Tensor) -> torch.Tensor:
+        """Create an accelerator view of a CPU tensor via UVA."""
+        raise NotImplementedError(f"UVA tensor views are not supported on {cls.device_name}")
 
 
 class UnspecifiedPlatform(Platform):

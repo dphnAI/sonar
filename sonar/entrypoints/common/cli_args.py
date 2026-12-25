@@ -9,25 +9,28 @@ import json
 import ssl
 from collections.abc import Sequence
 from dataclasses import field
-from typing import Any, Literal, get_args
+from typing import Any, Literal
 
 import sonar.envs as envs
 from sonar.config import config
+from sonar.config.mm_tensor_refs import MMTensorRefsConfig
+from sonar.config.utils import get_from_deprecated_env_if_set
 from sonar.engine.arg_utils import AsyncEngineArgs, optional_type
 from sonar.entrypoints.anthropic.protocol import (
     AnthropicDisabledThinkingEffortOption,
 )
 from sonar.entrypoints.launchers.utils.constants import (
+    ENDPOINT_PLUGIN_STOP_TIMEOUT_DEFAULT,
     H11_MAX_HEADER_COUNT_DEFAULT,
     H11_MAX_INCOMPLETE_EVENT_SIZE_DEFAULT,
 )
 from sonar.entrypoints.openai.models.protocol import LoRAModulePath
 from sonar.logger import init_logger
-from sonar.renderers import ReasoningEffort
 from sonar.renderers.chat_utils import (
     ChatTemplateContentFormatOption,
     validate_chat_template,
 )
+from sonar.renderers.params import validate_reasoning_effort_map
 from sonar.tool_parsers import ToolParserManager
 from sonar.tool_parsers.tool_strict_level import ToolStrictLevelName
 from sonar.utils.argparse_utils import FlexibleArgumentParser
@@ -99,6 +102,11 @@ class BaseFrontendArgs:
     and `media_io_kwargs`). If False, the server rejects non-empty values
     because they can change multimodal preprocessing resource usage. Only
     enable this when API clients are trusted."""
+    enable_prompt_token_ids: bool = False
+    """Whether to honor `kv_transfer_params.prompt_token_ids` without a KV
+    transfer connector. Disabled by default, so aggregated servers render
+    `messages` instead. Only enable this for callers trusted to supply ids
+    matching the model tokenizer and rendered prompt."""
     default_chat_template_kwargs: dict[str, Any] | None = None
     """Default keyword arguments to pass to the chat template renderer.
     These will be merged with request-level chat_template_kwargs,
@@ -109,8 +117,8 @@ class BaseFrontendArgs:
     """JSON mapping that rewrites a request's reasoning effort to a value the
     chat template supports, for templates that silently fall back on efforts
     they do not recognize. Applies to the effort set through the Chat
-    Completions, Responses and Anthropic Messages APIs; efforts not listed
-    pass through unchanged. Example: '{"medium": "low", "xhigh": "max"}'
+    Completions, Responses, Anthropic Messages and `/tokenize` APIs; efforts
+    not listed pass through unchanged. Example: '{"medium": "low", "xhigh": "max"}'
     for a template that only knows low, high and max."""
     response_role: str = "assistant"
     """The role name to return if `request.add_generation_prompt=true`."""
@@ -174,7 +182,7 @@ class BaseFrontendArgs:
     `--enable-log-requests`. Output text and finish reasons are logged at INFO,
     while output token IDs are logged at DEBUG."""
     enable_log_deltas: bool = True
-    """If set to False, output deltas will not be logged. Relevant only if 
+    """If set to False, output deltas will not be logged. Relevant only if
     --enable-log-outputs is set.
     """
     cohere_is_reasoning_model: bool = True
@@ -220,6 +228,11 @@ class BaseFrontendArgs:
     Has no effect on `sonar launch render` or `sonar serve --tokens-only` which
     always register their required endpoints regardless of this flag.
     """
+    skip_model_name_validation: bool = False
+    """If set, accept any model name in the `model` field of requests, served
+    by the base model unless it names a loaded LoRA adapter. Useful behind
+    proxies and gateways that send other names. Replaces the deprecated
+    `SONAR_SKIP_MODEL_NAME_VALIDATION` environment variable."""
     fingerprint_mode: Literal["full", "hash", "custom", "none"] = "full"
     """Controls the `system_fingerprint` field on responses.
 
@@ -232,6 +245,13 @@ class BaseFrontendArgs:
     """
     fingerprint_value: str | None = None
     """Literal fingerprint string used when `--fingerprint-mode=custom`."""
+    max_tokenize_tokens: int | None = None
+    """Maximum number of tokens allowed in `/tokenize`, `/detokenize`, and
+    `/v1/messages/count_tokens` requests. Defaults to `SONAR_MAX_TOKENIZE_TOKENS`
+    if set, otherwise `max(max_model_len * 2, 131072)`. Set to `<= 0` to
+    disable the limit.
+    Currently enforced on standard template rendering paths
+    in the Python frontend (GPT-OSS Harmony rendering is not yet covered)."""
 
     @classmethod
     def _customize_cli_kwargs(
@@ -290,11 +310,18 @@ class FrontendArgs(BaseFrontendArgs):
     """Host name."""
     port: int = 2242
     """Port number."""
+    mm_tensor_refs_config: MMTensorRefsConfig | None = None
+    """Enable `features.kwargs_refs` in `/inference/v1/generate`, which loads
+    processed multimodal tensors that clients upload to an S3-compatible store
+    or Azure Blob Storage. Requires `--enable-scale-out` or `--tokens-only`.
+    Off by default. Examples:
+    `'{"s3_allowed_uri_prefix": "s3://bucket/prefix"}'` or
+    `'{"azure_allowed_uri_prefix": "az://container/prefix"}'`."""
     grpc_port: int | None = None
     """Enable the Rust frontend's additional gRPC Inference and Control services
-    on this port. Requires `SONAR_USE_RUST_FRONTEND=1 sonar serve`; HTTP remains on
-    `--port`. Binds on `--host`, or 127.0.0.1 with `--uds`. Cannot be combined
-    with the Python gRPC server's `--grpc` flag."""
+    on this port, which makes `sonar serve` choose the Rust frontend; not available
+    with `SONAR_USE_RUST_FRONTEND=0`. HTTP remains on `--port`. Binds on `--host`,
+    or 127.0.0.1 with `--uds`."""
     data_parallel_supervisor_port: int = 9256
     """HTTP port for aggregated health endpoints in multi-port external LB
     mode."""
@@ -331,7 +358,7 @@ class FrontendArgs(BaseFrontendArgs):
     the header.
 
     Warning: this only authenticates endpoints under the `/v1`, `/v2`,
-    `/inference`, and `/cohere` path prefixes. Other endpoints on the same
+    `/inference`, `/cohere`, and `/api` path prefixes. Other endpoints on the same
     server, including `/invocations` (which exposes the same inference
     capabilities as `/v1`), remain unauthenticated. Do not rely on `--api-key`
     alone to secure Sonar; see
@@ -379,6 +406,14 @@ class FrontendArgs(BaseFrontendArgs):
     When disabled, the setting is also propagated to the engine's
     `PoolerConfig`, so the engine-side scorer uses the reference MaxSim
     path instead of the fused Triton kernel."""
+    endpoint_plugin_stop_timeout: int = ENDPOINT_PLUGIN_STOP_TIMEOUT_DEFAULT
+    """Total seconds the API server waits for all endpoint plugin `stop` hooks
+    during shutdown. Must be positive."""
+    keep_alive_on_engine_death: bool = False
+    """If set, the API server keeps running (returning errors for new
+    requests) after the engine becomes permanently unhealthy, instead of
+    shutting down. Replaces the deprecated `SONAR_KEEP_ALIVE_ON_ENGINE_DEATH`
+    environment variable."""
 
     @classmethod
     def _customize_cli_kwargs(
@@ -412,12 +447,45 @@ class FrontendArgs(BaseFrontendArgs):
         return frontend_kwargs
 
 
+def resolve_skip_model_name_validation(value: bool) -> bool:
+    """Resolve `--skip-model-name-validation`, including the deprecated env.
+
+    The env var still skips the validation when the flag is off.
+    """
+    if get_from_deprecated_env_if_set(
+        "SONAR_SKIP_MODEL_NAME_VALIDATION",
+        removal_version="v0.36.0",
+        field_name="--skip-model-name-validation",
+    ):
+        return value or envs.SONAR_SKIP_MODEL_NAME_VALIDATION
+    return value
+
+
+def resolve_keep_alive_on_engine_death(value: bool) -> bool:
+    """Resolve `--keep-alive-on-engine-death`, including the deprecated env.
+
+    The env var still enables keep-alive when the flag is off.
+    """
+    if get_from_deprecated_env_if_set(
+        "SONAR_KEEP_ALIVE_ON_ENGINE_DEATH",
+        removal_version="v0.36.0",
+        field_name="--keep-alive-on-engine-death",
+    ):
+        return value or envs.SONAR_KEEP_ALIVE_ON_ENGINE_DEATH
+    return value
+
+
 def resolve_default_chat_template_kwargs(
     args: argparse.Namespace,
+    tokenizer_mode: str | None = None,
 ) -> dict[str, Any]:
-    """Resolve renderer defaults, including the dedicated Cohere format flag."""
+    """Resolve renderer defaults, including the dedicated Cohere format flag.
+
+    `cohere_format` is only injected for `--tokenizer-mode cohere`; other
+    renderers don't consume it.
+    """
     kwargs = dict(args.default_chat_template_kwargs or {})
-    if getattr(args, "cohere_format", None):
+    if getattr(args, "cohere_format", None) and tokenizer_mode == "cohere":
         kwargs.setdefault("cohere_format", args.cohere_format)
     return kwargs
 
@@ -462,15 +530,6 @@ def make_arg_parser(parser: FlexibleArgumentParser) -> FlexibleArgumentParser:
         "Must be a YAML with the following options: "
         "https://sonar.dphn.ai/en/latest/configuration/serve_args.html",
     )
-    parser.add_argument(
-        "--grpc",
-        action="store_true",
-        default=False,
-        help="Launch the Python gRPC (SMG VllmEngine) server on --port instead "
-        "of the HTTP OpenAI-compatible server. Requires sonar[grpc] from the Sonar wheel index. "
-        "Cannot be combined with --grpc-port, which enables the Rust "
-        "frontend's gRPC services.",
-    )
     parser = FrontendArgs.add_cli_args(parser)
     parser = AsyncEngineArgs.add_cli_args(parser)
 
@@ -482,14 +541,9 @@ def validate_grpc_port_arg(args: argparse.Namespace) -> None:
     if getattr(args, "grpc_port", None) is None:
         return
 
-    if args.grpc:
-        raise ValueError(
-            "--grpc and --grpc-port are mutually exclusive. Use --grpc "
-            "--port for the Python gRPC server, or SONAR_USE_RUST_FRONTEND=1 "
-            "with --grpc-port for the Rust frontend."
-        )
-    if not envs.SONAR_USE_RUST_FRONTEND or getattr(args, "subparser", None) != "serve":
-        raise ValueError("--grpc-port requires SONAR_USE_RUST_FRONTEND=1 sonar serve")
+    # `auto` passes: `--grpc-port` makes it choose the Rust frontend.
+    if envs.SONAR_USE_RUST_FRONTEND is False or getattr(args, "subparser", None) != "serve":
+        raise ValueError("--grpc-port requires sonar serve with SONAR_USE_RUST_FRONTEND=1 or auto")
     if args.headless or (args.api_server_count is not None and args.api_server_count <= 0):
         raise ValueError("--grpc-port requires a Rust frontend; remove --headless and non-positive --api-server-count")
     if args.data_parallel_multi_port_external_lb:
@@ -504,19 +558,6 @@ def validate_grpc_port_arg(args: argparse.Namespace) -> None:
         raise ValueError("--grpc-port must differ from --port when HTTP uses TCP")
 
 
-def validate_reasoning_effort_map(effort_map: Any) -> None:
-    if effort_map is None:
-        return
-
-    efforts = get_args(ReasoningEffort)
-    if not isinstance(effort_map, dict) or not all(isinstance(value, str) for value in effort_map.values()):
-        raise ValueError("Error: --reasoning-effort-map must be a JSON object mapping reasoning efforts to strings.")
-    if unknown := sorted(set(effort_map) - set(efforts)):
-        raise ValueError(
-            f"Error: --reasoning-effort-map has unknown efforts {unknown}; keys must be one of {list(efforts)}."
-        )
-
-
 def validate_parsed_serve_args(args: argparse.Namespace):
     """Quick checks for model serve args that raise prior to loading."""
     # `sonar launch <component>` builds its parser with make_arg_parser too (see
@@ -524,8 +565,11 @@ def validate_parsed_serve_args(args: argparse.Namespace):
     if hasattr(args, "subparser") and args.subparser not in ("serve", "launch"):
         return
 
-    if getattr(args, "dphn_network", False) and getattr(args, "grpc", False):
-        raise ValueError("--grpc is incompatible with --dphn-network; weight receipts require the HTTP APIs")
+    # The engine config later resolves a model's default parser into
+    # `args.structured_outputs_config`. The render fingerprint records the
+    # parser as the operator set it, so keep that value here.
+    if not hasattr(args, "_configured_reasoning_parser"):
+        args._configured_reasoning_parser = args.reasoning_parser or args.structured_outputs_config.reasoning_parser
 
     # Ensure that the chat template is valid; raises if it likely isn't
     validate_chat_template(args.chat_template)
@@ -543,12 +587,22 @@ def validate_parsed_serve_args(args: argparse.Namespace):
         raise TypeError("Error: --enable-auto-tool-choice requires --tool-call-parser")
     if args.enable_log_outputs and not args.enable_log_requests:
         raise TypeError("Error: --enable-log-outputs requires --enable-log-requests")
+    if getattr(args, "mm_tensor_refs_config", None) is not None and not (
+        getattr(args, "enable_scale_out", False) or getattr(args, "tokens_only", False)
+    ):
+        raise ValueError(
+            "Error: --mm-tensor-refs-config requires --enable-scale-out or "
+            "--tokens-only, which serve /inference/v1/generate"
+        )
 
     # SSE keep-alive interval must be zero (disabled) or a positive integer.
     if getattr(args, "sse_keep_alive_interval", 0) < 0:
         raise ValueError(
             "Error: --sse-keep-alive-interval must be a non-negative integer (0 disables keep-alive comments)."
         )
+
+    if getattr(args, "endpoint_plugin_stop_timeout", 1) <= 0:
+        raise ValueError("Error: --endpoint-plugin-stop-timeout must be positive.")
 
     if getattr(args, "enable_per_request_metrics", False) and getattr(args, "disable_log_stats", False):
         raise ValueError(

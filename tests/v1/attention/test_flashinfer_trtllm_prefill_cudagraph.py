@@ -18,7 +18,7 @@ from sonar.v1.attention.backends.flashinfer import (
     TRTLLMPrefill,
 )
 from sonar.v1.attention.backends.utils import PerLayerParameters
-from sonar.v1.kv_cache_interface import FullAttentionSpec
+from sonar.v1.kv_cache_interface import AttentionSpec
 from tests.v1.attention.utils import (
     BatchSpec,
     create_common_attn_metadata,
@@ -45,7 +45,7 @@ def test_trtllm_prefill_query_offsets_use_a_persistent_buffer(monkeypatch):
     )
 
     block_size = 16
-    kv_cache_spec = FullAttentionSpec(
+    kv_cache_spec = AttentionSpec(
         block_size=block_size,
         num_kv_heads=sonar_config.model_config.get_num_kv_heads(sonar_config.parallel_config),
         head_size=sonar_config.model_config.get_head_size(),

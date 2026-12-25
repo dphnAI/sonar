@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from sonar.model_executor.layers.linear import ColumnParallelLinear
     from sonar.model_executor.layers.quantization.utils.quant_utils import QuantKey
     from sonar.platforms.interface import DeviceCapability
+    from sonar.v1.attention.backends.mla.index_group import SparseMLAIndexGroup
     from sonar.v1.kv_cache_interface import (
         KVCacheLayout,
         KVCacheSpec,
@@ -46,7 +47,7 @@ class AttentionType(StrEnum):
     """Attention between dec. Q and enc. K/V for encoder-decoder."""
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class MultipleOf:
     base: int
 
@@ -76,6 +77,16 @@ class AttentionBackend(ABC):
     ) -> list[int | MultipleOf]:
         return [MultipleOf(1)]
 
+    @classmethod
+    def get_supported_kernel_block_sizes_for_layers(
+        cls,
+        kv_cache_spec: "KVCacheSpec | None",
+        layer_names: list[str],
+    ) -> list[int | MultipleOf]:
+        """Kernel block sizes for the named layers. Override when the sizes depend
+        on layer geometry that the cache spec does not hold, such as query heads."""
+        return cls.get_supported_kernel_block_sizes(kv_cache_spec)
+
     @staticmethod
     @abstractmethod
     def get_name() -> str:
@@ -90,6 +101,15 @@ class AttentionBackend(ABC):
     @abstractmethod
     def get_builder_cls():  # -> Type["AttentionMetadataBuilder"]:
         raise NotImplementedError
+
+    @classmethod
+    def get_fast_prefill_backend_cls(cls) -> type["AttentionBackend"]:
+        """The backend for this backend's KV-sharing fast prefill layers. Override
+        when they need a custom metadata builder. `full_cls_name()` must differ from
+        this backend's, so that these layers get their own attention group."""
+        from sonar.v1.attention.backends.utils import create_fast_prefill_custom_backend
+
+        return create_fast_prefill_custom_backend("FastPrefill", cls)
 
     @classmethod
     def full_cls_name(cls) -> tuple[str, str]:
@@ -388,7 +408,7 @@ class AttentionMetadata:
 T = TypeVar("T", bound=AttentionMetadata)
 
 
-@dataclass
+@dataclass(slots=True)
 class CommonAttentionMetadata:
     """Per-batch attention metadata, shared across layers and backends.
     AttentionMetadataBuilder instances use it to construct per-layer metadata.
@@ -418,6 +438,14 @@ class CommonAttentionMetadata:
 
     causal: bool | torch.Tensor = True
 
+    pcp_partitioned: bool = False
+    """Whether this forward's query tokens are partitioned across PCP ranks.
+    If True, slot_mapping covers the PCP-gathered rows in rank-major order and
+    PCP forward paths gather their KV-cache inputs before writing. False for
+    rank-local forwards, including draft decodes on PCP workers. This
+    describes the runtime forward layout only; the physical PCP topology lives
+    in ParallelConfig."""
+
     # Needed by FastPrefillAttentionBuilder
     logits_indices_padded: torch.Tensor | None = None
     num_logits_indices: int | None = None
@@ -446,10 +474,6 @@ class CommonAttentionMetadata:
     (num_computed_tokens < num_prompt_tokens). Used by some backends to
     distinguish actual decodes from short extends."""
 
-    prefill_checkpoint_positions: list[int] | None = None
-    """(batch_size,) absolute Mamba checkpoint positions for non-final
-    prefill chunks; 0 for rows without an override, None when absent."""
-
     seq_lens_cpu_upper_bound: torch.Tensor | None = None
     """(batch_size,) CPU upper bound on seq_lens. Precise for prefill rows
     and for all rows outside async spec decode; optimistic for async-spec
@@ -473,6 +497,11 @@ class CommonAttentionMetadata:
     this stay globally visible; later (generated) tokens additionally see a
     fixed sliding window. None disables R-SWA. The attention backend copies this
     into its own persistent buffer and reads `rswa_window` from model config."""
+
+    mamba_prefill_checkpoints: dict[int, tuple[int, int]] | None = None
+    """Sparse `row_idx -> (checkpoint_offset, checkpoint_block_id)` map for
+    this KV cache group, planned by the scheduler. `None` when no row exports
+    a checkpoint."""
 
     _num_computed_tokens_cache: torch.Tensor | None = None
     _token_to_req_indices_cache: torch.Tensor | None = None
@@ -512,34 +541,6 @@ class CommonAttentionMetadata:
             self.query_start_loc, buffer, num_mapped_tokens, num_output_tokens
         )
         return self._token_to_req_indices_cache[:num_tokens]
-
-    # TODO(lucas): remove once we have FULL-CG spec-decode support
-    def unpadded(self, num_actual_tokens: int, num_actual_reqs: int) -> "CommonAttentionMetadata":
-        maybe_slice_reqs = lambda x: x[:num_actual_reqs] if x is not None else None
-        return CommonAttentionMetadata(
-            query_start_loc=self.query_start_loc[: num_actual_reqs + 1],
-            query_start_loc_cpu=self.query_start_loc_cpu[: num_actual_reqs + 1],
-            seq_lens=self.seq_lens[:num_actual_reqs],
-            num_reqs=num_actual_reqs,
-            num_actual_tokens=num_actual_tokens,
-            max_query_len=self.max_query_len,
-            max_seq_len=self.max_seq_len,
-            block_table_tensor=self.block_table_tensor[:num_actual_reqs],
-            slot_mapping=self.slot_mapping[:num_actual_tokens],
-            causal=self.causal[:num_actual_reqs] if isinstance(self.causal, torch.Tensor) else self.causal,
-            logits_indices_padded=self.logits_indices_padded,
-            num_logits_indices=self.num_logits_indices,
-            seq_lens_cpu_upper_bound=maybe_slice_reqs(self.seq_lens_cpu_upper_bound),
-            max_logits_per_req=self.max_logits_per_req,
-            encoder_seq_lens=maybe_slice_reqs(self.encoder_seq_lens),
-            encoder_seq_lens_cpu=maybe_slice_reqs(self.encoder_seq_lens_cpu),
-            dcp_local_seq_lens=maybe_slice_reqs(self.dcp_local_seq_lens),
-            dcp_local_seq_lens_cpu_upper_bound=maybe_slice_reqs(self.dcp_local_seq_lens_cpu_upper_bound),
-            is_prefilling=maybe_slice_reqs(self.is_prefilling),
-            prefill_checkpoint_positions=maybe_slice_reqs(self.prefill_checkpoint_positions),
-            req_idx=maybe_slice_reqs(self.req_idx),
-            rswa_prefix_lens=maybe_slice_reqs(self.rswa_prefix_lens),
-        )
 
 
 M = TypeVar("M")
@@ -722,6 +723,21 @@ class AttentionMetadataBuilder(ABC, Generic[M]):
         raise NotImplementedError
 
 
+if TYPE_CHECKING:
+    # Backend wrappers inherit a concrete builder selected at runtime. Its
+    # constructor and build method implement the abstract builder contract.
+    class _BackendBuilder(AttentionMetadataBuilder[AttentionMetadata]):
+        kv_cache_spec: AttentionSpec
+
+        def __init__(
+            self, kv_cache_spec: AttentionSpec, layer_names: list[str], sonar_config: SonarConfig, device: torch.device
+        ) -> None: ...
+
+        def build(
+            self, common_prefix_len: int, common_attn_metadata: CommonAttentionMetadata, fast_build: bool = False
+        ) -> AttentionMetadata: ...
+
+
 class AttentionLayer(Protocol):
     _q_scale: torch.Tensor
     _k_scale: torch.Tensor
@@ -801,6 +817,8 @@ class AttentionImplBase(ABC, Generic[T]):
     # TODO add support to more backends:
     # https://github.com/vllm-project/vllm/issues/25584
     supports_quant_query_input: bool = False
+    # Also pass the original query when this backend needs both representations.
+    requires_unquantized_query: bool = False
 
     dcp_world_size: int
     dcp_rank: int
@@ -844,6 +862,9 @@ class AttentionImplBase(ABC, Generic[T]):
 
     def prepare_for_batch(self, attn_metadata: T | None) -> None:
         """Prepare implementation-specific state for the current batch."""
+
+    def reserve_workspace(self) -> None:
+        """Claim persistent workspace during memory profiling."""
 
 
 class AttentionImpl(AttentionImplBase[T], Generic[T]):
@@ -905,6 +926,14 @@ class AttentionImpl(AttentionImplBase[T], Generic[T]):
         """Whether this implementation supports fused QKNorm+MRoPE+KVCache."""
         return False
 
+    def fused_v_norm_kvcache_supported(self):
+        """Whether the QKNorm+RoPE+KVCache fusion may also apply a weightless
+        V-norm (e.g. Gemma4) on the KV-cache write. The fused graph keeps
+        un-normed V, so only implementations that read V solely from the KV
+        cache may return True.
+        """
+        return False
+
     def set_interleaved_v_cache(self):
         """Opt all cache writers and readers into the interleaved V-cache layout.
 
@@ -943,11 +972,17 @@ class AttentionImpl(AttentionImplBase[T], Generic[T]):
         is_neox: bool,
         kv_cache: torch.Tensor,
         layer_slot_mapping: torch.Tensor,
+        q_out_fp8: torch.Tensor | None = None,
+        q_scale: torch.Tensor | None = None,
+        v_norm: bool = False,
     ):
         """If `fused_qk_norm_rope_kvcache_supported` returns True, this method
         will be called by the fused custom op. Applies QK-norm + RoPE and
         writes K/V to the KV cache. Results are written to the pre-allocated
-        q_out and k_out tensors; V is split from QKV at the graph level.
+        q_out and k_out tensors, and to q_out_fp8 (Q statically quantized by
+        q_scale) when set; V is split from QKV at the graph level.
+        With v_norm, V is weightless-RMS-normed before the KV-cache write
+        (only called when `fused_v_norm_kvcache_supported` returns True).
         """
         raise NotImplementedError
 
@@ -982,10 +1017,14 @@ class AttentionImpl(AttentionImplBase[T], Generic[T]):
         is_neox: bool,
         kv_cache: torch.Tensor,
         layer_slot_mapping: torch.Tensor,
+        query_out: torch.Tensor | None = None,
+        key_out: torch.Tensor | None = None,
     ):
         """If `fused_rope_kvcache_supported` returns True, this method will be called
         by torch.ops.sonar.fused_rope_and_unified_kv_cache_update
-        to perform the inplace RoPE and KV cache update.
+        to perform the RoPE and KV cache update. The rotated q/k go to
+        `query_out`/`key_out` when given, else RoPE is applied in place. Overrides
+        without these arguments still work: the caller passes them copies.
         """
         raise NotImplementedError
 
@@ -998,6 +1037,13 @@ class MLAAttentionImpl(AttentionImplBase[T], Generic[T]):
     # SparseMLACommonImpl. Platform-specific sparse MLA backends inherit the
     # safe default and continue to route prefills through MQA.
     masked_mha_available: bool = False
+    use_shardq: bool = False
+    index_group: "SparseMLAIndexGroup | None" = None
+    index_group_index: int = 0
+
+    def record_logical_topk_ready(self) -> None:
+        if self.index_group is not None:
+            self.index_group.set_logical_topk_ready(self.index_group_index)
 
     def get_fp8_ds_mla_row_bytes(self) -> int:
         return 656
@@ -1053,11 +1099,6 @@ class MLAAttentionImpl(AttentionImplBase[T], Generic[T]):
         """MQA-style decode forward pass."""
         raise NotImplementedError
 
-    def reserve_workspace(self) -> None:
-        """Called in the memory profiling run to claim persistent workspace
-        that is otherwise reserved after profiling."""
-        return
-
     def decode_query_padded_num_heads(self, attn_metadata: T) -> int | None:
         """Head count forward_mqa pads this step's query to by repeating each
         head, so the caller may hand it the padded query directly; None when
@@ -1101,87 +1142,12 @@ class MLAAttentionImpl(AttentionImplBase[T], Generic[T]):
         )
 
 
-class SparseMLAAttentionImpl(AttentionImplBase[T], Generic[T]):
-    """Sparse MLA attention implementation with only forward_mqa method.
+class SparseMLAAttentionImpl(MLAAttentionImpl[T]):
+    """MQA-only sparse MLA, including prefill rows."""
 
-    Sparse MLA implementations only support decode (MQA-style) attention.
-    They do not support prefill (MHA-style) attention.
-    """
-
-    is_sparse: ClassVar[bool] = True
-    supports_dense_mha_prefill: bool = False
-
-    def fused_output_quant_supported(self, quant_key: "QuantKey"):
-        """
-        Does this attention implementation support fused output quantization.
-        Since MLA quantization is done manually in forward_impl (common code),
-        all MLA backends support it by default.
-        """
-        return quant_key in (
-            kFp8StaticTensorSym,
-            kNvfp4Dynamic,
-            kFp8Dynamic128Sym,
-            kFp8Dynamic64Sym,
-        )
-
-    @abstractmethod
-    def __init__(
-        self,
-        num_heads: int,
-        head_size: int,
-        scale: float,
-        num_kv_heads: int,
-        alibi_slopes: list[float] | None,
-        sliding_window: int | None,
-        kv_cache_dtype: str,
-        logits_soft_cap: float | None,
-        attn_type: str,
-        kv_sharing_target_layer_name: str | None,
-        # MLA Specific Arguments
-        q_lora_rank: int | None,
-        kv_lora_rank: int,
-        qk_nope_head_dim: int,
-        qk_rope_head_dim: int,
-        qk_head_dim: int,
-        v_head_dim: int,
-        kv_b_proj: "ColumnParallelLinear",
-        indexer: object | None = None,
-        q_pad_num_heads: int | None = None,
-    ) -> None:
-        raise NotImplementedError
-
-    @abstractmethod
-    def forward_mqa(
-        self,
-        q: torch.Tensor | tuple[torch.Tensor, torch.Tensor],
-        kv_c_and_k_pe_cache: torch.Tensor,
-        attn_metadata: T,
-        layer: AttentionLayer,
-    ) -> tuple[torch.Tensor, torch.Tensor | None]:
-        """MQA-style decode forward pass."""
-        raise NotImplementedError
-
-    def do_kv_cache_update(
-        self,
-        kv_c_normed: torch.Tensor,
-        k_pe: torch.Tensor,
-        kv_cache: torch.Tensor,
-        slot_mapping: torch.Tensor,
-        kv_cache_dtype: str,
-        k_scale: torch.Tensor,
-    ) -> None:
-        if kv_cache.numel() == 0:
-            return
-        from sonar import _custom_ops as ops
-
-        ops.concat_and_cache_mla(
-            kv_c_normed,
-            k_pe.squeeze(1),
-            kv_cache,
-            slot_mapping.flatten(),
-            kv_cache_dtype=kv_cache_dtype,
-            scale=k_scale,
-        )
+    is_sparse = True
+    supports_dense_mha_prefill = False
+    supports_pcp = False
 
 
 def subclass_attention_backend(
@@ -1190,9 +1156,9 @@ def subclass_attention_backend(
     builder_cls: type[AttentionMetadataBuilder[M]],
 ) -> type[AttentionBackend]:
     """Return a new subclass where `get_builder_cls` returns `builder_cls`."""
-    name: str = name_prefix + attention_backend_cls.__name__  # type: ignore
-
-    return type(name, (attention_backend_cls,), {"get_builder_cls": lambda: builder_cls})
+    return subclass_attention_backend_with_overrides(
+        name_prefix, attention_backend_cls, {"get_builder_cls": lambda: builder_cls}
+    )
 
 
 def subclass_attention_backend_with_overrides(
@@ -1200,5 +1166,12 @@ def subclass_attention_backend_with_overrides(
     attention_backend_cls: type[AttentionBackend],
     overrides: dict[str, Any],
 ) -> type[AttentionBackend]:
-    name: str = name_prefix + attention_backend_cls.__name__  # type: ignore
-    return type(name, (attention_backend_cls,), overrides)
+    name: str = name_prefix + attention_backend_cls.__name__
+    # Keep the identity of the underlying class: attention groups are keyed by
+    # `full_cls_name()`, so two backends of the same name from different
+    # modules must not share one group.
+    identity = {
+        "__module__": attention_backend_cls.__module__,
+        "__qualname__": name_prefix + attention_backend_cls.__qualname__,
+    }
+    return type(name, (attention_backend_cls,), {**identity, **overrides})
