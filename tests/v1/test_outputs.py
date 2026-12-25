@@ -15,8 +15,8 @@ from sonar.v1.outputs import (
     ModelRunnerOutput,
     SamplingMaskLists,
 )
-from sonar.v1.sample.ops.topk_topp_sampler import apply_top_k_top_p
 from sonar.v1.worker.gpu.sample.output import SamplingMaskTensors
+from sonar.v1.worker.gpu.sample.topk_topp_sampler import apply_top_k_top_p
 
 DEVICE_TYPE = current_platform.device_type
 
@@ -36,7 +36,7 @@ def test_logprobs_tensors_cat():
     result = LogprobsTensors.cat([first, second], [0, 1, 2])
 
     assert result.logprob_token_ids.tolist() == [[1, 2], [3, 4]]
-    assert result.logprobs.tolist() == first.logprobs.tolist() + second.logprobs.tolist()
+    assert result.logprobs.tolist() == (first.logprobs.tolist() + second.logprobs.tolist())
     assert result.selected_token_ranks.tolist() == [1, 2]
     assert result.cu_num_generated_tokens == [0, 1, 2]
     assert LogprobsTensors.cat([first]) is first
@@ -90,11 +90,6 @@ def test_sampling_mask_lists_slices_multiple_positions_by_request():
 
 
 @pytest.mark.parametrize("max_num_kept", [512, 20_001])
-@pytest.mark.skipif(
-    current_platform.is_xpu(),
-    reason="CI failed on XPU with Triton, Skipped until sycl kernel merged. "
-    "See https://github.com/vllm-project/vllm/pull/55851",
-)
 def test_sampling_mask_tensors_match_finite_support(max_num_kept):
     """Whatever its size (empty, one, around the compact width, beyond the
     cap, the whole vocab), a sampled row's mask is exactly the ascending set
@@ -122,7 +117,9 @@ def test_sampling_mask_tensors_match_finite_support(max_num_kept):
     )
 
     assert tensors.token_ids.shape[1] == min(max_num_kept, MAX_COMPACT_SUPPORT)
-    assert tensors.to_cpu_nonblocking().tolists().to_nested_list() == expected
+    cpu_tensors = tensors.to_cpu_nonblocking()
+    torch.accelerator.synchronize()
+    assert cpu_tensors.tolists().to_nested_list() == expected
 
 
 def test_sampling_mask_matches_processed_top_k_top_p_support():
@@ -182,7 +179,9 @@ def test_sampling_mask_tensors_multirow_request_layout():
         max_num_kept=2,
         rows_per_request=rows_per_request,
     )
-    result = tensors.to_cpu_nonblocking().tolists(counts)
+    cpu_tensors = tensors.to_cpu_nonblocking()
+    torch.accelerator.synchronize()
+    result = cpu_tensors.tolists(counts)
 
     assert tensors.token_ids.shape == (16, 2)
     assert tensors.rows_per_request == rows_per_request

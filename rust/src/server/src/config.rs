@@ -3,24 +3,28 @@
 
 use std::collections::HashMap;
 use std::fmt;
-use std::num::NonZeroU32;
+use std::num::{NonZeroU32, NonZeroUsize};
 use std::str::FromStr;
 use std::time::Duration;
 
 use anyhow::{Result, bail};
 use axum::http::{HeaderName, HeaderValue, Method};
 use educe::Educe;
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sonar_chat::multimodal::{MediaAccess, MmLimitPerPrompt};
 use sonar_chat::{
-    ChatTemplateContentFormatOption, GenerationConfigMode, ParserSelection, RendererSelection,
-    ToolStrictLevel,
+    ChatTemplateContentFormatOption, GenerationConfigMode, ModelRegistry, ParserSelection,
+    RendererSelection, ToolStrictLevel,
 };
+use sonar_engine_core_client::protocol::multimodal::MmModality;
 use sonar_engine_core_client::protocol::structured_outputs::StructuredOutputBackend;
 use sonar_engine_core_client::{CoordinatorMode as EngineCoreCoordinatorMode, TransportMode};
+use sonar_llm::AdmissionLimits;
 use sonar_metrics::CustomHistogramBuckets;
-use sonar_text::backend::hf::{HfOverrides, ModelSource};
+use sonar_text::backend::hf::{HfOverrides, HfToken, ModelSource};
+use sonar_tracing::LogLevel;
 
 use crate::fingerprint::FingerprintMode;
 use crate::routes::openai::utils::types::ReasoningEffort;
@@ -38,6 +42,10 @@ pub const DEFAULT_REQUEST_BODY_LIMIT_BYTES: usize = 32 * 1024 * 1024;
 /// Default upper bound on a request's `n`, like Python's `SONAR_MAX_N_SEQUENCES`.
 pub const DEFAULT_MAX_N_SEQUENCES: i64 = 16384;
 
+/// Default upper bound on the prompts in one completions request, like
+/// Python's `SONAR_MAX_COMPLETION_PROMPTS`.
+pub const DEFAULT_MAX_COMPLETION_PROMPTS: i64 = 1024;
+
 /// How the HTTP or gRPC server obtains its listening socket.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub enum HttpListenerMode {
@@ -48,6 +56,19 @@ pub enum HttpListenerMode {
     /// Adopt an already-open listening socket inherited from a supervisor
     /// process.
     InheritedFd { fd: i32 },
+}
+
+impl fmt::Display for HttpListenerMode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::BindTcp { host, port } if host.contains(':') && !host.starts_with('[') => {
+                write!(f, "[{host}]:{port}")
+            }
+            Self::BindTcp { host, port } => write!(f, "{host}:{port}"),
+            Self::BindUnix { path } => write!(f, "unix:{path}"),
+            Self::InheritedFd { fd } => write!(f, "fd {fd}"),
+        }
+    }
 }
 
 /// Which coordinator implementation should be active when one is present for a
@@ -89,94 +110,45 @@ pub struct ApiServerOptions {
     pub log_error_stack: bool,
     /// When `true`, register the scale-out `/inference/v1/generate` route.
     pub enable_scale_out: bool,
-    /// When `true`, register `/tokenizer_info`.
-    pub enable_tokenizer_info_endpoint: bool,
     /// Accept any requested model name, served by the base model unless it
     /// names a loaded LoRA adapter (`SONAR_SKIP_MODEL_NAME_VALIDATION`).
     pub skip_model_name_validation: bool,
     /// When `true`, register the development routes (`SONAR_SERVER_DEV_MODE`).
     pub server_dev_mode: bool,
+    /// When `true`, register the LoRA load and unload routes
+    /// (`SONAR_ALLOW_RUNTIME_LORA_UPDATING`).
+    pub allow_runtime_lora_updating: bool,
     /// Idle interval after which streaming SSE responses send a keep-alive
     /// comment. `None` disables keep-alive comments.
     pub sse_keep_alive_interval: Option<Duration>,
-    /// Maximum HTTP request body size in bytes
-    /// (`SONAR_HTTP_MAX_REQUEST_BODY_SIZE`, default 32 MiB). `None` removes the
-    /// limit.
+    /// Maximum size in bytes of an HTTP request body and of a gRPC request
+    /// message (`SONAR_HTTP_MAX_REQUEST_BODY_SIZE`, default 32 MiB). `None`
+    /// removes the limit.
     #[educe(Default(expression = Some(DEFAULT_REQUEST_BODY_LIMIT_BYTES)))]
     pub request_body_limit_bytes: Option<usize>,
     /// Upper bound on a request's `n` (`SONAR_MAX_N_SEQUENCES`, default 16384).
     #[educe(Default(expression = DEFAULT_MAX_N_SEQUENCES))]
     pub max_n_sequences: i64,
+    /// Upper bound on the prompts in one completions request
+    /// (`SONAR_MAX_COMPLETION_PROMPTS`, default 1024).
+    #[educe(Default(expression = DEFAULT_MAX_COMPLETION_PROMPTS))]
+    pub max_completion_prompts: i64,
+    /// Level at which Python logs each request's JSON body under
+    /// `enable_log_requests` (`SONAR_REQUEST_BODY_LOG_LEVEL`, default DEBUG),
+    /// or `None` to log no bodies, as Python does for a name that is no
+    /// logging level. Request bodies are not logged yet, so `validate`
+    /// accepts no other level there.
+    #[educe(Default(expression = Some(LogLevel::Debug)))]
+    pub request_body_log_level: Option<LogLevel>,
 }
 
-/// What the engine returns as logprobs (`--logprobs-mode`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum LogprobsMode {
-    RawLogits,
-    #[default]
-    RawLogprobs,
-    ProcessedLogits,
-    ProcessedLogprobs,
-}
-
-impl LogprobsMode {
-    const ALL: [Self; 4] = [
-        Self::RawLogits,
-        Self::RawLogprobs,
-        Self::ProcessedLogits,
-        Self::ProcessedLogprobs,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::RawLogits => "raw_logits",
-            Self::RawLogprobs => "raw_logprobs",
-            Self::ProcessedLogits => "processed_logits",
-            Self::ProcessedLogprobs => "processed_logprobs",
-        }
-    }
-
-    /// Whether the engine returns log probabilities rather than logits.
-    pub fn returns_logprobs(self) -> bool {
-        matches!(self, Self::RawLogprobs | Self::ProcessedLogprobs)
-    }
-}
-
-impl fmt::Display for LogprobsMode {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-impl FromStr for LogprobsMode {
-    type Err = String;
-
-    fn from_str(value: &str) -> Result<Self, Self::Err> {
-        Self::ALL.into_iter().find(|mode| mode.as_str() == value).ok_or_else(|| {
-            let modes: Vec<_> = Self::ALL.iter().map(|mode| mode.as_str()).collect();
-            format!("expected one of {}", modes.join(", "))
-        })
-    }
-}
-
-/// Engine and frontend settings that decide how `/v1/decisions` and
-/// `/v1/systemone` read the model.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
-pub struct DecisionsConfig {
-    /// What the engine returns as logprobs; reads need log probabilities.
-    pub logprobs_mode: LogprobsMode,
-    /// The served canvas of a diffusion model (`--diffusion-config`
-    /// `canvas_length`), over the model config's `canvas_length`.
-    pub diffusion_canvas_length: Option<u32>,
-    /// Whether the server sets `--chat-template`, which a trusted request's
-    /// `chat_template_kwargs.chat_template` does not replace.
-    pub server_chat_template: bool,
-    /// Whether the model serves as language-only and takes no media.
-    pub language_model_only: bool,
-    /// Whether requests may pass their own chat template
-    /// (`--trust-request-chat-template`).
-    pub trust_request_chat_template: bool,
+/// The Decisions API read strategies the Rust frontend implements, named
+/// after Python's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub enum DecisionsReadStrategy {
+    /// Python's `NextTokenStrategy`: each question is one request, read from
+    /// the logprobs of the option labels as the reply's first token.
+    NextToken,
 }
 
 /// Which generated outputs to log, like Python's `--enable-log-outputs` and
@@ -318,6 +290,8 @@ pub struct TlsConfig {
     /// OpenSSL cipher string for TLS 1.2 and below, mirroring Python's
     /// `ssl.set_ciphers`. `None` keeps the forward-secret AEAD default.
     pub ciphers: Option<String>,
+    /// Reload the TLS certificate/key/CA when the files change.
+    pub enable_ssl_refresh: bool,
 }
 
 impl TlsConfig {
@@ -390,14 +364,16 @@ impl FromStr for LoraModulePath {
     }
 }
 
-/// Normalized runtime configuration for the minimal OpenAI-compatible server.
+/// Default LoRA adapter path or Hugging Face repo id per modality, as
+/// Python's `--default-mm-loras` (e.g. `{"audio": "org/speech-lora"}`).
+pub type DefaultMmLoras = IndexMap<MmModality, String>;
+
+/// Runtime configuration of the OpenAI-compatible server: model files,
+/// rendering and parsing, listeners, and API behavior. Settings that only apply
+/// when the server drives engine-core itself live in [`EngineCoreConfig`].
 #[derive(Educe, Clone, PartialEq, Eq, Serialize)]
 #[educe(Debug)]
-pub struct Config {
-    /// Frontend-to-engine transport setup.
-    pub transport_mode: TransportMode,
-    /// Requested frontend-side coordinator behavior.
-    pub coordinator_mode: CoordinatorMode,
+pub struct ServerConfig {
     /// Backend model identifier used for engine-core loading.
     pub model: String,
     /// Model revision on the Hugging Face Hub (branch, tag, or commit SHA).
@@ -408,10 +384,16 @@ pub struct Config {
     pub hf_config: Option<ModelSource>,
     /// Load no tokenizer and serve token IDs only (`--skip-tokenizer-init`).
     pub skip_tokenizer_init: bool,
+    /// Token for Hub downloads (`--hf-token`), or `None` for `HF_TOKEN` and
+    /// the stored login token.
+    #[serde(skip_serializing)]
+    pub hf_token: Option<HfToken>,
     /// JSON Merge Patch applied to the model config before backend initialization.
     pub hf_overrides: HfOverrides,
     /// Which generation-config sampling defaults to inherit.
     pub generation_config: GenerationConfigMode,
+    /// Keys applied over the generation-config sampling defaults.
+    pub override_generation_config: serde_json::Map<String, Value>,
     /// Model name(s) exposed to clients via the OpenAI API. When non-empty,
     /// the first entry is used as the primary ID in responses and all entries
     /// are accepted in requests. When empty, falls back to `model`.
@@ -439,6 +421,9 @@ pub struct Config {
     /// Server-default chat template override, as a file path or inline
     /// template.
     pub chat_template: Option<String>,
+    /// How `/v1/decisions` reads the model, the strategy Python's
+    /// `select_read_strategy` picks for it. Without one, it answers 501.
+    pub decisions_read_strategy: Option<DecisionsReadStrategy>,
     /// Server-default keyword arguments merged into every chat-template render.
     pub default_chat_template_kwargs: Option<HashMap<String, Value>>,
     /// Server-side rewrites of the request's typed reasoning effort.
@@ -449,27 +434,27 @@ pub struct Config {
     /// `tool_choice` is `none`.
     pub exclude_tools_when_tool_choice_none: bool,
     /// Maximum number of input items allowed per prompt for each modality.
-    /// Unspecified modalities are unlimited.
+    /// Unspecified modalities default to the model's default, else 999 items.
     pub limit_mm_per_prompt: MmLimitPerPrompt,
-    /// Hosts and local directory request media may be loaded from
-    /// (`--allowed-media-domains`, `--allowed-local-media-path`).
+    /// Default overrides for multimodal processor options.
+    pub mm_processor_kwargs: HashMap<String, Value>,
+    /// Which media sources a request may name besides inline data.
     pub media_access: MediaAccess,
-    /// LoRA adapters loaded at startup, in order. Startup fails if any of
-    /// them cannot be loaded.
-    pub lora_modules: Vec<LoraModulePath>,
+    /// How many requests may prepare media at once.
+    pub media_concurrency: NonZeroUsize,
     /// How to serialize `message.content` for chat-template rendering.
     pub chat_template_content_format: ChatTemplateContentFormatOption,
     /// Optional maximum number of top log probabilities accepted by the
     /// frontend. `None` delegates to the text layer default.
     pub max_logprobs: Option<i32>,
-    /// What the engine returns as logprobs (`--logprobs-mode`).
-    pub logprobs_mode: LogprobsMode,
-    /// The served canvas of a diffusion model, from `--diffusion-config`.
-    pub diffusion_canvas_length: Option<u32>,
-    /// Minimum number of newly generated tokens batched into each streamed
-    /// output after the first one. Requests can raise it with their own
-    /// `stream_interval`.
-    pub stream_interval: NonZeroU32,
+    /// Explicit opt-in for sampled runtime-weight receipts.
+    #[educe(Debug(ignore))]
+    #[serde(skip_serializing)]
+    pub dphn_network: bool,
+    /// Resolved public configuration, absent unless explicitly enabled.
+    #[educe(Debug(ignore))]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub dphn_network_config: Option<crate::DphnNetworkConfig>,
     /// HTTP/API-server behavior switches.
     pub api_server_options: ApiServerOptions,
     /// What `system_fingerprint` reports on chat and completion responses.
@@ -488,48 +473,67 @@ pub struct Config {
     #[serde(skip_serializing)]
     #[educe(Debug(method(fmt_redacted_api_keys)))]
     pub api_keys: Vec<String>,
+    /// Maximum time to wait for active HTTP/gRPC requests to drain on shutdown.
+    pub shutdown_timeout: Duration,
+    /// Keep the API server running after the LLM becomes permanently unhealthy
+    /// (`SONAR_KEEP_ALIVE_ON_ENGINE_DEATH`).
+    pub keep_alive_on_engine_death: bool,
+    /// Maximum idle time on a keep-alive HTTP connection before the server
+    /// closes it (`SONAR_HTTP_TIMEOUT_KEEP_ALIVE`, default 5s).
+    pub keep_alive_timeout: Duration,
+}
+
+/// How the server connects to engine-core and drives it through an
+/// [`EngineCoreLlm`](sonar_llm::EngineCoreLlm). A server built over a
+/// caller-supplied `Llm` has none of these settings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct EngineCoreConfig {
+    /// Frontend-to-engine transport setup.
+    pub transport_mode: TransportMode,
+    /// Requested frontend-side coordinator behavior.
+    pub coordinator_mode: CoordinatorMode,
+    /// LoRA adapters loaded at startup, in order. Startup fails if any of
+    /// them cannot be loaded.
+    pub lora_modules: Vec<LoraModulePath>,
+    /// LoRA adapters loaded at startup after `lora_modules`, each under its
+    /// modality's name, and applied to chat requests that name no adapter
+    /// but carry that modality.
+    pub default_mm_loras: DefaultMmLoras,
+    /// Minimum number of newly generated tokens batched into each streamed
+    /// output after the first one. Requests can raise it with their own
+    /// `stream_interval`.
+    pub stream_interval: NonZeroU32,
+    /// Queue limits that reject new requests with HTTP 503.
+    pub admission_limits: AdmissionLimits,
     /// When `true`, suppress periodic stats logging (throughput, queue depth,
     /// cache usage). Engines also stop recording stats, so metrics derived from
     /// engine-reported scheduler stats and request lifecycle events are not
     /// exported.
     pub disable_log_stats: bool,
-    /// Replacement bucket bounds for the core histogram families
-    /// (`--custom-histogram-buckets`); empty keeps the defaults.
-    pub custom_histogram_buckets: CustomHistogramBuckets,
     /// Interval between periodic stats logs (`SONAR_LOG_STATS_INTERVAL`,
     /// default 10s), or `None` to never log while still recording stats.
     pub log_stats_interval: Option<Duration>,
+    /// Replacement bucket bounds for the request and scheduler histogram
+    /// families (`--custom-histogram-buckets`); empty keeps the defaults. The
+    /// buckets are process-wide and fixed when the first `EngineCoreLlm` is
+    /// built, so an embedder that builds its own sets them with
+    /// `METRICS.set_custom_histogram_buckets` before that.
+    pub custom_histogram_buckets: CustomHistogramBuckets,
     /// Keep external request IDs as engine-core request IDs instead of adding
     /// a random suffix (`SONAR_DISABLE_REQUEST_ID_RANDOMIZATION`).
     pub disable_request_id_randomization: bool,
-    /// Keep the API server running after the LLM becomes permanently unhealthy
-    /// (`SONAR_KEEP_ALIVE_ON_ENGINE_DEATH`).
-    pub keep_alive_on_engine_death: bool,
-    /// Maximum time to wait for active HTTP/gRPC requests to drain on shutdown.
-    pub shutdown_timeout: Duration,
     /// Whether the caller manages the engine process and shuts it down when
     /// the shutdown token is cancelled. Enables the gRPC `Control.Shutdown` RPC.
     pub manages_engine: bool,
-    /// Maximum idle time on a keep-alive HTTP connection before the server
-    /// closes it (`SONAR_HTTP_TIMEOUT_KEEP_ALIVE`, default 5s).
-    pub keep_alive_timeout: Duration,
     /// Profiler mode that registers `/start_profile` and `/stop_profile`
     /// routes when present.
     pub profiler: Option<String>,
-    /// Explicit opt-in for sampled runtime-weight receipts.
-    #[educe(Debug(ignore))]
-    #[serde(skip_serializing)]
-    pub dphn_network: bool,
-    /// Resolved public configuration, absent unless explicitly enabled.
-    #[educe(Debug(ignore))]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub dphn_network_config: Option<crate::DphnNetworkConfig>,
 }
 
-impl Config {
+impl ServerConfig {
     /// Validate frontend configuration that can be checked before engine
-    /// startup.
-    pub fn validate(&self) -> Result<()> {
+    /// startup, resolving names against `registry`.
+    pub fn validate(&self, registry: &ModelRegistry) -> Result<()> {
         if self.dphn_network != self.dphn_network_config.is_some() {
             bail!("dphn-network requires explicit opt-in and resolved configuration");
         }
@@ -539,17 +543,22 @@ impl Config {
                 bail!("dphn-network does not support the gRPC inference API");
             }
         }
-        if self.api_server_options.enable_per_request_metrics && self.disable_log_stats {
-            bail!(
-                "--enable-per-request-metrics requires engine statistics logging; remove --disable-log-stats"
-            );
-        }
         if self.api_server_options.log_outputs.logs_complete()
             && !self.api_server_options.enable_log_requests
         {
             bail!("--enable-log-outputs requires --enable-log-requests");
         }
-        sonar_chat::validate_parser_overrides(&self.tool_call_parser, &self.reasoning_parser)?;
+        if self.api_server_options.enable_log_requests
+            && let Some(level) = self.api_server_options.request_body_log_level
+            && level != LogLevel::Debug
+        {
+            bail!(
+                "SONAR_REQUEST_BODY_LOG_LEVEL={level} is not implemented in Rust frontend, which \
+                 does not log request bodies; only DEBUG is supported with --enable-log-requests"
+            );
+        }
+        registry.validate_renderer_selection(&self.renderer)?;
+        registry.validate_parser_overrides(&self.tool_call_parser, &self.reasoning_parser)?;
         if matches!(
             self.tool_strict_level,
             Some(ToolStrictLevel::Function | ToolStrictLevel::Parameter)
@@ -572,8 +581,20 @@ impl Config {
                 max_logprobs
             );
         }
-        self.transport_mode.validate()?;
+        Ok(())
+    }
+}
 
+impl EngineCoreConfig {
+    /// Validate these settings together with the server config they run
+    /// under.
+    pub fn validate(&self, config: &ServerConfig) -> Result<()> {
+        if config.api_server_options.enable_per_request_metrics && self.disable_log_stats {
+            bail!(
+                "--enable-per-request-metrics requires engine statistics logging; remove --disable-log-stats"
+            );
+        }
+        self.transport_mode.validate()?;
         Ok(())
     }
 

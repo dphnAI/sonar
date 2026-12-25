@@ -42,9 +42,7 @@ from sonar.distributed.kv_transfer.kv_connector.v1.metrics import (
 )
 from sonar.distributed.mooncake_store import MooncakeStoreConfig
 from sonar.forward_context import ForwardContext
-from sonar.logger import init_logger
 from sonar.v1.attention.backend import AttentionMetadata
-from sonar.v1.core.block_pool import BlockPool
 from sonar.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager
 from sonar.v1.core.sched.output import SchedulerOutput
 from sonar.v1.kv_cache_interface import KVCacheConfig
@@ -54,9 +52,7 @@ from sonar.v1.request import Request
 from .data import MooncakeStoreConnectorMetadata
 from .metrics import MooncakeStoreConnectorStats, MooncakeStorePromMetrics
 from .scheduler import MooncakeStoreScheduler
-from .worker import MooncakeStoreWorker
-
-logger = init_logger(__name__)
+from .worker import KVCacheMapping, MooncakeStoreWorker, _is_mla_group
 
 
 class MooncakeStoreKVEvents(KVConnectorKVEvents):
@@ -129,6 +125,10 @@ class MooncakeStoreConnector(KVConnectorBase_V1, SupportsHMA):
         # Registers the device KV cache with an RDMA engine.
         return KVCacheAccess.REGISTERS
 
+    @property
+    def supports_transfer_polling(self) -> bool:
+        return True
+
     @classmethod
     def supports_sleep_mode(cls, kv_transfer_config: KVTransferConfig) -> bool:
         extra_config = kv_transfer_config.kv_connector_extra_config
@@ -153,23 +153,34 @@ class MooncakeStoreConnector(KVConnectorBase_V1, SupportsHMA):
 
     @staticmethod
     def _validate_kv_cache_config(sonar_config: SonarConfig, kv_cache_config: KVCacheConfig) -> None:
-        from sonar.v1.kv_cache_interface import CrossAttentionSpec, MambaSpec
+        from sonar.v1.core.single_type_kv_cache_manager import (
+            CrossAttentionManager,
+            FullAttentionManager,
+            MambaManager,
+        )
 
         unsupported: list[str] = []
         store_group_ids = kv_cache_config.prefix_cacheable_group_ids
         if not store_group_ids:
             raise ValueError("MooncakeStore requires at least one prefix-cacheable KV cache group")
-        for group_id in store_group_ids:
-            spec = kv_cache_config.kv_cache_groups[group_id].kv_cache_spec
-            if isinstance(spec, CrossAttentionSpec):
-                unsupported.append(f"group {group_id}: CrossAttentionSpec")
-            if isinstance(spec, MambaSpec) and spec.mamba_cache_mode != "align":
-                unsupported.append(f"group {group_id}: mamba_cache_mode={spec.mamba_cache_mode!r} != 'align'")
         pcp = sonar_config.parallel_config.prefill_context_parallel_size
         transfer = sonar_config.kv_transfer_config
         frontier = transfer is not None and transfer.kv_connector_extra_config.get("frontier_write_through", False)
-        if len(store_group_ids) > 1 and pcp > 1 and not frontier:
-            unsupported.append(f"PCP > 1 (pcp={pcp}) with hybrid attention")
+        hybrid_pcp = len(store_group_ids) > 1 and pcp > 1 and not frontier
+        for group_id in store_group_ids:
+            group = kv_cache_config.kv_cache_groups[group_id]
+            config = group.manager_config
+            if issubclass(config.manager_cls, CrossAttentionManager):
+                unsupported.append(f"group {group_id}: cross-attention")
+            params = config.params
+            if isinstance(params, MambaManager.Params) and not params.enable_prefix_caching:
+                unsupported.append(f"group {group_id}: Mamba without prefix caching")
+            if hybrid_pcp and not (
+                _is_mla_group(group) and (issubclass(config.manager_cls, FullAttentionManager) or not group.dcp_sharded)
+            ):
+                unsupported.append(
+                    f"group {group_id}: PCP > 1 (pcp={pcp}) requires full or replicated sliding-window MLA"
+                )
         if unsupported:
             raise ValueError("MooncakeStoreConnector does not support: " + "; ".join(unsupported))
 
@@ -262,11 +273,6 @@ class MooncakeStoreConnector(KVConnectorBase_V1, SupportsHMA):
         assert self.connector_scheduler is not None
         return self.connector_scheduler.update_state_after_alloc(request, blocks, num_external_tokens)
 
-    def bind_kv_cache_manager(self, kv_cache_manager: KVCacheManager) -> None:
-        super().bind_kv_cache_manager(kv_cache_manager)
-        assert self.connector_scheduler is not None
-        self.connector_scheduler.kv_cache_manager = kv_cache_manager
-
     def get_loaded_kv_cache_group_ids(self, request: Request) -> tuple[int, ...]:
         assert self.connector_scheduler is not None
         spec = self.connector_scheduler.load_specs.get(request.request_id)
@@ -274,9 +280,9 @@ class MooncakeStoreConnector(KVConnectorBase_V1, SupportsHMA):
             return tuple(sorted({group for group, _, _ in spec.frontier.blocks}))
         return super().get_loaded_kv_cache_group_ids(request)
 
-    def bind_gpu_block_pool(self, gpu_block_pool: BlockPool) -> None:
+    def bind_kv_cache_manager(self, kv_cache_manager: KVCacheManager) -> None:
         assert self.connector_scheduler is not None
-        self.connector_scheduler.bind_gpu_block_pool(gpu_block_pool)
+        self.connector_scheduler.bind_kv_cache_manager(kv_cache_manager)
 
     def has_pending_push_work(self) -> bool:
         assert self.connector_scheduler is not None
@@ -375,7 +381,7 @@ class MooncakeStoreConnector(KVConnectorBase_V1, SupportsHMA):
             return None
         return self.connector_worker.get_mem_pool_context()
 
-    def register_kv_caches(self, kv_caches: dict[str, torch.Tensor]):
+    def register_kv_caches(self, kv_caches: KVCacheMapping):
         assert self.connector_worker is not None
         self.connector_worker.register_kv_caches(kv_caches)
 
@@ -421,8 +427,9 @@ class MooncakeStoreConnector(KVConnectorBase_V1, SupportsHMA):
 
     def get_transfer_results(self, finished_req_ids: set[str]) -> KVConnectorTransferResults:
         assert self.connector_worker is not None
-        metadata = self._get_connector_metadata()
-        assert isinstance(metadata, MooncakeStoreConnectorMetadata)
+        # Polls between steps have no metadata.
+        metadata = self._connector_metadata
+        assert metadata is None or isinstance(metadata, MooncakeStoreConnectorMetadata)
         return self.connector_worker.get_transfer_results(finished_req_ids, metadata)
 
     def get_block_ids_with_load_errors(self) -> set[int]:

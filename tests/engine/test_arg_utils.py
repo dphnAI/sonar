@@ -14,9 +14,11 @@ from sonar.config import (
     AttentionConfig,
     CacheConfig,
     CompilationConfig,
+    LoggingConfig,
     ModelConfig,
     config,
 )
+from sonar.config.utils import is_runtime_default
 from sonar.engine.arg_utils import (
     EngineArgs,
     _expand_json_human_readable_numbers,
@@ -97,6 +99,26 @@ def test_watermark_config_cli():
     config = EngineArgs.from_cli_args(args).create_watermark_config()
     assert config is not None
     assert config.enforce is True
+
+
+def test_watermark_config_cli_reads_key_file(tmp_path):
+    """A mounted secret keeps the key off the command line."""
+    key_file = tmp_path / "watermark_key"
+    key_file.write_text("1234567890\n")
+    parser = EngineArgs.add_cli_args(FlexibleArgumentParser())
+    args = parser.parse_args(
+        [
+            "--model",
+            "dummy",
+            "--watermark-config",
+            json.dumps({"key_file": str(key_file)}),
+        ]
+    )
+
+    config = EngineArgs.from_cli_args(args).create_watermark_config()
+
+    assert config is not None
+    assert config.key == 1234567890
 
 
 @pytest.mark.parametrize(
@@ -326,7 +348,9 @@ def test_get_kwargs(dummy_config_kwargs):
     json_tip = "Should either be a valid JSON string or JSON keys"
     assert json_tip in kwargs["json_tip"]["help"]
     # nested config should construct the nested config
-    assert kwargs["nested_config"]["type"]('{"field": 2}') == NestedConfig(2)  # type: ignore[call-arg]
+    nested = kwargs["nested_config"]["type"]('{"field": 2}')
+    assert isinstance(nested, NestedConfig)
+    assert nested.field == 2
 
 
 @pytest.mark.parametrize(
@@ -445,7 +469,7 @@ def test_optimization_level(args, expected):
     parser = EngineArgs.add_cli_args(FlexibleArgumentParser())
     parsed_args = parser.parse_args(args)
     assert parsed_args.optimization_level == expected
-    assert parsed_args.compilation_config.mode is None
+    assert is_runtime_default(parsed_args.compilation_config.mode)
 
 
 @pytest.mark.parametrize(
@@ -462,6 +486,14 @@ def test_mode_parser(args, expected):
     parser = EngineArgs.add_cli_args(FlexibleArgumentParser())
     parsed_args = parser.parse_args(args)
     assert parsed_args.compilation_config.mode == expected
+
+
+def test_logging_config_dict():
+    """`EngineArgs(logging_config={...})` builds a `LoggingConfig`, like the
+    other config dicts, instead of failing later when logging is configured."""
+    args = EngineArgs(model="test", logging_config={"log_level": "DEBUG"})
+    assert args.logging_config == LoggingConfig(log_level="DEBUG")
+    assert args.create_logging_config().log_level == "DEBUG"
 
 
 def test_compilation_config():
@@ -495,6 +527,31 @@ def test_compilation_config():
         and args.compilation_config.cudagraph_capture_sizes == [1, 2, 4, 8]
         and args.compilation_config.backend == "inductor"
     )
+
+
+def test_enable_triton_autotune():
+    from sonar.config.kernel import KernelConfig
+
+    assert is_runtime_default(KernelConfig().enable_triton_autotune)
+    parser = EngineArgs.add_cli_args(FlexibleArgumentParser())
+
+    # Dotted form
+    args = parser.parse_args(["--kernel-config.enable_triton_autotune", "true"])
+    engine_args = EngineArgs.from_cli_args(args)
+    assert engine_args.kernel_config.enable_triton_autotune is True
+
+    # Shorthand form
+    args = parser.parse_args(["--enable-triton-autotune"])
+    engine_args = EngineArgs.from_cli_args(args)
+    assert engine_args.enable_triton_autotune is True
+    assert engine_args.create_engine_config().kernel_config.enable_triton_autotune
+
+    # Setting both the shorthand and the config field is an error.
+    with pytest.raises(ValueError, match="mutually exclusive"):
+        EngineArgs(
+            enable_triton_autotune=True,
+            kernel_config=KernelConfig(enable_triton_autotune=True),
+        ).create_engine_config()
 
 
 def test_trust_request_mm_kwargs_cli():
@@ -597,6 +654,20 @@ def test_attention_config():
     sonar_config = engine_args.create_engine_config()
     assert sonar_config.attention_config.backend == AttentionBackendEnum.FLASH_ATTN
 
+    # test --attention-backend auto keeps automatic selection
+    args = parser.parse_args(
+        [
+            "--model",
+            "facebook/opt-125m",
+            "--attention-backend",
+            "auto",
+        ]
+    )
+    assert args is not None
+    engine_args = EngineArgs.from_cli_args(args)
+    sonar_config = engine_args.create_engine_config()
+    assert sonar_config.attention_config.backend is None
+
     # test --attention-config.backend flows into SonarConfig.attention_config
     args = parser.parse_args(
         [
@@ -628,6 +699,35 @@ def test_attention_config():
         engine_args.create_engine_config()
 
 
+@pytest.mark.skip_global_cleanup
+@pytest.mark.parametrize("from_cli", [False, True], ids=["python", "cli"])
+def test_attention_backend_rejects_torch_sdpa(from_cli):
+    from sonar.v1.attention.backends.registry import AttentionBackendEnum
+
+    if from_cli:
+        parser = EngineArgs.add_cli_args(FlexibleArgumentParser())
+        args = parser.parse_args(
+            [
+                "--model",
+                "facebook/opt-125m",
+                "--attention-backend",
+                "TORCH_SDPA",
+            ]
+        )
+        engine_args = EngineArgs.from_cli_args(args)
+    else:
+        engine_args = EngineArgs(
+            model="facebook/opt-125m",
+            attention_backend=AttentionBackendEnum.TORCH_SDPA,
+        )
+
+    with pytest.raises(
+        ValueError,
+        match="only supported for multi-modal encoder attention",
+    ):
+        engine_args.create_engine_config()
+
+
 def test_multi_node_world_size_includes_pcp():
     """PCP expands the process world size, so the --nnodes divisibility check
     must include it. Without this, TP=1/PCP=2 over 2 nodes computes a world
@@ -640,6 +740,22 @@ def test_multi_node_world_size_includes_pcp():
     )
     sonar_config = engine_args.create_engine_config()
     assert sonar_config.parallel_config.world_size == 2
+
+
+def test_data_parallel_coordinator_startup_timeout_flows_into_parallel_config():
+    parser = EngineArgs.add_cli_args(FlexibleArgumentParser())
+    args = parser.parse_args(
+        [
+            "--model",
+            "facebook/opt-125m",
+            "--data-parallel-coordinator-startup-timeout-seconds",
+            "300",
+        ]
+    )
+
+    config = EngineArgs.from_cli_args(args).create_engine_config()
+
+    assert config.parallel_config.data_parallel_coordinator_startup_timeout_seconds == 300
 
 
 def test_prefix_cache_default():
@@ -744,8 +860,11 @@ def test_human_readable_model_len():
 
 
 def test_human_readable_other_args():
+    # Test human-readable parsing for other integer args
+    # that were added to use human_readable_int parser
     parser = EngineArgs.add_cli_args(FlexibleArgumentParser(exit_on_error=False))
 
+    # Test max_num_scheduled_tokens
     args = parser.parse_args(["--max-num-scheduled-tokens", "1024"])
     assert args.max_num_scheduled_tokens == 1024
     args = parser.parse_args(["--max-num-scheduled-tokens", "2k"])
@@ -755,6 +874,7 @@ def test_human_readable_other_args():
     args = parser.parse_args(["--max-num-scheduled-tokens", "10.5k"])
     assert args.max_num_scheduled_tokens == 10500
 
+    # Test kv_cache_memory_bytes (existing human-readable arg)
     args = parser.parse_args(["--kv-cache-memory-bytes", "100000"])
     assert args.kv_cache_memory_bytes == 100000
     args = parser.parse_args(["--kv-cache-memory-bytes", "100k"])
@@ -764,6 +884,7 @@ def test_human_readable_other_args():
     args = parser.parse_args(["--kv-cache-memory-bytes", "1m"])
     assert args.kv_cache_memory_bytes == 1_000_000
 
+    # Test max_num_batched_tokens (existing human-readable arg)
     args = parser.parse_args(["--max-num-batched-tokens", "1024"])
     assert args.max_num_batched_tokens == 1024
     args = parser.parse_args(["--max-num-batched-tokens", "2k"])
@@ -1045,7 +1166,12 @@ class TestDpDeviceIdSharding:
 
         from sonar.entrypoints.launchers.dp_supervisor import _build_device_ids
 
-        args = argparse.Namespace(tensor_parallel_size=2, pipeline_parallel_size=1, device_ids=None)
+        args = argparse.Namespace(
+            tensor_parallel_size=2,
+            pipeline_parallel_size=1,
+            prefill_context_parallel_size=1,
+            device_ids=None,
+        )
         assert _build_device_ids(args, local_rank=0) == [0, 1]
         assert _build_device_ids(args, local_rank=1) == [2, 3]
 
@@ -1055,11 +1181,42 @@ class TestDpDeviceIdSharding:
 
         from sonar.entrypoints.launchers.dp_supervisor import _build_device_ids
 
-        args = argparse.Namespace(tensor_parallel_size=2, pipeline_parallel_size=1, device_ids=[4, 5, 6, 7])
+        args = argparse.Namespace(
+            tensor_parallel_size=2,
+            pipeline_parallel_size=1,
+            prefill_context_parallel_size=1,
+            device_ids=[4, 5, 6, 7],
+        )
         assert _build_device_ids(args, local_rank=0) == [4, 5]
         assert _build_device_ids(args, local_rank=1) == [6, 7]
         with pytest.raises(ValueError, match="needs devices"):
             _build_device_ids(args, local_rank=2)
+
+    def test_dp_supervisor_device_ids_accounts_for_pcp(self):
+        """Each DP child needs TP * PP * PCP devices."""
+        import argparse
+
+        from sonar.entrypoints.launchers.dp_supervisor import _build_device_ids
+
+        args = argparse.Namespace(
+            tensor_parallel_size=2,
+            pipeline_parallel_size=1,
+            prefill_context_parallel_size=2,
+            device_ids=None,
+        )
+        assert _build_device_ids(args, local_rank=0) == [0, 1, 2, 3]
+        assert _build_device_ids(args, local_rank=1) == [4, 5, 6, 7]
+
+        args_with_ids = argparse.Namespace(
+            tensor_parallel_size=2,
+            pipeline_parallel_size=1,
+            prefill_context_parallel_size=2,
+            device_ids=[0, 1, 2, 3, 4, 5, 6, 7],
+        )
+        assert _build_device_ids(args_with_ids, local_rank=0) == [0, 1, 2, 3]
+        assert _build_device_ids(args_with_ids, local_rank=1) == [4, 5, 6, 7]
+        with pytest.raises(ValueError, match="needs devices"):
+            _build_device_ids(args_with_ids, local_rank=2)
 
     def test_dp_rank_shards_user_assigned_gpu_ids(self):
         """get_physical_gpu_ids_for_local_dp_rank slices the user-provided

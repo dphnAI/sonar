@@ -59,6 +59,7 @@ from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.inputs import MultiModalDataDict, TokensPrompt
+from sonar.models.bailing_v3 import BailingMoeV3ForCausalLM
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.inputs import MultiModalFieldConfig, MultiModalKwargsItems
 from sonar.multimodal.parse import MultiModalDataItems, MultiModalDataParser
@@ -76,7 +77,6 @@ from sonar.transformers_utils.configs.ming_v3_asr import (
 )
 from sonar.transformers_utils.processors.ming_audio import MingASRFeatureExtractor
 
-from .bailing_moe_v3 import BailingMoeV3ForCausalLM
 from .interfaces import (
     HasInnerState,
     IsHybrid,

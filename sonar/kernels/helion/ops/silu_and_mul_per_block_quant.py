@@ -12,7 +12,6 @@ from sonar.kernels.helion.utils import (
     get_int8_min_max,
     get_int8_min_scaling_factor,
 )
-from sonar.logger import init_logger
 from sonar.model_executor.layers.activation import SiluAndMul
 from sonar.model_executor.layers.quantization.utils.quant_utils import (
     get_fp8_min_max,
@@ -27,8 +26,6 @@ import helion
 import helion.language as hl
 
 from sonar.kernels.helion.register import register_kernel
-
-logger = init_logger(__name__)
 
 
 def generate_inputs() -> dict[CaseKey, tuple[Any, ...]]:

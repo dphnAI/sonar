@@ -211,7 +211,7 @@ guide: |
   export SONAR_ROCM_USE_AITER=1
   export SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=INT4
 
-  sonar run moonshotai/Kimi-K2.5 \
+  sonar serve moonshotai/Kimi-K2.5 \
     --host 0.0.0.0 \
     --port 8000 \
     --trust-remote-code \
@@ -231,7 +231,7 @@ guide: |
   export SONAR_ROCM_USE_AITER=1
   export SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=INT4
 
-  sonar run moonshotai/Kimi-K2.5 \
+  sonar serve moonshotai/Kimi-K2.5 \
     --tensor-parallel-size 8 \
     --trust-remote-code \
     --mm-encoder-tp-mode data \
@@ -259,7 +259,7 @@ guide: |
   export SONAR_ROCM_USE_AITER=1
   export SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=INT4
 
-  sonar run amd/Kimi-K2.5-MXFP4 \
+  sonar serve amd/Kimi-K2.5-MXFP4 \
     --tensor-parallel-size 8 \
     --trust-remote-code \
     --mm-encoder-tp-mode data \
@@ -314,7 +314,7 @@ guide: |
   The full reproduction serve command is then:
 
   ```bash
-  sonar run amd/Kimi-K2.5-MXFP4 \
+  sonar serve amd/Kimi-K2.5-MXFP4 \
     --port "${PORT:-8000}" \
     --tensor-parallel-size 4 \
     --gpu-memory-utilization 0.85 \
@@ -358,7 +358,7 @@ guide: |
   # TP < 8 only:
   export SONAR_ROCM_USE_AITER_RMSNORM=0
 
-  sonar run amd/Kimi-K2.5-MXFP4 \
+  sonar serve amd/Kimi-K2.5-MXFP4 \
     --tensor-parallel-size 4 \
     --trust-remote-code \
     --kv-cache-dtype fp8 \

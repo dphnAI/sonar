@@ -81,13 +81,17 @@ class OMPProcessManager:
             # set IOMP envs
             cpu_list_str = ",".join(cpu_list)
             envs_dict["KMP_AFFINITY"] = f"granularity=fine,explicit,proclist=[{cpu_list_str}]"
+            # KMP_BLOCKTIME and KMP_TPAUSE are defaults only: keep values the
+            # user exported, as only KMP_AFFINITY is needed for the binding.
             # The time(milliseconds) that a thread should wait after
             # completing the execution of a parallel region, before sleeping.
             # A value of 5 masks thread underutilization.
             # Set to 1 when debugging thread utilization issues.
-            envs_dict["KMP_BLOCKTIME"] = "5"
+            if not os.environ.get("KMP_BLOCKTIME"):
+                envs_dict["KMP_BLOCKTIME"] = "5"
             # Prevents the CPU to run into low performance state
-            envs_dict["KMP_TPAUSE"] = "0"
+            if not os.environ.get("KMP_TPAUSE"):
+                envs_dict["KMP_TPAUSE"] = "0"
         elif self.use_gomp:
             # set GOMP envs
             # likes '0 1 2 ...'
@@ -112,11 +116,11 @@ class OMPProcessManager:
             yield
         finally:
             # restore old envs
-            for k, v in old_envs_dict.items():  # type: ignore
-                if v is None:
+            for k, old_value in old_envs_dict.items():
+                if old_value is None:
                     os.environ.pop(k, None)
                 else:
-                    os.environ[k] = v
+                    os.environ[k] = old_value
 
     def _parse_omp_threads_bind_env(self):
         sonar_mask = envs.SONAR_CPU_OMP_THREADS_BIND

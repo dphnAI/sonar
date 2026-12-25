@@ -88,9 +88,6 @@ Run the same command on nodes 2 and 3. Set `--node-rank 2` on node 2 and
 All nodes must use the same model, Sonar commit, command options, and
 environment. A local model path must contain identical files on every node.
 
-`sonar run` remains a compatibility alias for `sonar serve`. New
-deployment instructions use `serve`.
-
 ### Select the executor
 
 Multi-node CUDA launches select the `mp` executor automatically when
@@ -180,6 +177,12 @@ server process. Use the generated
 [server argument reference](/reference/server-arguments/) for the address, port,
 rank, and local-size fields.
 
+Set `--data-parallel-coordinator-startup-timeout-seconds` on rank 0 to change
+the frontend's default 120-second wait for the coordinator's ZMQ addresses.
+Remote multiprocessing ranks still wait at most five minutes for rank 0.
+Raising the coordinator timeout does not extend that wait; start remote
+nodes later when rank 0 needs longer.
+
 ## Expert parallelism
 
 ```bash
@@ -191,6 +194,48 @@ sonar serve MOE_MODEL \
 Expert parallelism uses all-to-all communication. Test it on the actual
 interconnect. Enable expert load balancing only after you collect an imbalance
 baseline.
+
+`--all2all-backend auto` selects FlashInfer one-sided NVLink on supported
+GB200/GB300/VR200 systems or a single Sonar-launched HGX B200/B300 node,
+with compatible BF16/FP16, ModelOpt NVFP4, or block-FP8 experts.
+LoRA, elastic EP, and specialized MoE-EP backends prevent that selection.
+Other layouts use allgather/reduce-scatter.
+
+`mooncake_ep` needs an EP-enabled Mooncake 0.3.14 or later with
+`Buffer.create_elastic()`. It uses NVLink locally and IBGDA across RDMA
+peers. Elastic deployments also require `--enable-elastic-ep`,
+`--enable-eplb`, `--data-parallel-backend ray`, and
+`--elastic-ep-max-dp-size` set to the intended maximum.
+
+EPLB balances supported MoE drafts independently of targets, with one shared
+rearrangement step counter. Each model's routed plus redundant expert count
+must divide by the EP world size. Set `draft_num_redundant_experts` in
+`--eplb-config` to override inferred draft padding. One count must work for
+every draft layer. `draft_enable_eplb: false` disables draft balancing and
+cannot be combined with an explicit draft redundant count. DSpark draft EPLB
+does not support elastic EP.
+
+Async EPLB is enabled by default and runs its policy in a persistent CPU
+subprocess per worker. Allocate CPU capacity for it. Policies and inputs must
+be serializable; policy state becomes child-owned. Set `use_async: false` in
+`--eplb-config` for in-worker synchronous execution.
+
+### Rubin MegaMoE
+
+On SM107, explicitly select `--moe-backend flashinfer_moe_ep_cutedsl`
+with `--enable-expert-parallel` for supported NVFP4/MXFP4 experts.
+Install `nvshmem4py-cu13` and export `CUTE_DSL_ARCH=sm_107a`.
+MXFP4 uses MXFP8 activations regardless of checkpoint activation metadata.
+Budget the NVSHMEM heap for every distinct target and draft MoE shape:
+approximately `(2 * top_k + 2) * hidden_size * max_num_batched_tokens`
+bytes per shape/format. Increase `NVSHMEM_SYMMETRIC_SIZE` only when the sum
+exceeds the default heap.
+
+This path does not support EPLB or weight reload. DSpark drafts inherit the
+target backend. For DeepSeek-V4 routing, Sonar defaults
+`FLASHINFER_SM107_MEGA_CHECK_ROUTES=0` to avoid rejection of valid routes
+with non-finite scores; this also disables bad-ID and duplicate-ID checks.
+Set it to `1` to retain those device checks.
 
 ## Diagnose startup
 
@@ -219,3 +264,11 @@ from zero through `nnodes - 1`.
 One failed rank stops its model replica. Remove the complete replica from
 traffic and restart all its ranks. Data parallel replicas can continue serving
 when the frontend removes the failed replica.
+
+For supported fault-tolerant EP deployments,
+`--fault-tolerance-config '{"request_failure_policy":"recompute"}'`
+retains unfinished requests for successful retry or scale-down recovery.
+Surviving engines rebuild KV from the prompt and generated tokens, so their
+streams stall and then continue. Requests on a dead engine cannot resume.
+The default `fail` aborts unfinished requests. A retry's boolean `abort: true`
+discards queued requests for that retry.

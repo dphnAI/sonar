@@ -5,14 +5,16 @@ import asyncio
 import threading
 import time
 from contextlib import ExitStack
+from dataclasses import replace
 from http import HTTPStatus
+from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, call
 
 import pytest
 
 import sonar.v1.engine.async_llm as async_llm_module
 from sonar import PoolingParams, SamplingParams
-from sonar.assets.image import ImageAsset
+from sonar.assets.image import ImageAsset, ImageAssetName
 from sonar.config import LoggingConfig, ProfilerConfig, SonarConfig
 from sonar.engine.arg_utils import AsyncEngineArgs
 from sonar.entrypoints.openai.chat_completion.protocol import (
@@ -26,7 +28,10 @@ from sonar.exceptions import ProfilerAlreadyActiveError, RetryableRequestError
 from sonar.inputs import PromptType
 from sonar.outputs import RequestOutput
 from sonar.platforms import current_platform
-from sonar.profiler.wrapper import WorkerProfiler
+from sonar.profiler.wrapper import (
+    _DEFAULT_TORCH_PROFILER_ACTIVITIES,
+    WorkerProfiler,
+)
 from sonar.sampling_params import RequestOutputKind
 from sonar.utils.torch_utils import set_default_torch_num_threads
 from sonar.v1.engine.async_llm import AsyncLLM
@@ -37,8 +42,10 @@ from sonar.v1.metrics.loggers import (
     PrometheusStatLogger,
 )
 
-if not current_platform.is_cuda():
-    pytest.skip(reason="V1 currently only supported on CUDA.", allow_module_level=True)
+if not (current_platform.is_cuda() or current_platform.is_xpu()):
+    pytest.skip(reason="V1 currently only supported on CUDA/XPU.", allow_module_level=True)
+
+DEVICE_ACTIVITY = _DEFAULT_TORCH_PROFILER_ACTIVITIES[current_platform.device_type][-1]
 
 TEXT_ENGINE_ARGS = AsyncEngineArgs(
     model="meta-llama/Llama-3.2-1B-Instruct",
@@ -101,10 +108,31 @@ def _mock_async_llm_dependencies(monkeypatch: pytest.MonkeyPatch):
 
 def _mock_sonar_config() -> MagicMock:
     sonar_config = MagicMock()
+    sonar_config.lora_config = None
     sonar_config.logging_config = LoggingConfig()
     sonar_config.observability_config.otlp_traces_endpoint = None
     sonar_config.scheduler_config.stream_interval = 1
     return sonar_config
+
+
+def test_tracing_collects_stats_without_stat_loggers(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Tracing needs request stats, but disabled stat logging keeps the console
+    and Prometheus stat loggers off."""
+    sonar_config = _mock_sonar_config()
+    sonar_config.observability_config.otlp_traces_endpoint = "localhost:4317"
+    sonar_config.profiler_config.should_profile_frontend = False
+    _mock_async_llm_dependencies(monkeypatch)
+    monkeypatch.setattr(async_llm_module, "init_tracer", MagicMock())
+
+    engine = AsyncLLM(sonar_config, MagicMock(), log_stats=False)
+
+    assert engine.logger_manager is None
+    output_processor = cast(MagicMock, async_llm_module.OutputProcessor)
+    assert output_processor.call_args.kwargs["collect_stats"]
+    make_client = async_llm_module.EngineCoreClient.make_async_mp_client
+    assert make_client.call_args.kwargs["collect_stats"]
 
 
 @pytest.mark.parametrize("method", ["generate", "encode"])
@@ -155,7 +183,7 @@ def test_cuda_only_torch_profiler_skips_frontend_cpu_trace(
     sonar_config = _mock_sonar_config()
     sonar_config.profiler_config.profiler = "torch"
     sonar_config.profiler_config.ignore_frontend = False
-    sonar_config.profiler_config.torch_profiler_activities = ["CUDA"]
+    sonar_config.profiler_config.torch_profiler_activities = [DEVICE_ACTIVITY]
     sonar_config.profiler_config.should_profile_frontend = False
     _mock_async_llm_dependencies(monkeypatch)
     profiler = MagicMock()
@@ -411,7 +439,7 @@ def test_frontend_profiler_ignores_worker_iteration_bounds(monkeypatch: pytest.M
     sonar_config.profiler_config = ProfilerConfig(
         profiler="torch",
         torch_profiler_dir=str(tmp_path),
-        torch_profiler_activities=["CPU", "CUDA"],
+        torch_profiler_activities=["CPU", DEVICE_ACTIVITY],
         delay_iterations=5,
         max_iterations=2,
         wait_iterations=3,
@@ -593,13 +621,21 @@ async def test_multi_abort(output_kind: RequestOutputKind):
             n = 3 if idx in PARALLEL_SAMPLE_REQ_IDS else 1
             tasks.append(asyncio.create_task(generate(engine, request_id, TEXT_PROMPT, output_kind, max_tokens, n)))
 
-        # Let requests start generating, use a longer sleep to ensure all
-        # requests have exited prefill and produced at least one
-        # decode token before we abort.
-        await asyncio.sleep(1.0)
-
         # Use multi-abort to abort multiple requests at once
         abort_request_ids = [request_ids[i] for i in REQUEST_IDS_TO_ABORT]
+
+        # Wait until each request to abort is registered and has produced a token.
+        processor = engine.output_processor
+
+        def has_token(request_id: str) -> bool:
+            return any(
+                processor.request_states[i].detokenizer.num_output_tokens() > 0
+                for i in processor.external_req_ids.get(request_id, ())
+            )
+
+        async with asyncio.timeout(60):
+            while not all(has_token(r) for r in abort_request_ids):
+                await asyncio.sleep(0.1)
         await engine.abort(abort_request_ids, internal=False)
 
         # Wait for all tasks to complete
@@ -719,13 +755,13 @@ async def test_mid_stream_cancellation(engine_args: AsyncEngineArgs, prompt: Pro
 class MockLoggingStatLogger(LoggingStatLogger):
     def __init__(self, sonar_config: SonarConfig, engine_index: int = 0):
         super().__init__(sonar_config, engine_index)
-        self.log = MagicMock()
+        self.log: MagicMock = MagicMock()
 
 
 class MockAggregatedStatLogger(AggregatedLoggingStatLogger):
     def __init__(self, sonar_config: SonarConfig, engine_indexes: list[int]):
         super().__init__(sonar_config, engine_indexes)
-        self.log = MagicMock()
+        self.log: MagicMock = MagicMock()
 
 
 @pytest.mark.asyncio
@@ -744,7 +780,9 @@ async def test_customize_loggers(monkeypatch):
 
         await engine.do_log_stats()
 
-        stat_loggers = engine.logger_manager.stat_loggers
+        logger_manager = engine.logger_manager
+        assert logger_manager is not None
+        stat_loggers: Any = logger_manager.stat_loggers
         assert len(stat_loggers) == 3  # MockLoggingStatLogger + LoggingStatLogger +  Promethus Logger
         print(f"{stat_loggers=}")
         stat_loggers[0].per_engine_stat_loggers[0].log.assert_called_once()
@@ -769,7 +807,9 @@ async def test_customize_aggregated_loggers():
 
         await engine.do_log_stats()
 
-        stat_loggers = engine.logger_manager.stat_loggers
+        logger_manager = engine.logger_manager
+        assert logger_manager is not None
+        stat_loggers: Any = logger_manager.stat_loggers
         assert len(stat_loggers) == 4
         #  MockLoggingStatLogger + MockAggregatedStatLogger
         # + LoggingStatLogger + PrometheusStatLogger
@@ -837,8 +877,6 @@ async def test_header_dp_rank_argument():
             model_config=engine.model_config,
             renderer=engine.renderer,
             request_logger=None,
-            chat_template=None,
-            chat_template_content_format="auto",
         )
 
         # Create serving chat instance
@@ -847,8 +885,6 @@ async def test_header_dp_rank_argument():
             models=models,
             response_role="assistant",
             online_renderer=online_renderer,
-            chat_template=None,
-            chat_template_content_format="auto",
             request_logger=None,
         )
         # Create a chat completion request
@@ -917,6 +953,10 @@ async def test_abort_final_output(output_kind: RequestOutputKind):
             engine = AsyncLLM.from_engine_args(TEXT_ENGINE_ARGS)
         after.callback(engine.shutdown)
 
+        # Warm up so cold-start latency doesn't make the abort land before
+        # any token is generated.
+        await _generate(engine, "test-abort-final-output-warmup")
+
         request_id = "test-abort-final-output"
 
         # Start a long-running request
@@ -950,6 +990,7 @@ async def test_abort_final_output(output_kind: RequestOutputKind):
 
         # Verify num_cached_tokens is set correctly
         assert hasattr(final_output, "num_cached_tokens")
+        assert final_output.num_cached_tokens is not None
         assert final_output.num_cached_tokens >= 0
 
         # If we got intermediate outputs, verify they are consistent
@@ -1287,6 +1328,46 @@ async def test_pause_keep_multi_request():
         for result in results:
             assert result.finished
             assert len(result.outputs[0].token_ids) == 10
+
+
+@pytest.mark.asyncio
+async def test_pause_keep_keeps_shm_mm_inputs_of_queued_requests():
+    """A keep pause leaves queued requests holding handles into the SHM
+    multimodal cache, so images added while paused must not overwrite their
+    inputs (#62123)."""
+    engine_args = replace(VISION_ENGINE_ARGS, max_num_seqs=1, mm_processor_cache_type="shm")
+    with ExitStack() as after:
+        with set_default_torch_num_threads(1):
+            engine = AsyncLLM.from_engine_args(engine_args)
+        after.callback(engine.shutdown)
+
+        def add(request_id: str, prompt: PromptType, max_tokens: int):
+            params = SamplingParams(
+                max_tokens=max_tokens,
+                ignore_eos=True,
+                output_kind=RequestOutputKind.FINAL_ONLY,
+            )
+            return engine.add_request(request_id, prompt, params)
+
+        def image_prompt(name: ImageAssetName) -> PromptType:
+            image = ImageAsset(name).pil_image
+            return {
+                "prompt": VISION_PROMPT_TEMPLATE,
+                "multi_modal_data": {"image": image},
+            }
+
+        # Holds the only slot, so the image request waits in the queue.
+        await add("running", TEXT_PROMPT, max_tokens=1000)
+        queued = await add("queued", image_prompt("stop_sign"), max_tokens=5)
+        await engine.pause_generation(mode="keep")
+        added = await add("added", image_prompt("cherry_blossom"), max_tokens=5)
+        await engine.resume_generation()
+        await engine.abort("running")
+
+        for collector in (queued, added):
+            output = await asyncio.wait_for(collector.get(), timeout=60)
+            assert output.finished
+            assert len(output.outputs[0].token_ids) == 5
 
 
 @pytest.mark.asyncio

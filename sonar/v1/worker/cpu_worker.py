@@ -15,6 +15,7 @@ from sonar import envs
 from sonar.config import CompilationMode, SonarConfig
 from sonar.logger import init_logger
 from sonar.platforms import CpuArchEnum, current_platform
+from sonar.tracing import startup_timing
 from sonar.utils.cpu_resource_utils import (
     get_allowed_cpu_list,
     get_memory_node_info,
@@ -145,7 +146,8 @@ class CPUWorker(Worker):
                 StandaloneCPUModelRunner,
             )
 
-            self.model_runner: CPUModelRunner = StandaloneCPUModelRunner(  # type: ignore
+            # CPUWorker shares Worker lifecycle methods but supports a non-GPU runner.
+            self.model_runner: CPUModelRunner | StandaloneCPUModelRunner = StandaloneCPUModelRunner(  # type: ignore[assignment]
                 self.sonar_config, self.device
             )
         else:
@@ -262,6 +264,9 @@ class CPUWorker(Worker):
             else:
                 from sonar.v1.worker.gpu.warmup import warmup_kernels
 
+            # CPU does not run kernel_warmup(), whose GPU-specific autotuning
+            # does not apply, so the registry is driven directly.
+            self.model_runner.jit_warmup_registry.warmup()  # type: ignore[attr-defined]
             warmup_kernels(
                 self.model_runner,
                 self.execute_model,
@@ -270,6 +275,7 @@ class CPUWorker(Worker):
         # Reset the seed to ensure that the random state is not affected by
         # the model initialization and profiling.
         set_random_seed(self.model_config.seed, self.parallel_config.data_parallel_index)
+        startup_timing.dump()
         return CompilationTimes(
             language_model=self.compilation_config.compilation_time,
             encoder=self.compilation_config.encoder_compilation_time,

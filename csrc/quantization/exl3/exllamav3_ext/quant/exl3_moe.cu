@@ -102,10 +102,9 @@ intermediate_dim), fp16
         bool, codebook flags
 
     num_active:
-        number of experts with 0 < token count <= max_tokens_per_expert, i.e.
-the number of experts this kernel will process. Used to size the launch: fewer,
-wider expert groups when few experts are active. Pass -1 if unknown (defaults to
-MOE_SMS_PER_EXPERT-wide groups at max concurrency)
+        number of experts with nonzero token counts. Used to size the launch:
+        fewer, wider expert groups when few experts are active. Pass -1 if
+        unknown (defaults to MOE_SMS_PER_EXPERT-wide groups at max concurrency).
 */
 
 void exl3_moe(const at::Tensor& hidden_state, const at::Tensor& output_state,

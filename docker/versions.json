@@ -5,7 +5,7 @@
       "default": "13.2.1"
     },
     "PYTHON_VERSION": {
-      "default": "3.12"
+      "default": "3.14"
     },
     "UBUNTU_VERSION": {
       "default": "22.04"
@@ -14,7 +14,10 @@
       "default": "false"
     },
     "NCCL_VERSION": {
-      "default": "2.31.2"
+      "default": "2.32.3"
+    },
+    "CUBLAS_VERSION": {
+      "default": "13.8.2.12"
     },
     "EFA_INSTALLER_VERSION": {
       "default": "1.51.0"
@@ -53,7 +56,7 @@
       "default": "0"
     },
     "TORCH_CUDA_ARCH_LIST": {
-      "default": "7.5 8.0 8.6 8.9 9.0 10.0 11.0 12.0+PTX"
+      "default": "7.5 8.0 8.6 8.9 9.0 10.0 11.0 12.0"
     },
     "MAX_JOBS": {
       "default": "2"
@@ -71,7 +74,7 @@
       "default": "8"
     },
     "python_abi_tag": {
-      "default": "cp38"
+      "default": "cp311"
     },
     "GDRCOPY_CUDA_VERSION": {
       "default": "12.8"

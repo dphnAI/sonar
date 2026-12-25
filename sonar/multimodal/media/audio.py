@@ -11,17 +11,13 @@ import pybase64
 import torch
 
 import sonar.envs as envs
-from sonar.exceptions import SonarValidationError
 from sonar.logger import init_logger
 from sonar.multimodal.audio import resample_audio_pyav
 from sonar.utils.import_utils import PlaceholderModule
 from sonar.utils.math_utils import cdiv
 from sonar.utils.mem_constants import MiB_bytes
 from sonar.utils.serial_utils import tensor2base64
-from sonar.utils.sparse_utils import (
-    check_sparse_tensor_invariants_threadsafe,
-    safe_to_dense,
-)
+from sonar.utils.sparse_utils import load_torch_payload
 
 from .base import MediaDecodedBudget, MediaIO
 
@@ -79,6 +75,32 @@ _DURATION_GUARD_MARGIN_S = 1.0
 # Largest Vorbis block size in native-rate samples
 _VORBIS_MAX_BLOCK_SAMPLES = 8192
 
+_CORRUPT_AUDIO_MSG = (
+    "Invalid or corrupted audio data. Ensure the input is a valid "
+    "audio or video file (e.g. a complete WAV, MP3, or MP4)."
+)
+
+
+class _CorruptAudioError(ValueError):
+    """torchcodec could not open or decode the input.
+
+    Kept distinct from the duration/memory guard ValueErrors so that
+    `load_audio(backend="auto")` can retry with soundfile, whose decoders
+    (e.g. mpg123 for MP3) resync past bad frames that FFmpeg aborts on.
+    """
+
+
+def _normalize_decode_limits(
+    max_duration_s: float | None,
+    max_decode_bytes: int | None,
+) -> tuple[float | None, int | None]:
+    """Treat documented zero-valued audio decode limits as disabled."""
+    if max_duration_s == 0:
+        max_duration_s = None
+    if max_decode_bytes == 0:
+        max_decode_bytes = None
+    return max_duration_s, max_decode_bytes
+
 
 def load_audio_pyav(
     path: BytesIO | Path | str,
@@ -111,6 +133,8 @@ def load_audio_pyav(
         NumPy array and *sample_rate* is the native sample rate in Hz.
 
     """
+    max_duration_s, max_decode_bytes = _normalize_decode_limits(max_duration_s, max_decode_bytes)
+
     try:
         container = av.open(path)
     except av.error.FFmpegError as e:
@@ -167,6 +191,10 @@ def load_audio_pyav(
                         chunks.append(arr)
                 else:
                     arr = frame.to_ndarray()
+                    if not frame.format.is_planar:
+                        # Packed frames are (1, samples * channels) with
+                        # interleaved channels; deinterleave to (channels, samples).
+                        arr = arr.reshape(-1, frame.layout.nb_channels).T
                     total_samples += arr.shape[-1]
                     total_decode_bytes += arr.nbytes
                     chunks.append(arr)
@@ -213,6 +241,8 @@ def load_audio_soundfile(
     max_decode_bytes: int | None = None,
 ) -> tuple[np.ndarray, int]:
     """Load audio via soundfile."""
+    max_duration_s, max_decode_bytes = _normalize_decode_limits(max_duration_s, max_decode_bytes)
+
     with soundfile.SoundFile(path) as f:
         native_sr = f.samplerate
         if max_duration_s is not None:
@@ -279,6 +309,8 @@ def load_audio_torchcodec(
         sample rate in Hz.
 
     """
+    max_duration_s, max_decode_bytes = _normalize_decode_limits(max_duration_s, max_decode_bytes)
+
     if AudioDecoder is None:
         # Unify "torchcodec not installed" and "system ffmpeg missing" into
         # ImportError so `load_audio(backend="auto")` falls back cleanly.
@@ -298,10 +330,7 @@ def load_audio_torchcodec(
         # than at import. Treat that as backend-unavailable, not bad input.
         if "Could not load libtorchcodec" in str(e):
             raise ImportError(_TORCHCODEC_UNAVAILABLE_MSG) from e
-        raise ValueError(
-            "Invalid or corrupted audio data. Ensure the input is a valid "
-            "audio or video file (e.g. a complete WAV, MP3, or MP4)."
-        ) from e
+        raise _CorruptAudioError(_CORRUPT_AUDIO_MSG) from e
 
     # Pre-check the memory budget from container metadata so an obviously
     # oversized stream is rejected before allocating the PCM buffer. Metadata
@@ -347,10 +376,7 @@ def load_audio_torchcodec(
         else:
             samples = decoder.get_samples_played_in_range(0.0, max_duration_s + _DURATION_GUARD_MARGIN_S)
     except RuntimeError as e:
-        raise ValueError(
-            "Invalid or corrupted audio data. Ensure the input is a valid "
-            "audio or video file (e.g. a complete WAV, MP3, or MP4)."
-        ) from e
+        raise _CorruptAudioError(_CORRUPT_AUDIO_MSG) from e
 
     # FFmpeg < 5.0 misses Ogg end_trimming, leaving up to one Vorbis block of
     # padding at the tail; we need to trim for valid audio length.
@@ -391,8 +417,9 @@ def load_audio_torchcodec(
 
     if mono and audio.ndim > 1:
         # Same reduction as load_audio_pyav, so both backends agree at the
-        # native sample rate, which is what AudioMediaIO requests.
-        audio = np.mean(audio, axis=0)
+        # native sample rate, which is what AudioMediaIO requests. The mean
+        # over a single channel is that channel, so skip the pass over it.
+        audio = audio[0] if audio.shape[0] == 1 else np.mean(audio, axis=0)
 
     return audio, out_sr
 
@@ -424,7 +451,8 @@ def load_audio(
             many bytes.
         backend: One of `AUDIO_BACKENDS`. `None` (default) selects
             `"auto"`, which tries torchcodec, then falls back to the
-            soundfile → PyAV chain; the other values select a single
+            soundfile → PyAV chain (only to soundfile if torchcodec fails
+            to decode the input); the other values select a single
             backend with no fallback.
 
     """
@@ -442,10 +470,12 @@ def load_audio(
         )
 
     # "auto": torchcodec → soundfile → PyAV, each called by its bare name so
-    # monkeypatched tests take effect. Only ImportError (or, for soundfile, an
-    # unsupported-format error) defers to the next backend; anything else raises.
+    # monkeypatched tests take effect. ImportError (or, for soundfile, an
+    # unsupported-format error) defers to the next backend, and a torchcodec
+    # decode failure defers to soundfile only; anything else raises.
     if isinstance(path, BytesIO):
         path.seek(0)
+    torchcodec_error: _CorruptAudioError | None = None
     try:
         return load_audio_torchcodec(
             path,
@@ -455,8 +485,11 @@ def load_audio(
             max_decode_bytes=max_decode_bytes,
         )
     except ImportError as exc:
-        # Decode errors don't defer: FFmpeg-based PyAV would fail the same way.
         logger.warning("torchcodec unavailable (%r); falling back to soundfile/PyAV.", exc)
+    except _CorruptAudioError as exc:
+        # libsndfile does not use FFmpeg, so it may still decode this input;
+        # FFmpeg-based PyAV would fail the same way and is skipped below.
+        torchcodec_error = exc
 
     if isinstance(path, BytesIO):
         path.seek(0)
@@ -473,8 +506,12 @@ def load_audio(
         # ImportError — i.e. soundfile is a real module — so evaluating
         # ``soundfile.LibsndfileError`` here is safe even when soundfile is a
         # PlaceholderModule (which would make that attribute access raise).
+        if torchcodec_error is not None:
+            raise torchcodec_error from torchcodec_error.__cause__
         logger.error("Failed to load audio via soundfile: %r", exc)
     except soundfile.LibsndfileError as exc:
+        if torchcodec_error is not None:
+            raise torchcodec_error from torchcodec_error.__cause__
         # libsndfile covers fewer containers than FFmpeg, so defer only on a
         # format-detection failure; re-raise anything else (e.g. corrupt but
         # recognised) since PyAV would hit the same corruption.
@@ -506,8 +543,16 @@ class AudioMediaIO(MediaIO[tuple[npt.NDArray, float]]):
     error handling.
     """
 
-    def __init__(self, *, decoded_budget: MediaDecodedBudget | None = None, **kwargs) -> None:
-        super().__init__()
+    def __init__(
+        self,
+        *,
+        decoded_budget: MediaDecodedBudget | None = None,
+        max_filesize_mb: int | float | None = None,
+        **kwargs,
+    ) -> None:
+        super().__init__(
+            max_filesize_mb=(envs.SONAR_MAX_AUDIO_CLIP_FILESIZE_MB if max_filesize_mb is None else max_filesize_mb)
+        )
         self.decoded_budget = decoded_budget
 
         # Allow per-server override of the audio decoding backend, e.g.:
@@ -527,18 +572,6 @@ class AudioMediaIO(MediaIO[tuple[npt.NDArray, float]]):
         # for flexible control.
         self.kwargs = kwargs
 
-    def get_max_bytes(self) -> int:
-        return int(envs.SONAR_MAX_AUDIO_CLIP_FILESIZE_MB * MiB_bytes)
-
-    def _validate_encoded_size(self, size: int) -> None:
-        max_bytes = self.get_max_bytes()
-        if size > max_bytes:
-            raise SonarValidationError(
-                "Maximum file size exceeded",
-                parameter="audio_filesize_mb",
-                value=size / MiB_bytes,
-            )
-
     def load_bytes(self, data: bytes) -> tuple[npt.NDArray, float]:
         self._validate_encoded_size(len(data))
         return self._load_with_budget(BytesIO(data))
@@ -554,7 +587,27 @@ class AudioMediaIO(MediaIO[tuple[npt.NDArray, float]]):
                 backend=self.audio_backend,
             )
 
-        max_decode_bytes = envs.SONAR_MAX_AUDIO_DECODE_BYTES
+        max_audio_decode_bytes: int | None = envs.SONAR_MAX_AUDIO_DECODE_BYTES
+        if max_audio_decode_bytes == 0:
+            max_audio_decode_bytes = None
+
+        max_decode_bytes = max_audio_decode_bytes
+        if max_decode_bytes is None:
+            request_decode_limit = envs.SONAR_MAX_MEDIA_REQUEST_DECODE_BYTES
+            if request_decode_limit > 0:
+                # With the per-audio cap disabled, keep the request-level
+                # budget as the decoder's bound.
+                max_decode_bytes = request_decode_limit
+
+        if max_decode_bytes is None:
+            return load_audio(
+                source,
+                sr=None,
+                max_duration_s=envs.SONAR_MAX_AUDIO_DECODE_DURATION_S,
+                max_decode_bytes=None,
+                backend=self.audio_backend,
+            )
+
         reserved = budget.reserve(max_decode_bytes)
         decoded_bytes = 0
         try:
@@ -562,16 +615,25 @@ class AudioMediaIO(MediaIO[tuple[npt.NDArray, float]]):
                 audio = load_audio(
                     source,
                     sr=None,
+                    mono=False,
                     max_duration_s=envs.SONAR_MAX_AUDIO_DECODE_DURATION_S,
                     max_decode_bytes=reserved,
                     backend=self.audio_backend,
                 )
             except ValueError as exc:
-                if reserved < max_decode_bytes and "SONAR_MAX_AUDIO_DECODE_BYTES" in str(exc):
+                if (
+                    max_audio_decode_bytes is None or reserved < max_audio_decode_bytes
+                ) and "SONAR_MAX_AUDIO_DECODE_BYTES" in str(exc):
                     raise ValueError("Request decoded media exceeds SONAR_MAX_MEDIA_REQUEST_DECODE_BYTES.") from exc
                 raise
+            # Count the PCM the decoder allocated, before reducing channels:
+            # a multi-channel clip peaks at the channel count times the mono
+            # waveform the caller receives.
             decoded_bytes = audio[0].nbytes
-            return audio
+            waveform, sample_rate = audio
+            if waveform.ndim > 1:
+                waveform = np.mean(waveform, axis=tuple(range(waveform.ndim - 1)))
+            return waveform, sample_rate
         finally:
             budget.settle(reserved, decoded_bytes)
 
@@ -580,13 +642,7 @@ class AudioMediaIO(MediaIO[tuple[npt.NDArray, float]]):
         media_type: str,
         data: str,
     ) -> tuple[npt.NDArray, float]:
-        max_encoded_chars = 4 * ((self.get_max_bytes() + 2) // 3)
-        if len(data) > max_encoded_chars:
-            raise SonarValidationError(
-                "Maximum file size exceeded",
-                parameter="audio_filesize_mb",
-                value=(len(data) * 3 / 4) / MiB_bytes,
-            )
+        self._validate_base64_size(data)
         return self.load_bytes(pybase64.b64decode(data, validate=True))
 
     def load_file(self, filepath: Path) -> tuple[npt.NDArray, float]:
@@ -618,18 +674,13 @@ class AudioEmbeddingMediaIO(MediaIO[torch.Tensor]):
         super().__init__()
 
     def load_bytes(self, data: bytes) -> torch.Tensor:
-        buffer = BytesIO(data)
-        with check_sparse_tensor_invariants_threadsafe():
-            tensor = torch.load(buffer, weights_only=True)
-            return safe_to_dense(tensor, parameter="audio_embeds")
+        return load_torch_payload(data, parameter="audio_embeds")
 
     def load_base64(self, media_type: str, data: str) -> torch.Tensor:
         return self.load_bytes(pybase64.b64decode(data, validate=True))
 
     def load_file(self, filepath: Path) -> torch.Tensor:
-        with check_sparse_tensor_invariants_threadsafe():
-            tensor = torch.load(filepath, weights_only=True)
-            return safe_to_dense(tensor, parameter="audio_embeds")
+        return self.load_bytes(filepath.read_bytes())
 
     def encode_base64(self, media: torch.Tensor) -> str:
         return tensor2base64(media)

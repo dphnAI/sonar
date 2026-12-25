@@ -33,7 +33,6 @@ from sonar.logging_utils import lazy
 from sonar.platforms import current_platform
 from sonar.tracing import instrument, instrument_manual
 from sonar.utils.import_utils import resolve_obj_by_qualname
-from sonar.utils.torch_utils import is_torch_equal_or_newer
 
 from .caching import (
     SonarSerializableFunction,
@@ -60,53 +59,13 @@ from .passes.pass_manager import PostGradPassManager
 logger = init_logger(__name__)
 
 
-def make_copy_and_call(
-    sym_tensor_indices: list[int],
-    input_buffers: list[torch.Tensor | None],
-    callable_fn: Callable[..., Any],
-) -> Callable[..., Any]:
-    """Create a wrapper that copies inputs to static buffers before calling.
-
-    This is used for cudagraph input copying where we need to copy dynamic
-    tensors to static buffers before invoking the compiled graph.
-
-    Args:
-        sym_tensor_indices: Indices of tensors with symbolic shapes
-        input_buffers: List of static buffers (can contain None for lazy init)
-        callable_fn: The compiled function to call
-
-    Returns:
-        A wrapper function that copies inputs and calls the compiled function
-
-    """
-
-    def copy_and_call(*args: Any) -> Any:
-        list_args = list(args)
-        for i, index in enumerate(sym_tensor_indices):
-            runtime_tensor = list_args[index]
-            runtime_shape = runtime_tensor.shape[0]
-
-            # lazy initialization of buffer on first call
-            if input_buffers[i] is None:
-                input_buffers[i] = runtime_tensor.clone()
-
-            static_tensor = input_buffers[i][:runtime_shape]  # type: ignore[index]
-            static_tensor.copy_(runtime_tensor)
-            list_args[index] = static_tensor
-        return callable_fn(*list_args)
-
-    return copy_and_call
-
-
 def make_compiler(compilation_config: CompilationConfig, *, use_aot_compile: bool) -> CompilerInterface:
     assert not (use_aot_compile and envs.SONAR_USE_MEGA_AOT_ARTIFACT) or envs.SONAR_USE_STANDALONE_COMPILE, (
         "SONAR_USE_MEGA_AOT_ARTIFACT=1 requires SONAR_USE_STANDALONE_COMPILE=1"
     )
 
     if compilation_config.backend == "inductor":
-        # Use standalone compile only if requested, version is new enough,
-        # and the symbol actually exists in this PyTorch build.
-        if envs.SONAR_USE_STANDALONE_COMPILE and hasattr(torch._inductor, "standalone_compile"):
+        if envs.SONAR_USE_STANDALONE_COMPILE:
             logger.debug("Using InductorStandaloneAdaptor")
             return InductorStandaloneAdaptor(
                 compilation_config.compile_cache_save_format,
@@ -404,7 +363,7 @@ class StopCompiling(BaseException):
     pass
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(slots=True)
 class SplitItem:
     submod_name: str
     graph_id: int
@@ -585,14 +544,12 @@ def split_graph(graph: fx.GraphModule, splitting_ops: list[str]) -> tuple[fx.Gra
     # the semantics of the graph will change when we
     # have mutations in the graph
     with _use_lazy_graph_module(True):
-        has_tuple_return = is_torch_equal_or_newer("2.12.0.dev")
-        tuple_return_kwarg = {"tuple_return": True} if has_tuple_return else {}
         split_gm = torch.fx.passes.split_module.split_module(
             graph,
             None,
             lambda node: node_to_subgraph_id[node],
             keep_original_order=True,
-            **tuple_return_kwarg,
+            tuple_return=True,
         )
 
     outputs = []
@@ -852,9 +809,6 @@ class SonarBackend:
     # the stiching graph module for all the piecewise graphs
     split_gm: fx.GraphModule
     piecewise_graphs: list[SplitItem]
-    returned_callable: Callable[..., Any]
-    # Inductor passes to run on the graph pre-defunctionalization
-    post_grad_passes: Sequence[Callable[..., Any]]
     compiler_manager: CompilerManager
     # Copy of CompilationConfig.inductor_compile_config +
     # an entry for PostGradPassManager
@@ -1273,50 +1227,13 @@ class SonarBackend:
         submod_callables = {name: getattr(self.split_gm, name) for name, _ in self.split_gm.named_children()}
         runtime_callable = compile_execution_fn(execution_code, submod_callables, submod_names, consts)
 
-        if (
-            self.compilation_config.cudagraph_mode == CUDAGraphMode.NONE
-            or not self.compilation_config.cudagraph_copy_inputs
-        ):
-            return SonarSerializableFunction(
-                graph_to_serialize,
-                example_inputs,
-                self.prefix,
-                runtime_callable,
-                is_encoder=self.is_encoder,
-                sonar_backend=self,
-                execution_code=execution_code,
-                submod_names=submod_names,
-                consts=consts,
-            )
-
-        # index of tensors that have symbolic shapes (batch size)
-        # for weights and static buffers, they will have concrete shapes.
-        # symbolic shape only happens for input tensors.
-        from torch.fx.experimental.symbolic_shapes import is_symbolic
-
-        sym_tensor_indices = [
-            i
-            for i, x in enumerate(fake_args)
-            if isinstance(x, torch._subclasses.fake_tensor.FakeTensor) and any(is_symbolic(d) for d in x.size())
-        ]
-
-        # compiler managed cudagraph input buffers
-        # we assume the first run with symbolic shapes
-        # has the maximum size among all the tensors
-        copy_and_call = make_copy_and_call(
-            sym_tensor_indices,
-            [example_inputs[x].clone() for x in sym_tensor_indices],
-            runtime_callable,
-        )
-
         return SonarSerializableFunction(
             graph_to_serialize,
             example_inputs,
             self.prefix,
-            copy_and_call,
+            runtime_callable,
             is_encoder=self.is_encoder,
             sonar_backend=self,
-            sym_tensor_indices=sym_tensor_indices,
             execution_code=execution_code,
             submod_names=submod_names,
             consts=consts,

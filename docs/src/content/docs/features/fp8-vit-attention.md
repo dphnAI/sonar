@@ -16,7 +16,9 @@ vision encoder.
 
 Use one of these configurations:
 
-- NVIDIA Blackwell: FlashInfer cuDNN attention with cuDNN 9.17.1 or newer.
+- NVIDIA data-center Blackwell (SM100/SM103): FlashInfer cuDNN attention with
+  cuDNN 9.17.1 or newer. SM12x, including DGX Spark GB10, has no cuDNN FP8
+  SDPA engine and cannot use this path.
 - AMD MI300 or MI350: AITER with
   `flash_attn_varlen_fp8_pertensor_func`. This corresponds to `gfx942` and
   `gfx950`.
@@ -29,12 +31,12 @@ Select the backend for your platform.
 
 ```sh
 # NVIDIA
-sonar run "$MODEL" \
+sonar serve "$MODEL" \
   --mm-encoder-attn-backend FLASHINFER \
   --mm-encoder-attn-dtype fp8
 
 # AMD ROCm
-sonar run "$MODEL" \
+sonar serve "$MODEL" \
   --mm-encoder-attn-backend ROCM_AITER_FA \
   --mm-encoder-attn-dtype fp8
 ```
@@ -67,7 +69,7 @@ calibration data.
 Load the saved scales when you start the server.
 
 ```sh
-sonar run "$MODEL" \
+sonar serve "$MODEL" \
   --mm-encoder-attn-backend "$MM_ATTN_BACKEND" \
   --mm-encoder-attn-dtype fp8 \
   --mm-encoder-fp8-scale-path /path/to/scales.json

@@ -283,23 +283,8 @@ class _TrtLlmLoRAExpertsBase(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
             )
             return
 
-        # The LoRA tile-config heuristic unpacks w1/w2 as standard 3D MoE
-        # weights, but FlashInfer stores shuffled 4D BlockMajorK weights.
-        # add_lora_w13/add_lora_w2 only read .shape from w1/w2, so pass
-        # zero-storage meta tensors carrying the logical 3D shapes.
-        w1_cfg = torch.empty(
-            (self.local_num_experts, 2 * intermediate_size, K),
-            device="meta",
-            dtype=torch.bfloat16,
-        )
-        w2_cfg = torch.empty(
-            (self.local_num_experts, K, intermediate_size),
-            device="meta",
-            dtype=torch.bfloat16,
-        )
-
-        # Zero-filled because under EP, non-local (token, top_k) slots must
-        # stay 0 so they contribute no bias when fed to FlashInfer.
+        # zeros (not empty): under EP the punica expand kernel only writes
+        # slots whose expert is local to this rank; the kernel skips the rest.
         gemm1_lora_delta = torch.zeros(
             num_tokens,
             top_k,
@@ -325,8 +310,6 @@ class _TrtLlmLoRAExpertsBase(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
             topk_ids=topk_ids,
             topk_weights=topk_weights,
             expert_map=expert_map,
-            w1=w1_cfg,
-            w2=w2_cfg,
             num_tokens=num_tokens,
             top_k_num=top_k,
             add_inputs=False,
@@ -382,8 +365,6 @@ class _TrtLlmLoRAExpertsBase(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
             num_tokens_post_padded_lora=num_tokens_post_padded_lora,
             token_lora_mapping=token_lora_mapping,
             num_tokens=num_tokens,
-            w1=w1_cfg,
-            w2=w2_cfg,
             top_k_num=top_k,
             add_inputs=False,
         )
@@ -560,6 +541,10 @@ class TrtLlmMxfp4LoRAExperts(_TrtLlmLoRAExpertsBase, TrtLlmMxfp4ExpertsBase):
         # gemm1_alpha / gemm1_beta / gemm1_clamp_limit, hidden_dim_unpadded.
         TrtLlmMxfp4ExpertsBase.__init__(self, moe_config, quant_config)
         self._w13_bias_up_gate_index = None if self.w1_bias is None else self._bias_up_gate_index(self.w1_bias)
+
+    @staticmethod
+    def _supports_expert_bias() -> bool:
+        return True
 
     @staticmethod
     def _supports_quant_scheme(

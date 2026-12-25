@@ -7,8 +7,8 @@ from abc import ABC, abstractmethod
 import torch
 
 from sonar.config import SonarConfig
-from sonar.v1.attention.backend import AttentionBackend, AttentionImpl
-from sonar.v1.kv_cache_interface import KVCacheSpec
+from sonar.v1.attention.backend import AttentionBackend, AttentionImplBase
+from sonar.v1.kv_cache_interface import KVCacheLayerConfig
 
 
 class AttentionLayerBase(ABC):
@@ -19,7 +19,7 @@ class AttentionLayerBase(ABC):
     from different layer types.
     """
 
-    impl: "AttentionImpl"
+    impl: AttentionImplBase
     # Set by the speculator on its draft model's layers.
     is_draft_layer: bool = False
     # Name of the layer whose KV cache this layer reads instead of owning one.
@@ -39,8 +39,8 @@ class AttentionLayerBase(ABC):
         pass
 
     @abstractmethod
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec | None:
-        """Get the KV cache spec for this layer.
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig | None:
+        """Get the KV cache config for this layer.
         May be None if the layer does not need KV cache.
         """
         pass

@@ -6,7 +6,8 @@ import copy
 import gc
 import os
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import AbstractContextManager, ExitStack, contextmanager, nullcontext
 from datetime import timedelta
 from fnmatch import filter as fnmatch_filter
@@ -49,7 +50,6 @@ from sonar.distributed.kv_transfer.kv_connector.v1.base import (
     KVConnectorHandshakeMetadata,
 )
 from sonar.distributed.parallel_state import (
-    Handle,
     checkpoint_prepare_distributed_state,
     checkpoint_restore_distributed_state,
     get_pcp_group,
@@ -59,6 +59,7 @@ from sonar.distributed.parallel_state import (
     resume_device_comms,
     suspend_device_comms,
 )
+from sonar.distributed.pp_transport import PPTransport
 from sonar.distributed.utils import all_reduce_int
 from sonar.distributed.weight_transfer import (
     WeightTransferEngine,
@@ -71,15 +72,25 @@ from sonar.model_executor.layers.quantization.online.lm_head import (
     share_source_lm_heads,
 )
 from sonar.model_executor.model_loader import get_model_loader
-from sonar.model_executor.model_loader.reload.direct import direct_reload_enabled
-from sonar.model_executor.model_loader.weight_cache.utils import ExternalWeightCharges
-from sonar.model_executor.model_loader.weight_checksum import (
-    compute_tensor_digests,
-    zero_weights,
+from sonar.model_executor.model_loader.base_loader import (
+    BaseModelLoader,
+    get_bound_model_loader,
+    unbind_model_loader,
+)
+from sonar.model_executor.model_loader.reload.staging import mark_staging_thread
+from sonar.model_executor.model_loader.weight_checksum import WeightCheckerModel
+from sonar.model_executor.model_loader.weight_utils import (
+    release_checkpoint_page_cache,
 )
 from sonar.model_executor.warmup.kernel_warmup import kernel_warmup
 from sonar.multimodal.gpu_ipc_memory import reserve_mm_ipc_gpu_memory
 from sonar.platforms import current_platform
+from sonar.preload.model_share import (
+    ModelShareEngine,
+    abort_async_model_load,
+    wait_for_async_model_load,
+)
+from sonar.preload.utils import ExternalWeightCharges
 from sonar.profiler.wrapper import (
     create_graph_capture_profiler,
     create_worker_profiler,
@@ -87,7 +98,7 @@ from sonar.profiler.wrapper import (
 )
 from sonar.sequence import IntermediateTensors
 from sonar.tasks import SupportedTask
-from sonar.tracing import instrument
+from sonar.tracing import instrument, startup_timing
 from sonar.triton_utils import HAS_TRITON
 from sonar.utils.extensible_tensor import granule_size
 from sonar.utils.flashinfer import warn_if_flashinfer_kernels_missing
@@ -97,14 +108,20 @@ from sonar.utils.mem_constants import GiB_bytes
 from sonar.utils.mem_utils import (
     MemoryProfilingResult,
     MemorySnapshot,
+    PeakTracker,
+    active_peak_tracker,
     format_gib,
     memory_profiling,
 )
-from sonar.utils.torch_utils import set_random_seed, set_torch_threads_for_runtime
+from sonar.utils.torch_utils import (
+    current_stream,
+    set_random_seed,
+    set_torch_threads_for_runtime,
+)
 from sonar.utils.vmm_driver import vmm_unavailable_reason
 from sonar.v1.attention.backends.utils import record_kv_cache_layout
 from sonar.v1.core.sched.output import GrammarOutput, SchedulerOutput
-from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheSpec
+from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheLayerConfig
 from sonar.v1.outputs import (
     AsyncModelRunnerOutput,
     DraftTokenIds,
@@ -124,20 +141,40 @@ from sonar.v1.worker.extensible_kv_cache import (
     pad_kv_cache_segments,
     registers_kv_cache_memory,
 )
+from sonar.v1.worker.iteration_timing import (
+    finish_iteration_timing,
+    make_iteration_timer,
+    start_iteration_timing,
+    time_dummy_batch,
+)
 from sonar.v1.worker.sentinel.gpu_worker_sentinel import WorkerSentinel
 from sonar.v1.worker.startup_plan import (
     maybe_apply_startup_plan,
     maybe_save_startup_plan,
 )
+from sonar.v1.worker.weight_checker import (
+    compute_worker_weight_checksums,
+    reset_worker_weights,
+    weight_checker_conflict,
+)
 from sonar.v1.worker.worker_base import CompilationTimes, WorkerBase
-from sonar.v1.worker.workspace import init_workspace_manager
+from sonar.v1.worker.workspace import current_workspace_manager, init_workspace_manager
 
 from ...model_executor.model_loader import TensorizerLoader
 from .gpu.cudagraph_utils import has_compiled_submodule
-from .gpu.warmup import run_kv_cache_sizing_warmup, warmup_kernels
+from .gpu.warmup import (
+    preserve_serving_state,
+    run_kv_cache_sizing_warmup,
+    warmup_kernels,
+)
 from .utils import request_memory
 
 logger = init_logger(__name__)
+
+
+def _bound_model_loader(model_runner: "GPUModelRunner") -> BaseModelLoader | None:
+    """The loader that loaded the runner's model, if it recorded itself."""
+    return get_bound_model_loader(getattr(model_runner, "model", None))
 
 
 def _min_across_ranks(value: int) -> int:
@@ -180,41 +217,8 @@ def maybe_rocm_profiling_fallback(profile_result: MemoryProfilingResult) -> int 
 
 if TYPE_CHECKING:
     from sonar.device_allocator.sleep_mode_backend import SleepModeBackend
-    from sonar.distributed.pp_transport import PPTransport
     from sonar.model_executor.model_loader.tensorizer import TensorizerConfig
     from sonar.v1.worker.gpu.model_runner import GPUModelRunner
-
-
-class AsyncIntermediateTensors(IntermediateTensors):
-    """IntermediateTensors with lazy comm synchronization"""
-
-    def __init__(
-        self,
-        tensors: dict[str, torch.Tensor],
-        comm_handles: list[Handle] | None = None,
-        comm_postprocess: list[Callable[[], None]] | None = None,
-    ) -> None:
-        super().__init__(tensors)
-        self._comm_handles = comm_handles
-        self._comm_postprocess = comm_postprocess
-        self._comm_waited = False
-
-    def wait_for_comm(self) -> None:
-        if self._comm_waited:
-            return
-        if self._comm_handles:
-            for handle in self._comm_handles:
-                handle.wait()
-        if self._comm_postprocess:
-            for fn in self._comm_postprocess:
-                fn()
-        self._comm_waited = True
-
-    def __getattribute__(self, name: str):
-        # ensure `.tensors` is ready before use
-        if name == "tensors" and not object.__getattribute__(self, "_comm_waited"):
-            object.__getattribute__(self, "wait_for_comm")()
-        return object.__getattribute__(self, name)
 
 
 # Above PyTorch's 20 MiB segment for 1-10 MiB requests: at 20 a freed segment
@@ -231,8 +235,8 @@ class Worker(WorkerBase):
         distributed_init_method: str,
         is_driver_worker: bool = False,
     ):
-        if not HAS_TRITON and not current_platform.uses_standalone_cpu_model_runner():
-            raise ValueError("Sonar's model runner requires Triton.")
+        startup_timing.start(rank)
+        self._validate_triton()
 
         super().__init__(
             sonar_config=sonar_config,
@@ -242,15 +246,12 @@ class Worker(WorkerBase):
             is_driver_worker=is_driver_worker,
         )
         self._external_weight_charges = ExternalWeightCharges()
-        self.kv_cache_transient_bytes_before_tuning = 0
 
         # configure float32 matmul precision according to Sonar env.
         precision = envs.SONAR_FLOAT32_MATMUL_PRECISION
         torch.set_float32_matmul_precision(precision)
 
-        from sonar.distributed.elastic_ep.elastic_execute import ElasticEPScalingExecutor
-
-        self.elastic_ep_executor = ElasticEPScalingExecutor(self)
+        self.elastic_ep_executor = self._make_elastic_ep_executor()
         self.worker_sentinel: WorkerSentinel | None = None
         if self.parallel_config.enable_fault_tolerance:
             self.worker_sentinel = WorkerSentinel(worker=self)
@@ -262,6 +263,9 @@ class Worker(WorkerBase):
         # Update targets (is_draft) whose weights may be incomplete.
         self._incomplete_weight_updates: set[bool] = set()
         self._weight_update_is_draft = False
+        # `stage_weights` runs on one background thread; the latest call wins.
+        self._staging_executor: ThreadPoolExecutor | None = None
+        self._staging_future: Future | None = None
         # Set by the engine while a pause has emptied the KV cache.
         self._kv_cache_reclaimable = False
         # Keeps the KV cache lent to the active weight update until it ends.
@@ -272,17 +276,33 @@ class Worker(WorkerBase):
         # so we have all the information needed for proper trace naming.
         self.profiler: Any | None = None
         self.profiler_config = sonar_config.profiler_config
-        validate_worker_profiler_config(self.profiler_config)
+        self._validate_profiler_config()
 
         self._b12x_session = None
 
-        # Device handles of the previous step's PP intermediate-tensor send.
-        self._pp_send_work: list[Handle] = []
-        # Chosen by SONAR_PP_TRANSPORT in load_model; None sends over NCCL.
+        # Chosen by SONAR_PP_TRANSPORT in load_model; None without PP.
         self._pp_transport: PPTransport | None = None
 
         # Resolved lazily on first sleep/wake; persists worker-process state.
         self._sleep_mode_backend: SleepModeBackend | None = None
+
+        # Set on the worker that times engine iterations.
+        self.iteration_timer = make_iteration_timer(sonar_config, rank)
+        self.model_share_engine: ModelShareEngine | None = None
+
+    def _validate_triton(self) -> None:
+        """Validate Triton availability for the runner used by this worker."""
+        if not HAS_TRITON and not current_platform.uses_standalone_cpu_model_runner():
+            raise ValueError("Sonar's model runner requires Triton.")
+
+    def _validate_profiler_config(self) -> None:
+        validate_worker_profiler_config(self.profiler_config)
+
+    def _make_elastic_ep_executor(self):
+        """Construct elastic EP lazily so platform workers can opt out."""
+        from sonar.distributed.elastic_ep.elastic_execute import ElasticEPScalingExecutor
+
+        return ElasticEPScalingExecutor(self)
 
     @property
     def sleep_mode_backend(self) -> "SleepModeBackend":
@@ -323,13 +343,21 @@ class Worker(WorkerBase):
         if draft_names and not any(fnmatch_filter(draft_names, p) for p in patterns):
             logger.warning_once(
                 "Level 2 sleep discards draft model weights; reload_weights "
-                "restores only the target. Unless the draft is updated "
+                "restores only a draft stored in the target's checkpoint "
+                "(e.g. MTP). Unless the draft is updated "
                 "separately, set --sleep-preserve-parameter-names 'draft.*' "
                 "to keep them."
             )
         return set(storage.values()) - preserved
 
     def sleep(self, level: int = 1) -> None:
+        aux_connector = getattr(self.model_runner, "aux_output_connector", None)
+        if aux_connector is not None:
+            aux_connector.flush()
+
+        if loader := _bound_model_loader(self.model_runner):
+            loader.on_sleep(level)
+
         torch.accelerator.synchronize()
         free_bytes_before_sleep = torch.accelerator.get_memory_info()[0]
         # Level 2 keeps everything the weight update doesn't rewrite.
@@ -377,6 +405,9 @@ class Worker(WorkerBase):
 
         self.synchronize_device()
 
+        if loader := _bound_model_loader(self.model_runner):
+            loader.on_wake_up(tags)
+
     def discard(self, tags: tuple[str, ...]) -> None:
         if has_kv_transfer_group() and "kv_cache" in tags:
             get_kv_transfer_group().unregister_kv_caches()
@@ -387,28 +418,37 @@ class Worker(WorkerBase):
         self.sleep_mode_backend.discard(tags)
 
     def checkpoint_prepare(self) -> None:
+        aux_connector = getattr(self.model_runner, "aux_output_connector", None)
+        if aux_connector is not None:
+            aux_connector.flush()
+        # Connectors are created after the communicators, so release them first.
+        if has_kv_transfer_group():
+            get_kv_transfer_group().checkpoint_prepare()
         checkpoint_prepare_distributed_state()
 
-    def checkpoint_restore(self) -> None:
+    def checkpoint_restore(self, kv_engine_id: str | None = None) -> None:
+        if kv_engine_id is not None:
+            assert self.sonar_config.kv_transfer_config is not None
+            self.sonar_config.kv_transfer_config.engine_id = kv_engine_id
         checkpoint_restore_distributed_state()
+        if has_kv_transfer_group():
+            get_kv_transfer_group().checkpoint_restore()
 
-    def _weight_checksum_prefix(self) -> str:
-        # data_parallel_rank is 0 in dense workers; only the index is unique.
-        dp = self.parallel_config.data_parallel_index
-        pp = get_pp_group().rank_in_group
-        pcp = get_pcp_group().rank_in_group
-        tp = get_tp_group().rank_in_group
-        return f"dp{dp}:pp{pp}:pcp{pcp}:tp{tp}:"
+    def weight_checker_conflict(self, model: WeightCheckerModel, reset: bool) -> str | None:
+        return weight_checker_conflict(self, model, reset)
 
-    def compute_weight_checksums(self) -> dict[str, str]:
-        prefix = self._weight_checksum_prefix()
-        digests = compute_tensor_digests(self.model_runner.get_model())
-        return {prefix + name: digest for name, digest in digests.items()}
+    def compute_weight_checksums(self, model: WeightCheckerModel = "target") -> dict[str, str]:
+        return compute_worker_weight_checksums(self, model)
 
-    def reset_weights(self) -> None:
-        zero_weights(self.model_runner.get_model())
+    def reset_weights(self, model: WeightCheckerModel = "target") -> None:
+        reset_worker_weights(self, model)
 
     def _maybe_get_memory_pool_context(self, tag: str) -> AbstractContextManager:
+        if tag == "kv_cache" and self.sonar_config.cache_config.kv_cache_host_pinned:
+            self._check_host_pinned_kv_cache()
+            # The KV cache is registered host memory, outside any pool.
+            return nullcontext()
+
         if current_platform.is_cuda_alike() and not self.sonar_config.model_config.enable_cumem_allocator:
             return nullcontext()
 
@@ -419,6 +459,34 @@ class Worker(WorkerBase):
             return nullcontext()
 
         return get_mem_allocator_instance().use_memory_pool(tag=tag)
+
+    def _check_host_pinned_kv_cache(self) -> None:
+        """See CacheConfig.kv_cache_host_pinned. Integrated (unified-memory)
+        GPUs only: on every other part the GPU has its own memory, and the KV
+        cache belongs there."""
+        if not (current_platform.is_cuda() and current_platform.is_integrated_gpu(self.local_rank)):
+            raise ValueError(
+                "kv_cache_host_pinned is only supported on integrated "
+                "(unified-memory) GPUs such as GB10 / DGX Spark or Thor, whose "
+                "device memory the NIC cannot register for RDMA."
+            )
+        if self.sonar_config.model_config.enable_sleep_mode:
+            # The host mapping cannot be released while keeping the virtual
+            # address that the KV views and captured CUDA graphs point to.
+            raise ValueError("kv_cache_host_pinned is not supported with enable_sleep_mode.")
+        kv_transfer_config = self.sonar_config.kv_transfer_config
+        if kv_transfer_config is None or kv_transfer_config.kv_connector is None:
+            # It only speeds up KV transfers; without them decode just pays the
+            # cost of host memory (7-10% TPOT at long contexts on GB10).
+            raise ValueError(
+                "kv_cache_host_pinned only speeds up KV transfers and needs a KV connector (kv_transfer_config)."
+            )
+        if kv_transfer_config is not None and kv_transfer_config.kv_buffer_device == "cpu":
+            # The KV cache is already in host memory: a host staging buffer
+            # would only add a copy, and the deferred block release needs CUDA.
+            raise ValueError("kv_cache_host_pinned is not supported with kv_buffer_device='cpu'.")
+        if self.sonar_config.attention_config.hisparse_config is not None:
+            raise ValueError("kv_cache_host_pinned is not supported with HiSparse.")
 
     @contextmanager
     def _scoped_allocator_max_split(self, max_split_size_mb: int):
@@ -458,7 +526,10 @@ class Worker(WorkerBase):
             if assigned_physical_gpu_ids is not None:
                 from sonar.platforms.interface import set_assigned_physical_gpu_ids
 
-                set_assigned_physical_gpu_ids(assigned_physical_gpu_ids)
+                set_assigned_physical_gpu_ids(
+                    assigned_physical_gpu_ids,
+                    parallel_config.assigned_visible_device_ids,
+                )
                 assert self.local_rank < len(assigned_physical_gpu_ids), (
                     f"local_rank {self.local_rank} is out of bounds for "
                     f"assigned_physical_gpu_ids {assigned_physical_gpu_ids}"
@@ -481,6 +552,8 @@ class Worker(WorkerBase):
                         f"({len(assigned_physical_gpu_ids)})"
                     )
             else:
+                # Before initialization, unnamed MIG devices count as one GPU.
+                torch.cuda.init()
                 assert self.local_rank < torch.accelerator.device_count(), (
                     f"DP adjusted local rank {self.local_rank} is out of "
                     f"bounds for {torch.accelerator.device_count()} devices."
@@ -489,6 +562,9 @@ class Worker(WorkerBase):
             visible_device_index = current_platform.logical_device_id_to_visible_device_id(self.local_rank)
             self.device = torch.device(f"cuda:{visible_device_index}")
             torch.accelerator.set_device_index(self.device)
+            # Move to the dedicated per-process stream before any work, so streams
+            # cached later (e.g. main_stream) are the one the model runs on.
+            current_stream()
 
             current_platform.check_if_supports_dtype(self.model_config.dtype)
 
@@ -532,8 +608,13 @@ class Worker(WorkerBase):
             torch.nn.functional.linear(x, x, x[0])
             del x
 
+            # Collect garbage, then freeze the startup heap so that later gc.collect()
+            # calls (weight loading, memory profiling, KV cache sizing) skip it. It is
+            # unfrozen by the first CUDA graph capture, or at the latest by
+            # compile_or_warm_up_model, which then refreezes the final heap.
+            freeze_gc_heap()
+
             # Now take memory snapshot after NCCL is initialized
-            gc.collect()
             torch.accelerator.empty_cache()
 
             # Weights from external model loader process
@@ -558,7 +639,10 @@ class Worker(WorkerBase):
     def _init_workspace_and_model_runner(self) -> None:
         """Set up the workspace manager, build the model runner, report usage."""
         # DSpark target and draft CUDA graphs retain workspace views concurrently.
-        num_ubatches = 2 if self.sonar_config.parallel_config.enable_dbo else 1
+        pc = self.sonar_config.parallel_config
+        # all-reduce-overlap runs both microbatches on one stream: one workspace set.
+        per_ubatch = pc.enable_dbo and pc.dbo_schedule != "all-reduce-overlap"
+        num_ubatches = 2 if per_ubatch else 1
         init_workspace_manager(
             self.device,
             num_ubatches,
@@ -589,13 +673,37 @@ class Worker(WorkerBase):
     # FIXME(youkaichao & ywang96): Use TorchDispatchMode instead of memory pool
     # to hijack tensor allocation.
     def load_model(self, *, load_dummy_weights: bool = False) -> None:
-        with (
-            self._maybe_get_memory_pool_context(tag="weights"),
-            set_current_sonar_config(self.sonar_config),
-            self._scoped_allocator_max_split(max_split_size_mb=_MAX_SPLIT_SIZE_MB),
-            self._external_weight_charges.track(),
-        ):
-            self.model_runner.load_model(load_dummy_weights=load_dummy_weights)
+        @contextmanager
+        def weights_allocation_context():
+            with (
+                self._maybe_get_memory_pool_context(tag="weights"),
+                self._scoped_allocator_max_split(max_split_size_mb=_MAX_SPLIT_SIZE_MB),
+                self._external_weight_charges.track(),
+            ):
+                yield
+
+        # Fingerprint before loading: model init and process_weights_after_loading
+        # may mutate cache_config or hf_config.quantization_config.
+        if not load_dummy_weights and self.sonar_config.model_share_config is not None:
+            self.model_share_engine = ModelShareEngine.from_config(
+                self.sonar_config,
+                export=self.sonar_config.model_share_config.export,
+            )
+            self.model_share_engine.pull_before_load()
+
+        with set_current_sonar_config(self.sonar_config):
+            self.model_runner.load_model(
+                load_dummy_weights=load_dummy_weights,
+                weights_allocation_context=weights_allocation_context(),
+                runtime_allocation_context=self._maybe_get_memory_pool_context(tag="runtime"),
+            )
+
+        if self.sonar_config.load_config.release_weight_page_cache and not load_dummy_weights:
+            # After the drafter too, which may read the same checkpoint files,
+            # and after every rank, so that a rank still loading keeps the
+            # pages it prefetched.
+            get_world_group().barrier()
+            release_checkpoint_page_cache()
 
         if self._external_weight_charges.fallback_bytes:
             self.requested_memory = self._resolve_requested_memory()
@@ -604,11 +712,15 @@ class Worker(WorkerBase):
                 format_gib(self.requested_memory),
             )
 
-        if envs.SONAR_PP_TRANSPORT != "nccl" and self._pp_transport is None:
+        if self._pp_transport is None:
             # After init_device, so memory profiling counts its buffers.
             from sonar.distributed.pp_transport import create_pp_transport
 
-            self._pp_transport = create_pp_transport(self.sonar_config, self.model_runner.intermediate_tensors)
+            self._pp_transport = create_pp_transport(
+                self.sonar_config,
+                self.model_runner.intermediate_tensors,
+                self.model_runner.pp_handler,
+            )
 
         if has_ec_transfer():
             get_ec_transfer().start_worker_services()
@@ -661,11 +773,20 @@ class Worker(WorkerBase):
         )
         with kv_cache_loan, set_current_sonar_config(self.sonar_config):
             self.model_runner.reload_weights(weights_iterator, weights_path, is_checkpoint_format)
+        if self.sonar_config.load_config.release_weight_page_cache:
+            # No barrier: a reload need not run on every rank of the world
+            # group, which spans engines under MoE data parallelism.
+            release_checkpoint_page_cache()
 
     def set_kv_cache_reclaimable(self, reclaimable: bool) -> None:
         """Whether the KV cache holds nothing to keep, so that a weight update
         may borrow its memory; see `EngineCore._set_kv_cache_reclaimable`."""
         self._kv_cache_reclaimable = reclaimable
+
+    def _reserve_dbo_workspaces(self) -> None:
+        # DBO runs the target model on lane 0. The DSpark draft runs outside
+        # the microbatch runner, so its lane only needs microbatch 0.
+        current_workspace_manager().reserve_ubatch_workspaces(lane=0)
 
     @torch.inference_mode()
     def determine_available_memory(self) -> int:
@@ -688,6 +809,7 @@ class Worker(WorkerBase):
             # max_num_batched_tokens
             with set_current_sonar_config(self.sonar_config):
                 profile_b12x_memory(self)
+                self._reserve_dbo_workspaces()
 
             msg = (
                 f"Initial free memory {format_gib(self.init_snapshot.free_memory)} "
@@ -726,6 +848,7 @@ class Worker(WorkerBase):
             set_current_sonar_config(self.sonar_config),
         ):
             profile_b12x_memory(self)
+            self._reserve_dbo_workspaces()
 
         # Profile CUDA graph memory if graphs will be captured. The runner
         # decides itself, since encoder graphs don't depend on cudagraph_mode.
@@ -758,6 +881,20 @@ class Worker(WorkerBase):
         else:
             profile_result.total_consumed = rocm_fallback
             profile_result.non_kv_cache_memory = profile_result.total_consumed + profile_result.transient_peak_headroom
+
+        if not self.cache_config.enable_extensible_kv_cache:
+            # The extensible KV cache measures the serving growth after warmup.
+            floor = current_platform.kv_cache_transient_reserve_bytes(self.sonar_config)
+            shortfall = floor - profile_result.transient_peak_headroom
+            if shortfall > 0:
+                logger.info_once(
+                    "KV cache sizing keeps %s GiB free for serving transients "
+                    "(platform floor; the profile run peaked at %s GiB)",
+                    format_gib(floor),
+                    format_gib(profile_result.transient_peak_headroom),
+                )
+                profile_result.transient_peak_headroom += shortfall
+                profile_result.non_kv_cache_memory += shortfall
 
         self.total_consumed = profile_result.total_consumed
         self.peak_activation_memory = profile_result.transient_peak_headroom + cudagraph_memory_estimate
@@ -833,7 +970,9 @@ class Worker(WorkerBase):
     ) -> dict[tuple[int, int], KVConnectorHandshakeMetadata] | None:
         """Get KV connector metadata from this worker if available.
 
-        Returned dict is keyed by `(pp_rank, tp_rank)`.
+        Returned dict is keyed by `(pp_rank, tp_rank)`. Under PCP without DCP,
+        the other PCP ranks hold copies of PCP rank 0's KV cache, so only PCP
+        rank 0 reports.
         """
         if not has_kv_transfer_group():
             return None
@@ -847,12 +986,16 @@ class Worker(WorkerBase):
         pp_rank = get_pp_group().rank_in_group
         tp_rank = get_tp_group().rank_in_group
         parallel_config = self.sonar_config.parallel_config
-        if parallel_config.prefill_context_parallel_size > 1 and parallel_config.decode_context_parallel_size > 1:
-            tp_rank += get_pcp_group().rank_in_group * parallel_config.tensor_parallel_size
+        if parallel_config.prefill_context_parallel_size > 1:
+            pcp_rank = get_pcp_group().rank_in_group
+            if parallel_config.decode_context_parallel_size > 1:
+                tp_rank += pcp_rank * parallel_config.tensor_parallel_size
+            elif pcp_rank > 0:
+                return None
         return {(pp_rank, tp_rank): metadata}
 
-    def get_kv_cache_spec(self) -> dict[str, KVCacheSpec]:
-        return self.model_runner.get_kv_cache_spec()
+    def get_kv_cache_layer_configs(self) -> dict[str, KVCacheLayerConfig]:
+        return self.model_runner.get_kv_cache_layer_configs()
 
     def update_max_model_len(self, max_model_len: int) -> None:
         """Update max_model_len after auto-fit to GPU memory.
@@ -943,18 +1086,6 @@ class Worker(WorkerBase):
         # Rebind final storage through the selection cache, not warmup-only defaults.
         run_b12x_preparation(self, stage="bind")
 
-    def get_simple_cpu_offload_num_cpu_blocks(self) -> int | None:
-        from sonar.distributed.kv_transfer.kv_connector.v1.simple_cpu_offload_connector import (  # noqa: E501
-            _find_simple_cpu_offload_connector,
-        )
-
-        if not has_kv_transfer_group():
-            return None
-        connector = _find_simple_cpu_offload_connector(get_kv_transfer_group())
-        if connector is None:
-            return None
-        return connector.get_aligned_num_cpu_blocks()
-
     def extensible_kv_cache_unsupported_reason(self) -> str | None:
         # Every rank must reach the same decision: one that keeps the feature
         # would wait in the block-count all-reduces for one that dropped it.
@@ -1002,8 +1133,9 @@ class Worker(WorkerBase):
             # Track the transient peak of the warmup steps themselves; they
             # reach shapes (spec-decode drafts, encoder batches) profiling
             # does not, and `measure_kv_cache_blocks` keeps that peak free.
-            # One-off autotuning is excluded by kernel_warmup.
-            torch.accelerator.reset_peak_memory_stats(self.device)
+            # One-off autotuning is excluded by kernel_warmup, and a compile
+            # by the tracker.
+            peak_tracker_token = active_peak_tracker.set(PeakTracker(self.device))
         warmup_sizes: list[int] = []
 
         if self.sonar_config.compilation_config.mode == CompilationMode.SONAR_COMPILE and has_compiled_submodule(
@@ -1042,6 +1174,9 @@ class Worker(WorkerBase):
             )
         self.model_runner.maybe_remove_all_loras(self.model_runner.lora_config)
 
+        if self.model_share_engine is not None:
+            self.model_share_engine.pull_before_warmup(self.model_runner.get_model())
+
         # Warmup and tune the kernels used during model execution before
         # cuda graph capture.
         kernel_warmup(self)
@@ -1052,29 +1187,31 @@ class Worker(WorkerBase):
             # A workspace resize after capture frees what the graphs point at.
             warmup_kernels(self.model_runner, self.execute_model, self.sample_tokens)
         if self.cache_config.enable_extensible_kv_cache:
-            run_kv_cache_sizing_warmup(self.model_runner, self.execute_model, self.sample_tokens)
-            # Measure before capture, whose persistent allocations would
-            # hide part of the peak from a later peak - current.
             kv_cache = self.model_runner.extensible_kv_cache
             assert kv_cache is not None
-            stats = torch.accelerator.memory_stats(self.device)
-            kv_cache.reserved_headroom_bytes = max(
-                kv_cache.reserved_headroom_bytes,
-                # kernel_warmup keeps FlashInfer autotuning out of this
-                # peak window; include what the steps before it reached.
-                getattr(self, "kv_cache_transient_bytes_before_tuning", 0),
-                stats.get("allocated_bytes.all.peak", 0) - stats.get("allocated_bytes.all.current", 0),
-            )
-            if not self.model_config.enforce_eager:
-                # Warmup's blocks hold garbage and capture addresses only the
-                # null block: release them so the graphs fit (encoder graphs
-                # can take GiBs). extend_kv_cache commits the size measured
-                # after capture.
-                kv_cache.commit(kv_cache.min_committed_blocks, shrink=True)
+            # The blocks warmup_kernels committed hold garbage and can take
+            # nearly all the memory warmup may commit: release them, so the
+            # sizing steps and capture run beside only the null block.
+            kv_cache.commit(kv_cache.min_committed_blocks, shrink=True)
+            # Blocks committed for the steps' prompts would take the memory they
+            # measure, so their KV goes to the null block.
+            with preserve_serving_state(self.model_runner):
+                run_kv_cache_sizing_warmup(self.model_runner, self.execute_model, self.sample_tokens)
+            # Measure before capture, whose persistent allocations would
+            # hide part of the peak from a later peak - current.
+            kv_cache.record_transient_peak()
+            active_peak_tracker.reset(peak_tracker_token)
+            # Sliding-window attention loads the null block under mask, where a
+            # NaN would still propagate: remap it to drop the steps' KV.
+            kv_cache.release_physical()
+            kv_cache.recommit()
 
         cuda_graph_memory_bytes = 0
         if not self.model_config.enforce_eager:
-            with self._get_cudagraph_capture_context():
+            with (
+                startup_timing.phase("CUDA graph capture"),
+                self._get_cudagraph_capture_context(),
+            ):
                 cuda_graph_memory_bytes = capture_b12x_model(self)
 
         # Compare actual vs estimated CUDA graph memory (if we did profiling)
@@ -1174,16 +1311,30 @@ class Worker(WorkerBase):
         if pcie_pull_comm is not None:
             pcie_pull_comm.validate_startup()
 
-        # All warmup is done — start monitoring for unexpected JIT
+        if current_platform.is_rocm():
+            from sonar._aiter_ops import rocm_aiter_ops
+
+            rocm_aiter_ops.log_untuned_gemm_shapes()
+
+        wait_for_async_model_load(self.model_runner.model)
+        startup_timing.dump()
+
+        if self.model_share_engine is not None:
+            self.model_share_engine.push_warmup_caches()
+            self.model_share_engine.share(self.model_runner.get_model())
+
+        # All warmup is done - start monitoring for unexpected JIT
         # compilations that would cause latency spikes during inference.
         self._maybe_activate_jit_monitor()
 
-        # Freeze the worker heap so the GC won't scan static objects
-        # (model weights, KV caches, CUDA graphs) during inference.
+        # Unfreeze and run GC (also frees cyclic garbage objects since init_device),
+        # then refreeze so that GC won't scan static objects (model weights, KV caches,
+        # CUDA graphs) during inference.
+        gc.unfreeze()
         freeze_gc_heap()
         maybe_attach_gc_debug_callback()
 
-        # Warmup / first-compile is done — activate the `SONAR_GPU_SYNC_CHECK`
+        # Warmup / first-compile is done - activate the `SONAR_GPU_SYNC_CHECK`
         # gate so subsequent `execute_model` / `sample_tokens` calls enforce it.
         enable_gpu_sync_check()
 
@@ -1244,16 +1395,17 @@ class Worker(WorkerBase):
     def get_draft_model(self) -> nn.Module | None:
         return self.model_runner.get_draft_model()
 
+    def has_resident_draft_config(self) -> bool:
+        spec = self.speculative_config
+        return spec is not None and spec.draft_model_config is not None and not spec.prefill_context_kv_only
+
+    def get_resident_draft_model(self) -> nn.Module | None:
+        return self.get_draft_model() if self.has_resident_draft_config() else None
+
     def supports_draft_weight_updates(self) -> bool:
         engine = self.weight_transfer_engine
-        speculative_config = self.speculative_config
         return (
-            engine is not None
-            and engine.supports_draft_weight_update
-            and self.model_runner.get_draft_model() is not None
-            and speculative_config is not None
-            and speculative_config.draft_model_config is not None
-            and not speculative_config.prefill_context_kv_only
+            engine is not None and engine.supports_draft_weight_update and self.get_resident_draft_model() is not None
         )
 
     def _set_draft_weight_update_target(self) -> None:
@@ -1332,9 +1484,9 @@ class Worker(WorkerBase):
                     "execute_",
                     str(total_scheduled_tokens),
                     "_context_",
-                    str(iteration_details.num_prefill_requests),
+                    str(iteration_details.num_ctx_requests),
                     "(sq",
-                    str(iteration_details.num_prefill_tokens),
+                    str(iteration_details.num_ctx_tokens),
                     "sk",
                     str(ctx_seq_len_sum),
                     "sqsq",
@@ -1342,9 +1494,9 @@ class Worker(WorkerBase):
                     "sqsk",
                     str(ctx_qk_compute),
                     ")_generation_",
-                    str(iteration_details.num_decode_requests),
+                    str(iteration_details.num_generation_requests),
                     "(sq",
-                    str(iteration_details.num_decode_tokens),
+                    str(iteration_details.num_generation_tokens),
                     "sk",
                     str(gen_seq_len_sum),
                     "sqsq",
@@ -1358,13 +1510,14 @@ class Worker(WorkerBase):
             annotation = "".join(
                 [
                     "execute_context_",
-                    str(iteration_details.num_prefill_requests),
+                    str(iteration_details.num_ctx_requests),
                     "(",
-                    str(iteration_details.num_prefill_tokens),
-                    ")_generation_",
-                    str(iteration_details.num_decode_requests),
+                    str(iteration_details.num_ctx_tokens),
+                    ")",
+                    "_generation_",
+                    str(iteration_details.num_generation_requests),
                     "(",
-                    str(iteration_details.num_decode_tokens),
+                    str(iteration_details.num_generation_tokens),
                     ")",
                 ]
             )
@@ -1372,33 +1525,24 @@ class Worker(WorkerBase):
 
     @torch.inference_mode()
     @with_gpu_sync_check
+    @finish_iteration_timing
     def sample_tokens(self, grammar_output: "GrammarOutput | None") -> ModelRunnerOutput | AsyncModelRunnerOutput:
         return self.model_runner.sample_tokens(grammar_output)
 
     @torch.inference_mode()
     @with_gpu_sync_check
+    @start_iteration_timing
     def execute_model(self, scheduler_output: "SchedulerOutput") -> ModelRunnerOutput | AsyncModelRunnerOutput | None:
         # Wait for the previous step's sends so this forward pass cannot
         # overwrite buffers they are still reading.
-        if self._pp_send_work:
-            for handle in self._pp_send_work:
-                handle.wait()
-            self._pp_send_work = []
+        if self._pp_transport is not None:
+            self._pp_transport.wait_sends()
 
         intermediate_tensors = None
         forward_pass = scheduler_output.total_num_scheduled_tokens > 0
-        if forward_pass and self._pp_transport and not get_pp_group().is_first_rank:
+        if forward_pass and not get_pp_group().is_first_rank:
+            assert self._pp_transport is not None
             intermediate_tensors = self._pp_transport.recv(get_pp_group())
-        elif forward_pass and not get_pp_group().is_first_rank:
-            tensor_dict, comm_handles, comm_postprocess = get_pp_group().irecv_tensor_dict(
-                all_gather_group=get_tp_group(),
-            )
-            assert tensor_dict is not None
-            intermediate_tensors = AsyncIntermediateTensors(
-                tensor_dict,
-                comm_handles=comm_handles,
-                comm_postprocess=comm_postprocess,
-            )
 
         with self.annotate_profile(scheduler_output):
             output = self.model_runner.execute_model(scheduler_output, intermediate_tensors)
@@ -1411,21 +1555,18 @@ class Worker(WorkerBase):
         parallel_config = self.sonar_config.parallel_config
         assert parallel_config.distributed_executor_backend != "external_launcher" and not get_pp_group().is_last_rank
 
-        if self._pp_transport is not None:
-            self._pp_transport.send(output.tensors, get_pp_group())
-        else:
-            # Non-blocking send of the intermediate tensors. The metadata handle
-            # is reaped lazily by the GroupCoordinator; the device handles are
-            # waited at the top of the next step.
-            handles = get_pp_group().isend_tensor_dict(
-                output.tensors,
-                all_gather_group=get_tp_group(),
-            )
-            self._pp_send_work = handles[1:]
+        assert self._pp_transport is not None
+        self._pp_transport.send(output.tensors, get_pp_group())
 
         if self.model_runner.is_pooling_model:
             return self.model_runner.pool()
         return None
+
+    def next_kv_transfer_poll_time(self) -> float | None:
+        return self.model_runner.kv_connector.next_poll_time()
+
+    def poll_kv_transfers(self) -> None:
+        self.model_runner.kv_connector.poll()
 
     def take_draft_token_ids(self) -> DraftTokenIds | None:
         return self.model_runner.take_draft_token_ids()
@@ -1494,13 +1635,32 @@ class Worker(WorkerBase):
         # Not cached: elastic EP rewrites parallel_config in place on reconfigure.
         return envs.SONAR_RANDOMIZE_DP_DUMMY_INPUTS and self.parallel_config.data_parallel_size > 1
 
+    @time_dummy_batch  # returns the iteration records that have completed
     def execute_dummy_batch(self) -> None:
         self.model_runner._dummy_run(
             self.model_runner.decode_query_len,
             uniform_decode=True,
             randomize_inputs=self.randomize_dummy_inputs,
             num_active_loras=0,
+            allow_skip_drafts=True,
         )
+
+    def probe_forward(self) -> str | None:
+        try:
+            # Not execute_dummy_batch: its timer drains the iteration records,
+            # which only the engine's own dummy batches report.
+            self.model_runner._dummy_run(
+                self.model_runner.decode_query_len,
+                uniform_decode=True,
+                num_active_loras=0,
+            )
+            self.synchronize_device()
+        except Exception as e:
+            logger.exception("Forward probe failed")
+            # The engine keeps serving: undo the dummy run's connector disable.
+            self.model_runner.kv_connector.set_disabled(False)
+            return repr(e)
+        return None
 
     def add_lora(self, lora_request: LoRARequest) -> bool:
         return self.model_runner.add_lora(lora_request)
@@ -1558,14 +1718,74 @@ class Worker(WorkerBase):
         assert self.weight_transfer_engine is not None
         # Parse dict into backend-specific typed dataclass
         typed_init_info = self.weight_transfer_engine.parse_init_info(init_info)
+        self._drop_staging()  # a new trainer session drops the old stage
         self.weight_transfer_engine.init_transfer_engine(typed_init_info)
 
     def shutdown_weight_transfer_engine(self) -> None:
         """Release a trainer connection without shutting down inference."""
         if self._weight_update_active:
             raise RuntimeError("Cannot release a trainer connection during a weight update")
+        self._drop_staging()
         if self.weight_transfer_engine is not None:
             self.weight_transfer_engine.shutdown()
+
+    def stage_weights(self, update_info: dict | list[dict]) -> None:
+        """Start the engine's `stage_weights` on a background thread and return.
+
+        It runs while the engine serves; `start_weight_update` waits for it. A
+        later call overwrites the earlier staged version.
+        """
+        self._check_weight_transfer_engine()
+        engine = self.weight_transfer_engine
+        assert engine is not None
+        if self._weight_update_active:
+            raise RuntimeError(
+                "stage_weights cannot be called during a weight update; call it before start_weight_update"
+            )
+        typed_update_info = engine.parse_update_info(self._local_update_info(update_info))
+        if not engine.supports_staging:
+            return
+        if self._staging_executor is None:
+            device_index = self.device.index if self.device is not None else None
+
+            def init_thread() -> None:
+                # The CUDA device is per thread.
+                if device_index is not None:
+                    torch.accelerator.set_device_index(device_index)
+                mark_staging_thread()
+
+            self._staging_executor = ThreadPoolExecutor(
+                max_workers=1,
+                thread_name_prefix="sonar-stage-weights",
+                initializer=init_thread,
+            )
+        self._staging_future = self._staging_executor.submit(engine.stage_weights, typed_update_info)
+
+    def staging_status(self) -> tuple[bool, str | None]:
+        """(done, error) of the last `stage_weights`.
+
+        Returns the error instead of raising it: a per-rank RPC error would
+        leave the other ranks' replies unread.
+        """
+        future = self._staging_future
+        if future is None:
+            return True, None
+        if not future.done():
+            return False, None
+        error = future.exception()
+        return True, None if error is None else repr(error)
+
+    def _drop_staging(self) -> None:
+        """Wait for staging in flight and drop it.
+
+        Logs a failed stage instead of raising: the frontends raise it before
+        any rank starts, and a raise here would split the ranks.
+        """
+        if (future := self._staging_future) is None:
+            return
+        self._staging_future = None
+        if (error := future.exception()) is not None:
+            logger.warning("stage_weights failed; applying unstaged: %r", error)
 
     def has_incomplete_weight_update(self) -> bool:
         return bool(self._incomplete_weight_updates)
@@ -1590,6 +1810,7 @@ class Worker(WorkerBase):
     def _start_weight_update(self, is_draft: bool = False) -> None:
         self._check_weight_transfer_engine()
         assert self.weight_transfer_engine is not None
+        self._drop_staging()
 
         if is_draft and not self.weight_transfer_engine.supports_draft_weight_update:
             raise RuntimeError(
@@ -1657,17 +1878,17 @@ class Worker(WorkerBase):
 
         with set_current_sonar_config(self.sonar_config):
             try:
-                if isinstance(update_info, list):
-                    parallel_config = self.sonar_config.parallel_config
-                    local_update_info = update_info[
-                        parallel_config.data_parallel_index * parallel_config.world_size + self.rank
-                    ]
-                else:
-                    local_update_info = update_info
-                self.weight_transfer_engine.update_weights(local_update_info)
+                self.weight_transfer_engine.update_weights(self._local_update_info(update_info))
             except BaseException:
                 self._end_weight_update(refresh=False)
                 raise
+
+    def _local_update_info(self, update_info: dict | list[dict]) -> dict:
+        """This worker's entry of a list indexed by global worker rank."""
+        if not isinstance(update_info, list):
+            return update_info
+        parallel_config = self.sonar_config.parallel_config
+        return update_info[parallel_config.data_parallel_index * parallel_config.world_size + self.rank]
 
     def _end_weight_update(self, refresh: bool) -> None:
         assert self.weight_transfer_engine is not None
@@ -1689,10 +1910,9 @@ class Worker(WorkerBase):
             try:
                 self.weight_transfer_engine.finish_weight_update()
             except BaseException:
-                if direct_reload_enabled():
-                    # a failed direct finish cannot be retried: end the
-                    # session so that a new full update can start
-                    self._end_weight_update(refresh=False)
+                # a failed finish cannot be retried: end the session so that
+                # a new full update can start
+                self._end_weight_update(refresh=False)
                 raise
             finally:
                 self._weight_update_kv_cache_loan.close()
@@ -1704,6 +1924,11 @@ class Worker(WorkerBase):
             self.model_runner.on_target_weights_replaced()
 
     def shutdown(self) -> None:
+        if (model_runner := getattr(self, "model_runner", None)) is not None and (
+            eplb_state := getattr(model_runner, "eplb_state", None)
+        ) is not None:
+            eplb_state.stop_async_loop()
+
         gc.unfreeze()
         # has_kv_transfer_group can be None during interpreter shutdown.
         if ensure_kv_transfer_shutdown is not None:
@@ -1713,14 +1938,23 @@ class Worker(WorkerBase):
         if self.profiler is not None:
             self.profiler.shutdown()
 
+        if staging_executor := getattr(self, "_staging_executor", None):
+            staging_executor.shutdown(wait=False, cancel_futures=True)
         if weight_transfer_engine := getattr(self, "weight_transfer_engine", None):
             weight_transfer_engine.shutdown()
+
+        if model_share_engine := getattr(self, "model_share_engine", None):
+            model_share_engine.shutdown()
+            self.model_share_engine = None
 
         self.elastic_ep_executor.shutdown()
 
         # Release GPU resources held by the model runner so that memory
         # can be reclaimed when running in-process
         if model_runner := getattr(self, "model_runner", None):
+            model = getattr(model_runner, "model", None)
+            abort_async_model_load(model)
+            unbind_model_loader(model)
             model_runner.shutdown()
         if session := getattr(self, "_b12x_session", None):
             # Prepared plans can retain cache bindings; close only after the
@@ -1733,6 +1967,11 @@ class Worker(WorkerBase):
                 pcie_pull_comm.destroy()
             except Exception:
                 logger.exception("Could not retire the PCIe pull workspace; retaining it until process exit")
+
+        # Finish communicator retirement before distributed shutdown. Release
+        # model-runner graphs first because live graphs can block NCCL abort.
+        if (worker_sentinel := getattr(self, "worker_sentinel", None)) is not None:
+            worker_sentinel.shutdown()
 
         # Release kept-alive cumem pools while the pluggable allocator wrappers
         # and callbacks are still alive, so MemPool teardown is not deferred to
@@ -1764,6 +2003,14 @@ def init_worker_distributed_environment(
         moe_backend=getattr(sonar_config.kernel_config, "moe_backend", None),
     )
     set_custom_all_reduce(not parallel_config.disable_custom_all_reduce)
+    if parallel_config.dcp_comm_backend == "flashinfer_a2a_fused" and parallel_config.decode_context_parallel_size > 1:
+        # FlashInfer's DCP workspace needs this process-wide backend, which
+        # must be selected before any communicator allocates.
+        from sonar.distributed.device_communicators.symm_mem import (
+            select_nccl_symm_mem_backend,
+        )
+
+        select_nccl_symm_mem_backend()
 
     init_method = distributed_init_method or "env://"
 

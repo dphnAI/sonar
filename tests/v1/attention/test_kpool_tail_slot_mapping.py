@@ -3,7 +3,7 @@
 """CPU tests for the kpool tail slot mapping (no GPU required).
 
 The kpool tail cache is a 1-block-per-request circular ring addressed by
-`pos % kpool` (`CircularBufferSpec` / `CircularBufferManager`: exactly one block
+`pos % kpool` (`CircularBufferManager`: exactly one block
 allocated per request, never grown, so only column 0 of its block table is
 ever written; the rest stays zero-initialized).
 
@@ -24,6 +24,11 @@ from types import SimpleNamespace
 import pytest
 import torch
 
+from sonar.platforms import current_platform
+
+if current_platform.is_xpu():
+    pytest.skip("GLM-5.3-Flash does not currently support XPU.", allow_module_level=True)
+
 from sonar.config import SonarConfig, set_current_sonar_config
 from sonar.models.glm5next.common.attention import Glm5NextTailCache
 from sonar.v1.attention.backend import CommonAttentionMetadata
@@ -32,7 +37,8 @@ from sonar.v1.attention.backends.mla.indexer import (
     KpoolTailMetadataBuilder,
     compute_kpool_tail_slot_mapping,
 )
-from sonar.v1.kv_cache_interface import CircularBufferSpec, compute_layout_strides
+from sonar.v1.core.single_type_kv_cache_manager import CircularBufferManager
+from sonar.v1.kv_cache_interface import AttentionSpec, compute_layout_strides
 from sonar.v1.kv_cache_layout import KVCacheLayout
 
 KPOOL = 4
@@ -40,7 +46,7 @@ KPOOL = 4
 
 def test_tail_backend_layout_matches_kernel_pointer_arithmetic():
     (layout,) = KpoolTailBackend.supported_kv_cache_layouts()
-    spec = CircularBufferSpec(
+    spec = AttentionSpec(
         block_size=KPOOL,
         num_kv_heads=2,
         head_size=128,
@@ -69,9 +75,10 @@ def test_tail_ring_divides_the_attention_block(num_speculative_tokens, ring):
             cache_config=SimpleNamespace(block_size=640),
             index_kpool=KPOOL,
         )
-    spec = cache.get_kv_cache_spec(SimpleNamespace(num_speculative_tokens=num_speculative_tokens))
+    layer_config = cache.get_kv_cache_config(SimpleNamespace(num_speculative_tokens=num_speculative_tokens))
 
-    assert isinstance(spec, CircularBufferSpec) and spec.block_size == ring
+    assert layer_config.manager_cls is CircularBufferManager
+    assert layer_config.spec.block_size == ring
     assert ring >= KPOOL + num_speculative_tokens
     assert 640 % ring == 0
 

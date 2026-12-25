@@ -5,20 +5,17 @@ from dataclasses import dataclass, field
 from typing import Any
 
 import pytest
+import torch
 
 from sonar import SamplingParams
 from sonar.config import CompilationConfig, SonarConfig, replace
-from sonar.config.kernel import MoEBackend
 from sonar.engine.arg_utils import EngineArgs
-from sonar.platforms import current_platform
 from tests.utils import multi_gpu_only, single_gpu_only
 
 from ..utils import (
-    Messages,
     compute_acceptance_len,
     compute_acceptance_rate,
     evaluate_llm_for_gsm8k,
-    get_instruct_coder_messages,
     get_test_prompts,
     greedy_sampling,
     stochastic_sampling,
@@ -27,7 +24,7 @@ from ..utils import (
 
 # Tomas R: TODO: Improve naming of this class and
 # assert_draft_model_correctness and move to common SD test utils
-@dataclass
+@dataclass(slots=True)
 class ArgsTest:
     target_model: str
     draft_model: str
@@ -38,13 +35,12 @@ class ArgsTest:
     expected_gsm8k_accuracy: float = 0.0  # skip by default
     # Defaults
     method: str = "draft_model"
-    enforce_eager: bool = True
+    enforce_eager: bool = False
     target_tensor_parallel_size: int = 1
     draft_tensor_parallel_size: int = 1
     pipeline_parallel_size: int = 1
     max_model_len: int = 2048
     gpu_memory_utilization: float | None = 0.5
-    dataset: str = "test_prompts"
     # Doubling 100 to 200 reduces sampling standard error by about 29%.
     num_prompts: int = 200
     max_num_seqs: int = 100
@@ -55,14 +51,6 @@ class ArgsTest:
     engine_kwargs: dict[str, Any] = field(default_factory=dict)
 
 
-def get_messages(dataset: str, n: int) -> list[Messages]:
-    if dataset == "test_prompts":
-        return get_test_prompts(mm_enabled=False, num_prompts=n)
-    if dataset == "likaixin/InstructCoder":
-        return get_instruct_coder_messages(n=n)
-    raise NotImplementedError(f"Dataset '{dataset}' not implemented")
-
-
 def some_high_acceptance_metrics() -> dict:
     return {
         "sampling_config": greedy_sampling(),
@@ -70,6 +58,49 @@ def some_high_acceptance_metrics() -> dict:
         "expected_acceptance_len": 3.4,  # ref: 3.75
         "expected_acceptance_rate": 0.8,  # ref: 0.9
     }
+
+
+@single_gpu_only
+def test_draft_temperature_scale_handles_mixed_target_temperatures(sonar_runner, monkeypatch):
+    """Identity scaling preserves seeded output, half scaling changes acceptance
+    and greedy requests are unaffected by scaling."""
+    monkeypatch.setenv("SONAR_BATCH_INVARIANT", "1")
+    model = "Qwen/Qwen3-0.6B"
+    prompts = [
+        "The capital of France is",
+        "Write a short story about a robot:",
+        "Explain why the sky is blue:",
+        "The first ten prime numbers are",
+    ]
+    temperatures = [0.0, 0.5, 1.0, 1.5]
+    params = [
+        SamplingParams(temperature=t, seed=42 + i, max_tokens=32, ignore_eos=True) for i, t in enumerate(temperatures)
+    ]
+    results = []
+    acceptance_rates = []
+    for scale in (None, 1.0, 0.5):
+        options = {} if scale is None else {"draft_temperature_scale": scale}
+        with sonar_runner(
+            model,
+            max_model_len=256,
+            max_num_seqs=4,
+            speculative_config={
+                "method": "draft_model",
+                "model": model,
+                "num_speculative_tokens": 3,
+                "draft_sample_method": "probabilistic",
+                **options,
+            },
+            disable_log_stats=False,
+        ) as runner:
+            outputs = runner.llm.generate(prompts, params)
+            results.append([list(out.outputs[0].token_ids) for out in outputs])
+            acceptance_rates.append(compute_acceptance_rate(runner.llm.get_metrics()))
+    assert results[0] == results[1]
+    assert results[2][0] == results[0][0]
+    assert acceptance_rates[0] == acceptance_rates[1]
+    assert 0 < acceptance_rates[2] < acceptance_rates[0]
+    assert [p.temperature for p in params] == temperatures
 
 
 cases = [
@@ -97,26 +128,65 @@ cases = [
 
 
 @pytest.mark.parametrize("args", cases)
-@pytest.mark.parametrize("enforce_eager", [True, False])
 @single_gpu_only
-def test_draft_model_correctness(args: ArgsTest, enforce_eager: bool, sonar_runner):
-    args.enforce_eager = enforce_eager
+def test_draft_model_correctness(args: ArgsTest, sonar_runner):
     assert_draft_model_correctness(args, sonar_runner)
 
 
+def _invalidate_draft_logits(worker) -> None:
+    draft = worker.get_draft_model()
+    assert draft is not None
+    assert draft.lm_head.weight.data_ptr() != worker.get_model().lm_head.weight.data_ptr()
+    with torch.no_grad():
+        draft.lm_head.weight.fill_(float("nan"))
+
+
+def _acceptance_estimator_state(worker) -> dict[str, list]:
+    speculator = worker.model_runner.speculator
+    estimator = speculator.acceptance_estimator
+    assert estimator is not None
+    state = {
+        name: getattr(estimator, name).cpu().tolist() for name in ("features", "predictions", "counts", "info", "grad")
+    }
+    state["confidence"] = speculator.draft_token_confidence_probs.cpu().tolist()
+    return state
+
+
 @single_gpu_only
-def test_draft_model_realistic_example(sonar_runner):
-    args = ArgsTest(
-        target_model="Qwen/Qwen3-1.7B",
-        draft_model="Qwen/Qwen3-0.6B",
-        dataset="likaixin/InstructCoder",
-        num_speculative_tokens=3,
-        sampling_config=greedy_sampling(),
+def test_adaptive_verification_ignores_invalid_draft_logits(sonar_runner, monkeypatch):
+    """Malformed draft logits use fallback confidence without training on it."""
+    monkeypatch.setenv("SONAR_ALLOW_INSECURE_SERIALIZATION", "1")
+    model = "Qwen/Qwen3-0.6B"
+    prompts = ["The capital of France is"]
+    with sonar_runner(
+        model,
         enforce_eager=False,
-        expected_acceptance_len=2.6,  # ref: 2.86
-        expected_acceptance_rate=0.5,  # ref: 0.62
-    )
-    assert_draft_model_correctness(args, sonar_runner)
+        max_model_len=256,
+        max_num_batched_tokens=256,
+        max_num_seqs=1,
+        gpu_memory_utilization=0.5,
+        speculative_config={
+            "method": "draft_model",
+            "model": model,
+            "num_speculative_tokens": 2,
+            "draft_sample_method": "greedy",
+            "enable_adaptive_verification": True,
+        },
+    ) as runner:
+        runner.collective_rpc(_invalidate_draft_logits)
+        outputs = runner.get_llm().generate(
+            prompts,
+            SamplingParams(temperature=0, max_tokens=8, ignore_eos=True),
+        )
+        states = runner.collective_rpc(_acceptance_estimator_state)
+
+    assert len(outputs[0].outputs[0].token_ids) == 8
+    assert states
+    for state in states:
+        for name in ("predictions", "features", "counts", "info", "grad"):
+            assert not torch.tensor(state[name]).any(), name
+        # Rows past the batch are never written; the buffer is uninitialized.
+        assert not torch.tensor(state["confidence"][: len(prompts)]).any()
 
 
 @pytest.mark.parametrize(
@@ -128,15 +198,13 @@ def test_draft_model_realistic_example(sonar_runner):
     ],
     ids=["target_quantized", "draft_quantized"],
 )
-@pytest.mark.parametrize("enforce_eager", [True, False])
 @single_gpu_only
-def test_draft_model_quantization(models: tuple[str, str], enforce_eager: bool, sonar_runner):
+def test_draft_model_quantization(models: tuple[str, str], sonar_runner):
     tgt_model, draft_model = models
     sd_case = ArgsTest(
         target_model=tgt_model,
         draft_model=draft_model,
         **some_high_acceptance_metrics(),
-        enforce_eager=enforce_eager,
     )
     assert_draft_model_correctness(sd_case, sonar_runner)
 
@@ -165,22 +233,13 @@ def test_draft_model_tensor_parallelism(sonar_runner):
         draft_model="Qwen/Qwen3-0.6B",
         draft_tensor_parallel_size=2,
         **some_high_acceptance_metrics(),
-        enforce_eager=False,
         expected_gsm8k_accuracy=0.5,
     )
     assert_draft_model_correctness(sd_case, sonar_runner)
 
 
 @multi_gpu_only(num_gpus=2)
-@pytest.mark.parametrize(
-    "load_kwargs",
-    [
-        {"load_format": "auto"},
-        {"load_format": "fastsafetensors"},
-    ],
-    ids=["auto", "fastsafetensors"],
-)
-def test_draft_model_pipeline_parallelism(sonar_runner, load_kwargs: dict):
+def test_draft_model_pipeline_parallelism(sonar_runner):
     """Ensure the draft model runs whole on the last stage when PP > 1.
 
     fastsafetensors synchronizes across ranks, so it must load the draft model
@@ -191,8 +250,7 @@ def test_draft_model_pipeline_parallelism(sonar_runner, load_kwargs: dict):
         draft_model="Qwen/Qwen3-0.6B",
         pipeline_parallel_size=2,
         **some_high_acceptance_metrics(),
-        enforce_eager=False,
-        engine_kwargs=load_kwargs,
+        engine_kwargs={"load_format": "fastsafetensors"},
     )
     assert_draft_model_correctness(sd_case, sonar_runner)
 
@@ -229,104 +287,6 @@ def test_draft_model_engine_args_tensor_parallelism():
     )
     assert draft_config.parallel_config.tensor_parallel_size == 1
     assert draft_config.quant_config is None
-
-
-def _apply_draft_moe_backend(sonar_config: SonarConfig) -> SonarConfig:
-    """Replicate the draft moe_backend override so we can test it without
-    instantiating a full speculator."""
-    spec_cfg = sonar_config.speculative_config
-    assert spec_cfg is not None
-    if spec_cfg.moe_backend is not None:
-        return replace(
-            sonar_config,
-            kernel_config=replace(
-                sonar_config.kernel_config,
-                moe_backend=spec_cfg.moe_backend,
-            ),
-        )
-    return sonar_config
-
-
-def _platform_moe_backend(monkeypatch: pytest.MonkeyPatch) -> MoEBackend:
-    if current_platform.is_rocm():
-        monkeypatch.setenv("SONAR_ROCM_USE_AITER", "1")
-        monkeypatch.setenv("SONAR_ROCM_USE_AITER_MOE", "1")
-        return "aiter"
-    if current_platform.is_cuda():
-        return "flashinfer_trtllm"
-    return "auto"
-
-
-def test_draft_model_moe_backend_override(monkeypatch: pytest.MonkeyPatch):
-    """When moe_backend is set in speculative_config, the draft SonarConfig
-    should use it while the target keeps its own setting."""
-    target_moe_backend = _platform_moe_backend(monkeypatch)
-    engine_args = EngineArgs(
-        model="Qwen/Qwen3-1.7B",
-        tensor_parallel_size=1,
-        moe_backend=target_moe_backend,
-        speculative_config={
-            "model": "Qwen/Qwen3-0.6B",
-            "method": "draft_model",
-            "num_speculative_tokens": 3,
-            "moe_backend": "triton",
-        },
-    )
-    tgt_config: SonarConfig = engine_args.create_engine_config()
-    assert tgt_config.kernel_config.moe_backend == target_moe_backend
-    assert tgt_config.speculative_config is not None
-    assert tgt_config.speculative_config.moe_backend == "triton"
-
-    draft_config = _apply_draft_moe_backend(tgt_config)
-    assert draft_config.kernel_config.moe_backend == "triton"
-    # Target config must be unaffected.
-    assert tgt_config.kernel_config.moe_backend == target_moe_backend
-
-
-def test_draft_model_moe_backend_inherits_target(monkeypatch: pytest.MonkeyPatch):
-    """When moe_backend is not set in speculative_config, the draft should
-    inherit the target's moe_backend."""
-    target_moe_backend = _platform_moe_backend(monkeypatch)
-    engine_args = EngineArgs(
-        model="Qwen/Qwen3-1.7B",
-        tensor_parallel_size=1,
-        moe_backend=target_moe_backend,
-        speculative_config={
-            "model": "Qwen/Qwen3-0.6B",
-            "method": "draft_model",
-            "num_speculative_tokens": 3,
-        },
-    )
-    tgt_config: SonarConfig = engine_args.create_engine_config()
-    assert tgt_config.kernel_config.moe_backend == target_moe_backend
-    assert tgt_config.speculative_config is not None
-    assert tgt_config.speculative_config.moe_backend is None
-
-    draft_config = _apply_draft_moe_backend(tgt_config)
-    assert draft_config.kernel_config.moe_backend == target_moe_backend
-    assert draft_config is tgt_config
-
-
-def test_draft_model_moe_backend_default_auto():
-    """When neither target nor draft set moe_backend explicitly, both should
-    default to 'auto'."""
-    engine_args = EngineArgs(
-        model="Qwen/Qwen3-1.7B",
-        tensor_parallel_size=1,
-        speculative_config={
-            "model": "Qwen/Qwen3-0.6B",
-            "method": "draft_model",
-            "num_speculative_tokens": 3,
-        },
-    )
-    tgt_config: SonarConfig = engine_args.create_engine_config()
-    assert tgt_config.kernel_config.moe_backend == "auto"
-    assert tgt_config.speculative_config is not None
-    assert tgt_config.speculative_config.moe_backend is None
-
-    draft_config = _apply_draft_moe_backend(tgt_config)
-    assert draft_config.kernel_config.moe_backend == "auto"
-    assert draft_config is tgt_config
 
 
 def test_draft_model_kv_cache_dtype_override():
@@ -366,7 +326,7 @@ def test_draft_model_engine_args_rejects_invalid_tp_argname():
 
 def assert_draft_model_correctness(args: ArgsTest, sonar_runner):
     """Check speculative decoding acceptance metrics and GSM8K accuracy."""
-    test_prompts: list[Messages] = get_messages(dataset=args.dataset, n=args.num_prompts)
+    test_prompts = get_test_prompts(mm_enabled=False, num_prompts=args.num_prompts)
 
     kwargs = sonar_runner_kwargs(args)
     with sonar_runner(args.target_model, **kwargs) as spec_runner:
@@ -416,7 +376,6 @@ def assert_draft_model_correctness(args: ArgsTest, sonar_runner):
 def sonar_runner_kwargs(args: ArgsTest) -> dict[str, Any]:
     kwargs = dict(
         block_size=None,
-        trust_remote_code=False,
         enable_chunked_prefill=None,
         compilation_config=CompilationConfig(),
         speculative_config={

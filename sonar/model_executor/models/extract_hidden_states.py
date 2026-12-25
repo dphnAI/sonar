@@ -32,10 +32,11 @@ from sonar.v1.attention.backend import (
     AttentionType,
     CommonAttentionMetadata,
 )
+from sonar.v1.core.single_type_kv_cache_manager import FullAttentionManager
 from sonar.v1.kv_cache_interface import (
     AttentionSpec,
     HiddenStateCacheSpec,
-    KVCacheSpec,
+    KVCacheLayerConfig,
     is_quantized_kv_cache,
 )
 
@@ -181,8 +182,6 @@ class CacheOnlyAttentionImpl(AttentionImpl):
         if is_quantized_kv_cache(kv_cache_dtype):
             raise NotImplementedError("Quantized KV cache not supported")
 
-        self.num_queries_per_kv = 1
-
     def do_kv_cache_update(
         self,
         layer,
@@ -295,14 +294,15 @@ class CacheOnlyAttentionLayer(nn.Module, AttentionLayerBase):
     def get_attn_backend(self) -> type[AttentionBackend]:
         return self.attn_backend
 
-    def get_kv_cache_spec(self, sonar_config: SonarConfig) -> KVCacheSpec:
+    def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
         # Re-read block_size: hybrid models may bump it after __init__.
-        return HiddenStateCacheSpec(
+        spec = HiddenStateCacheSpec(
             block_size=sonar_config.cache_config.block_size,
             num_kv_heads=self.num_heads,
             head_size=self.head_size,
             dtype=self.kv_cache_torch_dtype,
         )
+        return FullAttentionManager.layer_config(spec)
 
 
 ############ ExtractHiddenStatesModel definition ##########

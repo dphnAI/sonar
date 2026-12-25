@@ -9,7 +9,6 @@ from sonar.entrypoints.generate.base.protocol import RequestResponseMetadata
 from sonar.entrypoints.openai.models.serving import OpenAIServingModels
 from sonar.entrypoints.serve.engine.protocol import ErrorResponse
 from sonar.entrypoints.serve.utils.request_logger import RequestLogger
-from sonar.logger import init_logger
 from sonar.outputs import RequestOutput
 
 from ..base.serving import SpeechToTextBaseServing
@@ -20,8 +19,6 @@ from .protocol import (
     TranslationResponseVerbose,
     TranslationStreamResponse,
 )
-
-logger = init_logger(__name__)
 
 
 class OpenAIServingTranslation(SpeechToTextBaseServing):

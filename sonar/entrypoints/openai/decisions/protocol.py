@@ -91,6 +91,10 @@ class DecisionRequest(DecisionModel):
     questions: list[DecisionQuestion] = Field(min_length=1, max_length=200)
     safety_identifier: Annotated[StrictStr, Field(max_length=128)] | None = None
     joint: StrictBool = Field(default=False, description="Sonar extension: joint reads, diffusion models only.")
+    read_kwargs: dict[str, Any] | None = Field(
+        default=None,
+        description="Sonar extension: options of the model's read strategy.",
+    )
     cache_salt: str | None = Field(
         default=None,
         min_length=1,

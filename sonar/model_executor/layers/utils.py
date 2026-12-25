@@ -91,7 +91,7 @@ def default_unquantized_gemm(
 _FlashInferBf16RuntimeCheck = Callable[[torch.Tensor, torch.Tensor, torch.Tensor | None], bool]
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, slots=True)
 class _FlashInferBf16Backend:
     flashinfer_backend: str
     is_supported: Callable[[], bool]
@@ -361,7 +361,10 @@ _SKINNY_GEMM_FALLBACK_WEIGHT_BYTES = 256 * 1024 * 1024
 
 
 def _amd_l3_cache_bytes(cache_info: list | None = None) -> int | None:
-    """The GPU's L3 (memory-side) cache size in bytes, or None.
+    """The GPU's L3 (memory-side) cache size in bytes.
+
+    Returns 0 when the hardware has no level-3 data cache, and None when
+    the cache information cannot be read.
 
     The skinny-GEMM weight cap tracks this cache: past it a weight cannot
     stay resident, and the skinny kernel's cost at n activation rows (~n
@@ -386,17 +389,18 @@ def _amd_l3_cache_bytes(cache_info: list | None = None) -> int | None:
     for cache in cache_info:
         if cache.get("cache_level") == 3 and "DATA_CACHE" in cache.get("cache_properties", []):
             return cache["cache_size"] * 1024  # amdsmi reports KB
-    return None
+    return 0
 
 
 @functools.lru_cache(maxsize=1)
-def _skinny_gemm_max_weight_bytes() -> int:
+def _skinny_gemm_max_weight_bytes() -> int | None:
     """Effective skinny-GEMM weight cap in bytes, evaluated once.
 
     SONAR_SKINNY_GEMM_MAX_WEIGHT_BYTES > 0 overrides; 0 (the default)
     derives the cap from the hardware L3 (memory-side) cache size,
     falling back to _SKINNY_GEMM_FALLBACK_WEIGHT_BYTES where that cannot
-    be read. lmhead_skinny_guard_permits runs per decode step, so this is
+    be read. Hardware without a memory-side cache has no cache-derived
+    cap. lmhead_skinny_guard_permits runs per decode step, so this is
     computed on the first call only (env access in hot paths: #17067).
     Tests that change the env var or mock the hardware read must call
     cache_clear().
@@ -404,7 +408,10 @@ def _skinny_gemm_max_weight_bytes() -> int:
     env_bytes = envs.SONAR_SKINNY_GEMM_MAX_WEIGHT_BYTES
     if env_bytes > 0:
         return env_bytes
-    return _amd_l3_cache_bytes() or _SKINNY_GEMM_FALLBACK_WEIGHT_BYTES
+    cache_bytes = _amd_l3_cache_bytes()
+    if cache_bytes == 0:
+        return None
+    return cache_bytes or _SKINNY_GEMM_FALLBACK_WEIGHT_BYTES
 
 
 def lmhead_skinny_guard_permits(weight: torch.Tensor, n: int) -> bool:
@@ -418,20 +425,21 @@ def lmhead_skinny_guard_permits(weight: torch.Tensor, n: int) -> bool:
     size, read from the hardware once at first use, 256 MiB on MI355X;
     see envs.py for what the cap controls and how to tune it) therefore
     skip the skinny path at 1 < n <= 5 and fall through to the generic
-    GEMM.
+    GEMM. Hardware without a memory-side cache has no cache-derived cap.
 
     n == 1 always keeps wvSplitK: the n=1 kernel variant shows no
     pathology on large weights, and its fall-through would be a numerics
     change with no speed win, so single-row calls stay on the stock path.
 
-    Returns True (keep wvSplitK) when n <= 1 or the weight is under the
-    cap; otherwise returns False after emitting a census WARNING (once per
-    (shape, n) per process) naming the redirected site.
+    Returns True (keep wvSplitK) when n <= 1, no automatic cap applies, or
+    the weight is under the cap; otherwise returns False after emitting a
+    census WARNING (once per (shape, n) per process) naming the redirected
+    site.
     """
     if n <= 1:
         return True
     max_bytes = _skinny_gemm_max_weight_bytes()
-    if weight.nbytes <= max_bytes:
+    if max_bytes is None or weight.nbytes <= max_bytes:
         return True
     key = (tuple(weight.shape), n)
     if key not in _skinny_guard_warned:
@@ -457,7 +465,7 @@ def rocm_unquantized_gemm_impl(x: torch.Tensor, weight: torch.Tensor, bias: torc
 
         return linear_batch_invariant(x, weight, bias)
 
-    from sonar.platforms.rocm import on_gfx1x, on_gfx9, on_gfx11, on_gfx950, on_gfx1250
+    from sonar.platforms.rocm import on_gfx1x, on_gfx9, on_gfx11, on_gfx950, on_gfx1250, on_rdna4
 
     n = x.numel() // x.size(-1)
     m = weight.shape[0]
@@ -468,6 +476,13 @@ def rocm_unquantized_gemm_impl(x: torch.Tensor, weight: torch.Tensor, bias: torc
     _, fits_wvsplitkrc = wvsplitkrc_dispatch(n, k, m, cu_count)
 
     skinny_operands_compatible = weight.is_contiguous() and (bias is None or bias.is_contiguous())
+    swmmac_bias_compatible = bias is None or (
+        bias.dtype == x.dtype
+        and (
+            (bias.dim() == 1 and bias.shape[0] in (1, m))
+            or (bias.dim() == 2 and bias.shape[0] in (1, n) and bias.shape[1] in (1, m))
+        )
+    )
 
     use_skinny_reduce_counting = (
         envs.SONAR_ROCM_USE_SKINNY_GEMM
@@ -483,10 +498,28 @@ def rocm_unquantized_gemm_impl(x: torch.Tensor, weight: torch.Tensor, bias: torc
         x_view = x.reshape(-1, x.size(-1)).contiguous()
         return ops.wvSplitKrc(x_view, weight, cu_count, bias)
 
-    if use_aiter_triton_gemm(n, m, k, x.dtype):
+    # aiter's triton gemm_a16w16 only accepts 2D activations
+    if x.dim() == 2 and use_aiter_triton_gemm(n, m, k, x.dtype):
         from aiter.ops.triton.gemm_a16w16 import gemm_a16w16
 
         return gemm_a16w16(x, weight, bias)
+
+    use_skinny_n5to8 = (
+        envs.SONAR_ROCM_USE_SKINNY_GEMM
+        and on_rdna4()
+        and x.dtype in [torch.float16, torch.bfloat16]
+        and x.dtype == weight.dtype
+        and x.dim() == 2
+        and 5 <= n <= 8
+        and k % 32 == 0
+        and skinny_operands_compatible
+        and swmmac_bias_compatible
+    )
+
+    if use_skinny_n5to8:
+        x_view = x.reshape(-1, x.size(-1)).contiguous()
+        out = ops.swmmac_gemm(x_view, weight, m, cu_count, bias)
+        return out.reshape(*x.shape[:-1], out.shape[-1])
 
     skinny_gemm_enabled = (
         envs.SONAR_ROCM_USE_SKINNY_GEMM
@@ -636,7 +669,7 @@ def warmup_rocm_skinny_gemm_workspaces(device: torch.device) -> None:
     use, so that two streams never share the split-K partials and counters.
 
     The pool is otherwise created lazily on the first qualifying GEMM
-    (csrc/rocm/skinny_gemms_wvsplitkrc.cu), which can be the first real request — after
+    (csrc/rocm/skinny_gemms_wvsplitkrc.cu), which can be the first real request - after
     the KV cache backing buffer exists. If it landed in that segment's rounding
     tail, it would pin the entire segment at engine shutdown; it could also land
     inside a cudagraph capture, where it would be taken from the graph's private

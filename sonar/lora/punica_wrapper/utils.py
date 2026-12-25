@@ -51,7 +51,6 @@ def convert_mapping(
     mapping: "LoRAMapping",
     lora_index_to_id: list[int | None],
     max_loras: int,
-    vocab_size: int,
     device: torch.device,
 ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, list[int]]:
     """Converts LoRAMapping to index tensors.
@@ -60,7 +59,6 @@ def convert_mapping(
         mapping: LoRAMapping mapping rows in a batch to LoRA ids.
         lora_index_to_id: List mapping LoRA ids to LoRA indices.
         max_loras: Maximum number of LoRAs.
-        vocab_size: Model vocab size.
         device: Device the returned index tensors are created on.
 
     Returns:
@@ -76,7 +74,7 @@ def convert_mapping(
                 Same as sampler_indices, but -1 is replaced with
                 max_loras.
             embeddings_indices: Tensor of shape [batch_size] mapping
-                requests to the row offset of their LoRA.lora_a embeddings.
+                rows in a batch to LoRA indices, with 0 for rows without LoRA.
             indices_len: List of lengths of the above tensors. It contains
                 (base_indices, sampler_indices, sampler_indices_padded,
                 embeddings_indices).
@@ -106,7 +104,7 @@ def convert_mapping(
 
     indices = async_tensor_h2d(indices_list, dtype=torch.long, device=device)
     prompt_mapping_tensor = async_tensor_h2d(prompt_mapping, dtype=torch.long, device=device)
-    embeddings_indices = indices[2] * vocab_size
+    embeddings_indices = indices[2]
     base_indices = indices[1]
     sampler_indices = prompt_mapping_tensor
     sampler_indices_padded = sampler_indices.clone()

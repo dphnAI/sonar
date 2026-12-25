@@ -31,6 +31,7 @@ def verify_and_update_model_config(model_config: "ModelConfig") -> None:
 
 def verify_and_update_config(sonar_config: "SonarConfig") -> None:
     from sonar.config.compilation import CompilationMode, CUDAGraphMode
+    from sonar.config.utils import is_runtime_default
     from sonar.v1.attention.backends.registry import AttentionBackendEnum
 
     backend = AttentionBackendEnum.B12X_DSV41
@@ -49,7 +50,8 @@ def verify_and_update_config(sonar_config: "SonarConfig") -> None:
     if not sonar_config.cache_config.user_specified_block_size:
         sonar_config.cache_config.block_size = 256
     compilation_config = sonar_config.compilation_config
-    if compilation_config.mode is None:
+    if is_runtime_default(compilation_config.mode):
         compilation_config.mode = CompilationMode.NONE
-    if compilation_config.cudagraph_mode is None and not sonar_config.model_config.enforce_eager:
+    # The attention break in a piecewise graph precedes the auxiliary stream join.
+    if is_runtime_default(compilation_config.cudagraph_mode) and not sonar_config.model_config.enforce_eager:
         compilation_config.cudagraph_mode = CUDAGraphMode.FULL

@@ -257,10 +257,7 @@ def _should_extract(filename: str, *, extensions: bool, rust: bool) -> bool:
     if extensions and filename.startswith("sonar/libs/") and ".so." in PurePosixPath(filename).name:
         # CPU wheels bundle versioned tcmalloc libraries alongside extensions.
         return True
-    rust_extension = (
-        filename.startswith("sonar/_rust_") and filename.endswith(".so") and "/" not in filename.removeprefix("sonar/")
-    )
-    if rust and (filename == "sonar/sonar-rs" or rust_extension):
+    if rust and filename == "sonar/sonar-rs":
         return True
     return extensions and filename.startswith(_GENERATED_TREE_PREFIXES)
 

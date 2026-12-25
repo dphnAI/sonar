@@ -20,8 +20,9 @@
 
 from collections.abc import Iterable
 from dataclasses import replace
+from functools import partial
 from itertools import islice
-from typing import ClassVar
+from typing import ClassVar, cast
 
 import torch
 from torch import nn
@@ -36,9 +37,12 @@ from sonar.distributed import (
     get_tensor_model_parallel_world_size,
 )
 from sonar.forward_context import get_forward_context
-from sonar.logger import init_logger
 from sonar.model_executor.layers.activation import get_act_and_mul_fn
 from sonar.model_executor.layers.attention import Attention
+from sonar.model_executor.layers.attention.attention import (
+    get_attention_context,
+    unified_kv_cache_update,
+)
 from sonar.model_executor.layers.fused_moe import (
     FusedMoEFactory,
     GateLinear,
@@ -47,6 +51,7 @@ from sonar.model_executor.layers.fused_moe import (
 from sonar.model_executor.layers.fused_moe.router.base_router import (
     get_moe_padding_mask,
 )
+from sonar.model_executor.layers.fusion.fused_act_quant import maybe_fused_act_quant
 from sonar.model_executor.layers.layernorm import RMSNorm
 from sonar.model_executor.layers.linear import (
     ColumnParallelLinear,
@@ -65,7 +70,10 @@ from sonar.model_executor.layers.vocab_parallel_embedding import (
 from sonar.platforms import current_platform
 from sonar.sequence import IntermediateTensors
 from sonar.triton_utils import tl, triton
+from sonar.utils.torch_utils import _encode_layer_name
+from sonar.v1.attention.backend import AttentionLayer, AttentionMetadata
 from sonar.v1.attention.backends.utils import KVSharingFastPrefillMetadata
+from sonar.v1.kv_cache_interface import is_quantized_kv_cache
 
 from .interfaces import (
     EagleModelMixin,
@@ -85,8 +93,6 @@ from .utils import (
     maybe_prefix,
     model_should_use_tied_lm_head,
 )
-
-logger = init_logger(__name__)
 
 
 def _gemma4_layer_weights_mapper(config) -> WeightsMapper:
@@ -163,7 +169,7 @@ def _gemma4_routing_kernel(
     packed = (sk64 << 32) | offs_e.to(tl.int64)
     sorted_p = tl.sort(packed, descending=False)
 
-    # Vectorized extraction of ALL sorted elements — no K-loop, no cross-lane reductions
+    # Vectorized extraction of ALL sorted elements - no K-loop, no cross-lane reductions
     all_keys = ((sorted_p >> 32) & 0x00000000FFFFFFFF).to(tl.int32)
     all_ids = (sorted_p & 0x00000000FFFFFFFF).to(tl.int32)
 
@@ -172,10 +178,10 @@ def _gemma4_routing_kernel(
     all_bits = tl.where(sign_k < 0, all_keys ^ -1, all_keys ^ MIN32)
     all_logits = all_bits.to(tl.float32, bitcast=True)
 
-    # Compute raw_exp for ALL BLOCK_E elements — vectorized, ~2 VALU clocks
+    # Compute raw_exp for ALL BLOCK_E elements - vectorized, ~2 VALU clocks
     all_raw_exp = tl.math.exp2((all_logits - max_l) * 1.4426950408889634)
 
-    # Sum only top-K for renorm — ONE masked reduction
+    # Sum only top-K for renorm - ONE masked reduction
     top_mask = offs_e < K
     renorm_raw = tl.sum(tl.where(top_mask, all_raw_exp, 0.0), axis=0)
     renorm_raw = tl.where(renorm_raw > 0.0, renorm_raw, 1.0)
@@ -198,7 +204,7 @@ def _gemma4_routing_kernel(
         all_ids = tl.where(is_pad, -1, all_ids)
         all_weights = tl.where(is_pad, 0.0, all_weights)
 
-    # Write results with TWO masked stores — replaces K × 2 serial scalar stores
+    # Write results with TWO masked stores - replaces K × 2 serial scalar stores
     base_off = pid * K + offs_e
     tl.store(topk_ids_ptr + base_off, all_ids, mask=top_mask)
     tl.store(topk_weights_ptr + base_off, all_weights, mask=top_mask)
@@ -321,7 +327,7 @@ class Gemma4MLP(nn.Module):
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         gate_up, _ = self.gate_up_proj(x)
-        x = self.act_fn(gate_up)
+        x = maybe_fused_act_quant(self.act_fn, gate_up, self.down_proj)
         x, _ = self.down_proj(x)
         return x
 
@@ -346,7 +352,7 @@ class Gemma4Router(nn.Module):
         super().__init__()
         self.hidden_size = config.hidden_size
 
-        # RMSNorm without learned weight — pure normalization only
+        # RMSNorm without learned weight - pure normalization only
         self.norm = RMSNorm(self.hidden_size, eps=config.rms_norm_eps, has_weight=False)
         # Per-dimension learned scale, applied after norm + root_size
         self.scale = nn.Parameter(torch.ones(self.hidden_size))
@@ -408,6 +414,33 @@ class Gemma4Router(nn.Module):
         return router_logits
 
 
+def _forward_with_kv_reader(
+    reader_name: str,
+    layer: AttentionLayer,
+    query: torch.Tensor,
+    key: torch.Tensor,
+    value: torch.Tensor,
+    kv_cache: torch.Tensor,
+    attn_metadata: AttentionMetadata,
+    output: torch.Tensor,
+    output_scale: torch.Tensor | None = None,
+    output_block_scale: torch.Tensor | None = None,
+) -> torch.Tensor:
+    """Run the producer's queries using the shared reader's logits-row metadata."""
+    reader_metadata, reader, reader_cache, _ = get_attention_context(reader_name)
+    return cast(Attention, reader).impl.forward(
+        reader,
+        query,
+        key,
+        value,
+        reader_cache,
+        reader_metadata,
+        output=output,
+        output_scale=output_scale,
+        output_block_scale=output_block_scale,
+    )
+
+
 class Gemma4Attention(nn.Module):
     def __init__(
         self,
@@ -420,6 +453,7 @@ class Gemma4Attention(nn.Module):
         cache_config: CacheConfig | None = None,
         quant_config: QuantizationConfig | None = None,
         attn_logits_soft_cap: float | None = None,
+        full_attention_mm_prefix: bool = False,
         prefix: str = "",
     ) -> None:
         super().__init__()
@@ -466,7 +500,7 @@ class Gemma4Attention(nn.Module):
         else:
             # QKVParallelLinear handles GQA correctly for all layer types.
             # k_eq_v layers load K weights into both K and V slots via
-            # hf_to_sonar_mapper — no structural difference needed.
+            # hf_to_sonar_mapper - no structural difference needed.
             self.qkv_proj = QKVParallelLinear(
                 hidden_size,
                 self.head_dim,
@@ -502,8 +536,8 @@ class Gemma4Attention(nn.Module):
             # rope_parameters already contains the correct
             # partial_rotary_factor per layer type (1.0 for full
             # attention, 1.0 for sliding). Do NOT override with
-            # global_partial_rotary_factor — that config key is
-            # not needed for Gemma4 — config uses per-layer rope_parameters.
+            # global_partial_rotary_factor - that config key is
+            # not needed for Gemma4 - config uses per-layer rope_parameters.
             rope_parameters = dict(config.rope_parameters[layer_type])
         else:
             # Legacy config format fallback.
@@ -554,8 +588,41 @@ class Gemma4Attention(nn.Module):
             # window; the runner keeps the full range and the kernel bounds it
             # per-query here.
             mm_prefix_clamp_sliding_window=self.is_sliding,
+            use_mm_prefix=self.is_sliding or full_attention_mm_prefix,
             prefix=f"{prefix}.attn",
         )
+        self.fast_prefill_reader_layer_name: str | None = None
+
+    def forward_kv_only(
+        self,
+        positions: torch.Tensor,
+        hidden_states: torch.Tensor,
+    ) -> torch.Tensor:
+        """Compute K/V and write them to the KV cache, without attention.
+
+        Returns:
+            The dummy dependency of the cache update, which keeps torch.compile
+            from eliminating it when this layer's attention does not run.
+
+        """
+        qkv, _ = self.qkv_proj(hidden_states)
+        k, v = qkv[..., self.q_size :].split([self.kv_size, self.kv_size], dim=-1)
+
+        k = k.unflatten(-1, (self.num_kv_heads, self.head_dim))
+        k = self.k_norm(k)
+        k = k.flatten(-2, -1)
+        k, _ = self.rotary_emb(positions, k, None)
+
+        v = v.unflatten(-1, (self.num_kv_heads, self.head_dim))
+        v = self.v_norm(v)
+        v = v.flatten(-2, -1)
+
+        attn = self.attn
+        k = k.view(-1, attn.num_kv_heads, attn.head_size)
+        v = v.view(-1, attn.num_kv_heads, attn.head_size_v)
+        if attn.use_direct_call:
+            return unified_kv_cache_update(k, v, attn.layer_name)
+        return torch.ops.sonar.unified_kv_cache_update(k, v, _encode_layer_name(attn.layer_name))
 
     def forward(
         self,
@@ -563,9 +630,13 @@ class Gemma4Attention(nn.Module):
         hidden_states: torch.Tensor,
         **kwargs,
     ) -> torch.Tensor:
-        if self.is_kv_shared_layer:
-            # Shared KV: only Q is projected; K/V come from the target layer.
-            q, _ = self.q_proj(hidden_states)
+        if self.is_kv_shared_layer or self.fast_prefill_reader_layer_name is not None:
+            if self.is_kv_shared_layer:
+                q, _ = self.q_proj(hidden_states)
+            else:
+                # The split producer already cached K/V for the full prompt.
+                qkv, _ = self.qkv_proj(hidden_states)
+                q = qkv[..., : self.q_size]
             q = q.unflatten(-1, (self.num_heads, self.head_dim))
             q = self.q_norm(q)
             q = q.flatten(-2, -1)
@@ -602,6 +673,7 @@ class Gemma4DecoderLayer(nn.Module):
         config,
         cache_config: CacheConfig | None = None,
         quant_config: QuantizationConfig | None = None,
+        full_attention_mm_prefix: bool = False,
         prefix: str = "",
     ) -> None:
         super().__init__()
@@ -626,6 +698,7 @@ class Gemma4DecoderLayer(nn.Module):
             cache_config=cache_config,
             quant_config=quant_config,
             attn_logits_soft_cap=getattr(config, "attn_logit_softcapping", None),
+            full_attention_mm_prefix=full_attention_mm_prefix,
             prefix=f"{prefix}.self_attn",
         )
 
@@ -651,7 +724,7 @@ class Gemma4DecoderLayer(nn.Module):
         self.pre_feedforward_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.post_feedforward_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
 
-        # MoE (Mixture of Experts) — router + expert block parallel to MLP
+        # MoE (Mixture of Experts) - router + expert block parallel to MLP
         self.enable_moe_block = getattr(config, "num_experts", None) is not None
         self.router: Gemma4Router | None
         self.experts: MoERunner | None
@@ -689,7 +762,7 @@ class Gemma4DecoderLayer(nn.Module):
             self.post_feedforward_layernorm_2 = None
             self.pre_feedforward_layernorm_2 = None
 
-        # Per-Layer Embedding (PLE) components — present in each decoder layer
+        # Per-Layer Embedding (PLE) components - present in each decoder layer
         self.per_layer_input_gate: ReplicatedLinear | None
         self.per_layer_projection: ReplicatedLinear | None
         self.post_per_layer_input_norm: RMSNorm | None
@@ -719,7 +792,7 @@ class Gemma4DecoderLayer(nn.Module):
             self.per_layer_projection = None
             self.post_per_layer_input_norm = None
 
-        # Layer scalar (loaded from checkpoint) — applies to ALL text layers
+        # Layer scalar (loaded from checkpoint) - applies to ALL text layers
         self.register_buffer("layer_scalar", torch.ones(1))
 
     def forward(
@@ -744,11 +817,9 @@ class Gemma4DecoderLayer(nn.Module):
         )
 
         hidden_states = self.post_attention_layernorm(hidden_states)
-        hidden_states = hidden_states + residual
-        residual = hidden_states
 
-        # MLP runs unconditionally (same inputs for MoE and non-MoE)
-        hidden_states = self.pre_feedforward_layernorm(hidden_states)
+        # MLP runs unconditionally (same inputs for MoE and non-MoE).
+        hidden_states, residual = self.pre_feedforward_layernorm(hidden_states, residual)
         hidden_states = self.mlp(hidden_states)
 
         if self.enable_moe_block:
@@ -826,6 +897,7 @@ class Gemma4SelfDecoderLayers(nn.Module):
         prefix: str = "",
         decoder_layers: list[Gemma4DecoderLayer],
         layer_idx_start: int,
+        kv_only_layer: Gemma4DecoderLayer | None,
         embed_tokens: VocabParallelEmbedding,
         normalizer: torch.Tensor,
         embed_tokens_per_layer: VocabParallelEmbedding | None,
@@ -838,13 +910,14 @@ class Gemma4SelfDecoderLayers(nn.Module):
         super().__init__()
         self.decoder_layers = decoder_layers
         self.layer_idx_start = layer_idx_start
+        self.kv_only_layer = kv_only_layer
 
         config = _get_text_config(sonar_config.model_config.hf_config)
         self.config = config
         self.hidden_size_per_layer_input = getattr(config, "hidden_size_per_layer_input", 0)
         self.vocab_size_per_layer_input = getattr(config, "vocab_size_per_layer_input", config.vocab_size)
 
-        # Shared references to modules owned by Gemma4Model — must be
+        # Shared references to modules owned by Gemma4Model - must be
         # inside this nn.Module so torch.compile captures them.
         self.embed_tokens = embed_tokens
         self.embed_tokens_per_layer = embed_tokens_per_layer
@@ -920,7 +993,7 @@ class Gemma4SelfDecoderLayers(nn.Module):
         inputs_embeds: torch.Tensor | None = None,
         per_layer_inputs: torch.Tensor | None = None,
         **kwargs,
-    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+    ) -> tuple[torch.Tensor, torch.Tensor | None, torch.Tensor | None]:
         if inputs_embeds is not None:
             hidden_states = inputs_embeds
             per_layer_inputs = self.project_per_layer_inputs(hidden_states, per_layer_inputs)
@@ -937,12 +1010,21 @@ class Gemma4SelfDecoderLayers(nn.Module):
             per_layer_inputs,
             **kwargs,
         )
-        return hidden_states, per_layer_inputs
+        kv_cache_dep = None
+        if self.kv_only_layer is not None:
+            kv_cache_dep = self.kv_only_layer.self_attn.forward_kv_only(
+                positions, self.kv_only_layer.input_layernorm(hidden_states)
+            )
+        return hidden_states, per_layer_inputs, kv_cache_dep
 
 
 @support_torch_compile(enable_if=lambda sonar_config: sonar_config.cache_config.kv_sharing_fast_prefill)
 class Gemma4CrossDecoderLayers(nn.Module):
-    """Cross-decoder layers (YOCO second half, KV-shared)."""
+    """Cross-decoder layers (YOCO second half, KV-shared).
+
+    Starts with the last self-decoder layer when it is split (see
+    `_get_kv_reader`).
+    """
 
     def __init__(
         self,
@@ -973,11 +1055,57 @@ class Gemma4CrossDecoderLayers(nn.Module):
         )
 
 
+def _get_kv_reader(
+    sonar_config: SonarConfig,
+    layers: nn.ModuleList,
+    first_kv_shared_layer_idx: int,
+) -> Attention | None:
+    """Attention of a KV-shared layer that reads the last KV-producing layer.
+
+    With fast prefill, that layer only has to cache K/V for all tokens; the rest
+    of it runs in the cross-decoder on the logits rows, attending through the
+    returned layer. Returns None if the layer cannot be split this way.
+    """
+    # The cross-decoder runs on gathered rows, which the per-token LoRA mapping
+    # and pipeline stages do not support.
+    if (
+        not sonar_config.cache_config.kv_sharing_fast_prefill
+        or first_kv_shared_layer_idx == 0
+        or sonar_config.lora_config is not None
+        or sonar_config.parallel_config.pipeline_parallel_size > 1
+    ):
+        return None
+    # Breakable piecewise graphs capture the whole model before the gathered
+    # logits rows are known. Keep the producer on all rows in that mode.
+    compilation = sonar_config.compilation_config
+    if compilation.use_breakable_cudagraph and compilation.cudagraph_mode.has_piecewise_cudagraphs():
+        return None
+    attn = layers[first_kv_shared_layer_idx - 1].self_attn.attn
+    # K/V are cached without the attention forward, and read with the reader's
+    # KV cache scales.
+    if attn.attn_backend.forward_includes_kv_cache_update or is_quantized_kv_cache(attn.kv_cache_dtype):
+        return None
+    return next(
+        (
+            layer.self_attn.attn
+            for layer in layers[first_kv_shared_layer_idx:]
+            if layer.self_attn.attn.kv_sharing_target_layer_name == attn.layer_name
+        ),
+        None,
+    )
+
+
 @support_torch_compile(enable_if=lambda sonar_config: not sonar_config.cache_config.kv_sharing_fast_prefill)
 class Gemma4Model(nn.Module, EagleModelMixin, SupportsQuant):
     supports_aux_hidden_states_over_pp = True
 
-    def __init__(self, *, sonar_config: SonarConfig, prefix: str = ""):
+    def __init__(
+        self,
+        *,
+        sonar_config: SonarConfig,
+        prefix: str = "",
+        full_attention_mm_prefix: bool = False,
+    ):
         super().__init__()
         config = _get_text_config(sonar_config.model_config.hf_config)
         cache_config = sonar_config.cache_config
@@ -986,7 +1114,7 @@ class Gemma4Model(nn.Module, EagleModelMixin, SupportsQuant):
         self.quant_config = quant_config
         self.hf_to_sonar_mapper = _gemma4_layer_weights_mapper(config)
 
-        # PLE config values (default to 0 if not present — disables PLE)
+        # PLE config values (default to 0 if not present - disables PLE)
         self.hidden_size_per_layer_input = getattr(config, "hidden_size_per_layer_input", 0)
         self.vocab_size_per_layer_input = getattr(config, "vocab_size_per_layer_input", config.vocab_size)
 
@@ -1062,6 +1190,7 @@ class Gemma4Model(nn.Module, EagleModelMixin, SupportsQuant):
                 config,
                 cache_config=cache_config,
                 quant_config=quant_config,
+                full_attention_mm_prefix=full_attention_mm_prefix,
                 prefix=prefix,
             ),
             prefix=f"{prefix}.layers",
@@ -1085,13 +1214,28 @@ class Gemma4Model(nn.Module, EagleModelMixin, SupportsQuant):
 
         from sonar.compilation.backends import set_model_tag
 
+        # Under fast prefill, the last self-decoder layer only needs to cache
+        # K/V for all tokens: the rest of it runs in the cross-decoder.
+        split_idx = first_kv_shared_layer_idx
+        kv_only_layer = None
+        kv_reader = _get_kv_reader(sonar_config, self.layers, split_idx)
+        if kv_reader is not None:
+            split_idx -= 1
+            kv_only_layer = self.layers[split_idx]
+            producer = kv_only_layer.self_attn
+            producer.fast_prefill_reader_layer_name = kv_reader.layer_name
+            # Keep the producer's name and full metadata for connector wait/save.
+            # Only the backend attention call needs the reader's gathered rows.
+            producer.attn.impl.forward = partial(_forward_with_kv_reader, kv_reader.layer_name)
+
         # Layers 0..(K-1) are self-decoder layers in YOCO
         with set_model_tag("self_decoder"):
             self.self_decoder = Gemma4SelfDecoderLayers(
                 sonar_config=sonar_config,
                 prefix=f"{prefix}.self_decoder",
-                decoder_layers=self.layers[:first_kv_shared_layer_idx],
+                decoder_layers=self.layers[:split_idx],
                 layer_idx_start=0,
+                kv_only_layer=kv_only_layer,
                 embed_tokens=self.embed_tokens,
                 normalizer=self.normalizer,
                 embed_tokens_per_layer=getattr(self, "embed_tokens_per_layer", None),
@@ -1106,8 +1250,8 @@ class Gemma4Model(nn.Module, EagleModelMixin, SupportsQuant):
             self.cross_decoder = Gemma4CrossDecoderLayers(
                 sonar_config=sonar_config,
                 prefix=f"{prefix}.cross_decoder",
-                decoder_layers=self.layers[first_kv_shared_layer_idx:],
-                layer_idx_start=first_kv_shared_layer_idx,
+                decoder_layers=self.layers[split_idx:],
+                layer_idx_start=split_idx,
             )
 
         self.fast_prefill_enabled = cache_config.kv_sharing_fast_prefill
@@ -1214,7 +1358,7 @@ class Gemma4Model(nn.Module, EagleModelMixin, SupportsQuant):
 
         batch_size = positions.size(0)
         self.positions[:batch_size].copy_(positions)
-        self_decoder_hidden_states, per_layer_inputs = self.self_decoder(
+        self_decoder_hidden_states, per_layer_inputs, _ = self.self_decoder(
             input_ids=input_ids,
             positions=self.positions[:batch_size],
             inputs_embeds=inputs_embeds,

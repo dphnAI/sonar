@@ -3,10 +3,11 @@
 
 use std::collections::BTreeMap;
 
+use serde::Serialize;
 use serde_json::{Value, json};
 use sonar_engine_core_client::EngineCoreClient;
 
-use crate::config::Config;
+use crate::config::{EngineCoreConfig, ServerConfig};
 
 const SENSITIVE_SONAR_ENV_PATTERNS: &[&str] =
     &["KEY", "SECRET", "TOKEN", "PASSWORD", "CREDENTIAL", "AUTH"];
@@ -23,18 +24,26 @@ pub(crate) struct ServerInfoSnapshot {
     /// The engine's `SonarConfig` as seen from this frontend, or `None` if the
     /// engine reports none (it was started without `SONAR_SERVER_DEV_MODE`).
     sonar_config: Option<Value>,
-    /// The Rust frontend's own `Config`, which has no Python counterpart.
+    /// The Rust frontend's own `ServerConfig` and `EngineCoreConfig`, which
+    /// have no Python counterpart.
     rust_frontend_config: Value,
     sonar_env: BTreeMap<String, String>,
     system_env: BTreeMap<String, String>,
 }
 
 impl ServerInfoSnapshot {
-    pub(crate) fn new(config: &Config, client: &EngineCoreClient) -> Self {
+    pub(crate) fn new(
+        config: &ServerConfig,
+        engine_core: &EngineCoreConfig,
+        client: &EngineCoreClient,
+    ) -> Self {
         Self {
             sonar_config: engine_sonar_config(client),
-            rust_frontend_config: serde_json::to_value(config)
-                .expect("server info value must serialize"),
+            rust_frontend_config: serde_json::to_value(FrontendConfig {
+                server: config,
+                engine_core,
+            })
+            .expect("server info value must serialize"),
             sonar_env: collect_sonar_env(),
             system_env: collect_system_env(),
         }
@@ -55,7 +64,16 @@ impl ServerInfoSnapshot {
     }
 }
 
-/// The `SonarConfig` reported by the first engine, as seen from this frontend.
+/// Both halves of the Rust frontend's configuration, reported as one object.
+#[derive(Serialize)]
+struct FrontendConfig<'a> {
+    #[serde(flatten)]
+    server: &'a ServerConfig,
+    #[serde(flatten)]
+    engine_core: &'a EngineCoreConfig,
+}
+
+/// The `VllmConfig` reported by the first engine, as seen from this frontend.
 fn engine_sonar_config(client: &EngineCoreClient) -> Option<Value> {
     let engine_config = client.ready_response().sonar_config.clone()?;
     Some(frontend_sonar_config(engine_config, client))
@@ -187,12 +205,13 @@ mod tests {
                 engine_start_index: 4,
                 engine_count: 2,
                 data_parallel_size: 8,
-                ready_timeout: Duration::from_secs(2),
+                ready_timeout: Some(Duration::from_secs(2)),
             },
             coordinator_mode: None,
             model_name: "test-model".to_string(),
             client_index: 0,
             engine_stats_enabled: true,
+            assign_kv_event_addresses: false,
         }));
         let mut engine_sockets = Vec::new();
         for (rank, max_model_len, num_gpu_blocks, attention_block_size) in

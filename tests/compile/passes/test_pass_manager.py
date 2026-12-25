@@ -5,6 +5,7 @@ import copy
 import pytest
 import torch
 
+from sonar._aiter_ops import rocm_aiter_ops
 from sonar.compilation.passes.inductor_pass import (
     CallableInductorPass,
     InductorPass,
@@ -13,6 +14,7 @@ from sonar.compilation.passes.inductor_pass import (
 from sonar.compilation.passes.pass_manager import PostGradPassManager
 from sonar.config import ModelConfig, SonarConfig
 from sonar.config.utils import Range
+from sonar.platforms import current_platform
 
 
 # dummy custom pass that doesn't inherit
@@ -81,3 +83,17 @@ def test_pass_manager_uuid(callable):
         pass_manager3.configure(config2)
         pass_manager3.add(callable)
         assert uuid1 != pass_manager3.uuid()
+
+
+@pytest.mark.skipif(
+    not current_platform.is_rocm() or rocm_aiter_ops.is_enabled(),
+    reason="Exercises ROCm without AITER",
+)
+def test_allreduce_fusion_without_aiter(caplog_sonar):
+    config = SonarConfig()
+    config.compilation_config.pass_config.fuse_allreduce_rms = True
+
+    pass_manager = PostGradPassManager()
+    pass_manager.configure(config)
+
+    assert "Skipping all-reduce RMSNorm fusion" in caplog_sonar.text

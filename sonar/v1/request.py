@@ -33,7 +33,7 @@ if TYPE_CHECKING:
     from sonar.v1.core.kv_cache_utils import BlockHash
 
 
-@dataclass
+@dataclass(slots=True)
 class StreamingUpdate:
     """Lightweight data for streaming session continuation.
 
@@ -103,9 +103,14 @@ class Request:
 
         # P/D: Connector-specific KV transfer parameters.
         self.kv_transfer_params: dict[str, Any] | None = None
+        # Aux outputs: the object listing the final output carries.
+        self.aux_objects: list[tuple[str, int, int]] | None = None
         # E/P/D: Connector-specific encoder-cache transfer parameters.
         self.ec_transfer_params: dict[str, Any] | None = None
         self.kv_cache_report_mode = "incremental"
+        # P/D: M-RoPE position delta the KV producer's worker computed for the
+        # prompt, reported to the decode instance in kv_transfer_params.
+        self.mrope_position_delta: int | None = None
 
         if pooling_params is not None:
             # Pooling models.
@@ -153,6 +158,8 @@ class Request:
 
         # Used in async scheduling.
         self.num_output_placeholders = 0
+        # In-flight steps that added to num_output_placeholders.
+        self.num_output_placeholder_steps = 0
         # Tokens of output in flight when the request was preempted: delivered
         # on return, but must not mutate the reset counters.
         self.num_stale_output_tokens = 0
@@ -211,6 +218,8 @@ class Request:
         self.num_preemptions = 0
 
         self.prefill_stats: PrefillStats | None = PrefillStats()
+        # Prefill tokens left at the last progress report; 0 before the first.
+        self.last_prefill_progress = 0
 
         # Per-request speculative-decoding acceptance accumulator. Populated by
         # the scheduler when --per-request-spec-decode-metrics is set (eagerly on
@@ -227,6 +236,7 @@ class Request:
         self._block_hasher: Callable[[Request], list[BlockHash]] | None = block_hasher
         self.update_block_hashes()
 
+        self.has_failed_kv_load = False
         self.prefix_cache_hit_limit = self.get_prefix_cache_hit_limit()
 
         # Used for streaming
@@ -287,7 +297,7 @@ class Request:
         if self._block_hasher is not None:
             self.block_hashes.extend(self._block_hasher(self))
 
-    def truncate_block_hashes(self, hash_block_size: int, num_hash_lookahead_tokens: int = 0) -> None:
+    def truncate_block_hashes(self, hash_block_size: int, num_hash_lookahead_tokens: int) -> None:
         """Discard hashes invalidated by truncating the request's tokens."""
         num_valid_hashes = max(0, self.num_tokens - num_hash_lookahead_tokens) // hash_block_size
         del self.block_hashes[num_valid_hashes:]
@@ -336,7 +346,7 @@ class Request:
     def skip_reading_external_kv(self) -> bool:
         # KV connector hits are not bounded by prefix_cache_hit_limit, so a
         # bounded request reuses only the local prefix cache.
-        return self.prefix_cache_hit_limit is not None
+        return self.prefix_cache_hit_limit is not None or self.has_failed_kv_load
 
     def get_prefix_cache_hit_limit(self) -> int | None:
         """Number of leading tokens that may be read from the prefix cache:
@@ -373,6 +383,20 @@ class Request:
             return None
         events, self.events = self.events, []
         return events
+
+    def take_prefill_progress(self) -> int | None:
+        """Return the prefill tokens left, or None if no report is due.
+
+        A report is due once 1/32 of the prompt is computed since the last one,
+        or when the work left has grown (after a preemption).
+        """
+        computed = self.num_computed_tokens - self.num_in_flight_tokens
+        remaining = self.num_tokens - computed
+        progress = self.last_prefill_progress - remaining
+        if remaining <= 0 or 0 <= progress < self.num_tokens / 32:
+            return None
+        self.last_prefill_progress = remaining
+        return remaining
 
     def take_prefill_stats(self) -> PrefillStats | None:
         if self.prefill_stats is None:

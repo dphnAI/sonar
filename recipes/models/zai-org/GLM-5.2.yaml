@@ -74,8 +74,27 @@ features:
           - "--speculative-config"
           - '{"model": "RedHatAI/GLM-5.2-speculator.dspark","num_speculative_tokens": 7,"method": "dspark"}'
 
+  hisparse:
+    label: "HiSparse"
+    description: "Keep the sparse-attention KV cache in host memory, with a host pool per data-parallel replica sized to serve the full 1,048,576-token context on each GPU; under PD, on decode."
+    args:
+      - "--max-model-len"
+      - "1048576"
+    kv_connector: { kv_connector: HiSparseConnector, kv_role: kv_both }
+    pd_roles: [decode]
+    hardware: { default: unsupported, h100: supported, h200: supported, b200: supported, gb200: supported, b300: supported, gb300: supported }
+    strategies: [single_node_tp, single_node_tep, multi_node_tp, multi_node_tep, pd_cluster]
+    hardware_overrides:
+      h100: { kv_connector: { kv_connector_extra_config: { host_pool_gib: 88 } } }
+      h200: { kv_connector: { kv_connector_extra_config: { host_pool_gib: 220 } } }
+      b200: { kv_connector: { kv_connector_extra_config: { host_pool_gib: 702 } } }
+      gb200: { kv_connector: { kv_connector_extra_config: { host_pool_gib: 878 } } }
+      b300: { kv_connector: { kv_connector_extra_config: { host_pool_gib: 2063 } } }
+      gb300: { kv_connector: { kv_connector_extra_config: { host_pool_gib: 790 } } }
+
 opt_in_features:
   - spec_decoding
+  - hisparse
 
 variants:
   default:
@@ -218,7 +237,7 @@ guide: |
   ### FP8 on 8xH200 (standard)
 
   ```bash
-  sonar run zai-org/GLM-5.2-FP8 \
+  sonar serve zai-org/GLM-5.2-FP8 \
     --kv-cache-dtype fp8 \
     --tensor-parallel-size 8 \
     --speculative-config.method mtp \
@@ -230,7 +249,7 @@ guide: |
   ```
   ### FP8 on 8xH20 (dspark with best practices)
   ```bash
-  sonar run zai-org/GLM-5.2-FP8 \
+  sonar serve zai-org/GLM-5.2-FP8 \
      --tensor-parallel-size 8 \
      --tool-call-parser glm47 \
      --reasoning-parser glm47 \
@@ -254,7 +273,7 @@ guide: |
   ```bash
   SONAR_ROCM_USE_AITER=1 \
   SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=1 \
-  sonar run zai-org/GLM-5.2-FP8 \
+  sonar serve zai-org/GLM-5.2-FP8 \
     --kv-cache-dtype fp8_e4m3 \
     --tensor-parallel-size 8 \
     --speculative-config.method mtp \
@@ -303,7 +322,7 @@ guide: |
   export SONAR_ROCM_USE_AITER_FP8BMM=0
   export SONAR_ROCM_USE_AITER_FP4BMM=0
 
-  sonar run amd/GLM-5.2-MXFP4 \
+  sonar serve amd/GLM-5.2-MXFP4 \
     --trust-remote-code \
     --kv-cache-dtype fp8_e4m3 \
     --tensor-parallel-size 8 \
@@ -328,7 +347,7 @@ guide: |
   roughly halves that budget, which is what makes 1M reachable at all.
 
   ```bash
-  SONAR_DEEP_GEMM_WARMUP=skip sonar run zai-org/GLM-5.2-FP8 \
+  SONAR_DEEP_GEMM_WARMUP=skip sonar serve zai-org/GLM-5.2-FP8 \
     --kv-cache-dtype fp8_e4m3 \
     --tensor-parallel-size 8 \
     --speculative-config.method mtp \
@@ -355,7 +374,7 @@ guide: |
   flag is needed. Select the **NVFP4** variant above (Blackwell-only) or run NVIDIA's command:
 
   ```bash
-  sonar run nvidia/GLM-5.2-NVFP4 \
+  sonar serve nvidia/GLM-5.2-NVFP4 \
     --tensor-parallel-size 8 \
     --enable-expert-parallel \
     --reasoning-parser glm47 \
@@ -386,7 +405,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(api_key="EMPTY", base_url="http://localhost:8000/v1")
+  client = OpenAI(api_key="EMPTY", base_url="http://localhost:2242/v1")
   msgs = [{"role": "user", "content": "Summarize GLM-5.2 in one sentence."}]
 
   # Think Max (default) — just omit reasoning_effort
@@ -412,7 +431,7 @@ guide: |
   ### cURL — Think High
 
   ```bash
-  curl http://localhost:8000/v1/chat/completions \
+  curl http://localhost:2242/v1/chat/completions \
     -H "Content-Type: application/json" \
     -d '{
       "model": "glm-5.2-fp8",
@@ -426,7 +445,7 @@ guide: |
   ### cURL — non-think
 
   ```bash
-  curl http://localhost:8000/v1/chat/completions \
+  curl http://localhost:2242/v1/chat/completions \
     -H "Content-Type: application/json" \
     -d '{
       "model": "glm-5.2-fp8",
@@ -442,7 +461,7 @@ guide: |
   Add `--no-enable-prefix-caching` to the server command for a clean measurement.
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --model zai-org/GLM-5.2-FP8 \
     --dataset-name random \
     --random-input 8000 \
@@ -457,7 +476,7 @@ guide: |
 
   ## Troubleshooting
 
-  - **FP8 performance:** DeepGEMM is required — install via `install_deepgemm.sh`.
+  - **FP8 performance:** DeepGEMM is required — it is bundled in vLLM wheels, so no separate install is needed.
   - **MTP performance:** We fixed some MTP acceptance rate issue in [This PR](https://github.com/vllm-project/vllm/pull/45895). If you encounter MTP acceptance rate issue, please update your branch or refer to [GLM-5.2 Docker Image](https://hub.docker.com/r/vllm/vllm-openai/tags?name=glm52).
 
   ## References

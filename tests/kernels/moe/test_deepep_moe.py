@@ -77,7 +77,7 @@ def make_weights(e, n, k, dtype) -> tuple[torch.Tensor, torch.Tensor, torch.Tens
     return w1_q, w2_q, w1_scale, w2_scale
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(slots=True)
 class TestConfig:
     dtype: torch.dtype
     topk: int
@@ -87,7 +87,7 @@ class TestConfig:
     num_experts: int
 
 
-@dataclasses.dataclass
+@dataclasses.dataclass(slots=True)
 class TestTensors:
     rank_tokens: torch.Tensor  # all ranks make this many tokens
     rank_token_scales: torch.Tensor | None
@@ -370,10 +370,16 @@ def _deep_ep_moe(
     device_idx = torch.accelerator.current_device_index()
     w1 = w1.to(device=device_idx)
     w2 = w2.to(device=device_idx)
+    num_local_experts = config.num_experts // pgi.world_size
+    e_start = num_local_experts * pgi.rank
+    e_end = e_start + num_local_experts
+    w1_scale_ep, w2_scale_ep = None, None
     if is_quantized:
         assert w1_scale is not None and w2_scale is not None
         w1_scale = w1_scale.to(device=device_idx)
         w2_scale = w2_scale.to(device=device_idx)
+        w1_scale_ep = w1_scale[e_start:e_end]
+        w2_scale_ep = w2_scale[e_start:e_end]
 
     if envs.SONAR_DISTRIBUTED_USE_SPLIT_GROUP:
         pg = torch.distributed.split_group(
@@ -397,16 +403,8 @@ def _deep_ep_moe(
         )
 
         # Splice experts for this rank.
-        num_local_experts = config.num_experts // pgi.world_size
-        e_start = num_local_experts * pgi.rank
-        e_end = e_start + num_local_experts
         w1_ep = w1[e_start:e_end]
         w2_ep = w2[e_start:e_end]
-
-        w1_scale_ep, w2_scale_ep = None, None
-        if is_quantized:
-            w1_scale_ep = w1_scale[e_start:e_end]  # type: ignore
-            w2_scale_ep = w2_scale[e_start:e_end]  # type: ignore
         deepep_combined = deep_ep_moe_impl(
             pg,
             pgi,

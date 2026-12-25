@@ -3,7 +3,10 @@
 """Utility functions for attention-related v1 tests."""
 
 import os
+from collections.abc import Generator
+from contextlib import contextmanager
 from dataclasses import dataclass
+from types import SimpleNamespace
 
 import pytest
 import torch
@@ -19,6 +22,7 @@ from sonar.config import (
     SonarConfig,
 )
 from sonar.config.model import ModelDType
+from sonar.model_executor.layers.mamba.abstract import MambaBase
 from sonar.v1.attention.backend import (
     AttentionImplBase,
     AttentionMetadataBuilder,
@@ -29,20 +33,23 @@ from sonar.v1.attention.backends.mamba_attn import (
     BaseMambaAttentionMetadata,
     BaseMambaAttentionMetadataBuilder,
 )
-from sonar.v1.attention.backends.registry import AttentionBackendEnum
+from sonar.v1.attention.backends.registry import (
+    AttentionBackendEnum,
+    MambaAttentionBackendEnum,
+)
 from sonar.v1.kv_cache_interface import (
-    EncoderOnlyAttentionSpec,
-    FullAttentionSpec,
+    AttentionSpec,
     KVCacheLayout,
     KVCacheSpec,
     KVCacheTensor,
     MambaSpec,
     compute_layout_strides,
     create_kv_cache_views,
+    get_kv_quant_mode,
 )
 
 
-@dataclass
+@dataclass(slots=True)
 class BatchSpec:
     """Specification for a batch configuration (workload shape only)."""
 
@@ -143,27 +150,72 @@ def try_backend_includes_kv_cache_update(
 
 def create_standard_kv_cache_spec(
     sonar_config: SonarConfig,
-    attn_type: AttentionType = AttentionType.DECODER,
-) -> FullAttentionSpec | EncoderOnlyAttentionSpec:
-    """Create an AttentionSpec from SonarConfig.
-
-    Returns an EncoderOnlyAttentionSpec for encoder-only attention (no KV
-    cache), and a FullAttentionSpec otherwise.
-    """
-    if attn_type == AttentionType.ENCODER_ONLY:
-        return EncoderOnlyAttentionSpec(
-            block_size=sonar_config.cache_config.block_size,
-            num_kv_heads=sonar_config.model_config.get_num_kv_heads(sonar_config.parallel_config),
-            head_size=sonar_config.model_config.get_head_size(),
-            dtype=sonar_config.model_config.dtype,
-        )
-    return FullAttentionSpec(
+) -> AttentionSpec:
+    """Create an AttentionSpec from SonarConfig."""
+    return AttentionSpec(
         block_size=sonar_config.cache_config.block_size,
         num_kv_heads=sonar_config.model_config.get_num_kv_heads(sonar_config.parallel_config),
         head_size=sonar_config.model_config.get_head_size(),
         dtype=sonar_config.model_config.dtype,
-        sliding_window=sonar_config.model_config.get_sliding_window(),
+        kv_quant_mode=get_kv_quant_mode(sonar_config.cache_config.cache_dtype),
     )
+
+
+@contextmanager
+def registered_attention_layers(
+    sonar_config: SonarConfig,
+    layer_names: list[str],
+    attn_type: str = AttentionType.DECODER,
+    sliding_window: int | None = None,
+) -> Generator[None]:
+    """Register stand-in `Attention` layers for builders that read the
+    attention type or window from their group's layers."""
+    from sonar.model_executor.layers.attention import Attention
+
+    forward_context = sonar_config.compilation_config.static_forward_context
+    for name in layer_names:
+        layer = Attention.__new__(Attention)
+        torch.nn.Module.__init__(layer)
+        layer.attn_type = attn_type
+        layer.impl = SimpleNamespace(sliding_window=sliding_window)
+        forward_context[name] = layer
+    try:
+        yield
+    finally:
+        for name in layer_names:
+            forward_context.pop(name, None)
+
+
+class CheckpointingMambaLayer(MambaBase):
+    """Stand-in Mamba layer that exports prefill checkpoints at a fixed alignment."""
+
+    mamba_type = MambaAttentionBackendEnum.GDN_ATTN
+
+    def __init__(
+        self,
+        checkpoint_alignment: int | None,
+        *,
+        requires_grid: bool = False,
+    ):
+        self.checkpoint_alignment = checkpoint_alignment
+        self.requires_grid_checkpoint_alignment = requires_grid
+
+    def get_cache_checkpoint_alignment(self) -> int | None:
+        return self.checkpoint_alignment
+
+    def get_state_shape(self):
+        return ()
+
+    def get_state_dtype(self):
+        return ()
+
+
+def register_mamba_layers(sonar_config: SonarConfig, layer_names: list[str], checkpoint_alignment: int | None) -> None:
+    """Register stand-in Mamba layers for builders that read their prefill
+    checkpoint alignment from their group's layers."""
+    forward_context = sonar_config.compilation_config.static_forward_context
+    for name in layer_names:
+        forward_context[name] = CheckpointingMambaLayer(checkpoint_alignment)
 
 
 def create_sonar_config(
@@ -240,7 +292,7 @@ def create_sonar_config(
             os.environ["SONAR_USE_BREAKABLE_CUDAGRAPH"] = breakable_env
 
 
-@dataclass
+@dataclass(slots=True)
 class BackendConfig:
     name: str
     attention_config: dict
@@ -370,17 +422,18 @@ class MockMambaBuilder(BaseMambaAttentionMetadataBuilder[BaseMambaAttentionMetad
 
 
 def dense_kv_cache_tensor(
-    raw: torch.Tensor,
+    size: int,
     spec: KVCacheSpec,
     num_blocks: int,
     num_layers: int,
     layout: KVCacheLayout,
     layer_names: list[str] | None = None,
 ) -> KVCacheTensor:
-    """The `KVCacheTensor` for a dense allocation of `num_layers` layers."""
+    """The `KVCacheTensor` for a dense allocation of `size` bytes holding
+    `num_layers` layers."""
     layer_stride, block_stride, _, _, _ = compute_layout_strides(spec, num_blocks, num_layers, layout)
     return KVCacheTensor(
-        size=raw.numel(),
+        size=size,
         layers=layer_names or [str(i) for i in range(num_layers)],
         layer_stride=layer_stride,
         block_stride=block_stride,
@@ -396,7 +449,7 @@ def dense_kv_cache_views(
     kernel_block_size: int | None = None,
 ) -> list[torch.Tensor]:
     """`create_kv_cache_views` for a dense allocation of `num_layers` layers."""
-    tensor = dense_kv_cache_tensor(raw, spec, num_blocks, num_layers, layout)
+    tensor = dense_kv_cache_tensor(raw.numel(), spec, num_blocks, num_layers, layout)
     return create_kv_cache_views(
         raw,
         spec,

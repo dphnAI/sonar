@@ -15,9 +15,6 @@ from sonar.v1.worker.cpu.logits_processors import (
 )
 from sonar.v1.worker.cpu.states import CPURequestState
 
-if current_platform.is_cpu():
-    import sonar._C  # noqa: F401
-
 pytestmark = pytest.mark.skipif(
     not current_platform.is_cpu() or HAS_TRITON or current_platform.get_cpu_architecture() == CpuArchEnum.X86,
     reason="requires a non-x86 CPU platform without Triton",

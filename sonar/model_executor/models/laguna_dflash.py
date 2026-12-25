@@ -15,9 +15,8 @@ from torch import nn
 from sonar import _custom_ops as ops
 from sonar.compilation.decorators import support_torch_compile
 from sonar.config import SonarConfig
-from sonar.logger import init_logger
 from sonar.model_executor.layers.layernorm import RMSNorm
-from sonar.model_executor.layers.linear import ReplicatedLinear, UnquantizedLinearMethod
+from sonar.model_executor.layers.linear import ReplicatedLinear
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
 from sonar.model_executor.layers.vocab_parallel_embedding import (
     ParallelLMHead,
@@ -40,8 +39,6 @@ from .utils import (
     maybe_prefix,
     process_eagle_weight,
 )
-
-logger = init_logger(__name__)
 
 
 def _get_dflash_layer_types(config) -> tuple[str, ...]:
@@ -115,11 +112,6 @@ class DFlashLagunaModel(DFlashQwen3Model, EagleModelMixin):
                 for layer_idx in range(self.config.num_hidden_layers)
             ]
         )
-        for layer in self.layers:
-            if getattr(layer.self_attn, "sliding_window", None) is not None:
-                # DFlash inserts verifier-context K/V at absolute cache slots.
-                # Keep full KV allocation; SWA remains a compute-time limit.
-                layer.self_attn.attn.sliding_window = None
         num_features_to_use = len(target_layer_ids)
         target_hidden_size = sonar_config.model_config.get_hidden_size()
         fc_input_size = target_hidden_size * num_features_to_use
@@ -156,14 +148,10 @@ class DFlashLagunaModel(DFlashQwen3Model, EagleModelMixin):
         layers_attn: list[nn.Module],
         has_bias: bool,
     ) -> None:
-        self._context_qkv_projs = [a.qkv_proj for a in layers_attn]
-        self._context_q_sizes = [a.q_size for a in layers_attn]
-        kv_weights = None
+        kv_weights = torch.stack([a.qkv_proj.weight[a.q_size :] for a in layers_attn], dim=0).contiguous()
         kv_biases = None
-        if all(isinstance(proj.quant_method, UnquantizedLinearMethod) for proj in self._context_qkv_projs):
-            kv_weights = torch.stack([a.qkv_proj.weight[a.q_size :] for a in layers_attn], dim=0).contiguous()
-            if has_bias:
-                kv_biases = torch.stack([a.qkv_proj.bias[a.q_size :] for a in layers_attn], dim=0).contiguous()
+        if has_bias:
+            kv_biases = torch.stack([a.qkv_proj.bias[a.q_size :] for a in layers_attn], dim=0).contiguous()
         refill_derived(self, "_kv_weights", kv_weights)
         refill_derived(self, "_kv_biases", kv_biases)
         input_norms = [layer.input_layernorm.weight.data for layer in self.layers]
@@ -190,23 +178,13 @@ class DFlashLagunaModel(DFlashQwen3Model, EagleModelMixin):
             self._input_layernorm_weights,
             self._rms_norm_eps,
         )
-        if self._kv_weights is not None:
-            all_kv_flat = torch.bmm(
-                normed_context_states,
-                self._kv_weights.transpose(1, 2),
-            )
-            if self._kv_biases is not None:
-                all_kv_flat += self._kv_biases[:, None, :]
-            all_kv = all_kv_flat.view(num_layers, num_ctx, 2, num_kv_heads, head_dim)
-        else:
-            all_kv = torch.stack(
-                [
-                    proj(normed_context_states[i])[0][:, q_size:].view(num_ctx, 2, num_kv_heads, head_dim)
-                    for i, (proj, q_size) in enumerate(zip(self._context_qkv_projs, self._context_q_sizes, strict=True))
-                ],
-                dim=0,
-            )
-        all_kv = all_kv.permute(2, 0, 1, 3, 4).contiguous()
+        all_kv_flat = torch.bmm(
+            normed_context_states,
+            self._kv_weights.transpose(1, 2),
+        )
+        if self._kv_biases is not None:
+            all_kv_flat += self._kv_biases[:, None, :]
+        all_kv = all_kv_flat.view(num_layers, num_ctx, 2, num_kv_heads, head_dim).permute(2, 0, 1, 3, 4).contiguous()
         all_k = all_kv[0]
         all_v = all_kv[1]
         return all_k, all_v
@@ -299,7 +277,7 @@ class DFlashLagunaForCausalLM(nn.Module, SupportsEagle3):
         self,
         context_states: torch.Tensor,
         context_positions: torch.Tensor,
-        context_slot_mapping: torch.Tensor | list[torch.Tensor | None] | None = None,
+        context_slot_mapping: torch.Tensor | None = None,
     ) -> None:
         self.model.precompute_and_store_context_kv(context_states, context_positions, context_slot_mapping)
 

@@ -30,10 +30,12 @@ model:
 
 features:
   tool_calling:
-    description: "OpenAI harmony tool-call parser with automatic tool choice"
+    description: "OpenAI harmony tool-call and reasoning parsers with automatic tool choice"
     args:
       - "--tool-call-parser"
       - "openai"
+      - "--reasoning-parser"
+      - "openai_gptoss"
       - "--enable-auto-tool-choice"
   spec_decoding:
     description: "EAGLE3 speculative decoding for accelerated inference"
@@ -55,6 +57,8 @@ variants:
     precision: mxfp4
     vram_minimum_gb: 80
     description: "Quark-quantized MXFP4 weights with FP8 activations for MI355X (gfx950)"
+    supported_hardware:
+      - mi355x
 
 compatible_strategies:
   - single_node_tp
@@ -155,14 +159,14 @@ guide: |
   A100 (single card, default TRITON_ATTN + Marlin MXFP4 MoE):
 
   ```bash
-  sonar run openai/gpt-oss-120b
-  sonar run openai/gpt-oss-120b --tensor-parallel-size 4
+  sonar serve openai/gpt-oss-120b
+  sonar serve openai/gpt-oss-120b --tensor-parallel-size 4
   ```
 
   Blackwell (B200) with FlashInfer MXFP4+MXFP8 MoE:
 
   ```bash
-  sonar run openai/gpt-oss-120b --config GPT-OSS_Blackwell.yaml --tensor-parallel-size 1
+  sonar serve openai/gpt-oss-120b --config GPT-OSS_Blackwell.yaml --tensor-parallel-size 1
   ```
 
   On Sonar v0.28.0+ the FlashInfer TRTLLM MXFP4 MoE path is selected automatically on Blackwell; it can be pinned explicitly with `--moe-backend flashinfer_trtllm --quantization-config.moe.activation mxfp8`.
@@ -176,7 +180,7 @@ guide: |
   export MODEL_IMPL_TYPE=sonar
   export HF_HOME=/data
   export HUGGING_FACE_HUB_TOKEN=<your HF token>
-  sonar run openai/gpt-oss-120b \
+  sonar serve openai/gpt-oss-120b \
     --host 0.0.0.0 \
     --port 8000 \
     --seed 42 \
@@ -199,7 +203,7 @@ guide: |
   export SONAR_ROCM_USE_AITER=1
   export SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=INT4
 
-  sonar run openai/gpt-oss-120b \
+  sonar serve openai/gpt-oss-120b \
     --tensor-parallel-size 8 \
     --attention-backend ROCM_AITER_UNIFIED_ATTN \
     -cc.pass_config.fuse_rope_kvcache=True \
@@ -236,13 +240,13 @@ guide: |
   `PYTHON_EXECUTION_BACKEND=dangerously_use_uv`. For demo tools:
 
   ```bash
-  sonar run ... --tool-server demo
+  sonar serve ... --tool-server demo
   ```
 
   For user-defined function calling:
 
   ```bash
-  sonar run ... --tool-call-parser openai --enable-auto-tool-choice
+  sonar serve ... --tool-call-parser openai --reasoning-parser openai_gptoss --enable-auto-tool-choice
   ```
 
   ## Client Usage
@@ -263,7 +267,7 @@ guide: |
   OpenAI recommends evaluating with the gpt-oss reference library:
 
   ```bash
-  sonar run openai/gpt-oss-120b \
+  sonar serve openai/gpt-oss-120b \
     --tensor_parallel_size 8 --max-model-len 131072 \
     --max-num-batched-tokens 10240 --max-num-seqs 128 \
     --no-enable-prefix-caching

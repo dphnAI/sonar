@@ -19,10 +19,12 @@ educe.workspace = true
 itertools.workspace = true
 mimalloc.workspace = true
 native-tls-vendored = { workspace = true, optional = true }
+rlimit.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 serde_path_to_error.workspace = true
 serde_with.workspace = true
+thiserror.workspace = true
 thiserror-ext.workspace = true
 tokio = { workspace = true, features = ["signal"] }
 tokio-util.workspace = true
@@ -33,12 +35,19 @@ sonar-build-info.workspace = true
 sonar-chat.workspace = true
 sonar-engine-core-client.workspace = true
 sonar-managed-engine.workspace = true
+sonar-mm-cache.workspace = true
+sonar-remote-llm.workspace = true
 sonar-server.workspace = true
 sonar-text.workspace = true
 sonar-tracing.workspace = true
 
 [dev-dependencies]
 expect-test.workspace = true
+libc.workspace = true
+reqwest = { workspace = true, features = ["json"] }
+tempfile.workspace = true
+sonar-engine-core-client = { workspace = true, features = ["test-util"] }
+zeromq.workspace = true
 
 [lints]
 workspace = true

@@ -3,6 +3,7 @@
 """Custom activation functions."""
 
 import math
+from collections.abc import Callable
 
 import torch
 import torch.nn as nn
@@ -124,10 +125,7 @@ class SiluAndMul(CustomOp):
     # --8<-- [end:silu_and_mul]
 
     def __init__(self, *, compile_native: bool = True, enforce_enable: bool = False):
-        super().__init__(
-            enforce_enable=enforce_enable,
-            compile_native=compile_native,
-        )
+        super().__init__(enforce_enable=enforce_enable, compile_native=compile_native)
         if (
             current_platform.is_cuda_alike()
             or current_platform.is_xpu()
@@ -399,6 +397,24 @@ class GELUTanh(CustomOp):
         return self.forward_native(x)
 
 
+_GeluKernel = Callable[[torch.Tensor, torch.Tensor], None]
+
+
+def _use_gelu_kernel() -> bool:
+    return (
+        current_platform.is_cuda_alike()
+        or current_platform.is_xpu()
+        or (current_platform.is_cpu() and current_platform.get_cpu_architecture() == CpuArchEnum.POWERPC)
+    )
+
+
+def _supports_vsx_gelu(x: torch.Tensor, width: int) -> bool:
+    # The POWERPC kernel reads contiguous rows in eight-element vectors.
+    return (
+        width > 0 and width % 8 == 0 and x.is_contiguous() and x.dtype in (torch.float32, torch.bfloat16, torch.float16)
+    )
+
+
 # --8<-- [start:gelu_and_mul]
 @CustomOp.register("gelu_and_mul")
 class GeluAndMul(CustomOp):
@@ -418,15 +434,9 @@ class GeluAndMul(CustomOp):
         self.approximate = approximate
         if approximate not in ("none", "tanh"):
             raise ValueError(f"Unknown approximate mode: {approximate}")
-        if (
-            current_platform.is_cuda_alike()
-            or current_platform.is_xpu()
-            or (current_platform.is_cpu() and current_platform.get_cpu_architecture() == CpuArchEnum.POWERPC)
-        ):
-            if approximate == "none":
-                self.op = torch.ops._C.gelu_and_mul
-            elif approximate == "tanh":
-                self.op = torch.ops._C.gelu_tanh_and_mul
+        self.op: _GeluKernel | None = None
+        if _use_gelu_kernel():
+            self.op = torch.ops._C.gelu_and_mul if approximate == "none" else torch.ops._C.gelu_tanh_and_mul
         if current_platform.is_rocm() and approximate == "tanh":
             logger.warning_once(
                 "[ROCm] PyTorch's native GELU with tanh approximation is unstable "
@@ -444,6 +454,8 @@ class GeluAndMul(CustomOp):
         return F.gelu(x[..., :d], approximate=approximate) * x[..., d:]
 
     def forward_cuda(self, x: torch.Tensor) -> torch.Tensor:
+        if self.op is None:
+            return self.forward_native(x)
         d = x.shape[-1] // 2
         output_shape = x.shape[:-1] + (d,)
         out = torch.empty(output_shape, dtype=x.dtype, device=x.device)
@@ -451,9 +463,9 @@ class GeluAndMul(CustomOp):
         return out
 
     def forward_cpu(self, x: torch.Tensor) -> torch.Tensor:
-        if self.op:
+        if self.op is not None and _supports_vsx_gelu(x, x.shape[-1] // 2):
             return self.forward_cuda(x)
-        return self.native(x)
+        return self.forward_native(x)
 
     def forward_xpu(self, x: torch.Tensor) -> torch.Tensor:
         return self.forward_cuda(x)
@@ -548,8 +560,7 @@ class NewGELU(CustomOp):
 
     def __init__(self):
         super().__init__()
-        if current_platform.is_cuda_alike() or current_platform.is_cpu() or current_platform.is_xpu():
-            self.op = torch.ops._C.gelu_new
+        self.op: _GeluKernel | None = torch.ops._C.gelu_new if _use_gelu_kernel() else None
 
     def forward_native(self, x: torch.Tensor) -> torch.Tensor:
         """PyTorch-native implementation equivalent to forward()."""
@@ -557,12 +568,19 @@ class NewGELU(CustomOp):
         return 0.5 * x * (1.0 + torch.tanh(c * (x + 0.044715 * torch.pow(x, 3.0))))
 
     def forward_cuda(self, x: torch.Tensor) -> torch.Tensor:
+        if self.op is None:
+            return self.forward_native(x)
         out = torch.empty_like(x)
         self.op(out, x)
         return out
 
     def forward_xpu(self, x: torch.Tensor) -> torch.Tensor:
         return self.forward_cuda(x)
+
+    def forward_cpu(self, x: torch.Tensor) -> torch.Tensor:
+        if self.op is not None and _supports_vsx_gelu(x, x.shape[-1]):
+            return self.forward_cuda(x)
+        return self.forward_native(x)
 
 
 # --8<-- [start:gelu_fast]
@@ -572,20 +590,26 @@ class FastGELU(CustomOp):
 
     def __init__(self):
         super().__init__()
-        if current_platform.is_cuda_alike() or current_platform.is_cpu() or current_platform.is_xpu():
-            self.op = torch.ops._C.gelu_fast
+        self.op: _GeluKernel | None = torch.ops._C.gelu_fast if _use_gelu_kernel() else None
 
     def forward_native(self, x: torch.Tensor) -> torch.Tensor:
         """PyTorch-native implementation equivalent to forward()."""
         return 0.5 * x * (1.0 + torch.tanh(x * 0.7978845608 * (1.0 + 0.044715 * x * x)))
 
     def forward_cuda(self, x: torch.Tensor) -> torch.Tensor:
+        if self.op is None:
+            return self.forward_native(x)
         out = torch.empty_like(x)
         self.op(out, x)
         return out
 
     def forward_xpu(self, x: torch.Tensor) -> torch.Tensor:
         return self.forward_cuda(x)
+
+    def forward_cpu(self, x: torch.Tensor) -> torch.Tensor:
+        if self.op is not None and _supports_vsx_gelu(x, x.shape[-1]):
+            return self.forward_cuda(x)
+        return self.forward_native(x)
 
 
 # --8<-- [start:quick_gelu]
@@ -596,20 +620,26 @@ class QuickGELU(CustomOp):
 
     def __init__(self):
         super().__init__()
-        if current_platform.is_cuda_alike() or current_platform.is_cpu() or current_platform.is_xpu():
-            self.op = torch.ops._C.gelu_quick
+        self.op: _GeluKernel | None = torch.ops._C.gelu_quick if _use_gelu_kernel() else None
 
     def forward_native(self, x: torch.Tensor) -> torch.Tensor:
         """PyTorch-native implementation equivalent to forward()."""
         return x * torch.sigmoid(1.702 * x)
 
     def forward_cuda(self, x: torch.Tensor) -> torch.Tensor:
+        if self.op is None:
+            return self.forward_native(x)
         out = torch.empty_like(x)
         self.op(out, x)
         return out
 
     def forward_xpu(self, x: torch.Tensor) -> torch.Tensor:
         return self.forward_cuda(x)
+
+    def forward_cpu(self, x: torch.Tensor) -> torch.Tensor:
+        if self.op is not None and _supports_vsx_gelu(x, x.shape[-1]):
+            return self.forward_cuda(x)
+        return self.forward_native(x)
 
 
 # --8<-- [start:relu2]
@@ -655,10 +685,10 @@ class XIELU(CustomOp):
         alpha_n_init: float = 0.8,
         beta: float = 0.5,
         eps: float = -1e-6,
-        dtype: torch.dtype = torch.bfloat16,
         with_vector_loads: bool = False,
     ):
         super().__init__()
+        dtype = torch.get_default_dtype()
         self.alpha_p = nn.Parameter(torch.log(torch.exp(torch.tensor(alpha_p_init, dtype=dtype)) - 1).unsqueeze(0))
         self.alpha_n = nn.Parameter(
             torch.log(torch.exp(torch.tensor(alpha_n_init - beta, dtype=dtype)) - 1).unsqueeze(0)

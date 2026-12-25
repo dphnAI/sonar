@@ -4,7 +4,7 @@ meta:
   provider: "Google"
   description: "Google's Gemma 4 MoE multimodal model (26B total / 4B active) with 128 fine-grained experts, top-8 routing, thinking mode, and tool-use protocol."
   date_added: 2026-04-02
-  date_updated: 2026-09-27
+  date_updated: 2026-11-24
   tasks:
     - multimodal
     - text
@@ -111,7 +111,7 @@ variants:
     precision: bf16
     vram_minimum_gb: 64
     description: "Full BF16 — single 80 GB NVIDIA GPU or 1x MI300X/MI325X/MI350X/MI355X or 2x Xeon6/Xeon5 NUMA nodes"
-    supported_hardware: [h100, h200, mi300x, mi325x, mi355x, trillium, ironwood, xeon6, dgx_spark_gb10, dgx_station_gb300, rtx_pro_6000, rtx_5090]
+    supported_hardware: [h100, h200, mi300x, mi325x, mi355x, trillium, ironwood, xeon6, dgx_spark_gb10, dgx_station_gb300, rtx_pro_6000, rtx_5090, arc_pro_b60, arc_pro_b70]
   fp8:
     model_id: "RedHatAI/gemma-4-26B-A4B-it-FP8-dynamic"
     precision: fp8
@@ -225,7 +225,6 @@ compatible_strategies:
 hardware_overrides:
   xpu:
     extra_args:
-      - "--enforce-eager"
       - "--attention-backend"
       - "flash_attn"
       - "--trust-remote-code"
@@ -302,14 +301,14 @@ guide: |
 
   ### 26B MoE on 1x A100/H100 (BF16)
   ```bash
-  sonar run google/gemma-4-26B-A4B-it \
+  sonar serve google/gemma-4-26B-A4B-it \
     --max-model-len 32768
   ```
 
   ### Full-Featured Server Launch
   Enables text, image, thinking, and tool calling:
   ```bash
-  sonar run google/gemma-4-26B-A4B-it \
+  sonar serve google/gemma-4-26B-A4B-it \
     --max-model-len 16384 \
     --enable-auto-tool-choice \
     --reasoning-parser gemma4 \
@@ -403,7 +402,6 @@ guide: |
     -v ~/.cache/huggingface:/root/.cache/huggingface \
     vllm/vllm-openai-xpu:latest \
     google/gemma-4-26B-A4B-it \
-    --enforce-eager \
     --attention-backend flash_attn \
     --host 0.0.0.0 \
     --port 8000 \
@@ -449,7 +447,7 @@ guide: |
 
   ### Thinking Mode
   ```bash
-  sonar run google/gemma-4-26B-A4B-it \
+  sonar serve google/gemma-4-26B-A4B-it \
     --max-model-len 16384 \
     --reasoning-parser gemma4 \
     --tool-call-parser gemma4 \
@@ -461,7 +459,7 @@ guide: |
   ### Dynamic Vision Resolution
   Supported values: 70, 140, 280 (default), 560, 1120 tokens/image.
   ```bash
-  sonar run google/gemma-4-26B-A4B-it \
+  sonar serve google/gemma-4-26B-A4B-it \
     --mm-processor-kwargs '{"max_soft_tokens": 560}'
   ```
 
@@ -482,7 +480,7 @@ guide: |
   - [`RedHatAI/gemma-4-26B-A4B-it-NVFP4`](https://huggingface.co/RedHatAI/gemma-4-26B-A4B-it-NVFP4) — NVFP4 (4-bit) weights; requires Blackwell (B200/B300).
   - [`nvidia/Gemma-4-26B-A4B-NVFP4`](https://huggingface.co/nvidia/Gemma-4-26B-A4B-NVFP4) — NVIDIA ModelOpt NVFP4 (4-bit) weights; this is the checkpoint validated on the single-GPU Blackwell desktops below.
 
-  Pick them from the **Variant** dropdown above, or pass the repo id directly to `sonar run`.
+  Pick them from the **Variant** dropdown above, or pass the repo id directly to `sonar serve`.
 
   ### NVFP4 on the Blackwell desktops
 

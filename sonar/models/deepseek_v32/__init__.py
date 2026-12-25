@@ -17,10 +17,8 @@ from typing import TYPE_CHECKING
 from sonar.platforms import current_platform
 
 if TYPE_CHECKING or current_platform.is_cuda():
-    # GLM-5.2 (glm_moe_dsa) reuses the CUDA DSA module. Individual optimized
-    # kernels remain gated on the device capabilities they support.
+    from .nvidia.glm53_decode import GlmMoeDsaForCausalLM
     from .nvidia.model import DeepseekV32ForCausalLM
-    from .nvidia.model import DeepseekV32ForCausalLM as GlmMoeDsaForCausalLM
     from .nvidia.mtp import DeepseekV32MTP
 elif current_platform.is_rocm():
     from .amd.model import DeepseekV32ForCausalLM

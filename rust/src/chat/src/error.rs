@@ -1,26 +1,45 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+pub use sonar_text::ErrorKind;
 use thiserror::Error;
-use thiserror_ext::{AsReport as _, Macro};
+use thiserror_ext::{Construct, Macro};
 
-use crate::RendererSelection;
+pub(crate) type BoxedError = Box<dyn std::error::Error + Send + Sync>;
 
-type BoxedError = Box<dyn std::error::Error + Send + Sync>;
-
-#[derive(Debug, Error, Macro)]
+#[derive(Debug, Error, Construct, Macro)]
 #[thiserror_ext(macro(path = "crate::error"))]
 pub enum Error {
     #[error("chat request must contain at least one message")]
     EmptyMessages,
-    #[error("cannot continue the final message when the last message is not from the assistant")]
-    ContinueFinalAssistantWithoutFinalAssistant,
+    #[error("{renderer} renderer does not support continue_final_message")]
+    UnsupportedContinueFinalMessage { renderer: &'static str },
     #[error("chat template is required but none was configured")]
     MissingChatTemplate,
+    /// The chat template could not be loaded or compiled, or this renderer
+    /// failed; request-caused refusals use the typed variants below.
     #[error("chat template error: {0}")]
     ChatTemplate(String),
+    /// The chat template failed while rendering this request, including its
+    /// `raise_exception`. The request's values usually cause it (a template
+    /// filter given a list instead of a string), and a template that is broken
+    /// for every request fails every request anyway, so it is the request's
+    /// error, as in Python.
     #[error("{message}")]
-    ChatTemplateThrown { message: String },
+    ChatTemplateRender { message: String },
+    /// The request's own `chat_template` failed to compile.
+    #[error("{message}")]
+    InvalidRequestChatTemplate { message: String },
+    /// `continue_final_message` without a final assistant message to
+    /// continue, or the template dropped the final message.
+    #[error("{message}")]
+    InvalidContinueFinalMessage { message: String },
+    /// The messages break a rule of the model's prompt format, such as a tool
+    /// result without a matching tool call.
+    #[error("{message}")]
+    InvalidMessages { message: String },
+    #[error("{message}")]
+    InvalidChatTemplateKwargs { message: String },
     #[error("{0}")]
     InvalidReasoningEffort(String),
     #[error("{message}")]
@@ -37,7 +56,15 @@ pub enum Error {
     #[error(
         "--chat-template is not supported by the `{renderer}` renderer; use --tokenizer-mode hf to render a Jinja chat template"
     )]
-    UnsupportedChatTemplateOption { renderer: RendererSelection },
+    UnsupportedChatTemplateOption { renderer: String },
+    #[error(
+        "unknown renderer `{name}` (expected one of: {})",
+        .available_names.join(", ")
+    )]
+    RendererUnavailableByName {
+        name: String,
+        available_names: Vec<String>,
+    },
     #[error("multimodal input is not supported by this chat renderer")]
     UnsupportedMultimodalRenderer,
     #[error("unsupported multimodal content: {0}")]
@@ -46,20 +73,58 @@ pub enum Error {
     UnsupportedContentPart(&'static str),
     #[error("`{modality}` input is not supported by this model")]
     UnsupportedModality { modality: String },
+    #[error(
+        "`{modality}` input is not supported by the Rust frontend for this model; set \
+         SONAR_USE_RUST_FRONTEND=0 to serve it with the Python frontend, or pass \
+         --limit-mm-per-prompt '{{\"{modality}\": 0}}' to disable it"
+    )]
+    RustFrontendUnsupportedModality { modality: &'static str },
     #[error("At most {limit} {modality}(s) may be provided in one prompt.")]
     MmLimitExceeded { modality: String, limit: usize },
+    #[error("{message}")]
+    MmUuidReference { message: String },
     #[error("invalid inline multimodal features: {message}")]
     InvalidPreprocessedMultimodal { message: String },
-    /// A media URL or payload the request got wrong, or one the server's
-    /// media policy refuses (Python raises `ValueError`: 400).
-    #[error("{0}")]
-    InvalidMedia(String),
-    /// Media the origin answers with a client error, or a download over the
-    /// size cap (Python's `_wrap_media_fetch_error`: 422).
-    #[error("{0}")]
-    UnprocessableMedia(String),
+    /// The prompt has no placeholder left for some media items: the request's
+    /// token IDs or chat template leave it out, or the media sits where the
+    /// template renders none. Python's `PromptUpdateMismatchError`.
+    #[error(
+        "placeholder token `{placeholder}` was not found in tokenized prompt for {remaining} remaining `{modality}` item(s)"
+    )]
+    MissingMultimodalPlaceholder {
+        placeholder: String,
+        remaining: usize,
+        modality: llm_multimodal::Modality,
+    },
+    #[error(
+        "`{modality}` features without encoder inputs require an engine that consumes encoder outputs from an EC or KV transfer"
+    )]
+    MissingEncoderInput { modality: String },
+    #[error(
+        "failed to prepare media after the last preprocessed feature range, ending at offset {offset}"
+    )]
+    MediaAfterPreprocessed {
+        offset: usize,
+        #[source]
+        source: Box<Error>,
+    },
+    #[error(
+        "the Rust frontend cannot serve multimodal input for model `{model_id}` \
+         (model_type `{model_type}`); pass --language-model-only to serve it as a text-only \
+         model, or set SONAR_USE_RUST_FRONTEND=0 to use the Python frontend"
+    )]
+    MultimodalModelUnsupported {
+        model_id: String,
+        model_type: String,
+    },
     #[error("multimodal preprocessing error: {0}")]
     Multimodal(#[message] String),
+    #[error(transparent)]
+    Media(#[from] llm_multimodal::MultiModalError),
+    #[error(transparent)]
+    MultimodalTransform(#[from] llm_multimodal::TransformError),
+    #[error(transparent)]
+    MultimodalSpec(#[from] llm_multimodal::registry::ModelRegistryError),
     #[error("{kind} parsing is not available for model `{model_id}`")]
     ParserUnavailableForModel {
         kind: &'static str,
@@ -87,20 +152,24 @@ pub enum Error {
         #[source]
         error: BoxedError,
     },
+    /// A parser that `auto` matched by model name but cannot build for the
+    /// model. This refuses the start rather than serving without the parser:
+    /// a managed engine gets the same selection, and would still wait for the
+    /// end of reasoning that the frontend no longer parses before applying
+    /// structured outputs.
+    #[error(
+        "{kind} parser `{name}` was selected automatically for model `{model_id}` but cannot be used with it; select a parser explicitly, or pass `{disable}` to disable {kind} parsing"
+    )]
+    UnusableAutoParser {
+        kind: &'static str,
+        name: String,
+        model_id: String,
+        disable: &'static str,
+        #[source]
+        error: Box<Error>,
+    },
     #[error("failed to initialize request output parser")]
     OutputParserInitialization {
-        #[source]
-        error: BoxedError,
-    },
-    #[error(
-        "gpt_oss uses native Harmony output parsing; generic {kind} parser override `{selection}` is not supported"
-    )]
-    HarmonyParserOverrideUnsupported {
-        kind: &'static str,
-        selection: String,
-    },
-    #[error("harmony output parsing failed")]
-    HarmonyOutputParsing {
         #[source]
         error: BoxedError,
     },
@@ -123,6 +192,12 @@ pub enum Error {
         #[source]
         error: BoxedError,
     },
+    #[error(
+        "Tool calling that constrains output is not supported with beam search: \
+         `tool_choice` `required` or a named function, strict tools or \
+         `--tool-strict-level`, or a tool parser that always constrains output."
+    )]
+    OutputGrammarWithBeamSearch { param: Option<&'static str> },
     #[error(transparent)]
     Text(#[from] sonar_text::Error),
     #[error(transparent)]
@@ -132,120 +207,150 @@ pub enum Error {
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
-    /// Whether this error represents invalid user request parameters.
-    pub fn is_request_validation_error(&self) -> bool {
+    /// Classify this error as a client request-validation failure (with its
+    /// canonical OpenAI `param`, if any), media the request names that cannot
+    /// be used, a request that cannot be taken now, or an internal server
+    /// failure.
+    pub fn kind(&self) -> ErrorKind {
         match self {
-            Self::ChatTemplateThrown { .. }
-            | Self::InvalidReasoningEffort(_)
-            | Self::InvalidReasoningControl { .. }
-            | Self::DuplicateToolName { .. }
-            | Self::ToolChoiceRequiresTools
-            | Self::ToolChoiceFunctionNotFound { .. }
-            | Self::ToolReferenceNotFound { .. }
-            | Self::AllToolsDeferred
+            Self::Text(error) => error.kind(),
+            Self::MediaAfterPreprocessed { source, .. } => source.kind(),
+            Self::EmptyMessages
             | Self::UnsupportedChatRole { .. }
-            | Self::UntrustedRequestChatTemplate
+            | Self::ToolReferenceNotFound { .. }
+            | Self::InvalidMessages { .. } => ErrorKind::invalid_param("messages"),
+            Self::UnsupportedContinueFinalMessage { .. }
+            | Self::InvalidContinueFinalMessage { .. } => {
+                ErrorKind::invalid_param("continue_final_message")
+            }
+            Self::InvalidReasoningEffort(_) => ErrorKind::invalid_param("reasoning_effort"),
+            Self::OutputGrammarWithBeamSearch { param } => {
+                ErrorKind::InvalidRequest { param: *param }
+            }
+            Self::DuplicateToolName { .. } | Self::AllToolsDeferred => {
+                ErrorKind::invalid_param("tools")
+            }
+            Self::ToolChoiceRequiresTools | Self::ToolChoiceFunctionNotFound { .. } => {
+                ErrorKind::invalid_param("tool_choice")
+            }
+            Self::UntrustedRequestChatTemplate
             | Self::UnsupportedRequestChatTemplate
-            | Self::Tokenizer(sonar_tokenizer::TokenizerError::Unavailable) => true,
-            Self::Text(error) => error.is_request_validation_error(),
-            Self::UnsupportedMultimodalRenderer
+            | Self::InvalidRequestChatTemplate { .. } => ErrorKind::invalid_param("chat_template"),
+            Self::InvalidChatTemplateKwargs { .. } => {
+                ErrorKind::invalid_param("chat_template_kwargs")
+            }
+            Self::ChatTemplateRender { .. }
+            | Self::InvalidReasoningControl { .. }
+            | Self::ParserUnavailableForModel { .. }
+            | Self::ParserDisabled { .. }
+            | Self::UnsupportedMultimodalRenderer
             | Self::UnsupportedMultimodalContent(_)
             | Self::UnsupportedContentPart(_)
             | Self::UnsupportedModality { .. }
+            | Self::RustFrontendUnsupportedModality { .. }
+            | Self::MmLimitExceeded { .. }
+            | Self::MmUuidReference { .. }
+            | Self::MissingMultimodalPlaceholder { .. }
             | Self::InvalidPreprocessedMultimodal { .. }
-            | Self::InvalidMedia(_)
-            | Self::UnprocessableMedia(_)
-            | Self::MmLimitExceeded { .. } => true,
-
-            _ => false,
+            | Self::MissingEncoderInput { .. }
+            | Self::Tokenizer(sonar_tokenizer::TokenizerError::Unavailable) => {
+                ErrorKind::invalid_request()
+            }
+            Self::OutputGrammar { error } => match error.downcast_ref() {
+                Some(sonar_parser::output_grammar::OutputGrammarError::UnsupportedRequest(_)) => {
+                    ErrorKind::invalid_request()
+                }
+                _ => ErrorKind::Internal,
+            },
+            Self::Media(error) => media_error_kind(error),
+            Self::MultimodalTransform(error) => transform_error_kind(error),
+            Self::MultimodalSpec(error) => spec_error_kind(error),
+            Self::MissingChatTemplate
+            | Self::ChatTemplate(_)
+            | Self::UnsupportedChatTemplateOption { .. }
+            | Self::RendererUnavailableByName { .. }
+            | Self::MultimodalModelUnsupported { .. }
+            | Self::Multimodal(_)
+            | Self::IncompatibleParserSelections { .. }
+            | Self::ParserUnavailableByName { .. }
+            | Self::ParserInitialization { .. }
+            | Self::UnusableAutoParser { .. }
+            | Self::OutputParserInitialization { .. }
+            | Self::StreamClosedBeforeTerminalOutput { .. }
+            | Self::ToolCallStreamInvariant { .. }
+            | Self::Tokenizer(sonar_tokenizer::TokenizerError::Backend { .. }) => {
+                ErrorKind::Internal
+            }
         }
-    }
-
-    /// The request parameter a validation error refers to, reported as the
-    /// `param` of the OpenAI error object.
-    pub fn param(&self) -> Option<&'static str> {
-        match self {
-            Self::Text(error) => error.param(),
-            Self::UnsupportedRequestChatTemplate => Some("chat_template"),
-            Self::UnprocessableMedia(_) => Some("image_url"),
-            _ => None,
-        }
-    }
-
-    /// Whether the request names media that cannot be processed, answered
-    /// with HTTP 422 like Python's `SonarUnprocessableEntityError`.
-    pub fn is_unprocessable_entity(&self) -> bool {
-        matches!(self, Self::UnprocessableMedia(_))
-    }
-
-    /// Whether the request could not be taken now, so retrying later may
-    /// succeed.
-    pub fn is_unavailable(&self) -> bool {
-        matches!(self, Self::Text(error) if error.is_unavailable())
     }
 }
 
-/// Answer media failures the way Python's media connector does. Refusals of
-/// the request's own URL or payload are 400s, origin 4xx answers (but 408 and
-/// 429) and downloads over the cap are 422s, and everything else (connection
-/// failures, timeouts, 5xx answers, audio and video decoding) stays a server
-/// error.
 impl From<llm_multimodal::MediaConnectorError> for Error {
     fn from(error: llm_multimodal::MediaConnectorError) -> Self {
-        use llm_multimodal::MediaConnectorError as E;
-
-        match &error {
-            E::InvalidUrl(_)
-            | E::UnsupportedScheme(_)
-            | E::DisallowedDomain(_)
-            | E::DisallowedAddress { .. }
-            | E::DisallowedRedirect { .. }
-            | E::TooManyRedirects { .. }
-            | E::DisallowedLocalPath(_)
-            | E::DataUrl(_)
-            | E::Base64Decode(_) => Self::InvalidMedia(error.to_report_string()),
-            // Python's image loader turns an undecodable image into a
-            // `ValueError`; decoder limits are not part of that.
-            E::Image(image) if !matches!(image, image::ImageError::Limits(_)) => {
-                Self::InvalidMedia(error.to_report_string())
-            }
-            E::Http(http)
-                if http.status().is_some_and(|status| {
-                    status.is_client_error() && !matches!(status.as_u16(), 408 | 429)
-                }) =>
-            {
-                let status = http.status().map_or(0, |status| status.as_u16());
-                Self::UnprocessableMedia(format!(
-                    "Failed to fetch media from URL: HTTP {status} error"
-                ))
-            }
-            E::PayloadTooLarge { .. } => Self::UnprocessableMedia(format!(
-                "Failed to fetch media from URL: {}",
-                error.to_report_string()
-            )),
-            _ => Self::Multimodal(error.to_report_string()),
-        }
+        Self::Media(error.into())
     }
 }
 
-impl From<llm_multimodal::MultiModalError> for Error {
-    fn from(error: llm_multimodal::MultiModalError) -> Self {
-        match error {
-            llm_multimodal::MultiModalError::Media(error) => error.into(),
-            error => Self::Multimodal(error.to_report_string()),
-        }
+/// Classify a media tracker error: media the request got wrong and a content
+/// part it may not send are the request's. A media URL that could not be
+/// fetched (malformed, a host that cannot be resolved or reached, that
+/// answered an error status or ran out of the fetch budget, or a download
+/// over the size cap) is unprocessable, as in Python. A decoder that failed
+/// on this side stays a server error; so do a failed tracker task and a
+/// broken tracker invariant.
+fn media_error_kind(error: &llm_multimodal::MultiModalError) -> ErrorKind {
+    use llm_multimodal::{MediaConnectorError, MediaErrorCode, MediaFault, MultiModalError};
+    match error {
+        MultiModalError::Media(error) => match (error.fault(), error) {
+            (MediaFault::Internal, _) => ErrorKind::Internal,
+            (
+                _,
+                MediaConnectorError::InvalidUrl(_) | MediaConnectorError::PayloadTooLarge { .. },
+            ) => ErrorKind::Unprocessable,
+            _ if error.code() == MediaErrorCode::FetchFailed => ErrorKind::Unprocessable,
+            (MediaFault::Client, _) => ErrorKind::invalid_request(),
+            (MediaFault::Transient, _) => ErrorKind::Internal,
+        },
+        MultiModalError::UnsupportedContent(_) => ErrorKind::invalid_request(),
+        MultiModalError::Join(_) | MultiModalError::Validation(_) => ErrorKind::Internal,
     }
 }
 
-impl From<llm_multimodal::TransformError> for Error {
-    fn from(error: llm_multimodal::TransformError) -> Self {
-        Self::Multimodal(error.to_report_string())
+/// Classify a processor error on already decoded media: only a payload over
+/// its decoded-size cap is the request's. The shape errors describe this
+/// process's preprocessing output or the checkpoint's processor config.
+// TODO: `ShapeError` also carries refusals of the request's media geometry
+// (Step3-VL collapsing a 100000x32 image to 3024x0), which Python answers
+// with 400; classify those once their producers report them apart.
+fn transform_error_kind(error: &llm_multimodal::TransformError) -> ErrorKind {
+    use llm_multimodal::TransformError;
+    match error {
+        TransformError::DecodedTooLarge { .. } => ErrorKind::invalid_request(),
+        TransformError::InvalidShape { .. }
+        | TransformError::EmptyBatch
+        | TransformError::InconsistentShapes
+        | TransformError::ShapeError(_)
+        | TransformError::ReserveRefused(_)
+        | TransformError::CpuBudgetExhausted(_) => ErrorKind::Internal,
     }
 }
 
-impl From<llm_multimodal::registry::ModelRegistryError> for Error {
-    fn from(error: llm_multimodal::registry::ModelRegistryError) -> Self {
-        Self::Multimodal(error.to_report_string())
+/// Classify a model spec error: more items of a modality, or a modality, than
+/// the model takes are the request's. The rest describe the model's files and
+/// config, or this process's preprocessing output.
+fn spec_error_kind(error: &llm_multimodal::registry::ModelRegistryError) -> ErrorKind {
+    use llm_multimodal::registry::ModelRegistryError;
+    match error {
+        ModelRegistryError::ModalityLimitExceeded { .. }
+        | ModelRegistryError::UnsupportedModality { .. } => ErrorKind::invalid_request(),
+        ModelRegistryError::UnsupportedModel(_)
+        | ModelRegistryError::TokenNotFound { .. }
+        | ModelRegistryError::MissingConfigField { .. }
+        | ModelRegistryError::InvalidPreprocessedField { .. }
+        | ModelRegistryError::InvalidConfigField { .. }
+        | ModelRegistryError::TextEncodingFailed { .. }
+        | ModelRegistryError::InvalidPreprocessorConfig { .. }
+        | ModelRegistryError::DuplicateModality { .. } => ErrorKind::Internal,
     }
 }
 
@@ -260,78 +365,73 @@ fn available_parser_hint(available_names: &[String]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::net::IpAddr;
     use std::time::Duration;
 
-    use llm_multimodal::{MediaConnectorError, MultiModalError};
+    use expect_test::expect;
+    use itertools::Itertools as _;
+    use llm_multimodal::registry::ModelRegistryError;
+    use llm_multimodal::{MediaConnectorError, Modality, MultiModalError, TransformError};
 
     use super::*;
 
-    /// The status class each media failure is answered with: 400, 422, or a
-    /// server error.
-    fn class(error: MediaConnectorError) -> &'static str {
-        match Error::from(MultiModalError::Media(error)) {
-            error @ Error::InvalidMedia(_) => {
-                assert!(error.is_request_validation_error());
-                "400"
-            }
-            error @ Error::UnprocessableMedia(_) => {
-                assert!(error.is_unprocessable_entity());
-                assert_eq!(error.param(), Some("image_url"));
-                "422"
-            }
-            error @ Error::Multimodal(_) => {
-                assert!(!error.is_request_validation_error());
-                "500"
-            }
-            error => panic!("unexpected error {error:?}"),
-        }
-    }
-
+    /// Only what the request got wrong is a validation error: its media, a
+    /// content part it may not send, a payload over its decoded-size cap, too
+    /// many items or a modality the model does not take. A media host that
+    /// timed out, a decoder or preprocessing step that failed on this side,
+    /// and the model's own files are not.
     #[test]
-    fn media_refusals_are_client_errors_and_fetch_failures_are_not() {
-        let refused = [
-            MediaConnectorError::DisallowedDomain("evil.example".to_string()),
-            MediaConnectorError::DisallowedAddress {
-                host: "media.example".to_string(),
-                address: IpAddr::from([10, 0, 0, 5]),
-                class: "private",
-            },
-            MediaConnectorError::DisallowedRedirect {
-                url: "http://media.example/a.png".to_string(),
-                target: "http://10.0.0.5/a.png".to_string(),
-                reason: "private".to_string(),
-            },
-            MediaConnectorError::TooManyRedirects {
-                url: "http://media.example/a.png".to_string(),
-                limit: 10,
-            },
-            MediaConnectorError::UnsupportedScheme("ftp".to_string()),
-            MediaConnectorError::InvalidUrl("not a url".to_string()),
-        ];
-        for error in refused {
-            assert_eq!(class(error), "400");
-        }
-        assert_eq!(
-            class(MediaConnectorError::PayloadTooLarge {
-                media: "image",
+    fn multimodal_error_is_request_validation_error_only_when_the_request_is_at_fault() {
+        let errors = [
+            Error::from(MediaConnectorError::DataUrl("missing comma".to_string())),
+            Error::from(MediaConnectorError::Timeout {
+                url: "https://example.com/a.png".to_string(),
+                budget: Duration::from_secs(5),
+            }),
+            Error::from(MediaConnectorError::DecodeIo(std::io::Error::other(
+                "broken pipe",
+            ))),
+            Error::from(MultiModalError::UnsupportedContent("image_embeds")),
+            Error::from(MultiModalError::Validation(
+                "image slot refers to a slot that was never fetched".to_string(),
+            )),
+            Error::from(TransformError::DecodedTooLarge {
+                stage: "decoded",
+                bytes: 2048,
+                limit: 1024,
+                knob: "SMG_AUDIO_MAX_DECODED_BYTES",
+            }),
+            Error::from(TransformError::ShapeError(
+                "invalid resize inputs: image 28x28, token patch 0x0".to_string(),
+            )),
+            Error::from(ModelRegistryError::ModalityLimitExceeded {
+                spec: "test",
+                modality: Modality::Audio,
                 limit: 1,
+                requested: 2,
             }),
-            "422"
-        );
-        assert_eq!(
-            class(MediaConnectorError::Timeout {
-                url: "http://media.example/a.png".to_string(),
-                budget: Duration::from_secs(1),
+            Error::from(ModelRegistryError::UnsupportedModality {
+                spec: "test",
+                modality: Modality::Video,
             }),
-            "500"
-        );
-        assert_eq!(
-            class(MediaConnectorError::UnresolvableHost {
-                host: "media.example".to_string(),
-                source: std::io::Error::other("no such host"),
+            Error::from(ModelRegistryError::MissingConfigField {
+                field: "image_token_id".to_string(),
             }),
-            "500"
-        );
+        ];
+        let rendered = errors
+            .into_iter()
+            .map(|error| format!("{}: {error}", error.kind().is_invalid_request()))
+            .join("\n");
+        expect![[r#"
+            true: data URL parse error: missing comma
+            false: media fetch of https://example.com/a.png timed out after 5s
+            false: I/O error while decoding media: broken pipe
+            true: unsupported content part: image_embeds
+            false: tracker validation error: image slot refers to a slot that was never fetched
+            true: decoded audio payload is 2048 bytes, exceeding SMG_AUDIO_MAX_DECODED_BYTES=1024
+            false: Shape error: invalid resize inputs: image 28x28, token patch 0x0
+            true: model spec test supports at most 1 audio inputs; got 2
+            true: modality video is not supported by model spec test
+            false: missing config field 'image_token_id'"#]]
+        .assert_eq(&rendered);
     }
 }

@@ -236,13 +236,14 @@ def test_sparse_flashmla_prefill_on_the_kv_cache_at_allocation(layout_name: str,
     from sonar.utils.vmm_driver import vmm_unavailable_reason
     from sonar.v1.attention.backends.mla.sparse_utils import flat_kv_row_view
     from sonar.v1.core.kv_cache_planning import get_kv_cache_config_from_groups
-    from sonar.v1.kv_cache_interface import KVCacheGroupSpec, MLAAttentionSpec
+    from sonar.v1.kv_cache_interface import MLAAttentionSpec
     from sonar.v1.kv_cache_layout import KVCacheLayout
     from sonar.v1.worker.extensible_kv_cache import (
         ExtensibleKVCache,
         pad_kv_cache_segments,
     )
     from sonar.v1.worker.utils import allocate_kv_cache
+    from tests.v1.core.utils import new_kv_cache_group
 
     ok, reason = fm.is_flashmla_sparse_supported()
     if not ok:
@@ -259,8 +260,8 @@ def test_sparse_flashmla_prefill_on_the_kv_cache_at_allocation(layout_name: str,
     layers = [f"layer.{i}" for i in range(num_layers)]
     config = get_kv_cache_config_from_groups(
         sonar_config,
-        [KVCacheGroupSpec(layers, spec)],
-        available_memory=num_layers * spec.page_size_bytes * num_blocks,
+        [new_kv_cache_group(layers, spec)],
+        num_blocks=num_blocks,
     )
     assert config.num_blocks == num_blocks
     config = pad_kv_cache_segments(config, layout, granule_size(torch.accelerator.current_device_index()))

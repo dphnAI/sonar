@@ -87,21 +87,22 @@ def test_compact_allocation_requires_every_layer_to_support_it():
             use_kda_recoverssm=True,
             mamba_block_size=16,
             mamba_page_size_padded=None,
-            mamba_cache_mode="align",
+            enable_prefix_caching=True,
         ),
-        num_speculative_tokens=3,
+        num_spec_tokens_for_verification=3,
+        compilation_config=SimpleNamespace(static_forward_context={}),
     )
-    spec = _CompactLayer().get_kv_cache_spec(config)
-    assert isinstance(spec, MambaSpec)
-    assert spec.num_speculative_blocks == 0
+    layer_config = _CompactLayer().get_kv_cache_config(config)
+    assert isinstance(layer_config.spec, MambaSpec)
+    assert layer_config.manager_config.params.num_speculative_blocks == 0
     with pytest.raises(ValueError, match="_Layer does not support"):
-        _Layer().get_kv_cache_spec(config)
+        _Layer().get_kv_cache_config(config)
     config.cache_config.use_replayssm = True
-    spec = _Layer().get_kv_cache_spec(config)
-    assert isinstance(spec, MambaSpec)
-    assert spec.num_speculative_blocks == 0
+    layer_config = _Layer().get_kv_cache_config(config)
+    assert isinstance(layer_config.spec, MambaSpec)
+    assert layer_config.manager_config.params.num_speculative_blocks == 0
     config.cache_config.use_replayssm = False
     config.cache_config.use_kda_recoverssm = False
-    spec = _Layer().get_kv_cache_spec(config)
-    assert isinstance(spec, MambaSpec)
-    assert spec.num_speculative_blocks == 3
+    layer_config = _Layer().get_kv_cache_config(config)
+    assert isinstance(layer_config.spec, MambaSpec)
+    assert layer_config.manager_config.params.num_speculative_blocks == 3

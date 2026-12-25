@@ -25,7 +25,7 @@ def get_model_download_path(model_repo_name: str) -> str:
     Example:
 
     ```bash
-    SONAR_USE_MODELSCOPE=True SONAR_METAL_MODELSCOPE_CACHE=/path/to/cache sonar run Qwen/Qwen2.5-0.5B
+    SONAR_USE_MODELSCOPE=True SONAR_METAL_MODELSCOPE_CACHE=/path/to/cache sonar serve Qwen/Qwen2.5-0.5B
     ```
     """
     if Path(model_repo_name).exists():

@@ -27,9 +27,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
-from sonar.model_executor.layers.mamba.checkpoint import (
-    compute_mamba_prefill_checkpoints,
-)
 from sonar.sampling_params import SamplingParams
 from sonar.utils.hashing import sha256
 from sonar.v1.core.kv_cache_utils import get_group_id, get_request_block_hasher
@@ -87,7 +84,6 @@ class Device:
         self.mamba_groups = [m.kv_cache_group_id for m in mamba]
         self.block_size = mamba[0].block_size
         self.in_place = mamba[0].num_speculative_blocks == 0
-        self.hash_block_size = self.scheduler.hash_block_size
 
     def _block(self, block_id: int) -> _Block:
         return self.blocks.setdefault(block_id, _Block())
@@ -114,7 +110,7 @@ class Device:
             assert new.prefill_token_ids is not None
             tokens = list(new.prefill_token_ids)
             self.requests[new.req_id] = _Request(
-                table={g: list(new.block_ids[g]) for g in self.mamba_groups},
+                table={g: list(new.packed_block_ids[g]) for g in self.mamba_groups},
                 computed=new.num_computed_tokens,
                 state_idx=(new.num_computed_tokens - 1) // self.block_size,
                 prefill_len=len(tokens),
@@ -194,7 +190,7 @@ class Device:
         for copy in output.kv_cache_block_copies or ():
             src = self._block(copy.src_block_id)
             self.blocks[copy.dst_block_id] = _Block(src.rec, src.conv, src.span)
-        positions = output.prefill_checkpoint_positions or {}
+        checkpoints = output.mamba_prefill_checkpoints or {}
         # 4. Pre-copy, 5. forward, 6. after sampling; per request.
         for request_id, num_tokens in output.num_scheduled_tokens.items():
             state = self.requests[request_id]
@@ -240,7 +236,7 @@ class Device:
                     self._verify(state, start, num_tokens, first, accepted)
                 state.computed = start + accepted
             else:
-                self._prefill(state, request_id, start, num_tokens, first, positions)
+                self._prefill(state, request_id, start, num_tokens, first, checkpoints)
 
     def _commit(self, state: _Request, start: int, accepted: int) -> None:
         """In-place commit: the state after the accepted tokens, and the
@@ -287,29 +283,20 @@ class Device:
         start: int,
         num_tokens: int,
         first: int,
-        positions: dict[str, int],
+        checkpoints: dict[int, dict[str, tuple[int, int]]],
     ) -> None:
         end = start + num_tokens
         for g in self.mamba_groups:
             self.blocks[state.table[g][first]] = _Block(end, end, 0)
-        offsets, columns = compute_mamba_prefill_checkpoints(
-            [end],
-            [num_tokens],
-            hash_block_size=self.hash_block_size,
-            mamba_block_size=self.block_size,
-            checkpoint_alignment=16,
-            drop_eagle_block=False,
-            cache_hit_alignment_tokens=self.hash_block_size,
-            positions=[positions.get(request_id, 0)],
-        )
-        if offsets[0] > 0 and columns[0] >= 0:
-            position = start + offsets[0]
-            if request_id in positions:
-                self.counts["in_chunk_exports"] += 1
-            for g in self.mamba_groups:
-                table = state.table[g]
-                if columns[0] < len(table):
-                    self.blocks[table[columns[0]]] = _Block(position, position, 0)
+            if g in checkpoints and request_id in checkpoints[g]:
+                offset, block_id = checkpoints[g][request_id]
+                assert 0 < offset < num_tokens
+                # Earlier worker-table slots can refer to recycled IDs.
+                assert block_id != state.table[g][first]
+                position = start + offset
+                self.blocks[block_id] = _Block(position, position, 0)
+                if end < state.prefill_len:
+                    self.counts["in_chunk_exports"] += 1
         state.num_accepted = 1
         state.computed = end
 

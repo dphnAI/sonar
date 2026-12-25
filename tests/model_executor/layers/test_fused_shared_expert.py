@@ -21,6 +21,9 @@ from sonar.config.quantization import QuantizationConfigArgs, QuantSpec
 from sonar.logger import _print_warning_once
 from sonar.model_executor.layers.fused_moe import utils as fused_moe_utils
 from sonar.model_executor.layers.fused_moe.layer import determine_expert_counts
+from sonar.model_executor.layers.fused_moe.router.aiter_shared_routed_fused_moe_router import (  # noqa: E501
+    AiterSharedRoutedFusedMoERouter,
+)
 from sonar.model_executor.layers.quantization.experts_int8 import ExpertsInt8Config
 from sonar.model_executor.layers.quantization.fp8 import Fp8Config
 from sonar.model_executor.layers.quantization.modelopt import ModelOptMxFp8Config
@@ -42,6 +45,7 @@ from sonar.model_executor.models.utils import (
 from sonar.models.deepseek_v4 import quant_config as deepseek_v4_quant_config
 from sonar.models.minimax_m3.amd import model as minimax_m3_model
 from sonar.platforms import current_platform
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 pytestmark = pytest.mark.skipif(
     current_platform.is_xpu(),
@@ -288,33 +292,6 @@ def get_fse_test_model_config(
         from sonar.models.qwen4_exp.amd.model import Qwen4ExpModel
 
         return config, Qwen4ExpModel
-    if model_type == "AXK1":
-        from transformers import AXK1Config
-
-        from sonar.model_executor.models.AXK1 import AXK1Model
-
-        config = AXK1Config(
-            vocab_size=256,
-            hidden_size=128,
-            intermediate_size=32,
-            moe_intermediate_size=32,
-            num_hidden_layers=2,
-            num_attention_heads=1,
-            num_key_value_heads=1,
-            n_shared_experts=1,
-            n_routed_experts=2,
-            num_experts_per_tok=1,
-            n_group=1,
-            topk_group=1,
-            first_k_dense_replace=0,
-            q_lora_rank=0,
-            kv_lora_rank=0,
-            qk_nope_head_dim=0,
-            qk_rope_head_dim=0,
-            v_head_dim=0,
-            quantization_config=quantization_config,
-        )
-        return config, AXK1Model
     if model_type == "glm4_moe_lite":
         from transformers.models.glm4_moe_lite import Glm4MoeLiteConfig
 
@@ -1200,6 +1177,8 @@ def _build_mtp_model(
     speculative_config: dict[str, object] = {
         "draft_model_config": SimpleNamespace(**draft_model_config),
         "method": "mtp",
+        "num_speculative_tokens": 1,
+        "max_num_new_slots_for_drafting": 0,
         "speculator_config": SimpleNamespace(speculator_class="MTP"),
         "enable_adaptive_verification": False,
         "use_dspark": lambda: False,
@@ -1265,83 +1244,12 @@ def _build_mtp_for_model(
     return _build_mtp_model(getattr(module, class_name), sonar_config, config, **kwargs)
 
 
-# TODO: move to conftest.py.
-class _SingleRankGroup:
-    """No-op single-rank stand-in for a compiled `GroupCoordinator`."""
-
-    world_size = 1
-    rank_in_group = 0
-    local_rank = 0
-    is_first_rank = True
-    is_last_rank = True
-
-    @property
-    def device_group(self):
-        return self
-
-    @property
-    def cpu_group(self):
-        return self
-
-    @property
-    def device_communicator(self):
-        return self
-
-    def rank(self) -> int:
-        return 0
-
-    def size(self) -> int:
-        return 1
-
-    def all_reduce(self, input_: torch.Tensor, *args: Any, **kwargs: Any):
-        return input_
-
-    def all_gather(self, input_: torch.Tensor, dim: int = 0):
-        return input_
-
-    def all_gatherv(self, inputs: Any, dim: int = 0, sizes: Any = None):
-        return inputs
-
-    def reduce_scatter(self, input_: torch.Tensor, dim: int = 0):
-        return input_
-
-    def reduce_scatterv(self, input_: Any, dim: int = 0, sizes: Any = None):
-        return input_
-
-    def broadcast(self, input_: torch.Tensor, src: int = 0):
-        return input_
-
-    def send(self, *args: Any, **kwargs: Any) -> None:
-        return None
-
-    def recv(self, *args: Any, **kwargs: Any) -> None:
-        return None
-
-    def barrier(self) -> None:
-        return None
-
-    def destroy(self) -> None:
-        return None
-
-
 def _load_minimax_m3_weights(model: nn.Module, weights: list[tuple[str, torch.Tensor]]) -> set[str]:
     """Load like `MiniMaxM3SparseForCausalLM`; the inner model has no loader."""
     redirect = partial(minimax_m3_model._redirect_fused_shared_experts, model=model)
     mapper = minimax_m3_model.MiniMaxM3SparseForCausalLM.hf_to_sonar_mapper
     mapper = mapper | WeightsMapper(weights_transforms=[redirect])
     return AutoWeightsLoader(model).load_weights(weights, mapper=mapper)
-
-
-@pytest.fixture
-def single_rank_parallel_state(monkeypatch: pytest.MonkeyPatch):
-    """Single rank parallel groups without initializing a process group.
-
-    This is faster than the `dist_init` fixture.
-    """
-    for name in ("_WORLD", "_TP", "_ETP", "_DCP", "_PP", "_DP", "_EP", "_PCP"):
-        monkeypatch.setattr(f"sonar.distributed.parallel_state.{name}", _SingleRankGroup())
-    monkeypatch.setattr("sonar.model_executor.parameter.get_tensor_model_parallel_rank", lambda: 0)
-    monkeypatch.setattr("sonar.model_executor.parameter.get_tensor_model_parallel_world_size", lambda: 1)
 
 
 @pytest.mark.parametrize(
@@ -1355,7 +1263,6 @@ def single_rank_parallel_state(monkeypatch: pytest.MonkeyPatch):
         "alice_ai",
         "glm4_moe",
         "deepseek_v2",
-        "AXK1",
         "glm4_moe_lite",
         "deepseek_v32",
         "glm5_next",
@@ -1371,12 +1278,13 @@ def single_rank_parallel_state(monkeypatch: pytest.MonkeyPatch):
         (True, [r"re:.*\.shared_experts?\..*"]),
     ],
 )
+@pytest.mark.skip_global_cleanup
+@override_parallel_groups(SingleRankGroup())
 def test_models_fse_init(
     model_type: str,
     shared_expert_precision: str,
     use_fse: bool,
     exclude: list[str],
-    single_rank_parallel_state: None,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Construction and loading preserve each shared expert's precision."""
@@ -1394,7 +1302,6 @@ def test_models_fse_init(
             "deepseek_v4",
             "glm4_moe",
             "deepseek_v2",
-            "AXK1",
             "glm4_moe_lite",
             "deepseek_v32",
             "glm5_next",
@@ -1478,6 +1385,10 @@ def test_models_fse_init(
     if model_type == "glm5_next":
         from sonar.models.glm5next.common import model as glm5_next_model
 
+        # The default decode backend checks the whole deployment config; only
+        # the shared-expert wiring is under test here.
+        sonar_config.additional_config = {"decode_backend": "stock"}
+
         for attention in ("Glm5NextLinearAttention", "Glm5NextMLAAttention"):
             monkeypatch.setattr(glm5_next_model, attention, _StubGlm5NextAttention)
         # The gate allows fusion only at TP4/TP8 on gfx950, and this test
@@ -1491,7 +1402,8 @@ def test_models_fse_init(
     if model_type == "glm4_moe_lite":
         from sonar.model_executor.models import glm4_moe_lite as glm4_moe_lite_model
 
-        # Only the MoE/shared-expert wiring is under test here; the MLA backend
+        # The default decode backend checks the whole deployment config; only
+        # the shared-expert wiring is under test here. the MLA backend
         # does not accept this test's default dtype.
         for attention in ("Glm4MoeLiteAttention", "Glm4MoeLiteMLAAttention"):
             monkeypatch.setattr(glm4_moe_lite_model, attention, _StubGlm5NextAttention)
@@ -1504,7 +1416,8 @@ def test_models_fse_init(
     if model_type == "qwen4_exp":
         from sonar.models.qwen4_exp.amd import model as qwen4_exp_model
 
-        # Only the MoE/shared-expert wiring is under test here.
+        # The default decode backend checks the whole deployment config; only
+        # the shared-expert wiring is under test here.
         monkeypatch.setattr(qwen4_exp_model, "Qwen3NextAttention", _StubGlm5NextAttention)
 
     import sonar.envs as envs
@@ -1561,6 +1474,9 @@ def test_models_fse_init(
                 assert (getattr(moe, shared_name) is None) is fused
                 assert moe.experts.expert_map_manager.num_fused_shared_experts == int(fused)
                 assert moe.experts.moe_config.is_fused_shared_expert_requested is aiter_fse_enabled
+                router = moe.experts.router
+                if isinstance(router, AiterSharedRoutedFusedMoERouter):
+                    assert router.has_shared_expert_gate is (shared_name == "shared_expert")
                 if not fused and not exclude and model_type != "deepseek_v4":
                     scheme = getattr(moe, shared_name).gate_up_proj.scheme
                     expected_dtype = "mxfp8_e4m3" if idx == 1 and shared_expert_precision == "mixed" else "mxfp4"

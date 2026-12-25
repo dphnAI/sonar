@@ -13,9 +13,6 @@ Install `sonar` in a fresh virtual environment using the
 environment available for rollback. The old `aphrodite-engine` PyPI package
 does not install the renamed release.
 
-Do not install `sonar` alongside `aphrodite-engine`: both own the `aphrodite`
-command and import package, so uninstalling either can remove the other's files.
-
 Update application imports from `aphrodite` to `sonar`, CLI invocations from
 `aphrodite` to `sonar`, and environment variables from `APHRODITE_*` to
 `SONAR_*`. Python identifiers also change, for example `AphroditeConfig` becomes
@@ -24,10 +21,7 @@ to `sonar.*` and rebuild native extensions against the renamed package.
 
 Third-party connectors and plugins need versions compatible with the `sonar`
 namespace. An external integration named `aphrodite` is not automatically
-compatible; check its provider's support before migrating that deployment.
-
-LM Format Enforcer uses its framework-neutral tokenizer API and does not
-require an external Aphrodite adapter.
+compatible. Check the provider's support before migrating.
 
 Rebuild container images from this source before deploying the renamed CLI.
 The EFA Dockerfile expects a Sonar base image built with
@@ -38,15 +32,19 @@ including `sonar_xargs`, `--model-impl sonar`, `--generation-config sonar`,
 and the `sonar:` Prometheus metric prefix. Rebuild dashboards and recording
 rules that refer to the old metric names.
 
-Regenerate clients for the Rust frontend's optional `--grpc-port` listener
-from the renamed `sonar` protobuf package. The separate Python `--grpc`
-server retains its external `smg_grpc_proto` protocol.
+The `aphrodite` command and `sonar run` alias are gone. Use `sonar serve`.
+For tokenization without weights, use `sonar launch render` and call
+`/tokenize` or `/detokenize`. The versioned aliases and `/v1/capacity` are gone.
 
-The temporary `aphrodite` CLI forwards to Sonar and warns at startup to switch
-to `sonar`. Importing `aphrodite` raises an error directing you to the renamed
-Python API; it does not alias that API. There are no `APHRODITE_*`
-environment-variable fallbacks. Existing Aphrodite native wheels and serialized
-Python objects are not interchangeable with the renamed package.
+The Python SMG server (`--grpc`) is no longer bundled. To use the Rust
+frontend's `--grpc-port` listener, regenerate clients from the `sonar` protobuf
+package. The two services use different protocols. Rust clients using extended
+sampling must also regenerate their bindings. `GenerateRequest.sonar_sampling`
+moved from field 19 to 1000 so fields 19 through 21 match upstream.
+
+Replace `minimax_m3_rust` with `minimax_m3`. BitsAndBytes checkpoints require
+a quantization plugin registered with Sonar. For per-layer quantization, use
+`targets` or `ignore` instead of ordered `overrides`.
 
 ## Record the current deployment
 

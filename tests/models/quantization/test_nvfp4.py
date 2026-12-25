@@ -14,7 +14,10 @@ from transformers import AutoTokenizer
 
 from tests.quantization.utils import is_quant_method_supported
 from sonar import LLM, SamplingParams
-from sonar.model_executor.kernels.linear import HummingHadamardNvFp4LinearKernel
+from sonar.model_executor.kernels.linear import (
+    HummingHadamardNvFp4LinearKernel,
+    NvFp4LinearLayerConfig,
+)
 
 from sonar.model_executor.layers.quantization.compressed_tensors.compressed_tensors import (  # noqa: E501
     CompressedTensorsW4A4Fp4,
@@ -28,6 +31,7 @@ from sonar.model_executor.layers.quantization.compressed_tensors.transform.schem
 from sonar.model_executor.layers.quantization.compressed_tensors.transform.schemes.linear_humming_nvfp4 import (  # noqa: E501
     HummingNvFP4HadamardLinearMethod,
 )
+from sonar.model_executor.layers.quantization.utils.quant_utils import kNvfp4Dynamic
 from sonar.platforms import current_platform
 
 os.environ["TOKENIZERS_PARALLELISM"] = "true"
@@ -68,7 +72,6 @@ def test_models(example_prompts, model_name) -> None:
     llm = LLM(
         model=model_name,
         max_model_len=MAX_MODEL_LEN,
-        trust_remote_code=True,
         enforce_eager=True,
         quantization="modelopt_fp4",
     )
@@ -110,6 +113,8 @@ SM_100_NVFP4_BACKENDS = [
     "cutlass",
 ]
 
+SM_10X_ONLY_NVFP4_BACKENDS = ["flashinfer_cutedsl", "flashinfer_trtllm", "torch"]
+
 
 @pytest.mark.parametrize("model", ["nvidia/Llama-3.1-8B-Instruct-NVFP4"])
 @pytest.mark.parametrize("eager", EAGER)
@@ -126,13 +131,25 @@ SM_100_NVFP4_BACKENDS = [
     ],
 )
 def test_nvfp4(sonar_runner, model, eager, backend):
-    if backend == "flashinfer_cutedsl" and not (current_platform.is_device_capability_family(100)):
-        pytest.skip("The flashinfer_cutedsl backend is only supported on SM10x")
+    if backend in SM_10X_ONLY_NVFP4_BACKENDS and not (current_platform.is_device_capability_family(100)):
+        pytest.skip(f"The {backend} backend is only supported on SM10x")
 
     if not current_platform.has_device_capability(100) and backend in SM_100_NVFP4_BACKENDS:
         pytest.skip(f"The backend {backend} is not supported with current_platform.has_device_capability(100) == False")
 
     with sonar_runner(model, enforce_eager=eager, linear_backend=backend) as llm:
+        output = llm.generate_greedy(["1 2 3 4 5"], max_tokens=2)
+    assert output[0][1] == "1 2 3 4 5 6"
+
+
+@pytest.mark.skipif(
+    not is_quant_method_supported("modelopt_fp4"),
+    reason="modelopt_fp4 is not supported on this GPU type.",
+)
+def test_nvfp4_confidential_compute(sonar_runner, monkeypatch):
+    """NVFP4 weight processing calls `.cuda()`, which CC mode patches."""
+    monkeypatch.setenv("SONAR_CONFIDENTIAL_COMPUTE", "1")
+    with sonar_runner("nvidia/Llama-3.1-8B-Instruct-NVFP4", enforce_eager=True) as llm:
         output = llm.generate_greedy(["1 2 3 4 5"], max_tokens=2)
     assert output[0][1] == "1 2 3 4 5 6"
 
@@ -156,6 +173,7 @@ def test_nvfp4_moe(sonar_runner, model, backend):
         linear_backend=backend,
         load_format="dummy",
         hf_overrides={"num_hidden_layers": 2},
+        kernel_config={"enable_jit_warmup": True},
     ) as llm:
         _ = llm.generate_greedy(["1 2 3 4 5"], max_tokens=2)
 
@@ -177,8 +195,9 @@ def test_quip_nvfp4_runs_checkpoint_activation_through_humming(sonar_runner, mon
         down_proj = model.model.layers[0].mlp.down_proj
         assert isinstance(down_proj.scheme.kernel, HummingHadamardNvFp4LinearKernel)
         assert down_proj.requires_unquantized_input
-        assert down_proj.weight_schema.hadamard_block_size == 16
-        assert down_proj.scheme.kernel.layer_config.input_quant_mode.should_quantize
+        humming = down_proj.scheme.kernel.humming
+        assert humming.hadamard_block_size == 16
+        assert humming.layer_config.input_quant_mode.should_quantize
 
     with sonar_runner("nm-testing/Llama-3.2-1B-Instruct-quipv16-nvfp4") as llm:
         llm.apply_model(check_model)
@@ -215,6 +234,7 @@ def test_hadamard_fp4_routing(monkeypatch, use_a16, input_tfm, output_tfms, line
         "_get_linear_backend",
         lambda quantization: linear_backend,
     )
-    scheme = Mock(spec=CompressedTensorsW4A4Fp4, use_a16=use_a16)
+    config = NvFp4LinearLayerConfig(activation_quant_key=None if use_a16 else kNvfp4Dynamic)
+    scheme = Mock(spec=CompressedTensorsW4A4Fp4, use_a16=use_a16, kernel=Mock(config=config))
     method = CompressedTensorsLinearTransformMethod.from_schemes(Mock(), scheme, {0: input_tfm}, output_tfms)
     assert isinstance(method, HummingNvFP4HadamardLinearMethod) is expect_humming

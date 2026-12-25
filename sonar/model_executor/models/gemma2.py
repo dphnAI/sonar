@@ -26,7 +26,6 @@ from transformers import Gemma2Config
 from sonar.compilation.decorators import support_torch_compile
 from sonar.config import CacheConfig, SonarConfig
 from sonar.distributed import get_pp_group, get_tensor_model_parallel_world_size
-from sonar.logger import init_logger
 from sonar.model_executor.layers.activation import GeluAndMul
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.layernorm import GemmaRMSNorm
@@ -50,8 +49,6 @@ from .utils import (
     make_layers,
     maybe_prefix,
 )
-
-logger = init_logger(__name__)
 
 
 class Gemma2MLP(nn.Module):

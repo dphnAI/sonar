@@ -12,8 +12,9 @@ import numpy as np
 import regex as re
 import torch
 from PIL import Image
-from transformers import InklingProcessor
+from transformers import InklingConfig, InklingProcessor
 from transformers.feature_extraction_utils import BatchFeature
+from transformers.image_transforms import to_pil_image
 
 from sonar.config.multimodal import (
     MultiModalDummyOptions,
@@ -32,8 +33,6 @@ from sonar.multimodal.processing import (
     PromptUpdate,
     PromptUpdateDetails,
 )
-
-from ..configs import InklingMMConfig
 
 # Block-start markers (<|content_image|>, <|content_audio_input|>), kept verbatim
 IMAGE_MARKER_ID = 200005
@@ -62,22 +61,11 @@ class InklingMultiModalDataParser(MultiModalDataParser):
 
 
 def _rescale_image(image: Image.Image, frac: float | None, max_upscaled_long_edge: int | None) -> Image.Image:
-    """Scale the long edge with PIL LANCZOS, capping growth but never shrinking to the cap."""
-    if frac is not None and (not math.isfinite(frac) or frac <= 0):
-        raise ValueError(f"rescale_image_frac must be positive and finite or None, got {frac}")
-    if max_upscaled_long_edge is not None:
-        if max_upscaled_long_edge <= 0:
-            raise ValueError(
-                f"rescale_image_max_upscaled_long_edge must be positive or None, got {max_upscaled_long_edge}"
-            )
-        if frac is None or frac <= 1.0:
-            raise ValueError(f"rescale_image_max_upscaled_long_edge requires rescale_image_frac > 1, got {frac}")
+    """Scale the long edge by `frac` with PIL LANCZOS, as the reference does."""
     image = image.convert("RGB")
     if frac is None:
         return image
     long_edge = max(image.size)
-    if long_edge == 0:
-        return image
     target_long_edge = long_edge * frac
     if max_upscaled_long_edge is not None:
         target_long_edge = min(target_long_edge, max(max_upscaled_long_edge, long_edge))
@@ -88,17 +76,17 @@ def _rescale_image(image: Image.Image, frac: float | None, max_upscaled_long_edg
     return image.resize(size, resample=Image.Resampling.LANCZOS)
 
 
-def inkling_vision_enabled(config: InklingMMConfig) -> bool:
+def inkling_vision_enabled(config: InklingConfig) -> bool:
     return getattr(config.vision_config, "decoder_dmodel", None) is not None
 
 
-def inkling_audio_enabled(config: InklingMMConfig) -> bool:
+def inkling_audio_enabled(config: InklingConfig) -> bool:
     return getattr(config.audio_config, "decoder_dmodel", None) is not None
 
 
 class InklingProcessingInfo(BaseProcessingInfo):
-    def get_hf_config(self) -> InklingMMConfig:
-        return self.ctx.get_hf_config(InklingMMConfig)
+    def get_hf_config(self) -> InklingConfig:
+        return self.ctx.get_hf_config(InklingConfig)
 
     def get_hf_processor(self, **kwargs: object) -> InklingProcessor:
         return self.ctx.get_hf_processor(InklingProcessor, **kwargs)
@@ -203,17 +191,10 @@ class InklingMultiModalProcessor(BaseMultiModalProcessor[InklingProcessingInfo])
 
         if images:
             image_processor = processor.image_processor
-            frac = cast(float | None, hf_kwargs.get("rescale_image_frac", image_processor.rescale_image_frac))
-            if frac is None and "rescale_image_frac" not in hf_kwargs:
-                frac = DEFAULT_RESCALE_IMAGE_FRAC
-            max_long_edge = cast(
-                int | None,
-                hf_kwargs.get(
-                    "rescale_image_max_upscaled_long_edge", image_processor.rescale_image_max_upscaled_long_edge
-                ),
-            )
+            frac = image_processor.rescale_image_frac or DEFAULT_RESCALE_IMAGE_FRAC
+            max_long_edge = image_processor.rescale_image_max_upscaled_long_edge
             # Resize with PIL: torchvision LANCZOS does not match the reference
-            images = [_rescale_image(img, frac, max_long_edge) for img in images]
+            images = [_rescale_image(to_pil_image(img), frac, max_long_edge) for img in images]
             img_feat = image_processor(images, rescale_image_frac=None, return_tensors="pt")
             data["pixel_values"] = img_feat["pixel_values"].to(torch.bfloat16)
             data["num_patches"] = img_feat["num_patches"].to(torch.int64)

@@ -159,7 +159,7 @@ guide: |
   ### NVIDIA — TP4 (4x H200/H20/H100 or 4x A100/A800)
 
   ```bash
-  sonar run MiniMaxAI/MiniMax-M2.7 \
+  sonar serve MiniMaxAI/MiniMax-M2.7 \
     --tensor-parallel-size 4 \
     --tool-call-parser minimax_m2 \
     --reasoning-parser minimax_m2 \
@@ -172,7 +172,7 @@ guide: |
   ### DP8+EP
 
   ```bash
-  sonar run MiniMaxAI/MiniMax-M2.7 \
+  sonar serve MiniMaxAI/MiniMax-M2.7 \
     --data-parallel-size 8 \
     --enable-expert-parallel \
     --tool-call-parser minimax_m2 \
@@ -183,7 +183,7 @@ guide: |
   ### TP4+EP (recommended for H100)
 
   ```bash
-  sonar run MiniMaxAI/MiniMax-M2.7 \
+  sonar serve MiniMaxAI/MiniMax-M2.7 \
     --tensor-parallel-size 4 \
     --enable-expert-parallel \
     --tool-call-parser minimax_m2 \
@@ -194,7 +194,7 @@ guide: |
   ### TP8+EP
 
   ```bash
-  sonar run MiniMaxAI/MiniMax-M2.7 \
+  sonar serve MiniMaxAI/MiniMax-M2.7 \
     --tensor-parallel-size 8 \
     --enable-expert-parallel \
     --tool-call-parser minimax_m2 \
@@ -205,7 +205,7 @@ guide: |
   ### AMD ROCm — TP2
 
   ```bash
-  SONAR_ROCM_USE_AITER=1 sonar run MiniMaxAI/MiniMax-M2.7 \
+  SONAR_ROCM_USE_AITER=1 sonar serve MiniMaxAI/MiniMax-M2.7 \
     --tensor-parallel-size 2 \
     --tool-call-parser minimax_m2 \
     --reasoning-parser minimax_m2 \
@@ -216,7 +216,7 @@ guide: |
   ## Benchmarking
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --backend sonar \
     --model MiniMaxAI/MiniMax-M2.7 \
     --endpoint /v1/completions \
@@ -236,9 +236,8 @@ guide: |
     `cf3eacfe58fa9e745c2854782ada884a9f992cf7`.
   - **Verified accuracy:** Use the pinned commit
     `0f3ce4c74b1875791d6604e006b6e905fde9f698` if reproducing MiniMax's reported results.
-  - **DeepGEMM:** Sonar uses DeepGEMM by default; install via
-    [install_deepgemm.sh](https://github.com/vllm-project/vllm/blob/main/tools/install_deepgemm.sh)
-    if missing.
+  - **DeepGEMM:** vLLM uses DeepGEMM by default; it is bundled in vLLM wheels
+    since v0.20.0, so no separate install is needed.
   - **AITER first launch:** Initial AMD launch JIT-compiles optimized kernels; subsequent launches reuse cached kernels.
 
   ## References

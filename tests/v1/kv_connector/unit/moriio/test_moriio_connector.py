@@ -42,14 +42,16 @@ from sonar.utils.network_utils import (
     get_ip,
     make_zmq_path,
 )
+from sonar.v1.core.single_type_kv_cache_manager import ChunkedLocalAttentionManager
 from sonar.v1.kv_cache_interface import (
-    ChunkedLocalAttentionSpec,
-    FullAttentionSpec,
+    AttentionSpec,
     KVCacheConfig,
-    KVCacheGroupSpec,
     KVCacheTensor,
-    SlidingWindowSpec,
     compute_layer_kv_cache_shape_bytes,
+)
+from tests.v1.kv_connector.unit.offloading_connector.utils import (
+    make_kv_cache_group,
+    sliding_window_layer,
 )
 
 from ..utils import create_request, create_scheduler
@@ -64,7 +66,7 @@ def _find_free_port() -> int:
 def _make_test_kv_cache_config() -> KVCacheConfig:
     layer_names = ["layer0", "layer1", "layer2"]
     num_blocks = 2
-    spec = FullAttentionSpec(
+    spec = AttentionSpec(
         block_size=16,
         num_kv_heads=4,
         head_size=64,
@@ -81,7 +83,7 @@ def _make_test_kv_cache_config() -> KVCacheConfig:
                 block_stride=page,
             )
         ],
-        kv_cache_groups=[KVCacheGroupSpec(layer_names=layer_names, kv_cache_spec=spec)],
+        kv_cache_groups=[make_kv_cache_group(layer_names, spec)],
     )
 
 
@@ -140,10 +142,13 @@ def _setup_kv_transfer_request(request, remote_host="127.0.0.1", fake_port=4789,
 def _write_consumer_scheduler_for_finished_request(tp_size: int = 2):
     scheduler = MoRIIOConnectorScheduler.__new__(MoRIIOConnectorScheduler)
     scheduler.is_producer = False
+    scheduler.kv_transfer_config = SimpleNamespace(kv_connector_extra_config={})
     scheduler.mode = MoRIIOMode.WRITE
     scheduler.tp_size = tp_size
     scheduler._has_mamba = False
     scheduler._reqs_need_recv = {}
+    scheduler.transfer_id_to_request_id = {}
+    scheduler._write_recvs_in_flight = {}
     scheduler.unmap_request_id = MagicMock()  # type: ignore[method-assign]
     return scheduler
 
@@ -161,6 +166,7 @@ def _write_producer_scheduler(block_size: int = 1) -> Any:
     scheduler._group_block_sizes = [block_size]
     scheduler.transfer_id_to_request_id = {}
     scheduler._reqs_need_recv = {}
+    scheduler._reqs_need_abort = {}
     scheduler._reqs_need_save = {}
     scheduler._reqs_need_pending_save = {}
     scheduler._req_kv_params = {}
@@ -309,12 +315,7 @@ def create_sonar_config(
         enable_chunked_prefill=enable_chunked_prefill,
         is_encoder_decoder=False,
     )
-    model_config = ModelConfig(
-        model=model,
-        trust_remote_code=True,
-        dtype="bfloat16",
-        seed=42,
-    )
+    model_config = ModelConfig(model=model, dtype="bfloat16", seed=42)
     # Cache config, optionally force APC
     cache_config = CacheConfig(
         block_size=block_size,
@@ -554,7 +555,7 @@ def test_register_kv_caches(mock_parallel_groups):
     DP_RANK = 0
     # Create test kv cache tensors using KVCacheSpec layout
     shape = compute_layer_kv_cache_shape_bytes(
-        FullAttentionSpec(block_size=16, num_kv_heads=4, head_size=64, dtype=torch.float16),
+        AttentionSpec(block_size=16, num_kv_heads=4, head_size=64, dtype=torch.float16),
         2,
     )
     shared_tensor = torch.zeros(*shape, dtype=torch.int8).view(torch.float16)
@@ -625,7 +626,7 @@ def test_moriio_handshake_returns_metadata(mock_parallel_groups):
     sonar_config = create_sonar_config(role=ROLE)
     # Create test kv cache tensors using KVCacheSpec layout
     shape = compute_layer_kv_cache_shape_bytes(
-        FullAttentionSpec(block_size=16, num_kv_heads=4, head_size=64, dtype=torch.float16),
+        AttentionSpec(block_size=16, num_kv_heads=4, head_size=64, dtype=torch.float16),
         2,
     )
     shared_tensor = torch.zeros(*shape, dtype=torch.int8).view(torch.float16)
@@ -883,8 +884,8 @@ def test_clamp_to_prompt_blocks_clamps_each_group_by_its_own_block_size():
 
 def _make_hybrid_kv_cache_config() -> KVCacheConfig:
     """One full-attention group + one sliding-window group (Gemma-like)."""
-    full_spec = FullAttentionSpec(block_size=16, num_kv_heads=4, head_size=64, dtype=torch.float16)
-    sw_spec = SlidingWindowSpec(
+    full_spec = AttentionSpec(block_size=16, num_kv_heads=4, head_size=64, dtype=torch.float16)
+    sw_spec = sliding_window_layer(
         block_size=16,
         num_kv_heads=4,
         head_size=64,
@@ -904,17 +905,17 @@ def _make_hybrid_kv_cache_config() -> KVCacheConfig:
             )
         ],
         kv_cache_groups=[
-            KVCacheGroupSpec(layer_names=["full0"], kv_cache_spec=full_spec),
-            KVCacheGroupSpec(layer_names=["sw0"], kv_cache_spec=sw_spec),
+            make_kv_cache_group(["full0"], full_spec),
+            make_kv_cache_group(["sw0"], sw_spec),
         ],
     )
 
 
 def _make_sliding_window_only_kv_cache_config() -> KVCacheConfig:
     """A uniform sliding-window model (e.g. Mistral-7B): the single group is a
-    SlidingWindowSpec, so HMA is not required once hybrid management is
+    sliding-window group, so HMA is not required once hybrid management is
     disabled, yet the spec guard still applies."""
-    sw_spec = SlidingWindowSpec(
+    sw_spec = sliding_window_layer(
         block_size=16,
         num_kv_heads=4,
         head_size=64,
@@ -922,7 +923,7 @@ def _make_sliding_window_only_kv_cache_config() -> KVCacheConfig:
         sliding_window=32,
     )
     num_blocks = 2
-    page = sw_spec.page_size_bytes
+    page = sw_spec.spec.page_size_bytes
     return KVCacheConfig(
         num_blocks=num_blocks,
         kv_cache_tensors=[
@@ -934,7 +935,7 @@ def _make_sliding_window_only_kv_cache_config() -> KVCacheConfig:
             )
         ],
         kv_cache_groups=[
-            KVCacheGroupSpec(layer_names=["sw0"], kv_cache_spec=sw_spec),
+            make_kv_cache_group(["sw0"], sw_spec),
         ],
     )
 
@@ -989,13 +990,12 @@ def test_transfer_disabled_hybrid_group_is_ignored():
 def test_non_sliding_window_hybrid_is_rejected():
     """A hybrid group that is not sliding-window (e.g. chunked-local
     attention) must fail closed rather than be silently mistransferred."""
-    full_spec = FullAttentionSpec(block_size=16, num_kv_heads=4, head_size=64, dtype=torch.float16)
-    local_spec = ChunkedLocalAttentionSpec(
+    full_spec = AttentionSpec(block_size=16, num_kv_heads=4, head_size=64, dtype=torch.float16)
+    local_spec = AttentionSpec(
         block_size=16,
         num_kv_heads=4,
         head_size=64,
         dtype=torch.float16,
-        attention_chunk_size=32,
     )
     num_blocks = 2
     page = full_spec.page_size_bytes
@@ -1010,8 +1010,13 @@ def test_non_sliding_window_hybrid_is_rejected():
             )
         ],
         kv_cache_groups=[
-            KVCacheGroupSpec(layer_names=["full0"], kv_cache_spec=full_spec),
-            KVCacheGroupSpec(layer_names=["local0"], kv_cache_spec=local_spec),
+            make_kv_cache_group(["full0"], full_spec),
+            make_kv_cache_group(
+                ["local0"],
+                local_spec,
+                ChunkedLocalAttentionManager,
+                ChunkedLocalAttentionManager.config(attention_chunk_size=32),
+            ),
         ],
     )
     with pytest.raises(NotImplementedError, match="sliding-window hybrid"):
@@ -1098,26 +1103,25 @@ def _fake_speculative_config(num_speculative_tokens: int = 1) -> SimpleNamespace
 def _spec_sonar_config() -> SonarConfig:
     sonar_config = create_sonar_config(role="kv_producer", read_mode=False)
     sonar_config.speculative_config = _fake_speculative_config()
-    # HMA off => the WRITE+hybrid guard is skipped, so construction reaches the
-    # spec-decode guard (the only path that hits it).
+    # HMA off: the path a uniform sliding-window model takes.
     sonar_config.scheduler_config.disable_hybrid_kv_cache_manager = True
     return sonar_config
 
 
-def test_spec_decode_rejected_with_sliding_window_groups():
-    """MoRIIO + speculative decoding fails closed on sliding-window models,
-    since the prompt-block clamp only covers full-attention groups. The only
-    reachable path is a uniform SWA model with HMA disabled."""
+def test_spec_decode_allowed_with_sliding_window_groups_without_mamba():
+    """Without Mamba, the WRITE-mode prompt-block clamp cuts sliding-window
+    groups to the same span on both peers, so MoRIIO + speculative decoding
+    no longer fails closed on sliding-window models (uniform SWA model with
+    HMA disabled here). The Mamba hybrid case still fails closed:
+    test_moriio_write_spec_swa.py::test_write_spec_swa_still_rejected_with_mamba."""
     sonar_config = _spec_sonar_config()
-    with (
-        set_current_sonar_config(sonar_config),
-        pytest.raises(NotImplementedError, match="speculative decoding"),
-    ):
-        MoRIIOConnector(
+    with set_current_sonar_config(sonar_config):
+        connector = MoRIIOConnector(
             sonar_config,
             KVConnectorRole.SCHEDULER,
             _make_sliding_window_only_kv_cache_config(),
         )
+    assert connector.connector_scheduler is not None
 
 
 def test_spec_decode_allowed_with_full_attention_only():
@@ -1145,18 +1149,37 @@ def test_spec_decode_allowed_with_sliding_window_in_read_mode():
     assert connector.connector_scheduler is not None
 
 
-def test_hybrid_write_mode_rejected():
-    """Hybrid KV cache groups are unsupported in WRITE mode and fail closed."""
+def test_hybrid_write_mode_accepts_sliding_window():
+    """WRITE takes a sliding-window group without MLA (Gemma-like)."""
     sonar_config = create_sonar_config(role="kv_producer", read_mode=False)
-    with (
-        set_current_sonar_config(sonar_config),
-        pytest.raises(NotImplementedError),
-    ):
-        MoRIIOConnector(
+    with set_current_sonar_config(sonar_config):
+        connector = MoRIIOConnector(
             sonar_config,
             KVConnectorRole.SCHEDULER,
             _make_hybrid_kv_cache_config(),
         )
+    assert connector.connector_scheduler._is_hma_required
+
+
+@pytest.mark.parametrize("role", ["kv_consumer", "kv_producer"])
+def test_write_sliding_window_stops_one_token_short(role):
+    """D recomputes the last prompt token. With a 47-token prompt, a 32-token
+    window and 16-token blocks, token 46 reads from position 15: loading 47
+    tokens would leave block 0 a null slot. D loads 46 and P transfers 46."""
+    sonar_config = create_sonar_config(role=role, read_mode=False)
+    kv_cache_config = _make_sliding_window_only_kv_cache_config()
+    kv_cache_config.hash_block_size = 16
+    with set_current_sonar_config(sonar_config):
+        connector = MoRIIOConnector(sonar_config, KVConnectorRole.SCHEDULER, kv_cache_config)
+    scheduler = connector.connector_scheduler
+    if role == "kv_producer":
+        request = create_request(num_tokens=47, do_remote_decode=True)
+        scheduler.on_new_request(request)
+        assert request.num_prompt_tokens == 47
+        assert scheduler._write_prompt_tokens(request) == 46
+    else:
+        request = create_request(num_tokens=47, do_remote_prefill=True)
+        assert scheduler.get_num_new_matched_tokens(request, 0)[0] == 46
 
 
 def test_worker_layer_to_group_routing(mock_parallel_groups):
@@ -1180,6 +1203,30 @@ def test_worker_layer_to_group_routing(mock_parallel_groups):
             kv_cache_config=_make_hybrid_kv_cache_config(),
         )
     assert worker.layer_to_group == {"full0": 0, "sw0": 1}
+
+
+@pytest.mark.parametrize("read_mode", [False, True], ids=["write", "read"])
+@pytest.mark.parametrize("role", ["kv_producer", "kv_consumer"])
+def test_worker_accepts_decode_context_parallelism(mock_parallel_groups, monkeypatch, role, read_mode):
+    """Prefill and decode instances with the same DCP size start in either mode."""
+    # The test model has no attention backend with DCP; an MLA model's would.
+    monkeypatch.setattr(
+        "sonar.distributed.kv_transfer.kv_connector.v1.moriio.moriio_connector.get_current_attn_backends",
+        lambda sonar_config: [SimpleNamespace(get_name=lambda: "ROCM_AITER_MLA")],
+    )
+    sonar_config = create_sonar_config(role=role, read_mode=read_mode)
+    sonar_config.parallel_config.decode_context_parallel_size = 2
+    assert sonar_config.kv_transfer_config is not None
+    sonar_config.kv_transfer_config.kv_connector_extra_config.update(
+        {
+            "http_port": _find_free_port(),
+            "handshake_port": _find_free_port(),
+            "notify_port": _find_free_port(),
+        }
+    )
+    with set_current_sonar_config(sonar_config):
+        worker = FakeMoRIIOConnectorWorker(sonar_config, "engine0", hand_shake_latency=0)
+    assert (worker.dcp_size, worker.cp_kv_cache_interleave_size) == (2, 1)
 
 
 def _pp_producer_config(pp_size: int, kv_cache_layout: str = "LBNHC") -> SonarConfig:
@@ -1211,6 +1258,7 @@ def test_pipeline_stage_has_its_own_engine_and_ports(mock_parallel_groups, pp_ra
     # One TP rank per stage, so stage s sits at offset s.
     assert worker.side_channel_port == 12347 + pp_rank
     assert worker.notify_port == 12348 + pp_rank
+    assert worker.moriio_engine is not None
     assert worker.moriio_engine.get_engine_desc().key.endswith(f":tp0:dp0:pp{pp_rank}")
 
 

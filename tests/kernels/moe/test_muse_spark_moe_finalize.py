@@ -5,7 +5,7 @@
 import pytest
 import torch
 
-from sonar.models.muse_spark.common.ops.fused_finalize import (
+from sonar.model_executor.layers.fused_moe.post_expert_norm import (
     fused_post_expert_finalize,
 )
 from sonar.models.muse_spark.nvidia.ops.cute_dsl.moe_finalize_rmsnorm import (

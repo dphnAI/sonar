@@ -108,6 +108,33 @@ Expert parallelism affects only the MoE layers. Dense attention and other
 layers still follow the selected tensor and pipeline layout. Test representative
 prompts because expert routing can make synthetic workloads misleading.
 
+### Overlap communication
+
+`--enable-dbo` selects `--dbo-schedule` automatically. TP with one DP rank
+and no EP uses `all-reduce-overlap`; other configurations use
+`dispatch-combine-overlap`. The TP schedule uses eager split execution with
+streams and events rather than replaying piecewise graphs in split mode.
+It supports multimodal models whose forwards follow the TP path.
+
+## Context parallelism
+
+`--prefill-context-parallel-size` (PCP) splits prefill work.
+`--decode-context-parallel-size` (DCP) partitions decode cache work where
+supported; DCP must satisfy the model's TP and KV-head constraints.
+`FLASH_ATTN_DIFFKV` supports unequal Q/K and V dimensions with compatible
+FlashAttention 3/4 configurations.
+
+On ROCm, text-only DeepSeek-V4.1-Flash supports eager PCP with AITER:
+
+```bash
+SONAR_ROCM_USE_AITER=1 sonar serve deepseek-ai/DeepSeek-V4.1-Flash \
+  --language-model-only --tensor-parallel-size 2 \
+  --prefill-context-parallel-size 2 --no-enable-prefix-caching --enforce-eager
+```
+
+TP2 × PCP2 uses four GPUs. This path requires PP=DP=DCP=1 and rejects
+microbatching, speculation, KV transfer, APC, MegaMoE, and the ROCm monokernel.
+
 ## Common layouts
 
 | Hardware | Model condition | Initial layout |

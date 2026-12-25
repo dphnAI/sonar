@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING, Any
 
 import torch
 
-from sonar.config import SonarConfig
+from sonar.config import KVTransferConfig, SonarConfig
 from sonar.distributed.kv_events import (
     BlockStored,
     KVCacheEventType,
@@ -17,6 +17,7 @@ from sonar.distributed.kv_transfer.kv_connector.v1.base import (
     KVConnectorMetadata,
     KVConnectorRole,
 )
+from sonar.distributed.kv_transfer.kv_connector.v1.provider_imports import import_provider
 from sonar.logger import init_logger
 from sonar.v1.attention.backend import AttentionMetadata
 from sonar.v1.core.sched.output import SchedulerOutput
@@ -67,6 +68,10 @@ class LMCacheKVEvents(KVConnectorKVEvents):
 
 class LMCacheConnectorV1(KVConnectorBase_V1):
     @classmethod
+    def supports_lookahead_block_hashes(cls, kv_transfer_config: KVTransferConfig) -> bool:
+        return False
+
+    @classmethod
     def requires_piecewise_for_cudagraph(cls, extra_config: dict[str, Any]) -> bool:
         """LMCache requires PIECEWISE CUDA graph mode when layerwise
         operations are enabled. The wait_for_layer_load and save_kv_layer
@@ -83,9 +88,8 @@ class LMCacheConnectorV1(KVConnectorBase_V1):
     ):
         super().__init__(sonar_config=sonar_config, role=role, kv_cache_config=kv_cache_config)
         assert sonar_config.kv_transfer_config is not None
-        from sonar.distributed.kv_transfer.kv_connector.v1.lmcache_integration import get_lmcache_adapter
-
-        self._lmcache_engine = get_lmcache_adapter().LMCacheConnectorV1Impl(sonar_config, role, self)
+        adapter = import_provider("lmcache.inprocess.integration.vllm.vllm_v1_adapter")
+        self._lmcache_engine = adapter.LMCacheConnectorV1Impl(sonar_config, role, self)
 
         self._kv_cache_events: LMCacheKVEvents | None = None
 
@@ -235,11 +239,11 @@ class LMCacheConnectorV1(KVConnectorBase_V1):
         return lmcache_kv_events
 
     def shutdown(self):
-        """Stop the LMCache engine's services and background threads, which
-        otherwise keep the process alive after Sonar shuts down.
-        """
-        if hasattr(self._lmcache_engine, "shutdown"):
-            self._lmcache_engine.shutdown()
+        # Not forwarded to the LMCache engine's shutdown() for now: it closes
+        # ZMQ sockets from a thread other than the one blocked receiving on
+        # them, which can abort the whole process in libzmq (#67121). Forward
+        # it again once a fixed LMCache release is required.
+        pass
 
     # ==============================
     # Scheduler-side methods

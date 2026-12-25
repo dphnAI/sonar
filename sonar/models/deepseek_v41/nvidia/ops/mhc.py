@@ -59,8 +59,13 @@ def supports_mhc_overlap(sonar_config: SonarConfig) -> bool:
 
 
 def supports_mhc_all_reduce(sonar_config: SonarConfig) -> bool:
+    """Whether the mHC boundaries fuse the TP all-reduce (`AllReduceMHC`):
+    at TP4 on SM100, whose overlap path it serves; it needs NVLink
+    multicast."""
     parallel = sonar_config.parallel_config
     config = sonar_config.model_config.hf_config
+    if not current_platform.is_device_capability_family(100):
+        return False
     if (
         parallel.tensor_parallel_size != 4
         or parallel.enable_expert_parallel
@@ -188,12 +193,15 @@ def mhc_pre_delayed_overlap(
 
 def mhc_boundary_weight(hidden_size: int, hc_mult: int, device: torch.device) -> torch.Tensor | None:
     """An empty `prepare_boundary_weight` buffer, or None where the CuTe DSL mHC
-    boundary (`mhc_boundary.py`) cannot run."""
-    if not (current_platform.is_device_capability_family(100) and has_cutedsl()):
+    boundary (`mhc_boundary.py`) cannot run: it needs SM90 or SM100 and CuTe DSL."""
+    if (
+        not (current_platform.is_device_capability(90) or current_platform.is_device_capability_family(100))
+        or not has_cutedsl()
+    ):
         return None
-    from .mhc_boundary import MhcBoundaryKernel, boundary_weight_shape
+    from .mhc_boundary import boundary_weight_shape, supports_boundary
 
-    if not MhcBoundaryKernel.supports(hidden_size, hc_mult):
+    if not supports_boundary(hidden_size, hc_mult):
         return None
     return torch.empty(boundary_weight_shape(hidden_size), dtype=torch.int32, device=device)
 
@@ -296,7 +304,17 @@ def mhc_shifted_post_pre(
         return residual, *pre_outputs, aux
 
     assert isinstance(x, torch.Tensor)
-    if can_use_mega_mhc(x, residual, pre_mix, norm_weight, capture_aux):
+    mega = can_use_mega_mhc(x, residual, pre_mix, norm_weight, capture_aux)
+    # SM90 has no DeepGEMM Mega mHC; its decode-size boundaries take the CuTe DSL
+    # kernel alone and larger ones the TileLang kernels.
+    sm90_boundary = (
+        boundary_weight is not None
+        and current_platform.is_device_capability(90)
+        and pre_mix is not None
+        and norm_weight is not None
+        and not capture_aux
+    )
+    if mega or sm90_boundary:
         assert pre_mix is not None and norm_weight is not None
         args = (
             x,
@@ -319,9 +337,10 @@ def mhc_shifted_post_pre(
         if boundary_weight is not None:
             # Decode-size batches: one CuTe DSL kernel, the same TF32 products.
             outputs = _mhc_shifted_post_pre_boundary()(*args[:5], boundary_weight, *args[6:])
-        if outputs is None:
+        if outputs is None and mega:
             outputs = mhc_shifted_post_pre_deep_gemm(*args)
-        return *outputs, x.new_empty(0, x.shape[1])
+        if outputs is not None:
+            return *outputs, x.new_empty(0, x.shape[1])
 
     return mhc_fused_post_pre_delayed_tilelang(
         x,

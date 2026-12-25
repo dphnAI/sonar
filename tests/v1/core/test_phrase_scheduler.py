@@ -23,7 +23,8 @@ class FakeGuard:
         self.retries = 0
         self.retry_position = -1
         self.blocked = []
-        self.logprobs = None
+        self.logprobs = PendingLogprobs() if request.sampling_params.num_logprobs is not None else None
+        self.prompt_logprobs = None
         self.prompt_token_id_logprobs = None
 
     def decode(self, token):
@@ -42,10 +43,12 @@ def scheduler():
     return result
 
 
-def add_requests(scheduler):
-    a, b = create_requests(2, num_tokens=48, same_prompt=True, max_tokens=24)
+def add_requests(scheduler, *, stop_token_ids=None, logprobs=None, prompt_logprobs=None):
+    a, b = create_requests(2, num_tokens=48, same_prompt=True, max_tokens=24, stop_token_ids=stop_token_ids)
     a.sampling_params = a.sampling_params.clone()
     a.sampling_params.extra_args = {"banned_strings": ["Once upon time"]}
+    a.sampling_params.logprobs = logprobs
+    a.sampling_params.prompt_logprobs = prompt_logprobs
     with patch("sonar.v1.phrase_guard.scheduler.RequestGuard", FakeGuard):
         scheduler.add_request(a)
         scheduler.add_request(b)
@@ -147,12 +150,10 @@ def test_exhausted_retry_finishes_only_affected_request(scheduler):
 @pytest.mark.parametrize("include_stop", [False, True])
 @pytest.mark.parametrize("eos", [False, True])
 def test_stop_token_completing_phrase_terminates_without_retry(scheduler, include_stop, eos):
-    a, b = add_requests(scheduler)
+    a, b = add_requests(scheduler, stop_token_ids=None if eos else [12])
     a.sampling_params.include_stop_str_in_output = include_stop
     if eos:
         a.sampling_params._eos_token_id = 12
-    else:
-        a.sampling_params.stop_token_ids = [12]
     for token in [10, 11, 12]:
         batches = accept(scheduler, scheduler.schedule(), {a.request_id: token, b.request_id: 20})
     output = next(o for batch in batches.values() for o in batch.outputs if o.request_id == a.request_id)
@@ -214,12 +215,8 @@ def test_abort_during_rewind_drains_without_resuming(scheduler):
 
 
 def test_logprobs_follow_held_tokens_and_discard_rejected_rows(scheduler):
-    a, b = add_requests(scheduler)
-    a.sampling_params.logprobs = 1
+    a, b = add_requests(scheduler, logprobs=1, prompt_logprobs=1)
     guard = scheduler.guards[a.request_id]
-    guard.logprobs = PendingLogprobs()
-    guard.prompt_logprobs = None
-    scheduler.logprob_guards.add(a.request_id)
     published = []
     prompt_rows = object()
     published_prompt_rows = []
@@ -232,21 +229,58 @@ def test_logprobs_follow_held_tokens_and_discard_rejected_rows(scheduler):
             ModelRunnerOutput(
                 req_ids=ids,
                 sampled_token_ids=tokens,
-                logprobs=LogprobsLists(np.array(tokens), np.full((len(ids), 1), -0.5), np.ones(len(ids))),
+                logprobs=LogprobsLists(np.repeat(tokens, 2, axis=1), np.full((len(ids), 2), -0.5), np.ones(len(ids))),
                 prompt_logprobs_dict={a.request_id: prompt_rows} if token == 10 else {},
                 pooler_output=[],
             ),
         )
         for batch in batches.values():
-            for output in batch.outputs:
+            for index, output in enumerate(batch.outputs):
                 if output.request_id == a.request_id:
-                    assert output.new_logprobs.logprob_token_ids[:, 0].tolist() == output.new_token_ids
+                    rows = batch.packed_logprobs.slice_request(index)
+                    assert rows.logprob_token_ids[:, 0].tolist() == output.new_token_ids
                     published.extend(output.new_token_ids)
                     if output.new_prompt_logprobs_tensors is not None:
                         published_prompt_rows.append(output.new_prompt_logprobs_tensors)
     assert published == [13]
     assert published_prompt_rows == [prompt_rows]
     assert not guard.logprobs.rows
+
+
+@pytest.mark.parametrize("sample", [False, True])
+def test_mixed_batch_packs_released_tokens_and_prompt_rows(scheduler, sample):
+    a, b = add_requests(scheduler, logprobs=0 if sample else None, prompt_logprobs=1)
+    b.sampling_params.logprobs = 0
+    prompt = object()
+    for step, token in enumerate([10, 11, 13]):
+        scheduled = scheduler.schedule()
+        ids = [b.request_id, a.request_id]
+        tokens = [[20 + step], [token]]
+        # Batch widths can change while a prefix is held.
+        token_ids = np.repeat(tokens, step + 1, axis=1)
+        result = scheduler.update_from_output(
+            scheduled,
+            ModelRunnerOutput(
+                req_ids=ids,
+                sampled_token_ids=tokens,
+                logprobs=LogprobsLists(token_ids, -token_ids.astype(np.float32), np.array([7, step + 1])),
+                prompt_logprobs_dict={a.request_id: prompt} if step == 0 else {},
+            ),
+        )
+        batch = result[a.client_index]
+        for index, output in enumerate(batch.outputs):
+            rows = batch.packed_logprobs.slice_request(index)
+            if output.request_id == b.request_id:
+                assert rows.logprob_token_ids[:, 0].tolist() == [20 + step]
+                assert rows.sampled_token_ranks.tolist() == [7]
+                assert output.new_prompt_logprobs_tensors is None
+            else:
+                assert output.new_token_ids == [10, 11, 13]
+                assert output.new_prompt_logprobs_tensors is prompt
+                assert rows.logprob_token_ids[:, 0].tolist() == ([10, 11, 13] if sample else [])
+                assert rows.logprobs[:, 0].tolist() == ([-10, -11, -13] if sample else [])
+                assert rows.sampled_token_ranks.tolist() == ([1, 2, 3] if sample else [])
+    assert {o.request_id for o in batch.outputs} == set(ids)
 
 
 def test_speculative_packet_discards_tokens_after_first_match(scheduler):

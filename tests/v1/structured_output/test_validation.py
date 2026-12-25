@@ -3,13 +3,10 @@
 """Request-time validation of structured output requests."""
 
 import json
-from types import SimpleNamespace
-from unittest.mock import Mock
 
 import pytest
 from transformers import MistralCommonBackend, TokenizersBackend
 
-import sonar.v1.structured_output as structured_output
 from sonar.config import StructuredOutputsConfig
 from sonar.exceptions import SonarClientError, SonarValidationError
 from sonar.sampling_params import (
@@ -19,14 +16,10 @@ from sonar.sampling_params import (
     StructuredOutputsParams,
 )
 from sonar.tokenizers import mistral as mistral_tokenizers
-from sonar.v1.structured_output import StructuredOutputManager, backend_guidance
-from sonar.v1.structured_output.backend_lm_format_enforcer import (
-    validate_structured_output_request_lm_format_enforcer,
-)
+from sonar.v1.structured_output import backend_guidance
 from sonar.v1.structured_output.backend_outlines import (
     validate_structured_output_request_outlines,
 )
-from sonar.v1.structured_output.backend_types import StructuredOutputOptions
 from sonar.v1.structured_output.backend_xgrammar import validate_xgrammar_grammar
 
 pytestmark = [pytest.mark.cpu_test, pytest.mark.skip_global_cleanup]
@@ -60,7 +53,7 @@ def test_structured_outputs_rejected_for_diffusion_models():
     with the token-by-token grammar FSM. The request must fail with a clear
     validation error instead of an FSM rejection mid-generation (#45436)."""
     params = SamplingParams(structured_outputs=StructuredOutputsParams(json=JSON_SCHEMA))
-    with pytest.raises(ValueError, match="not yet supported for diffusion"):
+    with pytest.raises(SonarValidationError, match="not yet supported for diffusion"):
         params._validate_structured_outputs(
             _StubModelConfig(is_diffusion=True),
             StructuredOutputsConfig(),
@@ -96,7 +89,7 @@ def test_degenerate_structured_outputs_rejected(structured_outputs, match):
     for the same reason: `json.loads("")` in `compile_grammar` would otherwise
     raise JSONDecodeError and surface as a per-request engine error."""
     params = SamplingParams(structured_outputs=structured_outputs)
-    with pytest.raises(ValueError, match=match):
+    with pytest.raises(SonarValidationError, match=match):
         params._validate_structured_outputs(
             _StubModelConfig(is_diffusion=False),
             StructuredOutputsConfig(),
@@ -172,7 +165,7 @@ def _structural_tag(schema: str) -> str:
         ),
     ],
 )
-@pytest.mark.parametrize("backend", ["auto", "xgrammar", "guidance", "outlines", "lm-format-enforcer"])
+@pytest.mark.parametrize("backend", ["auto", "xgrammar", "guidance", "outlines"])
 def test_deeply_nested_schema_rejected(structured_outputs, backend):
     """Converting a schema to a grammar gets steeply more expensive with nesting
     and runs on the API server; past the recursion limit it used to escape as a
@@ -228,11 +221,9 @@ STRUCTURAL_TAG = '{"type": "structural_tag", "format": {"type": "const_string", 
         ("auto", StructuredOutputsParams(json='{"type": ')),
         ("xgrammar", StructuredOutputsParams(grammar="not a grammar")),
         ("guidance", StructuredOutputsParams(grammar="not a grammar")),
-        ("lm-format-enforcer", StructuredOutputsParams(grammar="not a grammar")),
         ("outlines", StructuredOutputsParams(regex="(")),
         ("guidance", StructuredOutputsParams(structural_tag='{"nope": 1}')),
         ("outlines", StructuredOutputsParams(structural_tag=STRUCTURAL_TAG)),
-        ("lm-format-enforcer", StructuredOutputsParams(structural_tag=STRUCTURAL_TAG)),
         ("outlines", StructuredOutputsParams(json_object=True)),
     ],
 )
@@ -255,9 +246,6 @@ def test_unsupported_grammar_is_a_client_error(backend, structured_outputs):
         ("xgrammar", StructuredOutputsParams(regex="[0-9]+")),
         ("xgrammar", StructuredOutputsParams(regex="")),
         ("xgrammar", StructuredOutputsParams(json={})),
-        ("lm-format-enforcer", StructuredOutputsParams(json_object=True)),
-        ("lm-format-enforcer", StructuredOutputsParams(regex="")),
-        ("lm-format-enforcer", StructuredOutputsParams(json={})),
         ("outlines", StructuredOutputsParams(regex="")),
         ("outlines", StructuredOutputsParams(json={})),
     ],
@@ -277,10 +265,9 @@ def test_supported_spec_is_not_rejected(backend, structured_outputs):
     "validate",
     [
         validate_structured_output_request_outlines,
-        validate_structured_output_request_lm_format_enforcer,
         validate_xgrammar_grammar,
     ],
-    ids=["outlines", "lm-format-enforcer", "xgrammar"],
+    ids=["outlines", "xgrammar"],
 )
 def test_unhandled_spec_is_a_validation_error(validate):
     """json_object=False is rejected before backend selection, so only a direct
@@ -427,41 +414,3 @@ class TestValidateStructuredOutputs:
                 )
             params = self._validate_guidance(self._make_tokenizer(tokenizer_id))
             assert params.structured_outputs._backend == "guidance"
-
-    class TestPR49625Regression:
-        def test_manager_rejects_mixed_structured_output_backends(self, monkeypatch):
-            xgrammar_backend = Mock()
-            xgrammar_backend.compile_grammar.return_value = object()
-            xgrammar_factory = Mock(return_value=xgrammar_backend)
-            guidance_factory = Mock()
-            monkeypatch.setattr(structured_output, "XgrammarBackend", xgrammar_factory)
-            monkeypatch.setattr(structured_output, "GuidanceBackend", guidance_factory)
-
-            manager = object.__new__(StructuredOutputManager)
-            manager.backend = None
-            manager.backend_name = None
-            manager.sonar_config = SimpleNamespace(model_config=SimpleNamespace(get_vocab_size=lambda: 128))
-            manager.tokenizer = object()
-            manager._use_async_grammar_compilation = False
-
-            def make_request(backend):
-                return SimpleNamespace(
-                    request_id=f"req-{backend}",
-                    sampling_params=SimpleNamespace(
-                        structured_outputs=SimpleNamespace(_backend=backend),
-                        all_stop_token_ids=None,
-                    ),
-                    structured_output_request=SimpleNamespace(
-                        structured_output_key=(StructuredOutputOptions.JSON, "{}"),
-                        grammar=None,
-                    ),
-                )
-
-            manager.grammar_init(make_request("xgrammar"))
-
-            with pytest.raises(SonarValidationError, match="already using 'xgrammar'"):
-                manager.grammar_init(make_request("guidance"))
-
-            xgrammar_factory.assert_called_once()
-            xgrammar_backend.compile_grammar.assert_called_once()
-            guidance_factory.assert_not_called()

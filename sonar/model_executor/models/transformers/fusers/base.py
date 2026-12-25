@@ -19,6 +19,7 @@ from sonar.model_executor.models.transformers.fx_utils import (
     self_call_and_refs,
     written_names,
 )
+from sonar.model_executor.models.transformers.utils import Style, get_tp_style
 from sonar.model_executor.models.utils import ShardId, maybe_prefix
 
 if TYPE_CHECKING:
@@ -52,9 +53,18 @@ class BaseFuser(ABC):
         """Whether this fuser can be applied to this `module` instance."""
 
     @abstractmethod
-    def fuse(self, module: nn.Module, prefix: str, sonar_config: "SonarConfig") -> nn.Module:
+    def fuse(
+        self,
+        module: nn.Module,
+        prefix: str,
+        sonar_config: "SonarConfig",
+        *,
+        tp_plan: dict[str, Style] | None = None,
+    ) -> nn.Module:
         """Apply the fusion to an already-validated `module`, returning the
-        module to install in its place (mutated in place, or freshly built)."""
+        module to install in its place (mutated in place, or freshly built).
+
+        `tp_plan` is the model's tensor parallel plan, see `shard_merged`."""
 
     def orig_to_new_stacked(self, prefix: str) -> dict[str, tuple[str, ShardId]]:
         """`WeightsMapper.orig_to_new_stacked` entries this fuser contributes
@@ -66,6 +76,22 @@ class BaseFuser(ABC):
         """`packed_modules_mapping` entries this fuser contributes (none unless
         it stacks weights)."""
         return {}
+
+
+def shard_merged(
+    prefix: str,
+    names: Iterable[str],
+    closing_name: str | None,
+    tp_plan: dict[str, Style] | None,
+) -> bool:
+    """Whether to shard the linear that merges the projections `names`.
+
+    Only if its consumer expects a sharded input: the detected `closing_name`, which
+    is made rowwise, or the one the plan pairs with `names` if it makes them all
+    colwise. Otherwise the linear is replicated."""
+    return closing_name is not None or all(
+        get_tp_style(tp_plan or {}, maybe_prefix(prefix, name)) == "colwise" for name in names
+    )
 
 
 def fused_head_size(module: nn.Module, sonar_config: "SonarConfig") -> int:
@@ -108,14 +134,28 @@ class RewriteFuser(BaseFuser):
         """
 
     @abstractmethod
-    def update_attrs(self, module: nn.Module, prefix: str, sonar_config: "SonarConfig") -> None:
+    def update_attrs(
+        self,
+        module: nn.Module,
+        prefix: str,
+        sonar_config: "SonarConfig",
+        *,
+        tp_plan: dict[str, Style] | None = None,
+    ) -> None:
         """Replace `module`'s submodules with their Sonar equivalents."""
 
-    def fuse(self, module: nn.Module, prefix: str, sonar_config: "SonarConfig") -> nn.Module:
+    def fuse(
+        self,
+        module: nn.Module,
+        prefix: str,
+        sonar_config: "SonarConfig",
+        *,
+        tp_plan: dict[str, Style] | None = None,
+    ) -> nn.Module:
         """Fuse an already-validated `module` in place (see `Fusers.__getitem__`).
 
         Builds the merged submodule and binds the compiled forward."""
-        self.update_attrs(module, prefix, sonar_config)
+        self.update_attrs(module, prefix, sonar_config, tp_plan=tp_plan)
         module.forward = types.MethodType(self.fused_forward, module)
         return module
 

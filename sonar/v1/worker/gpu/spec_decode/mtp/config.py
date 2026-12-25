@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+import copy
 from typing import TYPE_CHECKING, Any, get_args
 
 from sonar.config.speculative import MTPModelTypes
@@ -53,6 +54,15 @@ class MTPSpeculatorConfig(EagleSpeculatorConfig):
         return target.model_weights or target.model
 
     @classmethod
+    def draft_quantization_config(cls, spec: "SpeculativeConfig") -> Any:
+        # The draft layers come from the target checkpoint: with the target's
+        # quantization they also take its --quantization-config overrides.
+        target = spec.target_model_config
+        if target is None or spec.quantization != target.quantization:
+            return None
+        return copy.deepcopy(target.quantization_config)
+
+    @classmethod
     def transformers_backend_hf_overrides(cls, spec: "SpeculativeConfig") -> dict[str, Any] | None:
         target = spec.target_model_config
         if (
@@ -61,10 +71,6 @@ class MTPSpeculatorConfig(EagleSpeculatorConfig):
             or getattr(target.hf_text_config, "num_mtp_layers", None) is None
         ):
             return None
-        if target.hf_config is not target.hf_text_config:
-            raise NotImplementedError(
-                "The Transformers modeling backend does not support MTP for multimodal models yet."
-            )
         moe = "MoE" if target.is_moe else ""
         return {
             "architectures": [f"Transformers{moe}ForMTP"],

@@ -231,7 +231,6 @@ class MetalPlatform(Platform):
 
         if model_config is not None and model_config.is_hybrid and sonar_config.cache_config.enable_prefix_caching:
             sonar_config.cache_config.enable_prefix_caching = False
-            sonar_config.cache_config.mamba_cache_mode = "none"
             sonar_config.cache_config.mamba_block_size = None
             logger.warning(
                 "Metal hybrid models do not support prefix caching of recurrent state; disabling prefix caching."
@@ -326,12 +325,7 @@ class MetalPlatform(Platform):
                     scheduler_config.max_num_batched_tokens,
                 )
 
-        # Disable cascade attention (not supported), then let the adapter
-        # apply any model-specific normalisations (e.g. clearing
-        # ``multimodal_config`` for model types served on the text-only
-        # backbone — see ``DefaultModelAdapter.normalize_model_config``).
         if model_config is not None:
-            model_config.disable_cascade_attn = True
             from sonar.metal.v1.model_adapter import DefaultModelAdapter
 
             DefaultModelAdapter().normalize_model_config(model_config)

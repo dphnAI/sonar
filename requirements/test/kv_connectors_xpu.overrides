@@ -1,0 +1,3 @@
+# Keep Sonar's OpenTelemetry security floors over LMCache's upper bounds.
+opentelemetry-api
+opentelemetry-exporter-prometheus

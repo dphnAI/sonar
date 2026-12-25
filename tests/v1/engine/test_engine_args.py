@@ -13,9 +13,11 @@ from sonar.config import ModelConfig
 from sonar.config.kv_transfer import KVCacheAccess, KVTransferConfig
 from sonar.distributed.kv_transfer.kv_connector.factory import KVConnectorFactory
 from sonar.engine.arg_utils import EngineArgs
+from sonar.platforms import current_platform
 from sonar.usage.usage_lib import UsageContext
 from sonar.utils.argparse_utils import FlexibleArgumentParser
 from sonar.utils.hashing import _xxhash
+from tests.v1.kv_connector.unit import utils as connector_utils
 
 
 def test_prefix_caching_from_cli():
@@ -82,7 +84,7 @@ def test_mm_prefix_lm_raises_batched_tokens_floor():
     from unittest.mock import patch
 
     # Simulate a prefix-LM multimodal model whose largest modality
-    # (video) requires 2496 tokens — more than the 2048 default.
+    # (video) requires 2496 tokens - more than the 2048 default.
     fake_mm_min = (2496, "video")
 
     engine_args = EngineArgs(
@@ -247,8 +249,11 @@ def test_extensible_kv_cache_from_cli():
     assert engine_args.enable_extensible_kv_cache is False
 
 
-# Off CUDA the platform check trips first, before the behavior under test.
-requires_cuda = pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
+# Off CUDA and XPU the platform check trips first, before the behavior under test.
+requires_vmm_device = pytest.mark.skipif(
+    not (current_platform.is_cuda_alike() or current_platform.is_xpu()),
+    reason="requires CUDA or XPU",
+)
 # ROCm refuses single-chunk KV cache access, which POSIX fd importers need.
 requires_cuda_not_rocm = pytest.mark.skipif(
     not torch.cuda.is_available() or torch.version.hip is not None,
@@ -256,7 +261,7 @@ requires_cuda_not_rocm = pytest.mark.skipif(
 )
 
 
-@requires_cuda
+@requires_vmm_device
 def test_extensible_kv_cache_defaults():
     """Unset, the extensible KV cache is on for the V2 runner on CUDA and the
     budget is the whole device; turned off, or where unsupported, the standard
@@ -299,7 +304,7 @@ def test_extensible_kv_cache_defaults():
     "manual_size",
     [dict(kv_cache_memory_bytes=1 << 30), dict(num_gpu_blocks_override=64)],
 )
-@requires_cuda
+@requires_vmm_device
 def test_extensible_kv_cache_rejects_manual_kv_cache_size(manual_size):
     """Measured sizing and a manual size conflict: silently clamping the manual
     one would misreport the cache, so an explicit request is an error."""
@@ -330,7 +335,7 @@ def _fake_executor(sonar_config, collective_rpc):
     return fake
 
 
-@requires_cuda
+@requires_vmm_device
 def test_extensible_kv_cache_falls_back_when_driver_unsupported():
     calls: list[str] = []
 
@@ -415,6 +420,7 @@ def test_extensible_kv_cache_off_with_elastic_ep(monkeypatch, requested):
             _extensible_kv_cache_resolved=False,
             enable_extensible_kv_cache=requested,
             kv_cache_memory_bytes=None,
+            kv_cache_host_pinned=False,
             num_gpu_blocks_override=None,
         ),
         attention_config=SimpleNamespace(hisparse_config=None),
@@ -504,7 +510,6 @@ def test_external_connector_kv_cache_access(connector, access, multi):
 
 
 _NIXL_ACCESS = KVCacheAccess.REGISTERS | KVCacheAccess.EXPORTS_FABRIC
-_LEGACY_IPC = KVCacheAccess.LEGACY_IPC
 
 # Sonar's LMCacheMPConnector imports the optional lmcache package, which is
 # only installed on some platforms (e.g. not on XPU).
@@ -521,7 +526,7 @@ requires_lmcache = pytest.mark.skipif(
         (["OffloadingConnector", "NixlConnector"], _NIXL_ACCESS),
         pytest.param(
             ["NixlConnector", "LMCacheMPConnector"],
-            _NIXL_ACCESS | _LEGACY_IPC,
+            _NIXL_ACCESS | KVCacheAccess.EXPORTS_FD,
             marks=requires_lmcache,
         ),
     ],
@@ -545,16 +550,23 @@ def test_multi_connector_kv_cache_access(children, access):
     assert transfer.kv_cache_access() == access
 
 
-@requires_lmcache
-def test_lmcache_mp_connector_declares_legacy_ipc():
-    from sonar.distributed.kv_transfer.kv_connector.v1.lmcache_mp_connector import LMCacheMPConnector
-
+@pytest.mark.parametrize(
+    ("connector_cls_name", "access"),
+    [
+        ("TestExampleConnector", KVCacheAccess.LEGACY_IPC),
+        ("RegistersKVCacheTestConnector", KVCacheAccess.REGISTERS),
+    ],
+)
+def test_lmcache_mp_connector_without_hook_uses_legacy_ipc(monkeypatch, connector_cls_name, access):
+    """LMCache uses legacy CUDA IPC unless it overrides the cache-access hook."""
+    connector_cls = getattr(connector_utils, connector_cls_name)
+    monkeypatch.setattr(KVConnectorFactory, "get_connector_class", lambda config: connector_cls)
     transfer = KVTransferConfig(kv_connector="LMCacheMPConnector", kv_role="kv_both")
-    assert KVConnectorFactory.get_connector_class(transfer) is LMCacheMPConnector
-    assert transfer.kv_cache_access() == KVCacheAccess.LEGACY_IPC
+    assert transfer.kv_cache_access() == access
 
 
-def _nixl_config_for_extensible_kv_cache(monkeypatch, *, rocm, requested, imex_channel, transfer=None):
+def _nixl_config_for_extensible_kv_cache(monkeypatch, *, rocm, requested, imex_channel, transfer=None, xpu=False):
+
     import sonar.platforms
 
     if transfer is None:
@@ -566,7 +578,12 @@ def _nixl_config_for_extensible_kv_cache(monkeypatch, *, rocm, requested, imex_c
         "current_platform",
         # MultiConnector builds each child's KVTransferConfig, whose
         # kv_buffer_device defaults to the platform's device_type.
-        SimpleNamespace(device_type="cuda", is_cuda_alike=lambda: True, is_rocm=lambda: rocm),
+        SimpleNamespace(
+            device_type="xpu" if xpu else "cuda",
+            is_cuda_alike=lambda: not xpu,
+            is_rocm=lambda: rocm,
+            is_xpu=lambda: xpu,
+        ),
     )
     monkeypatch.setattr("sonar.utils.vmm_driver.imex_channel_available", lambda: imex_channel)
     return SimpleNamespace(
@@ -574,6 +591,7 @@ def _nixl_config_for_extensible_kv_cache(monkeypatch, *, rocm, requested, imex_c
             _extensible_kv_cache_resolved=False,
             enable_extensible_kv_cache=requested,
             kv_cache_memory_bytes=None,
+            kv_cache_host_pinned=False,
             num_gpu_blocks_override=None,
         ),
         attention_config=SimpleNamespace(hisparse_config=None),
@@ -582,21 +600,45 @@ def _nixl_config_for_extensible_kv_cache(monkeypatch, *, rocm, requested, imex_c
     )
 
 
-@pytest.mark.parametrize("rocm", [False, True])
+@pytest.mark.parametrize("platform", ["cuda", "rocm", "xpu"])
 @pytest.mark.parametrize("requested", [None, True])
-def test_extensible_kv_cache_off_for_rocm_registering_connector(monkeypatch, rocm, requested):
-    """UCX and RDMA cannot yet register driver-mapped memory on ROCm, so a
-    connector that registers the KV cache keeps the extensible cache off there
+def test_extensible_kv_cache_off_for_registering_connector(monkeypatch, platform, requested):
+    """UCX and RDMA cannot yet register driver-mapped memory on ROCm or XPU, so
+    a connector that registers the KV cache keeps the extensible cache off there
     by default and an explicit request is an error; CUDA is unaffected."""
     from sonar.config.sonar import SonarConfig
 
-    config = _nixl_config_for_extensible_kv_cache(monkeypatch, rocm=rocm, requested=requested, imex_channel=True)
-    if rocm and requested:
-        with pytest.raises(ValueError, match="ROCm"):
+    config = _nixl_config_for_extensible_kv_cache(
+        monkeypatch,
+        rocm=platform == "rocm",
+        xpu=platform == "xpu",
+        requested=requested,
+        imex_channel=True,
+    )
+    unsupported = platform != "cuda"
+    if unsupported and requested:
+        with pytest.raises(ValueError, match="ROCm" if platform == "rocm" else "XPU"):
             SonarConfig._resolve_extensible_kv_cache(config)
         return
     SonarConfig._resolve_extensible_kv_cache(config)
-    assert config.cache_config.enable_extensible_kv_cache is not rocm
+    assert config.cache_config.enable_extensible_kv_cache is not unsupported
+
+
+@pytest.mark.parametrize("requested", [None, True])
+def test_extensible_kv_cache_on_for_rocm_fd_exporting_connector(monkeypatch, requested):
+    """Exporting the KV cache to another process through POSIX file descriptors
+    involves no UCX or RDMA registration, so ROCm keeps the extensible cache."""
+    from sonar.config.sonar import SonarConfig
+
+    config = _nixl_config_for_extensible_kv_cache(
+        monkeypatch,
+        rocm=True,
+        requested=requested,
+        imex_channel=False,
+        transfer=KVTransferConfig(**_EXPORTS_FD_CONNECTOR),
+    )
+    SonarConfig._resolve_extensible_kv_cache(config)
+    assert config.cache_config.enable_extensible_kv_cache
 
 
 @pytest.mark.parametrize(
@@ -623,12 +665,17 @@ def test_extensible_kv_cache_with_nixl_needs_an_imex_channel_by_default(
 @pytest.mark.parametrize("multi", [False, True])
 @pytest.mark.parametrize("requested", [None, True])
 def test_extensible_kv_cache_off_with_lmcache_mp(monkeypatch, multi, requested):
-    """LMCacheMPConnector shares the KV cache through legacy CUDA IPC, which
-    cannot export driver-mapped memory on any platform."""
+    """With `lmcache.mp.use_vmm_api` off, LMCacheMPConnector shares the KV
+    cache through legacy CUDA IPC, which cannot export driver-mapped memory on
+    any platform."""
     import sonar.platforms
     from sonar.config.sonar import SonarConfig
 
-    lmcache = {"kv_connector": "LMCacheMPConnector", "kv_role": "kv_both"}
+    lmcache = {
+        "kv_connector": "LMCacheMPConnector",
+        "kv_role": "kv_both",
+        "kv_connector_extra_config": {"lmcache.mp.use_vmm_api": False},
+    }
     transfer = (
         KVTransferConfig(
             kv_connector="MultiConnector",
@@ -652,6 +699,7 @@ def test_extensible_kv_cache_off_with_lmcache_mp(monkeypatch, multi, requested):
             _extensible_kv_cache_resolved=False,
             enable_extensible_kv_cache=requested,
             kv_cache_memory_bytes=None,
+            kv_cache_host_pinned=False,
             num_gpu_blocks_override=None,
         ),
         attention_config=SimpleNamespace(hisparse_config=None),
@@ -718,7 +766,7 @@ def test_posix_fd_importer_keeps_the_extensible_kv_cache_next_to_nixl(
     assert config.cache_config.enable_extensible_kv_cache
 
 
-@requires_cuda
+@requires_vmm_device
 @pytest.mark.parametrize("multi", [False, True])
 def test_extensible_kv_cache_rejects_connector_memory_pool(multi):
     """A connector's custom memory pool (Mooncake NVLink/BAREX) must own the KV
@@ -748,7 +796,7 @@ def test_extensible_kv_cache_rejects_connector_memory_pool(multi):
         make_config(enable_extensible_kv_cache=True)
 
 
-@requires_cuda
+@requires_vmm_device
 def test_extensible_kv_cache_connector_needs_block_compact_layout():
     from sonar.v1.attention.backends.utils import resolve_kv_cache_layout
 

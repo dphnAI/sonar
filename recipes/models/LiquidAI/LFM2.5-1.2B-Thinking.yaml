@@ -110,14 +110,14 @@ guide: |
   ### Quick Start (Single GPU, BF16)
   Enable the reasoning parser so the chain-of-thought is returned in `reasoning`:
   ```bash
-  sonar run LiquidAI/LFM2.5-1.2B-Thinking \
+  sonar serve LiquidAI/LFM2.5-1.2B-Thinking \
     --reasoning-parser qwen3
   ```
 
   ### Full-Featured Server Launch
   Reasoning **and** tool calling:
   ```bash
-  sonar run LiquidAI/LFM2.5-1.2B-Thinking \
+  sonar serve LiquidAI/LFM2.5-1.2B-Thinking \
     --reasoning-parser qwen3 \
     --enable-auto-tool-choice \
     --tool-call-parser lfm2 \
@@ -170,7 +170,7 @@ guide: |
   ## Configuration Tips
   - Give reasoning room: leave `max_tokens` unset so the `<think>` block and answer aren't truncated.
   - Set `--max-model-len` to match your workload (up to 32K).
-  - Sampling presets are per-request client defaults — don't bake them into `sonar run`.
+  - Sampling presets are per-request client defaults — don't bake them into `sonar serve`.
 
   ## References
   - [Model card](https://huggingface.co/LiquidAI/LFM2.5-1.2B-Thinking)

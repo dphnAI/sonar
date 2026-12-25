@@ -1,11 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
-import importlib
 from unittest.mock import patch
 
 from transformers import processing_utils
-from transformers.processing_utils import ProcessingKwargs
 from typing_extensions import Unpack
 
 from sonar.tokenizers import get_tokenizer
@@ -17,7 +15,7 @@ from sonar.transformers_utils.processor import (
 from sonar.transformers_utils.repo_utils import _snapshot_non_weight_files
 
 
-class _FakeProcessorKwargs(ProcessingKwargs, total=False):  # type: ignore
+class _FakeProcessorKwargs(processing_utils.ProcessingKwargs):
     pass
 
 
@@ -49,7 +47,9 @@ class _ProcWithUnpack:
 
 def test_get_processor_kwargs_from_processor_unpack_path_returns_full_union():
     proc = _ProcWithUnpack()
-    keys = get_processor_kwargs_keys(get_processor_kwargs_type(proc))
+    kwargs_type = get_processor_kwargs_type(proc)
+    assert kwargs_type is _FakeProcessorKwargs
+    keys = get_processor_kwargs_keys(kwargs_type)
     _assert_has_all_expected(keys)
 
 
@@ -62,13 +62,10 @@ class _ProcWithoutUnpack:
 
 
 def test_get_processor_kwargs_from_processor_module_scan_returns_full_union():
-    # ensure the module scanned by fallback is this test module
-    module_name = _ProcWithoutUnpack.__module__
-    mod = importlib.import_module(module_name)
-    assert hasattr(mod, "_FakeProcessorKwargs")
-
     proc = _ProcWithoutUnpack()
-    keys = get_processor_kwargs_keys(get_processor_kwargs_type(proc))
+    kwargs_type = get_processor_kwargs_type(proc)
+    assert kwargs_type is _FakeProcessorKwargs
+    keys = get_processor_kwargs_keys(kwargs_type)
     _assert_has_all_expected(keys)
 
 
