@@ -5,7 +5,7 @@ import itertools
 from array import array
 from collections.abc import Callable, Collection, Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Literal, NamedTuple, overload
+from typing import TYPE_CHECKING, Literal, NamedTuple, overload
 
 from sonar.distributed.kv_events import BlockStored, KVCacheEventType
 from sonar.logger import init_logger
@@ -223,6 +223,7 @@ class KVCacheManager:
             manager.kv_cache_group_id for manager in self.coordinator.single_type_managers if manager.retains_longer_hit
         )
         self.kv_cache_config = kv_cache_config
+        self.checkpoints: HybridCheckpointManager | None = None
         # Full-attention groups hashed per block: their cached prefix of a
         # request grows one hash block at a time.
         self.prefix_probe_group_ids = [
@@ -386,7 +387,9 @@ class KVCacheManager:
         if not self.prefix_cache_lookup_enabled(request):
             return 0
         max_length = request.get_max_cache_hit_length()
-        blocks, num_computed_tokens, _ = self.coordinator.find_longest_cache_hit(request.block_hashes, max_length)
+        blocks, num_computed_tokens, _ = self.coordinator.find_longest_cache_hit(
+            request.block_hashes, max_length, request.num_tokens
+        )
         if self.checkpoints is not None:
             _, num_computed_tokens = self.checkpoints.frontiers.peek_blocks(
                 request, blocks, num_computed_tokens, max_length
@@ -414,14 +417,15 @@ class KVCacheManager:
             return num_tokens
         block_size = self.block_pool.hash_block_size
         block_hashes = request.block_hashes
-        # The last token is always recomputed.
-        max_blocks = min(len(block_hashes), (request.num_tokens - 1) // block_size)
+        # Respect prompt-scoring limits as well as recomputing the final token.
+        max_blocks = min(len(block_hashes), request.get_max_cache_hit_length() // block_size)
         num_blocks = num_tokens // block_size
         while num_blocks < max_blocks and self.block_pool.get_cached_block(
             block_hashes[num_blocks], self.prefix_probe_group_ids
         ):
             num_blocks += 1
-        return num_blocks * block_size
+        # A frontier may already extend beyond the last fully cached hash unit.
+        return max(num_tokens, num_blocks * block_size)
 
     def record_prefix_cache_stats(self, request: Request, num_hits: int) -> None:
         # Don't count a request that skipped the cache lookup.
@@ -1053,7 +1057,7 @@ class KVCacheManager:
             self.kv_cache_config.kv_cache_groups,
             strict=True,
         ):
-            if not group.kv_cache_spec.prefix_cacheable:
+            if not group.prefix_cacheable:
                 # A frontier can carry an open ring, but an aligned connector
                 # view starts with a fresh ring rather than truncating scratch.
                 assert not group_blocks or self.checkpoints is not None
@@ -1146,7 +1150,7 @@ class KVCacheManager:
         request's committed boundary-state snapshots and, on a sub-block partial
         hit, the CoW copy of its last-prompt-boundary state. Only mamba
         groups contribute; empty otherwise. A connector reads the referenced
-        blocks — never resolving them positionally — and offloads them so a
+        blocks - never resolving them positionally - and offloads them so a
         later request can hit that prefix.
         """
         offloads: dict[str, list[tuple[int, int, int]]] = {}
@@ -1184,6 +1188,8 @@ class KVCacheManager:
     def new_step_starts(self) -> None:
         """Notify the coordinator that a new step is starting."""
         self.coordinator.new_step_starts()
+        if self.checkpoints is not None:
+            self.checkpoints.begin_step()
 
     def defers_hit(self, new_computed_blocks: KVCacheBlocks) -> bool:
         """Whether any group must wait a step to take this prefix-cache hit."""

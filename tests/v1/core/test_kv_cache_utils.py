@@ -111,13 +111,6 @@ from sonar.v1.kv_cache_interface import (
 from sonar.v1.kv_cache_layout import KVCacheLayout
 from sonar.v1.metrics.stats import CachingMetrics, PrefixCacheStats
 from sonar.v1.request import Request
-from tests.v1.core.utils import (
-    get_kv_cache_configs,
-    new_kv_cache_spec,
-    new_mamba_spec,
-    new_mla_spec,
-    new_sliding_window_spec,
-)
 
 pytestmark = pytest.mark.cpu_test
 

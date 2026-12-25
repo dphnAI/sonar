@@ -72,7 +72,7 @@ CacheDType = Literal[
 
 # Mutable mirror of the CacheDType Literal. Custom dtypes registered by
 # platform backends are appended here at registration time. Never snapshot
-# this list (no list(...), tuple(...), or import-time key capture) —
+# this list (no list(...), tuple(...), or import-time key capture) -
 # later-registered entries must stay visible to all consumers.
 KV_CACHE_DTYPES: list[str] = list(get_args(CacheDType))
 
@@ -185,6 +185,8 @@ KV_CACHE_DTYPE_RECIPES: dict[str, tuple[CacheDType, CacheDType]] = {
 
 
 MambaDType = Literal["auto", "float32", "float16", "bfloat16"]
+MambaSpecStateLayout = Literal["per_position", "compact"]
+PrefixCacheEviction = Literal["lru", "gds", "queueguard"]
 MambaSSMDType = Literal["auto", "float32", "float16", "bfloat16", "int8", "fp8"]
 QUANTIZED_MAMBA_SSM_DTYPES: tuple[str, ...] = ("int8", "fp8")
 """SSM state dtypes stored with an FP32 scale per state row."""
@@ -209,9 +211,9 @@ class CacheConfig:
 
     `None` means the layout has not been resolved yet. The engine core
     resolves it once (`resolve_kv_cache_layout`) before memory profiling, and
-    every worker process adopts the resolved name — via the
+    every worker process adopts the resolved name - via the
     `set_kv_cache_layout` RPC, or `KVCacheConfig.kv_cache_layout` for
-    workers spawned after resolution — before the KV cache is allocated. Once
+    workers spawned after resolution - before the KV cache is allocated. Once
     set the value is final and read with `get_resolved_kv_cache_layout`,
     which raises on `None`. Tests and standalone tools may pre-set a value,
     which resolution then honors as-is."""
@@ -343,11 +345,10 @@ class CacheConfig:
     ReplaySSM with Triton prefill). Decode writes honor the Mamba
     stochastic-rounding settings; prefill uses nearest rounding."""
     enable_mamba_shared_prefix_checkpoint: bool = False
-    """Also register a Mamba "align" checkpoint at the shared-prefix junction --
-    where an EAGLE/MTP sibling was observed to resume -- instead of only at the
-    prompt tail. Off by default; only takes effect with prefix caching enabled,
-    EAGLE on the Mamba group, and a prefix match unit smaller than the Mamba
-    block size."""
+    """Also register a Mamba checkpoint at the shared-prefix junction --
+    where a sibling request was observed to resume -- instead of only at the
+    prompt tail. Off by default; only takes effect with prefix caching enabled
+    and a prefix match unit smaller than the Mamba block size."""
     mamba_frontier_checkpoint: bool = False
     """Retain finished requests' recurrent checkpoints at non-block-aligned
     positions. Requires prefix caching and compatible recurrent cache groups.
@@ -581,6 +582,27 @@ class CacheConfig:
                 raise ValueError(
                     f"prefill_cost_coefficients (d, e) need d > 0 and e >= 0, got {self.prefill_cost_coefficients}"
                 )
+        return self
+
+    @model_validator(mode="after")
+    def _expand_kv_cache_dtype_recipe(self) -> "CacheConfig":
+        recipe = KV_CACHE_DTYPE_RECIPES.get(self.cache_dtype)
+        if recipe is None:
+            return self
+        if "sliding_window" in self.kv_cache_dtype_skip_layers:
+            raise ValueError(
+                f"--kv-cache-dtype {self.cache_dtype} sets the sliding-window "
+                "KV cache dtype; it cannot be combined with "
+                "--kv-cache-dtype-skip-layers sliding_window."
+            )
+        full_attention_dtype, sliding_window_dtype = recipe
+        self.cache_dtype = full_attention_dtype
+        self.sliding_window_cache_dtype = sliding_window_dtype
+        logger.info(
+            "Expanded kv-cache recipe to cache_dtype=%s, sliding_window_cache_dtype=%s",
+            self.cache_dtype,
+            self.sliding_window_cache_dtype,
+        )
         return self
 
     @property

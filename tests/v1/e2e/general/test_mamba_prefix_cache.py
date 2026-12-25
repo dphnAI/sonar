@@ -8,6 +8,7 @@ import pytest
 import torch
 
 import sonar.envs as envs
+from tests.utils import create_new_process_for_each_test
 from sonar import LLM, SamplingParams, TokensPrompt
 from sonar.distributed import cleanup_dist_env_and_memory
 from sonar.model_executor.layers.mamba.mamba_utils import (
@@ -22,7 +23,6 @@ from sonar.v1.engine.core_client import InprocClient
 from sonar.v1.kv_cache_interface import KVCacheConfig
 from sonar.v1.request import Request
 from sonar.v1.worker.mamba_utils import get_mamba_groups
-from tests.utils import create_new_process_for_each_test
 
 
 @dataclass(slots=True)
@@ -35,6 +35,10 @@ class StepAction:
 
 
 num_speculative_tokens = 3
+
+# Whether the run under test uses async scheduling. Set by each test entrypoint
+# before generation; consulted where the scheduler's optimistic token count must
+# be corrected for in-flight (possibly-rejected) speculative tokens.
 async_scheduling_mode = False
 
 num_accepted_tokens = 1
@@ -419,7 +423,6 @@ def get_mamba_prefix_cache_step_configs(
             ],
         ),
     }
-
     return tests
 
 

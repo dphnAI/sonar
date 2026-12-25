@@ -13,9 +13,6 @@ import regex as re
 import torch
 from safetensors.numpy import save
 
-from tests.distributed.aux_output_connector.utils import fake_store, wait_for_writer
-from tests.v1.core.test_async_scheduler import PipelinedEngine
-from tests.v1.core.utils import EOS_TOKEN_ID, create_scheduler
 from sonar.config import AuxOutputConfig
 from sonar.distributed.aux_output_connector import worker as aux_worker
 from sonar.distributed.aux_output_connector.connector import (
@@ -39,7 +36,7 @@ from sonar.distributed.aux_output_connector.worker import (
     PendingAuxOutput,
     _ObjectRun,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.sampling_params import SamplingParams
 from sonar.utils.hashing import sha256
 from sonar.v1.core.kv_cache_utils import get_request_block_hasher, init_none_hash
@@ -61,6 +58,9 @@ from sonar.v1.outputs import ModelRunnerOutput
 from sonar.v1.request import Request, RequestStatus
 from sonar.v1.worker.gpu.async_utils import AsyncOutput
 from sonar.v1.worker.worker_base import WorkerBase
+from tests.distributed.aux_output_connector.utils import fake_store, wait_for_writer
+from tests.v1.core.test_async_scheduler import PipelinedEngine
+from tests.v1.core.utils import EOS_TOKEN_ID, create_scheduler
 
 pytestmark = pytest.mark.cpu_test
 
@@ -146,6 +146,7 @@ def _async_output(model_runner_output: ModelRunnerOutput, pending: PendingAuxOut
     out.prompt_token_id_logprobs_dict = model_runner_output.prompt_token_id_logprobs_dict
     out.pending_aux_output = pending
     out._has_fault = None
+    out._tp_fault_status_cpu = None
     return out.get_output()
 
 
@@ -782,7 +783,7 @@ def test_engine_core_checks_and_salts_object_requests(key_prefix, enabled, cache
         block_hashes=frontend_hashes,
     )
     if error is not None:
-        with pytest.raises(SONARValidationError, match=error) as exc_info:
+        with pytest.raises(SonarValidationError, match=error) as exc_info:
             core.preprocess_add_request(request)
         assert "object_key_prefix" in str(exc_info.value)
         return
@@ -813,7 +814,7 @@ def test_frontend_rejects_parallel_sampling_on_objects_engine(key_prefix):
     if key_prefix is None:
         assert InputProcessor.process_inputs(*args).cache_salt == "user"
         return
-    with pytest.raises(SONARValidationError, match="object_key_prefix .* n > 1"):
+    with pytest.raises(SonarValidationError, match="object_key_prefix .* n > 1"):
         InputProcessor.process_inputs(*args)
 
 

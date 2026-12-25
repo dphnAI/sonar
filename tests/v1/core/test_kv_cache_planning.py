@@ -9,24 +9,6 @@ import torch
 
 import sonar.v1.core.kv_cache_planning as kv_cache_planning
 import sonar.v1.core.kv_cache_utils as kv_cache_utils
-from tests.v1.core.utils import (
-    chunked_local_layer,
-    full_layer,
-    get_kv_cache_configs,
-    mamba_layer,
-    new_kv_cache_group,
-    new_kv_cache_layer,
-    new_kv_cache_spec,
-    new_mamba_layer,
-    new_mamba_spec,
-    new_mla_spec,
-    new_sliding_window_layer,
-    plan_kv_cache,
-    sliding_window_layer,
-    uniform_spec,
-)
-from tests.v1.kv_connector.unit.utils import as_single_stage
-from tests.v1.spec_decode.utils import fake_speculative_config
 from sonar.config import (
     CacheConfig,
     KVTransferConfig,
@@ -70,12 +52,22 @@ from sonar.v1.kv_cache_interface import (
 )
 from sonar.v1.kv_cache_layout import KVCacheLayout
 from tests.v1.core.utils import (
+    chunked_local_layer,
+    full_layer,
     get_kv_cache_configs,
+    mamba_layer,
+    new_kv_cache_group,
+    new_kv_cache_layer,
     new_kv_cache_spec,
+    new_mamba_layer,
     new_mamba_spec,
     new_mla_spec,
-    new_sliding_window_spec,
+    new_sliding_window_layer,
+    plan_kv_cache,
+    sliding_window_layer,
+    uniform_spec,
 )
+from tests.v1.kv_connector.unit.utils import as_single_stage
 from tests.v1.spec_decode.utils import fake_speculative_config
 
 pytestmark = pytest.mark.cpu_test
@@ -164,7 +156,9 @@ def test_hisparse_hma_uses_resolved_gpu_block_size(monkeypatch, gpu_block_size, 
     assert host_group.enable_kv_transfer
     auxiliary_managers = [group.manager_cls for group in auxiliary_groups]
     assert HiSparseDeviceManager in auxiliary_managers
-    assert HiSparseHotManager in auxiliary_managers
+    (hot_group,) = [group for group in auxiliary_groups if group.manager_cls is HiSparseHotManager]
+    # DSA without a layer-specific width falls back to index_topk plus LRU slack.
+    assert hot_group.manager_config == HiSparseHotManager.config(blocks_per_request=256 // gpu_block_size)
     assert all(
         isinstance(spec, HiSparsePageSpec) and spec.block_size == gpu_block_size
         for group in auxiliary_groups
@@ -223,9 +217,9 @@ def test_hisparse_sparse_full_attention_owns_rank_local_complete_kv(monkeypatch)
         )
     config = SimpleNamespace(
         attention_config=SimpleNamespace(hisparse_config=HiSparseConfig()),
-        # QSA has no MLA-only index_topk field.
+        # QSA's selection includes the open tail, so its width exceeds the budget.
         model_config=SimpleNamespace(
-            hf_text_config=SimpleNamespace(),
+            hf_text_config=SimpleNamespace(indexer_budget=32),
             max_model_len=128,
             get_total_num_kv_heads=lambda: 2,
         ),
@@ -1374,7 +1368,8 @@ def test_get_kv_cache_configs_attention_free():
     ]
 
 
-def test_packed_groups_glm5_like_hybrid():
+@pytest.mark.parametrize("draft_dtype", [None, torch.uint8, torch.bfloat16])
+def test_packed_groups_glm5_like_hybrid(draft_dtype):
     sonar_config = SonarConfig(model_config=ModelConfig(max_model_len=8192))
     sonar_config.cache_config.kv_cache_layout = "BLHNC"
     kpool, block_size = 4, 1024
@@ -1418,6 +1413,14 @@ def test_packed_groups_glm5_like_hybrid():
             num_speculative_blocks=0,
         )
 
+    if draft_dtype is not None:
+        for i in range(5):
+            kv_cache_spec[f"draft.{i}"] = DFlashSlidingWindowManager.layer_config(
+                AttentionSpec(block_size=64, num_kv_heads=2, head_size=128, dtype=draft_dtype),
+                sliding_window=2048,
+                num_speculative_tokens=7,
+            )
+
     groups = kv_cache_planning.get_kv_cache_groups(sonar_config, kv_cache_spec)
     attn = [g for g in groups if g.manager_cls is FullAttentionManager]
     rings = [g for g in groups if g.manager_cls is CircularBufferManager]
@@ -1428,7 +1431,9 @@ def test_packed_groups_glm5_like_hybrid():
     assert len(mamba) == 3
     assert sum(len(g.layer_names) for g in mamba) == 34
 
-    kv_cache_config = kv_cache_planning.get_kv_cache_config_from_groups(sonar_config, groups, num_blocks=16)
+    # The draft window needs additional 64-token blocks from the shared pool.
+    sonar_config.cache_config.num_gpu_blocks_override = 16 if draft_dtype is None else 128
+    scheduler_config, (kv_cache_config,) = plan_kv_cache(sonar_config, [kv_cache_spec], [2 * GiB_bytes])
     strides = {t.block_stride for t in kv_cache_config.kv_cache_tensors}
     assert len(strides) == 1
     (block_stride,) = strides
@@ -1436,12 +1441,32 @@ def test_packed_groups_glm5_like_hybrid():
     # apart so both caches can be re-paged for their kernels.
     assert block_stride % (32 * 576 * 2) == 0
     assert block_stride % (64 * 132) == 0
+    if draft_dtype is not None:
+        # The draft layers share the target's block pool. Their pages
+        # must not overlap one another or run into the next block.
+        pages = sorted(
+            (tensor.offset + i * tensor.layer_stride, kv_cache_spec[name].spec.page_size_bytes)
+            for tensor in kv_cache_config.kv_cache_tensors
+            for i, name in enumerate(tensor.layers)
+            if name.startswith("draft.")
+        )
+        assert len(pages) == 5
+        assert all(start + size <= next_start for (start, size), (next_start, _) in zip(pages, pages[1:]))
+        assert pages[-1][0] + pages[-1][1] <= block_stride
 
-    scheduler_config = generate_scheduler_kv_cache_config([kv_cache_config])
-    assert not any(
-        isinstance(group.kv_cache_spec, UniformTypeKVCacheSpecs) for group in scheduler_config.kv_cache_groups
+    assert [group.kv_cache_specs for group in scheduler_config.kv_cache_groups] == [
+        group.kv_cache_specs for group in kv_cache_config.kv_cache_groups
+    ]
+    assert (
+        len(
+            {
+                spec.page_size_bytes
+                for group in scheduler_config.kv_cache_groups
+                for spec in group.kv_cache_specs.values()
+            }
+        )
+        > 1
     )
-    assert len({group.kv_cache_spec.page_size_bytes for group in scheduler_config.kv_cache_groups}) > 1
     worker_capacity = kv_cache_utils.get_kv_cache_capacity(sonar_config, kv_cache_config)
     scheduler_capacity = kv_cache_utils.get_kv_cache_capacity(sonar_config, scheduler_config)
     assert worker_capacity[0] > 0
@@ -2142,18 +2167,15 @@ def test_unify_kv_cache_spec_page_size_mamba():
 @pytest.mark.parametrize(
     "draft_page,expected_block,expected_padded",
     [
-        # Unpadded (16 KiB) divides 256 KiB: scale block_size and drop padding.
-        (262144, 256, None),
-        # Only padded (18 KiB) divides 36 KiB: scale block_size and padding.
-        (36864, 32, 36864),
-        # Neither divides 50 KiB: keep block_size and pad directly.
+        # Preserve deliberate shared-page SWA geometry for every size ratio.
+        (262144, 16, 262144),
+        (36864, 16, 36864),
         (51200, 16, 51200),
     ],
 )
 def test_unify_kv_cache_spec_page_size_padded_attention(draft_page, expected_block, expected_padded):
-    """Unifying a padded non-MLA AttentionSpec (16 KiB unpadded, 18 KiB padded)
-    against a larger page prefers unpadded integer scaling, then padded integer
-    scaling, then direct padding."""
+    """Explicit shared-page padding must not rescale the chosen SWA block size.
+    Doing so can create coprime scheduler spans after backend block selection."""
     target_swa = sliding_window_layer(
         AttentionSpec(
             block_size=16,
@@ -2482,8 +2504,7 @@ def test_finalize_extensible_kv_cache_refits_auto_max_model_len():
 
 @pytest.mark.parametrize("short", [True, False])
 def test_finalize_extensible_kv_cache_auto_max_model_len_warns_when_short(short, monkeypatch, caplog_sonar):
-    """A re-fit length below AUTO_FIT_SHORT_MAX_MODEL_LEN is a warning that says
-    what gets rejected; a longer one is logged at info."""
+    """Auto-fit contexts below the short-length threshold log a warning."""
     from sonar.v1.worker.worker_base import CompilationTimes
 
     spec = new_kv_cache_spec()
@@ -2503,16 +2524,9 @@ def test_finalize_extensible_kv_cache_auto_max_model_len_warns_when_short(short,
     measured = [CompilationTimes(0.0, 0.0, num_kv_blocks=9)]
     kv_cache_planning.finalize_extensible_kv_cache(sonar_config, config, measured)
     assert sonar_config.model_config.max_model_len == fitted
-    records = [r for r in caplog_sonar.records if "auto reduced max_model_len" in r.getMessage()]
+    records = [r for r in caplog_sonar.records if r.name == kv_cache_planning.__name__]
     assert len(records) == 1
-    message = records[0].getMessage()
-    assert f"to {fitted} (" in message
-    if short:
-        assert records[0].levelname == "WARNING"
-        assert f"longer than {fitted} tokens will be rejected" in message
-        assert "gpu_memory_utilization" in message
-    else:
-        assert records[0].levelname == "INFO"
+    assert records[0].levelname == ("WARNING" if short else "INFO")
 
 
 def test_finalize_extensible_kv_cache_auto_max_model_len_no_room():

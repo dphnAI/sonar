@@ -16,13 +16,6 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
-from tests.v1.core.utils import (
-    element_byte_addrs,
-    full_layer,
-    new_kv_cache_group,
-    sliding_window_layer,
-    span_bytes,
-)
 from sonar.config import CacheConfig
 from sonar.model_executor.layers.mamba.abstract import MambaBase
 from sonar.utils.math_utils import round_up
@@ -56,6 +49,13 @@ from sonar.v1.kv_cache_interface import (
     MLAAttentionSpec,
 )
 from sonar.v1.worker.utils import allocate_kv_cache
+from tests.v1.core.utils import (
+    element_byte_addrs,
+    full_layer,
+    new_kv_cache_group,
+    sliding_window_layer,
+    span_bytes,
+)
 
 NUM_BLOCKS = 16
 
@@ -469,7 +469,6 @@ class TestCSALinearGrouping:
         neither divides the hit length nor bounds the (empty) block list."""
         config = _shared_layout_config()
         config.cache_config.enable_prefix_caching = True
-        config.cache_config.enable_prefix_caching = True
         groups = get_kv_cache_groups(config, _make_csa_linear_specs(enable_prefix_caching=True))
         kv_cache_config = get_kv_cache_config_from_groups(config, groups, num_blocks=64)
         manager = KVCacheManager(
@@ -507,7 +506,6 @@ class TestCSALinearGrouping:
 
     def test_scratch_ring_does_not_drag_hash_granularity(self):
         config = _shared_layout_config()
-        config.cache_config.enable_prefix_caching = True
         config.cache_config.enable_prefix_caching = True
         specs = _make_csa_linear_specs(num_tuples=1, enable_prefix_caching=True)
         groups = get_kv_cache_groups(config, specs)

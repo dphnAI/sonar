@@ -6,7 +6,6 @@ import random
 import pytest
 import torch
 
-from tests.v1.core.utils import new_kv_cache_group
 from sonar.sampling_params import SamplingParams
 from sonar.utils.hashing import sha256
 from sonar.v1.core.block_pool import BlockPool
@@ -32,6 +31,7 @@ from sonar.v1.kv_cache_interface import (
     MambaSpec,
 )
 from sonar.v1.request import Request
+from tests.v1.core.utils import new_kv_cache_group
 
 pytestmark = pytest.mark.cpu_test
 

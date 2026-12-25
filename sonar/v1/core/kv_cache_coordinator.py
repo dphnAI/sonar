@@ -144,6 +144,13 @@ class KVCacheCoordinator(ABC):
             for i, kv_cache_group in enumerate(self.kv_cache_config.kv_cache_groups)
         )
         self.group_block_sizes = tuple(manager.block_size for manager in self.single_type_managers)
+        self.decode_tail_managers = tuple(
+            manager
+            for manager in self.single_type_managers
+            if manager.enable_caching
+            and isinstance(manager.manager_config.params, SlidingWindowManager.Params)
+            and manager.manager_config.params.decode_tail_retention_tokens
+        )
 
     def get_num_blocks_to_allocate(
         self,
@@ -369,10 +376,11 @@ class KVCacheCoordinator(ABC):
         if boundary <= request.num_prompt_tokens - max(1, pool.num_hash_lookahead_tokens):
             return
         for manager in self.decode_tail_managers:
-            spec = manager.kv_cache_spec
-            assert isinstance(spec, SlidingWindowMLASpec)
+            params = manager.manager_config.params
+            assert isinstance(params, SlidingWindowManager.Params)
             end = boundary // manager.block_size
-            start = max(0, end - cdiv(spec.sliding_window - 1, manager.block_size))
+            reach = manager.sliding_window_reach(manager.manager_config)
+            start = max(0, end - cdiv(reach, manager.block_size))
             blocks = manager.req_to_blocks.get(request.request_id)
             if blocks is None or end > len(blocks):
                 continue
@@ -382,7 +390,8 @@ class KVCacheCoordinator(ABC):
             mask = [block.block_hash is None for block in window]
             if any(mask):
                 pool.cache_full_blocks(
-                    request, blocks, start, end, manager.block_size, manager.kv_cache_group_id, block_mask=mask
+                    request, blocks, start, end, manager.block_size, manager.kv_cache_group_id,
+                    block_mask=mask, materialized=True,
                 )
 
     def emit_cached_block_events(self, request: Request, computed_blocks: tuple[list[KVCacheBlock], ...]) -> None:

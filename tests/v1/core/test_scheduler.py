@@ -11,7 +11,6 @@ import pytest
 import torch
 from transformers import OPTConfig
 
-from tests.v1.kv_connector.unit.utils import MockKVConnectorMetadata
 from sonar.config import (
     CacheConfig,
     ECTransferConfig,
@@ -108,6 +107,7 @@ from sonar.v1.outputs import (
 )
 from sonar.v1.request import Request, RequestStatus
 from sonar.v1.structured_output import StructuredOutputGrammar, StructuredOutputManager
+from tests.v1.kv_connector.unit.utils import MockKVConnectorMetadata
 
 from .utils import (
     EOS_TOKEN_ID,
@@ -3345,8 +3345,8 @@ def test_reset_connector_cache_no_connector_is_no_op_success():
     configured.
 
     Without this, `reset_prefix_cache(reset_connector=True)` returns
-    `False` on every engine that doesn't have a KV connector configured —
-    even when the local prefix cache reset succeeded — and any caller that
+    `False` on every engine that doesn't have a KV connector configured -
+    even when the local prefix cache reset succeeded - and any caller that
     interprets the return value as "did the reset I asked for succeed?"
     sees a spurious failure.
     """
@@ -8930,7 +8930,7 @@ def test_ec_connector_ensure_cache_available_defers_request(use_kv_connector):
     _assert_right_encoder_cache_allocated(scheduler, requests=[request_deferred])
     # EC connector metadata should carry the deferred request's MM data
     _assert_right_ec_connector_metadata(output, mm_features_list=request_deferred.mm_features)
-    # No local encoder compute — all loaded externally
+    # No local encoder compute - all loaded externally
     _assert_right_encoder_inputs(output, expected_total_reqs=0)
 
 

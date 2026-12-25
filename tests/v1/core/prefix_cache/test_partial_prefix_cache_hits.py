@@ -35,6 +35,8 @@ from sonar.v1.kv_cache_interface import (
     is_mamba_prefill_checkpoint_valid,
 )
 from sonar.v1.request import RequestStatus
+from tests.v1.core.test_prefix_caching import make_kv_cache_manager, make_request
+from tests.v1.core.utils import new_kv_cache_group
 
 
 @pytest.fixture(autouse=True)
@@ -561,7 +563,7 @@ def test_partial_hit_then_internal_checkpoint_uses_distinct_mamba_blocks():
     assert final_blocks is not None
     ckpts, retained = manager.take_mamba_prefill_checkpoints()
     offset, checkpoint_block_id = ckpts[1][replay.request_id]
-    assert offset == 4
+    assert offset == 64
     (running_block_id,) = [b for b in final_blocks.get_block_ids()[1] if b != 0]
     assert len({mamba_cow_block_id, checkpoint_block_id, running_block_id}) == 3
     mamba_blocks = manager.get_blocks(replay.request_id).blocks[1]
@@ -650,6 +652,8 @@ def _mamba_split(request, num_new_tokens, num_local_computed_tokens):
         mamba_partial_cache_hit=True,
         mamba_shared_prefix_checkpoint=False,
         mamba_has_prefill_checkpoint_blocks=True,
+        mamba_checkpoints=None,
+        mamba_prefill_export=False,
         mamba_prefill_checkpoint_alignment=16,
     )
     return Scheduler._mamba_block_aligned_split(scheduler, request, num_new_tokens, num_local_computed_tokens)
@@ -963,6 +967,8 @@ def test_mid_block_resume_running_past_block_end_does_not_cache_it(case):
         mamba_partial_cache_hit=True,
         mamba_shared_prefix_checkpoint=False,
         mamba_has_prefill_checkpoint_blocks=True,
+        mamba_checkpoints=None,
+        mamba_prefill_export=False,
         mamba_prefill_checkpoint_alignment=16,
     )
     tokens = list(range(1000, 1300))
@@ -2564,7 +2570,7 @@ def test_retention_snapshots_handed_off_with_exact_block_ids():
 
 def test_snapshot_handoff_dense_default_retention():
     """With dense (default) retention, every materialized mamba boundary
-    state block is handed off — regular mamba-align + prefix-match-unit
+    state block is handed off - regular mamba-align + prefix-match-unit
     deployments get store-able boundary snapshots without setting a
     prefix-cache retention interval."""
     hash_block_size = 2

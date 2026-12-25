@@ -3,6 +3,7 @@
 import weakref
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from contextlib import contextmanager
+from operator import attrgetter
 from typing import Any, Protocol
 
 from sonar.distributed.kv_events import (
@@ -245,6 +246,7 @@ class BlockPool:
         block_size: int,
         kv_cache_group_id: int,
         block_mask: list[bool] | None = None,
+        preserve_existing_hashes: bool = False,
         materialized: bool = False,
     ) -> None:
         """Cache a list of full blocks for prefix caching.
@@ -270,6 +272,9 @@ class BlockPool:
                 consults a subset of blocks (e.g. SWA tail-window), so blocks
                 that can never serve a hit stay out of the prefix-cache hash
                 map.
+            preserve_existing_hashes: Keep earlier prefix aliases when an
+                append-only attention page becomes full. Recurrent states
+                must replace aliases because their contents change in place.
             materialized: Whether the blocks already hold committed KV/state
                 bytes on device from an earlier step (e.g. decode states cached
                 on free) and do not need to be treated as unmaterialized in the
@@ -304,8 +309,7 @@ class BlockPool:
                 # hash is partial->full promotion of the same cache block.
                 assert blk.block_hash_num_tokens is not None and blk.block_hash_num_tokens < num_hash_tokens
                 if preserve_existing_hashes:
-                    self.cached_block_hashes_by_block.setdefault(blk.block_id, set()).add(blk.block_hash)
-                    blk.reset_hash()
+                    self._preserve_primary_hash(blk)
                 else:
                     removed_hashes = self._remove_cached_block_hashes(blk)
                     with self.removing("replaced"):
@@ -320,8 +324,9 @@ class BlockPool:
                 self._unmaterialized_block_ids.add(blk.block_id)
             if new_hashes is not None:
                 new_hashes.append(maybe_convert_block_hash(block_hash))
-        with self.removing("replaced"):
-            self._notify_keys_removed(promoted)
+        if promoted:
+            with self.removing("replaced"):
+                self._notify_keys_removed(promoted)
 
         if new_hashes is not None:
             if num_cached_blocks == 0:
@@ -447,6 +452,12 @@ class BlockPool:
             )
         )
 
+    def _preserve_primary_hash(self, block: KVCacheBlock) -> None:
+        """Keep earlier recovery boundaries as aliases when extending an attention page."""
+        assert block.block_hash is not None
+        self.cached_block_hashes_by_block.setdefault(block.block_id, set()).add(block.block_hash)
+        block.reset_hash()
+
     def cache_partial_block(
         self,
         request: Request,
@@ -454,6 +465,10 @@ class BlockPool:
         num_tokens: int,
         kv_cache_group_id: int,
         block_size: int,
+        *,
+        replace_existing_hashes: bool = False,
+        preserve_existing_hashes: bool = False,
+        materialized: bool = False,
     ) -> BlockHashWithGroupId | None:
         """Register a partial prefix-cache entry for an existing block.
 
@@ -481,6 +496,11 @@ class BlockPool:
                 entry hash itself is always the prefix-chain hash at
                 `num_tokens`; `block_size` must be a multiple of the hash
                 block size.
+            replace_existing_hashes: Discard prior aliases when publishing a
+                different recurrent state in the same physical block.
+            preserve_existing_hashes: Keep earlier recovery boundaries on an
+                append-only attention page as its partial prefix grows.
+            materialized: The state is already committed on device.
 
         Returns:
             The hash key with group ID if a partial entry can be registered;
@@ -497,24 +517,26 @@ class BlockPool:
         already_cached = block.block_hash == block_hash_with_group_id or (
             self.cached_block_hash_to_block.contain(block_hash_with_group_id, block.block_id)
         )
-        newly_populated = (
-            block.block_hash_num_tokens is None or block.block_hash_num_tokens < num_hash_blocks * self.hash_block_size
+        newly_populated = not already_cached and (
+            block.block_hash_num_tokens is None or block.block_hash_num_tokens < num_tokens
         )
-        if (
-            not already_cached
-            and block.block_hash is not None
-            and block.block_hash_num_tokens is not None
-            and block.block_hash_num_tokens < num_hash_blocks * self.hash_block_size
-        ):
+        removed_hashes: list[BlockHashWithGroupId] = []
+        if preserve_existing_hashes and newly_populated and block.block_hash is not None:
+            self._preserve_primary_hash(block)
+        elif replace_existing_hashes or (block.block_hash is not None and newly_populated):
             removed_hashes = self._remove_cached_block_hashes(block)
             with self.removing("replaced"):
                 self._emit_block_removed_events(removed_hashes)
+            already_cached = False
         self._insert_block_hash(
             block_hash_with_group_id,
             block,
             num_tokens=num_hash_blocks * self.hash_block_size,
         )
-        if newly_populated:
+        if removed_hashes:
+            with self.removing("replaced"):
+                self._notify_keys_removed(removed_hashes)
+        if not materialized and (newly_populated or replace_existing_hashes):
             self._unmaterialized_block_ids.add(block.block_id)
         if self.enable_kv_cache_events and not already_cached:
             parent_hash, block_start = self._get_partial_block_parent_hash_and_start(request, num_tokens)

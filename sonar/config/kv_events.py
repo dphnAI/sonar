@@ -48,6 +48,10 @@ class PublisherConfig:
     this topic to receive events.
     """
 
+    recovery_unit_events: bool = False
+    """Publish hybrid recovery units and removal causes. Required when KV
+    events are enabled with non-block-aligned frontier checkpoints."""
+
     @property
     def enable_events(self) -> bool:
         """Whether the events gated by this config are enabled."""

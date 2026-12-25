@@ -5,7 +5,7 @@ import time
 from collections import defaultdict, deque
 from collections.abc import Iterable, Sequence
 from dataclasses import replace
-from math import lcm
+from math import gcd, lcm
 from typing import Any
 
 from sonar.compilation.cuda_graph import CUDAGraphStat
@@ -40,6 +40,7 @@ from sonar.multimodal.encoder_budget import MultiModalBudget
 from sonar.multimodal.inputs import MultiModalKwargsItem
 from sonar.multimodal.utils import get_mm_features_in_window
 from sonar.outputs import RequestError
+from sonar.utils.hashing import get_hash_fn_by_name
 from sonar.v1.core.encoder_cache_manager import (
     EncoderCacheManager,
     EncoderDecoderCacheManager,
@@ -50,6 +51,7 @@ from sonar.v1.core.hybrid_checkpoint.manager import HybridCheckpointManager, che
 from sonar.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager
 from sonar.v1.core.kv_cache_metrics import KVCacheMetricsCollector
 from sonar.v1.core.kv_cache_utils import KVCacheBlock
+from sonar.v1.core.queueguard import QueueGuard
 from sonar.v1.core.sched.dp_prefill_hold import PrefillHold
 from sonar.v1.core.sched.interface import PauseState, SchedulerInterface
 from sonar.v1.core.sched.output import (
@@ -68,7 +70,7 @@ from sonar.v1.core.sched.request_queue import (
     create_request_queue,
 )
 from sonar.v1.core.sched.utils import check_stop, remove_all
-from sonar.v1.core.single_type_kv_cache_manager import MambaManager
+from sonar.v1.core.single_type_kv_cache_manager import FullAttentionManager, MambaManager, SlidingWindowManager
 from sonar.v1.engine import (
     EngineCoreEventType,
     EngineCoreOutput,
@@ -410,7 +412,7 @@ class Scheduler(SchedulerInterface):
             pool = self.kv_cache_manager.block_pool
             page_size = 0
             for manager in self.kv_cache_manager.coordinator.single_type_managers:
-                if not manager.kv_cache_spec.prefix_cacheable:
+                if not manager.prefix_cacheable(manager.manager_config):
                     continue
                 if type(manager) not in (FullAttentionManager, SlidingWindowManager) or manager.block_pool is not pool:
                     raise ValueError("QueueGuard requires full-attention or sliding-window groups in one block pool")
@@ -721,9 +723,13 @@ class Scheduler(SchedulerInterface):
                 stops,
                 alignment=self.mamba_prefill_checkpoint_alignment,
                 hash_block_size=self.hash_block_size,
-                block_size=block_size,
             )
-            if exported is None:
+            # A mid-block resume may cross a private alignment stop. Sparse
+            # retention only publishes replay boundaries and shared junctions.
+            if exported is None or (
+                exported not in (junction_stop, prompt_checkpoint, last_cache_position)
+                and self.kv_cache_manager.coordinator.retention_interval == 0
+            ):
                 self._prefill_export_positions.pop(request.request_id, None)
             else:
                 self._prefill_export_positions[request.request_id] = exported
@@ -1830,16 +1836,18 @@ class Scheduler(SchedulerInterface):
                 boundary_state_offloads=boundary_state_offloads,
             )
 
-        kv_cache_block_copies, cow_retained_blocks = self.kv_cache_manager.take_kv_cache_block_copies()
-        if kv_cache_block_copies:
-            self._free_cow_retained_blocks(cow_retained_blocks, self.sched_step_seq + 1)
-        pending_kv_cache_block_copies = kv_cache_block_copies or None
+        kv_cache_block_copies, step_retained_blocks = self.kv_cache_manager.take_kv_cache_block_copies()
+        mamba_prefill_checkpoints, checkpoint_retained_blocks = self.kv_cache_manager.take_mamba_prefill_checkpoints()
+        step_retained_blocks.extend(checkpoint_retained_blocks)
         mamba_state_gathers = None
         if self.mamba_checkpoints is not None:
             gathers, gather_retained_blocks = self.mamba_checkpoints.take_state_gathers()
-            if gathers:
-                self._free_cow_retained_blocks(gather_retained_blocks, self.sched_step_seq + 1)
-                mamba_state_gathers = gathers
+            step_retained_blocks.extend(gather_retained_blocks)
+            mamba_state_gathers = gathers or None
+        if step_retained_blocks:
+            # The first non-empty step at or after this one executes the copies,
+            # gathers and exports. Zero-token steps do not advance the sequence.
+            self._free_cow_retained_blocks(step_retained_blocks, self.sched_step_seq + 1)
 
         # Dynamic speculative decoding: compute optimal K
         num_spec_tokens_to_schedule = self.num_spec_tokens
@@ -1869,21 +1877,12 @@ class Scheduler(SchedulerInterface):
             new_block_ids_to_zero=self._get_new_block_ids_to_zero(),
             has_sync_kv_loads=has_sync_kv_loads,
             has_pending_kv_transfers=bool(self._kv_transfer_req_ids),
-            kv_cache_block_copies=pending_kv_cache_block_copies,
+            kv_cache_block_copies=kv_cache_block_copies or None,
             mamba_state_gathers=mamba_state_gathers,
+            mamba_prefill_checkpoints=mamba_prefill_checkpoints or None,
             kv_connector_block_state=kv_connector_block_state,
             num_spec_tokens_to_schedule=num_spec_tokens_to_schedule,
             skip_drafts=not drafts_needed,
-            prefill_checkpoint_positions=(
-                {
-                    req_id: position
-                    for req_id, position in self._prefill_export_positions.items()
-                    if req_id in num_scheduled_tokens
-                }
-                or None
-                if self._prefill_export_positions
-                else None
-            ),
         )
 
         # NOTE(Kuntai): this function is designed for multiple purposes:
@@ -2721,7 +2720,8 @@ class Scheduler(SchedulerInterface):
                             params.watermarking and params.temperature != 0 and params.trace_decode_token_ids is None
                         )
 
-            # Capture logprobs before stop handling replaces streaming params.
+            # Extract sample logprobs before stop handling can replace the
+            # sampling parameters for a streaming continuation.
             if request.sampling_params is not None and request.sampling_params.num_logprobs is not None and logprobs:
                 num_logprob_positions = len(new_token_ids)
 
@@ -3289,6 +3289,16 @@ class Scheduler(SchedulerInterface):
             if self.ec_connector is not None:
                 self.ec_connector.on_new_request(request)
 
+    def _drop_decode_boundary_scratch(self) -> bool:
+        """Reclaim low-priority scratch before preempting a running request."""
+        assert self.mamba_checkpoints is not None
+        if self.policy == SchedulingPolicy.PRIORITY:
+            order: Iterable[Request] = sorted(self.running, key=lambda r: (r.priority, r.arrival_time), reverse=True)
+        else:
+            order = reversed(self.running)
+        drop = self.mamba_checkpoints.drop_decode_boundary_scratch
+        return any(drop(request.request_id) for request in order)
+
     def _effective_long_prefill_threshold(self, num_eligible_reqs: int) -> int:
         scheduler_config = self.scheduler_config
         if not scheduler_config.enable_chunked_prefill or num_eligible_reqs <= 1:
@@ -3444,7 +3454,7 @@ class Scheduler(SchedulerInterface):
             self.deferred_frees.append((self.sched_step_seq, blocks))
 
     def _free_cow_retained_blocks(self, blocks: list[KVCacheBlock], fence_seq: int) -> None:
-        """Release CoW copy retentions once their copy step is processed."""
+        """Release CoW, gather and detached checkpoint blocks after their execution fence."""
         if not self.defer_block_free or fence_seq <= self.processed_step_seq:
             self.kv_cache_manager.free_blocks(blocks)
             return

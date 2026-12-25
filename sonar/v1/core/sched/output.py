@@ -234,6 +234,23 @@ class IterationDetails:
     # Only with --enable-logging-iteration-details.
     scheduled_workload: ScheduledWorkload | None = None
 
+    # Temporary aliases for existing EngineCore and worker profiler consumers.
+    @property
+    def num_ctx_requests(self) -> int:
+        return self.num_prefill_requests
+
+    @property
+    def num_ctx_tokens(self) -> int:
+        return self.num_prefill_tokens
+
+    @property
+    def num_generation_requests(self) -> int:
+        return self.num_decode_requests
+
+    @property
+    def num_generation_tokens(self) -> int:
+        return self.num_decode_tokens
+
 
 @dataclass(slots=True)
 class KVConnectorBlockState:
@@ -338,6 +355,9 @@ class SchedulerOutput:
 
     # CoW copies to apply after zeroing new blocks and before forward.
     kv_cache_block_copies: list[KVCacheBlockCopy] | None = None
+
+    # Resolve accepted speculative states before zeroing or CoW copies.
+    mamba_state_gathers: list[MambaStateGather] | None = None
 
     # Explicit per-Mamba-group prefill checkpoint exports:
     # group_id -> {req_id: (query_offset, block_id)}.

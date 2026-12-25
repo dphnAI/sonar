@@ -14,14 +14,14 @@ from types import SimpleNamespace
 
 import pytest
 
+from sonar.utils.hashing import sha256
+from sonar.v1.core.kv_cache_utils import init_none_hash
+from sonar.v1.core.sched.scheduler import Scheduler
 from tests.v1.core.test_prefix_caching import (
     _make_hybrid_kv_cache_config,
     make_kv_cache_manager,
     make_request,
 )
-from sonar.utils.hashing import sha256
-from sonar.v1.core.kv_cache_utils import init_none_hash
-from sonar.v1.core.sched.scheduler import Scheduler
 
 PREFIX = list(range(1, 20_001))
 
@@ -54,12 +54,15 @@ def _stub(manager, block_size, hash_block_size):
     """
     partial_hit = hash_block_size < block_size and manager.coordinator.enable_partial_hash_hits
     return SimpleNamespace(
+        block_size=block_size,
         cache_config=SimpleNamespace(block_size=block_size),
         scheduler_config=SimpleNamespace(long_prefill_token_threshold=0),
         max_num_scheduled_tokens=1 << 20,
         num_hash_lookahead_tokens=manager.block_pool.num_hash_lookahead_tokens,
         hash_block_size=hash_block_size,
         mamba_has_prefill_checkpoint_blocks=False,
+        mamba_checkpoints=None,
+        mamba_prefill_export=False,
         mamba_partial_cache_hit=partial_hit,
         mamba_shared_prefix_checkpoint=(partial_hit and manager.mamba_shared_prefix_checkpoint),
     )
@@ -279,7 +282,7 @@ def test_a_junction_past_the_prompt_falls_back_and_registers_nothing():
     The manager writes nothing there -- during decode the target is the running
     state block, mutated in place, which equals what its key promises only after
     that step's forward. So the scheduler must not stop AT it, but it must still
-    take the block-floored stop stock Sonar would have made: dropping the stop
+    take the block-floored stop stock vLLM would have made: dropping the stop
     entirely loses a check-point a sibling could have resumed from.
     """
     block_size, hash_block_size = 512, 32

@@ -12,14 +12,12 @@ import torch
 from transformers import OPTConfig
 
 from sonar.utils.hashing import sha256
-from sonar.v1.core.kv_cache_planning import get_global_kv_cache_groups, get_kv_cache_configs
 from sonar.v1.core.kv_cache_utils import (
-    generate_scheduler_kv_cache_config,
     get_request_block_hasher,
     resolve_kv_cache_block_sizes,
 )
 from sonar.v1.core.sched.scheduler import Scheduler
-from sonar.v1.core.single_type_kv_cache_manager import SlidingWindowManager
+from sonar.v1.core.single_type_kv_cache_manager import FullAttentionManager, SlidingWindowManager
 from sonar.v1.kv_cache_interface import (
     AttentionSpec,
     KVCacheConfig,
@@ -28,9 +26,13 @@ from sonar.v1.kv_cache_interface import (
 from sonar.v1.outputs import DraftTokenIds, ModelRunnerOutput
 from sonar.v1.request import Request, RequestStatus
 from sonar.v1.structured_output import StructuredOutputManager
-from tests.v1.kv_connector.unit.utils import MockKVConfig, create_model_runner_output
+from tests.v1.kv_connector.unit.utils import (
+    MockKVConfig,
+    MockKVConnector,
+    create_model_runner_output,
+)
 
-from .utils import create_requests, create_scheduler, new_kv_cache_group
+from .utils import create_requests, create_scheduler, new_kv_cache_group, plan_kv_cache
 
 BLOCK_SIZE = 16
 WINDOW = 32
@@ -461,23 +463,21 @@ def test_sm120_continuation_reuses_final_output_window(tmp_path: Path, native, n
     ).sonar_config
     config.cache_config.prefix_cache_eviction = eviction
     config.cache_config.kv_cache_layout = "BLHNC"
-    window = SlidingWindowMLASpec(
+    window = MLAAttentionSpec(
         block_size=16,
         num_kv_heads=1,
         head_size=16,
         dtype=torch.uint8,
-        sliding_window=16,
         cache_dtype_str="b12x_dsv41" if native else None,
     )
     specs = {
-        "compressed": MLAAttentionSpec(
-            block_size=32, num_kv_heads=1, head_size=16, dtype=torch.uint8, tokens_per_state=2
+        "compressed": FullAttentionManager.layer_config(
+            MLAAttentionSpec(block_size=32, num_kv_heads=1, head_size=16, dtype=torch.uint8, tokens_per_state=2)
         ),
-        "encoder-window": window,
-        "decoder-window": dataclasses.replace(window, bounded_replay=True),
+        "encoder-window": SlidingWindowManager.layer_config(window, sliding_window=16),
+        "decoder-window": SlidingWindowManager.layer_config(window, sliding_window=16, bounded_replay=True),
     }
-    groups = get_global_kv_cache_groups(config, [specs])
-    cache = generate_scheduler_kv_cache_config(get_kv_cache_configs(config, [specs], [1 << 20], groups))
+    cache, _ = plan_kv_cache(config, [specs], [1 << 20])
     block_size, hash_block_size = resolve_kv_cache_block_sizes(cache, config)
     scheduler = Scheduler(
         config, cache, StructuredOutputManager(config), block_size=block_size, hash_block_size=hash_block_size

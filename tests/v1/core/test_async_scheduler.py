@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-from collections import deque
+from collections import defaultdict, deque
+from collections.abc import Callable
 from unittest.mock import Mock
 
 import pytest
@@ -663,14 +664,21 @@ def test_reset_prefix_cache_with_inflight_output_under_kv_pressure(pp_size: int)
         queue_size=pp_size + 1,
         accept_drafts=lambda step, req_id, n: (step + int(req_id)) % (n + 1),
     )
+    engine.run(before_step=before_step)
 
-    scheduler.update_from_output(scheduler_output, model_runner_output)
-
-    assert req.num_output_placeholders == 0
-    assert req.num_computed_tokens == 0
-    assert req.num_stale_output_tokens == 0
-    assert list(req.output_token_ids) == [999]
-    assert req.status == RequestStatus.PREEMPTED
+    assert resets > 0, "test did not exercise reset_prefix_cache"
+    if pp_size > 1:
+        # The re-preempt-while-stale-pending window needs pipeline depth.
+        assert repreempts_with_stale > 0, "test did not exercise re-preemption with an undrained stale share"
+    for req in requests:
+        assert req.is_finished()
+        assert req.num_output_tokens == max_tokens
+        # Dropped tokens are never delivered; order must be preserved with
+        # no duplicates.
+        _assert_ordered_subset(list(req.output_token_ids), engine.emitted[req.request_id])
+        _assert_positions_consistent(req, engine)
+        # All stale shares fully drained by the end.
+        assert getattr(req, "num_stale_output_tokens", 0) == 0
 
 
 def test_requires_kv_delivery_defaults_to_producer_role():
@@ -753,6 +761,8 @@ def test_kv_pressure_preempt_mid_handoff(kv_role: str, defer_free: bool):
 
     assert handoff.num_stale_output_tokens == 0
     if is_producer:
+        # Dropped: recomputed from the waiting queue, so the hand-off happens
+        # against real KV.
         assert not handoff.is_finished()
         assert handoff.status == RequestStatus.PREEMPTED
         assert handoff.num_output_tokens == 0
@@ -767,6 +777,8 @@ def test_resumable_request_handoff():
     are ignored.
     """
     scheduler = create_scheduler(async_scheduling=True)
+    engine = PipelinedEngine(scheduler, queue_size=3)
+    engine._next_token = EOS_TOKEN_ID
 
     old_prompt_len = 10
     continuation_len = 12
@@ -779,25 +791,22 @@ def test_resumable_request_handoff():
 
     scheduler.add_request(request)
 
-    pending = deque(scheduler.schedule() for _ in range(3))
-    first_step = pending.popleft()
-    first_output = _make_model_runner_output(first_step)
-    first_output.sampled_token_ids = [[EOS_TOKEN_ID]]
-    scheduler.update_from_output(first_step, first_output)
+    for _ in range(3):
+        assert engine._schedule()
+
+    engine._process_oldest_step()
     scheduler.add_request(continuation)
-    new_step = scheduler.schedule()
+    assert engine._schedule()
+    new_step, _ = engine.queue[0]
     assert new_step.scheduled_new_reqs[0].num_computed_tokens == old_prompt_len
-    pending.append(new_step)
 
     all_token_ids_before_stale = list(request.all_token_ids)
     for _ in range(2):
-        stale_step = pending.popleft()
-        scheduler.update_from_output(stale_step, _make_model_runner_output(stale_step))
+        engine._process_oldest_step()
     assert list(request.output_token_ids) == []
     assert list(request.all_token_ids) == all_token_ids_before_stale
 
-    resumed_step = pending.popleft()
-    scheduler.update_from_output(resumed_step, _make_model_runner_output(resumed_step))
+    engine._process_oldest_step()
     assert len(request.output_token_ids) == 1
 
 
@@ -958,3 +967,49 @@ def test_pp_microbatch_cap_progress(unchunked: str | None):
         steps.append(scheduler.schedule().total_num_scheduled_tokens)
     assert sum(steps) == 400 and 0 not in steps
     assert not unchunked or steps == [400]
+
+
+def test_no_placeholder_underflow_on_stale_spec_frame():
+    num_spec = 5
+    scheduler = create_scheduler(
+        async_scheduling=True,
+        num_speculative_tokens=num_spec,
+        speculative_method="ngram_gpu",
+    )
+    req = create_requests(num_requests=1, max_tokens=20)[0]
+    req.num_computed_tokens = req.num_tokens
+    scheduler.requests[req.request_id] = req
+    scheduler.running.append(req)
+    req.status = RequestStatus.RUNNING
+
+    req.num_output_placeholders = num_spec + 1
+    req.num_output_placeholder_steps = 1
+    req.num_in_flight_tokens = num_spec + 1
+    scheduler.running.remove(req)
+    scheduler._preempt_request(req, 0.0)
+
+    scheduler_output = SchedulerOutput(
+        scheduled_new_reqs=[],
+        scheduled_cached_reqs=CachedRequestData.make_empty(),
+        num_scheduled_tokens={req.request_id: num_spec + 1},
+        total_num_scheduled_tokens=num_spec + 1,
+        scheduled_encoder_inputs={},
+        scheduled_spec_decode_tokens={req.request_id: [10] * num_spec},
+        finished_req_ids=set(),
+        free_encoder_mm_hashes=[],
+    )
+    model_runner_output = ModelRunnerOutput(
+        req_ids=[req.request_id],
+        sampled_token_ids=[[999]],
+        logprobs=None,
+        prompt_logprobs_dict={},
+        pooler_output=[],
+    )
+
+    scheduler.update_from_output(scheduler_output, model_runner_output)
+
+    assert req.num_output_placeholders == 0
+    assert req.num_computed_tokens == 0
+    assert req.num_stale_output_tokens == 0
+    assert list(req.output_token_ids) == [999]
+    assert req.status == RequestStatus.PREEMPTED

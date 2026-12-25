@@ -33,7 +33,8 @@ if TYPE_CHECKING:
     from sonar.v1.core.single_type_kv_cache_manager import SingleTypeKVCacheManager
 
 
-# Packed NoPE, RoPE, and scales: these sizes cannot be derived from head_size.
+# ds_mla layouts pack NoPE + RoPE + scales into one opaque per-token blob,
+# so the page size is not derivable from head_size.
 DS_MLA_STATE_CONTENT_BYTES = {"fp8_ds_mla": 656, "nvfp4_ds_mla": 352}
 
 
@@ -108,14 +109,14 @@ class KVQuantMode(IntEnum):
         )
 
     @property
-    def is_ultraquant(self) -> bool:
-        """True for the UltraQuant 4-bit KV-cache format."""
-        return self == KVQuantMode.ULTRAQUANT_4BIT
-
-    @property
     def is_custom_mode(self) -> bool:
         """True when a registered backend owns quantized kernel dispatch."""
         return self == KVQuantMode.CUSTOM
+
+    @property
+    def is_ultraquant(self) -> bool:
+        """True for the UltraQuant 4-bit KV-cache format."""
+        return self == KVQuantMode.ULTRAQUANT_4BIT
 
 
 def get_kv_quant_mode(kv_cache_dtype: str) -> KVQuantMode:

@@ -15,7 +15,6 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tests.v1.core.test_prefix_caching import make_request
 from sonar.config import (
     CacheConfig,
     KVTransferConfig,
@@ -42,6 +41,7 @@ from sonar.v1.kv_cache_interface import (
 from sonar.v1.outputs import ModelRunnerOutput
 from sonar.v1.request import Request
 from sonar.v1.structured_output import StructuredOutputManager
+from tests.v1.core.test_prefix_caching import make_request
 
 from .utils import create_requests, create_scheduler, mamba_layer, new_kv_cache_group
 
@@ -178,12 +178,11 @@ def test_prefill_export_crosses_shared_junction() -> None:
     (request,) = create_requests(1, num_tokens=10000, block_size=ATTN_BLOCK_SIZE)
     request.shared_prefix_boundary = MAMBA_BLOCK_SIZE
     exports: dict[str, int] = {}
-    assert _split(request, 4800, use_eagle=False, num_prefill_checkpoint_blocks=1) == MAMBA_BLOCK_SIZE
+    assert _split(request, 4800, num_prefill_checkpoint_blocks=1) == MAMBA_BLOCK_SIZE
     assert (
         _split(
             request,
             4800,
-            use_eagle=False,
             num_prefill_checkpoint_blocks=1,
             prefill_export=True,
             export_positions=exports,
@@ -201,7 +200,6 @@ def test_prefill_export_unaligned_resume_stops_at_boundary() -> None:
         _split(
             request,
             4792,
-            use_eagle=False,
             num_prefill_checkpoint_blocks=1,
             prefill_export=True,
             export_positions=exports,
@@ -218,7 +216,6 @@ def test_prefill_export_filler_requires_minimum_chunk(budget: int, expected: int
         _split(
             request,
             budget,
-            use_eagle=False,
             num_prefill_checkpoint_blocks=1,
             prefill_export=True,
         )
@@ -238,7 +235,7 @@ def test_prefill_export_finalization_after_caps(start: int, length: int, kept: b
 def test_frontier_resume_catches_up_to_compression_group(start: int, expected: int) -> None:
     (request,) = create_requests(1, num_tokens=10000, block_size=ATTN_BLOCK_SIZE)
     request.num_computed_tokens = start
-    assert _split(request, 4800, use_eagle=False, catchup_group_size=32) == expected
+    assert _split(request, 4800, catchup_group_size=32) == expected
 
 
 @pytest.mark.parametrize(

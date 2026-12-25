@@ -202,19 +202,17 @@ def _pool_bytes_per_block_from_builder(
 def unify_kv_cache_spec_page_size(
     layer_configs: dict[str, KVCacheLayerConfig],
 ) -> dict[str, KVCacheLayerConfig]:
-    """Unify the page size of the given KVCacheSpec. If the page size of all layers
-    are the same, return the original KVCacheSpec. If not same, unify the page
-    size by increasing the block size of layers with smaller page size. Two
-    cases cannot be unified by block size alone and pad their physical page to
-    the maximum instead: Mamba layers, whose page size comes from state shapes
-    and is independent of block size; and non-MLA attention layers whose page
-    does not evenly divide the maximum (the padded page is read through a
-    strided view). MLA is excluded because sparse MLA indexes the cache in
-    whole token rows (see `flat_kv_row_view`), so its block stride can only
-    be padded by its own row-aligned `alignment`, not to an arbitrary page
-    size. Raise NotImplementedError if failed to unify the page size;
-    `get_kv_cache_groups` catches it to try the full-allocation fallback
-    (e.g. MLA next to an incompatible sliding-window draft).
+    """Unify physical page sizes while preserving existing padded block geometry.
+
+    Explicitly padded attention specs keep their logical block size and grow
+    their padding. MLA's intrinsic row alignment is not arbitrary page padding.
+    Mamba pages also grow through padding because their state shapes fix size.
+
+    Unpadded specs scale their logical blocks when their page size divides the
+    maximum. Otherwise only non-MLA attention can add arbitrary page padding.
+    Unpadded MLA uses whole token rows (see `flat_kv_row_view`) and must retain
+    its row-aligned `alignment`. Raise NotImplementedError when those rules
+    cannot unify the pages so `get_kv_cache_groups` can try full allocation.
 
     Args:
         layer_configs: The KV cache config of each attention layer in the model
@@ -243,9 +241,15 @@ def unify_kv_cache_spec_page_size(
             # when another layer (e.g. from a draft model) has a larger page
             # than the already-aligned Mamba page.
             new_spec: KVCacheSpec = replace(layer_spec, page_size_padded=max_page_size)
+        elif (
+            isinstance(layer_spec, AttentionSpec)
+            and layer_spec.page_size_padded is not None
+            and not (isinstance(layer_spec, MLAAttentionSpec) and layer_spec.alignment is not None)
+        ):
+            new_spec = replace(layer_spec, page_size_padded=max_page_size)
         elif isinstance(layer_spec, AttentionSpec) and not isinstance(layer_spec, MLAAttentionSpec):
-            # Re-evaluate from the unpadded page first so prior page_size_padded
-            # alignment neither blocks integer scaling nor amplifies waste.
+            # Unpadded attention can scale integer page ratios; otherwise keep
+            # its logical block size and pad the physical page.
             unpadded_page_size = layer_spec.unpadded_page_size_bytes
             if max_page_size % unpadded_page_size == 0:
                 ratio = max_page_size // unpadded_page_size
@@ -254,22 +258,11 @@ def unify_kv_cache_spec_page_size(
                     block_size=layer_spec.block_size * ratio,
                     page_size_padded=None,
                 )
-            elif max_page_size % layer_spec.page_size_bytes == 0:
-                ratio = max_page_size // layer_spec.page_size_bytes
-                new_spec = replace(
-                    layer_spec,
-                    block_size=layer_spec.block_size * ratio,
-                    page_size_padded=max_page_size,
-                )
             else:
                 new_spec = replace(layer_spec, page_size_padded=max_page_size)
         else:
             layer_page_size = layer_spec.page_size_bytes
-            if isinstance(layer_spec, AttentionSpec) and layer_spec.page_size_padded is not None:
-                # Already-padded pages are read through a strided view. Grow
-                # padding, not the logical block beneath the old padding.
-                new_spec = replace(layer_spec, page_size_padded=max_page_size)
-            elif max_page_size % layer_page_size == 0:
+            if max_page_size % layer_page_size == 0:
                 ratio = max_page_size // layer_page_size
                 new_spec = replace(layer_spec, block_size=layer_spec.block_size * ratio)
             else:
@@ -1290,6 +1283,36 @@ def plan_kv_cache(
     return scheduler_config, worker_configs
 
 
+def _retain_native_dsv41_decode_tail(sonar_config: SonarConfig, groups: list[KVCacheGroup]) -> None:
+    cache = sonar_config.cache_config
+    if (
+        not cache.enable_prefix_caching
+        or cache.prefix_cache_retention_interval != 0
+        or cache.kv_offloading_size is not None
+        or sonar_config.kv_transfer_config is not None
+    ):
+        return
+    # The final aligned hit can sit one scheduler block behind the computed
+    # prefix. Keep that slack before sizing the pool and admission caps.
+    alignment = math.lcm(*(group.block_size for group in groups))
+    tokens = alignment + max(0, sonar_config.num_hash_lookahead_tokens - 1)
+    for group in groups:
+        params = group.manager_config.params
+        if not (
+            isinstance(params, SlidingWindowManager.Params)
+            and group.prefix_cacheable
+            and all(
+                isinstance(spec, MLAAttentionSpec) and spec.cache_dtype_str == "b12x_dsv41"
+                for spec in group.kv_cache_specs.values()
+            )
+        ):
+            continue
+        group.manager_config = replace(
+            group.manager_config,
+            params=replace(params, decode_tail_retention_tokens=tokens),
+        )
+
+
 def resolve_mamba_block_size(
     sonar_config: SonarConfig,
     layer_configs: list[dict[str, KVCacheLayerConfig]],
@@ -1350,8 +1373,10 @@ def get_global_kv_cache_groups(
 
     # Get global KV cache groups. This also handles spec unification for
     # hybrid models when disable_hybrid_kv_cache_manager is enabled.
-    # After this call, merged_layer_configs may be modified in-place.
-    return get_kv_cache_groups_from_builder(builder, sonar_config, merged_layer_configs)
+    # Group the merged policies, then retain native SWA decode tails.
+    groups = get_kv_cache_groups_from_builder(builder, sonar_config, merged_layer_configs)
+    _retain_native_dsv41_decode_tail(sonar_config, groups)
+    return groups
 
 
 class DefaultKVCacheConfigBuilder(KVCacheConfigBuilder):

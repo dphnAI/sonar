@@ -25,8 +25,6 @@ from sonar.utils.gpu_sync_debug import gpu_sync_allowed
 from sonar.v1.core.sched.scheduler import Scheduler
 from sonar.v1.engine.core_client import InprocClient
 from sonar.v1.hisparse.coordinator import get_hisparse_coordinator
-from tests.conftest import SonarRunner
-from tests.utils import fork_new_process_for_each_test
 
 MODEL = "deepseek-ai/DeepSeek-V3.2"
 

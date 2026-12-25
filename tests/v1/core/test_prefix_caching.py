@@ -605,7 +605,6 @@ def test_hisparse_indexer_offload_is_capped_by_missing_host_prefix():
 def test_connector_completes_partial_prefix_without_importing_missing_host_kv(
     nested, available_tokens, imported_tokens, host_blocks
 ):
-    from tests.v1.kv_connector.unit.utils import as_single_stage, create_sonar_config
     from sonar.distributed.kv_transfer.kv_connector.factory import KVConnectorFactory
     from sonar.v1.kv_offload.base import (
         CompletedTransfer,
@@ -615,6 +614,7 @@ def test_connector_completes_partial_prefix_without_importing_missing_host_kv(
         StoreTrigger,
         make_offload_key,
     )
+    from tests.v1.kv_connector.unit.utils import as_single_stage, create_sonar_config
 
     manager = make_hisparse_kv_cache_manager(32, 16, enable_caching=True)
     tokens = list(range(64))
@@ -716,7 +716,6 @@ def allocate_external_prefix(manager: KVCacheManager, request: Request, num_toke
 @pytest.mark.parametrize("num_tokens", [1, 15, 16, 17, 31, 32, 33, 127])
 def test_nixl_hisparse_full_block_import_keeps_a_writable_tail(num_tokens):
     """Import every real token and restore the page used by last-token replay."""
-    from tests.v1.kv_connector.unit.utils import create_sonar_config
     from sonar.distributed.kv_transfer.kv_connector.v1.nixl.connector import (
         NixlPullConnector,
     )
@@ -2535,6 +2534,12 @@ def test_extend_cached_prefix():
     cache_prefix("b", 49)
     assert manager.extend_cached_prefix(req, 32) == 48
     assert manager.extend_cached_prefix(req, 48) == 48
+    # An exact frontier must not regress to the last aligned hash boundary.
+    assert manager.extend_cached_prefix(req, 53) == 53
+
+    bounded = make_request("bounded", prompt, block_size, sha256)
+    bounded.prefix_cache_hit_limit = 40
+    assert manager.extend_cached_prefix(bounded, 0) == 32
 
     cache_prefix("c", 65)
     assert manager.extend_cached_prefix(req, 48) == 64
@@ -5266,7 +5271,7 @@ def test_hybrid_cache_blocks_clamped_to_lcm():
     )
 
     # 7 hash-blocks of 16 tokens (112 tokens). With lcm=32 the clamp truncates
-    # to 96 tokens — SWA caches 6 hashes, full-attn caches 3.
+    # to 96 tokens - SWA caches 6 hashes, full-attn caches 3.
     token_ids = [i for i in range(7) for _ in range(block_size)]
     req = make_request("0", token_ids, block_size, sha256)
     computed_blocks, _, _ = manager.get_computed_blocks(req)
@@ -5895,7 +5900,7 @@ def test_can_fit_full_sequence_swa_cap_admits_long_prompt(make_layer, num_blocks
     block_size = 16
     sliding_window = 4 * block_size  # 64 tokens
     max_num_batched_tokens = 8 * block_size  # 128 tokens
-    max_model_len = 64 * block_size  # 1024 tokens — much larger than the SWA cap
+    max_model_len = 64 * block_size  # 1024 tokens - much larger than the SWA cap
 
     config = KVCacheConfig(
         num_blocks=num_blocks,
@@ -5981,7 +5986,7 @@ def test_can_fit_full_sequence_full_attention_still_gates_oversized():
     sliding_window = 4 * block_size
     max_num_batched_tokens = 8 * block_size
     max_model_len = 64 * block_size
-    # Provide a tiny pool — even a small prompt should be rejected.
+    # Provide a tiny pool - even a small prompt should be rejected.
     num_blocks = 5
 
     config = KVCacheConfig(
