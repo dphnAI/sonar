@@ -125,16 +125,19 @@ def _get_priority_backends(
     ):
         _move_to_front(_AVAILABLE_BACKENDS, Fp8MoeBackend.FLASHINFER_TRTLLM)
 
-    # On Hopper for Block Fp8, prefer Triton for TP and FI CUTLASS for EP.
-    if (
-        current_platform.is_cuda()
-        and current_platform.is_device_capability(90)
-        and activation_key == kFp8Dynamic128Sym
-        and weight_key == kFp8Static128BlockSym
-    ):
-        if moe_config.moe_parallel_config.ep_size > 1:
-            _move_to_front(_AVAILABLE_BACKENDS, Fp8MoeBackend.FLASHINFER_CUTLASS)
-        else:
+    if current_platform.is_cuda() and activation_key == kFp8Dynamic128Sym and weight_key == kFp8Static128BlockSym:
+        if current_platform.is_device_capability(90):
+            if moe_config.moe_parallel_config.ep_size > 1:
+                _move_to_front(_AVAILABLE_BACKENDS, Fp8MoeBackend.FLASHINFER_CUTLASS)
+            else:
+                _move_to_front(_AVAILABLE_BACKENDS, Fp8MoeBackend.TRITON)
+        elif (
+            current_platform.is_device_capability_family(120)
+            and moe_config.moe_parallel_config.ep_size == 1
+            and moe_config.intermediate_size_per_partition <= 512
+        ):
+            # Select before E8M0 repacking, which precludes the faster
+            # Triton fallback for narrow expert shards on SM12x.
             _move_to_front(_AVAILABLE_BACKENDS, Fp8MoeBackend.TRITON)
 
     if current_platform.is_xpu():

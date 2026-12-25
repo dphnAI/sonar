@@ -295,8 +295,6 @@ class HummingExpertsBase(mk.FusedMoEExpertsModular):
             use_batch_invariant=envs.SONAR_BATCH_INVARIANT,
             gemm_type=self.humming_gemm_type(),
         )
-        _fixup_moe_tuning_config(self.w13_tuning_config)
-        _fixup_moe_tuning_config(self.w2_tuning_config)
         self.compute_config_str = json.dumps(self.compute_config)
         self.w13_tuning_config_str = json.dumps(self.w13_tuning_config)
         self.w2_tuning_config_str = json.dumps(self.w2_tuning_config)

@@ -81,6 +81,7 @@ class TrtLlmBf16ExpertsBase:
         self.hidden_dim = moe_config.hidden_dim
         self.local_num_experts = moe_config.num_local_experts
         self.ep_rank = moe_config.moe_parallel_config.ep_rank
+
         self.moe_config = moe_config
         self.quant_config = quant_config
         self.gemm1_activation_params: dict[str, torch.Tensor] = {}
@@ -268,9 +269,6 @@ class TrtLlmBf16ExpertsModular(TrtLlmBf16ExpertsBase, mk.FusedMoEExpertsModular)
 class TrtLlmBf16ExpertsMonolithic(TrtLlmBf16ExpertsBase, mk.FusedMoEExpertsMonolithic):
     """BF16 unquantized TRTLLM-Gen MoE kernels. Supports monolithic interface."""
 
-    def supports_routing_replay_capture(self) -> bool:
-        return True
-
     @staticmethod
     def supports_partial_expert_execution(moe_config: FusedMoEConfig) -> bool:
         return True
@@ -357,6 +355,3 @@ class TrtLlmBf16ExpertsMonolithic(TrtLlmBf16ExpertsBase, mk.FusedMoEExpertsMonol
         if hooked:
             return self._run_post_gemm2_hook(routed_output)
         return routed_output
-
-
-TrtLlmBf16Experts = TrtLlmBf16ExpertsMonolithic

@@ -35,10 +35,6 @@ from sonar.model_executor.layers.fused_moe.experts.trtllm_bf16_moe import (
 )
 from sonar.platforms import current_platform
 from sonar.v1.worker.workspace import init_workspace_manager
-from tests.kernels.moe.modular_kernel_tools.parallel_utils import (
-    ProcessGroupInfo,
-    parallel_launch_with_config,
-)
 
 MOE_PREFIX = "model.layers.1.mlp.experts"
 

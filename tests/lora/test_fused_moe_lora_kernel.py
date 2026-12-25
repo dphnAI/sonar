@@ -1791,7 +1791,6 @@ def test_fused_moe_lora_kernel_rejects_bad_block_size_m(device):
 @pytest.mark.parametrize("hidden", [256, 1024])
 def test_xpu_quantized_moe_lora_reference(recipe, mapped_experts, dtype, packed, activation_name, hidden):
     """LoRA must follow token routes, gate/up slices and router weights."""
-    from tests.kernels.moe.utils import make_dummy_moe_config
     from sonar.config import LoRAConfig
     from sonar.lora.layers import LoRAMapping
     from sonar.lora.punica_wrapper.punica_xpu import PunicaWrapperXPU
@@ -1806,6 +1805,7 @@ def test_xpu_quantized_moe_lora_reference(recipe, mapped_experts, dtype, packed,
         XPUExpertsFp8,
         XPUExpertsWNA16,
     )
+    from tests.kernels.moe.utils import make_dummy_moe_config
 
     activation = MoEActivation[activation_name]
     interleaved = activation == MoEActivation.SWIGLUOAI

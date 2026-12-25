@@ -90,7 +90,7 @@ class GateLinear(ReplicatedLinear):
     ):
         is_hopper = current_platform.is_device_capability((9, 0))
         is_blackwell = current_platform.is_device_capability_family(100)
-        is_sm120 = current_platform.is_cuda() and (current_platform.is_device_capability_family(120))
+        is_sm120 = current_platform.is_cuda() and current_platform.is_device_capability_family(120)
         cdna_version = 0
         if current_platform.is_rocm():
             from sonar.platforms.rocm import get_cdna_version
@@ -100,8 +100,10 @@ class GateLinear(ReplicatedLinear):
         can_use_specialized_kernels = (
             current_platform.is_cuda() and (is_hopper or is_blackwell) and not bias and not batch_invariant
         )
-        # Tier 1 is also tuned for SM120; the other specialized tiers are not.
-        can_use_ll_bf16 = current_platform.is_cuda() and is_sm120 and not bias and not batch_invariant
+        # Low-latency BF16 is tuned for SM120, not all SM12x devices.
+        can_use_ll_bf16 = (
+            is_sm120 and current_platform.is_device_capability((12, 0)) and not bias and not batch_invariant
+        )
 
         # If fp32 compute is required and no specialized kernel is available,
         # store weights in fp32 so the fallback linear path computes in fp32.
@@ -130,6 +132,7 @@ class GateLinear(ReplicatedLinear):
 
         self.allow_specialized_router_gemm = can_use_specialized_kernels
         self.allow_ll_bf16_router_gemm = can_use_ll_bf16
+        self._sm120_ll_fp32w_router = is_sm120 and self.is_unquantized and not bias and not batch_invariant
 
         # fp32 specialized kernel eligibility (exact dims, fp32 weight)
         fp32_router_gemm_available = hasattr(torch.ops, "_C") and hasattr(torch.ops._C, "fp32_router_gemm")
@@ -206,9 +209,20 @@ class GateLinear(ReplicatedLinear):
         # SM90+ required because:
         # 1. PDL support. Both dot-product and split-K kernels.
         # 2. Thread Block Clusters. Split-K kernel for cross-CTA reduction.
-        # SM120 has both and is tuned for ll_bf16_gemm only.
+        # SM12x supports ll_fp32w_gemm (dot-product only, no clusters) for any
+        # fp32-weight router shape up to SM120_LL_FP32W_MAX_TOKENS (bf16/fp16)
+        # and SM120_LL_FP32W_FP32_MAX_TOKENS (fp32).
         self.allow_ll_bf16_gemm = False
         self.allow_ll_fp32w_gemm = False
+        self._ll_fp32w_max_tokens = self.LL_FP32W_MAX_TOKENS
+        self._ll_fp32w_fp32_max_tokens = self.LL_FP32W_MAX_TOKENS
+        if self._sm120_ll_fp32w_router:
+            if not any(
+                "LL_FP32W_MAX_TOKENS" in cls.__dict__
+                for cls in type(self).__mro__[: type(self).__mro__.index(GateLinear)]
+            ):
+                self._ll_fp32w_max_tokens = self.SM120_LL_FP32W_MAX_TOKENS
+            self._ll_fp32w_fp32_max_tokens = min(self._ll_fp32w_max_tokens, self.SM120_LL_FP32W_FP32_MAX_TOKENS)
         self._update_cutedsl_gemm_eligibility()
         if self.allow_bf16x3_router_gemm and is_hopper:
             self._register_sm90_bf16x3_warmup()
@@ -222,7 +236,7 @@ class GateLinear(ReplicatedLinear):
             self.allow_ll_bf16_gemm = (
                 is_ll_bf16_gemm_available() and self.weight.dtype == torch.bfloat16 and self.out_dtype == torch.float32
             )
-        if self.allow_specialized_router_gemm:
+        if self.allow_specialized_router_gemm or self._sm120_ll_fp32w_router:
             from sonar.model_executor.kernels.linear.cute_dsl.ll_fp32w import (
                 is_available as is_ll_fp32w_gemm_available,
             )

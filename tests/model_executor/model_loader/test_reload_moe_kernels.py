@@ -8,7 +8,7 @@ import pytest
 import torch
 
 from sonar.platforms import current_platform
-from tests.models.utils import check_logprobs_close
+
 
 PROMPTS = [
     "The capital of France is",
@@ -62,7 +62,9 @@ def _model_tensor_ptrs(worker) -> dict[str, int]:
         ("RedHatAI/Qwen3-30B-A3B-NVFP4", "flashinfer_cutedsl"),
     ],
 )
-def test_reload_keeps_moe_output(model: str, moe_backend: str, sonar_runner, monkeypatch) -> None:
+def test_reload_keeps_moe_output(
+    model: str, moe_backend: str, sonar_runner, monkeypatch
+) -> None:
     monkeypatch.setenv("SONAR_RELOAD_MODE", "direct")
     monkeypatch.setenv("SONAR_ALLOW_INSECURE_SERIALIZATION", "1")
     with sonar_runner(

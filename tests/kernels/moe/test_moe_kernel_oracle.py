@@ -121,6 +121,7 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
 )
 from sonar.platforms import current_platform
 from sonar.utils.argparse_utils import FlexibleArgumentParser
+from tests.kernels.moe.utils import make_dummy_moe_config
 
 # oracle -> (select call, backend mapper, explicit runner backend, name used in
 # the "moe_backend=... is not supported for <name> MoE" error).

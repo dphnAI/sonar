@@ -283,10 +283,6 @@ class _TrtLlmLoRAExpertsBase(LoRAExpertsMixin, mk.FusedMoEExpertsModular):
             )
             return
 
-        # ---- 1) W13 LoRA delta -> gemm1_lora_delta (bf16, [T, top_k, 2I]) ----
-        gemm1_lora_delta = None
-        w13_meta = (None, None, None, None)
-
         # zeros (not empty): under EP the punica expand kernel only writes
         # slots whose expert is local to this rank; the kernel skips the rest.
         gemm1_lora_delta = torch.zeros(

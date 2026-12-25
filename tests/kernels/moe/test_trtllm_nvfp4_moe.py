@@ -3,8 +3,8 @@
 """Tests for the FlashInfer TRTLLM NvFP4 MoE backend
 (`TrtLlmNvFp4ExpertsModular`).
 
-Covers the activations the wrapper claims to support — SiLU, RELU^2 (non-gated),
-and GELU — including a Gemma4-shaped case (128 experts, top-k 8,
+Covers the activations the wrapper claims to support - SiLU, RELU^2 (non-gated),
+and GELU - including a Gemma4-shaped case (128 experts, top-k 8,
 intermediate_size 704) that exercises the non-256-aligned padding path.
 """
 
@@ -219,7 +219,7 @@ def test_trtllm_fp4_moe_no_graph(
             per_act_token_quant=False,
             make_gate=is_gated_act,
             # The TRT-LLM FP4 MoE kernel rejects swizzled (padded) activation
-            # scales — its numel-based vec_size check requires numel == M*K/16.
+            # scales - its numel-based vec_size check requires numel == M*K/16.
             # Match what oracle/nvfp4.py does for this backend.
             is_scale_swizzled=False,
         )

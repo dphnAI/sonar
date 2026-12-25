@@ -47,8 +47,6 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
 if TYPE_CHECKING:
     from sonar.model_executor.layers.fused_moe.routed_experts import RoutedExperts
 
-    pass
-
 
 _supported_weight_quant_schemes: frozenset[QuantKey] = frozenset((kNvfp4Static, kMxfp4Static, kFp8Static128BlockSym))
 

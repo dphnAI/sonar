@@ -149,6 +149,46 @@ def test_fp8_workspace_shape(workspace_dtype, num_columns):
     assert allocated_bytes - required_bytes < num_rows * workspace_dtype.itemsize
 
 
+@pytest.mark.parametrize("fp4", [False, True])
+@pytest.mark.parametrize("scale_format", ["FLOAT32", "FLOAT32_CEIL_UE8M0", "UE8M0"])
+def test_generic_activation_preserves_scale_oracle(monkeypatch, fp4, scale_format):
+    from types import SimpleNamespace
+
+    from sonar.model_executor.layers.fused_moe.experts.deep_gemm_moe import (
+        DeepGemmExperts,
+        DeepGemmFP4Experts,
+    )
+    from sonar.model_executor.layers.quantization.utils import fp8_utils
+    from sonar.utils.deep_gemm import DeepGemmQuantScaleFMT
+
+    fmt = DeepGemmQuantScaleFMT[scale_format]
+    monkeypatch.setattr(DeepGemmQuantScaleFMT, "_oracle_cache", fmt, raising=False)
+    monkeypatch.setattr(fp8_utils, "is_deep_gemm_e8m0_used", lambda: True)
+    experts_cls = DeepGemmFP4Experts if fp4 else DeepGemmExperts
+    experts = object.__new__(experts_cls)
+    experts.quant_config = SimpleNamespace(block_shape=[128, 128])
+    experts.activation_config = None
+    x = torch.randn((32, 512), device="cuda", dtype=torch.bfloat16)
+    activation = MoEActivation.GELU
+    activated = torch.empty((32, 256), device=x.device, dtype=x.dtype)
+    experts.activation(activation, activated, x)
+    output = torch.empty_like(activated, dtype=torch.float8_e4m3fn)
+    actual, actual_scales = experts._act_mul_quant(x, output, activation)
+    if fmt == DeepGemmQuantScaleFMT.UE8M0:
+        expected, expected_scales = fp8_utils.per_token_group_quant_fp8_packed_for_deepgemm(
+            activated, 128, use_ue8m0=True
+        )
+    else:
+        expected, expected_scales = fp8_utils.per_token_group_quant_fp8(
+            activated,
+            128,
+            column_major_scales=True,
+            use_ue8m0=fmt == DeepGemmQuantScaleFMT.FLOAT32_CEIL_UE8M0,
+        )
+    torch.testing.assert_close(actual.float(), expected.float(), atol=0, rtol=0)
+    torch.testing.assert_close(actual_scales, expected_scales, atol=0, rtol=0)
+
+
 @pytest.mark.skipif(not is_deep_gemm_supported(), reason="Requires deep_gemm kernels")
 def test_deepgemm_moe_permute_initializes_padding_scales(workspace_init):
     hidden_states = torch.randn(2, 128, device="cuda", dtype=torch.bfloat16)
@@ -491,19 +531,19 @@ def make_mxfp4_weights(
     """Generate (w1, w2) expert weights in MXFP4 packed format with float32 scales,
     plus BF16 reference weights for validation.
 
-      w1 shape: (E, 2N, K//2) uint8    — packed FP4
-      w2 shape: (E, K, N//2)  uint8    — packed FP4
-      w1_s shape: (E, 2N, K//32) float32  — per-row block-32 scales
-      w2_s shape: (E, K, N//32)  float32  — per-row block-32 scales
-      w1_bf16: (E, 2N, K)   — original BF16 for reference
-      w2_bf16: (E, K, N)    — original BF16 for reference
+      w1 shape: (E, 2N, K//2) uint8    - packed FP4
+      w2 shape: (E, K, N//2)  uint8    - packed FP4
+      w1_s shape: (E, 2N, K//32) float32  - per-row block-32 scales
+      w2_s shape: (E, K, N//32)  float32  - per-row block-32 scales
+      w1_bf16: (E, 2N, K)   - original BF16 for reference
+      w2_bf16: (E, K, N)    - original BF16 for reference
     """
     from deep_gemm.utils.math import per_token_cast_to_fp4
 
     dtype = torch.bfloat16
     gran_k = 32  # MXFP4 block size
 
-    # bf16 reference weights — scale by 1/sqrt(dim) for numerical stability
+    # bf16 reference weights - scale by 1/sqrt(dim) for numerical stability
     w1_bf16 = torch.randn(e, 2 * n, k, device="cuda", dtype=dtype) * (k**-0.5)
     w2_bf16 = torch.randn(e, k, n, device="cuda", dtype=dtype) * (n**-0.5)
 
@@ -827,7 +867,7 @@ def _make_decode_meta(m: int, device: torch.device) -> mk.ExpertTokensMetadata:
 
     Exact per-expert counts are not synced in that mode, so both
     expert_num_tokens fields are None and M_sum falls back to the worst-case
-    bound — which is what makes the padding this suite poisons appear.
+    bound - which is what makes the padding this suite poisons appear.
     psum_recv_per_rank is unread by the DeepGEMM path but is populated here to
     match what the real dispatch emits.
     """

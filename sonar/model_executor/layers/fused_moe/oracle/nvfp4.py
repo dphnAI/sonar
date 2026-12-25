@@ -363,9 +363,6 @@ def convert_to_nvfp4_moe_kernel_format(
             w2_scale_2=w2_scale_2,
             a2_scale=a2_scale,
             is_act_and_mul=is_act_and_mul,
-            # Direct reload writes checkpoint half order at the original
-            # address. Normalize on each load, before the provider sees it.
-            reorder_w13=True,
         )
     elif nvfp4_backend == NvFp4MoeBackend.FLASHINFER_CUTEDSL:
         (
@@ -467,26 +464,6 @@ def convert_to_nvfp4_moe_kernel_format(
         w2 = layer.w2_weight
         w2_scale = layer.w2_weight_scale
         w2_scale_2 = getattr(layer, "w2_weight_scale_2", None)
-    elif nvfp4_backend == NvFp4MoeBackend.MARLIN:
-        a13_scale = None
-        a2_scale = None
-        (
-            w13,
-            w13_scale,
-            w13_scale_2,
-            w2,
-            w2_scale,
-            w2_scale_2,
-        ) = prepare_nvfp4_moe_layer_for_marlin(
-            layer=layer,
-            w13=w13,
-            w13_scale=w13_scale,
-            w13_scale_2=w13_scale_2,
-            w2=w2,
-            w2_scale=w2_scale,
-            w2_scale_2=w2_scale_2,
-            is_act_and_mul=is_act_and_mul,
-        )
     elif nvfp4_backend == NvFp4MoeBackend.EMULATION:
         # Move the E2M1 lookup table to the device now, because
         # `.to(device)` is not allowed during CUDA graph capture.

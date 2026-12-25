@@ -205,7 +205,9 @@ class MoeWNA16Config(QuantizationConfig):
             # Honour the checkpoint's exclusions the way AutoGPTQ does.
             dynamic = self.full_config.get("dynamic") or {}
             if match_dynamic_override(dynamic, layer_name=prefix) is False or (
-                not is_moe_layer_gptq_quantized(prefix, self.full_config.get("modules_in_block_to_quantize") or [])
+                not is_moe_layer_gptq_quantized(
+                    prefix, self.full_config.get("modules_in_block_to_quantize") or []
+                )
             ):
                 return UnquantizedFusedMoEMethod(layer.moe_config)
             return MoeWNA16Method(self, layer.moe_config)
@@ -485,6 +487,7 @@ class MoeWNA16Method(FusedMoEMethodBase):
         x: torch.Tensor,
         router_logits: torch.Tensor,
         input_ids: torch.Tensor | None = None,
+        x_scale: torch.Tensor | None = None,
     ) -> torch.Tensor:
         assert self.is_monolithic
         assert self.moe_kernel is not None
@@ -502,6 +505,7 @@ class MoeWNA16Method(FusedMoEMethodBase):
             e_score_correction_bias=layer.e_score_correction_bias,
             routed_scaling_factor=layer.routed_scaling_factor,
             routing_sink=layer.routing_sink,
+            a1q_scale=x_scale,
         )
 
     @staticmethod

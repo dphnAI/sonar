@@ -609,6 +609,20 @@ class TestLoadWeightsExpertMapping:
                 for call in calls:
                     torch.testing.assert_close(call[3], weight, rtol=0, atol=0)
 
+    @pytest.mark.parametrize("expert_id", [1, 999])
+    def test_rank3_per_expert_metadata_is_not_a_fused_checkpoint(self, expert_id):
+        trellis = torch.arange(24).reshape(2, 3, 4)
+        calls = self._load(
+            self._mapping(),
+            [(f"{expert_id}.gate_proj.trellis", trellis)],
+            suffix="trellis",
+        )
+        if expert_id == 999:
+            assert calls == []
+        else:
+            assert [call[:3] for call in calls] == [("w13_trellis", "w1", expert_id)]
+            torch.testing.assert_close(calls[0][3], trellis, atol=0, rtol=0)
+
     @pytest.mark.parametrize(
         "projs,fused_name,lora_prefix",
         [

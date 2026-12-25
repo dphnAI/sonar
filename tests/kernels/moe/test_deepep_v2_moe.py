@@ -15,8 +15,6 @@ import pytest
 import torch.distributed
 
 import sonar.model_executor.layers.fused_moe.modular_kernel as mk
-from tests.kernels.moe.utils import make_dummy_moe_config
-from tests.kernels.utils import torch_experts
 from sonar.config import CUDAGraphMode, SonarConfig, set_current_sonar_config
 from sonar.forward_context import set_forward_context
 from sonar.model_executor.layers.fused_moe.activation import MoEActivation
@@ -66,6 +64,7 @@ class TestConfig:
 class TestTensors:
     rank_tokens: torch.Tensor
     rank_token_scales: torch.Tensor | None
+    intermediate_scales: torch.Tensor | None
     topk: torch.Tensor
     topk_weights: torch.Tensor
     config: TestConfig
@@ -75,6 +74,12 @@ class TestTensors:
         assert config.dtype in [torch.bfloat16, torch.float8_e4m3fn]
         token_dtype = torch.bfloat16 if config.dtype == torch.float8_e4m3fn else config.dtype
         rank_tokens = torch.randn((config.m, config.k), device="cuda", dtype=token_dtype) / 10
+        if config.dtype == torch.float8_e4m3fn:
+            rank_token_scales = torch.tensor(1 / 448, device="cuda")
+            intermediate_scales = torch.tensor(8 / 448, device="cuda")
+        else:
+            rank_token_scales = None
+            intermediate_scales = None
 
         topk = torch.stack(
             [torch.randperm(config.num_experts, device="cuda")[: config.topk] for _ in range(config.m)]
@@ -82,7 +87,8 @@ class TestTensors:
         topk_weights = torch.randn(topk.shape, dtype=torch.float32, device="cuda")
         return TestTensors(
             rank_tokens=rank_tokens,
-            rank_token_scales=None,
+            rank_token_scales=rank_token_scales,
+            intermediate_scales=intermediate_scales,
             topk=topk,
             topk_weights=topk_weights,
             config=config,
@@ -114,6 +120,11 @@ EXPERTS_BACKENDS = [
 
 def _dtype_to_backend(dtype: torch.dtype) -> str:
     return "trtllm_fp8" if dtype == torch.float8_e4m3fn else "flashinfer_trtllm"
+
+
+def _scaled_tolerances(reference: torch.Tensor, frac: float) -> tuple[float, float]:
+    """Scale the absolute noise allowance to the reference signal, as upstream."""
+    return frac * reference.std().item(), 6e-2
 
 
 def _make_experts(
@@ -212,10 +223,9 @@ def _make_experts(
             moe_config=moe_config,
             quant_config=FUSED_MOE_UNQUANTIZED_CONFIG,
         )
-        atol, rtol = 6e-2, 6e-2
+        atol, rtol = _scaled_tolerances(torch_combined, 0.15)
         return fused_experts, w1_ep, w2_ep, torch_combined, atol, rtol
 
-    from tests.kernels.moe.test_moe_layer import _quantize_fp8_halves
     from sonar.model_executor.layers.fused_moe.experts.deep_gemm_moe import (
         DeepGemmExperts,
     )
@@ -279,7 +289,7 @@ def _make_experts(
             w2_scale=w2_scale_ep,
         ),
     )
-    atol, rtol = 6e-2, 6e-2
+    atol, rtol = _scaled_tolerances(torch_combined, 0.6)
     return fused_experts, w1_ep, w2_ep, torch_combined, atol, rtol
 
 
@@ -346,7 +356,8 @@ def _deep_ep_v2_moe(
         initialize_model_parallel(tensor_model_parallel_size=1)
 
         moe_config = make_dummy_moe_config(
-            num_experts=num_local_experts,
+            num_experts=config.num_experts,
+            num_local_experts=num_local_experts,
             experts_per_token=config.topk,
             hidden_dim=hidden_size,
             intermediate_size=config.n,

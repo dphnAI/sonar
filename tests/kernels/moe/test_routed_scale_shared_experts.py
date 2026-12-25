@@ -108,7 +108,7 @@ def test_routed_scale_mode_scales_output():
 def _mha_moe_config():
     from transformers import DeepseekV2Config
 
-    return DeepseekV2Config(
+    common = dict(
         hidden_size=HIDDEN_SIZE,
         intermediate_size=INTERMEDIATE_SIZE,
         moe_intermediate_size=INTERMEDIATE_SIZE,
@@ -126,12 +126,12 @@ def _mha_moe_config():
         first_k_dense_replace=0,
         torch_dtype=torch.float16,
     )
+    return DeepseekV2Config(**common)
 
 
 @override_parallel_groups(SingleRankGroup())
 def test_mha_decoder_layer_does_not_divide_shared_output(tmp_path, workspace_init):
-    """MHA DeepseekV2 decoder layers skip the FP16 compensation, so their
-    MoE must scale the routed output instead of dividing the shared output."""
+    """MHA DeepseekV2 skips FP16 compensation, so its MoE scales routed output."""
     from sonar.config import ModelConfig
     from sonar.model_executor.models.deepseek_v2 import DeepseekV2DecoderLayer
 
@@ -145,6 +145,8 @@ def test_mha_decoder_layer_does_not_divide_shared_output(tmp_path, workspace_ini
     )
     sonar_config = SonarConfig(model_config=model_config)
     with set_current_sonar_config(sonar_config):
-        layer = DeepseekV2DecoderLayer(sonar_config=sonar_config, prefix="model.layers.0", config=config)
+        layer = DeepseekV2DecoderLayer(
+            sonar_config=sonar_config, prefix="model.layers.0", config=config
+        )
     assert layer.use_mha
     assert layer.mlp.experts.routed_scale_mode is RoutedScaleMode.OUTPUT

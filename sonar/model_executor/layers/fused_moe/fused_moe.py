@@ -534,7 +534,6 @@ def fused_moe_kernel(
         if not USE_TMA_A:
             a_ptrs = a_ptr + (offs_token[:, None] // top_k * stride_am + offs_k[None, :] * stride_ak)
         b_ptrs = b_ptr + off_experts * stride_be + (offs_k[:, None] * stride_bk + offs_bn[None, :] * stride_bn)
-
     if use_int8_w8a16:
         b_scale_ptrs = b_scale_ptr + off_experts * stride_bse + offs_bn[None, :] * stride_bsn
         b_scale = tl.load(b_scale_ptrs)
@@ -1005,7 +1004,8 @@ def invoke_fused_moe_triton_kernel(
     use_td = resolve_moe_use_td() and not is_quantized
     if use_td:
         # The TD path builds a tensor descriptor inside the kernel, which
-        # requires a PyTorch-backed scratch allocator to be registered.
+        # requires a PyTorch-backed scratch allocator to be registered
+        # (Triton raises "no allocator was set" otherwise on CUDA).
         set_triton_allocator(A.device)
 
     if use_fp8_w8a8 or use_int8_w8a8:
@@ -1073,10 +1073,14 @@ def invoke_fused_moe_triton_kernel(
     if use_tma_a:
         a_desc = TensorDescriptor.from_tensor(A, [config["BLOCK_SIZE_M"], BLOCK_SIZE_K])
     if use_td and A.size(1) % BLOCK_SIZE_K != 0:
+        # TD gather/load feeding tl.dot with a non-block-aligned K
+        # miscompiles (~74% of output elements wrong) on real HW;
+        # this is a compiler-codegen issue, not a Python-maskable
+        # boundary gap. Fall back to the pointer-arith path.
         logger.warning_once(
             "Disabling SONAR_TRITON_USE_TD for this MoE launch: K=%d is not "
-            "a multiple of BLOCK_SIZE_K=%d, which triggers a known Triton "
-            "tensor-descriptor + tl.dot miscompilation.",
+            "a multiple of BLOCK_SIZE_K=%d, which triggers a known "
+            "Triton tensor-descriptor + tl.dot miscompilation.",
             A.size(1),
             BLOCK_SIZE_K,
         )
@@ -1573,14 +1577,6 @@ def get_default_config(
         # moe wna16 kernels
         # only set BLOCK_SIZE_M
         # BLOCK_SIZE_N and BLOCK_SIZE_K would be set later
-        bit = 4 if dtype == "int4_w4a16" else 8
-        use_moe_wna16_cuda = should_moe_wna16_use_cuda(M * topk, block_shape[1], E, bit)
-        if use_moe_wna16_cuda:
-            config = {
-                "BLOCK_SIZE_M": min(16, next_power_of_2(M)),
-                "GROUP_SIZE_M": 1,
-                "SPLIT_K": 1,
-            }
         bit = 4 if dtype == "int4_w4a16" else 8
         use_moe_wna16_cuda = should_moe_wna16_use_cuda(M * topk, block_shape[1], E, bit)
         if use_moe_wna16_cuda:

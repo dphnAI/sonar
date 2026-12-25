@@ -13,7 +13,12 @@ import sonar.model_executor.layers.fused_moe.modular_kernel as mk
 import sonar.model_executor.layers.fused_moe.oracle.mxfp4 as mxfp4_oracle
 import sonar.model_executor.layers.fused_moe.oracle.nvfp4 as nvfp4_oracle
 from sonar import _custom_ops as ops
-from sonar.config import ParallelConfig, SonarConfig, set_current_sonar_config
+from sonar.config import (
+    KernelConfig,
+    ParallelConfig,
+    SonarConfig,
+    set_current_sonar_config,
+)
 from sonar.model_executor.layers.fused_moe import b12x_fused_decode, fused_topk
 from sonar.model_executor.layers.fused_moe.activation import MoEActivation
 from sonar.model_executor.layers.fused_moe.all2all_utils import (
@@ -188,6 +193,7 @@ def _make_b12x_moe_kernel(
     swiglu_alpha: float = 1.0,
     swiglu_beta: float = 0.0,
     max_num_tokens: int = 512,
+    csf_scales: bool = False,
 ) -> mk.FusedMoEKernel:
     num_experts = w1.shape[0]
     moe_config = make_dummy_moe_config(
@@ -209,7 +215,7 @@ def _make_b12x_moe_kernel(
     moe_config.swiglu_limit = swiglu_limit
     moe_config.swiglu_alpha = swiglu_alpha
     moe_config.swiglu_beta = swiglu_beta
-    experts = B12xExperts(moe_config, quant_config)
+    experts = B12xExperts(moe_config, quant_config, csf_scales=csf_scales)
     if layer is None:
         layer = torch.nn.Module()
     layer.activation = activation
@@ -229,8 +235,6 @@ def _make_b12x_moe_kernel(
             layer.w13_input_scale = 1.0 / quant_config.a1_gscale
             layer.w2_input_scale = 1.0 / quant_config.a2_gscale
     experts.process_weights_after_loading(layer)
-    if layers is not None:
-        layers.append(layer)
     return mk.FusedMoEKernel(
         maybe_make_prepare_finalize(
             moe=moe_config,
@@ -801,7 +805,9 @@ def test_b12x_nvfp4_force_a16_updates_quant_config(
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="requires CUDA")
-def test_b12x_nvfp4_preparation_pads_each_gated_half() -> None:
+@pytest.mark.parametrize("force_a16", [False, True])
+def test_b12x_nvfp4_preparation_pads_each_gated_half(monkeypatch, force_a16: bool) -> None:
+    monkeypatch.setattr(nvfp4_oracle.envs, "SONAR_B12X_MOE_FP4_FORCE_A16", force_a16)
     device = torch.device("cuda")
     num_experts, hidden_size, intermediate_size = 2, 64, 48
     w13 = torch.ones(
@@ -837,7 +843,9 @@ def test_b12x_nvfp4_preparation_pads_each_gated_half() -> None:
     global_scale = torch.ones(num_experts, device=device)
     input_scale = torch.tensor([[1.0, 2.0], [3.0, 1.0]], device=device)
 
-    prepared = prepare_nvfp4_moe_layer_for_b12x(
+    prepared = nvfp4_oracle.convert_to_nvfp4_moe_kernel_format(
+        NvFp4MoeBackend.B12X,
+        torch.nn.Module(),
         w13,
         w13_scale,
         global_scale,
@@ -856,16 +864,16 @@ def test_b12x_nvfp4_preparation_pads_each_gated_half() -> None:
     assert prepared_w2.shape == (num_experts, hidden_size, 32)
     assert prepared_w2_scale.shape == (num_experts, 128, 4)
     expected_w13 = torch.zeros_like(prepared_w13)
-    expected_w13[:, :intermediate_size] = 0x01
-    expected_w13[:, 64 : 64 + intermediate_size] = 0x22
+    expected_w13[:, :intermediate_size] = 0x22
+    expected_w13[:, 64 : 64 + intermediate_size] = 0x01
     torch.testing.assert_close(prepared_w13, expected_w13, rtol=0, atol=0)
     torch.testing.assert_close(prepared_w2[:, :, : intermediate_size // 2], w2, rtol=0, atol=0)
     assert not prepared_w2[:, :, intermediate_size // 2 :].count_nonzero()
     for expert in range(num_experts):
         scale13 = convert_swizzled_to_linear(prepared_w13_scale[expert], 128, hidden_size, 16).float()
         expected_scale13 = torch.zeros_like(scale13)
-        expected_scale13[:intermediate_size] = 1.0
-        expected_scale13[64 : 64 + intermediate_size] = 2.0
+        expected_scale13[:intermediate_size] = 2.0
+        expected_scale13[64 : 64 + intermediate_size] = 1.0
         torch.testing.assert_close(scale13, expected_scale13, rtol=0, atol=0)
         scale2 = convert_swizzled_to_linear(prepared_w2_scale[expert], 128, 64, 16).float()
         expected_scale2 = torch.zeros_like(scale2)
@@ -873,6 +881,64 @@ def test_b12x_nvfp4_preparation_pads_each_gated_half() -> None:
         torch.testing.assert_close(scale2, expected_scale2, rtol=0, atol=0)
     torch.testing.assert_close(prepared_a13, torch.tensor([2.0, 3.0], device=device))
     torch.testing.assert_close(prepared_a2, torch.tensor([2.0, 3.0], device=device))
+
+
+def test_b12x_moe_uses_minimax_swiglu_parameters() -> None:
+    config = make_dummy_moe_config(
+        hidden_dim=128,
+        intermediate_size=64,
+        activation=MoEActivation.SWIGLUOAI_UNINTERLEAVE,
+    )
+    config.swiglu_limit = 7.0
+    config.swiglu_alpha = 1.702
+    config.swiglu_beta = 1.0
+    experts = B12xExperts(config, _quant_config("mxfp4", None))
+
+    assert experts._swiglu_params(config.activation) == (7.0, 1.702, 1.0)
+
+
+def test_b12x_source_release_preserves_prepared_storage_owner() -> None:
+    layer = torch.nn.Module()
+    for name, shape in (
+        ("w13_weight", (4, 32, 16)),
+        ("w2_weight", (4, 64, 8)),
+        ("w13_weight_scale", (4, 32, 2)),
+        ("w2_weight_scale", (4, 64, 1)),
+    ):
+        layer.register_parameter(
+            name,
+            torch.nn.Parameter(
+                torch.empty(shape, dtype=torch.uint8),
+                requires_grad=False,
+            ),
+        )
+    experts = B12xExperts(
+        make_dummy_moe_config(hidden_dim=128, intermediate_size=64),
+        _quant_config("mxfp4", None),
+    )
+    owner = SimpleNamespace(
+        w1_fp4=layer.w13_weight,
+        w2_fp4=layer.w2_weight,
+        w1_blockscale=layer.w13_weight_scale,
+        w2_blockscale=layer.w2_weight_scale,
+    )
+    experts._prepared_experts = owner
+    owner_tensors = (
+        owner.w1_fp4,
+        owner.w2_fp4,
+        owner.w1_blockscale,
+        owner.w2_blockscale,
+    )
+    owner_ptrs = tuple(tensor.untyped_storage().data_ptr() for tensor in owner_tensors)
+
+    experts._release_source_parameters(layer)
+    experts._release_source_parameters(layer)
+
+    assert layer.w13_weight.numel() == 0
+    assert layer.w2_weight.numel() == 0
+    assert layer.w13_weight_scale.numel() == 0
+    assert layer.w2_weight_scale.numel() == 0
+    assert tuple(tensor.untyped_storage().data_ptr() for tensor in owner_tensors) == owner_ptrs
 
 
 def test_b12x_moe_rejects_router_weight_on_input_for_w4a8() -> None:
@@ -892,7 +958,7 @@ def test_b12x_moe_rejects_router_weight_on_input_for_w4a8() -> None:
         experts.process_weights_after_loading(layer)
 
 
-@dataclass
+@dataclass(slots=True)
 class _B12xMoeCase:
     hidden_states: torch.Tensor
     score: torch.Tensor
@@ -1342,7 +1408,8 @@ def test_b12x_moe_warmup_prepares_each_owner_for_static_decode(workspace_init) -
                 case.activation,
                 case.quant_config,
                 layer=layer,
-                max_num_tokens=8,
+                # Both declared graph sizes exceed the initial capacity.
+                max_num_tokens=4,
             )
             for layer, case in zip(layers, cases)
         ]
@@ -1492,7 +1559,7 @@ def test_b12x_compressed_csf_scales_match_decoded_scales(intermediate_size: int,
     with set_current_sonar_config(SonarConfig(parallel_config=ParallelConfig(pipeline_parallel_size=1))):
         for csf_scales in (False, True):
             prepared = prepare_nvfp4_moe_layer_for_b12x(
-                w13.clone(),
+                w13,
                 w13_scale,
                 alpha,
                 input_scale,
@@ -1501,7 +1568,6 @@ def test_b12x_compressed_csf_scales_match_decoded_scales(intermediate_size: int,
                 alpha,
                 input_scale,
                 is_act_and_mul=True,
-                reorder_w13=True,
             )
             if csf_scales:
                 expected_scales = (prepared[1].clone(), prepared[5].clone())
@@ -1523,12 +1589,13 @@ def test_b12x_compressed_csf_scales_match_decoded_scales(intermediate_size: int,
                 MoEActivation.SILU,
                 quant_config,
                 csf_scales=csf_scales,
+                max_num_tokens=64,
             )
             kernels[csf_scales] = (kernel, prepared[0], prepared[4])
 
         experts = kernels[True][0].fused_experts
         assert isinstance(experts, B12xExperts)
-        csf = experts._prepared()
+        csf = experts._prepared()._impl
         csf.nvfp4_csf.decode_all(csf.w1_blockscale, csf.w2_blockscale)
         for expanded, expected in zip((csf.w1_blockscale, csf.w2_blockscale), expected_scales):
             assert torch.equal(expanded.view(torch.uint8), expected.view(torch.uint8))
@@ -1587,20 +1654,7 @@ def test_b12x_mxfp4_w4a8_prepared_runs(workspace_init, intermediate_size) -> Non
     # is 64 modulo 128, to compact N64 weights; 256 keeps full N128 tiles.
     with set_current_sonar_config(SonarConfig(parallel_config=ParallelConfig(pipeline_parallel_size=1))):
         case = _make_b12x_moe_case("mxfp4", "mxfp8", intermediate_size=intermediate_size)
-        reference = torch_moe(
-            case.hidden_states,
-            case.w1_ref,
-            case.w2_ref,
-            case.score,
-            case.topk,
-            activation=case.activation,
-        )
-        num_experts = case.w1.shape[0]
-        w1_scale, w2_scale = case.quant_config.w1_scale, case.quant_config.w2_scale
-        assert w1_scale is not None and w2_scale is not None
-        w1_orig, w2_orig = case.w1.clone(), case.w2.clone()
-        w1_scale_orig, w2_scale_orig = w1_scale.clone(), w2_scale.clone()
-        layers: list = []
+        layer = torch.nn.Module()
         kernel = _make_b12x_moe_kernel(
             case.hidden_states,
             case.w1,
@@ -1608,42 +1662,46 @@ def test_b12x_mxfp4_w4a8_prepared_runs(workspace_init, intermediate_size) -> Non
             case.topk,
             case.activation,
             case.quant_config,
-            layers,
+            layer=layer,
+            max_num_tokens=64,
         )
-        (layer,) = layers
-        experts = kernel.impl.fused_experts
+        experts = kernel.fused_experts
         assert isinstance(experts, B12xExperts)
         topk_weights, topk_ids, _ = fused_topk(case.hidden_states, case.score, case.topk, renormalize=False)
 
-        def apply() -> torch.Tensor:
-            return kernel.apply(
+        def check_output(weights: _B12xMoeCase) -> None:
+            output = kernel.apply(
                 hidden_states=case.hidden_states,
-                w1=case.w1,
-                w2=case.w2,
+                w1=layer.w13_weight,
+                w2=layer.w2_weight,
                 topk_weights=topk_weights,
                 topk_ids=topk_ids,
                 activation=case.activation,
-                global_num_experts=num_experts,
+                global_num_experts=case.w1.shape[0],
                 expert_map=None,
                 apply_router_weight_on_input=False,
             )
+            reference = torch_moe(
+                case.hidden_states, weights.w1_ref, weights.w2_ref, case.score, case.topk, activation=case.activation
+            )
+            torch.testing.assert_close(output, reference, atol=2e-1, rtol=2e-1)
+            cosine = torch.nn.functional.cosine_similarity(output.flatten().float(), reference.flatten().float(), dim=0)
+            assert cosine > 0.99
 
         experts.warmup_launches(layer, token_counts=(1, 16, 64))
-        outputs = [apply()]
-        assert getattr(experts, "_native_experts", None) is not None
-        # Reload the weights, as a weight update does, and run again.
-        # The first load repacks the weights in place; reload from pristine copies.
-        layer.w13_weight, layer.w2_weight = w1_orig.clone(), w2_orig.clone()
-        layer.w13_weight_scale = w1_scale_orig.clone()
-        layer.w2_weight_scale = w2_scale_orig.clone()
+        check_output(case)
+        prepared = experts._prepared()
+        replacement = _make_b12x_moe_case("mxfp4", "mxfp8", intermediate_size=intermediate_size, seed=23)
+        for name, value in (
+            ("w13_weight", replacement.w1),
+            ("w2_weight", replacement.w2),
+            ("w13_weight_scale", replacement.quant_config.w1_scale),
+            ("w2_weight_scale", replacement.quant_config.w2_scale),
+        ):
+            layer.register_parameter(name, torch.nn.Parameter(value, requires_grad=False))
         experts.process_weights_after_loading(layer)
-        assert getattr(experts, "_native_experts", None) is not None
-        outputs.append(apply())
-
-    for output in outputs:
-        torch.testing.assert_close(output, reference, atol=2e-1, rtol=2e-1)
-        cosine = torch.nn.functional.cosine_similarity(output.flatten().float(), reference.flatten().float(), dim=0)
-        assert cosine > 0.99
+        assert experts._prepared() is prepared
+        check_output(replacement)
 
 
 @pytest.mark.skipif(
@@ -1710,7 +1768,7 @@ def test_b12x_mxfp4_csf_checkpoint_loading_preserves_generation(tmp_path, monkey
                 assert layer.quant_method.mxfp4_backend == Mxfp4MoeBackend.B12X_MXFP4_MXFP8
                 assert layer.w13_weight_scale.numel() == 0
                 assert layer.w2_weight_scale.numel() == 0
-                prepared = layer._b12x_prepared_experts
+                prepared = layer._b12x_prepared_experts._impl
                 inline = intermediate % 128 == 64
                 assert (prepared.mxfp4_csf_inline is not None) == (compressed and inline)
                 assert (prepared.mxfp4_csf is not None) == (compressed and not inline)
@@ -1840,8 +1898,8 @@ def test_b12x_mxfp4_resident_scales_match_plain_scales(intermediate, tokens, top
         resident_experts = kernels[1].fused_experts
         assert isinstance(plain_experts, B12xExperts)
         assert isinstance(resident_experts, B12xExperts)
-        plain = plain_experts._prepared()
-        resident = resident_experts._prepared()
+        plain = plain_experts._prepared()._impl
+        resident = resident_experts._prepared()._impl
         inline = intermediate % 128 == 64
         assert (resident.mxfp4_csf_inline is not None) == inline
         assert layers[1].w13_weight_scale.numel() == layers[1].w2_weight_scale.numel() == 0
@@ -1863,12 +1921,13 @@ def test_b12x_mxfp4_resident_scales_match_plain_scales(intermediate, tokens, top
         with pytest.raises(NotImplementedError, match="reloading"):
             kernels[1].fused_experts.process_weights_after_loading(layers[1])
 
-        resident_experts._plan(tokens=1, topk=topk, activation=MoEActivation.SILU)
+        for experts, layer in zip((plain_experts, resident_experts), layers):
+            experts.warmup_launches(layer, token_counts=(1, 64))
 
         def reject_runtime_preparation(*args, **kwargs):
             pytest.fail("a new live batch tried to prepare kernels during inference")
 
-        monkeypatch.setattr(resident_experts._preparation_session, "prepare", reject_runtime_preparation)
+        monkeypatch.setattr(get_b12x_preparation(), "prepare_default", reject_runtime_preparation)
 
         x = torch.randn(tokens, hidden, device="cuda", dtype=torch.bfloat16)
         ids = torch.arange(tokens * topk, device="cuda", dtype=torch.int32)
@@ -1892,7 +1951,6 @@ def test_b12x_mxfp4_resident_scales_match_plain_scales(intermediate, tokens, top
             if inline:
                 torch.testing.assert_close(csf_out, plain_out, rtol=0, atol=0)
                 return
-            # The plain layer runs the legacy plan/bind path here, not the native one.
             torch.testing.assert_close(csf_out, plain_out, atol=2e-3, rtol=2e-2)
             cosine = torch.nn.functional.cosine_similarity(
                 csf_out.float().flatten(), plain_out.float().flatten(), dim=0

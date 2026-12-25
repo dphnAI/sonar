@@ -190,7 +190,7 @@ def test_wna16_oracle_rejects_incompatible_quant_structures(
 def test_compressed_tensors_nfirst_weights_pass_through_for_triton():
     """CT provides N-first [E, N, K_packed] int32; Triton expects N-first uint8.
 
-    No transpose needed — just a view from int32 to uint8.
+    No transpose needed - just a view from int32 to uint8.
     """
     quant_config = QuantizationArgs(
         num_bits=4,

@@ -45,12 +45,14 @@ from sonar.platforms import current_platform
 from sonar.utils.flashinfer import has_flashinfer
 from sonar.utils.import_utils import has_humming, has_quark
 from sonar.utils.math_utils import next_power_of_2
+from sonar.utils.torch_utils import set_random_seed
 from tests.kernels.moe.utils import (
     check_accuracy,
     check_deferred_moe_finalize,
     make_dummy_moe_config,
 )
 from tests.kernels.utils import torch_moe
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 TRTLLM_GEN_MXFP4_AVAILABLE = current_platform.is_cuda() and current_platform.is_device_capability_family(100)
 
@@ -114,11 +116,11 @@ def enable_pickle(monkeypatch):
 @pytest.mark.parametrize(
     "model_case",
     [
-        ModelCase("sonar/qwen_1.5-moe-a2.7b-mxfp4", tp=2),
-        ModelCase("sonar/deepseek_r1_3_layers_mxfp4", tp=8),
-        ModelCase("sonar/Llama-4-Scout-17B-16E-Instruct-2-layers-mxfp4", tp=1),
-        ModelCase("sonar/Llama-3.1-70B-Instruct-2-layers-mxfp6", tp=1),
-        ModelCase("sonar/Llama-3.1-70B-Instruct-2-layers-mxfp6", tp=4),
+        ModelCase("vllm/qwen_1.5-moe-a2.7b-mxfp4", tp=2),
+        ModelCase("vllm/deepseek_r1_3_layers_mxfp4", tp=8),
+        ModelCase("vllm/Llama-4-Scout-17B-16E-Instruct-2-layers-mxfp4", tp=1),
+        ModelCase("vllm/Llama-3.1-70B-Instruct-2-layers-mxfp6", tp=1),
+        ModelCase("vllm/Llama-3.1-70B-Instruct-2-layers-mxfp6", tp=4),
     ],
 )
 @pytest.mark.skipif(
@@ -155,7 +157,7 @@ def test_mxfp4_loading_and_execution_moe(sonar_runner, model_case: ModelCase):
         #     assert isinstance(layer.mlp.experts.quant_method,
         #                       QuarkOCP_MX_MoEMethod)
 
-        # if model_case.model_id == "sonar/qwen_1.5-moe-a2.7b-mxfp4":
+        # if model_case.model_id == "vllm/qwen_1.5-moe-a2.7b-mxfp4":
         #     llm.apply_model(check_model)
         output = llm.generate_greedy("Today I am in the French Alps and", max_tokens=20)
         assert output
@@ -2945,8 +2947,8 @@ def test_aiter_w4a16_expert_parallel_selection(
 def test_aiter_mxfp4_monolithic_expert_parallel_support(
     monkeypatch: pytest.MonkeyPatch, backend_name: str, use_ep: bool
 ):
-    """Naive EP (no all-to-all) is supported by W4A16, which takes an expert_map;
-    W4A8's global routing cannot index local expert weights."""
+    """Naive EP (no all-to-all) is supported by W4A16 and W4A4, which route over
+    local experts; W4A8's global routing cannot index local expert weights."""
     from sonar.model_executor.layers.fused_moe.activation import MoEActivation
     from sonar.model_executor.layers.fused_moe.config import RoutingMethodType
     from sonar.model_executor.layers.fused_moe.modular_kernel import (
@@ -3035,7 +3037,6 @@ def test_aiter_w4a16_monolithic_data_parallel_support(
     prepare/finalize, so it is supported with and without EP. A dispatching
     all2all, hash routing under DP (`input_ids` are not gathered) and EP with
     SILU on gfx1250 (the a8w4 fallback takes no `expert_map`) are rejected."""
-    from tests.kernels.moe.utils import make_dummy_moe_config
     from sonar.model_executor.layers.fused_moe.activation import MoEActivation
     from sonar.model_executor.layers.fused_moe.config import RoutingMethodType
     from sonar.model_executor.layers.fused_moe.experts.aiter_mxfp4_w4a16_moe import (
@@ -3047,6 +3048,7 @@ def test_aiter_w4a16_monolithic_data_parallel_support(
     from sonar.model_executor.layers.quantization.utils.quant_utils import (
         kMxfp4Static,
     )
+    from tests.kernels.moe.utils import make_dummy_moe_config
 
     experts_cls = AiterW4A16ExpertsMonolithic
     monkeypatch.setattr(experts_cls, "_supports_current_device", lambda: True)
@@ -3626,10 +3628,10 @@ def test_packed_mxfp4_weight_only_backends_execute(
     backend,
 ):
     """Packed checkpoint names reach each backend's real weight format and GEMMs."""
-    from tests.kernels.utils import torch_experts
-    from tests.quantization.reference_mxfp4 import dq_mxfp4_torch
     from sonar.model_executor.layers.fused_moe.oracle.mxfp4 import Mxfp4MoeBackend
     from sonar.model_executor.layers.quantization.mxfp4 import PackedMxfp4MoEMethod
+    from tests.kernels.utils import torch_experts
+    from tests.quantization.reference_mxfp4 import dq_mxfp4_torch
 
     torch.manual_seed(0)
     with torch.device("cuda"):
@@ -3731,13 +3733,13 @@ def test_packed_mxfp4_w4a8_executes_block_fp8(
     packed_mxfp4_quant_config, default_sonar_config, dist_init, workspace_init
 ):
     """A real CT W4A8 layer must execute its declared block-FP8 activation."""
-    from tests.quantization.reference_mxfp4 import dq_mxfp4_torch
     from sonar.model_executor.layers.quantization.compressed_tensors.compressed_tensors_moe.compressed_tensors_moe_w4a8_mxfp4 import (  # noqa: E501
         CompressedTensorsW4A8Mxfp4MoEMethod,
     )
     from sonar.model_executor.layers.quantization.utils.fp8_utils import (
         per_token_group_quant_fp8,
     )
+    from tests.quantization.reference_mxfp4 import dq_mxfp4_torch
 
     def quant_dequant(x):
         q, scale = per_token_group_quant_fp8(x.contiguous(), 128)
@@ -3914,9 +3916,9 @@ def test_ct_w4a8_mxfp4_auto_emulation_on_gfx942(
     strict,
 ):
     """Auto must preserve the supported BF16 emulation path on MI300."""
+    from sonar.model_executor.layers.fused_moe.oracle.mxfp4 import Mxfp4MoeBackend
     from tests.kernels.utils import torch_experts
     from tests.quantization.reference_mxfp4 import dq_mxfp4_torch
-    from sonar.model_executor.layers.fused_moe.oracle.mxfp4 import Mxfp4MoeBackend
 
     monkeypatch.setenv("SONAR_STRICT_QUANT_SCHEME", str(int(strict)))
     if strict:

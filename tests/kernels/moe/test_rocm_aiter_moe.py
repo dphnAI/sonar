@@ -30,15 +30,13 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from tests.kernels.moe.utils import _interleave_gate_up_rows
-from tests.kernels.utils import _assert_deterministic
-from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar._aiter_ops import is_aiter_found_and_supported
 from sonar.platforms import current_platform
 from sonar.platforms.rocm import get_cdna_version, on_gfx942, on_gfx950, on_gfx1250
 from sonar.utils.torch_utils import set_random_seed
 from tests.kernels.moe.utils import _interleave_gate_up_rows
 from tests.kernels.utils import _assert_deterministic
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 pytestmark = pytest.mark.skipif(not current_platform.is_rocm(), reason="ROCm-specific tests")
 
@@ -327,7 +325,6 @@ def _make_aiter_mxfp4_moe_case(
         upcast_from_mxfp,
     )
 
-    from tests.kernels.moe.utils import make_dummy_moe_config
     from sonar.model_executor.layers.fused_moe.activation import MoEActivation
     from sonar.model_executor.layers.fused_moe.experts.rocm_aiter_moe import (
         AiterMxfp4Experts,
@@ -752,7 +749,7 @@ def test_aiter_moe_a4w4_dsv4_rejects_unvalidated_model_type(
     """Forcing a4w4 on a model type this flag hasn't been GSM8K/AgentX
     validated for must raise: it also flips the MXFP4 weight-shuffle layout
     (ATOM SEPARATED vs INTERLEAVE), which silently produces garbled output
-    on the wrong model rather than just being a slower path — the same bug
+    on the wrong model rather than just being a slower path - the same bug
     class vllm-project/vllm#58819's own second commit fixed for DeepSeek
     V4.1 itself."""
     import types
@@ -871,7 +868,6 @@ def test_aiter_mxfp4_w4a16_intermediate_pad_reaching_aiter(
     activation: str, biased: bool, expected_pad: int, use_mxfp8: bool
 ):
     """Check the intermediate pad and activation dtype passed to AITER."""
-    from tests.kernels.moe.utils import make_dummy_moe_config
     from sonar._aiter_ops import rocm_aiter_ops
     from sonar.model_executor.layers.fused_moe.activation import MoEActivation
     from sonar.model_executor.layers.fused_moe.config import (
@@ -882,6 +878,7 @@ def test_aiter_mxfp4_w4a16_intermediate_pad_reaching_aiter(
         AiterMxfp4Mxfp8Experts,
     )
     from sonar.model_executor.layers.quantization.utils.quant_utils import kMxfp8Dynamic
+    from tests.kernels.moe.utils import make_dummy_moe_config
 
     _assert_aiter_supported()
     num_experts, hidden_dim, padded, unpadded = 4, 256, 640, 576
@@ -1127,13 +1124,13 @@ def test_aiter_int4_experts_situ_fails_closed(
 def test_aiter_int4_experts_reject_router_weight_on_input():
     """The a16wi4 kernels drop doweight_stage1 and scale the output by an
     uninitialized buffer, so the experts raise before calling AITER."""
-    from tests.kernels.moe.utils import make_dummy_moe_config
     from sonar._aiter_ops import rocm_aiter_ops
     from sonar.model_executor.layers.fused_moe.activation import MoEActivation
     from sonar.model_executor.layers.fused_moe.config import (
         int4_w4a16_moe_quant_config,
     )
     from sonar.model_executor.layers.fused_moe.experts import rocm_aiter_moe
+    from tests.kernels.moe.utils import make_dummy_moe_config
 
     num_experts, hidden_dim, intermediate_dim, num_tokens = 4, 256, 128, 8
     experts = rocm_aiter_moe.AiterInt4Experts(
@@ -1238,7 +1235,6 @@ def test_aiter_triton_mxfp4_mxfp8_reduce_matches_post_gemm2_hook(default_sonar_c
     """Without a `post_gemm2_hook`, AiterTritonMxfp4Mxfp8Experts reduces over
     top-k itself, skipping other ranks' experts, to what a hook reduces from the
     unweighted rows it is handed instead."""
-    from tests.kernels.moe.utils import make_dummy_moe_config
     from sonar.model_executor.layers.fused_moe.activation import MoEActivation
     from sonar.model_executor.layers.fused_moe.config import (
         mxfp4_mxfp8_moe_quant_config,
@@ -1246,6 +1242,7 @@ def test_aiter_triton_mxfp4_mxfp8_reduce_matches_post_gemm2_hook(default_sonar_c
     from sonar.model_executor.layers.fused_moe.experts.aiter_mxfp4_w4a8_moe import (
         AiterTritonMxfp4Mxfp8Experts,
     )
+    from tests.kernels.moe.utils import make_dummy_moe_config
 
     _assert_aiter_supported()
     set_random_seed(0)
@@ -1335,7 +1332,6 @@ def test_aiter_triton_mxfp4_mxfp8_reduce_matches_post_gemm2_hook(default_sonar_c
 def test_aiter_mxfp4_relu2_selects_bf16_activations(monkeypatch):
     from dataclasses import replace
 
-    from tests.kernels.moe.utils import make_dummy_moe_config
     from sonar._aiter_ops import rocm_aiter_ops
     from sonar.model_executor.layers.fused_moe.activation import MoEActivation
     from sonar.model_executor.layers.fused_moe.experts.rocm_aiter_moe import (
@@ -1343,6 +1339,7 @@ def test_aiter_mxfp4_relu2_selects_bf16_activations(monkeypatch):
         AiterMxfp4Mxfp8Experts,
     )
     from sonar.model_executor.layers.quantization.utils.quant_utils import kMxfp4Static
+    from tests.kernels.moe.utils import make_dummy_moe_config
 
     _assert_aiter_supported()
     monkeypatch.setenv("SONAR_ROCM_USE_AITER", "1")
@@ -1909,12 +1906,12 @@ CLAMP_LIMIT = 10.0
 
 def _make_fp8_clamp_moe(scale: str, swiglu_limit: float | None, layer_idx: int = 0) -> Any:
     """A real MoE layer whose FP8 experts use `scale` weight scales."""
-    from tests.quantization.utils import quant_config_args
     from sonar.model_executor.layers.fused_moe import FusedMoEFactory
     from sonar.model_executor.layers.quantization.fp8 import Fp8Config
     from sonar.model_executor.layers.quantization.online.base import (
         OnlineQuantizationConfig,
     )
+    from tests.quantization.utils import quant_config_args
 
     quant_config: Any
     if scale == "block":
@@ -2001,10 +1998,10 @@ def test_aiter_env_fp8_moe_applies_swiglu_limit(
     """With `SONAR_ROCM_USE_AITER=1`, FP8 experts match the clamped reference
     whichever AITER is installed: on AITER if it applies `swiglu_limit`, on
     another backend if it would drop it. Dropping the clamp costs ~290%."""
-    from tests.kernels.moe.utils import make_test_weights
     from sonar._aiter_ops import rocm_aiter_ops
     from sonar.forward_context import set_forward_context
     from sonar.model_executor.layers.fused_moe.oracle.fp8 import Fp8MoeBackend
+    from tests.kernels.moe.utils import make_test_weights
 
     _enable_aiter_by_global_toggle(monkeypatch)
     torch.set_default_device("cuda")

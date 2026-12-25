@@ -127,7 +127,7 @@ class FusedMoEWithLoRA(BaseLayerWithLoRA):
 
     def _init_lora_stream_context(self) -> None:
         self._lora_stream: torch.cuda.Stream | None = None
-        self._events: tuple[torch.cuda.Event, ...] | None = None
+        self._events: tuple[torch.Event, ...] | None = None
         if not current_platform.is_cuda_alike():
             return
         self._lora_stream = _get_lora_aux_cuda_stream()
@@ -248,8 +248,8 @@ class FusedMoEWithLoRA(BaseLayerWithLoRA):
             assert not moe_config.moe_parallel_config.is_sequence_parallel
 
     def _verify_lora_config(self, lora_config: LoRAConfig) -> None:
-        # EP and fully_sharded LoRA both partition along the same TP group —
-        # EP on the expert dim, fully_sharded on the LoRA rank dim — with
+        # EP and fully_sharded LoRA both partition along the same TP group -
+        # EP on the expert dim, fully_sharded on the LoRA rank dim - with
         # mutually contradictory assumptions about which rank holds which
         # expert's rank-shard.
         assert not (self.use_ep and lora_config.fully_sharded_loras), (

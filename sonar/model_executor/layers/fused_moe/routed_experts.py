@@ -764,43 +764,6 @@ class RoutedExperts(PluggableLayer):
         # based on the shard id. This will be whatever
         # dimension intermediate_size_per_partition is used.
         SHARD_ID_TO_SHARDED_DIM = {"w1": 0, "w2": 1, "w3": 0}
-        # Case for BitsAndBytes
-        use_bitsandbytes_4bit = getattr(param, "use_bitsandbytes_4bit", False)
-        if use_bitsandbytes_4bit:
-            shard_dim = 0
-
-            expert_data = param.data[expert_id]
-            if shard_id == "w2":
-                # BnB params are stored as flat packed tensors (e.g.
-                # (packed_size, 1)), not in the logical weight layout.
-                # Narrowing packed data for hidden-dim padding is not
-                # meaningful, so require an exact shape match.
-                if expert_data.shape != loaded_weight.shape:
-                    raise ValueError(
-                        "BitsAndBytes quantization with padded hidden_size "
-                        "(e.g., from DeepEP) is not supported. "
-                        f"Parameter shape {tuple(expert_data.shape)} != "
-                        f"checkpoint shape {tuple(loaded_weight.shape)}"
-                    )
-                copy_weight_(expert_data, loaded_weight)
-            elif shard_id in ("w1", "w3"):
-                # BnB stores weights as flat packed tensors.  _load_w13 is
-                # still used to split the w1/w3 portions along shard_dim.
-                # _narrow_expert_data_for_padding will be a no-op since
-                # packed sizes should already match; if DeepEP padding
-                # causes a mismatch the copy_() will fail with a clear
-                # shape error.
-                full_load = True
-                self._load_w13(
-                    shard_id=shard_id,
-                    shard_dim=shard_dim,
-                    loaded_weight=loaded_weight,
-                    expert_data=expert_data,
-                    tp_rank=self.moe_config.tp_rank,
-                    load_full=full_load,
-                )
-            return True if return_success else None
-
         shard_dim = SHARD_ID_TO_SHARDED_DIM[shard_id]
         if is_transposed:
             shard_dim = int(not shard_dim)
@@ -1016,11 +979,17 @@ class RoutedExperts(PluggableLayer):
             # Checkpoint tensors may stack every expert under the module
             # name without a per-expert index (``experts.gate_up_proj...``);
             # they carry all experts in one tensor whatever their rank.
-            is_module_fused = has_single_experts_component and not (expert_key.isdecimal())
+            is_per_expert = (
+                expert_key.isdecimal()
+                if has_single_experts_component
+                else re.search(r"(?:^|\.)experts\.\d+\.", qual_name) is not None
+            )
+            is_module_fused = has_single_experts_component and not is_per_expert
             # Encoded per-expert [N, K / block_size, bytes_per_block] weights
             # have the same rank as fused [E, N, K] weights. An explicit expert
             # name identifies the per-expert layout without treating N as E.
-            is_fused = named_expert is None and (loaded_weight.dim() == 3 or is_module_fused)
+            # A numeric expert ID can also identify a non-local expert.
+            is_fused = named_expert is None and not is_per_expert and (loaded_weight.dim() == 3 or is_module_fused)
             # Fused tensors and ambiguous names keep the full mapping.
             candidates = expert_mapping
             if not is_fused and has_single_experts_component:

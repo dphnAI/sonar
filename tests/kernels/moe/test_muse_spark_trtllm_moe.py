@@ -39,6 +39,7 @@ from sonar.models.muse_spark.nvidia.muse_moe_runner import (
 )
 from sonar.platforms import current_platform
 from sonar.utils.flashinfer import has_flashinfer_trtllm_fused_moe
+from sonar.utils.import_utils import has_deep_gemm
 from tests.kernels.moe.muse_spark_utils import (
     DIVISION_EPS,
     assert_cudagraph_replays,

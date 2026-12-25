@@ -197,7 +197,7 @@ class DeepGemmExperts(mk.FusedMoEExpertsModular):
     ) -> bool:
         if (weight_key, activation_key) == (kFp8Static128BlockSym, kFp8Dynamic128Sym):
             return True
-        # MXFP8 1x32 uses the fp8_fp4 grouped GEMM with recipe (1, 32) — only
+        # MXFP8 1x32 uses the fp8_fp4 grouped GEMM with recipe (1, 32) - only
         # available on Blackwell (SM100).
         if (weight_key, activation_key) == (kMxfp8Static, kMxfp8Dynamic):
             return current_platform.is_device_capability_family(100)
@@ -345,8 +345,6 @@ class DeepGemmExperts(mk.FusedMoEExpertsModular):
         # 3. fallback path for non-SiLU activations in non‑UE8M0 cases.
         act_out = torch.empty((M_sum, activation_out_dim), dtype=input.dtype, device=input.device)
         self.activation(activation, act_out, input)
-        if scale_fmt == DeepGemmQuantScaleFMT.UE8M0:
-            return per_token_group_quant_fp8_packed_for_deepgemm(act_out, block_k, use_ue8m0=True, out_q=output)
         use_ue8m0 = scale_fmt == DeepGemmQuantScaleFMT.FLOAT32_CEIL_UE8M0
         return per_token_group_quant_fp8(
             act_out,
@@ -738,7 +736,16 @@ class DeepGemmFP4Experts(mk.FusedMoEExpertsModular):
 
         act_out = torch.empty((M_sum, activation_out_dim), dtype=input.dtype, device=input.device)
         self.activation(activation, act_out, input)
-        return per_token_group_quant_fp8(act_out, block_k, column_major_scales=True, out_q=output)
+        if scale_fmt == DeepGemmQuantScaleFMT.UE8M0:
+            return per_token_group_quant_fp8_packed_for_deepgemm(act_out, block_k, use_ue8m0=True, out_q=output)
+        use_ue8m0 = scale_fmt == DeepGemmQuantScaleFMT.FLOAT32_CEIL_UE8M0
+        return per_token_group_quant_fp8(
+            act_out,
+            block_k,
+            column_major_scales=True,
+            out_q=output,
+            use_ue8m0=use_ue8m0,
+        )
 
     def apply(
         self,
