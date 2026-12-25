@@ -6,16 +6,16 @@ import pytest
 import torch
 from torch import Generator
 
-from tests.utils import large_gpu_mark
 from sonar.platforms import CpuArchEnum, current_platform
 from sonar.triton_utils import HAS_TRITON
+from sonar.utils.torch_utils import set_random_seed
+from sonar.v1.sample.sampler import Sampler
 from sonar.v1.worker.cpu.topk_topp_sampler import apply_top_k_top_p_cpu
 from sonar.v1.worker.gpu.sample.topk_topp_sampler import (
     apply_top_k_top_p,
     apply_top_k_top_p_pytorch,
     random_sample,
 )
-from sonar.v1.sample.sampler import Sampler
 from tests.utils import large_gpu_mark
 
 DEVICE_TYPE = current_platform.device_type
@@ -77,7 +77,7 @@ def test_sampler_threads_fp64_gumbel_to_topk_topp_sampler():
 def test_rocm_aiter_sampler_defers_import_when_generators_force_native(
     monkeypatch: pytest.MonkeyPatch,
 ):
-    from sonar.v1.sample.ops import topk_topp_sampler
+    from sonar.v1.worker.gpu.sample import topk_topp_sampler
 
     class MockPlatform:
         @staticmethod
@@ -667,7 +667,7 @@ class TestTritonTopkTopp:
             kept = (result[i] > float("-inf")).sum().item()
             # The key invariant: at least one token must survive.
             # With all-equal logits the pivot search can't differentiate
-            # tokens, so the guard may keep more than k — that is the
+            # tokens, so the guard may keep more than k - that is the
             # intended safe fallback.
             assert kept > 0, f"Row {i}: all tokens masked with {num_valid} equal-valued finite logits ({mode})"
 
@@ -1228,7 +1228,7 @@ class TestFlashInferTopkToppRobustness:
 
     1. crash or hang the process;
     2. produce out-of-range token ids (anything outside `[0, vocab)`);
-    3. corrupt other batch rows — neighbours of a poisoned row must
+    3. corrupt other batch rows - neighbours of a poisoned row must
        still receive valid token ids (regression for cross-row
        corruption in a DP batch where one bad request would otherwise
        poison its peers).
@@ -1268,7 +1268,7 @@ class TestFlashInferTopkToppRobustness:
             idx = torch.randperm(self.VOCAB, generator=self.generator)[:16]
             logits[0, idx] = float("nan")
         elif pattern == "nan_at_top":
-            # Poison the top-32 highest-scoring positions of row 0 — worst
+            # Poison the top-32 highest-scoring positions of row 0 - worst
             # case for top-k since these are exactly the tokens that would
             # otherwise be selected. Use argsort instead of topk to avoid
             # a known compute-sanitizer false positive in mbtopk.
@@ -1318,7 +1318,7 @@ class TestFlashInferTopkToppRobustness:
     def test_flashinfer_handles_pathological_logits(self, pattern: str, path: str):
         """flashinfer_sample must return valid ids even on poisoned logits.
 
-        Direct call into `flashinfer_sample` — exactly the code path
+        Direct call into `flashinfer_sample` - exactly the code path
         `TopKTopPSampler.forward_cuda` takes when FI is enabled.
         """
         from sonar.v1.worker.gpu.sample.topk_topp_sampler import flashinfer_sample
@@ -1347,7 +1347,7 @@ class TestFlashInferTopkToppRobustness:
 
         # flashinfer_sample may mutate its input in-place; pass a clone so
         # the parametrize iterations stay independent.
-        tokens = flashinfer_sample(logits.clone().contiguous(), k, p, {})
+        tokens = flashinfer_sample(logits.clone().contiguous(), k, p)
         # Surface any async CUDA error synchronously (e.g. illegal memory
         # access from a malformed FlashInfer call) so it's attributed to
         # this test rather than a later, unrelated GPU op.
@@ -1425,7 +1425,7 @@ class TestFlashInferDistributionMatch:
         p_batch = torch.full((self.N_SAMPLES,), topp, dtype=torch.float32) if topp is not None else None
 
         # FlashInfer dispatch path.
-        fi_tokens = flashinfer_sample(batch.contiguous(), k_batch, p_batch, {})
+        fi_tokens = flashinfer_sample(batch.contiguous(), k_batch, p_batch)
         fi_counts = torch.bincount(fi_tokens, minlength=self.VOCAB).cpu().numpy()
         self._chi2_check(
             fi_counts,
@@ -1759,7 +1759,7 @@ class TestCpuTopkTopp:
         """Few valid tokens all sharing the same logit value.
 
         Stresses the boundary-tie duplicate-keep logic. With all-equal
-        finite logits the binary-search pivot can't differentiate — the
+        finite logits the binary-search pivot can't differentiate - the
         kernel's safe-fallback path must keep at least one token rather
         than masking everything.
         """

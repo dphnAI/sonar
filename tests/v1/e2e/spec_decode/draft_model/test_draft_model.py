@@ -7,10 +7,10 @@ from typing import Any
 import pytest
 import torch
 
-from tests.utils import multi_gpu_only, single_gpu_only
 from sonar import SamplingParams
 from sonar.config import CompilationConfig, SonarConfig, replace
 from sonar.engine.arg_utils import EngineArgs
+from tests.utils import multi_gpu_only, single_gpu_only
 
 from ..utils import (
     compute_acceptance_len,
@@ -287,6 +287,24 @@ def test_draft_model_engine_args_tensor_parallelism():
     )
     assert draft_config.parallel_config.tensor_parallel_size == 1
     assert draft_config.quant_config is None
+
+
+def test_draft_model_kv_cache_dtype_override():
+    """Apply the draft KV dtype without changing the target cache config."""
+    target_config = EngineArgs(
+        model="Qwen/Qwen3-1.7B",
+        kv_cache_dtype="bfloat16",
+        speculative_config={
+            "model": "Qwen/Qwen3-0.6B",
+            "method": "draft_model",
+            "num_speculative_tokens": 3,
+            "kv-cache-dtype": "fp8",
+        },
+    ).create_engine_config()
+    assert target_config.speculative_config is not None
+    draft_config = target_config.speculative_config.apply_draft_overrides(target_config)
+    assert draft_config.cache_config.cache_dtype == "fp8"
+    assert target_config.cache_config.cache_dtype == "bfloat16"
 
 
 def test_draft_model_engine_args_rejects_invalid_tp_argname():

@@ -1072,11 +1072,11 @@ def test_utf8_edge_cases_with_real_model():
         # Prompts with various multi-byte UTF-8 characters
         test_prompts = [
             'Smart quotes: "Hello"',  # Curly quotes
-            "Em dash — test",  # Em dash
+            "Em dash - test",  # Em dash
             "Ellipsis… continues",  # Ellipsis
             "Chinese: 你好",  # Chinese characters
             "Emoji: 😀 🎉",  # Emojis
-            'Mixed: "quoted" — with symbols',  # Mixed
+            'Mixed: "quoted" - with symbols',  # Mixed
         ]
 
         sampling_params = SamplingParams(

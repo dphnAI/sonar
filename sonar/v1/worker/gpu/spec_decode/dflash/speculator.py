@@ -3,7 +3,7 @@
 import copy
 import functools
 from collections.abc import Sequence
-from typing import Any, cast
+from typing import Any
 
 import torch
 import torch.nn as nn
@@ -144,17 +144,10 @@ class DFlashSpeculator(DraftModelSpeculator):
     @property
     def attn_sonar_config(self) -> SonarConfig:
         # The draft's attention differs from the target's in causality.
-        from sonar.v1.worker.gpu.spec_decode.dflash.utils import (
-            resolve_dflash_attention_backend,
-        )
-
         config = super().attn_sonar_config
         config.attention_config = replace(
             config.attention_config,
             use_non_causal=self.requires_non_causal,
-            # Without a DCP head-replication or explicit draft backend, keep the
-            # backend the base config resolved so the KV cache layout matches.
-            backend=resolve_dflash_attention_backend(self.sonar_config) or config.attention_config.backend,
         )
         # Its KV cache is in the draft's dtype, as in load_dflash_model.
         return with_draft_dtype(config, self.dtype)
@@ -937,7 +930,7 @@ def _prepare_dflash_inputs_kernel(
     )
     # Stored over the full [0, num_ctx) span while the loads above are masked to
     # [0, num_valid_ctx): the rejected suffix rows in between get position 0 and
-    # PAD_SLOT_ID. That is intentional — those rows write no KV and their
+    # PAD_SLOT_ID. That is intentional - those rows write no KV and their
     # positions are never consumed, but the span must stay fully initialized so
     # a replayed graph cannot observe a stale value from an earlier batch.
     tl.store(out_context_positions_ptr + ctx_start + j, ctx_pos, mask=is_ctx & is_last_group)
@@ -971,11 +964,7 @@ def _prepare_dflash_inputs_kernel(
         CP_INTERLEAVE,
         PAD_SLOT_ID,
     )
-    q_slot = tl.where(
-        q_resident & (CP_SIZE == 1),
-        local_q_slot,
-        PAD_SLOT_ID,
-    )
+    q_slot = tl.where(q_resident, local_q_slot, PAD_SLOT_ID)
 
     tl.store(out_input_ids_ptr + query_idx, input_id, mask=is_query & is_last_group)
     tl.store(out_is_padding_ptr + query_idx, False, mask=is_query & is_last_group)
@@ -1006,7 +995,7 @@ def _prepare_dflash_inputs_kernel(
         tl.store(
             out_seq_lens_ptr + req_idx,
             tl.maximum(
-                last_valid_pos + 1 + num_query_per_req - num_shifted_tokens,
+                tl.minimum(last_valid_pos + 1 + num_query_per_req, max_model_len) - num_shifted_tokens,
                 num_query_per_req,
             ),
         )

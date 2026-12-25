@@ -1159,7 +1159,7 @@ def _philox_candidate_walk_kernel(
             other=float("-inf"),
         ).to(tl.float32)
         candidates = tl.load(candidate_ptr + candidate_base + offsets, mask=mask)
-        logits = tl_math.div_rn(raw_scores, row_temperature)
+        logits = tl.math.div_rn(raw_scores, row_temperature)
         skip = _draft_skip_mask(
             row,
             contexts_ptr,

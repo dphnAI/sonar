@@ -14,7 +14,7 @@ from sonar.compilation.wrapper import remove_bytecode_hooks
 from sonar.config import SonarConfig, get_layers_from_sonar_config
 from sonar.config import replace as replace_config
 from sonar.config.compilation import CUDAGraphMode
-from sonar.config.speculative import _DRAFT_SONAR_CONFIG_OVERRIDES, resolve_draft_kv_cache_dtype
+from sonar.config.speculative import _DRAFT_SONAR_CONFIG_OVERRIDES
 from sonar.distributed.eplb.eplb_state import EplbState
 from sonar.logger import init_logger
 from sonar.model_executor.layers.attention_layer_base import AttentionLayerBase
@@ -398,10 +398,6 @@ class DraftModelSpeculator(BaseSpeculator):
                 sub_config = copy.copy(getattr(config, config_name))
                 setattr(sub_config, dst, value)
                 setattr(config, config_name, sub_config)
-        cache_dtype = resolve_draft_kv_cache_dtype(self.speculative_config, config.cache_config.cache_dtype)
-        if cache_dtype != config.cache_config.cache_dtype:
-            config.cache_config = copy.copy(config.cache_config)
-            config.cache_config.cache_dtype = cache_dtype
         return config
 
     def set_attn(

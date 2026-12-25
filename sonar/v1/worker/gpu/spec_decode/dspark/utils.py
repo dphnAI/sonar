@@ -5,7 +5,6 @@ import torch.nn as nn
 
 from sonar.config import ModelConfig, ParallelConfig, SonarConfig, replace
 from sonar.logger import init_logger
-from sonar.model_executor.model_loader import get_model
 from sonar.model_executor.model_loader.utils import get_draft_load_config
 from sonar.v1.attention.backends.registry import AttentionBackendEnum
 from sonar.v1.worker.gpu.spec_decode.dspark.config import dspark_draft_supports_eplb
@@ -81,9 +80,11 @@ def load_dspark_model(target_model: nn.Module, sonar_config: SonarConfig) -> nn.
     draft_model_config = speculative_config.draft_model_config
 
     from sonar.compilation.backends import set_model_tag
+    from sonar.model_executor.model_loader import get_model
     from sonar.model_executor.models.qwen3_dflash import dflash_has_any_non_causal
     from sonar.model_executor.models.utils import get_draft_quant_config
     from sonar.v1.worker.gpu.spec_decode.eagle.utils import (
+        get_target_lm_head,
         maybe_share_target_embed,
         share_target_lm_head,
     )
@@ -109,10 +110,7 @@ def load_dspark_model(target_model: nn.Module, sonar_config: SonarConfig) -> nn.
                 backend=draft_attention_backend,
             ),
             cache_config=(
-                replace(
-                    sonar_config.cache_config,
-                    cache_dtype=speculative_config.kv_cache_dtype,
-                )
+                replace(sonar_config.cache_config, cache_dtype=speculative_config.kv_cache_dtype)
                 if speculative_config.kv_cache_dtype is not None
                 else sonar_config.cache_config
             ),

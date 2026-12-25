@@ -94,7 +94,7 @@ def _run_prepare(
         seeds=seeds,
         hidden_states=torch.zeros(4, 1, device=device),
         prepare_context_anchor=lambda *args: None,
-        model_state=SimpleNamespace(prepare_draft_inputs=lambda shared, groups: False),
+        model_state=SimpleNamespace(),
         query_cudagraph_manager=None,
         dp_size=1,
         dp_rank=0,
@@ -214,9 +214,7 @@ def test_prepare_dflash_inputs_excludes_rejected_context_suffix_with_dcp():
 
     assert out.context_positions[:4].tolist() == [10, 11, 0, 0]
     assert out.context_slot_mapping[:4].tolist() == [28, 29, PAD_SLOT_ID, PAD_SLOT_ID]
-    # Query positions must follow the accepted prefix, not the rejected suffix.
-    # DCP attention handles query K/V separately from cached context; its query
-    # cache-write policy is covered by test_dflash_dcp_slot_mapping.py.
+    assert out.query_slot_mapping[:3].tolist() == [PAD_SLOT_ID, PAD_SLOT_ID, 30]
     assert out.input_buffers.input_ids[:3].cpu().tolist() == [99, 123, 123]
     assert out.input_buffers.positions[:3].cpu().tolist() == [12, 13, 14]
     assert out.input_buffers.seq_lens[0].item() == 15

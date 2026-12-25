@@ -5,7 +5,6 @@ from typing import Any
 
 import pytest
 
-from tests.utils import single_gpu_only
 from sonar import SamplingParams, TokensPrompt
 from sonar.config import CompilationConfig, CUDAGraphMode
 from sonar.model_executor.layers.mamba.abstract import get_mamba_num_speculative_blocks

@@ -4,7 +4,6 @@
 
 import pytest
 
-from tests.v1.core.utils import create_requests, create_scheduler
 from sonar.config.speculative import build_dynamic_sd_schedule_lookup
 from sonar.v1.core.sched.scheduler import Scheduler
 from sonar.v1.structured_output import StructuredOutputManager

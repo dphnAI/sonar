@@ -7,7 +7,6 @@ import pytest
 
 from sonar.config import CompilationConfig
 from sonar.platforms import current_platform
-from tests.evals.gsm8k.gsm8k_eval import evaluate_gsm8k_offline
 
 from ...utils import assert_spec_decode_metrics, evaluate_llm_for_gsm8k
 

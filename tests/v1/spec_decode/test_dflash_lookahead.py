@@ -20,7 +20,7 @@ from sonar.v1.kv_cache_interface import (
     KVCacheConfig,
 )
 from sonar.v1.structured_output import StructuredOutputManager
-from tests.v1.core.utils import create_requests
+from tests.v1.core.utils import create_requests, new_kv_cache_group
 
 DFLASH_TARGET_DIR = "Qwen/Qwen3-8B"
 DFLASH_DRAFT_DIR = "z-lab/Qwen3-8B-DFlash-b16"

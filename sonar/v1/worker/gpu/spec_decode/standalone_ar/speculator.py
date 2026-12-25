@@ -63,6 +63,12 @@ class StandaloneARSpeculator(AutoRegressiveSpeculator):
         )
         super().init_cudagraph_manager(cudagraph_mode)
 
+    @property
+    def attn_sonar_config(self) -> SonarConfig:
+        if self.speculative_config.kv_cache_dtype is not None:
+            return self._draft_sonar_config
+        return self.sonar_config
+
     def set_attn(
         self,
         model_state: ModelState,
@@ -477,7 +483,7 @@ def _prepare_prefill_inputs_kernel(
     #   pre_existing = seq_len - query_len (draft KV before this round)
     #   expanded_query_len = query_len + 1 (adds correction token)
     #   seqlen_k = pre_existing + expanded_query_len = seq_len + 1
-    # num_rejected does NOT change seqlen_k — the expanded query always has
+    # num_rejected does NOT change seqlen_k - the expanded query always has
     # query_len+1 slots. Rejected positions write temporary KV entries that
     # are overwritten with valid tokens in a later round.
     new_seq_len = tl.minimum(seq_len + 1, max_model_len)

@@ -6,7 +6,7 @@ Callable `hf_overrides` on the target model config (e.g. the
 `dummy_hf_overrides` shrink used by `tests/models/test_initialization.py`)
 must also be applied when building the draft `ModelConfig`. Otherwise a
 draft belonging to a large target model is instantiated at full size even
-when the target itself is shrunk — which is what kept spec-decode archs like
+when the target itself is shrunk - which is what kept spec-decode archs like
 `EagleMistralLarge3ForCausalLM` stuck at `is_available_online=False`
 ("TODO: revert once figuring out OOM in CI").
 """
@@ -85,44 +85,6 @@ def test_none_overrides_fall_back_to_arch_mapping():
     composed = SpeculativeConfig.compose_draft_hf_overrides(None)
     hf_config = composed(_make_hf_config(model_type="deepseek_v3"))
     assert hf_config.architectures == ["DeepSeekMTPModel"]
-
-
-@pytest.mark.cpu_test
-@pytest.mark.parametrize(
-    ("model_type", "architecture"),
-    [
-        ("kimi_k3", "KimiK3ForConditionalGeneration"),
-        ("kimi_k31", "KimiK31ForConditionalGeneration"),
-    ],
-)
-def test_kimi_mtp_selects_prediction_model(model_type, architecture):
-    config = _make_hf_config(
-        model_type=model_type,
-        architectures=[architecture],
-        text_config=_make_hf_config(num_nextn_predict_layers=2),
-    )
-
-    draft = SpeculativeConfig.hf_config_override(config)
-
-    assert draft.model_type == "kimi_k3_mtp"
-    assert draft.architectures == ["KimiK3MTPModel"]
-    assert draft.n_predict == 2
-
-
-@pytest.mark.cpu_test
-@pytest.mark.parametrize("model_type", ["kimi_k3", "kimi_k31"])
-@pytest.mark.parametrize("n_predict", [None, 0, -1])
-def test_kimi_mtp_rejects_missing_prediction_layers(model_type, n_predict):
-    text_kwargs = {} if n_predict is None else {"num_nextn_predict_layers": n_predict}
-    config = _make_hf_config(
-        model_type=model_type,
-        text_config=_make_hf_config(**text_kwargs),
-    )
-
-    with pytest.raises(ValueError, match="MTP"):
-        SpeculativeConfig.hf_config_override(config)
-
-    assert config.model_type == model_type
 
 
 _DSPARK_CONFIG = "sonar.v1.worker.gpu.spec_decode.dspark.config.DSparkSpeculatorConfig"

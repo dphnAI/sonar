@@ -12,6 +12,7 @@ from pydantic import Field, SkipValidation, field_validator, model_validator
 
 from sonar.config.cache import CacheDType
 from sonar.config.kernel import MoEBackend, validate_moe_backend
+from sonar.config.load import LoadConfig
 from sonar.config.model import HfOverrides, ModelConfig
 from sonar.config.parallel import ParallelConfig
 from sonar.config.quantization import QuantizationConfigArgs, QuantSpec
@@ -48,21 +49,6 @@ else:
     me_quant = LazyLoader("model_executor", globals(), "sonar.model_executor.layers.quantization")
 
 logger = init_logger(__name__)
-
-
-def resolve_draft_kv_cache_dtype(
-    speculative_config: "SpeculativeConfig",
-    target_cache_dtype: CacheDType | str,
-) -> CacheDType | str:
-    """Resolve the draft cache dtype without leaking target-only layouts."""
-    if speculative_config.kv_cache_dtype is not None:
-        return speculative_config.kv_cache_dtype
-
-    draft_model_config = speculative_config.draft_model_config
-    if target_cache_dtype == "fp8_ds_mla" and not draft_model_config.use_mla:
-        return "fp8_e4m3"
-
-    return target_cache_dtype
 
 
 # Positional-encoding keys the draft must share with the target (#58080).
@@ -507,6 +493,10 @@ class SpeculativeConfig:
     `fp8_per_channel` and "nvfp4" for `nvfp4_weight_only`;
     `quantization_config.draft_lm_head` sets it. The target verifies with its
     own head, so only the acceptance length can change."""
+    truncate_acceptance_at_stop: bool = False
+    """Truncate accepted draft tokens at EOS, stop-token IDs, or the output
+    length limit so recurrent state matches the returned sequence. Does not
+    mirror stop strings or repetition detection."""
     target_lm_head_quantization: Literal["fp8"] | None = None
     """Compute the target's logits on the quantized lm_head copy that
     `draft_lm_head_quantization`, which must be "fp8", gives the drafter,
@@ -879,13 +869,11 @@ class SpeculativeConfig:
             n_predict = getattr(hf_config, "num_nextn_predict_layers", None)
             hf_config.update({"n_predict": n_predict, "architectures": ["OpenPanguMTPModel"]})
 
-        if hf_config.model_type in ("kimi_k3", "kimi_k31"):
-            # Kimi-K3 and K3.1 keep the text-model fields (incl. the MTP layer count)
+        if hf_config.model_type == "kimi_k3":
+            # Kimi-K3 keeps the text-model fields (incl. the MTP layer count)
             # nested under ``text_config`` (a KimiLinearConfig).
             text_config = getattr(hf_config, "text_config", hf_config)
             n_predict = getattr(text_config, "num_nextn_predict_layers", None)
-            if n_predict is None or n_predict <= 0:
-                raise ValueError(f"The {hf_config.model_type} checkpoint does not contain MTP prediction layers")
             hf_config.model_type = "kimi_k3_mtp"
             hf_config.update({"n_predict": n_predict, "architectures": ["KimiK3MTPModel"]})
 
@@ -1326,7 +1314,7 @@ class SpeculativeConfig:
 
         Callable overrides on the target are config-to-config transforms
         (e.g. test harnesses shrinking `num_hidden_layers`) and must also
-        reach the draft config — otherwise a draft belonging to a large
+        reach the draft config - otherwise a draft belonging to a large
         target is instantiated at full size even when the target is shrunk.
 
         Dict overrides are target-specific by default. Only keys in

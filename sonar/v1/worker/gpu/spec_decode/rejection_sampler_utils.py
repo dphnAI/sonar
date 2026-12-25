@@ -190,7 +190,7 @@ def _compute_global_logprobs_and_logsumexp(
     if HAS_DRAFT_LOGITS:
         # draft_logits is stored pre-temperature, so apply scale first.
         if token_logits_ptr is not None:
-            draft_logit = tl.load(token_logits_ptr + 2 * logit_idx + 1) / temp
+            draft_logit = tl.load(token_logits_ptr + 2 * logit_idx + 1) / draft_temp
         else:
             draft_logit = (
                 tl.load(
@@ -199,10 +199,10 @@ def _compute_global_logprobs_and_logsumexp(
                     * draft_logits_stride_0
                     + draft_step * draft_logits_stride_1
                     + token,
-                    mask=mask,
+                    mask=mask & (token < draft_vocab_size),
                     other=float("-inf"),
                 ).to(tl.float32)
-                / temp
+                / draft_temp
             )
         draft_lse = _compute_global_logsumexp(
             draft_local_max_ptr,
@@ -318,7 +318,7 @@ def _compute_local_logits_stats_kernel(
                     * draft_logits_stride_0
                     + draft_step_idx * draft_logits_stride_1
                     + local_token,
-                    mask=is_owned,
+                    mask=is_owned & (local_token < draft_vocab_size),
                     other=float("-inf"),
                 ).to(tl.float32)
                 tl.store(token_logits_ptr + 2 * logit_idx + 1, draft_token_logit)
@@ -981,7 +981,8 @@ def _resample_kernel(
 
     block_idx = tl.program_id(1)
     block = block_idx * BLOCK_SIZE + tl.arange(0, BLOCK_SIZE)
-    mask = block < vocab_size
+    target_mask = block < vocab_size
+    draft_mask = block < draft_vocab_size
     # Global token ids. They key the Gumbel noise, so a vocab shard draws the
     # same per-token noise as the full vocabulary.
     tokens = block + token_offset
@@ -1103,7 +1104,7 @@ def _resample_kernel(
             value, idx = _seeded_resample_argmax(
                 residual_logits,
                 tokens,
-                mask,
+                target_mask,
                 resample_token_idx,
                 expanded_idx_mapping_ptr,
                 temp_ptr,
@@ -1116,7 +1117,7 @@ def _resample_kernel(
         value, idx = _seeded_resample_argmax(
             residual_logits,
             tokens,
-            mask,
+            target_mask,
             resample_token_idx,
             expanded_idx_mapping_ptr,
             temp_ptr,
@@ -1226,6 +1227,7 @@ def _launch_local_logits_stats(
     expanded_idx_mapping: torch.Tensor,
     expanded_local_pos: torch.Tensor,
     temperature: torch.Tensor,
+    draft_temperature: torch.Tensor,
     vocab_size: int,
     token_logits: torch.Tensor | None = None,
     token_offset: int = 0,
@@ -1249,6 +1251,7 @@ def _launch_local_logits_stats(
         draft_logits,
         draft_logits_stride_0,
         draft_logits_stride_1,
+        draft_logits.shape[-1] if draft_logits is not None else target_logits.shape[-1],
         draft_logits_row_mapping,
         expanded_idx_mapping,
         expanded_local_pos,
@@ -1260,6 +1263,7 @@ def _launch_local_logits_stats(
         token_offset,
         BLOCK_SIZE=_VOCAB_BLOCK_SIZE,
         HAS_DRAFT_LOGITS=draft_logits is not None,
+        draft_temp_ptr=draft_temperature,
     )
 
 
@@ -1277,6 +1281,7 @@ def _launch_cumulative_log_p(
     cu_num_logits: torch.Tensor,
     idx_mapping: torch.Tensor,
     temperature: torch.Tensor,
+    draft_temperature: torch.Tensor,
     token_logits: torch.Tensor | None = None,
     draft_logits_row_mapping: torch.Tensor | None = None,
 ) -> None:
@@ -1295,6 +1300,7 @@ def _launch_cumulative_log_p(
         draft_logits,
         draft_logits_stride_0,
         draft_logits_stride_1,
+        draft_logits.shape[-1] if draft_logits is not None else target_logits.shape[-1],
         draft_logits_row_mapping,
         draft_local_max,
         draft_local_max.stride(0),
@@ -1307,6 +1313,7 @@ def _launch_cumulative_log_p(
         PADDED_VOCAB_NUM_BLOCKS=triton.next_power_of_2(vocab_num_blocks),
         HAS_DRAFT_LOGITS=draft_logits is not None,
         num_warps=1,
+        draft_temp_ptr=draft_temperature,
     )
 
 
@@ -1325,6 +1332,7 @@ def _launch_local_residual_mass(
     expanded_idx_mapping: torch.Tensor,
     expanded_local_pos: torch.Tensor,
     temperature: torch.Tensor,
+    draft_temperature: torch.Tensor,
     vocab_size: int,
     draft_logits_row_mapping: torch.Tensor | None = None,
 ) -> None:
@@ -1343,6 +1351,7 @@ def _launch_local_residual_mass(
         draft_logits,
         draft_logits.stride(0),
         draft_logits.stride(1),
+        draft_logits.shape[-1],
         draft_logits_row_mapping,
         draft_local_max,
         draft_local_max.stride(0),
@@ -1357,6 +1366,7 @@ def _launch_local_residual_mass(
         vocab_num_blocks,
         BLOCK_SIZE=_VOCAB_BLOCK_SIZE,
         PADDED_VOCAB_NUM_BLOCKS=triton.next_power_of_2(vocab_num_blocks),
+        draft_temp_ptr=draft_temperature,
     )
 
 
@@ -1379,6 +1389,7 @@ def _launch_rejection(
     cu_num_logits: torch.Tensor,
     idx_mapping: torch.Tensor,
     temperature: torch.Tensor,
+    draft_temperature: torch.Tensor,
     seed: torch.Tensor,
     pos: torch.Tensor,
     cumulative_log_p: torch.Tensor | None,
@@ -1414,6 +1425,7 @@ def _launch_rejection(
         draft_logits,
         draft_logits_stride_0,
         draft_logits_stride_1,
+        draft_logits.shape[-1] if draft_logits is not None else target_logits.shape[-1],
         draft_logits_row_mapping,
         draft_local_max,
         draft_local_max.stride(0),
@@ -1437,6 +1449,7 @@ def _launch_rejection(
         USE_BLOCK_VERIFICATION=use_block_verification,
         FLY_WINDOW_SIZE=fly_window_size,
         num_warps=1,
+        draft_temp_ptr=draft_temperature,
     )
 
 
@@ -1453,6 +1466,7 @@ def _launch_resample(
     expanded_idx_mapping: torch.Tensor,
     draft_sampled: torch.Tensor,
     temperature: torch.Tensor,
+    draft_temperature: torch.Tensor,
     seed: torch.Tensor,
     pos: torch.Tensor,
     cumulative_log_p: torch.Tensor | None,
@@ -1481,6 +1495,7 @@ def _launch_resample(
         draft_logits,
         draft_logits_stride_0,
         draft_logits_stride_1,
+        draft_logits.shape[-1] if draft_logits is not None else target_logits.shape[-1],
         draft_logits_row_mapping,
         draft_rejected_logsumexp,
         num_sampled,
@@ -1507,6 +1522,7 @@ def _launch_resample(
         WATERMARK=contexts is not None,
         DEDUPLICATE_CONTEXTS=watermarking_skip_mask_bytes is not None,
         SKIP_MASKED_BLOCKS=skip_masked_vocab_blocks,
+        draft_temp_ptr=draft_temperature,
     )
 
 
@@ -1615,9 +1631,7 @@ def rejection_sample(
         watermark_key_0 = watermark_key & 0xFFFFFFFF
         watermark_key_1 = watermark_key >> 32
     if draft_logits is not None:
-        # In some cases (e.g. MiMo v2.5 Pro + DFlash) the target model's
-        # vocab size is larger than the draft's due to padding.
-        vocab_size = min(vocab_size, draft_logits.size(-1))
+        assert draft_logits.size(-1) <= vocab_size
 
     fly_entropy = None
     if fly_window_size > 0:
@@ -1645,6 +1659,7 @@ def rejection_sample(
         expanded_idx_mapping,
         expanded_local_pos,
         temperature,
+        draft_temperature,
         vocab_size,
         draft_logits_row_mapping=draft_logits_row_mapping,
     )
@@ -1674,6 +1689,7 @@ def rejection_sample(
             cu_num_logits,
             idx_mapping,
             temperature,
+            draft_temperature,
             draft_logits_row_mapping=draft_logits_row_mapping,
         )
 
@@ -1696,6 +1712,7 @@ def rejection_sample(
                 expanded_idx_mapping,
                 expanded_local_pos,
                 temperature,
+                draft_temperature,
                 vocab_size,
                 draft_logits_row_mapping=draft_logits_row_mapping,
             )
@@ -1722,6 +1739,7 @@ def rejection_sample(
         cu_num_logits,
         idx_mapping,
         temperature,
+        draft_temperature,
         seed,
         pos,
         cumulative_log_p,
@@ -1754,6 +1772,7 @@ def rejection_sample(
         expanded_idx_mapping,
         draft_sampled,
         temperature,
+        draft_temperature,
         seed,
         pos,
         cumulative_log_p,
@@ -1859,6 +1878,7 @@ class VocabParallelRejection:
         use_fp64: bool = False,
         use_block_verification: bool = False,
         all_greedy: bool = False,
+        draft_temperature: torch.Tensor | None = None,
     ):
         assert target_logits.ndim == 2 and target_logits.stride(-1) == 1
         assert target_logits.shape[1] == shard.size
@@ -1879,6 +1899,7 @@ class VocabParallelRejection:
         self.expanded_idx_mapping = expanded_idx_mapping
         self.expanded_local_pos = expanded_local_pos
         self.temperature = temperature
+        self.draft_temperature = temperature if draft_temperature is None else draft_temperature
         self.seed = seed
         self.num_speculative_steps = num_speculative_steps
         self.shard = shard
@@ -1910,6 +1931,7 @@ class VocabParallelRejection:
             self.expanded_idx_mapping,
             self.expanded_local_pos,
             self.temperature,
+            self.draft_temperature,
             self.shard.size,
             token_logits=packet[num_stats:].view(self.num_logits, 2),
             token_offset=self.shard.start,
@@ -1932,6 +1954,7 @@ class VocabParallelRejection:
                 self.cu_num_logits,
                 self.idx_mapping,
                 self.temperature,
+                self.draft_temperature,
                 token_logits=self.token_logits,
             )
 
@@ -1952,6 +1975,7 @@ class VocabParallelRejection:
             self.expanded_idx_mapping,
             self.expanded_local_pos,
             self.temperature,
+            self.draft_temperature,
             self.shard.size,
         )
         return packet
@@ -1980,6 +2004,7 @@ class VocabParallelRejection:
             self.cu_num_logits,
             self.idx_mapping,
             self.temperature,
+            self.draft_temperature,
             self.seed,
             self.pos,
             self.cumulative_log_p,
@@ -2009,6 +2034,7 @@ class VocabParallelRejection:
             self.expanded_idx_mapping,
             self.draft_sampled,
             self.temperature,
+            self.draft_temperature,
             self.seed,
             self.pos,
             self.cumulative_log_p,
@@ -2070,6 +2096,7 @@ def rejection_sample_vocab_parallel(
     use_fp64: bool = False,
     use_block_verification: bool = False,
     all_greedy: bool = False,
+    draft_temperature: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """`rejection_sample` over vocab-parallel logits, without gathering them.
 
@@ -2102,6 +2129,7 @@ def rejection_sample_vocab_parallel(
         use_fp64=use_fp64,
         use_block_verification=use_block_verification,
         all_greedy=all_greedy,
+        draft_temperature=draft_temperature,
     )
     sampler.apply_stats(shard.all_gather(sampler.stats_packet()))
     if sampler.needs_residual_mass:

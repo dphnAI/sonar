@@ -8,8 +8,11 @@ import torch
 from sonar import LLM
 from sonar.config import SpeculativeConfig
 from sonar.distributed import cleanup_dist_env_and_memory
-from tests.evals.gsm8k.gsm8k_eval import evaluate_gsm8k_offline
 from tests.utils import large_gpu_mark
+from tests.v1.e2e.spec_decode.utils import (
+    assert_spec_decode_metrics,
+    evaluate_llm_for_gsm8k,
+)
 
 
 @dataclasses.dataclass(slots=True)

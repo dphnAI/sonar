@@ -17,7 +17,7 @@ from sonar.model_executor.model_loader.weight_utils import download_weights_from
 from sonar.platforms import current_platform
 from sonar.v1.metrics.reader import Vector
 from tests.models.utils import check_logprobs_close
-from tests.utils import single_gpu_only
+from tests.utils import RemoteOpenAIServer, multi_gpu_marks, single_gpu_only
 
 from ...utils import (
     assert_request_outputs_match,

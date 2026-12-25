@@ -524,6 +524,7 @@ class RejectionSampler:
             or self.enable_adaptive_verification
             or self.sampler.compute_nans
             or self.sampler.return_sampling_mask
+            or self.sampler.trace_replay_state is not None
         ):
             return False
         idx_mapping_np = input_batch.idx_mapping_np
@@ -580,6 +581,7 @@ class RejectionSampler:
             use_fp64=self.sampler.use_fp64_gumbel,
             use_block_verification=self.use_block_verification,
             all_greedy=all_greedy,
+            draft_temperature=sampling_states.draft_temperature.gpu,
         )
         num_sampled, num_rejected = get_num_sampled_and_rejected(
             num_sampled,
