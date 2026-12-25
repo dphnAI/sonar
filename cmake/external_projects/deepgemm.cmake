@@ -34,31 +34,34 @@ else()
   # Mega MoE, plus swiglustep for BF16/FP8/NVFP4 Mega MoE and F8_128x4
   # SFs for the FP8 einsum output (vllm-project/DeepGEMM#40), plus
   # fp4_fp4_mega_moe and fused post-expert RMSNorm for Muse Spark Open
-  # (sonar-project/DeepGEMM#39), and the MX MegaMoE alignment fix
-  # (sonar-project/DeepGEMM#43), plus the restored FP32 MQA logits and their
-  # `logits_dtype` switch (sonar-project/DeepGEMM#46) and the mega_mhc
-  # CUDA-graph replay barrier fix (sonar-project/DeepGEMM#48), plus the SM90
-  # FP8 x FP4 Mega MoE kernel (sonar-project/DeepGEMM#44) and the MegaMoE
-  # combine-readiness fix under CUDA graph replay (sonar-project/DeepGEMM#59),
+  # (vllm-project/DeepGEMM#39), and the MX MegaMoE alignment fix
+  # (vllm-project/DeepGEMM#43), plus the restored FP32 MQA logits and their
+  # `logits_dtype` switch (vllm-project/DeepGEMM#46) and the mega_mhc
+  # CUDA-graph replay barrier fix (vllm-project/DeepGEMM#48), plus the SM90
+  # FP8 x FP4 Mega MoE kernel (vllm-project/DeepGEMM#44) and the MegaMoE
+  # combine-readiness fix under CUDA graph replay (vllm-project/DeepGEMM#59),
   # plus the SM90 paged-MQA metadata kernel compiled once for every batch size
-  # (sonar-project/DeepGEMM#63), the SM90 mHC prenorm GEMM WGMMA register
-  # reuse fix (sonar-project/DeepGEMM#64), and the SM90 FP8 Mega MoE kernel
-  # with 128x128 block scales (sonar-project/DeepGEMM#57), plus the SM90 Mega
-  # MoE task-group L1 warmup deadlock fix (sonar-project/DeepGEMM#66),
-  # upstream's 26/11/26 release (2.9.4, sonar-project/DeepGEMM#71), the SM90
+  # (vllm-project/DeepGEMM#63), the SM90 mHC prenorm GEMM WGMMA register
+  # reuse fix (vllm-project/DeepGEMM#64), and the SM90 FP8 Mega MoE kernel
+  # with 128x128 block scales (vllm-project/DeepGEMM#57), plus the SM90 Mega
+  # MoE task-group L1 warmup deadlock fix (vllm-project/DeepGEMM#66),
+  # upstream's 26/11/26 release (2.9.4, vllm-project/DeepGEMM#71), the SM90
   # `__fmul2_rn` and SM120 epilogue `apply_values` build fixes
-  # (sonar-project/DeepGEMM#72, #73), the fork code moved into
-  # `deep_gemm/mega_moe/` (sonar-project/DeepGEMM#78), SM100 Mega MoE relu2,
+  # (vllm-project/DeepGEMM#72, #73), the fork code moved into
+  # `deep_gemm/mega_moe/` (vllm-project/DeepGEMM#78), SM100 Mega MoE relu2,
   # per-expert post-expert RMSNorm and BF16 shared experts
-  # (sonar-project/DeepGEMM#79), 2 KiB dispatch pulls for SM90 FP8 Mega MoE
-  # (sonar-project/DeepGEMM#70), the device-only `fast_exp_ftz` fix for
-  # the nvcc AOT host pass (sonar-project/DeepGEMM#82), TRT-LLM MXFP4
+  # (vllm-project/DeepGEMM#79), 2 KiB dispatch pulls for SM90 FP8 Mega MoE
+  # (vllm-project/DeepGEMM#70), the device-only `fast_exp_ftz` fix for
+  # the nvcc AOT host pass (vllm-project/DeepGEMM#82), TRT-LLM MXFP4
   # ReLU² weights for the SM100 FP8/FP4 Mega MoE extension
-  # (sonar-project/DeepGEMM#84), the SM100 Mega MoE BLOCK_M hint
-  # `num_tokens_for_block_m` (sonar-project/DeepGEMM#83), and FP8 shared
-  # experts with TRT-LLM routed weights (sonar-project/DeepGEMM#85).
+  # (vllm-project/DeepGEMM#84), the SM100 Mega MoE BLOCK_M hint
+  # `num_tokens_for_block_m` (vllm-project/DeepGEMM#83), and FP8 shared
+  # experts with TRT-LLM routed weights (vllm-project/DeepGEMM#85).
   # Targets the PyTorch 2.11 stable ABI (requires PyTorch 2.14+ headers at build time) and CPython 3.10 limited API.
   set(_DEEPGEMM_UPSTREAM_TAG "462baad06ad20b42a4b59d2f79959e5b11a08aa3")
+  set(_deepgemm_patch "${CMAKE_CURRENT_LIST_DIR}/patches/deepgemm-sm120-paged128.patch")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_deepgemm_patch}")
+  file(SHA256 "${_deepgemm_patch}" _deepgemm_patch_hash)
 
   set(_deepgemm_fc_root "${FETCHCONTENT_BASE_DIR}")
   if(NOT _deepgemm_fc_root)

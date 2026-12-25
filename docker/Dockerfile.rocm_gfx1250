@@ -226,7 +226,6 @@ COPY --from=sonar-version /sonar-version.txt /tmp/sonar-version.txt
 # Drop the pre-built Rust artifacts into the source tree. setup.py detects
 # them and ships them as-is, skipping the local Rust build.
 COPY --from=rust-build ${COMMON_WORKDIR}/sonar/sonar/sonar-rs ${COMMON_WORKDIR}/sonar/sonar/sonar-rs
-COPY --from=rust-build ${COMMON_WORKDIR}/sonar/sonar/_rust_*.so ${COMMON_WORKDIR}/sonar/sonar/
 
 RUN --mount=type=cache,id=sonar-rocm-uv,target=/root/.cache/uv \
     cd sonar \
@@ -444,7 +443,6 @@ COPY --from=sonar-version /sonar-version.txt /tmp/sonar-version.txt
 # Drop the pre-built Rust artifacts into the source tree. setup.py detects
 # them and ships them as-is, skipping the local Rust build.
 COPY --from=rust-build ${COMMON_WORKDIR}/sonar/sonar/sonar-rs ${COMMON_WORKDIR}/sonar/sonar/sonar-rs
-COPY --from=rust-build ${COMMON_WORKDIR}/sonar/sonar/_rust_*.so ${COMMON_WORKDIR}/sonar/sonar/
 
 # Create /install directory for custom wheels
 RUN mkdir -p /install
@@ -744,4 +742,4 @@ CMD ["/bin/bash"]
 
 #Set entrypoint for sonar-openai official images
 FROM final AS sonar-openai
-ENTRYPOINT ["sonar", "run"]
+ENTRYPOINT ["sonar", "serve"]

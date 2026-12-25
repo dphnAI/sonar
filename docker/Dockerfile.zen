@@ -53,7 +53,7 @@ LABEL ai.sonar.build.target-arch="${TARGETARCH}"
 LABEL ai.sonar.build.python-version="${PYTHON_VERSION}"
 LABEL ai.sonar.build.zentorch-version="${ZENTORCH_VERSION:-unpinned}"
 
-ENTRYPOINT ["sonar", "run"]
+ENTRYPOINT ["sonar", "serve"]
 
 ######################### ZEN TEST IMAGE #########################
 FROM sonar-openai-zen AS sonar-zen-test

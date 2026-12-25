@@ -9,7 +9,6 @@ pytest-rerunfailures
 pytest-shard
 pytest-timeout
 pytest-cov
-py-spy==0.4.4 # 0.4.2 added Python 3.14 support, for the child stack dump in amd_ci_fast_exit.py
 
 # testing utils
 albumentations # required for Nemotron Parse in test_common.py
@@ -41,7 +40,7 @@ transformers==5.27.0
 schemathesis>=4.27.5 # Required for openai schema test; 4.27.5 splits SSE lines only on CR and LF.
 # quantization
 bitsandbytes==0.50.0
-tilelang==0.1.10
+tilelang==0.1.15
 
 genai_perf>=0.0.8
 tritonclient>=2.51.0

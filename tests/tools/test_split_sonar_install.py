@@ -30,7 +30,6 @@ def make_install(prefix: Path) -> Path:
     (site / "sonar" / "_C.abi3.so").write_text("native")
     (site / "sonar.libs" / "libdep.so").write_text("bundled")
     (site / "sonar" / "sonar-rs").write_text("rust")
-    (site / "sonar" / "_rust_frontend.abi3.so").write_text("rust-ext")
     (site / "sonar" / "link.py").symlink_to("__init__.py")
     (site / "sonar" / "sublink").symlink_to("sub")
     (prefix / "bin" / "sonar").write_text("console script")
@@ -64,8 +63,6 @@ def test_split_moves_each_file_to_its_group(tmp_path):
     libdep = site / "sonar.libs" / "libdep.so"
     assert tree_path(out, "native", libdep).read_text() == "bundled"
     assert tree_path(out, "rust", pkg / "sonar-rs").read_text() == "rust"
-    rust_ext = pkg / "_rust_frontend.abi3.so"
-    assert tree_path(out, "rust", rust_ext).read_text() == "rust-ext"
     assert tree_path(out, "python", pkg / "sub" / "x.py").read_text() == "b"
     record = site / "sonar-0.1.dist-info" / "RECORD"
     assert tree_path(out, "python", record).exists()

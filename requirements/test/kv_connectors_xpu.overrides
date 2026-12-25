@@ -1,5 +1,3 @@
-# lmcache caps these below Sonar's security floors (requirements/common.txt).
-# Keep the image's versions; tools/kv_connector_lock.py verifies the same
-# intentional exceptions during the XPU CI job.
+# Keep Sonar's OpenTelemetry security floors over LMCache's upper bounds.
 opentelemetry-api
 opentelemetry-exporter-prometheus

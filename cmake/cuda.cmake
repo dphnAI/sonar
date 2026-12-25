@@ -473,16 +473,27 @@ function(optional_cuda_sources NAME)
   message(STATUS "Building ${NAME} for archs: ${_archs}")
 endfunction()
 
+
 #
-# Run a Python kernel generator at configure time. It reruns only when the
-# script or its ARGS change; its output goes to <binary dir>/<name>_generation.log.
+# Generate sources when the script, dependencies or arguments change, or an
+# expected output is missing. Record output in <binary dir>/<name>_generation.log.
 #
 function(generate_cuda_sources NAME SCRIPT)
-  cmake_parse_arguments(gen "" "" "ARGS;PYTHONPATH" ${ARGN})
+  cmake_parse_arguments(gen "" "" "ARGS;PYTHONPATH;DEPENDS;OUTPUTS" ${ARGN})
   file(MD5 "${SCRIPT}" _hash)
   set(_key "${_hash};${gen_ARGS}")
+  foreach(_dependency IN LISTS gen_DEPENDS)
+    file(MD5 "${_dependency}" _dependency_hash)
+    string(APPEND _key ";${_dependency}:${_dependency_hash}")
+  endforeach()
+  set(_outputs_exist TRUE)
+  foreach(_output IN LISTS gen_OUTPUTS)
+    if(NOT EXISTS "${_output}")
+      set(_outputs_exist FALSE)
+    endif()
+  endforeach()
   string(TOUPPER "${NAME}_GEN_KEY" _cache_var)
-  if("$CACHE{${_cache_var}}" STREQUAL "${_key}")
+  if("$CACHE{${_cache_var}}" STREQUAL "${_key}" AND _outputs_exist)
     message(STATUS "${NAME} generation script has not changed, skipping generation.")
     return()
   endif()

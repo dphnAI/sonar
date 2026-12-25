@@ -1,5 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
+import argparse
 import json
 import multiprocessing
 import os
@@ -8,7 +9,7 @@ from shutil import which
 
 try:
     # Try to get CUDA_HOME from PyTorch installation, which is the
-    # most reliable source of truth for Sonar's build.
+    # most reliable source of truth for vLLM's build.
     from torch.utils.cpp_extension import CUDA_HOME
 except ImportError:
     print("Warning: PyTorch not found. Falling back to CUDA_HOME environment variable.")
@@ -25,7 +26,7 @@ def get_cpu_cores():
     return multiprocessing.cpu_count()
 
 
-def generate_presets(output_path="CMakeUserPresets.json"):
+def generate_presets(output_path="CMakeUserPresets.json", force_overwrite=False):
     """Generates the CMakeUserPresets.json file."""
     print("Attempting to detect your system configuration...")
 
@@ -57,13 +58,15 @@ def generate_presets(output_path="CMakeUserPresets.json"):
     else:
         python_executable_prompt = (
             "Could not automatically find Python executable. Please provide "
-            "the full path to your Python executable for Sonar development "
+            "the full path to your Python executable for vLLM development "
             "(typically from your virtual environment, e.g., "
             "/home/user/venvs/sonar/bin/python): "
         )
         python_executable = input(python_executable_prompt).strip()
         if not python_executable:
-            raise ValueError("Could not determine Python executable. Please provide it manually.")
+            raise ValueError(
+                "Could not determine Python executable. Please provide it manually."
+            )
 
     print(f"Using Python executable: {python_executable}")
 
@@ -71,11 +74,14 @@ def generate_presets(output_path="CMakeUserPresets.json"):
     cpu_cores = get_cpu_cores()
     nvcc_threads = min(4, cpu_cores)
     cmake_jobs = max(1, cpu_cores // nvcc_threads)
-    print(f"Detected {cpu_cores} CPU cores. Setting NVCC_THREADS={nvcc_threads} and CMake jobs={cmake_jobs}.")
+    print(
+        f"Detected {cpu_cores} CPU cores. "
+        f"Setting NVCC_THREADS={nvcc_threads} and CMake jobs={cmake_jobs}."
+    )
 
-    # Get the Sonar project root.
+    # Get vLLM project root (assuming this script is in sonar/tools/)
     project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
-    print(f"Sonar project root detected as: {project_root}")
+    print(f"SONAR project root detected as: {project_root}")
 
     # Ensure python_executable path is absolute or resolvable
     if not os.path.isabs(python_executable) and which(python_executable):
@@ -136,17 +142,24 @@ def generate_presets(output_path="CMakeUserPresets.json"):
     output_file_path = os.path.join(project_root, output_path)
 
     if os.path.exists(output_file_path):
-        overwrite = input(f"'{output_file_path}' already exists. Overwrite? (y/N): ").strip().lower()
-        if overwrite != "y":
-            print("Generation cancelled.")
-            return
+        if force_overwrite:
+            print(f"Overwriting existing file '{output_file_path}'")
+        else:
+            overwrite = (
+                input(f"'{output_file_path}' already exists. Overwrite? (y/N): ")
+                .strip()
+                .lower()
+            )
+            if overwrite != "y":
+                print("Generation cancelled.")
+                return
 
     try:
         with open(output_file_path, "w") as f:
             json.dump(presets, f, indent=4)
         print(f"Successfully generated '{output_file_path}'")
         print("\nTo use this preset:")
-        print(f"1. Ensure you are in the Sonar root directory: cd {project_root}")
+        print(f"1. Ensure you are in the vLLM root directory: cd {project_root}")
         print("2. Initialize CMake: cmake --preset release")
         print("3. Build+install: cmake --build --preset release --target install")
 
@@ -155,4 +168,12 @@ def generate_presets(output_path="CMakeUserPresets.json"):
 
 
 if __name__ == "__main__":
-    generate_presets()
+    parser = argparse.ArgumentParser()
+    parser.add_argument(
+        "--force-overwrite",
+        action="store_true",
+        help="Force overwrite existing CMakeUserPresets.json without prompting",
+    )
+
+    args = parser.parse_args()
+    generate_presets(force_overwrite=args.force_overwrite)

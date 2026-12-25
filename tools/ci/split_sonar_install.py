@@ -31,8 +31,6 @@ def group_of(rel_path: str) -> str:
     """
     if rel_path == "sonar/sonar-rs":
         return "rust"
-    if rel_path.startswith("sonar/_rust_") and rel_path.endswith(".so"):
-        return "rust"
     if rel_path.startswith("sonar/third_party/") and rel_path.endswith((".h", ".hpp", ".cuh", ".inl")):
         return "native"
     if rel_path.endswith(".so"):

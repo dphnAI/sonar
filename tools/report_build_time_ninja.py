@@ -104,8 +104,8 @@ def ReadTargets(log, show_all):
     """Reads all targets from .ninja_log file |log_file|, sorted by duration.
 
     The result is a list of Target objects."""
-    # header = log.readline()
-    # assert header == "# ninja log v5\n", f"unrecognized ninja log version {header!r}"
+    header = log.readline()
+    assert header == "# ninja log v5\n", f"unrecognized ninja log version {header!r}"
     targets_dict = {}
     last_end_seen = 0.0
     for line in log:

@@ -2,7 +2,7 @@
 # You can launch the engine using a provided config file by running
 # `sonar yaml config.yaml` in the CLI
 
-# You can run `sonar run -h` to see the full list of options
+# You can run `sonar serve --help=all` to see the full list of options
 # that you can pass to the engine.
 
 # Uncomment and modify the following lines to configure the engine

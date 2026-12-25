@@ -6,6 +6,7 @@ numpy
 requests >= 2.33.0
 certifi >= 2026.10.19
 tqdm
+rich
 blake3
 py-cpuinfo
 transformers >= 5.18.0, < 5.28.0

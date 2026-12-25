@@ -1,17 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Lint: keep API server tests under `tests/entrypoints/e2e/`.
-
-CI runs `tests/entrypoints/e2e/` against both the Python and the Rust
-frontend. A server test placed elsewhere in `tests/entrypoints/`, such as in
-`unit_tests/`, still passes, but only ever on the Python frontend. Pre-commit
-passes this check the files outside `e2e/`; any reference to a server launcher
-from `tests/utils.py` there is reported:
-
-    from tests.utils import RemoteOpenAIServer          # move the test to e2e/
-
-Being AST-based, the check ignores docstrings and comments.
-"""
+"""Report server-launching tests outside tests/entrypoints/e2e/."""
 
 import ast
 import sys

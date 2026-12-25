@@ -466,10 +466,14 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
       "csrc/moe/fused_globalize_align_block_size.cu"
       "csrc/moe/permute_unpermute_kernels/moe_permute_unpermute_kernel.cu"
       "csrc/moe/moe_permute_unpermute_op.cu"
+      "csrc/collectives/pcie_pull_all_reduce.cu"
       "csrc/fused_qknorm_rope_cache_kernel.cu"
       "csrc/attention/dcp_utils/dcp_direct_a2a_lse_reduce.cu"
       "csrc/attention/dcp_utils/dcp_direct_kv_gather.cu"
       "csrc/attention/dcp_utils/dcp_direct_q_gather.cu")
+
+    set_property(SOURCE "csrc/collectives/pcie_pull_all_reduce.cu" APPEND PROPERTY
+      COMPILE_OPTIONS "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false;--fmad=false>")
 
     include(cmake/external_projects/cutlass.cmake)
 
@@ -488,6 +492,8 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
       # Sources are generated for preselected input type pairs and schedules.
       generate_cuda_sources(machete
         "${CMAKE_CURRENT_SOURCE_DIR}/csrc/quantization/machete/generate.py"
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/csrc/cutlass_extensions/sonar_cutlass_library_extension.py"
+        OUTPUTS "${CMAKE_CURRENT_SOURCE_DIR}/csrc/quantization/machete/generated/.complete"
         PYTHONPATH
           "${CMAKE_CURRENT_SOURCE_DIR}/csrc/cutlass_extensions/"
           "${CUTLASS_DIR}/python/"
@@ -522,10 +528,63 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
       SRCS "csrc/mamba/gdn_prefill_conv.cu"
     )
 
+    set(SM120_ENGRAM_ARCHS)
+    if(CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 12.8)
+      foreach(_ARCH ${CUDA_ARCHS})
+        string(REGEX REPLACE "\\+PTX$" "" _SM120_ENGRAM_ARCH "${_ARCH}")
+        if(_SM120_ENGRAM_ARCH MATCHES "^12\\.0a?$" OR
+           (_SM120_ENGRAM_ARCH STREQUAL "12.0f" AND
+            CMAKE_CUDA_COMPILER_VERSION VERSION_GREATER_EQUAL 13.0))
+          list(APPEND SM120_ENGRAM_ARCHS "${_ARCH}")
+        endif()
+      endforeach()
+    endif()
+    if(SM120_ENGRAM_ARCHS)
+      set(SM120_ENGRAM_SRC "csrc/engram/engram_sm120.cu")
+      set_gencode_flags_for_srcs(
+        SRCS "${SM120_ENGRAM_SRC}"
+        CUDA_ARCHS "${SM120_ENGRAM_ARCHS}")
+      set_property(SOURCE ${SM120_ENGRAM_SRC} APPEND PROPERTY COMPILE_OPTIONS
+        "$<$<COMPILE_LANGUAGE:CUDA>:--ftz=false;--prec-div=true;--prec-sqrt=true>")
+      set_property(SOURCE "${SM120_ENGRAM_SRC}"
+        APPEND PROPERTY COMPILE_DEFINITIONS SONAR_ENABLE_SM120_ENGRAM=1)
+      list(APPEND SONAR_STABLE_EXT_SRC "${SM120_ENGRAM_SRC}")
+    endif()
+
+    # E2M1 conversion and block-scaled QMMA require a family-specific target.
+    optional_cuda_sources(sm120_decode
+      ARCHS 12.0a 13.0: 12.0f
+      SRCS
+        "csrc/attention/mla/dsv41_sparse_decode_sm120.cu"
+        "csrc/moe/b12x_moe_fused_sm120.cu"
+      DEFINES SONAR_ENABLE_SM120_SPARSE_DECODE=1 SONAR_ENABLE_SM120_MOE_FUSED=1
+    )
+
+    optional_cuda_sources(swordfish
+      ARCHS 10.0a 13.0: 10.0f 11.0f
+      SRCS
+        "csrc/permute_cols.cu"
+        "csrc/quantization/swordfish/swordfish_prepack.cu"
+        "csrc/quantization/swordfish/swordfish_mm.cu"
+        "csrc/quantization/swordfish/swordfish_moe.cu"
+        "csrc/quantization/swordfish/swordfish_dense_tier.cu"
+        "csrc/quantization/swordfish/swordfish_prefill.cu"
+        "csrc/quantization/swordfish/swordfish_prefill_f16.cu"
+    )
+
     optional_cuda_sources(cooperative_topk
       ARCHS ${SM90_PLUS_ARCHS}
       SRCS "csrc/attention/dsa/topk/cooperative_topk.cu"
       DEFINES SONAR_ENABLE_COOPERATIVE_TOPK=1
+    )
+
+    optional_cuda_sources(sm89_dsa
+      ARCHS 8.9+PTX
+      SRCS
+        "csrc/attention/sm89_dsa/sm89_fp8_paged_mqa_logits.cu"
+        "csrc/attention/sm89_dsa/sm89_fp8_mqa_logits.cu"
+        "csrc/attention/sm89_dsa/sm89_sparse_mla_fwd.cu"
+      DEFINES SONAR_ENABLE_SM89_DSA=1
     )
 
     # Prefer native FP32 warp-max on the SM100 family.
@@ -550,6 +609,7 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
       list(JOIN CUDA_ARCHS "," CUDA_ARCHS_STR)
       generate_cuda_sources(marlin
         "${CMAKE_CURRENT_SOURCE_DIR}/csrc/quantization/marlin/generate_kernels.py"
+        OUTPUTS "${CMAKE_CURRENT_SOURCE_DIR}/csrc/quantization/marlin/kernel_selector.h"
         ARGS ${CUDA_ARCHS_STR})
       set(MARLIN_COMPILE_OPTIONS "-static-global-template-stub=false")
       file(GLOB MARLIN_FP16_SRCS
@@ -584,6 +644,7 @@ if(SONAR_GPU_LANG STREQUAL "CUDA" OR SONAR_GPU_LANG STREQUAL "HIP")
 
       generate_cuda_sources(moe_marlin
         "${CMAKE_CURRENT_SOURCE_DIR}/csrc/quantization/marlin/generate_kernels.py"
+        OUTPUTS "${CMAKE_CURRENT_SOURCE_DIR}/csrc/moe/marlin_moe_wna16/kernel_selector.h"
         ARGS ${CUDA_ARCHS_STR}
           "${CMAKE_CURRENT_SOURCE_DIR}/csrc/moe/marlin_moe_wna16")
       file(GLOB MARLIN_MOE_SRCS "csrc/moe/marlin_moe_wna16/sm80_kernel_*.cu")

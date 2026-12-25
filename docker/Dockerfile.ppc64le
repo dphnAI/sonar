@@ -7,7 +7,7 @@ ARG BASE_UBI_IMAGE_TAG=9.8
 
 FROM registry.access.redhat.com/ubi9/ubi-minimal:${BASE_UBI_IMAGE_TAG} AS builder-base
 
-ARG SONAR_VERSION="0.0.0.dev"
+ARG SONAR_VERSION_OVERRIDE=""
 ARG PYTHON_VERSION=3.14
 ARG SONAR_TARGET_DEVICE=cpu
 
@@ -154,4 +154,4 @@ LABEL ai.sonar.build.python-version="${PYTHON_VERSION:-3.14}"
 
 USER 2000
 
-ENTRYPOINT ["sonar", "run"]
+ENTRYPOINT ["sonar", "serve"]

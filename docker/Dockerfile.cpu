@@ -81,7 +81,7 @@ WORKDIR /workspace/
 
 COPY --from=binutils-build /opt/binutils /opt/binutils
 
-ARG PYTHON_VERSION=3.12
+ARG PYTHON_VERSION=3.14
 ARG TARGETARCH
 
 # The toolchain PPA is added from its pinned signing key (fingerprint
@@ -97,8 +97,9 @@ COPY docker/keys/ubuntu-toolchain-r.asc /etc/apt/keyrings/ubuntu-toolchain-r.asc
 RUN --mount=type=cache,target=/var/cache/apt,sharing=locked \
     --mount=type=cache,target=/var/lib/apt,sharing=locked \
     apt-get update -y \
-    && apt-get install -y --no-install-recommends sudo ccache git curl wget ca-certificates zlib1g-dev \
-    software-properties-common libtcmalloc-minimal4 libnuma-dev ffmpeg libturbojpeg libwebp7 libsm6 libxext6 libgl1 jq lsof make xz-utils \
+    && apt-get install -y --no-install-recommends ccache git curl wget ca-certificates \
+        software-properties-common libtcmalloc-minimal4 libnuma-dev numactl ffmpeg libturbojpeg libwebp7 libsm6 libxext6 libgl1 jq lsof \
+        make perl pkg-config protobuf-compiler libprotobuf-dev \
     && echo "deb [signed-by=/etc/apt/keyrings/ubuntu-toolchain-r.asc] https://ppa.launchpadcontent.net/ubuntu-toolchain-r/test/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") main" \
         > /etc/apt/sources.list.d/ubuntu-toolchain-r-test.list \
     && for attempt in 1 2 3 4 5 6; do \
@@ -183,83 +184,8 @@ FROM base-${TARGETARCH} AS base
 
 RUN echo 'ulimit -c 0' >> ~/.bashrc
 
-######################### RUST BUILD IMAGE #########################
-# Build the Rust frontend (`sonar-rs`) in a dedicated stage so the wheel build
-# stage doesn't need the rust toolchain. This stage runs in parallel
-# with the main sonar-build stage.
-FROM base AS rust-build-cache
-ENV DEBIAN_FRONTEND=noninteractive
-
-RUN apt-get update -y \
-    && apt-get install -y --no-install-recommends \
-        build-essential python3 python3-pip \
-    && rm -rf /var/lib/apt/lists/*
-
-WORKDIR /workspace
-
-COPY requirements/build/rust.txt requirements/build/rust.txt
-RUN python3 -m pip install --no-cache-dir -r requirements/build/rust.txt
-
-ARG USE_SCCACHE
-ARG SCCACHE_ENDPOINT
-ARG SCCACHE_BUCKET_NAME=sonar-build-sccache
-ARG SCCACHE_REGION_NAME=us-west-2
-# When set, sccache skips the S3 backend and uses a local disk cache instead
-# (for builds without S3 credentials, e.g. a developer's local `docker build`).
-ARG SCCACHE_LOCAL_ONLY=0
-
-ENV SCCACHE_BUCKET=${USE_SCCACHE:+${SCCACHE_BUCKET_NAME}}
-ENV SCCACHE_REGION=${USE_SCCACHE:+${SCCACHE_REGION_NAME}}
-# Avoid port collision with sonar-build's own sccache daemon.
-ENV SCCACHE_SERVER_PORT=4227
-
-# Copy only the Rust build inputs; tools/build_rust.sh publishes artifacts needed
-# by the wheel build stage.
-COPY rust rust
-COPY rust-toolchain.toml rust-toolchain.toml
-COPY tools/build_rust.py tools/build_rust.py
-COPY tools/build_rust.sh tools/build_rust.sh
-
-# Cap cargo parallelism to avoid exhausting the CI host's open-file limit
-# (rustc spawns enough concurrent processes to hit RLIMIT_NOFILE otherwise).
-ENV CARGO_BUILD_JOBS=4
-
-# Build with a stable version so this target snapshot is keyed only by Rust
-# inputs. The child stage below stamps the exact version into the binary.
-RUN --mount=type=cache,target=/root/.cargo/registry,sharing=locked \
-    --mount=type=cache,target=/root/.cargo/git,sharing=locked \
-    --mount=type=cache,target=/root/.cache/sccache-local,sharing=locked \
-    --mount=type=secret,id=aws-credentials,target=/root/.aws/credentials,required=false \
-    if [ "$USE_SCCACHE" = "1" ]; then \
-        export RUSTC_WRAPPER=sccache; \
-        if [ "$SCCACHE_LOCAL_ONLY" = "1" ]; then \
-            unset SCCACHE_BUCKET SCCACHE_REGION; \
-            export SCCACHE_DIR=/root/.cache/sccache-local SCCACHE_CACHE_SIZE=20G; \
-        elif [ -n "${SCCACHE_ENDPOINT}" ]; then \
-            export SCCACHE_ENDPOINT="${SCCACHE_ENDPOINT}"; \
-        fi; \
-        sccache --show-stats; \
-    fi && \
-    SETUPTOOLS_SCM_PRETEND_VERSION="0.0.0+docker.cache" bash tools/build_rust.sh && \
-    if [ "$USE_SCCACHE" = "1" ]; then sccache --show-stats; fi
-
-# Stamp the exact Git-derived package version into the cached binary.
-FROM rust-build-cache AS rust-build
-
-RUN --mount=type=bind,source=.git,target=.git \
-    SETUPTOOLS_SCM_PRETEND_METADATA="{dirty=false}" \
-    python3 tools/build_rust.py --stamp sonar/sonar-rs
-
-######################### SOURCE PREP IMAGE #########################
-# Shared prep (source, rust artifacts, build deps) for both sonar-build and
-# sonar-dev, so the two independent compiles (bdist_wheel vs. setup.py
-# develop) can run concurrently instead of sonar-dev waiting on a wheel
-# build it never uses.
-FROM base-arch AS sonar-src
-
-# Re-declare torch-nightly args (ARGs do not cross FROM)
-ARG PYTORCH_NIGHTLY=0
-ARG PYTORCH_CPU_INDEX_BASE_URL=https://download.pytorch.org/whl
+######################### BUILD IMAGE #########################
+FROM base AS sonar-build
 
 ARG ENABLE_AMX_FP8=1
 ARG GIT_REPO_CHECK=0
@@ -337,4 +263,4 @@ RUN --mount=type=cache,target=/root/.cache/uv \
 COPY examples examples
 COPY tools/recipes tools/recipes
 
-ENTRYPOINT ["sonar", "run"]
+ENTRYPOINT ["sonar", "serve"]

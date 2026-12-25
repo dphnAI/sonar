@@ -41,7 +41,6 @@ Documentation="https://sonar.dphn.ai"
 
 [project.scripts]
 sonar = "sonar.entrypoints.cli.main:main"
-aphrodite = "sonar.entrypoints.cli.main:deprecated_main"
 
 [project.entry-points."sonar.general_plugins"]
 lora_filesystem_resolver = "sonar.plugins.lora_resolvers.filesystem_resolver:register_filesystem_resolver"
@@ -52,7 +51,7 @@ lora_hf_hub_resolver = "sonar.plugins.lora_resolvers.hf_hub_resolver:register_hf
 
 [tool.setuptools.packages.find]
 where = ["."]
-include = ["sonar*", "aphrodite"]
+include = ["sonar*"]
 
 [tool.ruff]
 line-length = 120
@@ -106,10 +105,11 @@ ignore = [
 [tool.ruff.format]
 docstring-code-format = true
 
-[tool.ty]
-baseline = "tools/pre_commit/ty-baseline.json"
+[tool.ty.environment]
+python = "./.venv"
 
 [tool.ty.src]
+respect-ignore-files = true
 include = ["sonar", "tests"]
 exclude = ["**/third_party/**"]
 
@@ -127,7 +127,6 @@ invalid-argument-type = "ignore"
 invalid-assignment = "ignore"
 missing-union-attribute = "ignore"
 
-# Not run in CI, mirrors the ty config above for mypy users
 [tool.mypy]
 files = ["sonar", "tests"]
 exclude = ["/third_party/"]
@@ -153,12 +152,6 @@ markers = [
     "optional: optional tests that are automatically skipped, include --optional to run them",
 ]
 
-[tool.ty.src]
-respect-ignore-files = true
-
-[tool.ty.environment]
-python = "./.venv"
-
 [tool.typos.files]
 # these files may be written in non english words
 extend-exclude = ["tests/models/fixtures/*", "tests/prompts/*", "tests/tokenizers_/*",
@@ -168,14 +161,15 @@ extend-exclude = ["tests/models/fixtures/*", "tests/prompts/*", "tests/tokenizer
     "sonar/third_party/*", "sonar/entrypoints/serve/instrumentator/static/*",
     "tests/entrypoints/unit_tests/speech_to_text/transcription/test_transcription_validation.py",
     "tests/entrypoints/e2e/speech_to_text/transcription/test_transcription_validation.py",
-    "docs/governance/process.md", "docs/community/reviewers.md", "docs/assets/contributing/sonar_bench_serve_timeline.html", 
-    "tests/v1/engine/test_fast_incdec_prefix_err.py", ".git/*", "csrc/cpu/sgl-kernels/*",
     "tests/entrypoints/unit_tests/scale_out/token_in_token_out/test_protocol.py",
     "rust/src/chat/src/renderer/deepseek_v32/fixtures/*", "rust/src/parser/**",
     "docs/governance/process.md", "docs/assets/contributing/sonar_bench_serve_timeline.html",
     "tests/v1/engine/test_fast_incdec_prefix_err.py", ".git/*", "csrc/cpu/sgl-kernels/*",
     "rust/src/text/src/output/decoded.rs",
     "rust/src/tokenizer/src/incremental.rs",
+    # Vendored NVIDIA CUTLASS reference kernel. Keep identifiers aligned with upstream.
+    "sonar/model_executor/kernels/linear/mxfp6/cutedsl_kernel.py",
+    "sonar/model_executor/kernels/linear/mxfp6/cutedsl_grouped_kernel.py",
     "recipes/models/*",
     "csrc/cpu/sve/cpu_erf_data.hpp"]
 ignore-hidden = false

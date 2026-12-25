@@ -1,17 +1,32 @@
-# syntax=docker/dockerfile:1.27@sha256:4edf897a3ffa55b89f906fc8cc78afdb3f1834cc9c7083565e611a8a7d5fe99e
-# Sonar on ROCm. Build it with docker/docker-bake-rocm.hcl, which provides the
-# `stack` named context (the `final` stage of docker/Dockerfile.rocm_base)
-# and optionally prebuilt `runtime` and `test-deps` images.
-# Everything above the per-commit marker is hashed into the runtime key by .buildkite/scripts/rocm/build.sh.
+# default base image
+ARG REMOTE_SONAR="0"
+ARG SONAR_REPO="https://github.com/dphnAI/sonar.git"
+ARG SONAR_BRANCH="main"
+ARG COMMON_WORKDIR=/app
+# Pinned: the rocm/vllm-dev:base tag moved from /opt/rocm 7.2.3 to the ROCm SDK 10.0.0
+# on 2026-10-18. When bumping, also bump the sonar-rocm-cmake-* cache id below
+# and the rocm723 wheel label in the wheel workflows.
+ARG BASE_IMAGE=rocm/vllm-dev:base@sha256:3cead535c32c11c59b222bbaa502076b9c737fb969b70b7bc9bb8ce77da5698e
 
-FROM stack AS dev
-# Build tools plus the runtime system packages (RDMA userspace, FFmpeg for torchcodec,
-# libturbojpeg and libwebp for sonar-rs).
-# mold is installed but not the default linker: some packages JIT-compile at runtime
-# with flags mold does not support. Build stages opt in via LDFLAGS="-fuse-ld=mold".
-RUN apt-get update -q -y && apt-get install -q -y \
+# Sccache configuration (only used in release pipeline)
+ARG USE_SCCACHE
+ARG SCCACHE_DOWNLOAD_URL
+ARG SCCACHE_ENDPOINT
+ARG SCCACHE_BUCKET_NAME=aphrodite-build-sccache
+ARG SCCACHE_REGION_NAME=us-west-2
+ARG SCCACHE_S3_NO_CREDENTIALS=0
+
+FROM ${BASE_IMAGE} AS base
+
+ARG ARG_PYTORCH_ROCM_ARCH
+ENV PYTORCH_ROCM_ARCH=${ARG_PYTORCH_ROCM_ARCH:-${PYTORCH_ROCM_ARCH}}
+# Do not set MORI_GPU_ARCHS here; MoRI automatically infers it at runtime.
+
+# Install basic utilities and ROCm build/runtime dependencies not guaranteed by
+# the base image.
+RUN apt-get update -q -y && apt-get install -q -y --no-install-recommends \
     sqlite3 libsqlite3-dev libfmt-dev libmsgpack-dev libsuitesparse-dev \
-    apt-transport-https ca-certificates wget curl git libnuma-dev unzip ccache \
+    apt-transport-https ca-certificates wget curl git libnuma-dev numactl unzip ccache \
     && rm -rf /var/lib/apt/lists/*
 
 RUN python3 -m pip install --upgrade pip
@@ -203,10 +218,9 @@ ENV SONAR_VERSION_OVERRIDE=${SONAR_VERSION_OVERRIDE}
 
 # Remove Rust artifacts copied from the host before adding the separately built
 # versions. Build and distribution directories are excluded by .dockerignore.
-RUN rm -f sonar/sonar/sonar-rs sonar/sonar/_rust_*.so
+RUN rm -f sonar/sonar/sonar-rs
 
 COPY --from=rust-build ${COMMON_WORKDIR}/sonar/sonar/sonar-rs sonar/sonar/sonar-rs
-COPY --from=rust-build ${COMMON_WORKDIR}/sonar/sonar/_rust_*.so sonar/sonar/
 
 # Build Sonar. setup.py auto-detects sccache in PATH.
 RUN --mount=type=cache,target=/root/.cache/uv \
@@ -226,7 +240,8 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     fi \
     && uv pip install --system -r requirements/rocm.txt \
     && export SONAR_USE_PRECOMPILED_RUST=1 \
-    && python3 setup.py bdist_wheel --dist-dir=dist --py-limited-api=cp38 \
+    && SONAR_RS_BUILD_VERSION="${SONAR_VERSION_OVERRIDE}" python3 tools/build_rust.py --stamp sonar/sonar-rs \
+    && python3 setup.py bdist_wheel --dist-dir=dist --py-limited-api=cp311 \
     && ccache --show-stats \
     && if [ "$USE_SCCACHE" = "1" ]; then \
         sccache --show-stats; \
@@ -335,78 +350,15 @@ RUN cd /opt/nixl && \
     ./contrib/wheel_add_ucx_plugins.py \
         --ucx-plugins-dir ${UCX_HOME}/lib/ucx \
         --nixl-plugins-dir ${NIXL_HOME}/lib/$(uname -m)-linux-gnu/plugins \
-        /tmp/nixl_wheels/repaired/*.whl && \
-    cp /tmp/nixl_wheels/repaired/*.whl /app/install
-
-# Fetch and verify pinned LMCache source.
-FROM dev AS lmcache_source
-ARG LMCACHE_REPO="https://github.com/LMCache/LMCache.git"
-ARG LMCACHE_REF="651617efcd556edf27387b646997869a2805fad2"
-ARG LMCACHE_VERSION="0.5.8"
-
-# Remove NVIDIA-only dependencies and align NumPy and OpenTelemetry with the runtime.
-RUN printf '%s\n' "${LMCACHE_REF}" | grep -Eq '^[0-9a-f]{40}$' \
-    && git clone --depth=1 --branch "v${LMCACHE_VERSION}" \
-        "${LMCACHE_REPO}" /app/lmcache \
-    && test "$(git -C /app/lmcache rev-parse HEAD)" = "${LMCACHE_REF}" \
-    && test "$(grep -Ec '^(cufile-python|nvtx)([<=>[:space:]]|$)' \
-        /app/lmcache/requirements/common.txt)" -eq 2 \
-    && test "$(grep -Fxc 'numpy<=2.2.6; python_version < "3.14"' \
-        /app/lmcache/requirements/common.txt)" -eq 1 \
-    && test "$(grep -Fxc 'opentelemetry-api >= 1.20.0, <= 1.40.0' \
-        /app/lmcache/requirements/common.txt)" -eq 1 \
-    && test "$(grep -Fxc 'opentelemetry-exporter-prometheus >= 0.50b0, <= 0.61b0' \
-        /app/lmcache/requirements/common.txt)" -eq 1 \
-    && sed -i -E \
-        -e '/^(cufile-python|nvtx)([<=>[:space:]]|$)/d' \
-        -e 's/^numpy<=2\.2\.6;/numpy<=2.3.5;/' \
-        -e '/^opentelemetry-api /s/<= 1\.40\.0$/<= 1.45.2/' \
-        -e '/^opentelemetry-exporter-prometheus /s/<= 0\.61b0$/<= 0.66b2/' \
-        /app/lmcache/requirements/common.txt \
-    && rm -rf /app/lmcache/.git
-
-FROM dev AS build_lmcache
-COPY --from=lmcache_source \
-    /app/lmcache/requirements/build.txt /tmp/lmcache-build-requirements.txt
-RUN --mount=type=cache,id=sonar-rocm-uv,target=/root/.cache/uv \
-    uv pip install --system -r /tmp/lmcache-build-requirements.txt
-
-ARG LMCACHE_VERSION="0.5.8"
-ARG LMCACHE_ROCM_ARCH="gfx942;gfx950"
+        /tmp/nixl_wheels/repaired/*.whl \
+    && cp /tmp/nixl_wheels/repaired/*.whl /app/install
 
 
-RUN --mount=type=cache,id=sonar-rocm-ccache,target=/root/.cache/ccache \
-    set -eu; \
-    printf '%s\n' "${LMCACHE_ROCM_ARCH}" \
-        | grep -Eq '^gfx[0-9a-z]+(;gfx[0-9a-z]+)*$'; \
-    offload_flags="$(printf '%s' "${LMCACHE_ROCM_ARCH}" \
-        | sed 's/;/ --offload-arch=/g; s/^/--offload-arch=/')"; \
-    mkdir -p /app/install; \
-    SETUPTOOLS_SCM_PRETEND_VERSION="${LMCACHE_VERSION}" \
-    PYTORCH_ROCM_ARCH="${LMCACHE_ROCM_ARCH}" \
-    # rocThrust in newer ROCm needs libhipcxx from include/hipccl, which LMCache's
-    # CppExtension does not add (TODO: drop once LMCache does).
-    HIPCC_COMPILE_FLAGS_APPEND="${offload_flags} -isystem ${ROCM_PATH}/include/hipccl" \
-    BUILD_WITH_HIP=1 CXX=hipcc \
-        python3 setup.py bdist_wheel --dist-dir=/app/install; \
-    test "$(find /app/install -maxdepth 1 -name '*.whl' | wc -l)" -eq 1
-
-RUN --mount=type=tmpfs,target=/tmp/lmcache-wheel \
-    set -eu; \
-    python3 -m zipfile -e /app/install/*.whl /tmp/lmcache-wheel; \
-    cuda_ops="$(find /tmp/lmcache-wheel -type f -name 'cuda_ops*.so')"; \
-    test "$(find /tmp/lmcache-wheel -type f -name 'cuda_ops*.so' | wc -l)" -eq 1; \
-    expected="$(printf '%s' "${LMCACHE_ROCM_ARCH}" | tr ';' '\n' | sort -u)"; \
-    actual="$(llvm-objdump --offloading "${cuda_ops}" \
-        | grep -oE 'gfx[0-9a-z]+' | sort -u)"; \
-    if [ "${actual}" != "${expected}" ]; then \
-        printf 'LMCache code objects mismatch\nexpected:\n%s\nactual:\n%s\n' \
-            "${expected}" "${actual}" >&2; \
-        exit 1; \
-    fi
-
-# DeepEP build stage. The stack sets ROCSHMEM_DIR via the TheRock SDK.
-FROM dev AS build_deepep
+# -----------------------
+# DeepEP build stage
+FROM base AS build_deep
+ARG ROCSHMEM_BRANCH="ba0bf0f3"
+ARG ROCSHMEM_REPO="https://github.com/ROCm/rocm-systems.git"
 ARG DEEPEP_BRANCH="e38ca42b"
 ARG DEEPEP_REPO="https://github.com/ROCm/DeepEP.git"
 ARG DEEPEP_NIC="cx7"
@@ -427,146 +379,177 @@ RUN git clone ${ROCSHMEM_REPO} \
 
 # Pass --rocm-gfx942-fp8-fnuz-max 224 to align the DeepEP dispatch FP8
 # quantization bound with Sonar's own clamp
-# (sonar/model_executor/layers/quantization/utils/fp8_utils.py): 224 for E4M3FNUZ
-RUN --mount=type=cache,id=sonar-rocm-ccache,target=/root/.cache/ccache \
-    export PYTORCH_ROCM_ARCH="gfx942;gfx950" \
- && git clone ${DEEPEP_REPO} \
- && cd DeepEP \
- && git checkout ${DEEPEP_BRANCH} \
- && LDFLAGS="-fuse-ld=mold" MAX_JOBS="${MAX_JOBS:-$(nproc)}" python3 setup.py --variant rocm --rocm-explicit-ctx --nic ${DEEPEP_NIC} --rocm-gfx942-fp8-fnuz-max 224 bdist_wheel --dist-dir=/app/deep_install
+# (sonar/model_executor/layers/quantization/utils/fp8_utils.py): 224 for E4M3FNUZ.
+RUN git clone ${DEEPEP_REPO} \
+    && cd DeepEP \
+    && git checkout ${DEEPEP_BRANCH} \
+    && python3 setup.py --variant rocm --nic ${DEEPEP_NIC} --rocm-gfx942-fp8-fnuz-max 224 bdist_wheel --dist-dir=/app/deep_install
 
-# mamba-ssm and causal-conv1d, the fast path transformers uses for the hybrid-model references in the
-# language model tests. CI only. Their setup.py targets HIP_ARCHITECTURES (default: the local GPU).
-FROM dev AS build_mamba
-# mamba v2.3.2
-ARG MAMBA_COMMIT="77069de5cdb55cbe98b670889c80df211e031039"
-ARG CAUSAL_CONV1D_COMMIT="da6dbaa9fd5a919967f14d3fd031da1288ad5025"
-ARG HIP_ARCHITECTURES="gfx942,gfx950"
-# Both pin -std=c++17; torch 2.14's ATen headers need C++20.
-RUN for src in state-spaces/mamba@${MAMBA_COMMIT} Dao-AILab/causal-conv1d@${CAUSAL_CONV1D_COMMIT}; do \
-        d=/tmp/src/${src%@*}; git init -q "$d" \
-        && git -C "$d" fetch -q --depth 1 "https://github.com/${src%@*}" "${src#*@}" \
-        && git -C "$d" checkout -q --detach FETCH_HEAD \
-        && git -C "$d" submodule update -q --init --recursive \
-        && sed -i 's/-std=c++17/-std=c++20/g' "$d/setup.py" || exit 1; \
-    done \
-    && MAMBA_FORCE_BUILD=TRUE CAUSAL_CONV1D_FORCE_BUILD=TRUE \
-    python3 -m pip wheel --no-build-isolation --no-deps -w /app/mamba_install \
-        /tmp/src/state-spaces/mamba /tmp/src/Dao-AILab/causal-conv1d \
-    && rm -rf /tmp/src \
-    && for w in /app/mamba_install/*.whl; do python3 -m zipfile -e "$w" /tmp/whl; done \
-    && for so in /tmp/whl/*.so; do for a in $(echo "$HIP_ARCHITECTURES" | tr , ' '); do \
-         llvm-objdump --offloading "$so" | grep -qw "$a" || { echo "$so lacks $a" >&2; exit 1; }; done; done \
-    && rm -rf /tmp/whl
 
-# rdma-core recent enough for DeepEP's rocshmem. CI only: it replaces the distro libibverbs, which
-# the vendor NIC providers in the runtime (AINIC, Broadcom bnxt_re) are built against.
-FROM dev AS build_rdma_core
-RUN git clone --branch v62.0 --depth 1 https://github.com/linux-rdma/rdma-core.git /tmp/rdma-core \
-    && cd /tmp/rdma-core && mkdir build && cd build \
-    && cmake -GNinja -DCMAKE_INSTALL_PREFIX=/usr -DNO_MAN_PAGES=1 .. \
-    && ninja && DESTDIR=/out ninja install
+# -----------------------
+# Sonar wheel release build stage. This stage is intended for ROCm wheel
+# release jobs that provide custom ROCm dependency wheels in
+# docker/context/base-wheels.
+FROM fetch_sonar AS build_sonar_wheel_release
 
-# The runtime: stack + every compiled component + all pip dependencies + all env. Published as base-nightly.
-FROM dev AS runtime
-# NIC backend for MoRI RDMA support.
-# By default (all), drivers and userspace libraries for all supported NIC types
-# (ainic and bnxt) are installed; MoRI selects the appropriate one at runtime.
-# To install drivers for a single NIC type only, set NIC_BACKEND explicitly:
-#   --build-arg NIC_BACKEND=ainic   # AMD AINIC (Pensando) only
-#   --build-arg NIC_BACKEND=bnxt    # Broadcom Thor-2 only
-#   --build-arg NIC_BACKEND=none    # Install nothing.
-ARG NIC_BACKEND=all
-# AMD AINIC apt repo settings
-# Users can specify a custom version compatible with their host drivers.
-# The default version has been tested with ionic-dkms=26.03.3.001
-# (libionic1=54.0-187-1), required for MoRI-EP/NIXL on Pollara/AINIC.
-ARG AINIC_VERSION=1.117.5-a-77
-ARG UBUNTU_CODENAME=jammy
-RUN --mount=type=cache,target=/root/.cache/pip /bin/bash -lc 'set -euo pipefail; \
- \
- install_ainic() { \
-   apt-get update && apt-get install -y --no-install-recommends ca-certificates curl gnupg apt-transport-https; \
-   rm -rf /var/lib/apt/lists/*; \
-   mkdir -p /etc/apt/keyrings; \
-   curl -fsSL https://repo.radeon.com/rocm/rocm.gpg.key | gpg --dearmor > /etc/apt/keyrings/amdainic.gpg; \
-   echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/amdainic.gpg] https://repo.radeon.com/amdainic/pensando/ubuntu/${AINIC_VERSION} ${UBUNTU_CODENAME} main" \
-     > /etc/apt/sources.list.d/amdainic.list; \
-   apt-get update && apt-get install -y --no-install-recommends \
-     libionic-dev \
-     ionic-common \
-   ; \
-   rm -rf /var/lib/apt/lists/*; \
- }; \
- \
- # NOTE: requires FW 235.2.86.0 and kernel drivers on the host: \
- #   bnxt-en-dkms=1.10.3.235.2.86.0 bnxt-re-dkms=235.2.86.0 (from packages.broadcom.com PPA) \
- install_bnxt() { \
-   install -m 0755 -d /etc/apt/keyrings; \
-   curl -fsSL https://packages.broadcom.com/artifactory/api/security/keypair/PackagesKey/public \
-     -o /etc/apt/keyrings/broadcom-nic.asc; \
-   chmod a+r /etc/apt/keyrings/broadcom-nic.asc; \
-   echo "deb [arch=amd64 signed-by=/etc/apt/keyrings/broadcom-nic.asc] https://packages.broadcom.com/artifactory/ethernet-nic-debian-public jammy main" \
-     > /etc/apt/sources.list.d/broadcom-nic.list; \
-   apt-get update && apt-get install -y --no-install-recommends \
-     bnxt-rocelib=235.2.86.0 \
-   ; \
-   cp -a /usr/local/lib/x86_64-linux-gnu/libbnxt_re* /usr/local/lib/; \
-   ldconfig; \
-   rm -rf /var/lib/apt/lists/*; \
- }; \
- \
- pip install --quiet --ignore-installed blinker; \
- echo "[MORI] NIC_BACKEND=${NIC_BACKEND}"; \
- \
- # NIC backend deps — mori auto-detects NIC at runtime (MORI_DEVICE_NIC env var override). \
- # Only vendor packages are installed here for dlopen; no compile-time flags needed. \
- case "${NIC_BACKEND}" in \
-   none)  ;; \
-   all)   install_ainic; install_bnxt ;; \
-   ainic) install_ainic ;; \
-   bnxt)  install_bnxt ;; \
-   *)     echo "ERROR: unknown NIC_BACKEND=${NIC_BACKEND}. Use one of: none, ainic, bnxt, all"; exit 2 ;; \
- esac'
-RUN echo "MORI_NIC_BACKEND=${NIC_BACKEND}" >> /app/versions.txt \
-    && echo "AINIC_VERSION=${AINIC_VERSION}" >> /app/versions.txt
+ARG COMMON_WORKDIR
+ARG USE_SCCACHE
+ARG SCCACHE_ENDPOINT
+ENV SONAR_USE_PRECOMPILED_RUST=1
+COPY --from=rust-build ${COMMON_WORKDIR}/sonar/sonar/sonar-rs sonar/sonar/sonar-rs
+RUN mkdir -p /install
 
-# Install torchcodec from source for ROCm/torch ABI compatibility.
-RUN --mount=type=bind,source=tools/install_torchcodec_rocm.sh,target=/tmp/install_torchcodec.sh \
-    --mount=type=cache,id=sonar-rocm-uv,target=/root/.cache/uv \
-    --mount=type=cache,target=/root/.cache/pip \
-    --mount=type=tmpfs,target=/root/.cache/torchcodec-wheels \
-    ldconfig && bash /tmp/install_torchcodec.sh
-# All Python dependencies, at the versions CI tests (the test lock is a constraint).
-# quart, msgpack, aiohttp, pyzmq: MoRI proxy dependencies (quart: not in the test lock).
-RUN --mount=type=bind,source=requirements/common.txt,target=/r/common.txt \
-    --mount=type=bind,source=requirements/rocm.txt,target=/r/rocm.txt \
-    --mount=type=bind,source=requirements/test/rocm.txt,target=/r/test.txt \
-    --mount=type=bind,from=build_nixl,src=/app/install,target=/nixl \
-    --mount=type=bind,from=build_lmcache,src=/app/install,target=/lmcache \
-    --mount=type=cache,id=sonar-rocm-uv,target=/root/.cache/uv \
-    uv pip install --system -c /etc/rocm-constraints.txt -c /r/test.txt -r /r/rocm.txt \
-        /nixl/*.whl /lmcache/*.whl quart==0.22.0 msgpack aiohttp pyzmq \
-    && python3 -c "import lmcache, lmcache.cuda_ops; print('lmcache', lmcache.__version__)"
-# Rebuild fastsafetensors from source so its C++ extension is compiled with
-# USE_ROCM and can detect libamdhip64.so at runtime.
-RUN --mount=type=bind,source=requirements/test/rocm.txt,target=/r/test.txt \
-    --mount=type=cache,target=/root/.cache/pip \
-    awk '/^fastsafetensors(==| @ )/ {keep=1} \
-         keep {print; if ($0 !~ /\\$/) exit}' \
-        /r/test.txt > /tmp/fastsafetensors-req.txt \
-    && test -s /tmp/fastsafetensors-req.txt \
-    && python3 -m pip install --force-reinstall --no-deps --require-hashes \
-        --no-binary fastsafetensors -r /tmp/fastsafetensors-req.txt \
-    && rm /tmp/fastsafetensors-req.txt
+COPY docker/context/base-wheels/ /tmp/base-wheels/
+RUN if [ -n "$(ls /tmp/base-wheels/*.whl 2>/dev/null)" ]; then \
+        echo "Found custom wheels - copying to /install"; \
+        cp /tmp/base-wheels/*.whl /install/; \
+        echo "Copied custom wheels:"; \
+        ls -lh /install/; \
+    else \
+        echo "ERROR: No custom wheels found in docker/context/base-wheels/"; \
+        echo "Wheel releases require pre-built ROCm wheels."; \
+        exit 1; \
+    fi
 
-# ROCm profiler limits workaround.
-RUN echo "ROCTRACER_MAX_EVENTS=10000000" > /app/libkineto.conf
-ENV KINETO_CONFIG="/app/libkineto.conf"
-# Set MIOPEN ENVS to resolve performance regressions in MIOpen 3D convolution kernel.
-# See: https://github.com/pytorch/pytorch/issues/169857
-ENV MIOPEN_DEBUG_CONV_DIRECT=0
-ENV MIOPEN_DEBUG_CONV_GEMM=0
+ARG GIT_REPO_CHECK=0
+RUN if [ "$GIT_REPO_CHECK" != "0" ]; then \
+        echo "Running repository checks..."; \
+        cd sonar && bash tools/check_repo.sh; \
+    fi
+
+# Extract version from git before installing dependencies or modifying the tree.
+RUN --mount=type=bind,source=.git,target=sonar/.git \
+    cd sonar \
+    && uv pip install --system setuptools_scm regex \
+    && SONAR_VERSION=$(python3 -c "import setuptools_scm; print(setuptools_scm.get_version())") \
+    && echo "Detected Sonar version: ${SONAR_VERSION}" \
+    && echo "${SONAR_VERSION}" > /tmp/sonar_version.txt
+
+RUN echo "Checking for git-based packages in requirements files..." \
+    && echo "Checking common.txt for git-based packages:" \
+    && if grep -q 'git+' ${COMMON_WORKDIR}/sonar/requirements/common.txt; then \
+         echo "ERROR: Git-based packages found in common.txt:"; \
+         grep 'git+' ${COMMON_WORKDIR}/sonar/requirements/common.txt; \
+         echo "Please publish these packages to PyPI instead of using git dependencies."; \
+         exit 1; \
+       else \
+         echo "  No git-based packages found in common.txt"; \
+       fi \
+    && echo "Checking rocm.txt for git-based packages:" \
+    && if grep -q 'git+' ${COMMON_WORKDIR}/sonar/requirements/rocm.txt; then \
+         echo "ERROR: Git-based packages found in rocm.txt:"; \
+         grep 'git+' ${COMMON_WORKDIR}/sonar/requirements/rocm.txt; \
+         echo "Please publish these packages to PyPI instead of using git dependencies."; \
+         exit 1; \
+       else \
+         echo "  No git-based packages found in rocm.txt"; \
+       fi
+
+RUN --mount=type=cache,target=/root/.cache/uv \
+    cd sonar \
+    && echo "Building Sonar with custom wheels from /install" \
+    && uv pip install --system --find-links /install -r requirements/rocm.txt \
+    && python3 setup.py clean --all
+
+RUN --mount=type=bind,source=.git,target=sonar/.git \
+    --mount=type=secret,id=aws-credentials,target=/root/.aws/credentials,required=false \
+    cd sonar \
+    && if [ "$USE_SCCACHE" = "1" ]; then \
+        if [ -n "${SCCACHE_ENDPOINT}" ]; then export SCCACHE_ENDPOINT="${SCCACHE_ENDPOINT}"; fi; \
+        export RUSTC_WRAPPER=sccache; \
+        sccache --show-stats; \
+    fi \
+    && export SETUPTOOLS_SCM_PRETEND_VERSION=$(cat /tmp/sonar_version.txt) \
+    && export SETUPTOOLS_SCM_PRETEND_VERSION_FOR_SONAR="${SETUPTOOLS_SCM_PRETEND_VERSION}" \
+    && echo "Building wheel with version: ${SETUPTOOLS_SCM_PRETEND_VERSION}" \
+    && python3 tools/build_rust.py --stamp sonar/sonar-rs \
+    && python3 setup.py bdist_wheel --dist-dir=dist \
+    && if [ "$USE_SCCACHE" = "1" ]; then \
+        sccache --show-stats; \
+    fi
+
+FROM scratch AS export_sonar_wheel_release
+ARG COMMON_WORKDIR
+COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/dist/*.whl /
+COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/requirements /requirements
+COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/benchmarks /benchmarks
+COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/tests /tests
+COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/examples /examples
+COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/tools /tools
+COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/docker/Dockerfile /docker/Dockerfile
+COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/docker/Dockerfile.cpu /docker/Dockerfile.cpu
+COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/docker/Dockerfile.rocm /docker/
+COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/docker/docker-bake.hcl /docker/docker-bake.hcl
+COPY --from=build_sonar_wheel_release ${COMMON_WORKDIR}/sonar/rust /rust
+
+# Share the same AMD routing kernels between the test and serving images.
+FROM base AS amd-kernels
+ARG AMD_KERNELS_REPO="https://github.com/Inferact/amd-kernels.git"
+ARG AMD_KERNELS_TAG="v20261222.00+e6a4e44"
+RUN pip install --no-cache-dir --no-deps --root /out \
+    "amd-kernels @ git+${AMD_KERNELS_REPO}@${AMD_KERNELS_TAG}"
+
+# -----------------------
+# Test Sonar image
+FROM base AS test
+
+RUN python3 -m pip install --upgrade pip && rm -rf /var/lib/apt/lists/*
+
+# Install Sonar using uv. No upgrade flag: avoid replacing ROCm PyTorch
+# with CUDA wheels.
+RUN --mount=type=bind,from=export_sonar,src=/,target=/install \
+    --mount=type=cache,target=/root/.cache/uv \
+    cd /install \
+    && uv pip install --system -r requirements/rocm.txt \
+    && uv pip install --system -r requirements/test/rocm.txt \
+    && pip uninstall -y sonar \
+    && uv pip install --system *.whl
+
+COPY --from=amd-kernels /out /
+
+# Persist the built wheel in the image so python-only compile tests can
+# reinstall it after removing compilers. The bind-mounted /install contents are
+# not available once the RUN step completes.
+COPY --from=export_sonar /*.whl /opt/sonar-wheels/
+
+RUN --mount=type=bind,from=build_nixl,src=/app/install,target=/nixl_install \
+    uv pip install --system /nixl_install/*.whl
+
+RUN --mount=type=bind,from=build_deep,src=/app/deep_install,target=/deep_install \
+    uv pip install --system /deep_install/*.whl
+COPY --from=build_deep /opt/rocshmem /opt/rocshmem
+
+# RDMA userspace libraries plus FFmpeg dev libs needed by torchcodec.
+RUN timeout --kill-after=30s 5m apt-get update -q -y --error-on=any \
+    -o Acquire::Retries=3 \
+    -o Acquire::http::Timeout=30 \
+    -o Acquire::https::Timeout=30 \
+    && apt-get install -q -y --no-install-recommends \
+    -o Acquire::Retries=3 \
+    -o Acquire::http::Timeout=30 \
+    -o Acquire::https::Timeout=30 \
+    librdmacm1 \
+    libibverbs1 \
+    ibverbs-providers \
+    ibverbs-utils \
+    util-linux \
+    unzip \
+    libsodium23 \
+    pkg-config ffmpeg libturbojpeg libwebp7 libavcodec-dev libavformat-dev libavutil-dev \
+    libswscale-dev libavdevice-dev libavfilter-dev libswresample-dev \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /sonar-workspace
+ARG COMMON_WORKDIR
+COPY --from=build_sonar ${COMMON_WORKDIR}/sonar /sonar-workspace
+
+RUN cd /sonar-workspace \
+    && python3 -m pip install -e tests/sonar_test_utils \
+    && python3 -m pip install pytest-shard
+
+ENV HF_XET_HIGH_PERFORMANCE=1
+ENV HF_HUB_DOWNLOAD_TIMEOUT=60
+
 # Use legacy IPC mode for HSA to avoid GPU memory pinning issues with UCX rocm_ipc.
 ENV HSA_ENABLE_IPC_MODE_LEGACY=1
 ENV UCX_ROCM_COPY_SIGPOOL_MAX_ELEMS=inf
@@ -627,6 +610,8 @@ RUN --mount=type=bind,from=export_sonar,src=/,target=/install \
     && pip uninstall -y sonar \
     && uv pip install --system *.whl
 
+COPY --from=amd-kernels /out /
+
 # Install NIXL ROCm wheel.
 RUN --mount=type=bind,from=build_nixl,src=/app/install,target=/nixl_install \
     uv pip install --system /nixl_install/*.whl
@@ -650,297 +635,8 @@ ENV KINETO_CONFIG="${COMMON_WORKDIR}/libkineto.conf"
 
 RUN echo "SONAR_BASE_IMAGE=${BASE_IMAGE}" >> ${COMMON_WORKDIR}/versions.txt
 
-# ==== per-commit stages: nothing below is part of the runtime key ====
+CMD ["/bin/bash"]
 
-# The pin lives below the marker: a bump rebuilds csrc, not the runtime.
-FROM dev AS triton-kernels
-ARG ROCM_TRITON_KERNELS_COMMIT=3ef5021860f07f76820cce2e4c8e92d5e834bf39
-ADD https://codeload.github.com/ROCm/triton/tar.gz/${ROCM_TRITON_KERNELS_COMMIT} \
-    /tmp/rocm-triton.tar.gz
-RUN mkdir -p /opt/rocm-triton-kernels \
-    && tar --extract --gzip --file /tmp/rocm-triton.tar.gz \
-        --directory /opt/rocm-triton-kernels --strip-components=4 \
-        --no-same-owner \
-        "triton-${ROCM_TRITON_KERNELS_COMMIT}/python/triton_kernels/triton_kernels" \
-    && test -f /opt/rocm-triton-kernels/__init__.py \
-    && rm /tmp/rocm-triton.tar.gz
-ENV TRITON_KERNELS_SRC_DIR=/opt/rocm-triton-kernels ROCM_TRITON_KERNELS_COMMIT=${ROCM_TRITON_KERNELS_COMMIT}
-
-# torchao for the Quantization steps, which put /opt/quantization-deps on PYTHONPATH: off the default
-# path because torchao queries the GPU at import, which breaks tests that fork. CI only, below the
-# marker so a bump does not change the runtime key. py3-none-any: the abi3 wheel's CUDA extensions
-# cannot load on ROCm.
-FROM dev AS build_torchao
-RUN --mount=type=bind,source=requirements/test/quantization_deps_rocm.txt,target=/r.txt \
-    --mount=type=cache,id=sonar-rocm-uv,target=/root/.cache/uv \
-    uv pip install --python python3 --python-platform x86_64-manylinux_2_17 --require-hashes --no-deps \
-        --target /opt/quantization-deps -r /r.txt \
-    && ! find /opt/quantization-deps -name '*.so' | grep .
-
-# The version every per-commit artifact carries. build.sh builds from an export of HEAD (no .git)
-# and writes .git_archival.txt from the host's `git describe`; without it, e.g. locally, .git and a
-# v* tag are used.
-FROM dev AS version-calc
-RUN --mount=type=bind,target=/src,rw cd /src \
-    && if [ -f .git_archival.txt ]; then rm -rf .git; \
-       else git config --global --add safe.directory '*'; fi \
-    && python3 -c "from setuptools_scm import get_version; print(get_version(git_describe_command=['git', 'describe', '--dirty', '--tags', '--long', '--abbrev=40', '--match', 'v[0-9]*']))" \
-        > /sonar-version.txt \
-    && cat /sonar-version.txt \
-    && if grep -q '^0\.1\.dev' /sonar-version.txt; then echo "no v* tag reachable from HEAD: git fetch --tags" >&2; exit 1; fi
-FROM scratch AS version
-COPY --from=version-calc /sonar-version.txt /
-
-# Compiles the `sonar-rs` frontend once per change to the rust sources, so the wheel build does not
-# need the rust toolchain. The crates, their downloads and target/ stay in this stage's layers (no
-# cache mounts), so rust-build always continues from the target/ of these exact sources.
-FROM rust-toolchain AS rust-deps
-# Cap cargo parallelism to avoid exhausting the AMD CI host's open-file limit
-# (rustc spawns enough concurrent processes to hit RLIMIT_NOFILE otherwise).
-ENV CARGO_BUILD_JOBS=4
-ENV CARGO_NET_RETRY=10
-ENV RUSTUP_MAX_RETRIES=10
-WORKDIR /app/sonar
-COPY requirements/build/rust.txt requirements/build/rust.txt
-RUN --mount=type=cache,id=sonar-rocm-uv,target=/root/.cache/uv \
-    uv pip install --system -r requirements/build/rust.txt
-COPY rust/Cargo.lock rust/Cargo.toml rust/
-COPY rust/proto rust/proto
-COPY rust/src rust/src
-COPY rust-toolchain.toml rust-toolchain.toml
-COPY tools/build_rust.py tools/build_rust.sh tools/
-RUN SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0 bash tools/build_rust.sh
-
-# Per commit: sonar-rs embeds the Sonar version, so cargo recompiles only the crates that read it and
-# relinks (~30 s). Those few rustc processes stay far from the open-file limit, and the job count
-# also caps the thin-LTO threads, so lift the cap.
-FROM rust-deps AS rust-build
-COPY --from=version /sonar-version.txt /tmp/sonar-version.txt
-RUN CARGO_BUILD_JOBS="$(nproc)" SETUPTOOLS_SCM_PRETEND_VERSION="$(cat /tmp/sonar-version.txt)" \
-    bash tools/build_rust.sh \
-    && test -x sonar/sonar-rs
-
-# What setup.py reads of pyproject.toml and sonar/envs.py: the project and setuptools tables, and the
-# variables setup.py names with the definitions they use (ast.unparse drops comments); sonar/__init__.py
-# only has to exist. COPY --from keys on content, so a new env var or lint rule no longer recompiles
-# all HIP code.
-FROM dev AS csrc-inputs
-COPY setup.py pyproject.toml sonar/envs.py /in/
-RUN cd /in && mkdir -p /out/sonar && : > /out/sonar/__init__.py \
-    && awk '/^\[/ { keep = /^\[(project|tool\.setuptools)/ } keep' pyproject.toml > /out/pyproject.toml \
-    && PYTHONDONTWRITEBYTECODE=1 python3 - <<'EOF'
-import ast, re
-setup, body = open("setup.py").read(), ast.parse(open("envs.py").read()).body
-def names(n):
-    targets = getattr(n, "targets", [getattr(n, "target", None)])
-    return {n.name} if isinstance(n, ast.FunctionDef) else {t.id for t in targets if isinstance(t, ast.Name)}
-defs = {name: n for n in body for name in names(n)}
-table, words = defs["environment_variables"].value, set(re.findall(r"\w+", setup))
-table.keys, table.values = map(list, zip(*[kv for kv in zip(table.keys, table.values) if kv[0].value in words]))
-need, todo = set(), ["__getattr__", *re.findall(r"\benvs\.(\w+)", setup)]
-while todo:  # the module-level definitions those use, transitively
-    if (name := todo.pop()) in defs and name not in need:
-        need.add(name)
-        todo += [x.id for x in ast.walk(defs[name]) if isinstance(x, ast.Name)]
-keep = [n for n in body if isinstance(n, (ast.Import, ast.ImportFrom)) or names(n) & need]
-for n in keep:  # docstring edits must not recompile either
-    if isinstance(n, ast.FunctionDef) and ast.get_docstring(n):
-        n.body = n.body[1:] or [ast.Pass()]
-open("/out/sonar/envs.py", "w").write(ast.unparse(ast.Module(keep, [])))
-import importlib.util as u  # the filter must not change what setup.py reads
-def load(path):
-    spec = u.spec_from_file_location("envs", path)
-    spec.loader.exec_module(mod := u.module_from_spec(spec))
-    return mod
-orig, pruned = load("envs.py"), load("/out/sonar/envs.py")
-for n in sorted(set(re.findall(r"\benvs\.(\w+)", setup)) & set(orig.environment_variables)):
-    assert getattr(orig, n) == getattr(pruned, n), f"envs.{n} differs: update csrc-inputs in Dockerfile.rocm"
-EOF
-
-# Native extensions only: copies just the files that affect the HIP/C++ build (and the map tool).
-FROM triton-kernels AS csrc
-WORKDIR /app/sonar
-COPY setup.py CMakeLists.txt ./
-COPY --from=csrc-inputs /out/ ./
-COPY tools/build_rust.py tools/build_rust.py
-COPY cmake cmake/
-COPY csrc csrc/
-# Empty: the stack's full PYTORCH_ROCM_ARCH (release); CI passes the arches it can test.
-ARG ARCH
-# setup.py reads requirements/rocm.txt for install_requires. This wheel only carries the .so files
-# the wheel stage repackages with the real requirements, so empty files keep a requirements bump
-# from recompiling HIP.
-# CI builds (ARCH set) also write the kernel symbol map (CI test selection: which source file each
-# GPU kernel came from). It reads the build tree, so it runs here, before the tree is removed, and
-# an edit to its tool rebuilds this stage. It never fails the build.
-# Release (SCCACHE_BUCKET_NAME, us-west-2): its agents run one job each, so the ccache mount starts
-# empty; sccache shares per-file results in S3 through the agent's instance role. setup.py prefers
-# sccache when it is on PATH; without S3 access it is removed and ccache compiles as in CI.
-ARG SCCACHE_BUCKET_NAME
-RUN --mount=type=cache,id=sonar-rocm-ccache,target=/root/.cache/ccache \
-    --mount=type=bind,source=tools/ci/rocm_kernel_symbol_map.py,target=/tmp/rocm_kernel_symbol_map.py \
-    mkdir -p requirements && : > requirements/rocm.txt \
-    && { grep -Fq "set(TRITON_KERNELS_TAG \"${ROCM_TRITON_KERNELS_COMMIT}\")" \
-        cmake/external_projects/triton_kernels.cmake \
-        || echo "WARNING: Dockerfile.rocm ROCM_TRITON_KERNELS_COMMIT (${ROCM_TRITON_KERNELS_COMMIT}) does not match cmake TRITON_KERNELS_TAG; the Docker build uses the Dockerfile pin, cmake governs only non-Docker builds"; } \
-    && { [ -z "${SCCACHE_BUCKET_NAME}" ] \
-         || { export SCCACHE_BUCKET="${SCCACHE_BUCKET_NAME}" SCCACHE_REGION=us-west-2 SCCACHE_IDLE_TIMEOUT=0 \
-              && curl -fsSL --retry 3 -o /tmp/sccache.tgz https://github.com/mozilla/sccache/releases/download/v0.8.1/sccache-v0.8.1-x86_64-unknown-linux-musl.tar.gz \
-              && echo "e0ee621fb16b6940666cd770b091c62cadafd3e062dd12e3a49d9caaff3b795f  /tmp/sccache.tgz" | sha256sum -c - \
-              && tar -xzf /tmp/sccache.tgz -C /usr/local/bin --strip-components=1 --wildcards '*/sccache' \
-              && rm /tmp/sccache.tgz && sccache --start-server; } \
-         || { echo "WARNING: no S3 sccache; compiling with ccache only"; rm -f /usr/local/bin/sccache /tmp/sccache.tgz; }; } \
-    && CCACHE_BASEDIR="$PWD" PYTORCH_ROCM_ARCH="${ARCH:-$PYTORCH_ROCM_ARCH}" \
-       SETUPTOOLS_SCM_PRETEND_VERSION=0.0.0+rocm.csrc.build PYTHONDONTWRITEBYTECODE=1 \
-       LDFLAGS="-fuse-ld=mold" MAX_JOBS="${MAX_JOBS:-$(nproc)}" python3 setup.py bdist_wheel --dist-dir=/dist \
-    && { sccache --stop-server 2>/dev/null || true; } \
-    && mkdir /kernel-map \
-    && { [ -z "${ARCH}" ] \
-         || timeout 30m python3 /tmp/rocm_kernel_symbol_map.py --build-root build --source-root . \
-              --out /kernel-map/kernel_symbol_map.rocm.json.gz \
-         || echo "WARNING: no kernel symbol map; CI test selection falls back to its static rule"; } \
-    && rm -rf build
-
-# The map, stamped with this build's commit (CI selection only uses a map of the commit it ran). A
-# csrc layer reused from another commit was built from the same sources, so its map holds here.
-FROM dev AS kernel-symbol-map-stamp
-ARG BUILDKITE_COMMIT
-RUN --mount=type=bind,from=csrc,src=/kernel-map,target=/in python3 - "${BUILDKITE_COMMIT}" <<'EOF'
-import gzip, json, os, sys
-os.makedirs("/out")
-if os.path.exists(src := "/in/kernel_symbol_map.rocm.json.gz"):
-    with gzip.open(src, "rt") as f:
-        m = json.load(f)
-    m["commit"] = sys.argv[1]
-    with gzip.open("/out/kernel_symbol_map.rocm.json.gz", "wt") as f:
-        json.dump(m, f, separators=(",", ":"))
-EOF
-FROM scratch AS kernel-symbol-map
-COPY --from=kernel-symbol-map-stamp /out/ /
-
-# The full Sonar wheel, repackaged around the csrc extensions and the rust artifacts.
-FROM dev AS wheel
-COPY --from=csrc /dist /precompiled
-COPY --from=rust-build /app/sonar/sonar/sonar-rs /app/sonar/sonar/_rust_*.so /rust/
-COPY --from=version /sonar-version.txt /
-# The published wheel pins the exact stack builds (torch, triton, ...) it was compiled against.
-RUN --mount=type=bind,target=/src,rw cd /src && cp /rust/* sonar/ \
-    && ! grep -n 'git+' requirements/common.txt requirements/rocm.txt \
-    && pip list --format=freeze \
-        | grep -iE '^(torch|triton|torchvision|torchaudio|amdsmi|flash[-_]attn|amd[-_]aiter)==' >> requirements/rocm.txt \
-    && SETUPTOOLS_SCM_PRETEND_VERSION="$(cat /sonar-version.txt)" SONAR_USE_PRECOMPILED=1 \
-       SONAR_PRECOMPILED_WHEEL_LOCATION="$(ls /precompiled/*.whl)" SONAR_DOCKER_BUILD_CONTEXT=1 \
-       PYTHONDONTWRITEBYTECODE=1 python3 setup.py bdist_wheel --dist-dir=/dist
-
-# The installed csrc extensions (~700 MB), as their own layer: it depends only on the csrc stage,
-# so a commit that leaves csrc alone reuses the layer and pulls only the Python one below.
-FROM dev AS native
-RUN --mount=type=bind,from=csrc,src=/dist,target=/csrc \
-    sp="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" \
-    && mkdir -p "/out$sp" && unzip -q /csrc/*.whl 'sonar/*.so' -d "/out$sp"
-
-# Bytecode compiled as if installed at / (not /out), so tracebacks name the real paths.
-# The csrc extensions come from the native layer instead.
-FROM runtime AS install
-RUN --mount=type=bind,from=wheel,src=/dist,target=/dist \
-    --mount=type=bind,from=csrc,src=/dist,target=/csrc \
-    pip install --no-deps --no-compile --root /out /dist/*.whl \
-    && sp="$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')" \
-    && unzip -Z1 /csrc/*.whl 'sonar/*.so' | sed "s|^|/out$sp/|" | xargs rm \
-    && python3 -m compileall -q -j 0 -s /out -p / /out
-
-# Pure Python, shared by the serving and test images so CI runs the routes it serves.
-FROM runtime AS amd-kernels
-ARG AMD_KERNELS_REPO="https://github.com/Inferact/amd-kernels.git"
-ARG AMD_KERNELS_TAG="v20261222.00+e6a4e44"
-RUN pip install --no-cache-dir --no-deps --root /out \
-    "amd-kernels @ git+${AMD_KERNELS_REPO}@${AMD_KERNELS_TAG}"
-
-FROM runtime AS sonar-openai
-COPY --link --from=native /out /
-COPY --link --from=install /out /
-COPY --link --from=amd-kernels /out /
-COPY --link benchmarks /app/sonar/benchmarks
-COPY --link examples /app/sonar/examples
-ARG CI_ARCH
-LABEL ai.sonar.rocm.ci-arch=${CI_ARCH}
-ARG SONAR_VERSION
-LABEL org.opencontainers.image.version=${SONAR_VERSION}
+# Set entrypoint for Sonar OpenAI-compatible serving images.
+FROM final AS sonar-openai
 ENTRYPOINT ["sonar", "serve"]
-
-# Release check (cacheonly): Sonar imports offline and _C carries every arch of PYTORCH_ROCM_ARCH.
-FROM sonar-openai AS openai-smoke
-RUN --network=none so="$(python3 -c 'import sonar._C; print(sonar._C.__file__)')" \
-    && for a in $(echo "$PYTORCH_ROCM_ARCH" | tr ';' ' '); do \
-         llvm-objdump --offloading "$so" | grep -qw "$a" || { echo "_C lacks $a" >&2; exit 1; }; done
-
-FROM test-deps AS test-base
-# AITER nightly: replace the stack's aiter with the newest nightly wheel that fits this image's ROCm,
-# torch and Python (never cached, see the bake file). AITER_SPEC pins a pip spec instead.
-ARG AITER_NIGHTLY
-ARG AITER_SPEC
-RUN --mount=type=bind,source=.buildkite/scripts/rocm/select_aiter_nightly_wheel.py,target=/tmp/select.py \
-    set -e; spec="$AITER_SPEC"; \
-    if [ -z "$spec" ] && [ "$AITER_NIGHTLY" = 1 ]; then \
-        out="$(python3 -P /tmp/select.py)" || { echo "$out" >&2; exit 1; }; \
-        echo "$out"; spec="$(echo "$out" | head -n 1)"; \
-    fi; \
-    if [ -n "$spec" ]; then \
-        pip install --no-cache-dir --pre --no-deps --force-reinstall "$spec" || exit 1; \
-        # --no-deps keeps the stack's torch and triton, but also any requirement the wheel moved past
-        # the stack's AITER release (flydsl): AITER refuses to import with an older one. Install what
-        # the wheel requires, within the stack's constraints, and fail if any is still unmet. Sonar's
-        # own FlyDSL kernels run on what this moves, so list it in the log.
-        python3 -c 'import importlib.metadata as m; print("\n".join(m.requires("amd-aiter") or []))' \
-            > /tmp/aiter-requires.txt; \
-        pip list --format=freeze > /tmp/stack-packages.txt; \
-        pip install --no-cache-dir -c /etc/rocm-constraints.txt -r /tmp/aiter-requires.txt || exit 1; \
-        changed="$(pip list --format=freeze | diff /tmp/stack-packages.txt - | grep '^[<>]' || true)"; \
-        if [ -n "$changed" ]; then \
-            echo "AITER nightly requirements changed these stack packages (< stack, > now):"; echo "$changed"; \
-        fi; \
-        if pip check | grep -iE '^amd[-_]aiter '; then \
-            echo "AITER nightly has requirements the stack's constraints do not allow" >&2; exit 1; \
-        fi; \
-        # Locate aiter without importing it: import needs a GPU, which a build has not. A wheel built
-        # against a newer glibc or libstdc++ than this image installs fine but fails every test that
-        # loads its modules; fail here instead.
-        aiter="$(python3 -c 'import importlib.util as u; print(u.find_spec("aiter").origin)')"; \
-        ! find "${aiter%/*}" -name '*.so' -exec ldd {} + 2>&1 | grep "version .* not found"; \
-    fi
-
-FROM test-base AS test
-# Native fault reporter for AMD CI pytest runs (.buildkite/scripts/hardware_ci/amd_ci_fast_exit.py).
-RUN --mount=type=bind,source=.buildkite/scripts/hardware_ci/amd_ci_fault_trap.c,target=/tmp/trap.c \
-    cc -O2 -shared -fPIC -o /usr/local/lib/libamd_ci_fault_trap.so /tmp/trap.c
-COPY --link --from=build_torchao /opt/quantization-deps /opt/quantization-deps
-COPY --link --from=native /out /
-COPY --link --from=install /out /
-COPY --link --from=amd-kernels /out /
-COPY --link --exclude=sonar --exclude=.git . /sonar-workspace/
-# Source under src/ so it does not shadow the installed package in tests.
-COPY --link sonar /sonar-workspace/src/sonar
-WORKDIR /sonar-workspace
-# Catch GPU<->CPU syncs in execute_model/sample_tokens during tests.
-ENV SONAR_GPU_SYNC_CHECK=error
-# run-amd-test.sh's pytest plugin, in site-packages: commands that set PYTHONPATH still load it.
-RUN cp .buildkite/scripts/hardware_ci/amd_ci_fast_exit.py \
-    "$(python3 -P -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')/"
-
-FROM test AS test-smoke
-# torchao must stay off the default path (see build_torchao).
-RUN --network=none python3 -c "import torch, sonar._C; print(sonar.__version__, torch.ops._C.silu_and_mul, torch.ops._moe_C.topk_softmax)" \
-    && python3 -c "import importlib.util as u; assert u.find_spec('torchao') is None, 'torchao is on the default path'" \
-    && PYTHONPATH=/opt/quantization-deps python3 -c "import importlib.util as u; assert u.find_spec('torchao')"
-
-FROM scratch AS wheels
-COPY --link --from=stack-wheels / /
-COPY --link --from=wheel /dist/ /
-
-# CI: the Sonar wheel alone (a build artifact for the python-only install test), and the expensive
-# compile stages, whose cache PR builds export.
-FROM scratch AS sonar-wheel
-COPY --link --from=wheel /dist/ /
-FROM scratch AS compile
-COPY --link --from=csrc /dist /csrc
-COPY --link --from=rust-deps /app/sonar/rust/Cargo.lock /rust/
