@@ -84,7 +84,7 @@ variants:
         extra_args:
           - "--enable-expert-parallel"
         extra_env:
-          VLLM_DISABLED_KERNELS: "CutlassW4A8LinearKernel"
+          SONAR_DISABLED_KERNELS: "CutlassW4A8LinearKernel"
 
 compatible_strategies:
   - single_node_tp
@@ -103,7 +103,7 @@ troubleshooting:
     body: |
       DFly's logit-correction layer hangs with the CUTLASS W4A8 linear kernel on
       Hopper. The generated command sets
-      `VLLM_DISABLED_KERNELS=CutlassW4A8LinearKernel` to avoid it; keep that
+      `SONAR_DISABLED_KERNELS=CutlassW4A8LinearKernel` to avoid it; keep that
       variable if you adapt the command.
 
 guide: |
@@ -145,7 +145,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(base_url="http://localhost:8000/v1", api_key="EMPTY")
+  client = OpenAI(base_url="http://localhost:2242/v1", api_key="EMPTY")
   resp = client.chat.completions.create(
       model="tencent/Hy4.1-flash",
       messages=[{

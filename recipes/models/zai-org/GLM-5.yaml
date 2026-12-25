@@ -106,11 +106,11 @@ hardware_overrides:
       - "aiter"
     extra_env:
       # Without AITER, the ROCm sparse-attention indexer only runs on gfx950/gfx11.
-      VLLM_ROCM_USE_AITER: "1"
-      VLLM_ROCM_USE_AITER_FUSION_SHARED_EXPERTS: "1"
+      SONAR_ROCM_USE_AITER: "1"
+      SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS: "1"
       # Loading the FP8 checkpoint on 8x MI325X can take a long time; allow up
       # to an hour.
-      VLLM_ENGINE_READY_TIMEOUT_S: "3600"
+      SONAR_ENGINE_READY_TIMEOUT_S: "3600"
 
 strategy_overrides: {}
 
@@ -129,7 +129,7 @@ guide: |
 
   - **Sonar version:** >= 0.24.0 for the `glm47` reasoning parser
   - **Hardware (FP8):** 8xH200 or 8xH20 (141GB × 8)
-  - **Hardware (FP8, AMD):** 8x MI325X (256GB × 8) or 8x MI350X (288GB × 8), vLLM >= 0.32.0, `vllm/vllm-openai-rocm:latest`; uses AITER, not DeepGEMM
+  - **Hardware (FP8, AMD):** 8x MI325X (256GB × 8) or 8x MI350X (288GB × 8), Sonar >= 0.32.0, `vllm/vllm-openai-rocm:latest`; uses AITER, not DeepGEMM
 
   ### Using Docker
 
@@ -162,7 +162,7 @@ guide: |
   ### FP8 on 8xH200 with MTP
 
   ```bash
-  sonar run zai-org/GLM-5-FP8 \
+  sonar serve zai-org/GLM-5-FP8 \
        --tensor-parallel-size 8 \
        --speculative-config.method mtp \
        --speculative-config.num_speculative_tokens 3 \
@@ -176,8 +176,8 @@ guide: |
   ### FP8 on AMD MI325X and MI350X
 
   Select **MI325X** or **MI350X** and the **FP8** variant in the command builder above. The
-  generated command adds `VLLM_ROCM_USE_AITER=1`, `VLLM_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=1`,
-  `--linear-backend aiter` and `--moe-backend aiter`, and sets `VLLM_ENGINE_READY_TIMEOUT_S=3600`
+  generated command adds `SONAR_ROCM_USE_AITER=1`, `SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=1`,
+  `--linear-backend aiter` and `--moe-backend aiter`, and sets `SONAR_ENGINE_READY_TIMEOUT_S=3600`
   so a slow weight load is not cut off. The Docker command uses `vllm/vllm-openai-rocm:latest`;
   images before v0.32.0 fail to load the shared experts.
 
@@ -194,7 +194,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(api_key="EMPTY", base_url="http://localhost:8000/v1")
+  client = OpenAI(api_key="EMPTY", base_url="http://localhost:2242/v1")
 
   # Thinking ON (default)
   resp_on = client.chat.completions.create(
@@ -219,7 +219,7 @@ guide: |
   ## Benchmarking
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --model zai-org/GLM-5-FP8 \
     --dataset-name random \
     --random-input 8000 \
@@ -234,7 +234,7 @@ guide: |
 
   ## Troubleshooting
 
-  - **Tool calling + MTP:** If you need both, use the latest vLLM main branch.
+  - **Tool calling + MTP:** If you need both, use the latest Sonar main branch.
   - **FP8 installation (NVIDIA):** DeepGEMM is required for FP8 performance; it is bundled in vLLM wheels.
 
   ## References

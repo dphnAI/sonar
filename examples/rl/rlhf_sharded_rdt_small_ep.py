@@ -25,7 +25,7 @@ splits them back, which is the same conversion a real trainer does when it maps
 its internal layout onto checkpoint names. Publishing the fused names instead
 works only for the Qwen families, whose loaders happen to accept them.
 
-FSDP2 shards those fused tensors on dim 0 — the expert dimension — so after
+FSDP2 shards those fused tensors on dim 0 - the expert dimension - so after
 sharding no rank stores every expert, and the inference side gets real EP from
 `--enable-expert-parallel` over DP2. Two simplifications an example can afford
 and a real trainer cannot: each rank BUILDS the whole model before
@@ -39,9 +39,9 @@ so a model whose HF module names have drifted from its checkpoint (as
 GraniteMoe's router has) will not work here.
 
 What it checks (a smoke test, not a numerical equivalence check):
-  - generation CHANGES after the first sync — the weights really moved, so a
+  - generation CHANGES after the first sync - the weights really moved, so a
     silently-skipped sync fails instead of printing plausible text;
-  - generation is UNCHANGED by a second sync — the reused plan is stable.
+  - generation is UNCHANGED by a second sync - the reused plan is stable.
 
 Run:
     python examples/rl/rlhf_sharded_rdt_small_ep.py

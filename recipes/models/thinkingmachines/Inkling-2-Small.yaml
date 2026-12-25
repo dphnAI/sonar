@@ -200,7 +200,7 @@ guide: |
   drafting, acceptance at temperature 1.0 is about 15-25% lower.
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --backend openai-chat --endpoint /v1/chat/completions \
     --model thinkingmachines/Inkling-2-Small \
     --dataset-name speed_bench --speed-bench-dataset-subset throughput_1k \

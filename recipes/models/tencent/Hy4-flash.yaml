@@ -109,10 +109,10 @@ hardware_overrides:
   amd:
     extra_args: []
     extra_env:
-      VLLM_ROCM_USE_AITER: "1"
+      SONAR_ROCM_USE_AITER: "1"
       # Temporary: AITER's default sparse MLA decode kernel reads the wrong KV
       # past 4 GiB of cache. Remove once vLLM's AITER includes ROCm/aiter#6277.
-      VLLM_ROCM_USE_AITER_TRITON_SPARSE_MLA: "1"
+      SONAR_ROCM_USE_AITER_TRITON_SPARSE_MLA: "1"
 
 notes:
   - title: "TEP is not validated on AMD"
@@ -171,9 +171,9 @@ guide: |
   docker run --device=/dev/kfd --device=/dev/dri --group-add video \
     --ipc=host --shm-size 16g \
     -v ~/.cache/huggingface:/root/.cache/huggingface \
-    -e VLLM_ROCM_USE_AITER=1 \
-    -e VLLM_ROCM_USE_AITER_TRITON_SPARSE_MLA=1 \
-    -p 8000:8000 \
+    -e SONAR_ROCM_USE_AITER=1 \
+    -e SONAR_ROCM_USE_AITER_TRITON_SPARSE_MLA=1 \
+    -p 2242:8000 \
     vllm/vllm-openai-rocm:nightly \
     tencent/Hy4-flash-FP8 \
     --tensor-parallel-size 8 \
@@ -184,7 +184,7 @@ guide: |
   ```
 
   Use `tencent/Hy4-flash` for the BF16 checkpoint.
-  `VLLM_ROCM_USE_AITER_TRITON_SPARSE_MLA=1` is required for now: AITER's
+  `SONAR_ROCM_USE_AITER_TRITON_SPARSE_MLA=1` is required for now: AITER's
   default sparse MLA decode kernel reads the wrong KV rows once a layer's KV
   cache passes 4 GiB, which HY4 Flash reaches after a few hundred thousand
   tokens. It can be dropped once vLLM's AITER includes
@@ -211,7 +211,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(base_url="http://localhost:8000/v1", api_key="EMPTY")
+  client = OpenAI(base_url="http://localhost:2242/v1", api_key="EMPTY")
   resp = client.chat.completions.create(
       model="tencent/Hy4-flash",
       messages=[{

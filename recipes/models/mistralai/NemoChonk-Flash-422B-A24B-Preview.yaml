@@ -123,7 +123,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(base_url="http://localhost:8000/v1", api_key="EMPTY")
+  client = OpenAI(base_url="http://localhost:2242/v1", api_key="EMPTY")
   resp = client.chat.completions.create(
       model="mistralai/NemoChonk-Flash-422B-A24B-Preview",
       messages=[{

@@ -169,7 +169,7 @@ guide: |
   ```bash
   export SONAR_ENABLE_HPC_OPS=1
 
-  sonar run tencent/Hy4-preview-FP8 \
+  sonar serve tencent/Hy4-preview-FP8 \
     --tensor-parallel-size 8 \
     --speculative-config '{"num_speculative_tokens":3,"method":"mtp"}' \
     --attention-backend FLASHMLA_SPARSE \
@@ -187,7 +187,7 @@ guide: |
   ```bash
   export SONAR_ROCM_USE_AITER=1
 
-  sonar run tencent/Hy4-preview-FP8 \
+  sonar serve tencent/Hy4-preview-FP8 \
     --tensor-parallel-size 8 \
     --max-model-len 262144 \
     --max-num-batched-tokens 8192 \
@@ -223,7 +223,7 @@ guide: |
   export SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=INT4
   export SONAR_USE_RUST_FRONTEND=1
 
-  sonar run tencent/Hy4-preview-FP8 \
+  sonar serve tencent/Hy4-preview-FP8 \
     --tensor-parallel-size 8 \
     --trust-remote-code \
     --kv-cache-dtype fp8 \

@@ -245,7 +245,7 @@ guide: |
   ### FP8 with TP4 and MTP on one GB200 tray
 
   ```bash
-  SONAR_USE_RUST_FRONTEND=1 sonar run zai-org/GLM-5.3-Flash \
+  SONAR_USE_RUST_FRONTEND=1 sonar serve zai-org/GLM-5.3-Flash \
     --tokenizer-mode glm5_next \
     --tensor-parallel-size 4 \
     --kv-cache-dtype fp8 \
@@ -267,7 +267,7 @@ guide: |
   either no speculation or MTP with at most 7 draft tokens.
 
   ```bash
-  sonar run zai-org/GLM-5.3-Flash \
+  sonar serve zai-org/GLM-5.3-Flash \
     --tensor-parallel-size 4 \
     --kv-cache-dtype fp8 \
     --numa-bind \
@@ -280,7 +280,7 @@ guide: |
   ```
 
   `--numa-bind` keeps each worker on its GPU's Grace socket; unbound, a worker on the other
-  socket adds about 2.4 ms per step at concurrency 1. Median ITL from `sonar bench run` (random
+  socket adds about 2.4 ms per step at concurrency 1. Median ITL from `sonar bench serve` (random
   8K-token prompts, 512 output tokens, no prefix caching, `--numa-bind` on both), stock vs
   specialized decode on 4×GB300 (TP4):
 
@@ -304,7 +304,7 @@ guide: |
   `--max-num-seqs 948`.
 
   ```bash
-  VLLM_USE_RUST_FRONTEND=1 vllm serve zai-org/GLM-5.3-Flash \
+  SONAR_USE_RUST_FRONTEND=1 sonar serve zai-org/GLM-5.3-Flash \
     --tokenizer-mode glm5_next \
     --data-parallel-size 8 \
     --enable-expert-parallel \
@@ -345,7 +345,7 @@ guide: |
   UCX_NET_DEVICES=all \
   SONAR_NIXL_SIDE_CHANNEL_PORT=5557 \
   SONAR_USE_RUST_FRONTEND=1 \
-  sonar run zai-org/GLM-5.3-Flash \
+  sonar serve zai-org/GLM-5.3-Flash \
     --tokenizer-mode glm5_next \
     --port 8001 \
     --tensor-parallel-size 4 \
@@ -363,7 +363,7 @@ guide: |
   UCX_NET_DEVICES=all \
   SONAR_NIXL_SIDE_CHANNEL_PORT=5558 \
   SONAR_USE_RUST_FRONTEND=1 \
-  sonar run zai-org/GLM-5.3-Flash \
+  sonar serve zai-org/GLM-5.3-Flash \
     --tokenizer-mode glm5_next \
     --port 8002 \
     --tensor-parallel-size 4 \
@@ -401,7 +401,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(api_key="EMPTY", base_url="http://localhost:8000/v1")
+  client = OpenAI(api_key="EMPTY", base_url="http://localhost:2242/v1")
   msgs = [{"role": "user", "content": "Summarize sparse attention in one sentence."}]
 
   # Think Max (default) — just omit reasoning_effort
@@ -417,7 +417,7 @@ guide: |
   ```
 
   ```bash
-  curl http://localhost:8000/v1/chat/completions \
+  curl http://localhost:2242/v1/chat/completions \
     -H "Content-Type: application/json" \
     -d '{
       "model": "zai-org/GLM-5.3-Flash",
@@ -433,7 +433,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(api_key="EMPTY", base_url="http://localhost:8000/v1")
+  client = OpenAI(api_key="EMPTY", base_url="http://localhost:2242/v1")
   response = client.chat.completions.create(
       model="zai-org/GLM-5.3-Flash",
       messages=[{"role": "user", "content": "Summarize sparse attention in one sentence."}],
@@ -452,7 +452,7 @@ guide: |
 
   ```python
   from openai import OpenAI
-  client = OpenAI(api_key="EMPTY", base_url="http://localhost:8000/v1")
+  client = OpenAI(api_key="EMPTY", base_url="http://localhost:2242/v1")
 
   # Image
   client.chat.completions.create(
@@ -470,7 +470,7 @@ guide: |
 
   ```python
   from openai import OpenAI
-  client = OpenAI(api_key="EMPTY", base_url="http://localhost:8000/v1")
+  client = OpenAI(api_key="EMPTY", base_url="http://localhost:2242/v1")
 
   # Video
   client.chat.completions.create(
@@ -488,7 +488,7 @@ guide: |
 
   ```bash
   # Image
-  curl http://localhost:8000/v1/chat/completions \
+  curl http://localhost:2242/v1/chat/completions \
     -H "Content-Type: application/json" \
     -d '{
       "model": "zai-org/GLM-5.3-Flash",
@@ -505,7 +505,7 @@ guide: |
 
   ```bash
   # Video
-  curl http://localhost:8000/v1/chat/completions \
+  curl http://localhost:2242/v1/chat/completions \
     -H "Content-Type: application/json" \
     -d '{
       "model": "zai-org/GLM-5.3-Flash",
@@ -530,7 +530,7 @@ guide: |
   # gfx950 (MI350X/MI355X) only
   export SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=1
   export SONAR_ROCM_USE_AITER_TRITON_SPARSE_MLA=1
-  SONAR_USE_RUST_FRONTEND=1 sonar run zai-org/GLM-5.3-Flash \
+  SONAR_USE_RUST_FRONTEND=1 sonar serve zai-org/GLM-5.3-Flash \
     --tokenizer-mode glm5_next \
     --served-model-name zai-org/GLM-5.3-Flash \
     --tensor-parallel-size 4 \
@@ -556,7 +556,7 @@ guide: |
   (MI350X/MI355X), using the topk indexer backend from AITER is recommended:
 
   ```bash
-  SONAR_USE_RUST_FRONTEND=1 sonar run zai-org/GLM-5.3-Flash \
+  SONAR_USE_RUST_FRONTEND=1 sonar serve zai-org/GLM-5.3-Flash \
     --tokenizer-mode glm5_next \
     --attention-backend ROCM_AITER_MLA_SPARSE \
     --sparse-indexer-topk-backend aiter
@@ -565,7 +565,7 @@ guide: |
   ## Benchmarking
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --backend sonar \
     --model zai-org/GLM-5.3-Flash \
     --served-model-name zai-org/GLM-5.3-Flash \

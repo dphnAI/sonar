@@ -184,7 +184,7 @@ guide: |
   is identical:
 
   ```bash
-  sonar run XiaomiMiMo/MiMo-V2.6-Pro-MOPD \
+  sonar serve XiaomiMiMo/MiMo-V2.6-Pro-MOPD \
     --tensor-parallel-size 8 \
     --trust-remote-code \
     --max-model-len auto \
@@ -199,7 +199,7 @@ guide: |
   ```bash
   SONAR_ROCM_USE_AITER=1 \
   SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=INT4 \
-  sonar run XiaomiMiMo/MiMo-V2.6-Pro-MOPD \
+  sonar serve XiaomiMiMo/MiMo-V2.6-Pro-MOPD \
     --tensor-parallel-size 4 \
     --trust-remote-code \
     --kv-cache-dtype fp8 \
@@ -244,7 +244,7 @@ guide: |
   ```
 
   ```bash
-  sonar run XiaomiMiMo/MiMo-V2.6-Pro-MOPD \
+  sonar serve XiaomiMiMo/MiMo-V2.6-Pro-MOPD \
     --tensor-parallel-size 8 \
     --trust-remote-code \
     --max-model-len auto \
@@ -287,5 +287,6 @@ guide: |
   - [MiMo-V2.6 blog post](https://mimo.xiaomi.com/mimo-v2-6)
   - [Sonar PR #57784 — mxfp4 MoE / bf16 router / DFlash for MiMo V2](https://github.com/vllm-project/vllm/pull/57784)
   - [Sonar PR #57933 — MiMo tool-call/reasoning parsers for the Rust frontend](https://github.com/vllm-project/vllm/pull/57933)
+  - [vLLM PR #64064 — ROCM_AITER_UNIFIED_ATTN for MiMo-V2.6 (`--attention-backend ROCM_AITER_UNIFIED_ATTN`)](https://github.com/vllm-project/vllm/pull/64064)
   - [SGLang MiMo cookbook](https://docs.sglang.io/cookbook/autoregressive/Xiaomi/MiMo-V2.5)
-  - [Sonar ROCm GPU install docs](https://docs.vllm.ai/en/latest/getting_started/installation/gpu/?device=rocm)
+  - [vLLM ROCm GPU install docs](https://docs.vllm.ai/en/latest/getting_started/installation/gpu/?device=rocm)

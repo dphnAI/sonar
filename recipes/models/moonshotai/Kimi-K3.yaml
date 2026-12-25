@@ -24,10 +24,6 @@ meta:
 
 model:
   model_id: "moonshotai/Kimi-K3"
-  # Opt in to SMG gRPC PD; parsing runs on the router, not Sonar.
-  smg_grpc:
-    reasoning_parser: kimi_k3
-    tool_call_parser: kimi_k3
   min_vllm_version: "0.29.0"
   default_frontend: rust
   install:
@@ -453,7 +449,7 @@ presets:
       export MC_STORE_MEMCPY=1 MC_ENABLE_DEST_DEVICE_AFFINITY=1 MC_WORKERS_PER_CTX=4
       export UCX_MEMTYPE_CACHE=n UCX_MEMTYPE_REG_WHOLE=n SONAR_MEMORY_PROFILER_ESTIMATE_CUDAGRAPHS=0
       export SONAR_ENGINE_READY_TIMEOUT_S=3600 SONAR_EXECUTE_MODEL_TIMEOUT_SECONDS=1800 SONAR_RPC_TIMEOUT=600000
-      sonar run moonshotai/Kimi-K3 --trust-remote-code \
+      sonar serve moonshotai/Kimi-K3 --trust-remote-code \
         --tensor-parallel-size 8 --pipeline-parallel-size 2 \
         --decode-context-parallel-size 8 --dcp-comm-backend a2a \
         --attention-backend TOKENSPEED_MLA \
@@ -1523,7 +1519,7 @@ presets:
       - **DCP8** (`--decode-context-parallel-size 8`, `--attention-backend ROCM_AITER_MLA`, `--dcp-comm-backend a2a`, `ROCM_AITER_FA` prefill, and the direct DCP ops off) is part of the **AgentX cells** preset; this preset serves without DCP.
       - The **Simple** KV-offload option emits the connector the lane uses (`SimpleCPUOffloadConnector`, `kv_both`, `lazy_offload: false`).
 
-      **MoE environment.** The lane sets `SONAR_ROCM_USE_AITER_MOE_SITUV2=1`, as the AMD profile does, plus `AITER_BF16_FP8_MOE_BOUND=0` and `AITER_FLYDSL_STAGE2_FP8=1`. The SiTUv2 path does not read `AITER_BF16_FP8_MOE_BOUND`. `AITER_FLYDSL_STAGE2_FP8=1` makes the FlyDSL MoE down projection write its per-route outputs as MXFP8 (FP8 values with E8M0 scales) instead of BF16 before they are summed. It affects only the target's MoE layers; the DSpark draft's MLP is dense.
+      **MoE environment.** The lane sets `SONAR_ROCM_USE_AITER_MOE_SITUV2=1`, as the AMD profile does, plus `AITER_FLYDSL_STAGE2_FP8=1`. `AITER_FLYDSL_STAGE2_FP8=1` makes the FlyDSL MoE down projection write its per-route outputs as MXFP8 (FP8 values with E8M0 scales) instead of BF16 before they are summed. It affects only the target's MoE layers; the DSpark draft's MLP is dense.
 
       **QuickReduce.** The lane also enables INT4 QuickReduce (`SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=INT4`) with `SONAR_ROCM_QUICK_REDUCE_MIN_SIZE_BYTES_MB=16`, so only tensor-parallel all-reduces of 16 MiB or more use the INT4 codec. INT4 all-reduce is lossy, so it is not in the builder. The DSpark draft's all-reduces carry only its draft-step tokens (at most 600 tokens × 7,168 BF16 values, about 8.2 MiB, at concurrency 60), and its context projection has no all-reduce, so the 16 MiB floor keeps the draft out of the INT4 path in every lane cell.
 
@@ -1774,7 +1770,6 @@ presets:
       export SONAR_ROCM_USE_AITER=1
       export SAFETENSORS_FAST_GPU=1
       export SONAR_ROCM_USE_AITER_MOE_SITUV2=1
-      export AITER_BF16_FP8_MOE_BOUND=0
       export AITER_FLYDSL_STAGE2_FP8=1
       export SONAR_ROCM_AITER_MLA_ASM_PADDING=asm
       export SONAR_ROCM_AITER_MLA_DCP_VERIFY=asm
@@ -1820,7 +1815,7 @@ presets:
         export PYTHONHASHSEED=42
         EXTRA+=(--kv-transfer-config '{"kv_connector":"SimpleCPUOffloadConnector","kv_role":"kv_both","kv_connector_extra_config":{"cpu_bytes_to_use_per_rank":224875000000,"lazy_offload":false}}')
       fi
-      sonar run moonshotai/Kimi-K3 \
+      sonar serve moonshotai/Kimi-K3 \
         --trust-remote-code \
         --moe-backend auto \
         --tensor-parallel-size 8 \
@@ -1889,7 +1884,7 @@ guide: |
 
   client = OpenAI(
       api_key="EMPTY",
-      base_url="http://localhost:8000/v1",
+      base_url="http://localhost:2242/v1",
       timeout=3600
   )
 
@@ -1926,9 +1921,8 @@ guide: |
   - **Cross node communication**: Use `--all2all-backend deepep_v2` for RDMA and `--all2all-backend flashinfer_nvlink_one_sided` for NVLink.
   - **MoE backend**: Recommend to use `deep_gemm_mega_moe` for DEP deployments with cross-node NVLink e.g. GB200 and GB300. Note that DeepGEMM MegaMoE is not compatible with cross-node RDMA.
   - **Rust Frontend**: Selected by default in the command builder. Switch to Python if you encounter unsupported features or compatibility issues.
-  - **Model Runner v2**: `VLLM_USE_V2_MODEL_RUNNER=1`: Model Runner v2 fully supports this model and can be enabled if needed.
   - **Tool calling**: Without a grammar, K3 sometimes calls a tool with no arguments. The opt-in **Strict tool calls** toggle adds `--tool-strict-level parameter` (vLLM 0.31.0 or newer; the day-0 `kimi-k3` images predate it), which constrains every tool call to a declared tool and to that tool's declared argument names and types, as if each tool had set `strict: true`. On the [Kimi Vendor Verifier](https://github.com/MoonshotAI/Kimi-Vendor-Verifier) Tool Call benchmark (70 samples x 5 epochs, 8x MI355X, single-node TP8, Python frontend) K3 scored 0.851 without the flag and 0.983 with it. The Rust frontend builds its own grammar and was not measured; the limits that follow were checked on the Python frontend. The grammar is not a full schema check, so keep validating arguments on the client and retry. A tool schema it cannot compile, such as a `$ref` into the schema's own `properties` or contradictory bounds, fails the whole request (HTTP 400, or an error in the stream of a streaming request), also for tools that do not set `strict`; `--tool-strict-level function` constrains only the call format and the tool name. With the flag, a `tool_choice="auto"` request that also sets `response_format` can return a tool call instead of the structured answer. The toggle is not offered for prefill/decode disaggregation: Dynamo workers do not accept the flag and constrain tool calls through their own `--dyn-enable-structural-tag`.
-  - **AMD (MI355X / MI350X, CDNA4 gfx950)**: the routed experts run on AITER's SiTUv2 FlyDSL MoE kernels, and `VLLM_ROCM_USE_AITER_MOE_SITUV2` selects their activation precision: `a4w4` (MXFP4 activations; the default, also selected by leaving it unset, by `auto` and by the legacy `1` set above), `a8w4` (FP8 activations) or `a16w4` (BF16 activations, also the legacy `0`). The default is 4-bit activations, below the MXFP8 activations the checkpoint was trained with. An A/B of `a4w4` against `a8w4` on 8x MI355X (TP8, FP8 KV cache) found no detectable accuracy difference: OCRBench 0.887 vs 0.893 (n=1000) and Kimi Vendor Verifier Tool Call 0.851 vs 0.866 (n=350), both within sampling noise; `a16w4` was not part of that comparison. The startup log line `Using AITER_MXFP4_BF16 for Kimi-K3 SiTU MXFP4 MoE` names the selected mode; on builds where that line carries no mode, it shows only in the AITER kernel names (for example `afp4_wfp4`). The three modes need v0.31.0 or newer (vllm-project/vllm#58201). v0.30.0 ignores the variable and runs a16w4 unless `VLLM_ROCM_USE_AITER_MOE_SITUV2_A8W4=1` selects a8w4; newer builds no longer read that variable. Do not set `AITER_SITUV2_A8W4` or `AITER_SITUV2_A4W4` directly: vLLM overwrites both at startup to match its own setting.
+  - **AMD (MI355X / MI350X, CDNA4 gfx950)**: the routed experts run on AITER's SiTUv2 FlyDSL MoE kernels, and `SONAR_ROCM_USE_AITER_MOE_SITUV2` selects their activation precision: `a4w4` (MXFP4 activations; the default, also selected by leaving it unset, by `auto` and by the legacy `1` set above), `a8w4` (FP8 activations) or `a16w4` (BF16 activations, also the legacy `0`). The default is 4-bit activations, below the MXFP8 activations the checkpoint was trained with. An A/B of `a4w4` against `a8w4` on 8x MI355X (TP8, FP8 KV cache) found no detectable accuracy difference: OCRBench 0.887 vs 0.893 (n=1000) and Kimi Vendor Verifier Tool Call 0.851 vs 0.866 (n=350), both within sampling noise; `a16w4` was not part of that comparison. The startup log line `Using AITER_MXFP4_BF16 for Kimi-K3 SiTU MXFP4 MoE` names the selected mode; on builds where that line carries no mode, it shows only in the AITER kernel names (for example `afp4_wfp4`). The three modes need v0.31.0 or newer (vllm-project/vllm#58201). v0.30.0 ignores the variable and runs a16w4 unless `SONAR_ROCM_USE_AITER_MOE_SITUV2_A8W4=1` selects a8w4; newer builds no longer read that variable. Do not set `AITER_SITUV2_A8W4` or `AITER_SITUV2_A4W4` directly: vLLM overwrites both at startup to match its own setting.
   - **max-model-len**: Adjust max-model-len for different benchmark scenarios for best performance.
   - **RDMA**: If RDMA is enabled, set `UCX_TLS="rc,cuda_copy"` to make sure KV Cache transfer goes through RDMA.
   - **MNNVL environments** (GB200/GB300 NVL): recommend adding `NCCL_MNNVL_ENABLE=1`, `NCCL_CUMEM_ENABLE=1`, and `NCCL_NVLS_ENABLE=1`.
@@ -1993,7 +1987,7 @@ guide: |
 
   export NCCL_SOCKET_IFNAME="$SOCKET_IFNAME" GLOO_SOCKET_IFNAME="$SOCKET_IFNAME"
   export NCCL_IB_HCA="$RDMA_DEVICES"
-  export SONAR_ROCM_USE_AITER=1 AITER_BF16_FP8_MOE_BOUND=0
+  export SONAR_ROCM_USE_AITER=1
   export AITER_FLYDSL_STAGE2_FP8=1
   export SONAR_ROCM_AITER_MLA_ASM_PADDING=asm SONAR_ROCM_AITER_MLA_DCP_VERIFY=asm
   export SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=INT4
@@ -2034,7 +2028,7 @@ guide: |
     KV_CONFIG="{\"kv_connector\":\"MultiConnector\",\"kv_role\":\"kv_both\",\"kv_load_failure_policy\":\"fail\",\"kv_connector_extra_config\":{\"connectors\":[$MORI,$CPU]}}"
   fi
 
-  exec sonar run /models/Kimi-K3 \
+  exec sonar serve /models/Kimi-K3 \
     --host 0.0.0.0 --port 6100 \
     --served-model-name moonshotai/Kimi-K3 \
     --trust-remote-code \

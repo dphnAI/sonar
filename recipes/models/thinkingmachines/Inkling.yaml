@@ -277,7 +277,7 @@ guide: |
   ```bash
   export FLASH_ATTENTION_CUTE_DSL_CACHE_ENABLED=1
 
-  sonar run thinkingmachines/Inkling-NVFP4 \
+  sonar serve thinkingmachines/Inkling-NVFP4 \
     --tokenizer-mode inkling \
     --reasoning-parser inkling \
     --tool-call-parser inkling \
@@ -289,7 +289,7 @@ guide: |
 
   For a multi-node BF16 deployment on Hopper (H200/H20), select the
   **Multi-Node TP + Data Parallel** strategy with **Nodes = 2** in the command
-  builder above — it renders the per-node `sonar run` commands (TP within
+  builder above — it renders the per-node `sonar serve` commands (TP within
   each node, DP across nodes, EP over all ranks).
 
   On AMD, select the **MXFP4** variant. TP4 is validated with the native
@@ -301,7 +301,7 @@ guide: |
   export SONAR_ROCM_USE_AITER_MOE=1
   export INKLING_GFX950_GLUON=0
 
-  sonar run lightseekorg/Inkling-MXFP4 \
+  sonar serve lightseekorg/Inkling-MXFP4 \
     --tensor-parallel-size 4 \
     --tokenizer-mode inkling \
     --reasoning-parser inkling \

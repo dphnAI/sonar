@@ -66,7 +66,7 @@ variants:
     hardware_overrides:
       amd:
         extra_env:
-          VLLM_ROCM_USE_AITER: "1"
+          SONAR_ROCM_USE_AITER: "1"
         extra_args:
           - "--moe-backend"
           - "triton"
@@ -194,7 +194,7 @@ guide: |
   docker run --device=/dev/kfd --device=/dev/dri \
   --group-add video \
   --privileged --ipc=host -p 8000:8000 \
-  -e VLLM_ROCM_USE_AITER=1 \
+  -e SONAR_ROCM_USE_AITER=1 \
   --volume "$HOME/.cache/huggingface:/root/.cache/huggingface" \
   vllm/vllm-openai-rocm@sha256:03ad7d2c72ee2e7ec95e14dfc53d6f91c98f38503f5bb752874900064d4987f2 \
   stepfun-ai/Step-5-Preview \
@@ -247,7 +247,7 @@ guide: |
   ## Send a request
 
   ```bash
-  curl http://127.0.0.1:8000/v1/chat/completions \
+  curl http://127.0.0.1:2242/v1/chat/completions \
       --header 'Content-Type: application/json' \
       --data '{
         "model": "stepfun-ai/Step-5-Preview",

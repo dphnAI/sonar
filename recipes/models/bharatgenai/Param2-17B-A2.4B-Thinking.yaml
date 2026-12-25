@@ -101,7 +101,7 @@ guide: |
   This is the exact configuration verified on both H100 and L40S:
 
   ```bash
-  vllm serve bharatgenai/Param2-17B-A2.4B-Thinking \
+  sonar serve bharatgenai/Param2-17B-A2.4B-Thinking \
     --async-scheduling \
     --tensor-parallel-size 1 \
     --enable-auto-tool-choice \
@@ -130,7 +130,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(base_url="http://localhost:8000/v1", api_key="EMPTY")
+  client = OpenAI(base_url="http://localhost:2242/v1", api_key="EMPTY")
   response = client.chat.completions.create(
       model="bharatgenai/Param2-17B-A2.4B-Thinking",
       messages=[
@@ -192,7 +192,7 @@ guide: |
   ## Benchmarking
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --model bharatgenai/Param2-17B-A2.4B-Thinking \
     --dataset-name random \
     --random-input-len 2048 \

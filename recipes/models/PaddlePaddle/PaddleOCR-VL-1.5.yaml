@@ -115,7 +115,6 @@ guide: |
 
   ```bash
   sonar serve PaddlePaddle/PaddleOCR-VL-1.5 \
-    --trust-remote-code \
     --max-num-batched-tokens 16384 \
     --no-enable-prefix-caching \
     --mm-processor-cache-gb 0
@@ -127,7 +126,6 @@ guide: |
   export SAFETENSORS_FAST_GPU=1
 
   sonar serve PaddlePaddle/PaddleOCR-VL-1.5 \
-    --trust-remote-code \
     --max-num-batched-tokens 16384 \
     --mm-processor-cache-gb 0
   ```
@@ -142,7 +140,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(api_key="EMPTY", base_url="http://localhost:8000/v1", timeout=3600)
+  client = OpenAI(api_key="EMPTY", base_url="http://localhost:2242/v1", timeout=3600)
 
   TASKS = {
       "ocr": "OCR:",
@@ -185,7 +183,7 @@ guide: |
   pipeline = PaddleOCRVL(
       vl_rec_model_name="PaddleOCR-VL-1.5-0.9B",
       vl_rec_backend="sonar-server",
-      vl_rec_server_url="http://localhost:8000/v1",
+      vl_rec_server_url="http://localhost:2242/v1",
       layout_detection_model_name="PP-DocLayoutV2",
       layout_detection_model_dir="/path/to/your/PP-DocLayoutV2/",
   )

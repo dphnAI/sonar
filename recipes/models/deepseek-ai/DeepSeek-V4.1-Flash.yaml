@@ -29,10 +29,6 @@ meta:
 
 model:
   model_id: "deepseek-ai/DeepSeek-V4.1-Flash"
-  # Opt in to SMG gRPC PD; parsing runs on the router, not Sonar.
-  smg_grpc:
-    reasoning_parser: deepseek_v41
-    tool_call_parser: deepseek_v41
   # The architecture shipped in 0.30.0 (vllm-project/vllm#56228). 0.31.0 is the
   # first release carrying KV offloading's scratch-group skip
   # (vllm-project/vllm#57145) and the ROCm Engram host-memory gate
@@ -1476,7 +1472,7 @@ presets:
       - "1024"
     env:
       # BF16 all-reduce on every point; overrides the MI355X TP profile's INT4.
-      VLLM_ROCM_QUICK_REDUCE_QUANTIZATION: "NONE"
+      SONAR_ROCM_QUICK_REDUCE_QUANTIZATION: "NONE"
       OMP_NUM_THREADS: "1"
     # vLLM turns every amd_kernels route on by default where the package is
     # installed, as in the image; these points were tuned and validated on the
@@ -1533,9 +1529,9 @@ presets:
       - **Mono decode** (`--monokernel`, from the MI355X TP profile) runs two persistent launches a layer on all 40 backbone layers and the three DSpark draft layers for decode steps of up to 48 rows. The TP8 server log shows it active for both.
       - **amd_kernels off.** vLLM turns every amd_kernels route on by default where the package is installed, as in the pinned image, so the preset passes `--kernel-config '{"amd_kernels":{"enabled":false}}'` and the server log's `amd_kernels routes` line reads `none`. These points serve the stock vLLM kernels they were tuned on.
       - **Spec decoding** uses the DSpark draft with 5 tokens, probabilistic drafting and block rejection, with adaptive verification off.
-      - **Rust frontend** (`VLLM_USE_RUST_FRONTEND=1`; vLLM's default is the Python frontend), as InferenceX runs every point.
+      - **Rust frontend** (`SONAR_USE_RUST_FRONTEND=1`; vLLM's default is the Python frontend), as InferenceX runs every point.
 
-      **Precision.** BF16 all-reduce (`VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=NONE`, overriding the INT4 of the MI355X TP profile) on every point, and the model's default `fp8_ds_mla` KV cache with an MXFP4 indexer cache.
+      **Precision.** BF16 all-reduce (`SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=NONE`, overriding the INT4 of the MI355X TP profile) on every point, and the model's default `fp8_ds_mla` KV cache with an MXFP4 indexer cache.
 
       **Image.** The vLLM main nightly `vllm/vllm-openai-rocm:nightly-124544149d2b97548cbac09ded95dbe51da9255f` (main `124544149`), the image of the AgentX TP and DEP8 presets. Mono decode at TP8 needs #64101 (merged 2026-10-29).
 
@@ -1599,12 +1595,12 @@ presets:
       - '{"policy":"lpt_2d","num_redundant_experts":8,"window_size":1000,"step_interval":1000}'
       - "--enable-prefill-hold"
     env:
-      VLLM_ROCM_USE_AITER_TRITON_SPARSE_MLA: "1"
-      VLLM_ROCM_QUICK_REDUCE_QUANTIZATION: "NONE"
+      SONAR_ROCM_USE_AITER_TRITON_SPARSE_MLA: "1"
+      SONAR_ROCM_QUICK_REDUCE_QUANTIZATION: "NONE"
       OMP_NUM_THREADS: "1"
       MORI_SHMEM_HEAP_SIZE: "64G"
-      VLLM_RPC_TIMEOUT: "600000"
-      VLLM_RANDOMIZE_DP_DUMMY_INPUTS: "1"
+      SONAR_RPC_TIMEOUT: "600000"
+      SONAR_RANDOMIZE_DP_DUMMY_INPUTS: "1"
       # EPLB moves experts within the node; keep UCX off the RDMA NICs.
       UCX_TLS: "self,sm,rocm_copy,rocm_ipc,tcp"
     # The lane verifies every DSpark block (no adaptive verification).
@@ -1672,10 +1668,10 @@ presets:
       **Serving config.**
       - **amd_kernels.** vLLM turns every amd_kernels route on by default where the package is installed, as in the pinned image; the preset passes `--kernel-config '{"amd_kernels":{"enabled":true}}'` explicitly.
       - **Dynamic expert load balancing.** `--enable-eplb --eplb-config '{"policy":"lpt_2d","num_redundant_experts":8,"window_size":1000,"step_interval":1000}'` ([vllm-project/vllm#74254](https://github.com/vllm-project/vllm/pull/74254)) records the expert load over a window of 1000 steps and rearranges 8 redundant experts asynchronously at an interval of 1000 steps. `lpt_2d` balances the expert load of decode steps and of prefill-carrying steps as two objectives and, once a layer is close to balanced, moves only a few replicas per rearrangement. The static S49 placement of earlier revisions of this lane did not start on the newer nightly `bbeefbde4d`, whose EPLB registers the DSpark draft's experts and rejects an `initial_placement` for them.
-      - **DEP8 environment**, as InferenceX runs it: `MORI_SHMEM_HEAP_SIZE=64G`, `VLLM_RPC_TIMEOUT=600000`, `VLLM_RANDOMIZE_DP_DUMMY_INPUTS=1` and `UCX_TLS=self,sm,rocm_copy,rocm_ipc,tcp` (expert rearrangement stays within the node, so UCX does not open the RDMA NICs), with the Rust frontend (`VLLM_USE_RUST_FRONTEND=1`).
+      - **DEP8 environment**, as InferenceX runs it: `MORI_SHMEM_HEAP_SIZE=64G`, `SONAR_RPC_TIMEOUT=600000`, `SONAR_RANDOMIZE_DP_DUMMY_INPUTS=1` and `UCX_TLS=self,sm,rocm_copy,rocm_ipc,tcp` (expert rearrangement stays within the node, so UCX does not open the RDMA NICs), with the Rust frontend (`SONAR_USE_RUST_FRONTEND=1`).
       - **vLLM Router.** Every point runs behind vLLM Router 0.1.18.1 (`--policy consistent_hash`, `--intra-node-data-parallel-size 8`), with `--request-timeout-secs 14400` so long agentic requests outlive the 1800 s default and `--disable-retries` so a failed request is not replayed, as on the router tab. InferenceX also exports the router's Prometheus metrics on `127.0.0.1:18000`. Concurrency 1024 and 1280 add `--listen-backlog 4096` ([vllm-project/router#712](https://github.com/vllm-project/router/pull/712), in 0.1.18.1): the AgentX warm-up opens about a thousand new connections within a second, which overflowed the listen backlog of 128 of earlier routers and reset connections, and the 1024 and 1280 jobs failed their warm-up that way in the previous sweep of this lane on router 0.1.14. The kernel caps the backlog at `net.core.somaxconn`, so set that to at least 4096 on the host.
 
-      **Precision.** BF16 all-reduce (`VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=NONE`) and a per-tensor `fp8_e4m3` KV cache ([vllm-project/vllm#66036](https://github.com/vllm-project/vllm/pull/66036)) instead of the block-scaled `fp8_ds_mla`, shared by the DSpark draft layers, with an MXFP4 indexer cache.
+      **Precision.** BF16 all-reduce (`SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=NONE`) and a per-tensor `fp8_e4m3` KV cache ([vllm-project/vllm#66036](https://github.com/vllm-project/vllm/pull/66036)) instead of the block-scaled `fp8_ds_mla`, shared by the DSpark draft layers, with an MXFP4 indexer cache.
 
       **Image.** The vLLM main nightly `vllm/vllm-openai-rocm:nightly-124544149d2b97548cbac09ded95dbe51da9255f` (main `124544149`). It carries the cross-DP prefill hold (#66927), the `amd_kernels` routes for DeepSeek-V4.1-Flash including the fused EP8 MoE ([vllm-project/vllm#69415](https://github.com/vllm-project/vllm/pull/69415)) and the `lpt_2d` EPLB policy (#74254, #74259).
 
@@ -1728,20 +1724,20 @@ presets:
       - "--enable-prompt-tokens-details"
       - "--disable-uvicorn-access-log"
     env:
-      VLLM_ROCM_USE_AITER_TRITON_SPARSE_MLA: "1"
-      VLLM_ROCM_QUICK_REDUCE_QUANTIZATION: "NONE"
+      SONAR_ROCM_USE_AITER_TRITON_SPARSE_MLA: "1"
+      SONAR_ROCM_QUICK_REDUCE_QUANTIZATION: "NONE"
       OMP_NUM_THREADS: "1"
       # The Python frontend (vLLM's default), as the lane runs both roles.
-      VLLM_USE_RUST_FRONTEND: "0"
+      SONAR_USE_RUST_FRONTEND: "0"
       HIP_FORCE_DEV_KERNARG: "1"
       HSA_ENABLE_IPC_MODE_LEGACY: "1"
       NCCL_DMABUF_ENABLE: "0"
       # Prefill and decode hash prefix blocks alike.
       PYTHONHASHSEED: "0"
-      VLLM_ENGINE_READY_TIMEOUT_S: "7200"
-      VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: "1200"
+      SONAR_ENGINE_READY_TIMEOUT_S: "7200"
+      SONAR_EXECUTE_MODEL_TIMEOUT_SECONDS: "1200"
       # Outlasts the router's pooled-connection idle gaps.
-      VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "3600"
+      SONAR_HTTP_TIMEOUT_KEEP_ALIVE: "3600"
       # RoCE v2 GID index and traffic class of your fabric; see the runbook.
       MC_GID_INDEX: "1"
       MC_IB_TC: "104"
@@ -1749,9 +1745,9 @@ presets:
       # One memory registration at a time; each rank registers its whole KV region with every NIC.
       MC_MAX_CONCURRENT_REG_MR: "1"
       MC_TRANSFER_TIMEOUT: "300"
-      VLLM_MOONCAKE_CONNECTOR_TIMEOUT: "600"
+      SONAR_MOONCAKE_CONNECTOR_TIMEOUT: "600"
       # A decode request that waits on a busy prefill is kept instead of aborted.
-      VLLM_MOONCAKE_ABORT_REQUEST_TIMEOUT: "3600"
+      SONAR_MOONCAKE_ABORT_REQUEST_TIMEOUT: "3600"
     # The lane verifies every DSpark block (no adaptive verification).
     json_args:
       "--speculative-config": { enable_adaptive_verification: false }
@@ -1814,9 +1810,9 @@ presets:
         env:
           MC_MAX_MR_SIZE: "268435456"
           MORI_SHMEM_HEAP_SIZE: "16G"
-          VLLM_RPC_TIMEOUT: "600000"
+          SONAR_RPC_TIMEOUT: "600000"
           # vLLM's default, validated on the decode DEP8 layout over 3600 s runs.
-          VLLM_RANDOMIZE_DP_DUMMY_INPUTS: "0"
+          SONAR_RANDOMIZE_DP_DUMMY_INPUTS: "0"
         # One graph per running-request count: each decode row is 1 + 5 draft
         # tokens. The lane keeps vLLM's default cudagraph mode.
         json_args:
@@ -1875,12 +1871,12 @@ presets:
       | 512, 768 | 2 DEP2 workers on one node | DEP8 on a second node | 12 |
       | 1024, 1280 | 3 DEP2 workers on one node (6 of its 8 GPUs) | DEP8 on a second node | 14 |
 
-      - **Prefill: one server per DP rank.** A DEP2 worker is two `vllm serve` processes
+      - **Prefill: one server per DP rank.** A DEP2 worker is two `sonar serve` processes
         with `--data-parallel-size 2 --data-parallel-rank <0|1> --data-parallel-external-lb`
         (in place of `--data-parallel-size-local 2`), the same `--data-parallel-address` and
         a `--data-parallel-rpc-port` that is distinct per worker. Each rank serves its own
         HTTP port and starts its own Mooncake bootstrap server on its own
-        `VLLM_MOONCAKE_BOOTSTRAP_PORT`, so the router lists every prefill rank with its
+        `SONAR_MOONCAKE_BOOTSTRAP_PORT`, so the router lists every prefill rank with its
         bootstrap port. Give each worker only its own two GPUs (for example with
         `ROCR_VISIBLE_DEVICES`) and select the rank's GPU with `--device-ids <rank>`, so
         rank r runs on the worker's GPU r. Every prefill worker uses the same flags.
@@ -1897,7 +1893,7 @@ presets:
       no Python dependencies:
       `pip install --no-index --find-links https://github.com/ROCm/ATOM/releases/expanded_assets/atomesh-v0.2.0.dev202612080744 atomesh==0.2.0.dev202612080744`.
       Start it after every server answers `/health`, with
-      `atomesh launch --backend vllm --pd-disaggregation`, one `--prefill <url> <bootstrap port>`
+      `atomesh launch --backend sonar --pd-disaggregation`, one `--prefill <url> <bootstrap port>`
       per prefill rank, `--decode <url>` for the decode server, and `--model-path` pointing at
       the weights the servers load (its tokenizer). The routing settings are
       `--prefill-policy dp_sticky --decode-policy dp_sticky`: each session stays on one
@@ -1921,7 +1917,7 @@ presets:
       `NCCL_IB_HCA` and `NCCL_IB_GID_INDEX` to your RDMA NICs too. The transfer engine
       registers each rank's KV cache with every NIC in regions of at most `MC_MAX_MR_SIZE`
       bytes (1 GiB on prefill, 256 MiB on decode), one at a time.
-      `VLLM_MOONCAKE_CONNECTOR_TIMEOUT` bounds each call to a prefill's bootstrap server.
+      `SONAR_MOONCAKE_CONNECTOR_TIMEOUT` bounds each call to a prefill's bootstrap server.
 
       **Locked memory.** Docker commands set `--ulimit memlock=-1`. For a shell-based launch,
       run `ulimit -S -l "$(ulimit -H -l)"` in the shell that starts each server, so RDMA
@@ -1938,9 +1934,9 @@ presets:
         redundant experts) and GPU-resident Engram tables shared across the DP ranks.
         `--max-num-seqs` is 72 per rank. CUDA graphs cover every running-request count: one
         graph per multiple of 6 (1 + 5 draft tokens) up to 432.
-      - **Decode environment.** `MORI_SHMEM_HEAP_SIZE=16G`, `VLLM_RPC_TIMEOUT=600000` and
-        vLLM's default `VLLM_RANDOMIZE_DP_DUMMY_INPUTS=0` (the single-node DEP8 preset sets 1).
-      - **Precision.** BF16 all-reduce (`VLLM_ROCM_QUICK_REDUCE_QUANTIZATION=NONE`) and a
+      - **Decode environment.** `MORI_SHMEM_HEAP_SIZE=16G`, `SONAR_RPC_TIMEOUT=600000` and
+        vLLM's default `SONAR_RANDOMIZE_DP_DUMMY_INPUTS=0` (the single-node DEP8 preset sets 1).
+      - **Precision.** BF16 all-reduce (`SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=NONE`) and a
         per-tensor `fp8_e4m3` KV cache, shared by the DSpark draft layers, with an MXFP4
         indexer cache, on both roles.
 
@@ -1973,9 +1969,8 @@ presets:
       - "1048576"
       - "--numa-bind"
     env:
-      VLLM_USE_V2_MODEL_RUNNER: "1"
       # FlashInfer autotuning lengthens the first startup.
-      VLLM_ENGINE_READY_TIMEOUT_S: "7200"
+      SONAR_ENGINE_READY_TIMEOUT_S: "7200"
       PYTHONHASHSEED: "0"
     # The lane verifies every DSpark block (no adaptive verification).
     json_args:
@@ -1992,7 +1987,7 @@ presets:
           - "--max-num-batched-tokens"
           - "4096"
           - "--compilation-config"
-          - '{"mode":"VLLM_COMPILE","cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[5,6,10,12,15,18,20,24,25,30,35,36,40,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2046,3072,4092]}'
+          - '{"mode":"SONAR_COMPILE","cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[5,6,10,12,15,18,20,24,25,30,35,36,40,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2046,3072,4092]}'
           - "--max-cudagraph-capture-size"
           - "4092"
       c4:
@@ -2069,11 +2064,10 @@ presets:
       - "--numa-bind"
     env:
       PYTHONHASHSEED: "0"
-      VLLM_USE_V2_MODEL_RUNNER: "1"
-      VLLM_ENGINE_READY_TIMEOUT_S: "3600"
-      VLLM_RPC_TIMEOUT: "600000"
-      VLLM_ALLREDUCE_USE_SYMM_MEM: "0"
-      VLLM_RANDOMIZE_DP_DUMMY_INPUTS: "1"
+      SONAR_ENGINE_READY_TIMEOUT_S: "3600"
+      SONAR_RPC_TIMEOUT: "600000"
+      SONAR_ALLREDUCE_USE_SYMM_MEM: "0"
+      SONAR_RANDOMIZE_DP_DUMMY_INPUTS: "1"
       NCCL_CUMEM_ENABLE: "1"
       NCCL_MNNVL_ENABLE: "1"
       NCCL_NVLS_ENABLE: "1"
@@ -2086,7 +2080,7 @@ presets:
       UCX_MODULE_DIR: "/usr/local/lib/python3.12/dist-packages/nixl_cu13.libs/ucx"
       NIXL_UCX_SGL_ENABLE: "1"
       # The lane keeps vLLM's default DeepGEMM warmup (pd_cluster skips it).
-      VLLM_DEEP_GEMM_WARMUP: "relax"
+      SONAR_DEEP_GEMM_WARMUP: "relax"
     json_args:
       "--speculative-config": { rejection_sample_method: null, enable_adaptive_verification: false, disable_eagle_block_drop: true }
       "--kv-transfer-config":
@@ -2120,7 +2114,7 @@ presets:
           - "--safetensors-load-strategy"
           - "prefetch"
           - "--compilation-config"
-          - '{"mode":"VLLM_COMPILE","cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2046],"decoder_replay_cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2048],"max_cudagraph_capture_size":2046}'
+          - '{"mode":"SONAR_COMPILE","cudagraph_mode":"FULL_AND_PIECEWISE","cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2046],"decoder_replay_cudagraph_capture_sizes":[6,12,18,24,30,36,48,60,72,96,120,144,192,240,288,384,480,576,768,1020,1536,2048],"max_cudagraph_capture_size":2046}'
         json_args:
           "--kv-transfer-config":
             SimpleCPUOffloadConnector:
@@ -2427,10 +2421,10 @@ guide: |
     on those two SKUs. MI300X and MI350X also run from the ROCm pip wheel.
   - The Rust OpenAI frontend is selected by default in the command builder. Switch
     to Python if you encounter unsupported features or compatibility issues.
-  - Expect a long first load: `VLLM_ENGINE_READY_TIMEOUT_S=3600` is set for that reason.
-  - On AMD, the generated command sets `VLLM_USE_BREAKABLE_CUDAGRAPH=1`. DeepSeek-V4.1-Flash does not support `torch.compile`, and the ROCm sparse SWA backend only supports uniform-batch CUDA graphs. Without breakable CUDA graphs, default `FULL_AND_PIECEWISE` dies at capture.
-  - On AMD, the generated command passes `--moe-backend aiter` rather than naming a kernel. Naming `aiter_triton_mxfp4_bf16` pins the Triton W4A16 `_moe_gemm_a16w4` kernel; the plain name lets vLLM select the Composable Kernel a8w4 experts, used in the MI355X benchmark below. It also sets `AITER_TRITON_LOG_LEVEL=ERROR` to drop AITER's per-call "Gluon unavailable" warning, which is constant on gfx950 and dominated the server log.
-  - On MI355X, **Tensor Parallel** inherits vLLM's scheduler limits. Tune `--max-num-seqs` for your traffic and memory budget if needed. The benchmark configuration below records an explicit limit for reproducibility.
+  - Expect a long first load: `SONAR_ENGINE_READY_TIMEOUT_S=3600` is set for that reason.
+  - On AMD, the generated command sets `SONAR_USE_BREAKABLE_CUDAGRAPH=1`. DeepSeek-V4.1-Flash does not support `torch.compile`, and the ROCm sparse SWA backend only supports uniform-batch CUDA graphs. Without breakable CUDA graphs, default `FULL_AND_PIECEWISE` dies at capture.
+  - On AMD, the generated command passes `--moe-backend aiter` rather than naming a kernel. Naming `aiter_triton_mxfp4_bf16` pins the Triton W4A16 `_moe_gemm_a16w4` kernel; the plain name lets Sonar select the Composable Kernel a8w4 experts, used in the MI355X benchmark below. It also sets `AITER_TRITON_LOG_LEVEL=ERROR` to drop AITER's per-call "Gluon unavailable" warning, which is constant on gfx950 and dominated the server log.
+  - On MI355X, **Tensor Parallel** inherits Sonar's scheduler limits. Tune `--max-num-seqs` for your traffic and memory budget if needed. The benchmark configuration below records an explicit limit for reproducibility.
 
   ## Verifying
 
@@ -2438,7 +2432,7 @@ guide: |
   separate path and a text-only smoke test will not exercise it:
 
   ```bash
-  curl http://localhost:8000/v1/chat/completions \
+  curl http://localhost:2242/v1/chat/completions \
     -H 'Content-Type: application/json' \
     -d '{"model":"deepseek-ai/DeepSeek-V4.1-Flash-1017",
          "messages":[{"role":"user","content":"What is 17*19? Return only the integer."}]}'
@@ -2647,12 +2641,12 @@ guide: |
   [InferenceX #4231](https://github.com/SemiAnalysisAI/InferenceX/pull/4231) runs
   N DEP2 prefill engines and one DEP decode engine, each with its own sidecar, behind one
   KV-routing frontend. Prefill pushes KV to decode with NIXL and keeps a host KV tier.
-  The `push_as_nixl` connector and `VLLM_MAX_ASYNC_KV_ADMITS_PER_STEP` come from the dev
+  The `push_as_nixl` connector and `SONAR_MAX_ASYNC_KV_ADMITS_PER_STEP` come from the dev
   image `vllm/vllm-openai:nightly-x86_64-dev-20261012-59e75f4`. GB300's Dynamo lane is
   the **AgentX DEP2 prefill / DEP decode (Dynamo)** preset (see **GB300** under
   Prefill/Decode disaggregation).
 
-  | Clients | Prefill engines | Decode | Decode `--max-num-seqs` | `VLLM_MAX_ASYNC_KV_ADMITS_PER_STEP` |
+  | Clients | Prefill engines | Decode | Decode `--max-num-seqs` | `SONAR_MAX_ASYNC_KV_ADMITS_PER_STEP` |
   |---|---:|---|---|---|
   | 256, 768, 1280, 2048, 3584 | 2, 2, 3, 4, 5 | DEP8 | 18, 40, 72, 132, 168 | 4 |
 

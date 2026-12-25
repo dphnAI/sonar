@@ -70,7 +70,7 @@ answer, so the canvas bounds it. The noise draws of a decision share one
 thought.
 
 Serve the model with a canvas that holds the answer template, for example:
-  sonar run google/diffusiongemma-26B-A4B-it --port 8000 \
+  sonar serve google/diffusiongemma-26B-A4B-it --port 8000 \
       --diffusion-config '{"canvas_length": 64}' --enable-prefix-caching
 then run this in front of it:
   python structured_server.py --upstream http://127.0.0.1:8000 \

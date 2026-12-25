@@ -90,7 +90,7 @@ guide: |
   NVIDIA:
 
   ```bash
-  sonar run ByteDance-Seed/Seed-OSS-36B-Instruct \
+  sonar serve ByteDance-Seed/Seed-OSS-36B-Instruct \
     --host localhost --port 8000 \
     --tensor-parallel-size 8 \
     --enable-auto-tool-choice \
@@ -101,7 +101,7 @@ guide: |
 
   ```bash
   export SONAR_ROCM_USE_AITER=1
-  sonar run ByteDance-Seed/Seed-OSS-36B-Instruct \
+  sonar serve ByteDance-Seed/Seed-OSS-36B-Instruct \
     --tensor-parallel-size 8 \
     --enable-auto-tool-choice --tool-call-parser seed_oss \
     --trust-remote-code

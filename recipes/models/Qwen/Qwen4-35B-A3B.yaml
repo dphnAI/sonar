@@ -141,7 +141,7 @@ variants:
             note: "Nightly image with NVFP4 K/V cache support on GB10"
       m890:
         extra_env:
-          VLLM_ENGINE_READY_TIMEOUT_S: "3600"
+          SONAR_ENGINE_READY_TIMEOUT_S: "3600"
         docker_image: "egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/vllm:sail-qwen4-35b-a3b"
         docker_serve_command: "vllm serve"
         install:
@@ -170,7 +170,7 @@ variants:
             note: "Nightly image with NVFP4 K/V cache support on GB10"
       ppu:
         extra_env:
-          VLLM_ENGINE_READY_TIMEOUT_S: "3600"
+          SONAR_ENGINE_READY_TIMEOUT_S: "3600"
         docker_image: "egslingjun-registry.cn-wulanchabu.cr.aliyuncs.com/egslingjun-tmp/vllm:sail-qwen4-35b-a3b"
         docker_serve_command: "vllm serve"
         install:
@@ -357,7 +357,7 @@ hardware_overrides:
       - "auto"
       - "--monokernel"
     extra_env:
-      VLLM_ROCM_USE_AITER: "1"
+      SONAR_ROCM_USE_AITER: "1"
   mi355x:
     extra_args:
       - "--compilation-config"
@@ -390,7 +390,7 @@ troubleshooting:
     when: { hardware: [dgx_spark_gb10] }
     body: |
       On DGX Spark, the first start after downloading the checkpoint can
-      outlast the ready timeout. Set `VLLM_ENGINE_READY_TIMEOUT_S=1800`, or
+      outlast the ready timeout. Set `SONAR_ENGINE_READY_TIMEOUT_S=1800`, or
       flush the page cache first as
       NVIDIA's [DGX Spark known issues](https://docs.nvidia.com/dgx/dgx-spark/known-issues.html)
       page describes.
@@ -399,7 +399,7 @@ troubleshooting:
     body: |
       The first start JIT-compiles FlashInfer kernels and can outlast the
       ready timeout: on a GB200 it did, and a retry with
-      `VLLM_ENGINE_READY_TIMEOUT_S=3600` was ready in 460 s. Set it for the
+      `SONAR_ENGINE_READY_TIMEOUT_S=3600` was ready in 460 s. Set it for the
       first start, optionally after `flashinfer download-kernels`; later starts
       reuse the compiled kernels.
   - title: "the provided PTX was compiled with an unsupported toolchain"
@@ -475,7 +475,7 @@ guide: |
     and the other linear layers in BF16. The FP8 command re-quantizes its
     block-FP8 experts (`--quantization-config '{"moe":"mxfp4"}'`) and keeps
     the other layers FP8 as shipped. AITER kernels are on
-    (`VLLM_ROCM_USE_AITER=1`). MTP drafts with an FP8 `lm_head`
+    (`SONAR_ROCM_USE_AITER=1`). MTP drafts with an FP8 `lm_head`
     (`draft_lm_head_quantization`). `--monokernel` runs decode steps of up to
     16 rows (4 requests with MTP) as persistent kernel launches, -22% per
     decode step at concurrency 1; larger steps and prefill take the standard
@@ -499,7 +499,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(base_url="http://localhost:8000/v1", api_key="EMPTY")
+  client = OpenAI(base_url="http://localhost:2242/v1", api_key="EMPTY")
   resp = client.chat.completions.create(
       model=client.models.list().data[0].id,
       messages=[{

@@ -163,7 +163,7 @@ features:
           - '{"cudagraph_mode": "FULL_DECODE_ONLY"}'
           - "--monokernel"
         env:
-          VLLM_ROCM_SHUFFLE_KV_CACHE_LAYOUT: "1"
+          SONAR_ROCM_SHUFFLE_KV_CACHE_LAYOUT: "1"
         # Measured on MI355X only.
         hardware:
           hopper: unsupported
@@ -405,6 +405,8 @@ strategy_overrides:
             CUDA_VISIBLE_DEVICES: "0,1,2,3"
             SONAR_KV_CACHE_LAYOUT: "BLHNC"
 
+# External benchmark presets below require their pinned upstream vLLM images.
+# Their SONAR_* variables and Dynamo protocols do not target the Sonar runtime.
 kv_offload_support:
   umbp: verified
 
@@ -445,10 +447,10 @@ presets:
       # Pins the prefix-block hashes, so they match across processes and restarts.
       PYTHONHASHSEED: "0"
       # A cold start (JIT builds, graph capture, autotune) takes more than 10 minutes.
-      VLLM_ENGINE_READY_TIMEOUT_S: "7200"
-      VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "600"
-      VLLM_CHAT_TEMPLATE_RENDER_TIMEOUT: "600"
-      VLLM_RS_TOKEN_IDS_AS_BYTES: "1"
+      SONAR_ENGINE_READY_TIMEOUT_S: "7200"
+      SONAR_HTTP_TIMEOUT_KEEP_ALIVE: "600"
+      SONAR_CHAT_TEMPLATE_RENDER_TIMEOUT: "600"
+      SONAR_RS_TOKEN_IDS_AS_BYTES: "1"
     json_args:
       "--compilation-config": { cudagraph_capture_sizes: [8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 256, 320, 384, 448, 512, 576, 640, 704, 768, 832, 896, 960, 1024, 1536, 2048, 3072, 4096, 6144, 8192] }
       "--speculative-config": { attention_backend: "FLASH_ATTN" }
@@ -534,11 +536,10 @@ presets:
     # The RDMA names are a GB300 tray's four NICs; use the host's own.
     env:
       PYTHONHASHSEED: "0"
-      VLLM_USE_V2_MODEL_RUNNER: "1"
-      VLLM_ENGINE_READY_TIMEOUT_S: "7200"
-      VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "600"
-      VLLM_RANDOMIZE_DP_DUMMY_INPUTS: "1"
-      VLLM_RS_TOKEN_IDS_AS_BYTES: "1"
+      SONAR_ENGINE_READY_TIMEOUT_S: "7200"
+      SONAR_HTTP_TIMEOUT_KEEP_ALIVE: "600"
+      SONAR_RANDOMIZE_DP_DUMMY_INPUTS: "1"
+      SONAR_RS_TOKEN_IDS_AS_BYTES: "1"
       NCCL_NET_GDR_C2C: "1"
       NCCL_IB_HCA: "mlx5_0,mlx5_1,mlx5_2,mlx5_3"
       NVSHMEM_REMOTE_TRANSPORT: "none"
@@ -585,7 +586,7 @@ presets:
           - "--kv-transfer-config"
           - '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"backends":["UCX"],"enforce_handshake_compat":false,"kv_lease_duration":120}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"hbm_pool":{"segment_size":"auto"}}}]}}'
         env:
-          VLLM_MOONCAKE_LOAD_RECV_THREADS: "8"
+          SONAR_MOONCAKE_LOAD_RECV_THREADS: "8"
       decode:
         nodes: 4
         parallelism: dep
@@ -615,8 +616,8 @@ presets:
           - "--kv-transfer-config"
           - '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"backends":["UCX"],"enforce_handshake_compat":false,"kv_lease_duration":120}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_consumer","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"save_decode_cache":false,"enable_lookup":false}}]}}'
         env:
-          VLLM_MOONCAKE_LOAD_RECV_THREADS: "4"
-          VLLM_ALLREDUCE_USE_SYMM_MEM: "0"
+          SONAR_MOONCAKE_LOAD_RECV_THREADS: "4"
+          SONAR_ALLREDUCE_USE_SYMM_MEM: "0"
           NCCL_CUMEM_ENABLE: "1"
           NCCL_MNNVL_ENABLE: "1"
           NCCL_NVLS_ENABLE: "1"
@@ -730,8 +731,8 @@ presets:
       - "--max-num-batched-tokens"
       - "8192"
     env:
-      VLLM_ENGINE_READY_TIMEOUT_S: "7200"
-      VLLM_CHAT_TEMPLATE_RENDER_TIMEOUT: "600"
+      SONAR_ENGINE_READY_TIMEOUT_S: "7200"
+      SONAR_CHAT_TEMPLATE_RENDER_TIMEOUT: "600"
     points:
       c1: { label: "1", concurrency: 1, args: ["--max-num-seqs", "2"] }
       c4: { label: "4", concurrency: 4, args: ["--max-num-seqs", "8"] }
@@ -863,7 +864,7 @@ presets:
           - "7168"
           - "7680"
           - "8192"
-        env: { VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "600" }
+        env: { SONAR_HTTP_TIMEOUT_KEEP_ALIVE: "600" }
       c32: { label: "32", concurrency: 32, args: ["--max-num-seqs", "64"] }
       c40:
         label: "40"
@@ -981,7 +982,7 @@ presets:
           - "7168"
           - "7680"
           - "8192"
-        env: { VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "600" }
+        env: { SONAR_HTTP_TIMEOUT_KEEP_ALIVE: "600" }
     runbook: |
       The GB300 TP4 points of the AgentX lane in [SemiAnalysis InferenceX](https://inferencex.semianalysis.com/) (`minimaxm31flash-fp4-gb300-vllm-agentic-dspark`, [SemiAnalysisAI/InferenceX#4662](https://github.com/SemiAnalysisAI/InferenceX/pull/4662)) serve the default checkpoint text-only on one TP4 engine per 4-GPU tray, with `--max-num-seqs` set per concurrency.
 
@@ -1007,8 +1008,8 @@ presets:
       - "--max-num-batched-tokens"
       - "8192"
     env:
-      VLLM_ENGINE_READY_TIMEOUT_S: "7200"
-      VLLM_CHAT_TEMPLATE_RENDER_TIMEOUT: "600"
+      SONAR_ENGINE_READY_TIMEOUT_S: "7200"
+      SONAR_CHAT_TEMPLATE_RENDER_TIMEOUT: "600"
     json_args:
       "--speculative-config": { num_speculative_tokens: 3 }
     points:
@@ -1038,10 +1039,10 @@ presets:
       - "--max-num-batched-tokens"
       - "32768"
     env:
-      VLLM_ENGINE_READY_TIMEOUT_S: "7200"
-      VLLM_CHAT_TEMPLATE_RENDER_TIMEOUT: "600"
-      VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "600"
-      VLLM_USE_SIMPLE_KV_OFFLOAD: "1"
+      SONAR_ENGINE_READY_TIMEOUT_S: "7200"
+      SONAR_CHAT_TEMPLATE_RENDER_TIMEOUT: "600"
+      SONAR_HTTP_TIMEOUT_KEEP_ALIVE: "600"
+      SONAR_USE_SIMPLE_KV_OFFLOAD: "1"
     json_args:
       "--compilation-config": { cudagraph_capture_sizes: [1, 2, 4, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 256, 264, 272, 280, 288, 296, 304, 312, 320, 328, 336, 344, 352, 360, 368, 376, 384, 392, 400, 408, 416, 424, 432, 440, 448, 456, 464, 472, 480, 488, 496, 504, 512, 640, 768, 896, 1024, 1152, 1280, 1408, 1536, 1664, 1792, 1920, 2048, 2304, 2560, 2816, 3072, 3328, 3584, 3840, 4096, 4608, 5120, 5632, 6144, 6656, 7168, 7680, 8192] }
       "--kv-transfer-config": { kv_connector_extra_config: { cpu_bytes_to_use_per_rank: null, cpu_bytes_to_use: 482000000000, lazy_offload: true } }
@@ -1073,8 +1074,8 @@ presets:
       - "--stream-interval"
       - "20"
     env:
-      VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "600"
-      VLLM_CHAT_TEMPLATE_RENDER_TIMEOUT: "600"
+      SONAR_HTTP_TIMEOUT_KEEP_ALIVE: "600"
+      SONAR_CHAT_TEMPLATE_RENDER_TIMEOUT: "600"
     json_args:
       "--compilation-config": { cudagraph_capture_sizes: [8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 256, 320, 384, 448, 512, 576, 640, 704, 768, 832, 896, 960, 1024, 1536, 2048, 3072, 4096, 6144, 8192] }
       "--speculative-config": { attention_backend: "FLASH_ATTN" }
@@ -1145,8 +1146,8 @@ presets:
       - "--stream-interval"
       - "20"
     env:
-      VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "600"
-      VLLM_CHAT_TEMPLATE_RENDER_TIMEOUT: "600"
+      SONAR_HTTP_TIMEOUT_KEEP_ALIVE: "600"
+      SONAR_CHAT_TEMPLATE_RENDER_TIMEOUT: "600"
     json_args:
       "--compilation-config": { cudagraph_capture_sizes: [8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 256, 320, 384, 448, 512, 576, 640, 704, 768, 832, 896, 960, 1024, 1536, 2048, 3072, 4096, 6144, 8192] }
       "--kv-transfer-config": { kv_connector_extra_config: { cpu_bytes_to_use_per_rank: null, cpu_bytes_to_use: 749000000000, lazy_offload: true } }
@@ -1190,7 +1191,7 @@ presets:
       # Pins the prefix-block hashes, so they match across processes and restarts.
       PYTHONHASHSEED: "0"
       # A cold start (JIT builds, graph capture, autotune) takes more than 10 minutes.
-      VLLM_ENGINE_READY_TIMEOUT_S: "7200"
+      SONAR_ENGINE_READY_TIMEOUT_S: "7200"
     json_args:
       "--compilation-config": { cudagraph_capture_sizes: [8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88, 96, 104, 112, 120, 128, 136, 144, 152, 160, 168, 176, 184, 192, 200, 208, 216, 224, 232, 240, 248, 256, 320, 384, 448, 512, 576, 640, 704, 768, 832, 896, 960, 1024, 1536, 2048, 3072, 4096, 6144, 8192] }
       "--speculative-config": { attention_backend: "FLASH_ATTN" }
@@ -1228,7 +1229,7 @@ presets:
       printf 'max_payload: 33554432\n' > nats.conf && nats-server -c nats.conf
       ```
 
-      On each tray, export `ETCD_ENDPOINTS=http://<infra-host>:2379` and `NATS_SERVER=nats://<infra-host>:4222` together with the generated environment and `DYN_TCP_CONNECT_TIMEOUT=120`, `DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT=1024`, `DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT=1024` and `DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT=2048`. Then run the generated flags with `python3 -m dynamo.vllm --model MiniMaxAI/MiniMax-M3.1-Flash --served-model-name MiniMaxAI/MiniMax-M3.1-Flash --trust-remote-code` in place of `vllm serve MiniMaxAI/MiniMax-M3.1-Flash`. `dynamo.vllm` rejects vLLM's API-server flags, so leave out `--tool-call-parser minimax_m3 --enable-auto-tool-choice` and add:
+      On each tray, export `ETCD_ENDPOINTS=http://<infra-host>:2379` and `NATS_SERVER=nats://<infra-host>:4222` together with the generated environment and `DYN_TCP_CONNECT_TIMEOUT=120`, `DYN_BACKEND_ADMISSION_ENGINE_REQUEST_LIMIT=1024`, `DYN_BACKEND_ADMISSION_ENGINE_REQUEST_WAITING_LIMIT=1024` and `DYN_BACKEND_ADMISSION_REQUEST_QUEUE_LIMIT=2048`. Then run the generated flags with `python3 -m dynamo.vllm --model MiniMaxAI/MiniMax-M3.1-Flash --served-model-name MiniMaxAI/MiniMax-M3.1-Flash --trust-remote-code` in place of `sonar serve MiniMaxAI/MiniMax-M3.1-Flash`. `dynamo.vllm` rejects vLLM's API-server flags, so leave out `--tool-call-parser minimax_m3 --enable-auto-tool-choice` and add:
 
       ```bash
       --dyn-tool-call-parser minimax_m3 --dyn-reasoning-parser minimax_m3 \
@@ -1279,10 +1280,9 @@ presets:
     # The RDMA names are a GB200 tray's four NICs; use the host's own.
     env:
       PYTHONHASHSEED: "0"
-      VLLM_USE_V2_MODEL_RUNNER: "1"
-      VLLM_ENGINE_READY_TIMEOUT_S: "7200"
-      VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "600"
-      VLLM_RANDOMIZE_DP_DUMMY_INPUTS: "1"
+      SONAR_ENGINE_READY_TIMEOUT_S: "7200"
+      SONAR_HTTP_TIMEOUT_KEEP_ALIVE: "600"
+      SONAR_RANDOMIZE_DP_DUMMY_INPUTS: "1"
       NCCL_NET_GDR_C2C: "1"
       NCCL_IB_HCA: "mlx5_0,mlx5_1,mlx5_2,mlx5_3"
       NVSHMEM_REMOTE_TRANSPORT: "none"
@@ -1330,7 +1330,7 @@ presets:
           - "--kv-transfer-config"
           - '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"backends":["UCX"],"enforce_handshake_compat":false,"kv_lease_duration":120}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false}}]}}'
         env:
-          VLLM_MOONCAKE_LOAD_RECV_THREADS: "8"
+          SONAR_MOONCAKE_LOAD_RECV_THREADS: "8"
       decode:
         nodes: 2
         parallelism: dep
@@ -1358,8 +1358,8 @@ presets:
           - "--kv-transfer-config"
           - '{"kv_connector":"MultiConnector","kv_role":"kv_both","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"connectors":[{"kv_connector":"NixlConnector","kv_role":"kv_both","kv_load_failure_policy":"fail","kv_buffer_device":"cuda","kv_connector_extra_config":{"backends":["UCX"],"enforce_handshake_compat":false,"kv_lease_duration":120}},{"kv_connector":"MooncakeStoreConnector","kv_role":"kv_consumer","kv_load_failure_policy":"recompute","kv_connector_extra_config":{"load_async":true,"lookup_async":true,"enable_offload":false,"save_decode_cache":false,"enable_lookup":false}}]}}'
         env:
-          VLLM_MOONCAKE_LOAD_RECV_THREADS: "4"
-          VLLM_ALLREDUCE_USE_SYMM_MEM: "0"
+          SONAR_MOONCAKE_LOAD_RECV_THREADS: "4"
+          SONAR_ALLREDUCE_USE_SYMM_MEM: "0"
           NCCL_CUMEM_ENABLE: "1"
           NCCL_MNNVL_ENABLE: "1"
           NCCL_NVLS_ENABLE: "1"
@@ -1464,8 +1464,8 @@ presets:
       - "--speculative-config"
       - '{"method":"dspark","num_speculative_tokens":3,"draft_sample_method":"probabilistic","attention_backend":"FLASH_ATTN","kv_cache_dtype":"fp8","rejection_sample_method":"block"}'
     env:
-      VLLM_ENGINE_READY_TIMEOUT_S: "7200"
-      VLLM_MARLIN_USE_ATOMIC_ADD: "1"
+      SONAR_ENGINE_READY_TIMEOUT_S: "7200"
+      SONAR_MARLIN_USE_ATOMIC_ADD: "1"
     # --max-num-seqs is twice the concurrency; the CUDA graph capture size covers
     # it at four tokens per sequence (the sequence plus three draft tokens).
     points:
@@ -1502,9 +1502,8 @@ presets:
       - "8"
       - "--enable-prompt-tokens-details"
     env:
-      VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "900"
-      VLLM_USE_V2_MODEL_RUNNER: "1"
-      VLLM_USE_BREAKABLE_CUDAGRAPH: "1"
+      SONAR_HTTP_TIMEOUT_KEEP_ALIVE: "900"
+      SONAR_USE_BREAKABLE_CUDAGRAPH: "1"
       # Keep the DBO communication stream off the compute hardware queue.
       DEBUG_HIP_DYNAMIC_QUEUES: "0"
       DEBUG_HIP_IGNORE_STREAM_PRIORITY: "0"
@@ -1548,7 +1547,7 @@ presets:
       0.5.0. It routes the dense GEMMs, MoE, qkv, sparse attention, indexer, norms, DSpark
       draft, sampling, top-p and sequence-parallel prefill to `amd_kernels` by default
       (the server logs `amd_kernels routes: gemm, moe, qkv, attention, indexer, norm,
-      draft, sampling, top_p, sp_prefill`), so no `VLLM_ROCM_*` opt-in switch is set.
+      draft, sampling, top_p, sp_prefill`), so no `SONAR_ROCM_*` opt-in switch is set.
 
       - **Every point** runs the NVFP4 KV and indexer K caches, DBO on prefill steps of
         16384+ tokens, breakable CUDA graphs up to 2048 tokens on the V2 model runner,
@@ -1622,16 +1621,15 @@ presets:
       - '--enable-prompt-tokens-details'
       - '--disable-uvicorn-access-log'
     env:
-      VLLM_USE_V2_MODEL_RUNNER: '1'
-      VLLM_USE_BREAKABLE_CUDAGRAPH: '1'
+      SONAR_USE_BREAKABLE_CUDAGRAPH: '1'
       DEBUG_HIP_DYNAMIC_QUEUES: '0'
       DEBUG_HIP_IGNORE_STREAM_PRIORITY: '0'
       PYTHONHASHSEED: '0'
       PYTHONNOUSERSITE: '1'
       PYTHONUNBUFFERED: '1'
-      VLLM_ENGINE_READY_TIMEOUT_S: '7200'
-      VLLM_HTTP_TIMEOUT_KEEP_ALIVE: '900'
-      VLLM_KV_CACHE_LAYOUT: BLHNC
+      SONAR_ENGINE_READY_TIMEOUT_S: '7200'
+      SONAR_HTTP_TIMEOUT_KEEP_ALIVE: '900'
+      SONAR_KV_CACHE_LAYOUT: BLHNC
     json_args:
       '--speculative-config':
         num_speculative_tokens: 3
@@ -1653,7 +1651,7 @@ presets:
           SSD-tiered UMBP server for this lane: a 64 GB DRAM pool over local NVMe.
           Run it inside the preset's pinned image with all node GPUs, --ipc=host,
           the NVMe filesystem mounted and --ulimit memlock=-1:-1; wait for
-          `[StandaloneServer] listening` before starting vllm serve.
+          `[StandaloneServer] listening` before starting sonar serve.
         env:
           UMBP_DRAM_CAPACITY: '64000000000'
           UMBP_SSD_EVICTED_TRACK_KEYS: '2000000'
@@ -1802,8 +1800,7 @@ presets:
       - "--enable-prompt-tokens-details"
       - "--disable-uvicorn-access-log"
     env:
-      VLLM_USE_V2_MODEL_RUNNER: "1"
-      VLLM_USE_BREAKABLE_CUDAGRAPH: "1"
+      SONAR_USE_BREAKABLE_CUDAGRAPH: "1"
       DEBUG_HIP_DYNAMIC_QUEUES: "0"
       DEBUG_HIP_IGNORE_STREAM_PRIORITY: "0"
       HIP_FORCE_DEV_KERNARG: "1"
@@ -1811,11 +1808,11 @@ presets:
       HSA_ENABLE_IPC_MODE_LEGACY: "1"
       # Prefill and decode hash prefix blocks alike.
       PYTHONHASHSEED: "0"
-      VLLM_ENGINE_READY_TIMEOUT_S: "7200"
-      VLLM_EXECUTE_MODEL_TIMEOUT_SECONDS: "1200"
+      SONAR_ENGINE_READY_TIMEOUT_S: "7200"
+      SONAR_EXECUTE_MODEL_TIMEOUT_SECONDS: "1200"
       # Outlasts the router's pooled-connection idle gaps.
-      VLLM_HTTP_TIMEOUT_KEEP_ALIVE: "3600"
-      VLLM_MOONCAKE_CONNECTOR_TIMEOUT: "600"
+      SONAR_HTTP_TIMEOUT_KEEP_ALIVE: "3600"
+      SONAR_MOONCAKE_CONNECTOR_TIMEOUT: "600"
       # RoCE v2 GID index and traffic class of the measured fabric; see the runbook.
       MC_GID_INDEX: "1"
       MC_IB_TC: "104"
@@ -1835,11 +1832,11 @@ presets:
           - "32768"
           - "--compilation-config"
           - '{"max_cudagraph_capture_size":2048}'
-        env: { VLLM_KV_CACHE_LAYOUT: "LBHNC", MC_MAX_MR_SIZE: "1073741824" }
+        env: { SONAR_KV_CACHE_LAYOUT: "LBHNC", MC_MAX_MR_SIZE: "1073741824" }
         json_args:
           "--attention-config": { indexer_decode_cp: true }
       decode:
-        env: { VLLM_KV_CACHE_LAYOUT: "LBHNC", MC_MAX_MR_SIZE: "268435456" }
+        env: { SONAR_KV_CACHE_LAYOUT: "LBHNC", MC_MAX_MR_SIZE: "268435456" }
         # Replaces the NIXL config the pd_cluster block writes for MI355X decode.
         args:
           - "--max-num-batched-tokens"
@@ -1952,7 +1949,7 @@ presets:
       traffic class of the measured fabric; set your NICs' (`show_gids` lists the GIDs). The
       transfer engine registers each rank's KV cache with every NIC in regions of at most
       `MC_MAX_MR_SIZE` bytes (1 GiB on prefill, 256 MiB on decode), one at a time.
-      `VLLM_MOONCAKE_CONNECTOR_TIMEOUT` bounds each call to a prefill's bootstrap server
+      `SONAR_MOONCAKE_CONNECTOR_TIMEOUT` bounds each call to a prefill's bootstrap server
       (worker registration, and decode's engine lookup); its 30 s default can expire while a
       busy prefill answers.
 
@@ -2013,7 +2010,7 @@ presets:
         remove_args: ["--quantization-config.moe"]
         # The NVFP4 MoE rejects fused shared experts at load.
         env:
-          VLLM_ROCM_USE_AITER_FUSION_SHARED_EXPERTS: "0"
+          SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS: "0"
     runbook: |
       **What changes.** Only the decode engine: its routed experts stay in the checkpoint's
       NVFP4 format and run on the AITER HIP NVFP4 MoE
@@ -2071,8 +2068,8 @@ presets:
       - "--speculative-config"
       - '{"method":"dspark","num_speculative_tokens":3,"draft_sample_method":"probabilistic","attention_backend":"FLASH_ATTN","kv_cache_dtype":"fp8","rejection_sample_method":"block"}'
     env:
-      VLLM_ENGINE_READY_TIMEOUT_S: "7200"
-      VLLM_MARLIN_USE_ATOMIC_ADD: "1"
+      SONAR_ENGINE_READY_TIMEOUT_S: "7200"
+      SONAR_MARLIN_USE_ATOMIC_ADD: "1"
     # --max-num-seqs is twice the concurrency; the CUDA graph capture size covers
     # it at four tokens per sequence (the sequence plus three draft tokens).
     points:
@@ -2124,7 +2121,7 @@ guide: |
 
   ```bash
   SONAR_ROCM_USE_AITER=1 SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=1 \
-  sonar run MiniMaxAI/MiniMax-M3.1-Flash \
+  sonar serve MiniMaxAI/MiniMax-M3.1-Flash \
     -tp 4 \
     --reasoning-parser minimax_m3 \
     --block-size 128 \
@@ -2179,7 +2176,7 @@ guide: |
   ```bash
   SONAR_ROCM_USE_AITER=1 SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=1 \
   SONAR_ROCM_MINIMAX_M3_SP_PREFILL=1 \
-  sonar run MiniMaxAI/MiniMax-M3.1-Flash \
+  sonar serve MiniMaxAI/MiniMax-M3.1-Flash \
     -tp 4 \
     --reasoning-parser minimax_m3 \
     --block-size 128 \
@@ -2197,7 +2194,7 @@ guide: |
 
   ```bash
   SONAR_FLOAT32_MATMUL_PRECISION=high \
-  sonar run MiniMaxAI/MiniMax-M3.1-Flash \
+  sonar serve MiniMaxAI/MiniMax-M3.1-Flash \
     -tp 4 \
     --reasoning-parser minimax_m3 \
     --block-size 128 \
@@ -2217,7 +2214,7 @@ guide: |
   ### Single node (TP8, NVIDIA H100 / H200)
 
   ```bash
-  sonar run MiniMaxAI/MiniMax-M3.1-Flash \
+  sonar serve MiniMaxAI/MiniMax-M3.1-Flash \
     --tensor-parallel-size 8 \
     --reasoning-parser minimax_m3 \
     --block-size 128 \
@@ -2247,7 +2244,7 @@ guide: |
   ```bash
   SONAR_ROCM_USE_AITER=1 SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=1 \
   SONAR_KV_CACHE_LAYOUT=BLHNC SONAR_NIXL_SIDE_CHANNEL_HOST=<P_IP> \
-  sonar run MiniMaxAI/MiniMax-M3.1-Flash \
+  sonar serve MiniMaxAI/MiniMax-M3.1-Flash \
     -tp 4 \
     --reasoning-parser minimax_m3 \
     --block-size 128 \
@@ -2266,9 +2263,9 @@ guide: |
   Decode node:
 
   ```bash
-  SONAR_ROCM_USE_AITER=1 SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=1 \
+  SONAR_ROCM_USE_AITER=1 SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=0 \
   SONAR_KV_CACHE_LAYOUT=BLHNC SONAR_NIXL_SIDE_CHANNEL_HOST=<D_IP> \
-  sonar run MiniMaxAI/MiniMax-M3.1-Flash \
+  sonar serve MiniMaxAI/MiniMax-M3.1-Flash \
     -tp 4 \
     --reasoning-parser minimax_m3 \
     --block-size 128 \
@@ -2287,14 +2284,14 @@ guide: |
     layer.
   - The decode node serves the routed experts in the checkpoint's NVFP4 format
     on the AITER NVFP4 MoE, so it has no `--quantization-config.moe` and runs
-    the shared expert unfused (`VLLM_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=0`).
+    the shared expert unfused (`SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=0`).
     This needs an image with vLLM #67793 and an AITER containing
     `aiter.ops.moe_nvfp4`, such as
     `vllm/vllm-openai-rocm:minimax-m31-flash-f3c942d2`; run the prefill node on
     the same image. The prefill node keeps the MXFP8 re-quantization.
   - Alternatively, the decode node can also re-quantize the experts to MXFP8,
     as the prefill node does: add `--quantization-config.moe mxfp8` and set
-    `VLLM_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=1`. Decode is then slower (median
+    `SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=1`. Decode is then slower (median
     ITL 1.07-1.30x higher in the measured PD runs).
   - The prefill node never decodes, so it leaves `indexer_decode_cp` off.
   - The prefill node also offloads KV to host memory
@@ -2321,7 +2318,7 @@ guide: |
   ```bash
   SONAR_FLOAT32_MATMUL_PRECISION=high \
   SONAR_ENGINE_READY_TIMEOUT_S=3600 SONAR_NIXL_SIDE_CHANNEL_HOST=<P_IP> \
-  sonar run MiniMaxAI/MiniMax-M3.1-Flash \
+  sonar serve MiniMaxAI/MiniMax-M3.1-Flash \
     --data-parallel-size 2 \
     --enable-expert-parallel \
     --moe-backend deep_gemm_mega_moe \
@@ -2347,7 +2344,7 @@ guide: |
   ```bash
   SONAR_FLOAT32_MATMUL_PRECISION=high \
   SONAR_ENGINE_READY_TIMEOUT_S=3600 SONAR_NIXL_SIDE_CHANNEL_HOST=<D_IP> \
-  sonar run MiniMaxAI/MiniMax-M3.1-Flash \
+  sonar serve MiniMaxAI/MiniMax-M3.1-Flash \
     --data-parallel-size 4 \
     --enable-expert-parallel \
     --moe-backend deep_gemm_mega_moe \
@@ -2368,7 +2365,7 @@ guide: |
     --kv-transfer-config '{"kv_connector":"NixlConnector","kv_role":"kv_consumer","kv_load_failure_policy":"fail","kv_connector_extra_config":{"engine_ttl":0}}'
   ```
 
-  - `VLLM_ENGINE_READY_TIMEOUT_S=3600`: a cold prefill start (JIT builds,
+  - `SONAR_ENGINE_READY_TIMEOUT_S=3600`: a cold prefill start (JIT builds,
     CUDA graph capture, FlashInfer autotune) takes longer than 10 minutes, so
     each API server waits up to an hour for its engines.
   - `--max-num-seqs` is per DP rank. The decode CUDA graphs cover 28 requests
@@ -2403,7 +2400,7 @@ guide: |
   `high`, `xhigh` or `max`.
 
   ```bash
-  curl http://localhost:8000/v1/chat/completions \
+  curl http://localhost:2242/v1/chat/completions \
     -H "Content-Type: application/json" \
     -d '{
       "model": "MiniMaxAI/MiniMax-M3.1-Flash",
@@ -2418,7 +2415,7 @@ guide: |
   ## Benchmarking
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --backend sonar \
     --model MiniMaxAI/MiniMax-M3.1-Flash \
     --endpoint /v1/completions \

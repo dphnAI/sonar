@@ -127,7 +127,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(base_url="http://localhost:8000/v1", api_key="unused")
+  client = OpenAI(base_url="http://localhost:2242/v1", api_key="unused")
   response = client.chat.completions.create(
       model="Qwen/Qwen3-8B",
       messages=[{"role": "user", "content": "Explain tensor parallelism briefly."}],

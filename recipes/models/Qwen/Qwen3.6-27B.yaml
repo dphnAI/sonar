@@ -252,7 +252,7 @@ guide: |
 
   ## Prerequisites
 
-  - **vLLM version:** >= 0.17.0
+  - **Sonar version:** >= 0.17.0
   - **NVFP4 vLLM version:** >= 0.28.0. 0.24.0 loads the
     checkpoint, but FlashInfer only selects its XQA decode kernel on SM120
     GPUs from 0.28.0.
@@ -280,7 +280,7 @@ guide: |
   ### Single-GPU FP8
 
   ```bash
-  sonar run Qwen/Qwen3.6-27B-FP8 \
+  sonar serve Qwen/Qwen3.6-27B-FP8 \
     --max-model-len 262144 \
     --reasoning-parser qwen3
   ```
@@ -288,7 +288,7 @@ guide: |
   ### BF16 on 2xH100 (TP2)
 
   ```bash
-  sonar run Qwen/Qwen3.6-27B \
+  sonar serve Qwen/Qwen3.6-27B \
     --tensor-parallel-size 2 \
     --max-model-len 262144 \
     --reasoning-parser qwen3
@@ -297,7 +297,7 @@ guide: |
   ### MTP speculative decoding
 
   ```bash
-  sonar run Qwen/Qwen3.6-27B-FP8 \
+  sonar serve Qwen/Qwen3.6-27B-FP8 \
     --speculative-config '{"method": "mtp", "num_speculative_tokens": 1}' \
     --reasoning-parser qwen3
   ```
@@ -305,7 +305,7 @@ guide: |
   ### Text-only (skip vision encoder)
 
   ```bash
-  sonar run Qwen/Qwen3.6-27B-FP8 \
+  sonar serve Qwen/Qwen3.6-27B-FP8 \
     --language-model-only \
     --reasoning-parser qwen3 \
     --enable-prefix-caching
@@ -436,7 +436,7 @@ guide: |
   sharply as the prompt grows; `ROCM_AITER_FA` stays flat.
 
   ```bash
-  SONAR_ROCM_USE_AITER=1 sonar run Qwen/Qwen3.6-27B \
+  SONAR_ROCM_USE_AITER=1 sonar serve Qwen/Qwen3.6-27B \
     --attention-backend ROCM_AITER_FA \
     --enable-auto-tool-choice --tool-call-parser qwen3_coder \
     --reasoning-parser qwen3

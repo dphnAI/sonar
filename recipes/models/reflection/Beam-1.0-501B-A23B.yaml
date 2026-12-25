@@ -49,7 +49,7 @@ model:
   base_env:
     # The first NVFP4 start spends about 10 minutes autotuning FlashInfer MoE
     # kernels; allow up to an hour.
-    VLLM_ENGINE_READY_TIMEOUT_S: "3600"
+    SONAR_ENGINE_READY_TIMEOUT_S: "3600"
 
 features:
   reasoning:
@@ -115,7 +115,7 @@ features:
     # image tag in step with model.docker_image.nvidia.
     companion:
       label: "Iris Scorer"
-      description: "CPU process, run from the same image. Start it before vllm serve; it serves the scores on port 8001."
+      description: "CPU process, run from the same image. Start it before sonar serve; it serves the scores on port 8001."
       command: |
         docker run --ipc=host --network=host \
           -v ~/.cache/huggingface:/root/.cache/huggingface \
@@ -240,7 +240,7 @@ notes:
     when: { features: [activation_monitoring] }
     body: |
       `ipc:///dev/shm/iris-sidecar.sock` is a Unix socket path, so the scorer
-      and `vllm serve` must see the same file. Both containers run with
+      and `sonar serve` must see the same file. Both containers run with
       `--ipc=host`, which gives them the host's `/dev/shm`; keep that flag on
       both. Start the scorer first and wait until
       `curl -f http://127.0.0.1:8001/health` succeeds. Its container uses the
@@ -276,8 +276,8 @@ troubleshooting:
       ```
   - title: "Rust frontend: `vllm-rs` is not in the default location"
     body: |
-      Set `VLLM_RUST_FRONTEND_PATH=<path to vllm-rs>` next to
-      `VLLM_USE_RUST_FRONTEND=1`.
+      Set `SONAR_RUST_FRONTEND_PATH=<path to vllm-rs>` next to
+      `SONAR_USE_RUST_FRONTEND=1`.
 
 guide: |
   ## Overview
@@ -333,7 +333,7 @@ guide: |
   docker pull vllm/vllm-openai-rocm:nightly              # AMD (ROCm)
   ```
 
-  The `sonar run` commands below run inside these images; the command builder
+  The `sonar serve` commands below run inside these images; the command builder
   above renders the full `docker run` line for the hardware you select.
 
   ## Launching the server
@@ -341,7 +341,7 @@ guide: |
   ### FP8 with TP8 on H200 or Blackwell
 
   ```bash
-  sonar run reflection/Beam-1.0-501B-A23B-FP8 \
+  sonar serve reflection/Beam-1.0-501B-A23B-FP8 \
     --tensor-parallel-size 8 \
     --moe-backend triton \
     --kv-cache-dtype fp8 \
@@ -359,7 +359,7 @@ guide: |
   ### NVFP4 with TP4 on Blackwell
 
   ```bash
-  sonar run reflection/Beam-1.0-501B-A23B-NVFP4 \
+  sonar serve reflection/Beam-1.0-501B-A23B-NVFP4 \
     --tensor-parallel-size 4 \
     --kv-cache-dtype fp8 \
     --enable-auto-tool-choice \
@@ -371,12 +371,12 @@ guide: |
   context window many times over; an 8-GPU node can host two replicas. The
   first start takes about 10 minutes because FlashInfer autotunes the MoE
   kernel, so the generated command allows up to an hour with
-  `VLLM_ENGINE_READY_TIMEOUT_S=3600`.
+  `SONAR_ENGINE_READY_TIMEOUT_S=3600`.
 
   ### NVFP4 with TP8 on H100
 
   ```bash
-  sonar run reflection/Beam-1.0-501B-A23B-NVFP4 \
+  sonar serve reflection/Beam-1.0-501B-A23B-NVFP4 \
     --tensor-parallel-size 8 \
     --moe-backend marlin \
     --kv-cache-dtype fp8 \
@@ -392,7 +392,7 @@ guide: |
   ### BF16 with TP8 on Blackwell
 
   ```bash
-  sonar run reflection/Beam-1.0-501B-A23B \
+  sonar serve reflection/Beam-1.0-501B-A23B \
     --tensor-parallel-size 8 \
     --enable-auto-tool-choice \
     --tool-call-parser beam \
@@ -409,7 +409,7 @@ guide: |
   1,536 GB.
 
   ```bash
-  SONAR_ROCM_USE_AITER=1 sonar run reflection/Beam-1.0-501B-A23B \
+  SONAR_ROCM_USE_AITER=1 sonar serve reflection/Beam-1.0-501B-A23B \
     --dtype bfloat16 \
     --tensor-parallel-size 8 \
     --enable-expert-parallel \
@@ -439,7 +439,7 @@ guide: |
   NVFP4 command and replace the parallel and MoE settings:
 
   ```bash
-  sonar run reflection/Beam-1.0-501B-A23B-NVFP4 \
+  sonar serve reflection/Beam-1.0-501B-A23B-NVFP4 \
     --data-parallel-size 4 \
     --enable-expert-parallel \
     --moe-backend flashinfer_moe_ep_cutedsl \
@@ -534,7 +534,7 @@ guide: |
   reasoning and tool-call parsers on.
 
   ```bash
-  VLLM_ENGINE_READY_TIMEOUT_S=3600 vllm serve reflection/Beam-1.0-501B-A23B-NVFP4 \
+  SONAR_ENGINE_READY_TIMEOUT_S=3600 sonar serve reflection/Beam-1.0-501B-A23B-NVFP4 \
     --served-model-name beam \
     --tensor-parallel-size 4 \
     --max-model-len 4096 \
@@ -554,7 +554,7 @@ guide: |
   docker run --rm --name iris-beam \
     --gpus all --ipc=host --network=host --entrypoint /bin/bash \
     -v ~/.cache/huggingface:/root/.cache/huggingface \
-    -e VLLM_ENGINE_READY_TIMEOUT_S=3600 \
+    -e SONAR_ENGINE_READY_TIMEOUT_S=3600 \
     vllm/vllm-openai:reflection-project-iris -lc '
       python3 -m vllm.activation_monitors.scorer --name cyber \
         --probe reflection/Iris-Cyber-Probe \
@@ -565,7 +565,7 @@ guide: |
         kill -0 "$SCORER_PID" || exit 1
         sleep 1
       done
-      exec vllm serve reflection/Beam-1.0-501B-A23B-NVFP4 --served-model-name beam \
+      exec sonar serve reflection/Beam-1.0-501B-A23B-NVFP4 --served-model-name beam \
         --tensor-parallel-size 4 --max-model-len 4096 \
         --gpu-memory-utilization 0.85 --no-enable-prefix-caching --port 8000 \
         --reasoning-parser beam --enable-auto-tool-choice --tool-call-parser beam \
@@ -581,7 +581,7 @@ guide: |
   also uses two containers, joined by a Docker network and a TCP sidecar
   address (`tcp://iris-scorer:5557`). This launch serves the model as `beam`, so
   requests set `"model": "beam"`. For the Rust frontend, add
-  `VLLM_USE_RUST_FRONTEND=1` (`-e VLLM_USE_RUST_FRONTEND=1` with Docker).
+  `SONAR_USE_RUST_FRONTEND=1` (`-e SONAR_USE_RUST_FRONTEND=1` with Docker).
 
   Two things differ from the commands above while the probe is on:
 
@@ -615,7 +615,7 @@ guide: |
   uses:
 
   ```bash
-  vllm serve reflection/Iris-Content-Guard --host 127.0.0.1 --port 30000
+  sonar serve reflection/Iris-Content-Guard --host 127.0.0.1 --port 30000
   ```
 
   Send requests to `/pooling`; Reflection's
@@ -634,7 +634,7 @@ guide: |
   ## Client usage
 
   ```bash
-  curl http://localhost:8000/v1/chat/completions \
+  curl http://localhost:2242/v1/chat/completions \
     -H "Content-Type: application/json" \
     -d '{
       "model": "reflection/Beam-1.0-501B-A23B-NVFP4",
@@ -652,7 +652,7 @@ guide: |
   `reasoning_effort`:
 
   ```bash
-  curl http://localhost:8000/v1/chat/completions \
+  curl http://localhost:2242/v1/chat/completions \
     -H "Content-Type: application/json" \
     -d '{
       "model": "reflection/Beam-1.0-501B-A23B-NVFP4",
@@ -677,4 +677,4 @@ guide: |
   - [Iris demo Space](https://huggingface.co/spaces/reflection/iris)
   - [Reflection: serving Iris Cyber Probe](https://developers.reflection.ai/iris-cyber-probe-serving)
   - [Reflection: serving Iris Content Guard](https://developers.reflection.ai/iris-content-guard-serving)
-  - [vLLM PR #62057 — Beam 1.0 on ROCm (MI300X/MI325X/MI350X/MI355X)](https://github.com/vllm-project/vllm/pull/62057)
+  - [Sonar PR #62057 — Beam 1.0 on ROCm (MI300X/MI325X/MI350X/MI355X)](https://github.com/vllm-project/vllm/pull/62057)

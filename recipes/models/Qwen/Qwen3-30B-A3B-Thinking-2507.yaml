@@ -64,8 +64,8 @@ variants:
       - "--block-size"
       - "16"
     extra_env:
-      VLLM_ROCM_USE_AITER: "1"
-      VLLM_ROCM_SHUFFLE_KV_CACHE_LAYOUT: "1"
+      SONAR_ROCM_USE_AITER: "1"
+      SONAR_ROCM_SHUFFLE_KV_CACHE_LAYOUT: "1"
     hardware_overrides:
       mi300x:
         docker_image: "vllm/vllm-openai-rocm:nightly"
@@ -110,7 +110,7 @@ guide: |
     needs 12 GiB. After the weights and warmup, one MI300X leaves at least
     130 GiB of KV cache, about 2.9M tokens.
   - `--attention-backend ROCM_AITER_FA` selects the AITER flash-attention backend,
-    and `VLLM_ROCM_SHUFFLE_KV_CACHE_LAYOUT=1` stores the KV cache in the layout
+    and `SONAR_ROCM_SHUFFLE_KV_CACHE_LAYOUT=1` stores the KV cache in the layout
     AITER's assembly paged-attention decode kernel reads.
   - `--kv-cache-dtype fp8` stores the KV cache in FP8. The checkpoint has no KV
     scales, so the scales default to 1.0.
@@ -128,7 +128,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(base_url="http://localhost:8000/v1", api_key="unused")
+  client = OpenAI(base_url="http://localhost:2242/v1", api_key="unused")
   response = client.chat.completions.create(
       model="Qwen/Qwen3-30B-A3B-Thinking-2507",
       messages=[{"role": "user", "content": "How many primes are there below 100?"}],

@@ -227,7 +227,7 @@ guide: |
   else is identical:
 
   ```bash
-  sonar run XiaomiMiMo/MiMo-V2.6-Flash-MOPD \
+  sonar serve XiaomiMiMo/MiMo-V2.6-Flash-MOPD \
     --tensor-parallel-size 4 \
     --trust-remote-code \
     --max-model-len auto \
@@ -242,7 +242,7 @@ guide: |
   ```bash
   SONAR_ROCM_USE_AITER=1 \
   SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=INT4 \
-  sonar run XiaomiMiMo/MiMo-V2.6-Flash-MOPD \
+  sonar serve XiaomiMiMo/MiMo-V2.6-Flash-MOPD \
     --tensor-parallel-size 4 \
     --trust-remote-code \
     --kv-cache-dtype fp8 \
@@ -272,13 +272,13 @@ guide: |
   (merged 2026-09-30, after the v0.31.0 branch cut — not in any stable release
   yet, so this flag needs a nightly wheel; it also needs aiter >= 0.1.20, which
   the ROCm nightly image ships). Verified end-to-end on MI300X in that PR — see
-  it for the gsm8k and `sonar bench run` numbers against the emulation
+  it for the gsm8k and `sonar bench serve` numbers against the emulation
   baseline:
 
   ```bash
   SONAR_ROCM_USE_AITER=1 \
   SONAR_ROCM_QUICK_REDUCE_QUANTIZATION=INT4 \
-  sonar run XiaomiMiMo/MiMo-V2.6-Flash-MOPD \
+  sonar serve XiaomiMiMo/MiMo-V2.6-Flash-MOPD \
     --tensor-parallel-size 2 \
     --trust-remote-code \
     --max-model-len auto \
@@ -286,6 +286,8 @@ guide: |
     --tool-call-parser mimo \
     --enable-auto-tool-choice \
     --moe-backend aiter_triton_mxfp4_bf16 \
+    --attention-backend ROCM_AITER_UNIFIED_ATTN \
+    --block-size 16 \
     --generation-config sonar
   ```
   With DFlash speculative decoding (drafter ships inside the checkpoint).
@@ -303,7 +305,7 @@ guide: |
   ```
 
   ```bash
-  sonar run XiaomiMiMo/MiMo-V2.6-Flash-MOPD \
+  sonar serve XiaomiMiMo/MiMo-V2.6-Flash-MOPD \
     --tensor-parallel-size 4 \
     --trust-remote-code \
     --max-model-len auto \
@@ -347,5 +349,6 @@ guide: |
   - [Sonar PR #57784 — mxfp4 MoE / bf16 router / DFlash for MiMo V2](https://github.com/vllm-project/vllm/pull/57784)
   - [Sonar PR #57933 — MiMo tool-call/reasoning parsers for the Rust frontend](https://github.com/vllm-project/vllm/pull/57933)
   - [Sonar PR #58262 — MiMo-V2.6 MXFP4 on gfx942 (`--moe-backend aiter_triton_mxfp4_bf16`)](https://github.com/vllm-project/vllm/pull/58262)
+  - [vLLM PR #64064 — ROCM_AITER_UNIFIED_ATTN for MiMo-V2.6 (`--attention-backend ROCM_AITER_UNIFIED_ATTN`)](https://github.com/vllm-project/vllm/pull/64064)
   - [SGLang MiMo cookbook](https://docs.sglang.io/cookbook/autoregressive/Xiaomi/MiMo-V2.5)
-  - [Sonar ROCm GPU install docs](https://docs.vllm.ai/en/latest/getting_started/installation/gpu/?device=rocm)
+  - [vLLM ROCm GPU install docs](https://docs.vllm.ai/en/latest/getting_started/installation/gpu/?device=rocm)

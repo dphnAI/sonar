@@ -104,13 +104,13 @@ guide: |
 
   ### Quick Start (Single GPU, BF16)
   ```bash
-  sonar run LiquidAI/LFM2.5-350M
+  sonar serve LiquidAI/LFM2.5-350M
   ```
 
   ### Full-Featured Server Launch
   Enables tool calling:
   ```bash
-  sonar run LiquidAI/LFM2.5-350M \
+  sonar serve LiquidAI/LFM2.5-350M \
     --enable-auto-tool-choice \
     --tool-call-parser lfm2 \
     --host 0.0.0.0 --port 8000
@@ -171,7 +171,7 @@ guide: |
   ## Configuration Tips
   - At 350M the model fits any GPU; raise `--max-num-seqs` to push batch throughput.
   - Set `--max-model-len` to match your workload (up to 32K).
-  - Sampling presets are per-request client defaults — don't bake them into `sonar run`.
+  - Sampling presets are per-request client defaults — don't bake them into `sonar serve`.
 
   ## References
   - [Model card](https://huggingface.co/LiquidAI/LFM2.5-350M)

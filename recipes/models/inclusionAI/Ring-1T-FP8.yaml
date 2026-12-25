@@ -87,7 +87,7 @@ guide: |
   8x H200 (FP8 KV cache):
 
   ```bash
-  sonar run inclusionAI/Ring-1T-FP8 \
+  sonar serve inclusionAI/Ring-1T-FP8 \
     --trust-remote-code \
     --tensor-parallel-size 8 \
     --max-num-seqs 32 \
@@ -100,7 +100,7 @@ guide: |
 
   ```bash
   export SONAR_ROCM_USE_AITER=1
-  sonar run inclusionAI/Ring-1T-FP8 \
+  sonar serve inclusionAI/Ring-1T-FP8 \
     --trust-remote-code \
     --tensor-parallel-size 8 \
     --max-num-seqs 32 \
@@ -116,7 +116,7 @@ guide: |
   ## Client Usage
 
   ```bash
-  curl http://localhost:8000/v1/chat/completions \
+  curl http://localhost:2242/v1/chat/completions \
     -H "Content-Type: application/json" \
     -d '{
       "model": "Ring-1T-FP8",

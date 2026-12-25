@@ -357,7 +357,7 @@ guide: |
   | `xhigh` | 512 (default) |
 
   ```bash
-  curl http://localhost:8000/v1/chat/completions \
+  curl http://localhost:2242/v1/chat/completions \
     -H 'Content-Type: application/json' \
     -d '{
       "model": "meta-models/Muse-Spark-Open-816B-A42B-NVFP4",
@@ -373,7 +373,7 @@ guide: |
   the recipe serves text only.
 
   ```bash
-  curl http://localhost:8000/v1/chat/completions \
+  curl http://localhost:2242/v1/chat/completions \
     -H 'Content-Type: application/json' \
     -d '{
       "model": "meta-models/Muse-Spark-Open-816B-A42B-NVFP4",

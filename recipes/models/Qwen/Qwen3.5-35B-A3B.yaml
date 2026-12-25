@@ -129,7 +129,7 @@ hardware_overrides:
   cpu:
     extra_env:
       # Allow cold weight downloads and CPU compilation to finish before startup times out.
-      VLLM_ENGINE_READY_TIMEOUT_S: "1800"
+      SONAR_ENGINE_READY_TIMEOUT_S: "1800"
 
 strategy_overrides: {}
 
@@ -139,7 +139,7 @@ notes:
     when: { hardware: [arc_pro_b60, arc_pro_b70] }
     body: |
       Validated on 4× Intel Arc Pro B60 / B70 (B60 24 GB, B70 32 GB per card) with the official
-      vLLM XPU image `vllm/vllm-openai-xpu:latest` with `--max-model-len 8192`.
+      upstream vLLM XPU image `vllm/vllm-openai-xpu:latest` with `--max-model-len 8192`.
       `--max-num-seqs 32` is only needed on B60: XPU graphs need at least
       `max_num_seqs` Mamba cache blocks, and the KV memory left on 24 GB cards
       holds only about 50, so the default 256 fails at startup. B70 starts with

@@ -145,7 +145,7 @@ guide: |
   Reference command from the [Sonar blog](https://vllm.ai/blog/nemotron-3-super) (BF16, 4x H100, FP8 KV cache):
 
   ```bash
-  sonar run nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16 \
+  sonar serve nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-BF16 \
     --kv-cache-dtype fp8 \
     --tensor-parallel-size 4 \
     --trust-remote-code \
@@ -158,7 +158,7 @@ guide: |
   FP8 weights:
 
   ```bash
-  sonar run nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8 \
+  sonar serve nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8 \
     --kv-cache-dtype fp8 \
     --tensor-parallel-size 4 \
     --trust-remote-code \
@@ -170,7 +170,7 @@ guide: |
   NVFP4 (Blackwell only):
 
   ```bash
-  sonar run nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4 \
+  sonar serve nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4 \
     --tensor-parallel-size 2 \
     --trust-remote-code \
     --enable-auto-tool-choice \
@@ -196,7 +196,7 @@ guide: |
 
   SONAR_FLOAT32_MATMUL_PRECISION="high" \
   SONAR_ALLOW_LONG_MAX_MODEL_LEN=1 \
-  sonar run nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4 \
+  sonar serve nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4 \
       --host 0.0.0.0 \
       --port 8000 \
       --max-model-len 262144 \
@@ -226,7 +226,7 @@ guide: |
 
   SONAR_FLOAT32_MATMUL_PRECISION="high" \
   SONAR_ALLOW_LONG_MAX_MODEL_LEN=1 \
-  sonar run nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4 \
+  sonar serve nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-NVFP4 \
       --max-model-len 262144 \
       --max-num-seqs 8 \
       --max-num-batched-tokens 16384 \
@@ -242,7 +242,7 @@ guide: |
   ## Benchmarking
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --model nvidia/NVIDIA-Nemotron-3-Super-120B-A12B-FP8 \
     --trust-remote-code \
     --dataset-name random \

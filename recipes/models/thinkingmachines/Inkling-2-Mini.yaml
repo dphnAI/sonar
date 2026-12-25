@@ -135,7 +135,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(api_key="EMPTY", base_url="http://localhost:8000/v1")
+  client = OpenAI(api_key="EMPTY", base_url="http://localhost:2242/v1")
 
   response = client.chat.completions.create(
       model="thinkingmachines/Inkling-2-Mini",
@@ -157,7 +157,7 @@ guide: |
   random-token prompts accept almost nothing, so benchmark on realistic text such as SPEED-Bench.
 
   ```bash
-  vllm bench serve \
+  sonar bench serve \
     --backend openai-chat --endpoint /v1/chat/completions \
     --model thinkingmachines/Inkling-2-Mini \
     --dataset-name speed_bench --speed-bench-dataset-subset throughput_1k \

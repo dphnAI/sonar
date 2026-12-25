@@ -109,7 +109,7 @@ hardware_overrides:
   amd:
     extra_args: []
     extra_env:
-      VLLM_ROCM_USE_AITER: "1"
+      SONAR_ROCM_USE_AITER: "1"
 
 strategy_overrides:
   single_node_tp:
@@ -137,7 +137,7 @@ notes:
 troubleshooting:
   - title: "Startup fails with \"engine input registration timed out\""
     body: |
-      The first launch compiles kernels into an empty cache, and with the Rust frontend it can take longer than the default 600-second engine startup timeout. Raise it with `VLLM_ENGINE_READY_TIMEOUT_S=1800`; later launches reuse the cache.
+      The first launch compiles kernels into an empty cache, and with the Rust frontend it can take longer than the default 600-second engine startup timeout. Raise it with `SONAR_ENGINE_READY_TIMEOUT_S=1800`; later launches reuse the cache.
   - title: "tool_choice \"required\" or a named tool is not enforced"
     body: |
       The Rust frontend does not constrain `tool_choice` `required` or a named tool choice with a grammar, so the model may answer without calling the tool. Use the Python frontend when a request must call a tool.
@@ -168,7 +168,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(base_url="http://localhost:8000/v1", api_key="EMPTY")
+  client = OpenAI(base_url="http://localhost:2242/v1", api_key="EMPTY")
   resp = client.chat.completions.create(
       model="Zyphra/ZAYA1.5-8B-Diffusion",
       messages=[{"role": "user", "content": "Write a Python function that checks whether a number is prime."}],

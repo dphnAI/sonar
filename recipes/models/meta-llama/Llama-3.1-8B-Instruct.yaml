@@ -189,7 +189,7 @@ guide: |
 
   ```bash
   export SONAR_ROCM_USE_AITER=1
-  sonar run meta-llama/Llama-3.1-8B-Instruct \
+  sonar serve meta-llama/Llama-3.1-8B-Instruct \
     --tensor-parallel-size 1
   ```
 
@@ -213,7 +213,7 @@ guide: |
     --privileged --network host --shm-size 16G \
     -v /dev/shm:/dev/shm -e HF_TOKEN=$HF_TOKEN \
     vllm/vllm-tpu:latest \
-    sonar run meta-llama/Llama-3.1-8B-Instruct \
+    vllm serve meta-llama/Llama-3.1-8B-Instruct \
       --tensor-parallel-size 1 \
       --max-model-len 2048 \
       --host 0.0.0.0 --port 8000
@@ -279,7 +279,7 @@ guide: |
   Enable the **Spec Decoding** toggle above, or add the `--speculative-config` manually:
 
   ```bash
-  sonar run meta-llama/Llama-3.1-8B-Instruct \
+  sonar serve meta-llama/Llama-3.1-8B-Instruct \
     --speculative-config '{"model":"RedHatAI/Llama-3.1-8B-Instruct-speculator.eagle3","method":"eagle3","num_speculative_tokens":3}'
   ```
 

@@ -196,7 +196,7 @@ variants:
           - "--kv-cache-dtype"
           - "fp8"
         extra_env:
-          VLLM_ROCM_USE_AITER: "1"
+          SONAR_ROCM_USE_AITER: "1"
       mi325x: *gfx942_fp8
   nvfp4:
     model_id: "Inferact/Qwen3.8-27B-NVFP4"
@@ -331,7 +331,7 @@ guide: |
   NVFP4, TP1:
 
   ```bash
-  sonar run Inferact/Qwen3.8-27B-NVFP4 \
+  sonar serve Inferact/Qwen3.8-27B-NVFP4 \
     --tensor-parallel-size 1 \
     --max-model-len 262144 \
     --kv-cache-dtype fp8 \
@@ -342,7 +342,7 @@ guide: |
   FP8, TP4 (one GB300 tray) for the largest KV cache:
 
   ```bash
-  sonar run Qwen/Qwen3.8-27B-FP8 \
+  sonar serve Qwen/Qwen3.8-27B-FP8 \
     --tensor-parallel-size 4 \
     --max-model-len 262144 \
     --kv-cache-dtype fp8 \
@@ -354,7 +354,7 @@ guide: |
   ### MXFP4 (W4A4) — Blackwell
 
   ```bash
-  sonar run RedHatAI/Qwen3.8-27B-MXFP4 \
+  sonar serve RedHatAI/Qwen3.8-27B-MXFP4 \
     --tensor-parallel-size 1 \
     --reasoning-parser qwen3 \
     --enable-auto-tool-choice --tool-call-parser qwen3_coder
@@ -376,7 +376,7 @@ guide: |
   Verified by running *without* `SONAR_USE_DEEP_GEMM=0`: identical 377,456-token KV pool.
 
   ```bash
-  sonar run unsloth/Qwen3.8-27B-NVFP4 \
+  sonar serve unsloth/Qwen3.8-27B-NVFP4 \
     --tensor-parallel-size 2 \
     --max-model-len 262144 \
     --kv-cache-dtype fp8 \
@@ -406,7 +406,7 @@ guide: |
   One card has **31.4 GiB usable**, not 32, and NVFP4 fits only with CUDA graphs off:
 
   ```bash
-  sonar run Inferact/Qwen3.8-27B-NVFP4 \
+  sonar serve Inferact/Qwen3.8-27B-NVFP4 \
     --tensor-parallel-size 1 \
     --max-model-len 32768 \
     --kv-cache-dtype fp8 \
@@ -464,7 +464,7 @@ guide: |
   as the drafter. Requires Sonar >=0.28.0, which shipped
   [vllm#52816](https://github.com/vllm-project/vllm/pull/52816).
   ```bash
-  sonar run Qwen/Qwen3.8-27B \
+  sonar serve Qwen/Qwen3.8-27B \
     --speculative-config '{"method":"dflash","model":"incoai/Qwen3.8-27B-DFlash2","num_speculative_tokens":7}'
   ```
 
@@ -475,7 +475,7 @@ guide: |
   with eight speculative tokens:
 
   ```bash
-  sonar run Qwen/Qwen3.8-27B \
+  sonar serve Qwen/Qwen3.8-27B \
     --speculative-config '{"method":"dspark","model":"RedHatAI/Qwen3.8-27B-speculator.dspark","num_speculative_tokens":8}'
   ```
   

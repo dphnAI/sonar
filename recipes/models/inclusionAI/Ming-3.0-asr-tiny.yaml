@@ -16,7 +16,7 @@ model:
   min_vllm_version: "0.34.0"
   install:
     pip:
-      command: 'uv pip install -U "vllm[audio]" --torch-backend=auto'
+      command: 'uv pip install -U "sonar[audio]" --index-strategy first-index --torch-backend cu132 --extra-index-url https://sonar.dphn.ai/whl/release/cuda/x86_64/simple'
     docker: false
   architecture: moe
   parameter_count: "8.55B"

@@ -152,7 +152,7 @@ guide: |
   ```bash
   export SONAR_FLASHINFER_AUTOTUNE_SKIP_OPS="trtllm_fp4_block_scale_moe,flashinfer::trtllm_fp4_block_scale_moe"
 
-  sonar run deepseek-ai/DeepSeek-V4-Flash-Vision-Exp \
+  sonar serve deepseek-ai/DeepSeek-V4-Flash-Vision-Exp \
     --tensor-parallel-size 4 \
     --enable-expert-parallel \
     --kv-cache-dtype fp8 \
@@ -329,7 +329,7 @@ guide: |
   For throughput:
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --model deepseek-ai/DeepSeek-V4-Flash-Vision-Exp \
     --dataset-name random \
     --random-input-len 4096 \

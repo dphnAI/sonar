@@ -29,11 +29,11 @@ model:
         source .venv/bin/activate
 
         # NVIDIA GPUs (CUDA)
-        uv pip install -U vllm --torch-backend=auto
+        uv pip install -U sonar --index-strategy first-index --torch-backend cu132 --extra-index-url https://sonar.dphn.ai/whl/release/cuda/x86_64/simple
 
         # AMD GPUs (ROCm 7.2; glibc 2.39 or newer, as on Ubuntu 24.04)
         sudo apt install -y libopenmpi3t64 libdw1t64
-        uv pip install -U vllm --extra-index-url https://wheels.vllm.ai/rocm/
+        uv pip install -U sonar --index-strategy first-index --extra-index-url https://sonar.dphn.ai/whl/release/rocm/x86_64/simple
       note: "Decision 3.0 support (vllm-project/vllm#61565) ships in vLLM 0.33.0."
     docker: false
   architecture: dense
@@ -87,7 +87,7 @@ guide: |
 
   ## Prerequisites
 
-  - **Hardware**: one GPU. The BF16 weights take 1.7 GB; vLLM reserves 92 % of the GPU's memory by default.
+  - **Hardware**: one GPU. The BF16 weights take 1.7 GB; Sonar reserves 92 % of the GPU's memory by default.
   - **vLLM**: 0.33.0 or newer, the first release with Decision 3.0 support ([vllm-project/vllm#61565](https://github.com/vllm-project/vllm/pull/61565)).
   - **ROCm**: Python 3.12, glibc 2.39 or newer (for example Ubuntu 24.04), and the system libraries
     `libopenmpi3t64` and `libdw1t64`, which the ROCm wheels load at import.
@@ -97,11 +97,11 @@ guide: |
   source .venv/bin/activate
 
   # NVIDIA GPUs (CUDA)
-  uv pip install -U vllm --torch-backend=auto
+  uv pip install -U sonar --index-strategy first-index --torch-backend cu132 --extra-index-url https://sonar.dphn.ai/whl/release/cuda/x86_64/simple
 
   # AMD GPUs (ROCm 7.2; glibc 2.39 or newer, as on Ubuntu 24.04)
   sudo apt install -y libopenmpi3t64 libdw1t64
-  uv pip install -U vllm --extra-index-url https://wheels.vllm.ai/rocm/
+  uv pip install -U sonar --index-strategy first-index --extra-index-url https://sonar.dphn.ai/whl/release/rocm/x86_64/simple
   ```
 
   ## Launch

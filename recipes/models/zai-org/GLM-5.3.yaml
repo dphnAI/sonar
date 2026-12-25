@@ -30,10 +30,6 @@ meta:
 
 model:
   model_id: "zai-org/GLM-5.3"
-  # Opt in to SMG gRPC PD; parsing runs on the router, not Sonar.
-  smg_grpc:
-    reasoning_parser: glm45
-    tool_call_parser: glm47_moe
   min_vllm_version: "0.29.0"
   default_frontend: rust
   docker_image:
@@ -157,7 +153,7 @@ variants:
           docker:
             vllm_version: "0.18.1"
         extra_env:
-          VLLM_HCU_USE_FLASHMLA: "1"
+          SONAR_HCU_USE_FLASHMLA: "1"
         extra_args:
           - "--trust-remote-code"
           - "--tokenizer-mode"
@@ -313,6 +309,10 @@ hardware_overrides:
     extra_env:
       SONAR_ROCM_USE_AITER: "1"
       SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS: "1"
+  mi350x: &gfx950_sparse_mla
+    extra_env:
+      SONAR_ROCM_USE_AITER_TRITON_SPARSE_MLA: "1"
+  mi355x: *gfx950_sparse_mla
 
 strategy_overrides: {}
 
@@ -320,6 +320,9 @@ hardware_notes:
   dgx_station_gb300:
     title: "CPU weight offload (NVFP4)"
     body: "1× GB300 (252 GB HBM) plus unified host RAM. NVFP4 offloads MoE expert weights (w13_weight, w2_weight) with --offload-backend uva and --cpu-offload-gb 222. Set SONAR_WEIGHT_OFFLOADING_DISABLE_PIN_MEMORY=1. Context is capped at 262K / 8 seqs. FP8/BF16 still do not fit this box."
+  bw1100_8x:
+    title: "Hygon BW1100 8x (DTK 26.04 / vLLM 0.18.1)"
+    body: "8× BW1100 (144 GiB HBM each, 1152 GiB total) serves the 704 GiB FP8 checkpoint via the SourceFind DTK 26.04 container (vLLM 0.18.1, vllm_hcu plugin) with SONAR_HCU_USE_FLASHMLA=1 (FLASHMLA_SPARSE + fp8_ds_mla KV cache). Loaded weights (including MTP and TP8 replicated layers) occupy 94.5 GiB/DCU, leaving 35.0 GiB/DCU (601,472 tokens, 2.0x concurrency at 300K context) at --gpu-memory-utilization 0.92. Because v0.18.1 predates SONAR_USE_RUST_FRONTEND, --tokenizer-mode glm5_next, and the glm47 reasoning parser, this image serves with the Python frontend (ignoring SONAR_USE_RUST_FRONTEND=1) and selects --tokenizer-mode auto and --reasoning-parser glm45."
 
 notes:
   - title: "Match the host ROCK driver to the image's DTK release"
@@ -386,7 +389,7 @@ guide: |
   ### FP8 on 8xH200 (standard)
 
   ```bash
-  SONAR_USE_RUST_FRONTEND=1 sonar run zai-org/GLM-5.3 \
+  SONAR_USE_RUST_FRONTEND=1 sonar serve zai-org/GLM-5.3 \
     --tokenizer-mode glm5_next \
     --kv-cache-dtype fp8 \
     --tensor-parallel-size 8 \
@@ -404,7 +407,7 @@ guide: |
   SONAR_ROCM_USE_AITER=1 \
   SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS=1 \
   SONAR_USE_RUST_FRONTEND=1 \
-  sonar run zai-org/GLM-5.3 \
+  sonar serve zai-org/GLM-5.3 \
     --tokenizer-mode glm5_next \
     --kv-cache-dtype fp8_e4m3 \
     --tensor-parallel-size 8 \
@@ -420,7 +423,7 @@ guide: |
     --moe-backend aiter
   ```
 
-  On MI350X/MI355X (gfx950), the command builder also sets `VLLM_ROCM_USE_AITER_TRITON_SPARSE_MLA=1`,
+  On MI350X/MI355X (gfx950), the command builder also sets `SONAR_ROCM_USE_AITER_TRITON_SPARSE_MLA=1`,
   which runs sparse MLA on AITER's Triton kernel. On vLLM builds that include
   [vllm-project/vllm#70230](https://github.com/vllm-project/vllm/pull/70230), this also lets long
   prefills shard by token across TP ranks (ShardQ).
@@ -439,12 +442,12 @@ guide: |
   Select **BW1100 8x** under **Hygon** in the command builder above to generate the full DTK 26.04
   `docker run` launch command (`harbor.sourcefind.cn:5443/dcu/admin/base/vllm:0.18.1-ubuntu22.04-dtk26.04-py3.10`).
   On 8x BW1100 (144 GiB HBM per DCU, 1152 GiB total), the official `zai-org/GLM-5.3` FP8
-  checkpoint (704 GiB on disk) runs at TP8 with `VLLM_HCU_USE_FLASHMLA=1` (`FLASHMLA_SPARSE`
+  checkpoint (704 GiB on disk) runs at TP8 with `SONAR_HCU_USE_FLASHMLA=1` (`FLASHMLA_SPARSE`
   attention, `--kv-cache-dtype fp8_ds_mla`, and Triton FP8 MoE). Loaded model weights
   (including MTP and TP8 replicated layers) occupy 94.5 GiB per DCU, leaving 35.0 GiB per DCU
   for a 601,472-token KV cache (2.00x maximum concurrency at `--max-model-len 300000` and
   `--gpu-memory-utilization 0.92`). Note that vLLM 0.18.1 serves with the Python frontend
-  (ignoring `VLLM_USE_RUST_FRONTEND=1`). Enabling **Speculative Decoding (MTP)** drafts 2 tokens
+  (ignoring `SONAR_USE_RUST_FRONTEND=1`). Enabling **Speculative Decoding (MTP)** drafts 2 tokens
   per step (`num_speculative_tokens: 2`), achieving a measured mean acceptance length of 2.08–2.34
   across concurrent chat traffic. For multi-turn chat, pass `"chat_template_kwargs": {"clear_thinking": true}`
   so prior turns' reasoning blocks are not re-prefilled.
@@ -498,7 +501,7 @@ guide: |
   (`--kv-cache-dtype fp8_e4m3`, already in the base flags) roughly halves that budget.
 
   ```bash
-  SONAR_USE_RUST_FRONTEND=1 sonar run zai-org/GLM-5.3 \
+  SONAR_USE_RUST_FRONTEND=1 sonar serve zai-org/GLM-5.3 \
     --tokenizer-mode glm5_next \
     --kv-cache-dtype fp8_e4m3 \
     --tensor-parallel-size 8 \
@@ -522,7 +525,7 @@ guide: |
   Select the **NVFP4** variant above (Blackwell-only) or run:
 
   ```bash
-  SONAR_USE_RUST_FRONTEND=1 sonar run Inferact/GLM-5.3-NVFP4 \
+  SONAR_USE_RUST_FRONTEND=1 sonar serve Inferact/GLM-5.3-NVFP4 \
     --tokenizer-mode glm5_next \
     --tensor-parallel-size 8 \
     --enable-expert-parallel \
@@ -540,7 +543,7 @@ guide: |
   with eight speculative tokens:
 
   ```bash
-  SONAR_USE_RUST_FRONTEND=1 sonar run zai-org/GLM-5.3 \
+  SONAR_USE_RUST_FRONTEND=1 sonar serve zai-org/GLM-5.3 \
     --tokenizer-mode glm5_next \
     --tensor-parallel-size 8 \
     --speculative-config '{"method":"dspark","model":"RedHatAI/GLM-5.3-speculator.dspark","num_speculative_tokens":8}'
@@ -566,7 +569,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(api_key="EMPTY", base_url="http://localhost:8000/v1")
+  client = OpenAI(api_key="EMPTY", base_url="http://localhost:2242/v1")
   msgs = [{"role": "user", "content": "Summarize GLM-5.3 in one sentence."}]
 
   # Think Max (default) — just omit reasoning_effort
@@ -582,7 +585,7 @@ guide: |
   ```
 
   ```bash
-  curl http://localhost:8000/v1/chat/completions \
+  curl http://localhost:2242/v1/chat/completions \
     -H "Content-Type: application/json" \
     -d '{
       "model": "glm-5.3",
@@ -598,7 +601,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(api_key="EMPTY", base_url="http://localhost:8000/v1")
+  client = OpenAI(api_key="EMPTY", base_url="http://localhost:2242/v1")
   response = client.chat.completions.create(
       model="glm-5.3",
       messages=[{"role": "user", "content": "Summarize GLM-5.3 in one sentence."}],
@@ -613,7 +616,7 @@ guide: |
   Add `--no-enable-prefix-caching` to the server command for a clean measurement.
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --model zai-org/GLM-5.3 \
     --dataset-name random \
     --random-input-len 8000 \

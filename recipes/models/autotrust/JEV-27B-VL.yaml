@@ -137,7 +137,7 @@ guide: |
 
   ## Decision LoRA and serve flags
 
-  These flags are the model card's validated `sonar run` line. They are
+  These flags are the model card's validated `sonar serve` line. They are
   base arguments, not optional toggles.
 
   - **`jev-decision`** — `--enable-lora`, `--max-lora-rank 32`, and
@@ -164,9 +164,9 @@ guide: |
   - **`--served-model-name autotrust/JEV-27B-VL`** — public name for
     System 2. `--enable-prefix-caching` matches the card's serve line.
 
-  `POST /v1/decide` is not part of stock `sonar run`. The checkpoint ships
+  `POST /v1/decide` is not part of stock `sonar serve`. The checkpoint ships
   `serve_decide.py`, which starts the OpenAI server with these same flags
-  and adds that route. Stock `sonar run` still exposes System 2 as
+  and adds that route. Stock `sonar serve` still exposes System 2 as
   `autotrust/JEV-27B-VL` and System 1 as the LoRA model `jev-decision`.
 
   ## AMD (1x MI355X, BF16)

@@ -92,8 +92,8 @@ variants:
       - "--block-size"
       - "16"
     extra_env:
-      VLLM_ROCM_USE_AITER: "1"
-      VLLM_ROCM_SHUFFLE_KV_CACHE_LAYOUT: "1"
+      SONAR_ROCM_USE_AITER: "1"
+      SONAR_ROCM_SHUFFLE_KV_CACHE_LAYOUT: "1"
       SAFETENSORS_FAST_GPU: "1"
     hardware_overrides:
       mi350x:
@@ -123,9 +123,9 @@ troubleshooting:
   - title: "Shuffle KV cache layout is not supported with sliding window, sinks, or speculative decoding (multi-token decode)."
     when: { variants: [mxfp4], features: [spec_decoding] }
     body: |
-      The MXFP4 (AMD) variant sets `VLLM_ROCM_SHUFFLE_KV_CACHE_LAYOUT=1`, which ROCM_AITER_FA
+      The MXFP4 (AMD) variant sets `SONAR_ROCM_SHUFFLE_KV_CACHE_LAYOUT=1`, which ROCM_AITER_FA
       does not support with speculative decoding. Turn speculative decoding off, or unset
-      `VLLM_ROCM_SHUFFLE_KV_CACHE_LAYOUT` to keep it.
+      `SONAR_ROCM_SHUFFLE_KV_CACHE_LAYOUT` to keep it.
 
 guide: |
   ## Overview
@@ -158,7 +158,7 @@ guide: |
   SONAR_ROCM_USE_AITER=1 \
   SONAR_ROCM_USE_AITER_MHA=0 \
   SAFETENSORS_FAST_GPU=1 \
-  sonar run Qwen/Qwen3-235B-A22B \
+  sonar serve Qwen/Qwen3-235B-A22B \
     --trust-remote-code \
     -tp 4 \
     --swap-space 32 \
@@ -175,7 +175,7 @@ guide: |
   SONAR_ROCM_USE_AITER=1 \
   SONAR_ROCM_USE_AITER_MHA=0 \
   SAFETENSORS_FAST_GPU=1 \
-  sonar run Qwen/Qwen3-235B-A22B-FP8 \
+  sonar serve Qwen/Qwen3-235B-A22B-FP8 \
     --trust-remote-code \
     -tp 4 \
     --swap-space 16 \
@@ -196,7 +196,7 @@ guide: |
     288 GB GPU leaves at least 125 GiB of KV cache, about 1.4M tokens or five full
     262,144-token contexts.
   - `--attention-backend ROCM_AITER_FA` selects the AITER flash-attention backend,
-    and `VLLM_ROCM_SHUFFLE_KV_CACHE_LAYOUT=1` stores the KV cache in the layout
+    and `SONAR_ROCM_SHUFFLE_KV_CACHE_LAYOUT=1` stores the KV cache in the layout
     AITER's assembly paged-attention decode kernel reads.
   - `--kv-cache-dtype fp8` stores the KV cache in FP8. The checkpoint has no KV
     scales, so the scales default to 1.0.
@@ -212,7 +212,7 @@ guide: |
   ## Client Usage
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --model "Qwen/Qwen3-235B-A22B-FP8" \
     --dataset-name random \
     --random-input-len 8192 \
@@ -233,4 +233,5 @@ guide: |
 
   - [Model card](https://huggingface.co/Qwen/Qwen3-235B-A22B-Instruct-2507)
   - [FP8 checkpoint](https://huggingface.co/Qwen/Qwen3-235B-A22B-FP8)
+  - [AMD MXFP4 checkpoint](https://huggingface.co/amd/Qwen3-235B-A22B-Instruct-2507-MXFP4)
   - [Sonar documentation](https://docs.vllm.ai/)

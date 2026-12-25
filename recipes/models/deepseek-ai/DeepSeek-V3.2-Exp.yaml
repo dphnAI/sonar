@@ -173,7 +173,7 @@ guide: |
 
   ```bash
   lm-eval --model local-completions --tasks gsm8k \
-    --model_args model=deepseek-ai/DeepSeek-V3.2-Exp,base_url=http://127.0.0.1:8000/v1/completions,num_concurrent=100,max_retries=3,tokenized_requests=False
+    --model_args model=deepseek-ai/DeepSeek-V3.2-Exp,base_url=http://127.0.0.1:2242/v1/completions,num_concurrent=100,max_retries=3,tokenized_requests=False
   ```
 
   Reported GSM8K score: `0.9591` (5-shot) and `0.9538` (20-shot).

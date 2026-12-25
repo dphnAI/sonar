@@ -124,7 +124,7 @@ guide: |
 
   ### 8xH200 / 8xH20 BF16
   ```bash
-  sonar run Qwen/Qwen3-Coder-480B-A35B-Instruct \
+  sonar serve Qwen/Qwen3-Coder-480B-A35B-Instruct \
     --max-model-len 32000 \
     --enable-expert-parallel \
     --tensor-parallel-size 8 \
@@ -134,7 +134,7 @@ guide: |
 
   ### 8xH200 / 8xH20 FP8 (DP=8, recommended)
   ```bash
-  SONAR_USE_DEEP_GEMM=1 sonar run Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8 \
+  SONAR_USE_DEEP_GEMM=1 sonar serve Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8 \
     --max-model-len 131072 \
     --enable-expert-parallel \
     --data-parallel-size 8 \
@@ -144,7 +144,7 @@ guide: |
 
   ### 8xMI300X/MI325X/MI355X BF16
   ```bash
-  SONAR_ROCM_USE_AITER=1 sonar run Qwen/Qwen3-Coder-480B-A35B-Instruct \
+  SONAR_ROCM_USE_AITER=1 sonar serve Qwen/Qwen3-Coder-480B-A35B-Instruct \
     --max-model-len 32000 \
     --attention-backend rocm_aiter_fa \
     --moe-backend aiter \
@@ -156,7 +156,7 @@ guide: |
 
   ### 8xMI300X/MI325X/MI355X FP8
   ```bash
-  SONAR_ROCM_USE_AITER=1 sonar run Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8 \
+  SONAR_ROCM_USE_AITER=1 sonar serve Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8 \
     --trust-remote-code \
     --max-model-len 131072 \
     --attention-backend rocm_aiter_fa \
@@ -170,7 +170,7 @@ guide: |
   ## Client Usage
 
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --backend sonar \
     --model Qwen/Qwen3-Coder-480B-A35B-Instruct-FP8 \
     --endpoint /v1/completions \

@@ -56,7 +56,7 @@ guide: |
   served-model alias, use that alias in requests.
 
   ```bash
-  curl -fsS http://localhost:8000/v1/chat/completions \
+  curl -fsS http://localhost:2242/v1/chat/completions \
     -H 'Content-Type: application/json' \
     -d '{
       "model": "tencent/WeVisOne-VL-4B",

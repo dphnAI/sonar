@@ -160,7 +160,7 @@ guide: |
   ## Client usage
 
   ```bash
-  curl http://localhost:8000/v1/chat/completions \
+  curl http://localhost:2242/v1/chat/completions \
     -H "Content-Type: application/json" \
     -d '{
       "model": "PrimeIntellect/INTELLECT-4",

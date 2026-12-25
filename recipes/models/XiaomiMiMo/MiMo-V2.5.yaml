@@ -101,7 +101,7 @@ guide: |
   Single-node TP4 (H200):
 
   ```bash
-  sonar run XiaomiMiMo/MiMo-V2.5 \
+  sonar serve XiaomiMiMo/MiMo-V2.5 \
     --tensor-parallel-size 4 \
     --trust-remote-code \
     --max-model-len auto \
@@ -111,7 +111,7 @@ guide: |
   With tool calling + reasoning:
 
   ```bash
-  sonar run XiaomiMiMo/MiMo-V2.5 \
+  sonar serve XiaomiMiMo/MiMo-V2.5 \
     --tensor-parallel-size 4 \
     --trust-remote-code \
     --max-model-len auto \
@@ -145,7 +145,7 @@ guide: |
 
   ### VisionArena-Chat
   ```
-  sonar bench run \
+  sonar bench serve \
     --model XiaomiMiMo/MiMo-V2.5 \
     --backend openai-chat \
     --endpoint /v1/chat/completions \
@@ -156,7 +156,7 @@ guide: |
 
   ### Random Synthetic
   ```bash
-  sonar bench run \
+  sonar bench serve \
     --model XiaomiMiMo/MiMo-V2.5 \
     --dataset-name random --random-input-len 8000 --random-output-len 1000 \
     --request-rate 3 --num-prompts 1800 --ignore-eos

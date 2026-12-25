@@ -140,7 +140,7 @@ hardware_overrides:
     # AITER has fast kernels for the sliding-window layers.
     extra_args: ["--attention-backend", "ROCM_AITER_FA"]
     extra_env:
-      VLLM_ROCM_USE_AITER: "1"
+      SONAR_ROCM_USE_AITER: "1"
   dgx_spark_gb10:
     # Leave the CPU its share of the unified memory.
     extra_args: ["--gpu-memory-utilization", "0.7"]
@@ -218,7 +218,7 @@ troubleshooting:
     when:
       variants: [default, nvfp4]
     body: |
-      vLLM caps the bytes it decodes per media request. Set `VLLM_MAX_MEDIA_REQUEST_DECODE_BYTES=0` (with `-e` in `docker run`) to lift the cap for long, high-resolution videos.
+      vLLM caps the bytes it decodes per media request. Set `SONAR_MAX_MEDIA_REQUEST_DECODE_BYTES=0` (with `-e` in `docker run`) to lift the cap for long, high-resolution videos.
   - title: "The INT4 checkpoint does not load"
     body: |
       `meta-models/Muse-Glimmer-1.5-30B-INT4` stores Meta's packed INT4 scheme for engine authors and custom converters; vLLM cannot load it. Use the NVFP4 checkpoint on Blackwell or BF16 elsewhere.
@@ -252,7 +252,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(base_url="http://localhost:8000/v1", api_key="EMPTY")
+  client = OpenAI(base_url="http://localhost:2242/v1", api_key="EMPTY")
   resp = client.chat.completions.create(
       model="meta-models/Muse-Glimmer-1.5-30B",
       messages=[{"role": "user", "content": [

@@ -91,7 +91,7 @@ guide: |
   ## Prerequisites
 
   - Hardware: 4x Xeon 6 CPUs, or 4x Intel Arc Pro B60 (24 GB per card) / B70 (32 GB per card).
-  - vLLM >= 0.8.5
+  - Sonar >= 0.8.5
 
   ### pip (Intel Xeon 6 CPUs)
 
@@ -118,7 +118,7 @@ guide: |
   not prescribe a Xeon 6 TP value or hard-code NUMA node IDs.
 
   ```bash
-  sonar run Qwen/Qwen3-30B-A3B \
+  sonar serve Qwen/Qwen3-30B-A3B \
     --max-num-batched-tokens 16384 \
     --gpu-memory-utilization 0.8
   ```

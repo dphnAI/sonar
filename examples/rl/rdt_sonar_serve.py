@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Driver-side helpers to run the inference fleet as a standard `sonar run`
+"""Driver-side helpers to run the inference fleet as a standard `sonar serve`
 process for the sharded-RDT examples.
 
 The trainer reaches the server's weight-sync control plane over the RLHF HTTP
@@ -8,7 +8,7 @@ routes (`HTTPSonarWeightSyncClient`); generation uses `/v1/completions`. RDT
 still needs the workers to be RayExecutorV2 tensor-transport actors sharing the
 trainer's Ray cluster, so the server is launched with the Ray v2 executor and
 inherits this process's env (`address=auto`). These helpers run only on the
-driver — they are not shipped to or imported by the Ray actors.
+driver - they are not shipped to or imported by the Ray actors.
 """
 
 import json
@@ -27,12 +27,12 @@ def launch_sonar_serve(
     tensor_parallel_size: int = 1,
     data_parallel_size: int = 1,
     enable_expert_parallel: bool = False,
-    port: int = 8000,
+    port: int = 2242,
     # Leave headroom for the RDT receive arena, which Sonar doesn't reserve.
     gpu_memory_utilization: float = 0.7,
     extra_args: list[str] | None = None,
 ) -> subprocess.Popen:
-    """Start `sonar run` for the RDT inference fleet.
+    """Start `sonar serve` for the RDT inference fleet.
 
     `SONAR_SERVER_DEV_MODE` exposes the RLHF weight-sync routes; the Ray v2
     executor makes the workers tensor-transport actors (RDT's data plane). The
@@ -46,7 +46,7 @@ def launch_sonar_serve(
         sonar_bin = shutil.which("sonar") or "sonar"
     cmd = [
         sonar_bin,
-        "run",
+        "serve",
         model,
         "--port",
         str(port),
@@ -112,7 +112,7 @@ def wait_for_server(endpoint: str, proc: subprocess.Popen, timeout: float = 1800
         except requests.RequestException:
             pass
         time.sleep(3)
-    raise RuntimeError("sonar run did not become healthy in time")
+    raise RuntimeError("sonar serve did not become healthy in time")
 
 
 def http_generate(endpoint: str, model: str, prompts: list[str], max_tokens: int = 16) -> list[str]:

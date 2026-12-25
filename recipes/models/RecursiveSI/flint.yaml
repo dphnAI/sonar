@@ -104,7 +104,7 @@ guide: |
   and counts toward `max_tokens`; use `max_tokens` of at least 32768 for hard problems.
 
   ```bash
-  curl localhost:8000/v1/chat/completions -H 'Content-Type: application/json' -d '{
+  curl localhost:2242/v1/chat/completions -H 'Content-Type: application/json' -d '{
     "model": "flint",
     "messages": [{"role": "user", "content": "What is 17*23? Answer briefly."}],
     "max_tokens": 1024

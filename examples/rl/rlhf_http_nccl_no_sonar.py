@@ -49,7 +49,7 @@ import torch.distributed as dist  # noqa: E402
 from safetensors.torch import load_file  # noqa: E402
 
 parser = argparse.ArgumentParser()
-parser.add_argument("--url", default="http://localhost:8000")
+parser.add_argument("--url", default="http://localhost:2242")
 parser.add_argument("--checkpoint", required=True, help="dir with *.safetensors")
 parser.add_argument("--packed", action="store_true")
 parser.add_argument("--packed-buffer-size-bytes", type=int, default=64 << 20)

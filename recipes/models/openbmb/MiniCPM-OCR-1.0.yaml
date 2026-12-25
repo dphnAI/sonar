@@ -124,7 +124,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(api_key="EMPTY", base_url="http://localhost:8000/v1", timeout=600)
+  client = OpenAI(api_key="EMPTY", base_url="http://localhost:2242/v1", timeout=600)
 
   response = client.chat.completions.create(
       model="openbmb/MiniCPM-OCR-1.0",

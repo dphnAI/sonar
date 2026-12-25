@@ -192,13 +192,13 @@ hardware_overrides:
     # Two trays (TP8). Loading the weights and compiling the kernels outlasts
     # the default 600 s engine-ready timeout.
     extra_env:
-      VLLM_ENGINE_READY_TIMEOUT_S: "3600"
+      SONAR_ENGINE_READY_TIMEOUT_S: "3600"
   amd:
     # AITER selects the MXFP8 MoE and linear kernels; without it the MoE
     # falls back to the native Triton MXFP8 experts. FP8 KV cache on AITER's
     # sparse MLA.
     extra_env:
-      VLLM_ROCM_USE_AITER: "1"
+      SONAR_ROCM_USE_AITER: "1"
     extra_args:
       - "--attention-backend"
       - "ROCM_AITER_MLA_SPARSE"
@@ -207,8 +207,8 @@ hardware_overrides:
   ppu:
     extra_env:
       OMP_NUM_THREADS: "2"
-      VLLM_USE_BREAKABLE_CUDAGRAPH: "1"
-      VLLM_ENGINE_READY_TIMEOUT_S: "2400"
+      SONAR_USE_BREAKABLE_CUDAGRAPH: "1"
+      SONAR_ENGINE_READY_TIMEOUT_S: "2400"
     extra_args:
       - "--host"
       - "127.0.0.1"
@@ -231,7 +231,7 @@ strategy_overrides:
       m890:
         # Keep the scheduler budget within the DeepEP buffer on each rank.
         extra_env:
-          VLLM_SAIL_DEEPEP_LL_MAX_TOKENS: "256"
+          SONAR_SAIL_DEEPEP_LL_MAX_TOKENS: "256"
         extra_args:
           - "--max-model-len"
           - "auto"
@@ -487,7 +487,7 @@ guide: |
 
   - The KV cache holds about 1.68M NVFP4 tokens, about 1.6 concurrent 1M-token contexts.
   - Loading and compiling take about 24 minutes, so the recipe raises
-    `VLLM_ENGINE_READY_TIMEOUT_S` to 3600.
+    `SONAR_ENGINE_READY_TIMEOUT_S` to 3600.
   - With MTP the recipe caps `--max-num-seqs` at 16; at the default, startup runs out of
     memory for the KV cache. DFlash2 is not verified on GB200.
   - Outside Docker (e.g. Slurm with enroot), pass `--numa-bind` if workers fail with
@@ -498,7 +498,7 @@ guide: |
   Verified on 8× MI350X with DP8 + EP8:
 
   ```bash
-  VLLM_USE_RUST_FRONTEND=1 VLLM_ROCM_USE_AITER=1 vllm serve zai-org/GLM-5.4 \
+  SONAR_USE_RUST_FRONTEND=1 SONAR_ROCM_USE_AITER=1 sonar serve zai-org/GLM-5.4 \
     --data-parallel-size 8 \
     --enable-expert-parallel \
     --attention-backend ROCM_AITER_MLA_SPARSE \
@@ -509,7 +509,7 @@ guide: |
     --reasoning-parser glm47
   ```
 
-  - `VLLM_ROCM_USE_AITER=1` selects the AITER MXFP8 MoE and linear kernels; without it
+  - `SONAR_ROCM_USE_AITER=1` selects the AITER MXFP8 MoE and linear kernels; without it
     the MoE falls back to the native Triton MXFP8 experts.
   - MTP needs `"use_local_argmax_reduction":false` on ROCm: the ROCm MTP head does not
     implement it yet.
@@ -552,7 +552,7 @@ guide: |
   ```python
   from openai import OpenAI
 
-  client = OpenAI(api_key="EMPTY", base_url="http://localhost:8000/v1")
+  client = OpenAI(api_key="EMPTY", base_url="http://localhost:2242/v1")
   response = client.chat.completions.create(
       model="zai-org/GLM-5.4",
       messages=[{"role": "user", "content": "Summarize GLM-5.4 in one sentence."}],

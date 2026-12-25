@@ -43,7 +43,7 @@ from rdt_weight_source import CheckpointNameSource
 from transformers import AutoConfig, AutoModelForCausalLM
 
 from sonar.distributed.weight_transfer import (
-    HTTPSONARWeightSyncClient,
+    HTTPSonarWeightSyncClient,
     WeightTransferTrainerFactory,
 )
 from sonar.distributed.weight_transfer.sharded_nixl_trainer import (
@@ -148,7 +148,7 @@ def main() -> None:
                 buffer_bytes=BUFFER_BYTES,
                 num_buffers=NUM_BUFFERS,
             ),
-            client=HTTPSONARWeightSyncClient(SONAR_ENDPOINT),
+            client=HTTPSonarWeightSyncClient(SONAR_ENDPOINT),
             source=CheckpointNameSource(model),
         )
 

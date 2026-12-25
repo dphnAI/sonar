@@ -88,7 +88,7 @@ guide: |
   ## Launching the Server
 
   ```bash
-  sonar run inclusionAI/Ling-3.1-flash \
+  sonar serve inclusionAI/Ling-3.1-flash \
     --trust-remote-code \
     --tensor-parallel-size 8 \
     --enable-expert-parallel \
@@ -106,7 +106,7 @@ guide: |
   enable AITER and launch using the command:
 
   ```bash
-  SONAR_ROCM_USE_AITER=1 sonar run inclusionAI/Ling-3.1-flash \
+  SONAR_ROCM_USE_AITER=1 sonar serve inclusionAI/Ling-3.1-flash \
     --trust-remote-code \
     --tensor-parallel-size 8 \
     --enable-expert-parallel \
