@@ -4,10 +4,13 @@
 
 import hashlib
 import json
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from .layout import KeyMetadata, RankLocalStoreLayout
+import torch
+
+from .layout import _layer_block_segments, component_views
 
 FRONTIER_LOOKUP_MSG = b"frontier_lookup_v1"
 
@@ -49,7 +52,7 @@ class FrontierStore:
         )
         self.rank = parallel.rank % self.world_size
         self.groups = kv_config.kv_cache_groups
-        self.num_blocks = kv_config.num_blocks
+        self.num_blocks = [kv_config.pool_num_blocks(int(group.host_resident)) for group in self.groups]
         self.hash_block_size = hash_block_size
         # Capacity is excluded here. Actual tensor strides enter the layout
         # namespace during registration and can restrict compatible capacities.
@@ -64,29 +67,40 @@ class FrontierStore:
             parallel.decode_context_parallel_size,
             parallel.prefill_context_parallel_size,
             parallel.cp_kv_cache_interleave_size,
-            [(type(g.kv_cache_spec).__name__, g.kv_cache_spec.block_size) for g in self.groups],
+            [
+                (
+                    tuple(dict.fromkeys(type(spec).__name__ for spec in group.kv_cache_specs.values())),
+                    group.block_size,
+                    group.manager_config,
+                )
+                for group in kv_config.global_kv_cache_groups or self.groups
+            ],
         )
         digest = hashlib.sha256(repr(schema).encode()).hexdigest()
         self.prefix = f"{cache_prefix}@flashstates-v1:{digest}"
         self._base_prefix = self.prefix
-        self.layouts: dict[int, RankLocalStoreLayout] = {}
+        # Per group: (block-0 address, byte stride) and byte length of each run.
+        self.layouts: dict[int, tuple[list[tuple[int, int]], list[int]]] = {}
         self.schema = ""
 
     def register(
         self,
-        caches: dict[str, Any],
+        caches: Mapping[str, torch.Tensor | Sequence[torch.Tensor]],
         registered: dict[int, int],
         borrowed: set[int] | None = None,
     ) -> None:
-        schema: list[tuple[Any, ...]] = [(group.layer_names, group.kv_cache_spec) for group in self.groups]
+        schema: list[tuple[Any, ...]] = [
+            (tuple(group.kv_cache_specs.items()), group.manager_config) for group in self.groups
+        ]
         for group_id, group in enumerate(self.groups):
-            tensors = []
+            num_blocks = self.num_blocks[group_id]
+            runs: list[tuple[int, int]] = []
+            lengths: list[int] = []
             for name in group.layer_names:
                 value = caches.get(name)
                 if value is None:  # Pipeline stages own only their local layers.
                     continue
-                views = value if isinstance(value, list) else [value]
-                tensors.extend(views)
+                views = (value,) if isinstance(value, torch.Tensor) else component_views(value, num_blocks)
                 for tensor in views:
                     schema.append((name, tuple(tensor.shape[1:]), tensor.stride(), str(tensor.dtype)))
                     storage = tensor.untyped_storage()
@@ -96,10 +110,12 @@ class FrontierStore:
                         if result != 0:
                             raise RuntimeError(f"Mooncake frontier buffer registration failed: {result}")
                         registered[addr] = size
-            layout = RankLocalStoreLayout(KeyMetadata("frontier", 0, 0, 0, 0), 1, 1)
-            layout.register_kv_caches(tensors, self.num_blocks)
-            self.layouts[group_id] = layout
-            schema.append((group_id, layout.block_len, layout.block_stride))
+                    for base, stride, length in _layer_block_segments(tensor, num_blocks):
+                        assert 0 < length <= stride
+                        runs.append((base, stride))
+                        lengths.append(length)
+            self.layouts[group_id] = runs, lengths
+            schema.append((group_id, lengths, [stride for _, stride in runs]))
         self.schema = hashlib.sha256(repr(schema).encode()).hexdigest()
 
     def set_layout_namespace(self, rank_schemas: list[str]) -> None:
@@ -124,18 +140,13 @@ class FrontierStore:
     def _buffers(self, transfer: FrontierTransfer):
         keys, addresses, sizes = [], [], []
         for group, index, block in transfer.blocks:
-            layout = self.layouts[group]
+            runs, lengths = self.layouts[group]
             # An empty PP group needs no payload on this rank.
-            if not layout.block_len:
+            if not runs:
                 continue
             keys.append(self._payload_key(transfer.key, self.rank, group, index))
-            addresses.append(
-                [
-                    base + block * stride
-                    for base, stride in zip(layout.kv_caches_base_addr, layout.block_stride, strict=True)
-                ]
-            )
-            sizes.append(layout.block_len)
+            addresses.append([base + block * stride for base, stride in runs])
+            sizes.append(lengths)
         return keys, addresses, sizes
 
     def save(self, transfer: FrontierTransfer, replicate_config: Any) -> None:

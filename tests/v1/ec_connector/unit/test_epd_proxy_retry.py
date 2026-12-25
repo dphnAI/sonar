@@ -20,7 +20,7 @@ import pytest
 from aiohttp import web
 from aiohttp.test_utils import TestServer
 
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.multimodal.parse import MultiModalDataItems, VideoProcessorItems
 from sonar.multimodal.processing.inputs import ProcessorInputs
 from sonar.renderers.types import MultiModalRequestPolicy
@@ -955,7 +955,7 @@ async def test_per_video_kwargs_http_validation(
                 mm_processor_kwargs=payload.get("mm_processor_kwargs"),
                 media_io_kwargs=payload.get("media_io_kwargs"),
             )
-        except SONARValidationError as exc:
+        except SonarValidationError as exc:
             return web.json_response({"error": str(exc)}, status=400)
         if stage == "encode" and hy4_error:
             return web.json_response({"error": encoder_error}, status=400)

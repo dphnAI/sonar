@@ -15,7 +15,7 @@ from itertools import islice
 from typing import Any, cast
 
 from sonar.config import SonarConfig
-from sonar.distributed.kv_events import BlockRemoved, BlockStored, KVCacheEvent
+from sonar.distributed.kv_events import BlockRemoved, BlockStored, KVCacheEventType
 from sonar.distributed.kv_transfer.kv_connector.v1.base import KVLoadRange
 from sonar.logger import init_logger
 from sonar.utils.math_utils import cdiv

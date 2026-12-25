@@ -13,6 +13,7 @@ and MooncakeDistributedStore integration.
 import dataclasses
 import functools
 import itertools
+import json
 import math
 import os
 import queue
@@ -80,6 +81,7 @@ from sonar.distributed.kv_transfer.kv_connector.v1.mooncake_store.layout import 
     StoreLayout,
     StoreShardId,
     TokenMajorStoreLayout,
+    component_views,
 )
 from sonar.distributed.kv_transfer.kv_connector.v1.mooncake_store.protocol import (  # noqa: E501
     LOOKUP_MSG,
@@ -114,7 +116,6 @@ from sonar.v1.kv_cache_interface import (
     KVCacheSpec,
     MambaSpec,
     MLAAttentionSpec,
-    group_kernel_blocks,
 )
 
 from .metrics import MooncakeStoreConnectorStats
@@ -643,6 +644,7 @@ class KVCacheStoreSendingThread(KVTransferThread):
             record_operation=record_operation,
             request_queue=store_service.save_queue,
         )
+        self.frontier_store: FrontierStore | None = None
         self.store_service = store_service
         # Only ranks with identical group bytes may stripe PUTs (e.g., MLA).
         self.group_put_steps = group_put_steps
@@ -665,7 +667,7 @@ class KVCacheStoreSendingThread(KVTransferThread):
         # so the scheduler can release the blocks it referenced for those jobs.
         self._completed_saves: dict[int, int] = {}
         self.enable_kv_event = enable_kv_event
-        # Caller always passes a non-None ReplicateConfig — see
+        # Caller always passes a non-None ReplicateConfig - see
         # MooncakeStoreWorker.__init__ where store_replicate_config is built.
         self.replicate_config = replicate_config
         self.enable_group_semantics = enable_group_semantics
@@ -1340,6 +1342,14 @@ class KVCacheStoreRecvingThread(KVTransferThread):
             self.request_queue.task_done()
 
     def _load_request(self, req_meta: ReqMeta):
+        if req_meta.load_spec is not None and req_meta.load_spec.frontier is not None:
+            try:
+                assert self.frontier_store is not None
+                self.frontier_store.load(req_meta.load_spec.frontier)
+            except Exception:
+                self.set_failed_request(req_meta.req_id)
+                logger.exception("Mooncake frontier load failed for %s", req_meta.req_id)
+            return
         token_len = req_meta.load_spec.token_len  # type: ignore[union-attr]
         req_id = req_meta.req_id
         mask_num = (
@@ -1536,22 +1546,6 @@ def _reused_transfer_engine() -> SharedMooncakeTransferEngine:
 KVCacheMapping = Mapping[str, torch.Tensor | Sequence[torch.Tensor]]
 
 
-def _component_views(components: Sequence[torch.Tensor], num_blocks: int) -> list[torch.Tensor]:
-    """Keep gaps between kernel blocks out of a component's payload."""
-    views: list[torch.Tensor] = []
-    for component in components:
-        if not component.numel():
-            continue
-        if component.shape[0] != num_blocks and not component.is_contiguous():
-            # Another component can occupy the gaps between kernel blocks.
-            views.extend(group_kernel_blocks(component, num_blocks).unbind(1))
-        else:
-            views.append(component)
-    if not views:
-        raise ValueError("Expected at least one non-empty KV cache component")
-    return views
-
-
 class MooncakeStoreWorker:
     """Worker-side component for MooncakeStoreConnector."""
 
@@ -1654,7 +1648,6 @@ class MooncakeStoreWorker:
         self.store = MooncakeDistributedStore()
         self._setup_store(store_config)
         self.store_service = MooncakeStoreService(self.store)
-        setup_mooncake_store(self.store, store_config, local_hostname, engine=shared_engine)
         self.frontier_store = (
             FrontierStore(self.store, sonar_config, kv_cache_config, cache_prefix, self.hash_block_size)
             if extra_config.get("frontier_write_through")
@@ -2284,7 +2277,7 @@ class MooncakeStoreWorker:
                     continue
                 if not isinstance(db.store_layout, RankLocalStoreLayout):
                     raise ValueError("Multi-component KV caches require rank-local Store")
-                views = _component_views(cache, num_blocks)
+                views = component_views(cache, num_blocks)
                 layer_names.extend([name] * len(views))
                 group_tensors.extend(views)
             for cache in group_tensors:
@@ -2315,9 +2308,8 @@ class MooncakeStoreWorker:
                 for group in self._kv_cache_config.transfer_groups:
                     for name in group.layer_names:
                         if (value := kv_caches.get(name)) is not None:
-                            borrowed_regions.update(
-                                tensor.untyped_storage().data_ptr() for tensor in _layer_views(value)
-                            )
+                            tensors = (value,) if isinstance(value, torch.Tensor) else value
+                            borrowed_regions.update(tensor.untyped_storage().data_ptr() for tensor in tensors)
             self.frontier_store.register(kv_caches, self._device_regions, borrowed_regions)
             rank_schemas = [(self.frontier_store.rank, self.frontier_store.schema)]
             for parallel_group in (get_tp_group(), get_pcp_group(), get_pp_group()):

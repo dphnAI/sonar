@@ -31,7 +31,7 @@ from sonar.distributed.weight_transfer.base import (
     ParamMeta,
     TrainerWeightTransferEngine,
     TTrainerInitInfo,
-    SONARWeightSyncClient,
+    SonarWeightSyncClient,
     WeightSource,
 )
 from sonar.distributed.weight_transfer.packed_tensor import dtype_name
@@ -784,7 +784,7 @@ class ShardedTrainerWeightTransferEngine(TrainerWeightTransferEngine[TTrainerIni
     def __init__(
         self,
         *,
-        client: SONARWeightSyncClient,
+        client: SonarWeightSyncClient,
         source: WeightSource,
         is_sender: bool = True,
         init_info: Any,
@@ -853,7 +853,7 @@ class ShardedTrainerWeightTransferEngine(TrainerWeightTransferEngine[TTrainerIni
         cls,
         init_info: Any,
         *,
-        client: SONARWeightSyncClient,
+        client: SonarWeightSyncClient,
         source: WeightSource | None = None,
     ) -> Self:
         if source is None:

@@ -25,9 +25,9 @@ from safetensors.torch import save
 from sonar.config.weight_transfer import WeightTransferConfig
 from sonar.distributed.weight_transfer.base import (
     ParamMeta,
+    SonarWeightSyncClient,
     TrainerInitInfo,
     TrainerWeightTransferEngine,
-    SONARWeightSyncClient,
     WeightSource,
     WeightTransferEngine,
     WeightTransferInitInfo,
@@ -495,7 +495,7 @@ class SparseDiskTrainerWeightTransferEngine(TrainerWeightTransferEngine[SparseDi
     def __init__(
         self,
         *,
-        client: SONARWeightSyncClient,
+        client: SonarWeightSyncClient,
         patch_dir: str,
         version: int,
         source: WeightSource | None = None,
@@ -516,7 +516,7 @@ class SparseDiskTrainerWeightTransferEngine(TrainerWeightTransferEngine[SparseDi
         cls,
         init_info: SparseDiskTrainerInitInfo,
         *,
-        client: SONARWeightSyncClient,
+        client: SonarWeightSyncClient,
         source: WeightSource | None = None,
     ) -> Self:
         engine = cls(

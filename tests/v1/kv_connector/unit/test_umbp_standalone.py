@@ -14,6 +14,14 @@ from weakref import ref
 import pytest
 import torch
 
+from tests.v1.kv_connector.umbp_test_utils import (
+    _kv_cache_config,
+    _sonar_config,
+    make_kv_caches,
+    make_request,
+    make_scheduler_output,
+    run_in_new_process,
+)
 from sonar.distributed.kv_transfer.kv_connector.v1.base import KVConnectorRole
 from sonar.distributed.kv_transfer.kv_connector.v1.umbp.connector import (
     UMBPStoreConnector,
@@ -520,7 +528,9 @@ def test_close_releases_the_client_kv_buffers_and_threads(server, role):
     assert storage is None or storage() is None
 
 
-@pytest.mark.parametrize(("role", "call"), [("scheduler", "close"), ("worker", "deregister_memory")])
+@pytest.mark.parametrize(
+    ("role", "call"), [("scheduler", "close"), ("worker", "deregister_memory")]
+)
 def test_close_waits_for_a_slow_but_live_server(server, monkeypatch, role, call):
     runtime = _runtime()
     if role == "scheduler":
@@ -595,7 +605,9 @@ def _close_against_a_hung_server(role: str, stuck: str) -> None:
         assert isinstance(scheduler_handle, _StandaloneSchedulerHandle)
         setattr(pool.clients[0], stuck, _hang)
         # A hung exists call is unavailable; with a hung close, "k" is absent.
-        assert scheduler_handle.lookup(["k"]) == ([None] if stuck == "batch_exists" else [False])
+        assert scheduler_handle.lookup(["k"]) == (
+            [None] if stuck == "batch_exists" else [False]
+        )
     else:
         worker_handle = runtime.create_worker_handle("ns", RankTopology(), None)
         assert isinstance(worker_handle, _StandaloneWorkerHandle)
@@ -781,11 +793,15 @@ def test_bulk_copy_stays_within_adjacent_registered_storages(server):
     payload = bytearray(range(32))
     # frombuffer gives each half its own storage at adjacent addresses.
     caches = {
-        name: torch.frombuffer(payload, dtype=torch.uint8, count=16, offset=offset).view(1, 16)
+        name: torch.frombuffer(
+            payload, dtype=torch.uint8, count=16, offset=offset
+        ).view(1, 16)
         for name, offset in (("a", 0), ("b", 16))
     }
     topology = RankTopology()
-    layout = KVLayoutDescriptor((KVRegion("a", 0, 16, 16, 0), KVRegion("b", 0, 16, 16, 16)), topology)
+    layout = KVLayoutDescriptor(
+        (KVRegion("a", 0, 16, 16, 0), KVRegion("b", 0, 16, 16, 16)), topology
+    )
     worker = _runtime().create_worker_handle("ns", topology, layout)
     plans = [BlockTransferPlan("k", 0, group_id=0)]
     try:
@@ -1223,14 +1239,22 @@ def test_stalled_store_stays_pending_and_refuses_new_transfers(server, monkeypat
 def _draft_replay_kv_cache_config() -> KVCacheConfig:
     # Target MLA latents plus a draft sliding-window group that SWA replay
     # (rebuild_sliding_window) keeps out of prefix caching.
-    spec = MLAAttentionSpec(block_size=16, num_kv_heads=1, head_size=32, dtype=torch.float16)
+    spec = MLAAttentionSpec(
+        block_size=16, num_kv_heads=1, head_size=32, dtype=torch.float16
+    )
     target = FullAttentionManager.layer_config(spec)
-    draft = SlidingWindowManager.layer_config(spec, sliding_window=16, bounded_replay=True)
+    draft = SlidingWindowManager.layer_config(
+        spec, sliding_window=16, bounded_replay=True
+    )
     return KVCacheConfig(
         num_blocks=8,
         kv_cache_tensors=[
-            KVCacheTensor(size=8192, layers=["layer1"], layer_stride=8192, block_stride=1024),
-            KVCacheTensor(size=8192, layers=["draft"], layer_stride=8192, block_stride=1024),
+            KVCacheTensor(
+                size=8192, layers=["layer1"], layer_stride=8192, block_stride=1024
+            ),
+            KVCacheTensor(
+                size=8192, layers=["draft"], layer_stride=8192, block_stride=1024
+            ),
         ],
         kv_cache_groups=[
             KVCacheGroup.from_layers({"layer1": target}),

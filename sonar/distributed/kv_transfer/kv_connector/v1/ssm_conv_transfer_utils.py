@@ -4,7 +4,7 @@
 
 With DS conv state layout (dim, state_len), sub-projections are
 contiguous in memory.  Each D rank reads its slices via separate
-RDMA transfers — no P-side permutation needed.
+RDMA transfers - no P-side permutation needed.
 
 Supported model types:
   - Mamba2: conv = [x, B, C], temporal = (num_heads, head_dim)
@@ -72,8 +72,8 @@ class MambaConvSplitInfo:
         Args:
             local_rank_offset: which slice this D rank reads.
             tp_ratio: signed TP ratio.
-                >= 1:  D_TP >= P_TP — P page is larger, D reads its slice.
-                < 0:   P_TP > D_TP — P pages are smaller, D reads entire
+                >= 1:  D_TP >= P_TP - P page is larger, D reads its slice.
+                < 0:   P_TP > D_TP - P pages are smaller, D reads entire
                        P page.  Local dims are scaled down by |tp_ratio|
                        to get P-sized offsets.
 

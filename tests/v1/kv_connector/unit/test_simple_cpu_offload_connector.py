@@ -35,16 +35,6 @@ from sonar.v1.kv_cache_interface import (
     KVCacheConfig,
     KVCacheTensor,
 )
-from tests.v1.kv_connector.unit.test_multi_connector import _lookahead_connector_config
-from tests.v1.kv_connector.unit.utils import create_sonar_config
-from tests.v1.simple_kv_offload.test_scheduler import (
-    _BYTES_PER_BLOCK,
-    BLOCK_SIZE,
-    DTYPE,
-    HEAD_SIZE,
-    NUM_KV_HEADS,
-    _make_lookahead_config,
-)
 
 
 def _make_kv_cache_config(num_blocks: int = 16) -> KVCacheConfig:

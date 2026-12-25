@@ -28,13 +28,6 @@ import torch
 from huggingface_hub import ResolvedRevision
 from transformers import DeepseekV2Config
 
-from tests.v1.core.utils import element_byte_addrs, new_kv_cache_group, uniform_spec
-from tests.v1.kv_connector.unit.utils import (
-    KVCacheGroupSpec,
-    allocate_kv_caches,
-    make_kv_cache_group,
-)
-from tests.v1.spec_decode.utils import fake_speculative_config
 from sonar import LLM
 from sonar.config import (
     KVTransferConfig,
@@ -100,7 +93,12 @@ from sonar.v1.kv_cache_interface import (
 )
 from sonar.v1.outputs import KVConnectorOutput, ModelRunnerOutput
 from sonar.v1.request import RequestStatus
-from tests.v1.attention.utils import dense_kv_cache_views
+from tests.v1.core.utils import element_byte_addrs, new_kv_cache_group, uniform_spec
+from tests.v1.kv_connector.unit.utils import (
+    KVCacheGroupSpec,
+    allocate_kv_caches,
+    make_kv_cache_group,
+)
 from tests.v1.spec_decode.utils import fake_speculative_config
 
 from .utils import (
@@ -490,7 +488,8 @@ def test_kv_transfer_handshake(dist_init):
         decoder = msgspec.msgpack.Decoder(NixlAgentMetadata)
         expected_agent_metadata = decoder.decode(metadata.agent_metadata_bytes)
 
-        # The scheduler connector expects metadata keyed by (pp_rank, tp_rank).
+        # The scheduler connector expects metadata keyed by
+        # (pp_rank, tp_rank).
         scheduler_connector = scheduler.get_kv_connector()
         assert isinstance(scheduler_connector, NixlConnector)
         scheduler_connector.set_xfer_handshake_metadata_pp_aware({(0, 0): metadata})
@@ -1129,8 +1128,8 @@ class TestNixlHandshake:
         # Simulate a read notification coming from D with (tp=1, dp=2).
         notif = f"{req_id}:{d_tp_size}".encode()
         # D0-0->P0 notif
-        conn_p0.connector_worker.nixl_wrapper.get_new_notifs = lambda: {"agent": [notif]}
-        conn_p1.connector_worker.nixl_wrapper.get_new_notifs = lambda: {"agent": [notif]}
+        conn_p0.connector_worker.nixl_wrapper.get_new_notifs = lambda: {"agent": [notif]}  # type: ignore[method-assign]
+        conn_p1.connector_worker.nixl_wrapper.get_new_notifs = lambda: {"agent": [notif]}  # type: ignore[method-assign]
 
         # Trigger notification processing via get_finished().
         done_sending0, _ = conn_p0.get_finished(finished_req_ids=set())
@@ -1909,7 +1908,7 @@ def test_reqs_to_send_deadline_rebased_to_worker_clock(default_sonar_config, dis
     deltas) across nodes. Without rebasing, a P worker on a node whose
     monotonic clock is ahead of the scheduler's by more than the TTL
     expires the lease on arrival and reports done_sending before D has
-    read the blocks — the freed blocks can then be reallocated and the
+    read the blocks - the freed blocks can then be reallocated and the
     remote read pulls another request's data (silent accuracy corruption).
     The worker must anchor the remaining TTL to its own clock.
     """
@@ -2334,7 +2333,7 @@ class RequestIdMapper:
     def __init__(self, output_processor: OutputProcessor):
         self.req_id_mapping: dict[str, str] = {}
         self.original_add_request = output_processor.add_request
-        output_processor.add_request = self._add_request  # type: ignore[method-assign]
+        output_processor.add_request = self._add_request
 
     def _add_request(self, request: EngineCoreRequest, *args, **kwargs):
         assert request.external_req_id is not None
@@ -3040,7 +3039,7 @@ def test_sleep_unregisters_and_restores_kv_caches(dist_init):
     worker._remote_agents["remote"] = {(0, 0): "agent"}
     descs = list(worker._registered_descs)
 
-    connector.unregister_kv_caches()
+    connector.unregister_kv_caches()  # a discard, then a sleep
     connector.unregister_kv_caches()  # a discard, then a sleep
     assert nixl.deregister_memory.call_args_list == [call(d) for d in descs]
     assert not worker._remote_agents
@@ -3204,7 +3203,7 @@ def test_registration_generation_bumps_on_changed_payload(default_sonar_config, 
     generations: list[int] = []
     for i, agent in enumerate((b"old", b"old", b"new")):  # startup, same, changed
         payload = NixlHandshakePayload(compatibility_hash="h", agent_metadata_bytes=agent)
-        scheduler.set_xfer_handshake_metadata_pp_aware({(0, 0): payload})
+        scheduler.set_xfer_handshake_metadata({(0, 0): payload})
         request = create_request(request_id=i, num_tokens=40, do_remote_decode=True)
         request.status = RequestStatus.FINISHED_LENGTH_CAPPED
         params = scheduler.request_finished(request, ([0, 1, 2],))[1]
@@ -4386,7 +4385,7 @@ def _make_split_read_connector(sonar_config, request_id, states):
 )
 def test_split_read_failure_defers_report_until_last_handle(default_sonar_config, dist_init):
     """One half of a split (mixed DRAM/VRAM) read failing must not report the
-    request — nor invalidate its blocks — while the sibling xfer is still in
+    request - nor invalidate its blocks - while the sibling xfer is still in
     flight: a posted READ cannot be aborted and would DMA into blocks the
     scheduler could free and reuse. The report happens exactly once, when the
     last handle is terminal."""
@@ -4447,7 +4446,7 @@ def test_failed_request_skips_kv_postprocessing(default_sonar_config, dist_init,
     - handshake: add_remote_agent raises during async handshake
     - transfer_setup: make_prepped_xfer raises before handle is in transfers
     - transfer_failed: check_xfer_state returns bad state ("ERR") in
-      _pop_done_transfers — this is the path that previously had the bug
+      _pop_done_transfers - this is the path that previously had the bug
       where post-processing was NOT skipped
     - transfer_exception: check_xfer_state raises in _pop_done_transfers
 

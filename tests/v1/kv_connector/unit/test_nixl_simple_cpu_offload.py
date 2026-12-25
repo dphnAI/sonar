@@ -47,12 +47,6 @@ from sonar.v1.simple_kv_offload.metadata import (
     SimpleCPUOffloadMetadata,
     SimpleCPUOffloadWorkerMetadata,
 )
-from tests.v1.kv_connector.unit.utils import (
-    create_model_runner_output,
-    create_request,
-    create_scheduler,
-    create_sonar_config,
-)
 
 NIXL_WRAPPER_PATCH = "sonar.distributed.kv_transfer.kv_connector.v1.nixl.base_worker.NixlWrapper"
 

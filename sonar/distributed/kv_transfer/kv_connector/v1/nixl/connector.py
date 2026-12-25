@@ -241,22 +241,12 @@ class NixlBaseConnector(KVConnectorBase_V1, SupportsHMA):
         assert self.connector_scheduler is not None
         return self.connector_scheduler.request_finished(request, block_ids)
 
-    def set_xfer_handshake_metadata(self, metadata: dict[int, KVConnectorHandshakeMetadata]) -> None:
-        """Set the KV connector handshake metadata for this connector.
-
-        Args:
-            metadata (dict): the handshake metadata to set.
-
-        """
-        assert self.connector_scheduler is not None
-        self.connector_scheduler.set_xfer_handshake_metadata(metadata)
-
     def set_xfer_handshake_metadata_pp_aware(
         self, metadata: dict[tuple[int, int], KVConnectorHandshakeMetadata]
     ) -> None:
         """Set handshake metadata keyed by (pp_rank, tp_rank)."""
         assert self.connector_scheduler is not None
-        self.connector_scheduler.set_xfer_handshake_metadata_pp_aware(metadata)
+        self.connector_scheduler.set_xfer_handshake_metadata(metadata)
 
     ############################################################
     # Worker Side Methods

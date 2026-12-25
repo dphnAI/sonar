@@ -21,6 +21,7 @@ from sonar.config import (
     KVTransferConfig,
     ModelConfig,
     SchedulerConfig,
+    SpeculativeConfig,
     SonarConfig,
     set_current_sonar_config,
 )

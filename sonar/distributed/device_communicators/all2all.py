@@ -1203,6 +1203,9 @@ class DeepEPV2All2AllManager(All2AllManagerBase):
     def _check_gin_support(self, group) -> None:
         from sonar.utils.nccl import query_nccl_gin_type
 
+        # ProcessGroupNCCL creates communicators lazily. Initialize this exact
+        # group before querying so a null comm pointer is not mistaken for
+        # missing GIN support.
         probe = torch.zeros(1, device="cuda")
         torch.distributed.all_reduce(probe, group=group)
         # DeepEPv2 respects EP_DISABLE_GIN, so skip the GIN requirement check.
@@ -1218,7 +1221,8 @@ class DeepEPV2All2AllManager(All2AllManagerBase):
             raise RuntimeError(
                 "DeepEPv2 requires NCCL GIN (GPU-Initiated Networking). "
                 "This usually means IBGDA-capable InfiniBand NICs or drivers "
-                "are not available. See tools/ep_kernels/README.md for requirements."
+                "are not available. See tools/ep_kernels/README.md for "
+                "requirements."
             )
 
     def get_handle(self, kwargs):

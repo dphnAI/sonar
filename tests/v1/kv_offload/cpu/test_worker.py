@@ -47,7 +47,7 @@ from sonar.v1.kv_offload.pointer_utils import resolve_device_pointers
 NUM_GPU_BLOCKS = [64]
 NUM_CPU_CHUNKS = [256]
 GPU_PAGE_SIZES = [512, 1024]
-BLOCKS_PER_CHUNK_VALUES = [1, 3]
+BLOCK_SIZE_FACTORS = [1, 3]
 NUM_TENSORS = [4]
 SEEDS = [0]
 DEVICE_TYPE = current_platform.device_type
@@ -779,16 +779,14 @@ def test_worker_keeps_endpoint_alive_when_shutdown_is_fatal(caplog_sonar, monkey
 @pytest.mark.parametrize("device_to_cpu", [True, False])
 @pytest.mark.parametrize("num_mappings", NUM_MAPPINGS)
 @pytest.mark.parametrize("gpu_page_size_bytes", GPU_PAGE_SIZES)
-@pytest.mark.parametrize("blocks_per_chunk", BLOCKS_PER_CHUNK_VALUES)
+@pytest.mark.parametrize("blocks_per_chunk", BLOCK_SIZE_FACTORS)
 @pytest.mark.parametrize("num_gpu_blocks", NUM_GPU_BLOCKS)
 @pytest.mark.parametrize("num_cpu_chunks", NUM_CPU_CHUNKS)
 @pytest.mark.parametrize("num_tensors", NUM_TENSORS)
 @pytest.mark.parametrize("seed", SEEDS)
 @pytest.mark.parametrize("device", DEVICES)
-@pytest.mark.parametrize(
-    ("use_shared_memory", "replicated_layout"),
-    [(False, False), (True, False), (True, True)],
-)
+@pytest.mark.parametrize("use_shared_memory", [False, True])
+@pytest.mark.parametrize("replicated_layout", [False, True])
 @torch.inference_mode()
 def test_transfer(
     default_sonar_config,
@@ -973,7 +971,7 @@ def test_transfer(
 @pytest.mark.parametrize("device_to_cpu", [True, False])
 @pytest.mark.parametrize("num_mappings_per_group", NUM_MAPPINGS_PER_GROUP)
 @pytest.mark.parametrize("gpu_page_size_bytes", GPU_PAGE_SIZES)
-@pytest.mark.parametrize("blocks_per_chunk", BLOCKS_PER_CHUNK_VALUES)
+@pytest.mark.parametrize("blocks_per_chunk", BLOCK_SIZE_FACTORS)
 @pytest.mark.parametrize("num_gpu_blocks", NUM_GPU_BLOCKS)
 @pytest.mark.parametrize("num_cpu_chunks", NUM_CPU_CHUNKS)
 @pytest.mark.parametrize("seed", SEEDS)

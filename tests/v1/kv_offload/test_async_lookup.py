@@ -358,6 +358,20 @@ class TestAsyncLookupManager:
 
         assert mgr.batch_lookup_calls == 0
 
+    def test_flush_skips_stale_generation_after_key_reuse(self):
+        key = _key(1)
+        mgr = InMemoryLookupManager(existing_keys={key})
+        mgr.lookup(key, _ctx("req_a"))
+        mgr.cleanup("req_a")
+        mgr.lookup(key, _ctx("req_b"))
+        mgr.flush()
+        mgr.shutdown()
+
+        assert mgr.batch_lookup_calls == 1
+        assert mgr._lookup_batch == []
+        mgr.drain_results()
+        assert mgr.lookup(key, _ctx("req_b")) is True
+
     def test_repeated_lookup_same_key_no_duplicate_batch(self):
         mgr = InMemoryLookupManager(existing_keys={_key(1)})
         ctx = _ctx()
@@ -411,7 +425,7 @@ class TestAsyncLookupManager:
         """Failed-load livelock regression (#49176). After a failed load the
         tier calls mark_miss(), flipping the cached True to False; every
         subsequent lookup then returns False (MISS) directly, WITHOUT enqueuing
-        a fresh batch_lookup — that is what makes the request unable to loop.
+        a fresh batch_lookup - that is what makes the request unable to loop.
         The entry is retained (as False) not dropped, so cleanup()'s reverse
         index stays consistent; an unknown key is a no-op."""
         mgr = InMemoryLookupManager(existing_keys={_key(1), _key(2)})
@@ -428,7 +442,7 @@ class TestAsyncLookupManager:
         assert _key(99) not in mgr._lookup_state
 
         # The block is still "present" per the backing set, so a re-probe would
-        # wrongly return True again — the verdict must be served from cache as
+        # wrongly return True again - the verdict must be served from cache as
         # False, with no re-probe enqueued, and stay False across steps.
         mgr.mark_miss([_key(1)])
         assert mgr.lookup(_key(1), ctx) is False

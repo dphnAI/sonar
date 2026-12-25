@@ -2,18 +2,20 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from __future__ import annotations
 
+import json
 from types import SimpleNamespace
 
+import lm_eval
 import pytest
 import torch
 
-from tests.utils import large_gpu_mark
-from tests.v1.spec_decode.utils import fake_speculative_config
 from sonar.platforms import current_platform
 from sonar.v1.worker.gpu.eplb_utils import EPLBController
+from tests.utils import RemoteOpenAIServer, large_gpu_mark
+from tests.v1.spec_decode.utils import fake_speculative_config
 
 
-def get_model_args(
+def _evaluate_gsm8k(
     model_name: str,
     spec_model_name: str | None,
     spec_method: str,
@@ -21,7 +23,7 @@ def get_model_args(
     model_max_len: int,
     num_speculative_tokens: int = 1,
     use_async: bool = True,
-) -> dict:
+) -> float:
     speculative_config = {
         "method": spec_method,
         "model": spec_model_name,
@@ -38,19 +40,30 @@ def get_model_args(
         "log_balancedness": False,
         "use_async": use_async,
     }
-    model_args = {
-        "pretrained": model_name,
-        "dtype": "auto",
-        "add_bos_token": True,
-        "tensor_parallel_size": tp_size,
-        "gpu_memory_utilization": 0.7,
-        "speculative_config": speculative_config,
-        "enable_expert_parallel": True,
-        "eplb_config": eplb_config,
-        "enable_eplb": True,
-        "max_model_len": model_max_len,
-    }
-    return model_args
+    server_args = [
+        "--tensor-parallel-size", str(tp_size),
+        "--gpu-memory-utilization", "0.7",
+        "--speculative-config", json.dumps(speculative_config),
+        "--enable-expert-parallel",
+        "--eplb-config", json.dumps(eplb_config),
+        "--enable-eplb",
+        "--max-model-len", str(model_max_len),
+    ]
+    with RemoteOpenAIServer(model_name, server_args, seed=1234, max_wait_seconds=1200) as server:
+        results = lm_eval.simple_evaluate(
+            model="local-completions",
+            model_args={
+                "model": model_name,
+                "base_url": server.url_for("v1/completions"),
+                "tokenizer_backend": "huggingface",
+                "add_bos_token": True,
+                "max_length": model_max_len,
+                "num_concurrent": 64,
+            },
+            tasks="gsm8k",
+            num_fewshot=8,
+        )
+    return results["results"]["gsm8k"]["exact_match,strict-match"]
 
 
 class FakeEplbState:
@@ -238,7 +251,7 @@ def test_eplb_skips_dspark_registration_with_dummy_weights(dspark_sonar_config, 
             (
                 "eagle",
                 "meta-llama/Llama-4-Scout-17B-16E-Instruct",
-                "sonar/EAGLE-Llama-4-Scout-17B-16E-Instruct",
+                "vllm/EAGLE-Llama-4-Scout-17B-16E-Instruct",
                 4,
                 0.92,
                 1,
@@ -278,11 +291,9 @@ def test_eplb_spec_decode(
     if method == "dspark" and not current_platform.is_device_capability_family(100):
         pytest.skip("DSV4 DSpark EPLB requires SM100 for MegaMoE")
 
-    TASK = "gsm8k"
-    FILTER = "exact_match,strict-match"
     RTOL = 0.03
 
-    model_args = get_model_args(
+    measured_value = _evaluate_gsm8k(
         model_name=model_name,
         spec_model_name=spec_model_name,
         spec_method=method,
@@ -290,14 +301,6 @@ def test_eplb_spec_decode(
         model_max_len=4096,
         num_speculative_tokens=num_speculative_tokens,
     )
-
-    results = evaluate_sonar(
-        model_args,
-        tasks=TASK,
-        batch_size=64,
-        num_fewshot=8,
-    )
-    measured_value = results["results"][TASK][FILTER]
     assert measured_value - RTOL < expected_gsm8k_value and measured_value + RTOL > expected_gsm8k_value, (
         f"Expected: {expected_gsm8k_value} |  Measured: {measured_value}"
     )
@@ -306,12 +309,10 @@ def test_eplb_spec_decode(
 @large_gpu_mark(min_gb=80)
 def test_eplb_spec_decode_qwen3_next_mtp_async() -> None:
     """Default async policy subprocess works with Qwen3-Next MTP decoding."""
-    TASK = "gsm8k"
-    FILTER = "exact_match,strict-match"
     RTOL = 0.03
     expected_gsm8k_value = 0.86
 
-    model_args = get_model_args(
+    measured_value = _evaluate_gsm8k(
         model_name="Qwen/Qwen3-Next-80B-A3B-Instruct",
         spec_model_name=None,
         spec_method="mtp",
@@ -319,14 +320,6 @@ def test_eplb_spec_decode_qwen3_next_mtp_async() -> None:
         model_max_len=4096,
         use_async=True,
     )
-    results = lm_eval.simple_evaluate(
-        model="sonar",
-        model_args=model_args,
-        tasks=TASK,
-        batch_size=64,
-        num_fewshot=8,
-    )
-    measured_value = results["results"][TASK][FILTER]
     assert measured_value - RTOL < expected_gsm8k_value and measured_value + RTOL > expected_gsm8k_value, (
         f"Expected: {expected_gsm8k_value} |  Measured: {measured_value}"
     )

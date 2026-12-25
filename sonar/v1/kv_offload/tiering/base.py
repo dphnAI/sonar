@@ -201,8 +201,7 @@ class ParentManager(ABC):
         1. on_new_request(req_context)  - set up per-request state
         2. lookup(key, req_context)     - check chunk availability
            (repeat per chunk)
-        3. create_store_job(keys, req_context) - pin chunks and get a
-           job handle
+        3. claim_hits(keys, req_context) - claim chunks and get a job
         4. on_request_finished(req_context) - clean up per-request state
 
     Steps 2-3 may be interleaved. Step 4 must be called even if no

@@ -17,6 +17,7 @@ from sonar.distributed.kv_transfer.kv_connector.v1.base import (
     KVConnectorMetadata,
     KVConnectorRole,
 )
+from sonar.distributed.kv_transfer.kv_connector.v1.provider_imports import import_provider
 from sonar.logger import init_logger
 from sonar.v1.attention.backend import AttentionMetadata
 from sonar.v1.core.sched.output import SchedulerOutput
@@ -67,7 +68,9 @@ class LMCacheKVEvents(KVConnectorKVEvents):
 
 class LMCacheConnectorV1(KVConnectorBase_V1):
     @classmethod
-    def supports_lookahead_block_hashes(cls, kv_transfer_config: KVTransferConfig) -> bool:
+    def supports_lookahead_block_hashes(
+        cls, kv_transfer_config: KVTransferConfig
+    ) -> bool:
         return False
 
     @classmethod
@@ -87,9 +90,8 @@ class LMCacheConnectorV1(KVConnectorBase_V1):
     ):
         super().__init__(sonar_config=sonar_config, role=role, kv_cache_config=kv_cache_config)
         assert sonar_config.kv_transfer_config is not None
-        from sonar.distributed.kv_transfer.kv_connector.v1.lmcache_integration import get_lmcache_adapter
-
-        self._lmcache_engine = get_lmcache_adapter().LMCacheConnectorV1Impl(sonar_config, role, self)
+        adapter = import_provider("lmcache.inprocess.integration.vllm.vllm_v1_adapter")
+        self._lmcache_engine = adapter.LMCacheConnectorV1Impl(sonar_config, role, self)
 
         self._kv_cache_events: LMCacheKVEvents | None = None
 

@@ -73,6 +73,7 @@ def test_transport_disagreement_fails_every_rank_before_setup(monkeypatch, trans
 def _dispatcher(monkeypatch, comm):
     dispatcher = cuda_communicator.CudaCommunicator.__new__(cuda_communicator.CudaCommunicator)
     dispatcher.pcie_pull_ar_comm = comm
+    dispatcher._all_gather_via_symm_mem = False
     dispatcher.world_size = 4
     dispatcher.fi_ar_comm = dispatcher.fi_pcie_ipc_ar_comm = None
     dispatcher.qr_comm = dispatcher.ca_comm = dispatcher.symm_mem_comm = dispatcher.aiter_ar_comm = None
@@ -142,12 +143,9 @@ def test_gather_dispatch_limits_and_rank_order(monkeypatch, transport, size, sel
         result = dispatcher.all_gather(inp, dim=1)
         assert torch.equal(result, torch.cat([inp + rank for rank in range(4)], dim=1))
     else:
-        monkeypatch.setattr(
-            cuda_communicator.DeviceCommunicatorBase,
-            "all_gather",
-            lambda self, inp, dim: torch.full((1, 4 * size), 9, dtype=inp.dtype),
-        )
+        dispatcher.pynccl_comm.all_gather.side_effect = lambda output, inp: output.fill_(9)
         assert torch.all(dispatcher.all_gather(inp, dim=1) == 9)
+        dispatcher.pynccl_comm.all_gather.assert_called_once()
 
 
 def _nvml(*, duplicate=False):
@@ -298,7 +296,8 @@ def host_cluster(monkeypatch, tmp_path):
     collective = _CpuCollective()
     native = _ColdNative()
     monkeypatch.setenv("SONAR_ALLREDUCE_PCIE_TRANSPORT", "host")
-    monkeypatch.setattr(envs, "SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC", False)
+    monkeypatch.setenv("SONAR_ALLREDUCE_USE_PCIE_PULL", "1")
+    monkeypatch.delenv("SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC", raising=False)
     monkeypatch.setattr(pcie, "_UNRETIRED_WORKSPACES", [])
     monkeypatch.setattr(pcie.dist, "get_rank", lambda group: group.rank)
     monkeypatch.setattr(pcie.dist, "get_world_size", lambda group: 4)
@@ -388,7 +387,7 @@ def test_host_unsafe_retirement_keeps_registered_mappings(host_cluster, unsafe):
         assert os.fstat(comm._host_fd).st_size > 0
 
 
-@pytest.mark.parametrize("ineligible", ["different_host", "tp2", "sm90", "missing_registration"])
+@pytest.mark.parametrize("ineligible", ["different_host", "tp2", "sm90", "explicit_ipc", "missing_registration"])
 def test_host_preserves_non_transport_eligibility_requirements(host_cluster, monkeypatch, ineligible):
     comms, native, directory = host_cluster
     config = _config()
@@ -403,6 +402,9 @@ def test_host_preserves_non_transport_eligibility_requirements(host_cluster, mon
             pcie.current_platform, "get_device_capability", lambda index: SimpleNamespace(to_int=lambda: 90)
         )
         message = "only on SM120"
+    elif ineligible == "explicit_ipc":
+        monkeypatch.setenv("SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC", "1")
+        message = "cannot both be selected"
     else:
         monkeypatch.delattr(_ColdNative, "register_host_buffer")
         message = "register_host_buffer is unavailable"

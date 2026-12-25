@@ -61,7 +61,6 @@ from sonar.v1.kv_offload.cpu.manager import CPUOffloadingManager
 from sonar.v1.kv_offload.fs.spec import FSOffloadingSpec
 from sonar.v1.kv_offload.tiering.spec import TieringOffloadingSpec
 from sonar.v1.request import Request
-from tests.v1.kv_connector.unit.utils import create_sonar_config
 
 _CPU_MEDIUM = Medium.CPU
 _FULL_ATTENTION_EVENT_SPEC = OffloadingEventGroupSpec(

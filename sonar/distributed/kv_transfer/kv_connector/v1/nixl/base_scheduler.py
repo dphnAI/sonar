@@ -311,10 +311,7 @@ class NixlBaseConnectorScheduler:
             clipped.append(blocks)
         return tuple(clipped)
 
-    def set_xfer_handshake_metadata(self, metadata: dict[int, KVConnectorHandshakeMetadata]) -> None:
-        self.set_xfer_handshake_metadata_pp_aware({(0, tp_rank): meta for tp_rank, meta in metadata.items()})
-
-    def set_xfer_handshake_metadata_pp_aware(
+    def set_xfer_handshake_metadata(
         self, metadata: dict[tuple[int, int], KVConnectorHandshakeMetadata]
     ) -> None:
         """Set the KV connector handshake metadata for this connector.
@@ -388,15 +385,7 @@ class NixlBaseConnectorScheduler:
                     if stop_event.is_set():
                         break
                     continue
-                # Decode the message. New clients send
-                # (GET_META_MSG, pp_rank, tp_rank); tolerate the legacy
-                # (GET_META_MSG, tp_rank) form for non-PP peers.
-                decoded = msgspec.msgpack.decode(msg)
-                if len(decoded) == 2:
-                    msg, target_tp_rank = decoded
-                    target_pp_rank = 0
-                else:
-                    msg, target_pp_rank, target_tp_rank = decoded
+                msg, target_pp_rank, target_tp_rank = msgspec.msgpack.decode(msg)
                 logger.debug(
                     "Received message for pp rank %s, tp rank %s",
                     target_pp_rank,

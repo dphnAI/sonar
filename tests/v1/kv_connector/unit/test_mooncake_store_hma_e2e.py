@@ -14,20 +14,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 
-from tests.v1.attention.utils import dense_kv_cache_views
-from tests.v1.kv_connector.unit.offloading_connector.utils import (
-    circular_buffer_layer,
-    make_kv_cache_group,
-    make_kv_cache_group_from_specs,
-    mamba_layer,
-    sliding_window_layer,
-)
-from tests.v1.kv_connector.unit.test_mooncake_store_worker import (
-    _ADDR0,
-    _ADDR1,
-    _rank_local_db,
-)
-from tests.v1.kv_connector.unit.utils import as_pipeline_stage, as_single_stage
 from sonar.distributed.kv_transfer.kv_connector.v1.mooncake_store import (
     worker as mooncake_store_worker,
 )
@@ -67,6 +53,19 @@ from sonar.v1.kv_cache_interface import (
 from sonar.v1.kv_cache_layout import KVCacheLayout
 from sonar.v1.worker.utils import allocate_kv_cache
 from tests.v1.attention.utils import dense_kv_cache_views
+from tests.v1.kv_connector.unit.offloading_connector.utils import (
+    circular_buffer_layer,
+    make_kv_cache_group,
+    make_kv_cache_group_from_specs,
+    mamba_layer,
+    sliding_window_layer,
+)
+from tests.v1.kv_connector.unit.test_mooncake_store_worker import (
+    _ADDR0,
+    _ADDR1,
+    _rank_local_db,
+)
+from tests.v1.kv_connector.unit.utils import as_pipeline_stage, as_single_stage
 
 
 class _DictStore:
@@ -146,6 +145,7 @@ def _build_worker_with_dict_store(sonar_config, kv_cache_config, store):
         sc.device_name = ""
         sc.device_name_per_gpu = None
         sc.master_server_address = ""
+        sc.mode = "embedded"
         sc.enable_offload = False
         with (
             patch(
@@ -324,7 +324,7 @@ def test_e2e_swa_plus_full_save_then_lookup_hits():
     # Full has all 4. Coordinator should still return 64.
     assert worker.lookup(num_tokens=65, block_hashes=hs).hit_length == 64
     # Exact-multiple prompt after eviction: the boundary one block lower
-    # needs SWA block 1, which is gone — no usable stored boundary remains
+    # needs SWA block 1, which is gone - no usable stored boundary remains
     # (the pre-fix arithmetic clamp would have returned 48 and livelocked
     # on load failure -> recompute -> same lookup).
     assert worker.lookup(num_tokens=64, block_hashes=hs).hit_length == 0
@@ -790,7 +790,7 @@ def test_recv_skips_swa_blocks_before_window():
 
 
 def test_chunked_token_database_hash_block_size_smaller_than_block_size():
-    """DSv4-style: hash_block_size=4, group block_size=16 — process_tokens
+    """DSv4-style: hash_block_size=4, group block_size=16 - process_tokens
     keys each chunk by its ending fine hash, including a partial tail."""
     md = KeyMetadata("m", 0, 0, 0, (0, 1), group_id=3)
     db = _rank_local_db(md, chunk_size=16, hash_block_size=4, block_len=512)
@@ -977,7 +977,7 @@ def test_offload_syncs_event_before_put():
         replicate_config=MagicMock(),
     )
 
-    hs = [BlockHash(bytes([i + 1]) * 4) for i in range(3)]
+    hs = [BlockHash(bytes([i + 1]) * 4) for i in range(3)]  # 3 hash units = 12 tok
     req = ReqMeta(
         req_id="r1",
         token_len_chunk=0,
@@ -1002,7 +1002,7 @@ def test_offload_syncs_event_before_put():
 def test_sub_block_partial_tail_offload_covers_smaller_group_blocks():
     """The K3-shaped 900/128/1536 scenario scaled to 12/4/16, with a
     full-attention group whose block (4) is smaller than the lcm (16): the
-    offload must persist every FA block up to the boundary — the normal save
+    offload must persist every FA block up to the boundary - the normal save
     floors to the lcm, so those blocks are otherwise never written and the
     consumer's per-group lookup would miss. The mamba boundary block still
     reads the core-provided CoW target. The 12-token prompt's resend-safe

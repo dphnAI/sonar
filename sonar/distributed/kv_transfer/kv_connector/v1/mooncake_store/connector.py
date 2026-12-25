@@ -164,7 +164,9 @@ class MooncakeStoreConnector(KVConnectorBase_V1, SupportsHMA):
         if not store_group_ids:
             raise ValueError("MooncakeStore requires at least one prefix-cacheable KV cache group")
         pcp = sonar_config.parallel_config.prefill_context_parallel_size
-        hybrid_pcp = len(store_group_ids) > 1 and pcp > 1
+        transfer = sonar_config.kv_transfer_config
+        frontier = transfer is not None and transfer.kv_connector_extra_config.get("frontier_write_through", False)
+        hybrid_pcp = len(store_group_ids) > 1 and pcp > 1 and not frontier
         for group_id in store_group_ids:
             group = kv_cache_config.kv_cache_groups[group_id]
             config = group.manager_config
@@ -270,6 +272,13 @@ class MooncakeStoreConnector(KVConnectorBase_V1, SupportsHMA):
     ):
         assert self.connector_scheduler is not None
         return self.connector_scheduler.update_state_after_alloc(request, blocks, num_external_tokens)
+
+    def get_loaded_kv_cache_group_ids(self, request: Request) -> tuple[int, ...]:
+        assert self.connector_scheduler is not None
+        spec = self.connector_scheduler.load_specs.get(request.request_id)
+        if spec is not None and spec.frontier is not None:
+            return tuple(sorted({group for group, _, _ in spec.frontier.blocks}))
+        return super().get_loaded_kv_cache_group_ids(request)
 
     def bind_kv_cache_manager(self, kv_cache_manager: KVCacheManager) -> None:
         assert self.connector_scheduler is not None

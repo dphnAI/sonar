@@ -11,16 +11,6 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
-from tests.v1.kv_connector.umbp_test_utils import _hybrid_kv_cache_config
-from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
-from tests.v1.kv_connector.unit.utils import (
-    create_model_runner_output,
-    create_request,
-    create_scheduler,
-    create_sonar_config,
-    maybe_update_block_size,
-    set_mtp_config,
-)
 from sonar import LLM, SamplingParams
 from sonar.config import KVTransferConfig
 from sonar.distributed.kv_transfer.kv_connector.factory import KVConnectorFactory
@@ -59,7 +49,13 @@ from sonar.v1.engine.core_client import InprocClient
 from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheConfig, MambaSpec
 from sonar.v1.metrics.cache_hit_source import CacheHitSource
 from sonar.v1.outputs import KVConnectorOutput, KVConnectorWorkerMetadata
+from sonar.v1.request import RequestStatus
+from tests.v1.kv_connector.umbp_test_utils import _hybrid_kv_cache_config
+from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
 from tests.v1.kv_connector.unit.utils import (
+    create_model_runner_output,
+    create_request,
+    create_scheduler,
     create_sonar_config,
     maybe_update_block_size,
     set_mtp_config,
@@ -2262,7 +2258,11 @@ def test_handshake_metadata_reaches_only_its_connector():
         kv_connector_extra_config={"connectors": children},
         kv_role="kv_both",
     )
-    kv_cache_config = KVCacheConfig(num_blocks=0, kv_cache_tensors=[], kv_cache_groups=[])
+    kv_cache_config = KVCacheConfig(
+        num_blocks=0,
+        kv_cache_tensors=[],
+        kv_cache_groups=[],
+    )
     worker = KVConnectorFactory.create_connector(sonar_config, KVConnectorRole.WORKER, kv_cache_config)
     scheduler = KVConnectorFactory.create_connector(sonar_config, KVConnectorRole.SCHEDULER, kv_cache_config)
     assert isinstance(scheduler, MultiConnector)
@@ -2292,7 +2292,11 @@ def test_handshake_metadata_of_subclass_reaches_every_connector():
         kv_connector_extra_config={"connectors": [_handshake_child("store"), _handshake_child("nixl")]},
         kv_role="kv_both",
     )
-    kv_cache_config = KVCacheConfig(num_blocks=0, kv_cache_tensors=[], kv_cache_groups=[])
+    kv_cache_config = KVCacheConfig(
+        num_blocks=0,
+        kv_cache_tensors=[],
+        kv_cache_groups=[],
+    )
     worker = LastHandshakeMultiConnector(sonar_config, KVConnectorRole.WORKER, kv_cache_config)
     scheduler = LastHandshakeMultiConnector(sonar_config, KVConnectorRole.SCHEDULER, kv_cache_config)
 
@@ -2443,7 +2447,7 @@ def test_multi_connector_mixed_hma_disables_hybrid_kv_cache(monkeypatch):
     """When MultiConnector wraps a mix of HMA (NixlConnector) and non-HMA
     (MockConnector) sub-connectors, verify that:
     1. The scheduler's MultiConnector has _all_support_hma == False.
-    2. Sonar auto-disables the hybrid KV cache manager (no preference expressed by user)
+    2. vLLM auto-disables the hybrid KV cache manager (no preference expressed by user)
     """
     from unittest.mock import patch
 

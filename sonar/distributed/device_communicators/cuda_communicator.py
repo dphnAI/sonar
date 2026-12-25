@@ -535,8 +535,8 @@ class CudaCommunicator(DeviceCommunicatorBase):
             return self.symm_mem_gather.all_gather(input_, dim)
         # Route uniform dim-0 all-gathers through NVLS symmetric memory when
         # enabled (mirrors reduce_scatter); otherwise fall back to the
-        # base-class ring all-gather. Sequence parallelism's gather-before-GEMM
-        # uses dim=0 with tp-aligned (uniform) shards.
+        # PyNccl/base-class all-gather. Sequence parallelism's
+        # gather-before-GEMM uses dim=0 with tp-aligned (uniform) shards.
         if dim < 0:
             dim += input_.dim()
         pcie_pull_ar_comm = self.pcie_pull_ar_comm
@@ -544,6 +544,11 @@ class CudaCommunicator(DeviceCommunicatorBase):
             input_size = input_.size()
             output = pcie_pull_ar_comm.all_gather(input_).reshape((self.world_size,) + input_size).movedim(0, dim)
             return output.reshape(input_size[:dim] + (self.world_size * input_size[dim],) + input_size[dim + 1 :])
+        if dim == 0 and should_nccl_symm_mem_ag_rs():
+            return self._all_gather_symm_mem(input_.contiguous())
+        pynccl_comm = self.pynccl_comm
+        if pynccl_comm is None or pynccl_comm.disabled:
+            return super().all_gather(input_, dim)
         # On ROCm, the base-class all_gather (all_gather_into_tensor) is faster
         # than pynccl-based paths for TP forward passes.
         if current_platform.is_rocm():
@@ -551,13 +556,11 @@ class CudaCommunicator(DeviceCommunicatorBase):
             if out is not None:
                 return out
             return super().all_gather(input_, dim)
-
         input_size = input_.size()
         output_size = (input_size[0] * self.world_size,) + input_size[1:]
         output_tensor = torch.empty(output_size, dtype=input_.dtype, device=input_.device)
         pynccl_comm.all_gather(output_tensor, input_.contiguous())
         if dim == 0:
-            # NCCL writes rank shards in the order needed for a dim-0 gather.
             return output_tensor
         output_tensor = output_tensor.reshape((self.world_size,) + input_size)
         output_tensor = output_tensor.movedim(0, dim)

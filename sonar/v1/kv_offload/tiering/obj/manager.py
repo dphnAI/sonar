@@ -54,7 +54,7 @@ NIXL_DONE = "DONE"
 NIXL_DEV_ID: int = 0
 
 # Fields for NIXL OBJ descriptors: (addr, len, dev_id, obj_key).
-# For existence probes addr and len are placeholders — no data is read.
+# For existence probes addr and len are placeholders - no data is read.
 # dev_id=0 is reserved for probes; transfers start from 1.
 _PROBE_ADDR: int = 0
 _PROBE_LEN: int = 1
@@ -252,7 +252,7 @@ class ObjectStoreSecondaryTierManager(DeferredPrimaryRegionSetup):
             logger.info("Object store tier connectivity probe succeeded")
         except Exception as e:
             raise RuntimeError(
-                f"Object store tier connectivity probe failed — {self._connectivity_hint} Error: {e}"
+                f"Object store tier connectivity probe failed - {self._connectivity_hint} Error: {e}"
             ) from e
 
     def _exists(self, obj_key: str) -> bool:

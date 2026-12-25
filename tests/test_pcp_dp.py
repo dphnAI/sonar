@@ -125,7 +125,8 @@ def test_ag_rs_dispatch_and_combine_use_dp_pcp_sizes(monkeypatch, enable_ep):
 
 
 @pytest.mark.parametrize("slots", [[3, 4], [3, 4, -1, -1, -1, -1]])
-def test_decode_cache_write_ignores_dp_padding(monkeypatch, slots):
+@pytest.mark.parametrize("rope_width", [0, 1])
+def test_decode_cache_write_ignores_dp_padding(monkeypatch, slots, rope_width):
     def unexpected_gather():
         pytest.fail("non-partitioned forward must not gather PCP cache inputs")
 
@@ -157,10 +158,11 @@ def test_expanded_slot_mapping_keeps_pcp_prefill_padding(monkeypatch, rope_width
     kv = torch.zeros(3, 2)  # Two decodes followed by one PCP padding row.
     pe = torch.zeros(3, 1, rope_width)
     slots = torch.tensor([3, 4, 8, 3, 4, -1])
-    cache_kv, _, cache_slots = maybe_gather_mla_latent_cache_inputs(
+    cache_kv, cache_pe, cache_slots = maybe_gather_mla_latent_cache_inputs(
         kv, pe, slots, num_decode_tokens=2, pcp_partitioned=True
     )
     assert calls == [1, 1]
     assert cache_kv.shape == (4, 2)
+    assert cache_pe.shape == (4, 1, rope_width)
     assert cache_slots is not None
     assert cache_slots.tolist() == [3, 4, 8, -1]

@@ -141,7 +141,15 @@ class KVConnectorFactory:
         """How the configured connector reaches the device KV cache, from its
         `kv_cache_access` classmethod."""
         connector_cls = cls.get_connector_class(kv_transfer_config)
-        return connector_cls.kv_cache_access(kv_transfer_config)
+        access = connector_cls.kv_cache_access(kv_transfer_config)
+        # Older LMCache releases use CUDA IPC but inherit the in-process default.
+        if (
+            kv_transfer_config.kv_connector == "LMCacheMPConnector"
+            and not kv_transfer_config.kv_connector_module_path
+            and next(c for c in connector_cls.__mro__ if "kv_cache_access" in vars(c)) is KVConnectorBaseType
+        ):
+            access = KVCacheAccess.LEGACY_IPC
+        return access
 
     @classmethod
     def supports_hma_config(cls, kv_transfer_config: "KVTransferConfig") -> bool:

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""EmbeddingCache — named-entry block cache with FIFO eviction.
+"""EmbeddingCache - named-entry block cache with FIFO eviction.
 
 Manages a fixed pool of block IDs keyed by content identity (mm_hash).
 Entries transition through: not-ready → ready (evictable) → pinned.
@@ -293,7 +293,7 @@ class EmbeddingCache:
         """Remove a not-ready in-flight entry, returning its blocks to the pool.
 
         Used when an in-flight fill (e.g. a NIXL READ) fails before the entry
-        is marked ready. Asserts the entry is present and not ready — ready or
+        is marked ready. Asserts the entry is present and not ready - ready or
         pinned entries are reclaimed through eviction/unpin, not discard.
         """
         with self._lock:
@@ -345,7 +345,7 @@ class EmbeddingCache:
         # A reservation acquired while this entry was held counted no missing
         # blocks; restore the charge now that the entry is gone, so a later
         # alloc for the same key consumes it exactly once and a release
-        # returns it — the same contract as `discard` for a failed fill.
+        # returns it - the same contract as `discard` for a failed fill.
         reserved, _ = self._reservations.get(key, (0, 0))
         self._reserved_missing_blocks += reserved
 

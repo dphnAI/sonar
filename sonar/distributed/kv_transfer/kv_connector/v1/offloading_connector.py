@@ -7,6 +7,7 @@ from typing import Any
 import torch
 
 from sonar.config import SonarConfig
+from sonar.config.kv_transfer import KVCacheAccess, KVTransferConfig
 from sonar.distributed.kv_events import KVCacheEventType
 from sonar.distributed.kv_transfer.kv_connector.v1 import (
     KVConnectorBase_V1,

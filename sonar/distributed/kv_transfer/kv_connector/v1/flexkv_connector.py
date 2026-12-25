@@ -20,6 +20,7 @@ from sonar.distributed.kv_transfer.kv_connector.v1.metrics import (
     PromMetric,
     PromMetricT,
 )
+from sonar.distributed.kv_transfer.kv_connector.v1.provider_imports import import_provider
 from sonar.v1.core.sched.output import SchedulerOutput
 from sonar.v1.outputs import KVConnectorOutput
 
@@ -32,13 +33,18 @@ if TYPE_CHECKING:
     from sonar.v1.request import Request
 
 
-def _flexkv_impl_cls() -> Any:
-    """FlexKV's connector implementation class, or None without FlexKV."""
+def _flexkv_impl_cls(*, required: bool = False) -> Any:
+    """FlexKV's connector implementation class, or None for optional probes."""
     try:
-        from flexkv.integration.sonar.sonar_v1_adapter import FlexKVConnectorV1Impl
-    except ImportError:
+        return import_provider("flexkv.integration.vllm.vllm_v1_adapter").FlexKVConnectorV1Impl
+    except ImportError as e:
+        if required:
+            raise ImportError(
+                "FlexKV is not installed. Please install it to use "
+                "FlexKVConnectorV1. See https://github.com/taco-project/FlexKV "
+                "for installation instructions."
+            ) from e
         return None
-    return FlexKVConnectorV1Impl
 
 
 # FlexKV is a distributed KV Store and multi-level cache management system for
@@ -68,7 +74,9 @@ class FlexKVConnectorV1(KVConnectorBase_V1, SupportsHMA):
     """
 
     @classmethod
-    def supports_lookahead_block_hashes(cls, kv_transfer_config: KVTransferConfig) -> bool:
+    def supports_lookahead_block_hashes(
+        cls, kv_transfer_config: KVTransferConfig
+    ) -> bool:
         if (impl := _flexkv_impl_cls()) is None:
             return super().supports_lookahead_block_hashes(kv_transfer_config)
         return impl.supports_lookahead_block_hashes(kv_transfer_config)
@@ -90,16 +98,8 @@ class FlexKVConnectorV1(KVConnectorBase_V1, SupportsHMA):
         kv_cache_config: "KVCacheConfig",
     ):
         super().__init__(sonar_config=sonar_config, role=role, kv_cache_config=kv_cache_config)
-        try:
-            from flexkv.integration.aphrodite.aphrodite_v1_adapter import FlexKVConnectorV1Impl
-        except ImportError as e:
-            raise ImportError(
-                "FlexKV is not installed. Please install it to use "
-                "FlexKVConnectorV1. See https://github.com/taco-project/FlexKV "
-                "for installation instructions."
-            ) from e
-
-        self._flexkv_connector = FlexKVConnectorV1Impl(sonar_config, role, kv_cache_config)
+        impl = _flexkv_impl_cls(required=True)
+        self._flexkv_connector = impl(sonar_config, role, kv_cache_config)
 
     def shutdown(self):
         self._flexkv_connector.shutdown()
@@ -212,7 +212,9 @@ class FlexKVConnectorV1(KVConnectorBase_V1, SupportsHMA):
         """
         return self._flexkv_connector.get_finished(finished_req_ids)
 
-    def get_transfer_results(self, finished_req_ids: set[str]) -> KVConnectorTransferResults:
+    def get_transfer_results(
+        self, finished_req_ids: set[str]
+    ) -> KVConnectorTransferResults:
         """Report the loads FlexKV found failed, as received and failed.
 
         FlexKV sees a load fail on the scheduler side and passes it to the
@@ -273,7 +275,9 @@ class FlexKVConnectorV1(KVConnectorBase_V1, SupportsHMA):
         super().bind_kv_cache_manager(kv_cache_manager)
         self._flexkv_connector.bind_kv_cache_manager(kv_cache_manager)
 
-    def update_state_after_alloc(self, request: "Request", blocks: "KVCacheBlocks", num_external_tokens: int):
+    def update_state_after_alloc(
+        self, request: "Request", blocks: "KVCacheBlocks", num_external_tokens: int
+    ):
         """Update KVConnector state after block allocation."""
         self._flexkv_connector.update_state_after_alloc(request, blocks, num_external_tokens)
 
@@ -281,7 +285,9 @@ class FlexKVConnectorV1(KVConnectorBase_V1, SupportsHMA):
         """Start FlexKV's prefetch of the request while it waits."""
         self._flexkv_connector.on_new_request(request)
 
-    def build_connector_meta(self, scheduler_output: SchedulerOutput) -> KVConnectorMetadata:
+    def build_connector_meta(
+        self, scheduler_output: SchedulerOutput
+    ) -> KVConnectorMetadata:
         """Build the connector metadata for this step.
 
         This function should NOT modify fields in the scheduler_output.
@@ -340,10 +346,10 @@ class FlexKVConnectorV1(KVConnectorBase_V1, SupportsHMA):
 
     def has_pending_block_frees(self) -> bool:
         """Whether a FlexKV PUT will soon free a finished request's blocks,
-        which Sonar can wait for instead of preempting a request."""
+        which vLLM can wait for instead of preempting a request."""
         return self._flexkv_connector.has_pending_block_frees()
 
-    def take_events(self) -> Iterable["KVCacheEvent"]:
+    def take_events(self) -> Iterable["KVCacheEventType"]:
         """Collect buffered KV cache events.
 
         Returns:
@@ -357,7 +363,9 @@ class FlexKVConnectorV1(KVConnectorBase_V1, SupportsHMA):
         return self._flexkv_connector.get_kv_connector_stats()
 
     @classmethod
-    def build_kv_connector_stats(cls, data: dict[str, Any] | None = None) -> KVConnectorStats | None:
+    def build_kv_connector_stats(
+        cls, data: dict[str, Any] | None = None
+    ) -> KVConnectorStats | None:
         """FlexKV's stats, rebuilt in the process that logs them."""
         if (impl := _flexkv_impl_cls()) is None:
             return super().build_kv_connector_stats(data)
@@ -372,8 +380,12 @@ class FlexKVConnectorV1(KVConnectorBase_V1, SupportsHMA):
         per_engine_labelvalues: dict[int, list[object]],
     ) -> KVConnectorPromMetrics | None:
         if (impl := _flexkv_impl_cls()) is None:
-            return super().build_prom_metrics(sonar_config, metric_types, labelnames, per_engine_labelvalues)
-        return impl.build_prom_metrics(sonar_config, metric_types, labelnames, per_engine_labelvalues)
+            return super().build_prom_metrics(
+                sonar_config, metric_types, labelnames, per_engine_labelvalues
+            )
+        return impl.build_prom_metrics(
+            sonar_config, metric_types, labelnames, per_engine_labelvalues
+        )
 
     def get_block_ids_with_load_errors(self) -> set[int]:
         """Get the block ids that have failed to load."""

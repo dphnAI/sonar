@@ -25,6 +25,7 @@ if TYPE_CHECKING:
 from sonar.config.weight_transfer import WeightTransferConfig
 from sonar.distributed.weight_transfer.base import (
     ParamMeta,
+    SonarWeightSyncClient,
     TrainerInitInfo,
     TrainerWeightTransferEngine,
     WeightSource,
@@ -457,7 +458,7 @@ class SparseNCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[SparseNC
             )
 
             # update_weights (workers receive) must run concurrently with the
-            # trainer-side broadcasts — both rendezvous inside the same NCCL calls.
+            # trainer-side broadcasts - both rendezvous inside the same NCCL calls.
             executor = ThreadPoolExecutor(max_workers=1)
             try:
                 future = executor.submit(self.client.update_weights, asdict(update_info))

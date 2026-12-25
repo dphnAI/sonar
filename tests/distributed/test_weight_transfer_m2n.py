@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Unit tests for the NCCL M2N weight transfer backend.
 
-These cover how a transfer is *described* — layout encoding, whole-plan
+These cover how a transfer is *described* - layout encoding, whole-plan
 validation, and the Sonar-owned source contract. The transfer itself needs the
 M2N runtime and multiple GPUs, so it is exercised separately.
 """
@@ -724,7 +724,7 @@ class TestWireTypes:
 
     def test_destination_mesh_must_cover_the_workers(self):
         """The trainer declares the inference mesh, so one that does not cover
-        the workers is a config error — and it has to fail the init RPC, since
+        the workers is a config error - and it has to fail the init RPC, since
         a mismatched mesh would otherwise surface as a hung collective."""
         with pytest.raises(ValueError, match="dst_mesh_dims"):
             self._init_info(dst_mesh_dims=[3, 1])  # 3 != the 2 workers
@@ -1896,7 +1896,7 @@ class _LLMTrainer:
         from transformers import AutoModelForCausalLM
 
         from sonar.distributed.weight_transfer import (
-            RaySONARWeightSyncClient,
+            RaySonarWeightSyncClient,
             m2n_trainer,
         )
 
@@ -1914,7 +1914,7 @@ class _LLMTrainer:
                 owned = set(self.owned_names(rank))
                 yield from ((name, tensor) for name, tensor in module_source.iter_local() if name in owned)
 
-        class Client(RaySONARWeightSyncClient):
+        class Client(RaySonarWeightSyncClient):
             def init_weight_transfer_engine(self, init_info):
                 if failure == "init":
                     # A valid but mismatched UID fails data-plane agreement.

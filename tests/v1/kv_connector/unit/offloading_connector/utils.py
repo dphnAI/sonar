@@ -9,13 +9,6 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
-from tests.v1.core.utils import uniform_spec
-from tests.v1.kv_connector.unit.utils import (
-    EOS_TOKEN_ID,
-    as_single_stage,
-    create_model_runner_output,
-    create_sonar_config,
-)
 from sonar import SamplingParams
 from sonar.config import (
     KVEventsConfig,
@@ -84,8 +77,11 @@ from sonar.v1.kv_offload.cpu.shared_offload_region import (
 from sonar.v1.kv_offload.tiering.spec import TieringOffloadingSpec
 from sonar.v1.request import Request
 from sonar.v1.structured_output import StructuredOutputManager
+from sonar.v1.worker.utils import allocate_kv_cache
+from tests.v1.core.utils import uniform_spec
 from tests.v1.kv_connector.unit.utils import (
     EOS_TOKEN_ID,
+    as_single_stage,
     create_model_runner_output,
     create_sonar_config,
 )
@@ -420,7 +416,7 @@ class RequestRunner:
         sonar_config.cache_config.num_gpu_blocks = num_gpu_blocks
         self.num_kv_groups = len(kv_cache_config.kv_cache_groups)
 
-        scheduler_block_size, tokens_per_hash = resolve_kv_cache_block_sizes(kv_cache_config, sonar_config)
+        scheduler_block_size, hash_block_size = resolve_kv_cache_block_sizes(kv_cache_config, sonar_config)
 
         scheduler_cls = AsyncScheduler if async_scheduling else Scheduler
         self.scheduler = scheduler_cls(
@@ -429,7 +425,7 @@ class RequestRunner:
             collect_stats=True,
             structured_output_manager=StructuredOutputManager(sonar_config),
             block_size=scheduler_block_size,
-            hash_block_size=tokens_per_hash,
+            hash_block_size=hash_block_size,
         )
 
         self.worker_connector = OffloadingConnector(sonar_config, KVConnectorRole.WORKER, kv_cache_config)

@@ -25,7 +25,7 @@ import queue
 import threading
 import time
 from collections import defaultdict
-from concurrent.futures import Future
+from concurrent.futures import CancelledError, Future
 from typing import Any, Self
 from unittest.mock import MagicMock, patch
 
@@ -808,8 +808,9 @@ class TestPushWriterStartLoadKv:
 
 
 # The P→D handshake must run on the base worker's background executor, never
-# blocking the writer thread. These tests call the real implementation because
-# the stub overrides it for the matching tests.
+# blocking the writer thread: ``_do_start_push_kv`` defers the WRITE until the
+# handshake resolves, then re-drives via ``_deferred_push_inbox``. These call
+# the *real* ``_do_start_push_kv`` (the stub overrides it for matching tests).
 def _real_do_start_push_kv(w, *args):
     return NixlPushConnectorWorker._start_push_kv(w, *args)
 
@@ -830,36 +831,37 @@ def test_do_start_push_kv_defers_then_writes_when_handshake_ready(
     fut: Future = Future()
     monkeypatch.setattr(w, "_ensure_handshake", lambda *a, **k: fut)
 
-    registration = _registration_data("req-handshake", decode_engine_id="decode-engine")
-    _real_do_start_push_kv(w, "req-handshake", ([1, 2, 3],), registration)
+    rd = _registration_data("req-hs", decode_engine_id="decode-engine")
+    _real_do_start_push_kv(w, "req-hs", ([1, 2, 3],), rd)
 
+    # Handshake pending -> nothing issued, nothing queued, no wake.
     assert xfer_calls == []
     assert w._deferred_push_inbox.qsize() == 0
     assert not w._push_writer_wake.is_set()
 
+    # Handshake completes: request re-queued for the writer, wake set, but no
+    # *direct* WRITE from the callback (wrong thread for NIXL ops).
     fut.set_result(({(0, 0): "agent"}, 0.0))
     assert xfer_calls == []
     assert w._push_writer_wake.is_set()
-    request_id, blocks, replay_registration = w._deferred_push_inbox.get_nowait()
-    assert (request_id, blocks, replay_registration) == (
-        "req-handshake",
-        ([1, 2, 3],),
-        registration,
-    )
+    rid, blocks, reg = w._deferred_push_inbox.get_nowait()
+    assert (rid, blocks, reg) == ("req-hs", ([1, 2, 3],), rd)
 
     # Re-drive on the writer with the handshake now ready -> WRITE issued.
     monkeypatch.setattr(w, "_ensure_handshake", lambda *a, **k: None)
     _real_do_start_push_kv(w, rid, blocks, reg)
     assert len(xfer_calls) == 1
-    assert xfer_calls[0]["req_id"] == "req-handshake"
+    assert xfer_calls[0]["req_id"] == "req-hs"
     meta = xfer_calls[0]["meta"]
     assert meta.remote is not None
     assert meta.remote.engine_id == "decode-engine"
-    assert meta.remote.request_id == "req-handshake"
+    # RemoteMeta.request_id is D's request id from the registration.
+    assert meta.remote.request_id == "req-hs"
 
 
+@pytest.mark.parametrize("cancelled", [False, True])
 def test_do_start_push_kv_drops_request_on_handshake_failure(
-    monkeypatch: pytest.MonkeyPatch,
+    monkeypatch: pytest.MonkeyPatch, cancelled: bool,
 ):
     """Handshake raises: the request is dropped (not re-queued, no WRITE) and
     the failure is logged. Blocks are reclaimed by the lease/watchdog, matching
@@ -874,18 +876,17 @@ def test_do_start_push_kv_drops_request_on_handshake_failure(
     fut: Future = Future()
     monkeypatch.setattr(w, "_ensure_handshake", lambda *a, **k: fut)
 
-    _real_do_start_push_kv(
-        w,
-        "req-failure",
-        ([9],),
-        _registration_data("req-failure"),
-    )
-    fut.set_exception(RuntimeError("handshake failed"))
+    _real_do_start_push_kv(w, "req-fail", ([9],), _registration_data("req-fail"))
+    if cancelled:
+        assert fut.cancel()
+    else:
+        fut.set_exception(RuntimeError("handshake boom"))
 
     assert w._deferred_push_inbox.qsize() == 0
     assert xfer_calls == []
     assert len(failures) == 1
     assert failures[0]["failure_type"] == "push_handshake_failed"
+    assert isinstance(failures[0]["error"], CancelledError if cancelled else RuntimeError)
     # The handshake metric is counted once by _ensure_handshake's own
     # callback (stubbed out here); the push side must not double-record it.
     assert w.xfer_stats.data["num_failed_handshakes"] == []
@@ -1151,7 +1152,7 @@ class TestPushWriterNotifs:
         w.transfer_topo = MagicMock()
         w.nixl_wrapper = MagicMock()
         w.xfer_stats = MagicMock()
-        w._log_failure = MagicMock()  # type: ignore[method-assign]
+        w._log_failure = MagicMock()
         w._invalid_block_ids = queue.Queue()
         w._pending_recv_notifs = {}
         w._expired_send_reqs = set()
@@ -1723,7 +1724,9 @@ class TestPushPipelineParallel:
 
 class TestPushWriterMlaReplication:
     """MLA latent KV is replicated across D's TP ranks, so when D_TP > P_TP
-    the producer must WRITE the latent into every D rank it handshook."""
+    (`tp_ratio < 0`) the producer must *WRITE* the latent into every D rank
+    it handshook -- not write one and merely notify the rest, which would
+    leave the un-written ranks decoding against stale KV."""
 
     @staticmethod
     def _mla_worker_writing_to(d_ranks):
@@ -1784,8 +1787,12 @@ class TestPushWriterMlaReplication:
 
         w._xfer_blocks_for_req(req_id="p-req", meta=self._req(engine_id))
 
+        # Every handshook D rank must receive a real WRITE of the latent...
         assert sorted(written) == [0, 1]
+        # ...and no rank may be fobbed off with a bare completion notif.
         assert w.nixl_wrapper.send_notif.call_count == 0
+        # All of the request's WRITE handles must be tracked together, so the
+        # engine thread never sees a partial set and double-frees the request.
         assert sorted(w._sending_transfers["p-req"]) == [1000, 1001]
 
     def test_replica_rank_with_nothing_to_write_finishes_at_once(self):

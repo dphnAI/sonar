@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 #
-# Adapted from https://github.com/vllm-project/vllm-ascend
+# Adapted from vllm-project/vllm-ascend
 # (vllm_ascend/distributed/kv_transfer/kv_pool/ascend_store/).
 """Store keys and tensor layouts for MooncakeStoreConnector."""
 
@@ -178,6 +178,22 @@ def _object_order(
         raise ValueError("No KV cache for some Store layer ranges")
     order = sorted(range(num_caches), key=lambda index: slots[index])
     return [(index, slots[index][0]) for index in order]
+
+
+def component_views(components: Sequence[torch.Tensor], num_blocks: int) -> list[torch.Tensor]:
+    """Keep gaps between kernel blocks out of a component's payload."""
+    views: list[torch.Tensor] = []
+    for component in components:
+        if not component.numel():
+            continue
+        if component.shape[0] != num_blocks and not component.is_contiguous():
+            # Another component can occupy the gaps between kernel blocks.
+            views.extend(group_kernel_blocks(component, num_blocks).unbind(1))
+        else:
+            views.append(component)
+    if not views:
+        raise ValueError("Expected at least one non-empty KV cache component")
+    return views
 
 
 def _layer_block_segments(cache: torch.Tensor, num_blocks: int) -> list[tuple[int, int, int]]:

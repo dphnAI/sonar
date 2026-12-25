@@ -20,7 +20,8 @@
 #   SD_MODEL            - drafter model path
 #   MODEL_NAME          - target model (default: meta-llama/Llama-3.1-8B-Instruct)
 #   NUM_SPEC_TOKENS     - number of speculative tokens (default: 3)
-#   GPU_MEMORY_UTILIZATION - (default: 0.7)
+#   GPU_MEMORY_UTILIZATION - used when KV_CACHE_MEMORY_BYTES is unset (default: 0.7)
+#   KV_CACHE_MEMORY_BYTES - optional KV cache size per server
 #   ATTENTION_BACKEND   - attention backend to use
 #                         Default: TRITON_ATTN on ROCm, FLASH_ATTN on NVIDIA
 #                         ROCm options: TRITON_ATTN, ROCM_ATTN, ROCM_AITER_FA,
@@ -230,6 +231,7 @@ run_test_for_device() {
   echo "SD model:           ${SD_MODEL}"
   echo "Spec tokens:        ${NUM_SPEC_TOKENS}"
   echo "KV buffer device:   ${kv_device}"
+  echo "KV cache memory:    ${KV_CACHE_MEMORY_BYTES:-auto-sized}"
   echo "Attention backend:  ${ATTENTION_BACKEND}"
   echo "GPU platform:       ${GPU_PLATFORM}"
   echo "Server host:        ${SERVER_HOST}"

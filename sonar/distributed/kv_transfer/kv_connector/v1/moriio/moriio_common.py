@@ -79,7 +79,7 @@ class WriteTask:
     local_block_ids: BlockIds
     remote_block_ids_hint: BlockIds | None
     layer_name: str
-    event: torch.Event
+    event: torch.cuda.Event
     remote_notify_port: int
     remote_ip: str
     remote_tp_size: int | None = None

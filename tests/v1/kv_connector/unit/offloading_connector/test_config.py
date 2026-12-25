@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-"""Tests for translating Sonar cache metadata to native offloading config."""
+"""Tests for translating vLLM cache metadata to native offloading config."""
 
 from dataclasses import replace
 from typing import Any, cast
@@ -9,17 +9,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 
-from tests.v1.kv_connector.unit.offloading_connector.utils import (
-    MockOffloadingSpec,
-    make_kv_cache_group,
-    make_kv_cache_group_from_specs,
-)
-from tests.v1.kv_connector.unit.utils import (
-    as_pipeline_stage,
-    as_single_stage,
-    create_sonar_config,
-    make_stage_configs,
-)
 from sonar.config import AuxOutputConfig, KVTransferConfig, ParallelConfig, SonarConfig
 from sonar.distributed.aux_output_connector.connector import retained_objects
 from sonar.distributed.kv_transfer.kv_connector.v1 import KVConnectorRole
@@ -60,7 +49,17 @@ from sonar.v1.kv_offload.file_mapper import FileMapper
 from sonar.v1.kv_offload.fs.spec import FSOffloadingSpec
 from sonar.v1.kv_offload.fs.worker import FSOffloadingWorker
 from sonar.v1.kv_offload.tiering.spec import TieringOffloadingSpec
-from tests.v1.kv_connector.unit.offloading_connector.utils import MockOffloadingSpec
+from tests.v1.kv_connector.unit.offloading_connector.utils import (
+    MockOffloadingSpec,
+    make_kv_cache_group,
+    make_kv_cache_group_from_specs,
+)
+from tests.v1.kv_connector.unit.utils import (
+    as_pipeline_stage,
+    as_single_stage,
+    create_sonar_config,
+    make_stage_configs,
+)
 
 
 def _make_sonar_config(
@@ -267,9 +266,7 @@ def _parallelism_agnostic(
     *,
     canonical: bool = False,
 ) -> bool:
-    config = _make_sonar_config(
-        extra_config={"canonical_layout": True} if canonical else None,
-    )
+    config = _make_sonar_config(extra_config={"canonical_layout": True} if canonical else None)
     kv_cache_config = KVCacheConfig(
         num_blocks=0,
         kv_cache_tensors=[],
@@ -327,7 +324,7 @@ def _swa_group(layer_names: list[str], spec: KVCacheSpec, sliding_window: int = 
 def _make_swa_mla_kv_cache_config(
     num_blocks: int = 4,
 ) -> KVCacheConfig:
-    """Single sliding-window MLA group — DSV4 sliding-window layers."""
+    """Single sliding-window MLA group - DSV4 sliding-window layers."""
     spec = _mla_spec()
     return KVCacheConfig(
         num_blocks=num_blocks,
@@ -1256,7 +1253,7 @@ def test_uncertifiable_canonical_layout_resets_replication(
 def test_canonical_layout_certifies_v2_model_runner():
     """Canonical bytes are certified per layer against live tensor strides at
     registration, so the static gate must not depend on the model-runner
-    version — the v2 runner is the case the canonical layout exists for."""
+    version - the v2 runner is the case the canonical layout exists for."""
     groups = _groups(_full_attention_spec())
     assert _parallelism_agnostic(groups, canonical=True)
 

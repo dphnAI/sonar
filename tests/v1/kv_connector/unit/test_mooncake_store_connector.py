@@ -57,6 +57,11 @@ from sonar.v1.kv_cache_interface import (
 from sonar.v1.metrics.cache_hit_source import CacheHitSource
 from sonar.v1.outputs import KVConnectorOutput, ModelRunnerOutput
 from sonar.v1.request import Request, RequestStatus
+from tests.v1.kv_connector.unit.offloading_connector.utils import (
+    circular_buffer_layer,
+    make_kv_cache_group,
+    mamba_layer,
+)
 from tests.v1.kv_connector.unit.test_multi_connector import _lookahead_connector_config
 
 from .utils import (
@@ -95,7 +100,7 @@ def test_store_tp_does_not_override_backend_kv_cache_layout(extra_config):
 
 
 def _make_kv_cache_config() -> KVCacheConfig:
-    """Single-group full-attention KVCacheConfig — enough for the connector
+    """Single-group full-attention KVCacheConfig - enough for the connector
     constructor's validate() pass."""
     spec = AttentionSpec(block_size=16, num_kv_heads=8, head_size=64, dtype=None)
     kv_cache_config = KVCacheConfig(
@@ -313,7 +318,7 @@ def test_scheduler_reports_mooncake_cache_source():
     # Mooncake Store is an external cache service. Its internal memory and
     # local-storage policy is intentionally hidden behind that stable label.
     assert connector.get_external_cache_hit_sources(
-        None,
+        None,  # type: ignore[arg-type]
         32,
     ) == {CacheHitSource.EXTERNAL_UNSPECIFIED: 32}
 
@@ -637,7 +642,7 @@ def test_store_events_persist_across_polls():
 
 
 # ============================================================
-# reset_cache() — RL hard-reset path via typed LookupKey protocol
+# reset_cache() - RL hard-reset path via typed LookupKey protocol
 # ============================================================
 
 
@@ -1697,3 +1702,46 @@ def test_reset_running_requests_resumes_in_reporting_step():
     assert isinstance(resumed.kv_connector_metadata, MooncakeStoreConnectorMetadata)
     (meta,) = resumed.kv_connector_metadata.requests
     assert meta.can_save
+
+
+@pytest.mark.cpu_test
+@pytest.mark.parametrize(
+    "extra_config,message",
+    [
+        ({"frontier_write_through": True}, "requires mamba_frontier_checkpoint"),
+        ({"unit_policy_url": "http://localhost:9000"}, "custom Mooncake policy provider"),
+    ],
+)
+def test_rejects_invalid_flashstates_host_tier(extra_config, message):
+    config = create_sonar_config(
+        kv_connector="MooncakeStoreConnector",
+        kv_role="kv_both",
+        kv_connector_extra_config=extra_config,
+    )
+    with pytest.raises(ValueError, match=message):
+        mooncake_store_connector.MooncakeStoreConnector(config, KVConnectorRole.SCHEDULER, _make_kv_cache_config())
+
+
+@pytest.mark.cpu_test
+@pytest.mark.parametrize(
+    "extra_config,external_dp,message",
+    [
+        ({"load_async": False}, False, "requires load_async"),
+        ({"lookup_async": False}, False, "requires lookup_async"),
+        ({"save_decode_cache": True}, False, "replaces save_decode_cache"),
+        ({}, True, "does not support external_launcher with data parallelism"),
+    ],
+)
+def test_frontier_requires_async_engine_local_transfers(extra_config, external_dp, message):
+    config = create_sonar_config(
+        kv_connector="MooncakeStoreConnector",
+        kv_role="kv_both",
+        kv_connector_extra_config={"frontier_write_through": True, **extra_config},
+    )
+    config.cache_config.mamba_frontier_checkpoint = True
+    if external_dp:
+        config.parallel_config.distributed_executor_backend = "external_launcher"
+        config.parallel_config.data_parallel_size = 2
+        config.parallel_config.world_size *= 2
+    with pytest.raises(ValueError, match=message):
+        mooncake_store_connector.MooncakeStoreConnector(config, KVConnectorRole.SCHEDULER, _make_kv_cache_config())

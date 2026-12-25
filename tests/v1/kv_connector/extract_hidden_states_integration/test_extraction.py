@@ -24,7 +24,6 @@ from sonar.distributed.kv_transfer.kv_connector.v1 import (
 )
 from sonar.inputs import TextPrompt
 from sonar.platforms import current_platform
-from tests.utils import create_new_process_for_each_test, multi_gpu_test
 
 
 def get_and_check_output(output, expected_shape):

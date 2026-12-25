@@ -1030,7 +1030,7 @@ def test_arena_dtype_roundtrip(dtype):
 
 
 def test_arena_slot_lifecycle():
-    """A slot must not be reusable until EVERY reader has released it —
+    """A slot must not be reusable until EVERY reader has released it -
     the writer overwriting a slot a reader still consumes would corrupt data.
     Release is tied to the returned tensor's storage lifetime (`get_tensor`):
     a reader that still holds its view keeps the slot reserved even across

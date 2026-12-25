@@ -336,7 +336,7 @@ class TrainerInitInfo:
     """Base trainer-side init info: which trainer rank drives the transfer.
 
     `rank` is this trainer process's rank, provided **explicitly** by the
-    caller — the engine does not read it from a global process group, which is
+    caller - the engine does not read it from a global process group, which is
     ambiguous once several groups (FSDP / TP / PP / EP) exist. Rank 0 is always
     the sender: only it opens the endpoint and drives the inference-side RPCs,
     while every rank still runs the trainer-side collectives. Backend subclasses
@@ -604,7 +604,7 @@ class SonarWeightSyncClient(Protocol):
     protocol stays a flat surface that any wrapper can implement.
 
     The protocol is structural (PEP 544), so user implementations need only
-    define these methods — no import or subclassing required.
+    define these methods - no import or subclassing required.
     """
 
     def init_weight_transfer_engine(self, init_info: dict[str, Any]) -> None: ...

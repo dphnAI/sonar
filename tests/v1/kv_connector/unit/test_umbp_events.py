@@ -45,14 +45,6 @@ from sonar.platforms import current_platform
 from sonar.v1.core.kv_cache_utils import (
     maybe_convert_block_hash,
 )
-from tests.v1.kv_connector.umbp_test_utils import (
-    _kv_cache_config,
-    _SchedulerHandle,
-    _sonar_config,
-    _WorkerHandle,
-    make_request,
-    make_scheduler_output,
-)
 
 mori_available = importlib.util.find_spec("mori") is not None
 

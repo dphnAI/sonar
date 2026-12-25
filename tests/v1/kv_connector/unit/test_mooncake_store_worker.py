@@ -22,24 +22,6 @@ import pytest
 import torch
 from transformers import OPTConfig
 
-from tests.v1.attention.utils import dense_kv_cache_views
-from tests.v1.core.utils import create_requests, create_scheduler, mock_kv
-from tests.v1.kv_connector.unit.offloading_connector.utils import (
-    circular_buffer_layer,
-    make_kv_cache_group,
-    make_kv_cache_group_from_specs,
-    mamba_layer,
-    sliding_window_layer,
-)
-from tests.v1.kv_connector.unit.test_mooncake_store_connector import _make_block_stored
-from tests.v1.kv_connector.unit.test_mooncake_store_layout import _rank_local_layout
-from tests.v1.kv_connector.unit.utils import (
-    as_pipeline_stage,
-    as_single_stage,
-    create_model_runner_output,
-    create_sonar_config,
-    gdn_spec,
-)
 from sonar.distributed import mooncake_store
 from sonar.distributed.kv_events import KVEventAggregator
 from sonar.distributed.kv_transfer.kv_connector.utils import KVOutputAggregator
@@ -96,6 +78,24 @@ from sonar.v1.kv_cache_interface import (
 )
 from sonar.v1.kv_cache_layout import KVCacheLayout
 from sonar.v1.request import Request, RequestStatus
+from tests.v1.attention.utils import dense_kv_cache_views
+from tests.v1.core.utils import create_requests, create_scheduler, mock_kv
+from tests.v1.kv_connector.unit.offloading_connector.utils import (
+    circular_buffer_layer,
+    make_kv_cache_group,
+    make_kv_cache_group_from_specs,
+    mamba_layer,
+    sliding_window_layer,
+)
+from tests.v1.kv_connector.unit.test_mooncake_store_connector import _make_block_stored
+from tests.v1.kv_connector.unit.test_mooncake_store_layout import _rank_local_layout
+from tests.v1.kv_connector.unit.utils import (
+    as_pipeline_stage,
+    as_single_stage,
+    create_model_runner_output,
+    create_sonar_config,
+    gdn_spec,
+)
 
 
 def _hashes(*raw: bytes) -> list[BlockHash]:
@@ -1623,7 +1623,7 @@ def test_block_aligned_snapshot_offload_uses_provided_block():
     store.batch_put_from_multi_buffers.side_effect = lambda keys, *a: [256] * len(keys)
     thread = _make_partial_tail_send_thread(store)
 
-    hs = [bytes([i + 1]) * 4 for i in range(8)]  # 8 hash units = 32 tokens
+    hs = [bytes([i + 1]) * 4 for i in range(8)]
     req = ReqMeta(
         req_id="req-a",
         token_len_chunk=0,
@@ -1636,7 +1636,7 @@ def test_block_aligned_snapshot_offload_uses_provided_block():
 
     keys, addrs, _sizes, _ = store.batch_put_from_multi_buffers.call_args.args
     # boundary 32 is block-aligned for the mamba group (block 16): one key,
-    # keyed by hs[32 // 4 - 1], read from the handed-off block 7 — not from
+    # keyed by hs[32 // 4 - 1], read from the handed-off block 7 - not from
     # block_ids[1] and with no FA gap coverage.
     assert keys == [thread.token_databases[1].store_layout.key_for(0, BlockHash(hs[7]))]
     assert addrs == [[_ADDR1 + 7 * 256]]
@@ -2497,7 +2497,7 @@ def test_store_sending_thread_group_ids_share_across_kv_cache_groups():
         [_ADDR2 + 4 * 256],
     ]
     assert sizes == [[256], [256], [256], [256]]
-    # Different Sonar KV cache groups for the same prefix chunk share the
+    # Different vLLM KV cache groups for the same prefix chunk share the
     # same Mooncake lifecycle group id.
     assert config.group_ids == [
         "sonar-mooncake-store:test-model@6130",
@@ -3149,7 +3149,11 @@ def test_hybrid_gdn_workers_share_group_aware_store_tp_namespace(tmp_path, monke
 
     workers = []
     for tp_size, tp_rank in ((2, 0), (4, 1)):
-        _patch_worker_runtime(monkeypatch, tp_size=tp_size, tp_rank=tp_rank)
+        _patch_worker_runtime(
+            monkeypatch,
+            tp_size=tp_size,
+            tp_rank=tp_rank,
+        )
         config = _make_sonar_config(
             extra_config={"store_tp_size": 4},
             tensor_parallel_size=tp_size,
@@ -3838,9 +3842,7 @@ def test_requester_worker_init_builds_replicate_config_for_preferred_segment(
 
 
 def test_worker_scales_uniform_attention_group_under_dcp(tmp_path, monkeypatch):
-    from sonar.v1.kv_cache_interface import (
-        KVCacheConfig,
-    )
+    from sonar.v1.kv_cache_interface import KVCacheConfig
 
     store = MagicMock()
     store.setup.return_value = 0
@@ -4109,7 +4111,7 @@ def test_requester_worker_group_semantics_string_true_enables(
 
 
 def test_store_sending_thread_clamps_token_len_to_lcm():
-    """Partial chunks past the last lcm boundary aren't stored — cache hits
+    """Partial chunks past the last lcm boundary aren't stored - cache hits
     are always lcm-aligned (mirrors HybridKVCacheCoordinator)."""
     store = MagicMock()
     store.batch_is_exist.return_value = [0, 0]
@@ -4334,7 +4336,7 @@ def test_store_sending_thread_skips_when_token_len_below_lcm():
 
 def test_store_sending_thread_only_stores_swa_blocks_in_window():
     """For SWA groups, only blocks within `sliding_window` of an
-    lcm-aligned boundary are stored — a block outside every such window
+    lcm-aligned boundary are stored - a block outside every such window
     can never participate in any future hit (mirrors recv-side masking).
 
     Setup: full-attn (block_size=32) + SWA (block_size=8, sliding_window=8)
@@ -4407,7 +4409,7 @@ def test_store_sending_thread_only_stores_swa_blocks_in_window():
     # Full-attn: 2 blocks (chunks ending at 32 and 64).
     assert len(full_keys) == 2
     # SWA: only the two blocks ending at lcm boundaries (32 and 64), i.e.
-    # blocks covering tokens [24,32) and [56,64) — hashes hs[3] and hs[7].
+    # blocks covering tokens [24,32) and [56,64) - hashes hs[3] and hs[7].
     assert len(swa_keys) == 2
     swa_hashes = {k.rsplit("@", 1)[-1] for k in swa_keys}
     assert swa_hashes == {hs[3].hex(), hs[7].hex()}
@@ -4709,6 +4711,7 @@ def _make_bare_worker(
     worker.cache_config = MagicMock()
     worker.cache_config.num_gpu_blocks = num_gpu_blocks
     worker.store = MagicMock()
+    worker.frontier_store = None
     worker.store_service = mooncake_store_worker.MooncakeStoreService(worker.store)
     worker.store.register_buffer.return_value = 0
     worker.kv_role = kv_role
@@ -5172,9 +5175,7 @@ def test_lookup_rejects_boundary_missing_one_mamba_shard():
         make_kv_cache_group(["l1"], mamba),
     ]
     worker.coord = mooncake_store_worker.MooncakeStoreCoordinator(
-        worker._kv_cache_groups,
-        scheduler_block_size=16,
-        hash_block_size=16,
+        worker._kv_cache_groups, scheduler_block_size=16, hash_block_size=16
     )
     _rebuild_token_dbs(worker)
 
@@ -5548,10 +5549,9 @@ def test_lookup_applies_swa_mask_before_accessing_hashes():
 
     worker.lookup(96, block_hashes)
 
-    # Full-attention chunks (compact hashes at 3, 7, 11) plus only the
-    # reachable SWA boundary tails (chunks 3, 7, 11) are hash-accessed. Every
-    # masked SWA chunk in between is skipped before both the hash access and
-    # key build.
+    # Full-attention chunks (compact hashes at 3, 7, 11) plus only the reachable
+    # SWA boundary tails (chunks 3, 7, 11) are hash-accessed. Every masked SWA
+    # chunk in between is skipped before both the hash access and key build.
     assert accessed_before_rpc == [3, 7, 11, 3, 7, 11]
 
 
@@ -6328,12 +6328,12 @@ def test_topology_embedded_cpu_only(tmp_path, monkeypatch):
         "10.0.0.7:50051",
     )
     assert store.setup.call_args.kwargs == {}
-    # No preferred_segment — ReplicateConfig is default-constructed (so the
+    # No preferred_segment - ReplicateConfig is default-constructed (so the
     # preferred_segment field keeps its default value).
     assert w.preferred_segment is None
     assert isinstance(w.store_replicate_config, fake_replicate_config_cls)
     assert w.store_replicate_config.preferred_segment == ""
-    # No disk budget — enable_offload was absent (defaults to False).
+    # No disk budget - enable_offload was absent (defaults to False).
     assert w.disk_offload_buffer_budget_bytes is None
 
 

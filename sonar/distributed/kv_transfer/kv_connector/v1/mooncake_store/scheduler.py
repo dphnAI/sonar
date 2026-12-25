@@ -30,7 +30,6 @@ from sonar.distributed.kv_transfer.kv_connector.v1.mooncake_store.worker import 
 from sonar.logger import init_logger
 from sonar.utils.math_utils import cdiv
 from sonar.v1.attention.backends.utils import NULL_BLOCK_ID
-from sonar.v1.core.block_pool import BlockPool
 from sonar.v1.core.hybrid_checkpoint.frontier import FrontierIndex
 from sonar.v1.core.hybrid_checkpoint.keys import frontier_key
 from sonar.v1.core.kv_cache_manager import KVCacheBlocks, KVCacheManager
@@ -130,14 +129,12 @@ class MooncakeStoreScheduler:
         self.kv_role = sonar_config.kv_transfer_config.kv_role
         kvc_extra_config = sonar_config.kv_transfer_config.kv_connector_extra_config
         self.load_async = kvc_extra_config.get("load_async", True)
-        self.lookup_async = kvc_extra_config.get("lookup_async", False)
+        self.frontier_write_through = kvc_extra_config.get("frontier_write_through", False)
+        self.lookup_async = kvc_extra_config.get("lookup_async", self.frontier_write_through)
         # Skips lookup CPU cost on instances that never load KV from the store.
         self.enable_lookup = kvc_extra_config.get("enable_lookup", True)
         self.save_decode_cache = kvc_extra_config.get("save_decode_cache", False)
-        self.frontier_write_through = kvc_extra_config.get("frontier_write_through", False)
-        self.kv_cache_manager: KVCacheManager | None = None
         self._finished_frontiers: list[ReqMeta] = []
-        self._failed_frontier_loads: set[str] = set()
         kv_event_config = sonar_config.kv_events_config
         self.enable_kv_events = bool(kv_event_config and kv_event_config.enable_kv_cache_events)
         self.client = LookupKeyClient(sonar_config)
@@ -229,8 +226,6 @@ class MooncakeStoreScheduler:
             return 0, False
 
         if self.frontier_write_through:
-            if request.request_id in self._failed_frontier_loads:
-                return 0, False
             hit = self._lookup_frontier(request, num_computed_tokens)
             if hit is None:
                 return None, False
@@ -324,7 +319,6 @@ class MooncakeStoreScheduler:
         can_process_cached = not is_consumer or self.save_decode_cache
 
         for finished_req_id in scheduler_output.finished_req_ids:
-            self._failed_frontier_loads.discard(finished_req_id)
             self.load_specs.pop(finished_req_id, None)
             self._request_trackers.pop(finished_req_id, None)
             self._unfinished_requests.pop(finished_req_id, None)
@@ -581,8 +575,8 @@ class MooncakeStoreScheduler:
         return positions
 
     def _lookup_frontier(self, request: Request, local_tokens: int) -> int | None:
-        assert self.kv_cache_manager is not None
-        checkpoints = self.kv_cache_manager.checkpoints
+        assert self._kv_cache_manager is not None
+        checkpoints = self._kv_cache_manager.checkpoints
         assert checkpoints is not None
         index = checkpoints.frontiers
         limit = request.get_max_cache_hit_length()
@@ -615,8 +609,8 @@ class MooncakeStoreScheduler:
     def register_finished_frontier(self, request: Request) -> None:
         if not self.frontier_write_through or request.resumable or request.status == RequestStatus.FINISHED_ABORTED:
             return
-        assert self.kv_cache_manager is not None
-        checkpoints = self.kv_cache_manager.checkpoints
+        assert self._kv_cache_manager is not None
+        checkpoints = self._kv_cache_manager.checkpoints
         assert checkpoints is not None
         index = checkpoints.frontiers
         length = request.num_computed_tokens
@@ -624,6 +618,9 @@ class MooncakeStoreScheduler:
             # A mirrored stop consumes the last sampled token in the in-flight
             # step; otherwise that token is still uncomputed.
             length = request.num_tokens if request.num_in_flight_tokens else request.num_tokens - 1
+        limit = get_max_offload_tokens(request.kv_transfer_params)
+        if limit is not None and length > limit:
+            return
         key = frontier_key(index.hash_fn, request, length, index.hash_block_size)
         entry = index.entries.get(key)
         if entry is None:
@@ -639,11 +636,9 @@ class MooncakeStoreScheduler:
             positions.append((group, position, block.block_id))
         transfer = FrontierTransfer(key.hex(), locator_key(index, request, length), length, positions)
         block_ids = list(dict.fromkeys(block for _, _, block in positions))
-        pool = self._gpu_block_pool
-        assert pool is not None
         job_id = self._next_store_job_id
         self._next_store_job_id += 1
-        pool.touch([pool.blocks[block] for block in block_ids])
+        self._kv_cache_manager.touch_block_ids(block_ids)
         self._pinned_saves[job_id] = (block_ids, self._num_workers)
         self._finished_frontiers.append(
             ReqMeta(

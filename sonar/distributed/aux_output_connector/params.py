@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from sonar.distributed.aux_output_connector.object_store import aux_object_cache_salt
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 
 if TYPE_CHECKING:
     from sonar.config import SonarConfig
@@ -42,8 +42,8 @@ def prepare_object_request(sonar_config: SonarConfig, request: EngineCoreRequest
     request.block_hashes = None
 
 
-def _unsupported(reason: str, parameter: str | None = None) -> SONARValidationError:
-    return SONARValidationError(
+def _unsupported(reason: str, parameter: str | None = None) -> SonarValidationError:
+    return SonarValidationError(
         "An engine with AuxOutputConfig.object_key_prefix set does not support "
         f"{reason}.",
         parameter=parameter,

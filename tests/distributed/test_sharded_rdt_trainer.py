@@ -21,8 +21,6 @@ from sonar.distributed.weight_transfer.sharded_rdt_trainer import (
     ShardedRDTTrainerInitInfo,
     ShardedRDTTrainerWeightTransferEngine,
 )
-from tests.distributed.test_sharded_rdt_plan import consumer_engine
-from tests.distributed.test_weight_transfer import RecordingClient
 
 
 class _Source(WeightSource):

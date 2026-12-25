@@ -79,7 +79,7 @@ def test_request_finished_producer_emits_params(monkeypatch):
 def test_request_finished_announces_not_ready_entry(monkeypatch):
     """A save whose GPU->mmap copy hasn't been confirmed complete yet is
     still announced: the entry can't be evicted before it's ready, and a read
-    arriving too early is NACKed NACK_NOT_READY for the consumer to retry —
+    arriving too early is NACKed NACK_NOT_READY for the consumer to retry -
     protecting it is not this method's job."""
     s = _sched_gate_off(monkeypatch)
     s._nixl_enabled = True
@@ -106,7 +106,7 @@ def test_request_finished_skips_unallocated_entry(monkeypatch):
     s = _sched_gate_off(monkeypatch)
     s._nixl_enabled = True
     s._peer_host, s._peer_port = "1.2.3.4", 5601
-    # No alloc() for "h1" at all — e.g. the cache was full at save time.
+    # No alloc() for "h1" at all - e.g. the cache was full at save time.
 
     delay, params = s.request_finished(_Request([_Feature("h1", length=2)]))
     assert delay is False

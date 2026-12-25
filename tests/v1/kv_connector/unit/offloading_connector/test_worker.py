@@ -84,6 +84,21 @@ def _allocate_kv_caches(
     return allocate_kv_cache(kv_cache_config, device, KVCacheLayout.LBNHC, kernel_block_sizes)
 
 
+def _single_rank_sonar_config(total_kv_heads: int):
+    """A one-rank (TP=1) parallel config, as canonical mappings are derived
+    from it."""
+    sonar_config = MagicMock()
+    parallel_config = sonar_config.parallel_config
+    parallel_config.tensor_parallel_size = 1
+    parallel_config.decode_context_parallel_size = 1
+    parallel_config.prefill_context_parallel_size = 1
+    parallel_config.cp_kv_cache_interleave_size = 1
+    parallel_config.world_size = 1
+    parallel_config.rank = 0
+    sonar_config.model_config.get_total_num_kv_heads.return_value = total_kv_heads
+    return sonar_config
+
+
 def _make_worker(
     kv_cache_config: KVCacheConfig,
     replicated_layout: bool = False,
@@ -692,6 +707,7 @@ def test_register_kv_caches(backend):
         for actual, expected in zip(actual_refs, exp_refs):
             assert actual.tensor_idx == expected.tensor_idx
             assert actual.page_size_bytes == expected.page_size_bytes
+            # Every layer gets a canonical mapping, certified or opaque
             assert actual.mapping is not None
 
 
@@ -952,6 +968,8 @@ def test_register_kv_caches_uniform_type(backend):
         assert ref.page_size_bytes == expected_spec.page_size_bytes
         assert ref.mapping is not None
 
+    # Only layer_a matches the model's total KV head count, so layer_b gets an
+    # opaque mapping rather than a certified, parallelism-agnostic one
     layer_a_mapping = group_refs[0].mapping
     layer_b_mapping = group_refs[1].mapping
     assert layer_a_mapping is not None

@@ -14,11 +14,6 @@ import numpy as np
 import pytest
 import torch
 
-from tests.v1.attention.utils import MockMambaBuilder
-from tests.v1.core.utils import uniform_spec
-from tests.v1.kv_connector.unit.utils import (
-    KVCacheGroupSpec,
-)
 from sonar import LLM, SamplingParams
 from sonar.config import KVTransferConfig, set_current_sonar_config
 from sonar.distributed.kv_transfer.kv_connector.v1.nixl import base_worker as bw
@@ -42,6 +37,10 @@ from sonar.v1.kv_cache_interface import (
     get_reusable_prefix_length,
 )
 from tests.v1.attention.utils import MockMambaBuilder
+from tests.v1.core.utils import uniform_spec
+from tests.v1.kv_connector.unit.utils import (
+    KVCacheGroupSpec,
+)
 
 from .utils import (
     as_single_stage,
@@ -895,7 +894,10 @@ def test_apply_prefix_caching_mamba_hybrid(
     worker._has_mamba = True
     worker._physical_blocks_per_logical_kv_block = local_physical_per_logical
     worker._group_spec_types = (AttentionSpec, MambaSpec)
-    worker.kv_cache_config = make_kv_cache_config(block_size=16, mamba_enabled=True)
+    worker.kv_cache_config = make_kv_cache_config(
+        block_size=16,
+        mamba_enabled=True,
+    )
 
     aligned_local, aligned_remote = worker._apply_prefix_caching(
         local_block_ids,
@@ -971,7 +973,10 @@ def test_apply_prefix_caching_ssm_prefix_cache_hit(
     worker._has_mamba = True
     worker._physical_blocks_per_logical_kv_block = local_physical_per_logical
     worker._group_spec_types = (AttentionSpec, MambaSpec)
-    worker.kv_cache_config = make_kv_cache_config(block_size=16, mamba_enabled=True)
+    worker.kv_cache_config = make_kv_cache_config(
+        block_size=16,
+        mamba_enabled=True,
+    )
 
     aligned_local, aligned_remote = worker._apply_prefix_caching(
         local_block_ids,
@@ -998,7 +1003,10 @@ def test_apply_prefix_caching_ssm_unpairable_slots_rejected():
     worker._has_mamba = True
     worker._physical_blocks_per_logical_kv_block = 10
     worker._group_spec_types = (AttentionSpec, MambaSpec)
-    worker.kv_cache_config = make_kv_cache_config(block_size=16, mamba_enabled=True)
+    worker.kv_cache_config = make_kv_cache_config(
+        block_size=16,
+        mamba_enabled=True,
+    )
 
     with pytest.raises(AssertionError, match="unpairable SSM state slots"):
         worker._apply_prefix_caching([list(range(10)), [4, 5, 6, 7]], [list(range(10)), [8, 9]], 10, 10)
@@ -1062,7 +1070,7 @@ def test_mismatched_physical_per_logical_fails_with_prefix_caching(
     Prefix caching operates at logical block granularity. When a logical
     block is cached locally, the decode side only allocates kernel blocks
     for the uncached suffix. The front-trim pairs remote prefix blocks
-    with local suffix slots — a silent data corruption.
+    with local suffix slots - a silent data corruption.
     """
     from sonar.distributed.kv_transfer.kv_connector.v1.nixl.worker import (
         NixlConnectorWorker,

@@ -197,6 +197,14 @@ class TestDirectDCPGating:
                 1,
             )
 
+    @pytest.fixture(autouse=True)
+    def supported_topology(self, monkeypatch):
+        monkeypatch.setattr(
+            cp_common,
+            "get_symmetric_memory_topology",
+            lambda _group: cp_common.SymmetricMemoryTopology.INTRA_NODE,
+        )
+
     def test_env_disabled_returns_none(self, monkeypatch):
         monkeypatch.setenv("SONAR_USE_DIRECT_DCP_A2A", "0")
         dcp.get_direct_dcp_a2a_workspace.cache_clear()
@@ -221,7 +229,9 @@ class TestDirectDCPGating:
 
     def test_zero_ubatches_raises(self):
         with pytest.raises(ValueError, match="ubatch"):
-            dcp.DirectDCPA2AWorkspace(None, torch.device("cpu"), 16, 2, 32, torch.bfloat16, num_ubatches=0)
+            dcp.DirectDCPA2AWorkspace(
+                None, torch.device("cpu"), 16, 2, 32, torch.bfloat16, num_ubatches=0
+            )
 
     def test_auto_with_unsupported_dtype_returns_none(self, monkeypatch):
         monkeypatch.delenv("SONAR_USE_DIRECT_DCP_A2A", raising=False)
@@ -338,15 +348,23 @@ class TestDirectDCPGating:
 
     def test_kv_gather_rejects_invalid_workspace_geometry(self):
         with pytest.raises(ValueError, match="ubatch"):
-            dcp.DirectDCPKVGatherWorkspace(None, torch.device("cpu"), 64, 576, num_ubatches=0)
+            dcp.DirectDCPKVGatherWorkspace(
+                None, torch.device("cpu"), 64, 576, num_ubatches=0
+            )
         with pytest.raises(ValueError, match="divide evenly"):
-            dcp.DirectDCPKVGatherWorkspace(_FakeProcessGroup(), torch.device("cpu"), 63, 576)
+            dcp.DirectDCPKVGatherWorkspace(
+                _FakeProcessGroup(), torch.device("cpu"), 63, 576
+            )
         with pytest.raises(ValueError, match="16-byte"):
-            dcp.DirectDCPKVGatherWorkspace(_FakeProcessGroup(), torch.device("cpu"), 64, 3)
+            dcp.DirectDCPKVGatherWorkspace(
+                _FakeProcessGroup(), torch.device("cpu"), 64, 3
+            )
 
     def test_q_gather_rejects_invalid_workspace_geometry(self):
         with pytest.raises(ValueError, match="ubatch"):
-            dcp.DirectDCPQGatherWorkspace(None, torch.device("cpu"), 16, 2, 32, num_ubatches=0)
+            dcp.DirectDCPQGatherWorkspace(
+                None, torch.device("cpu"), 16, 2, 32, num_ubatches=0
+            )
         with pytest.raises(ValueError, match="padded heads"):
             dcp.DirectDCPQGatherWorkspace(
                 _FakeProcessGroup(),
@@ -386,7 +404,9 @@ def test_mla_dcp_manager_selects_direct_backends(monkeypatch):
     direct_a2a = MagicMock(max_num_tokens=16)
     direct_query = MagicMock(max_num_tokens=16)
     direct_kv = MagicMock()
-    monkeypatch.setattr(dcp_manager, "get_direct_dcp_a2a_workspace", MagicMock(return_value=direct_a2a))
+    monkeypatch.setattr(
+        dcp_manager, "get_direct_dcp_a2a_workspace", MagicMock(return_value=direct_a2a)
+    )
     monkeypatch.setattr(
         dcp_manager,
         "get_direct_dcp_q_gather_workspace",
@@ -431,7 +451,9 @@ def test_mla_dcp_manager_selects_direct_backends(monkeypatch):
         seq_lens=seq_lens,
         query_start_loc=query_start_loc,
     )
-    direct_a2a.lse_reduce.assert_called_once_with(output, lse, False, seq_lens, query_start_loc)
+    direct_a2a.lse_reduce.assert_called_once_with(
+        output, lse, False, seq_lens, query_start_loc
+    )
 
 
 def test_mla_dcp_manager_selects_fallback_backends(monkeypatch):
@@ -505,7 +527,9 @@ def test_dcp_workspace_covers_decode_width(with_spec_config):
     config.scheduler_config.max_num_batched_tokens = 128
     config.num_speculative_tokens = 3
     if with_spec_config:
-        config.speculative_config = MagicMock(num_speculative_tokens=3, max_num_new_slots_for_drafting=0)
+        config.speculative_config = MagicMock(
+            num_speculative_tokens=3, max_num_new_slots_for_drafting=0
+        )
 
     assert dcp.get_dcp_workspace_max_num_tokens(config) == 16
 
@@ -612,7 +636,10 @@ def test_sparse_mla_workspace_preserves_non_dcp_size():
     config.cache_config.block_size = 4
     config.parallel_config.decode_context_parallel_size = 1
 
-    assert SparseMLACommonMetadataBuilder.determine_chunked_prefill_workspace_size(config) == 21
+    assert (
+        SparseMLACommonMetadataBuilder.determine_chunked_prefill_workspace_size(config)
+        == 21
+    )
 
 
 def _distributed_direct_q_gather_worker(env: dict[str, str]) -> None:
@@ -859,7 +886,10 @@ class _SimulatedA2ARanks:
         shape = (2, world_size, _A2A_MAX_NUM_TOKENS, heads_per_rank)
 
         def zeros(*size, dtype):
-            return [torch.zeros(*size, dtype=dtype, device="cuda") for _ in range(world_size)]
+            return [
+                torch.zeros(*size, dtype=dtype, device="cuda")
+                for _ in range(world_size)
+            ]
 
         self.received_output = zeros(*shape, _A2A_HEAD_DIM, dtype=torch.bfloat16)
         self.received_lse = zeros(*shape, dtype=torch.float32)
@@ -889,7 +919,9 @@ class _SimulatedA2ARanks:
             for _ in range(self.world_size)
         ]
 
-    def cutedsl(self, outputs, partial_outputs, partial_lses, base_e, seq_lens=None, qsl=None):
+    def cutedsl(
+        self, outputs, partial_outputs, partial_lses, base_e, seq_lens=None, qsl=None
+    ):
         from sonar.v1.attention.ops import dcp_direct_a2a_cutedsl as kernels
 
         # The push of every rank completes before any combine waits on it.
@@ -924,7 +956,9 @@ class _SimulatedA2ARanks:
                 lse_scale=kernels._LOG2_E if base_e else 1.0,
             )
 
-    def cuda(self, outputs, partial_outputs, partial_lses, base_e, seq_lens=None, qsl=None):
+    def cuda(
+        self, outputs, partial_outputs, partial_lses, base_e, seq_lens=None, qsl=None
+    ):
         # One stream per rank. All ranks share one GPU, so a rank queued after
         # the others' spinning combines could find no free SM: hold every
         # stream until all launches are queued.
@@ -956,7 +990,9 @@ class _SimulatedA2ARanks:
             current.wait_stream(stream)
 
 
-def _a2a_inputs(world_size, heads_per_rank, num_tokens, lse_dtype, padded, transposed, seed):
+def _a2a_inputs(
+    world_size, heads_per_rank, num_tokens, lse_dtype, padded, transposed, seed
+):
     generator = torch.Generator(device="cuda").manual_seed(seed)
     total_heads = world_size * heads_per_rank
     storage_heads = max(128, total_heads) if padded else total_heads
@@ -970,11 +1006,15 @@ def _a2a_inputs(world_size, heads_per_rank, num_tokens, lse_dtype, padded, trans
             device="cuda",
             generator=generator,
         )[:, :total_heads]
-        lse = 4 * torch.randn(num_tokens, storage_heads, device="cuda", generator=generator)
+        lse = 4 * torch.randn(
+            num_tokens, storage_heads, device="cuda", generator=generator
+        )
         lse = lse.to(lse_dtype)[:, :total_heads]
         if transposed:
             # FlashAttention MLA returns [H, T], viewed as [T, H].
-            storage = torch.empty(total_heads, num_tokens, dtype=lse_dtype, device="cuda")
+            storage = torch.empty(
+                total_heads, num_tokens, dtype=lse_dtype, device="cuda"
+            )
             storage.copy_(lse.t())
             lse = storage.t()
         # Undefined rows (NaN or +inf LSE) get zero weight, so their partials
@@ -1023,7 +1063,9 @@ def test_cutedsl_a2a_bit_exact_vs_cuda_op(
     # Two launches per call leave the protocol state exactly as the CUDA op.
     for rank in range(world_size):
         assert ranks_cute.epoch[rank].item() == 3
-        assert torch.equal(ranks_cute.received_signal[rank], ranks_cuda.received_signal[rank])
+        assert torch.equal(
+            ranks_cute.received_signal[rank], ranks_cuda.received_signal[rank]
+        )
         assert not ranks_cute.counters[rank].any()
 
 
@@ -1033,7 +1075,9 @@ def test_cutedsl_a2a_empty_shards_get_zero_weight():
     query_lens = [1, 3, 2, *([1] * (world_size - 1))]
     num_seqs, num_tokens = len(query_lens), sum(query_lens)
     query_lens_t = torch.tensor(query_lens, dtype=torch.int32, device="cuda")
-    query_start_loc = torch.cat((query_lens_t.new_zeros(1), query_lens_t.cumsum(0, dtype=torch.int32)))
+    query_start_loc = torch.cat(
+        (query_lens_t.new_zeros(1), query_lens_t.cumsum(0, dtype=torch.int32))
+    )
 
     # Sequence 0 is empty everywhere; sequence 1 + r is empty on rank r only.
     def is_empty(seq_idx: int, rank: int) -> bool:
@@ -1047,7 +1091,9 @@ def test_cutedsl_a2a_empty_shards_get_zero_weight():
         )
         for rank in range(world_size)
     ]
-    empty_rows = [torch.repeat_interleave(lengths == 0, query_lens_t) for lengths in seq_lens]
+    empty_rows = [
+        torch.repeat_interleave(lengths == 0, query_lens_t) for lengths in seq_lens
+    ]
     partial_outputs, partial_lses = _a2a_inputs(
         world_size, heads_per_rank, num_tokens, torch.float32, False, False, seed=3
     )
@@ -1060,8 +1106,12 @@ def test_cutedsl_a2a_empty_shards_get_zero_weight():
     ranks_cuda = _SimulatedA2ARanks(world_size, heads_per_rank)
     actual = ranks_cute.outputs(num_tokens)
     expected = ranks_cuda.outputs(num_tokens)
-    ranks_cute.cutedsl(actual, partial_outputs, partial_lses, True, seq_lens, query_start_loc)
-    ranks_cuda.cuda(expected, partial_outputs, partial_lses, True, seq_lens, query_start_loc)
+    ranks_cute.cutedsl(
+        actual, partial_outputs, partial_lses, True, seq_lens, query_start_loc
+    )
+    ranks_cuda.cuda(
+        expected, partial_outputs, partial_lses, True, seq_lens, query_start_loc
+    )
     torch.accelerator.synchronize()
     for rank in range(world_size):
         torch.testing.assert_close(actual[rank], expected[rank], rtol=0, atol=0)
@@ -1114,7 +1164,9 @@ def _distributed_direct_a2a_worker(env: dict[str, str]) -> None:
             if env["TEST_LSE_LAYOUT"] == "transposed":
                 # FlashAttention MLA returns [H,T], viewed as [T,H]. Allocate
                 # explicitly to preserve its strides even when T == 1.
-                storage = torch.empty(value.shape[1], value.shape[0], device=device, dtype=lse_dtype)
+                storage = torch.empty(
+                    value.shape[1], value.shape[0], device=device, dtype=lse_dtype
+                )
                 storage.copy_(value.transpose(0, 1))
                 value = storage.transpose(0, 1)
                 assert value.stride() == (1, value.shape[0])
@@ -1150,12 +1202,16 @@ def _distributed_direct_a2a_worker(env: dict[str, str]) -> None:
             torch.accelerator.synchronize()
 
             # Layout alone must not alter even one output bit.
-            packed = lse_reduce(partial_output, partial_lse.contiguous(), is_lse_base_on_e)
+            packed = lse_reduce(
+                partial_output, partial_lse.contiguous(), is_lse_base_on_e
+            )
             torch.testing.assert_close(actual, packed, rtol=0, atol=0)
 
             reference_output = partial_output.contiguous()
             reference_lse = partial_lse.contiguous()
-            gathered_output = [torch.empty_like(reference_output) for _ in range(world_size)]
+            gathered_output = [
+                torch.empty_like(reference_output) for _ in range(world_size)
+            ]
             gathered_lse = [torch.empty_like(reference_lse) for _ in range(world_size)]
             dist.all_gather(gathered_output, reference_output)
             dist.all_gather(gathered_lse, reference_lse)
@@ -1170,9 +1226,14 @@ def _distributed_direct_a2a_worker(env: dict[str, str]) -> None:
                 ]
             ).float()
             lses = torch.stack(
-                [value[:, rank * heads_per_rank : (rank + 1) * heads_per_rank] for value in gathered_lse]
+                [
+                    value[:, rank * heads_per_rank : (rank + 1) * heads_per_rank]
+                    for value in gathered_lse
+                ]
             )
-            expected = _lse_weighted_combine(outputs, lses, is_lse_base_on_e=is_lse_base_on_e)
+            expected = _lse_weighted_combine(
+                outputs, lses, is_lse_base_on_e=is_lse_base_on_e
+            )
             _assert_close(actual, expected, dtype)
 
         def check_empty_shards(query_lens: list[int], iteration: int) -> None:
@@ -1203,7 +1264,10 @@ def _distributed_direct_a2a_worker(env: dict[str, str]) -> None:
                 return seq_idx == 0 or seq_idx == 1 + source_rank
 
             seq_lens = torch.tensor(
-                [0 if is_empty(seq_idx, rank) else seq_idx + 3 for seq_idx in range(num_seqs)],
+                [
+                    0 if is_empty(seq_idx, rank) else seq_idx + 3
+                    for seq_idx in range(num_seqs)
+                ],
                 dtype=torch.int32,
                 device=device,
             )
@@ -1233,14 +1297,19 @@ def _distributed_direct_a2a_worker(env: dict[str, str]) -> None:
             )
             torch.accelerator.synchronize()
 
-            gathered_output = [torch.empty_like(partial_output) for _ in range(world_size)]
+            gathered_output = [
+                torch.empty_like(partial_output) for _ in range(world_size)
+            ]
             gathered_lse = [
-                torch.empty_like(partial_lse, memory_format=torch.contiguous_format) for _ in range(world_size)
+                torch.empty_like(partial_lse, memory_format=torch.contiguous_format)
+                for _ in range(world_size)
             ]
             dist.all_gather(gathered_output, partial_output.contiguous())
             dist.all_gather(gathered_lse, partial_lse.contiguous())
             head_slice = slice(rank * heads_per_rank, (rank + 1) * heads_per_rank)
-            outputs = torch.stack([value[:, head_slice, :] for value in gathered_output]).float()
+            outputs = torch.stack(
+                [value[:, head_slice, :] for value in gathered_output]
+            ).float()
             lses = torch.stack([value[:, head_slice] for value in gathered_lse])
             for source_rank in range(world_size):
                 source_empty = torch.tensor(
@@ -1249,9 +1318,14 @@ def _distributed_direct_a2a_worker(env: dict[str, str]) -> None:
                 ).repeat_interleave(query_lens_tensor)
                 outputs[source_rank][source_empty] = 0.0
                 lses[source_rank][source_empty] = float("-inf")
-            expected = _lse_weighted_combine(outputs, lses, is_lse_base_on_e=is_lse_base_on_e)
+            expected = _lse_weighted_combine(
+                outputs, lses, is_lse_base_on_e=is_lse_base_on_e
+            )
             all_empty = torch.tensor(
-                [all(is_empty(seq_idx, r) for r in range(world_size)) for seq_idx in range(num_seqs)],
+                [
+                    all(is_empty(seq_idx, r) for r in range(world_size))
+                    for seq_idx in range(num_seqs)
+                ],
                 device=device,
             ).repeat_interleave(query_lens_tensor)
             assert torch.equal(actual[all_empty], torch.zeros_like(actual[all_empty]))
@@ -1301,14 +1375,20 @@ def _distributed_direct_a2a_worker(env: dict[str, str]) -> None:
 
         reference_output = partial_output.contiguous()
         reference_lse = partial_lse.contiguous()
-        gathered_output = [torch.empty_like(reference_output) for _ in range(world_size)]
+        gathered_output = [
+            torch.empty_like(reference_output) for _ in range(world_size)
+        ]
         gathered_lse = [torch.empty_like(reference_lse) for _ in range(world_size)]
         dist.all_gather(gathered_output, reference_output)
         dist.all_gather(gathered_lse, reference_lse)
         head_slice = slice(rank * heads_per_rank, (rank + 1) * heads_per_rank)
-        outputs = torch.stack([value[:, head_slice, :] for value in gathered_output]).float()
+        outputs = torch.stack(
+            [value[:, head_slice, :] for value in gathered_output]
+        ).float()
         lses = torch.stack([value[:, head_slice] for value in gathered_lse])
-        expected = _lse_weighted_combine(outputs, lses, is_lse_base_on_e=is_lse_base_on_e)
+        expected = _lse_weighted_combine(
+            outputs, lses, is_lse_base_on_e=is_lse_base_on_e
+        )
         _assert_close(actual, expected, dtype)
     finally:
         dist.destroy_process_group()
@@ -1319,11 +1399,15 @@ def _distributed_direct_a2a_worker(env: dict[str, str]) -> None:
     [
         pytest.param(
             2,
-            marks=pytest.mark.skipif(torch.accelerator.device_count() < 2, reason="Need at least 2 GPUs."),
+            marks=pytest.mark.skipif(
+                torch.accelerator.device_count() < 2, reason="Need at least 2 GPUs."
+            ),
         ),
         pytest.param(
             4,
-            marks=pytest.mark.skipif(torch.accelerator.device_count() < 4, reason="Need at least 4 GPUs."),
+            marks=pytest.mark.skipif(
+                torch.accelerator.device_count() < 4, reason="Need at least 4 GPUs."
+            ),
         ),
     ],
 )
@@ -1379,7 +1463,9 @@ def _distributed_direct_dcp_topk_worker(env: dict[str, str]) -> None:
         def make_inputs(rows: int, seed: int, valid: int):
             generator = torch.Generator(device=device)
             generator.manual_seed(seed * 101 + rank)
-            logits = torch.randn(rows, local_len, device=device, generator=generator).round_(decimals=1)
+            logits = torch.randn(
+                rows, local_len, device=device, generator=generator
+            ).round_(decimals=1)
             local = logits.topk(topk, dim=1).indices.to(torch.int32)
             local[:, valid:] = -1
             return logits, local
@@ -1387,7 +1473,9 @@ def _distributed_direct_dcp_topk_worker(env: dict[str, str]) -> None:
         def reference(logits: torch.Tensor, local: torch.Tensor) -> torch.Tensor:
             rows = local.shape[0]
             packed = torch.empty((rows, topk, 2), device=device)
-            pack_dcp_topk_candidates_cutedsl(logits, local, packed, rank, world_size, 1, None)
+            pack_dcp_topk_candidates_cutedsl(
+                logits, local, packed, rank, world_size, 1, None
+            )
             gathered = torch.empty((world_size, rows, topk, 2), device=device)
             dist.all_gather_into_tensor(gathered, packed)
             out = torch.empty((rows, topk), device=device, dtype=torch.int32)
@@ -1405,7 +1493,9 @@ def _distributed_direct_dcp_topk_worker(env: dict[str, str]) -> None:
 
         # An odd number of exchanges covers both ping-pong inboxes; the
         # rounded scores create top-k boundary ties; valid=200 fits in topk.
-        for it, (rows, valid) in enumerate(((1, topk), (64, topk), (17, topk), (3, 200), (64, 1000))):
+        for it, (rows, valid) in enumerate(
+            ((1, topk), (64, topk), (17, topk), (3, 200), (64, 1000))
+        ):
             logits, local = make_inputs(rows, it, valid)
             expected = reference(logits, local)
             actual = local.clone()

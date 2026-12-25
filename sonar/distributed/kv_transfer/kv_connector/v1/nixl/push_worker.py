@@ -229,7 +229,7 @@ class NixlPushConnectorWorker(NixlBaseConnectorWorker):
         for req_id in metadata.reqs_not_processed:
             self._reqs_to_process.discard(req_id)
             assert req_id not in self._reqs_to_send
-        # Rebase scheduler-clock deadlines onto this worker's clock — see the
+        # Rebase scheduler-clock deadlines onto this worker's clock - see the
         # equivalent block in pull_worker.start_load_kv for the rationale.
         now_local = time.perf_counter()
         for req_id, expiration_time in metadata.reqs_to_send.items():
@@ -523,7 +523,7 @@ class NixlPushConnectorWorker(NixlBaseConnectorWorker):
             ) -> None:
                 try:
                     f.result()
-                except BaseException as e:
+                except Exception as e:
                     self._log_failure(
                         failure_type="push_handshake_failed",
                         req_id=rid,

@@ -1819,7 +1819,7 @@ class MoRIIOConnectorScheduler:
 
         # Reclaim snapshot cache entries that completed this step. Keep
         # entries that are still pending (chunked prefill not yet at the
-        # final chunk) — those will be popped above on the final chunk.
+        # final chunk) - those will be popped above on the final chunk.
         for req_id in self._reqs_need_recv:
             self._req_kv_params.pop(req_id, None)
         for req_id in self._reqs_need_save:
@@ -2515,7 +2515,7 @@ class MoRIIOConnectorWorker:
         # when mori-io supports ibgda functionality
 
         stream = torch.cuda.current_stream()
-        event = torch.Event()
+        event = torch.cuda.Event()
         event.record(stream)
 
         task = WriteTask(
@@ -3720,9 +3720,9 @@ class MoRIIOConnectorWorker:
             results: dict[str, set[str]] = {}
             for engine_id, future in futures:
                 try:
-                    results[eid] = fut.result()
+                    results[engine_id] = future.result()
                 except Exception as e:
-                    logger.exception("Eager MoRIIO handshake failed for %s", eid)
+                    logger.exception("Eager MoRIIO handshake failed for %s", engine_id)
                     all_ok = False
                     refused = refused and isinstance(e, HandshakeRefusedError)
 
@@ -4551,8 +4551,7 @@ class MoRIIOConnectorWorker:
     ) -> None:
         if self.mode == MoRIIOMode.WRITE:
             return
-        # 0 means the peer did not advertise its TP size: homogeneous TP.
-        remote_tp_size = int(remote_tp_size) or self.world_size
+        remote_tp_size = self._effective_remote_tp_size(int(remote_tp_size))
 
         # Read from the prefill rank that actually computed this request's KV
         # (forwarded by the proxy). Hardcoding DP0 reads from a different rank's
@@ -4588,7 +4587,7 @@ class MoRIIOConnectorWorker:
             local_attn = remote_attn = []
 
         if flexible:
-            remote_dp_engine_id = self.get_engine_name_with_dp_tp(dst_engine_id, int(remote_dp_rank), effective_tp_rank)
+            remote_dp_engine_id = self.get_engine_name_with_dp_tp(dst_engine_id, int(remote_dp_rank), eff_tp)
         else:
             remote_dp_engine_id = self.get_engine_name_with_dp(dst_engine_id, int(remote_dp_rank))
         sessions, remote_moriio_meta = self._get_built_session(remote_dp_engine_id)
@@ -4698,7 +4697,7 @@ class MoRIIOConnectorWorker:
             req_id,
         )
         self._record_failed_recv(req_id, [block_id for group in meta.local_block_ids for block_id in group])
-        remote_tp_size = int(meta.tp_size) or self.world_size
+        remote_tp_size = self._effective_remote_tp_size(int(meta.tp_size))
         ports = self._read_notify_ports(
             meta.remote_notify_port,
             remote_tp_size,

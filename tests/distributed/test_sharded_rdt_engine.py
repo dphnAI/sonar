@@ -13,19 +13,6 @@ import torch
 
 import sonar.distributed.weight_transfer.sharded_engine as shared_mod
 import sonar.distributed.weight_transfer.sharded_rdt_engine as engine_mod
-from tests.distributed.sharded_rdt_utils import make_server, patch_for_cpu
-from tests.model_executor.model_loader.test_load_plan import (
-    _EXPERT_SHAPES,
-    _LINEAR_SHAPES,
-    _MODEL_CONFIG,
-    _TOY_SHAPES,
-    _checkpoint,
-    _cold_start,
-    _experts_model,
-    _linear_model,
-    _state,
-    _toy_model,
-)
 from sonar.distributed.weight_transfer.sharded_common import (
     ShardedRouter,
     gather_units,
@@ -40,6 +27,19 @@ from sonar.distributed.weight_transfer.sharded_rdt_engine import (
 from sonar.model_executor.model_loader.reload import lifecycle
 from sonar.model_executor.model_loader.reload.direct import track_loaded_params
 from sonar.model_executor.model_loader.utils import process_weights_after_loading
+from tests.distributed.sharded_rdt_utils import make_server, patch_for_cpu
+from tests.model_executor.model_loader.test_load_plan import (
+    _EXPERT_SHAPES,
+    _LINEAR_SHAPES,
+    _MODEL_CONFIG,
+    _TOY_SHAPES,
+    _checkpoint,
+    _cold_start,
+    _experts_model,
+    _linear_model,
+    _state,
+    _toy_model,
+)
 
 BF16 = torch.bfloat16
 
@@ -579,3 +579,122 @@ def test_router_validate(owner_sets, classes, match):
         ShardedRouter(2, 1, owner_sets, classes, ["w"])
     with pytest.raises(ValueError, match="uniform"):
         ShardedRouter(2, 3, workers_per_replica=2)
+
+
+# Slot-lifetime regressions migrated from test_sharded_rdt_plan.
+def test_slot_reuse_waits_for_the_queued_read_done_event(monkeypatch):
+    fleet = _toy_fleet(monkeypatch, buffer_bytes=24, num_buffers=1)
+    # Exercise CUDA event sequencing with CPU payloads and the real copy-out.
+    events = []
+
+    class Event:
+        pending = False
+
+        def record(self):
+            assert not self.pending
+            self.pending = True
+            events.append("record")
+
+        def synchronize(self):
+            assert self.pending
+            self.pending = False
+            events.append("synchronize")
+
+    monkeypatch.setattr(torch.cuda, "Event", Event)
+    receive = fleet.engine.receive_weights
+
+    def receive_with_events(info):
+        fleet.engine.device = torch.device("cuda")
+        try:
+            receive(info)
+        finally:
+            fleet.engine.device = torch.device("cpu")
+
+    monkeypatch.setattr(fleet.engine, "receive_weights", receive_with_events)
+    get = fleet.loopback.get
+
+    def land(handles, targets):
+        if events:
+            assert events[-1] == "synchronize"
+        events.append("get")
+        get(handles, targets)
+
+    monkeypatch.setattr(fleet.loopback, "get", land)
+    fleet.sync(_checkpoint(_TOY_SHAPES, seed=1), 1)
+    pulls = len(fleet.loopback.pulls)
+    assert pulls > 1
+    assert events == ["get", "record"] + ["synchronize", "get", "record"] * (pulls - 1)
+    fleet.engine.shutdown()
+
+
+@pytest.mark.skipif(not torch.cuda.is_available(), reason="requires native CUDA streams and events")
+def test_the_slot_is_pulled_into_again_only_after_its_copy_ran(monkeypatch):
+    from sonar.model_executor.model_loader.reload import direct
+    from sonar.platforms import current_platform
+
+    if not current_platform.is_cuda():
+        pytest.skip("requires CUDA stream sleep")
+    device = torch.device("cuda", 0)
+    torch.accelerator.set_device_index(device)
+    engine = ShardedRDTWeightTransferEngine(
+        SimpleNamespace(backend="sharded_rdt"),
+        SimpleNamespace(
+            parallel_config=SimpleNamespace(distributed_executor_backend="ray"),
+            model_config=_MODEL_CONFIG,
+        ),
+        device,
+        torch.nn.Module(),
+    )
+    engine._num_buffers = 1
+    destinations = [torch.zeros(64, dtype=torch.uint8, device=device) for _ in range(2)]
+    buckets = []
+    for seq, destination in enumerate(destinations):
+        bucket = _Bucket(0, seq, seq, [(f"w{seq}", ((0, 64),))], 64)
+        bucket.prepare([torch.uint8], [[destination]])
+        buckets.append(bucket)
+    engine._pin_arena(buckets)
+    engine._buckets, engine._planned = buckets, True
+    monkeypatch.setattr(direct, "direct_reload_active", lambda model: True)
+    copy_stream = torch.cuda.Stream(device=device)
+    transfer_stream = torch.cuda.Stream(device=device)
+    copy_done = torch.cuda.Event()
+    apply = engine._apply
+    # Warm the real fused copy before placing it behind the stream hold.
+    engine._arena.zero_()
+    apply(buckets[0], 0)
+    torch.cuda.synchronize(device)
+    landed = []
+
+    def get(handles, targets):
+        for seq, target in zip(handles, targets, strict=True):
+            if seq:
+                assert copy_done.query(), "the next pull overwrote a slot still being read"
+            # Like NIXL, landing is independent of the copy-out stream.
+            with torch.cuda.stream(transfer_stream):
+                target.fill_(seq + 1)
+            transfer_stream.synchronize()
+            landed.append(seq)
+
+    def delayed_apply(bucket, slot):
+        if bucket.seq == 0:
+            torch.cuda._sleep(1_000_000_000)
+        apply(bucket, slot)
+        if bucket.seq == 0:
+            copy_done.record()
+            assert not copy_done.query(), "the copy must still be queued behind the hold"
+
+    engine._apply = delayed_apply
+    monkeypatch.setattr(engine._api, "issue", lambda bucket, sync_idx, target: bucket.seq)
+    monkeypatch.setattr(engine._api, "wait", list)
+    monkeypatch.setattr(engine._api, "get", get)
+    try:
+        with torch.cuda.stream(copy_stream):
+            engine.receive_weights(ShardedRDTWeightTransferUpdateInfo(sync_idx=0))
+        copy_stream.synchronize()
+        assert landed == [0, 1]
+        for seq, destination in enumerate(destinations):
+            assert torch.equal(destination, torch.full_like(destination, seq + 1))
+    finally:
+        copy_stream.synchronize()
+        transfer_stream.synchronize()
+        engine.shutdown()

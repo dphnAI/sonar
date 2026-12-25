@@ -15,16 +15,13 @@ import threading
 import time
 from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import MagicMock
 
 import numpy as np
 import pytest
 import torch
 
-from tests.v1.kv_offload.tiering.conftest import (
-    make_gqa_offloading_spec,
-    run_eviction_and_cross_tp_restart_promotion,
-)
 from sonar.distributed.kv_transfer.kv_connector.v1.offloading import canonical_mapping
 from sonar.v1.kv_offload.base import (
     Locality,
@@ -55,6 +52,10 @@ from sonar.v1.kv_offload.tiering.manager import (
     TieringTransferJob,
 )
 from sonar.v1.kv_offload.tiering.spec import TieringOffloadingSpec
+from tests.v1.kv_offload.tiering.conftest import (
+    make_gqa_offloading_spec,
+    run_eviction_and_cross_tp_restart_promotion,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -606,7 +607,7 @@ def test_multi_block_job_partial_failure(fs_tier):
     tier.submit_store(make_job(1, [key(10), key(11)], [0, 1]))
     assert all(r.success for r in drain(tier))
 
-    # Load all three — key(99) was never stored
+    # Load all three - key(99) was never stored
     tier.submit_load(make_job(2, [key(10), key(11), key(99)], [0, 1, 2], is_promotion=True))
     results = drain(tier)
 
@@ -670,6 +671,20 @@ def test_store_load_data_integrity(fs_tier, monkeypatch, use_c_ext, batch_size):
 
     for i, cid in enumerate(load_chunk_ids):
         assert torch.allclose(tensor[cid], expected[i]), f"Chunk {cid} data mismatch after store+load"
+
+
+@pytest.mark.parametrize("operation", ["batch_store_block", "batch_load_block"])
+@pytest.mark.parametrize("use_c_ext", [True, False])
+def test_batch_io_rejects_mismatched_paths_and_offsets(monkeypatch, tmp_path, operation, use_c_ext):
+    import sonar.v1.kv_offload.tiering.fs.io as io_mod
+
+    if use_c_ext and not io_mod._HAS_FSIO_C:
+        pytest.skip("fs_io_C extension not built")
+    monkeypatch.setattr(io_mod, "_HAS_FSIO_C", use_c_ext)
+
+    io_func = getattr(io_mod, operation)
+    with pytest.raises(ValueError, match="paths and offsets must have equal lengths"):
+        io_func([str(tmp_path / "block.bin")], memoryview(bytearray(1)), [], 1, False)
 
 
 @pytest.mark.parametrize("use_c_ext", [True, False])
@@ -880,7 +895,7 @@ def test_batch_lookup_c_extension(tmp_path):
     assert batch_lookup_C(all_exist) == [True, True, True]
     assert batch_lookup_C(all_missing) == [False, False, False]
 
-    # Mixed — verifies index ordering is preserved
+    # Mixed - verifies index ordering is preserved
     paths = [val for pair in zip(all_exist, all_missing) for val in pair]
     assert batch_lookup_C(paths) == [True, False, True, False, True, False]
 
@@ -1025,7 +1040,7 @@ def test_batched_partial_load_failure_keeps_loaded_blocks(fs_tier, monkeypatch, 
     """A batched promotion stops at the first bad block and reports how many
     loaded before it (#50321). Corrupt the LAST block: the earlier blocks load
     fine, so the job reports successful_keys for them and marks only the failed
-    tail a miss. The earlier keys stay HIT — including for the same request —
+    tail a miss. The earlier keys stay HIT - including for the same request -
     while the corrupt block stays a MISS (its file was removed)."""
     import sonar.v1.kv_offload.tiering.fs.io as io_mod
 

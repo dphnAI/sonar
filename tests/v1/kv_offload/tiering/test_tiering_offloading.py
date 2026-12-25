@@ -24,8 +24,6 @@ import numpy as np
 import pytest
 import torch
 
-from tests.v1.kv_offload.conftest import make_offloading_config, positions_for
-from tests.v1.kv_offload.tiering.test_obj_tier import MockNixlAgent, _make_tier
 from sonar.distributed.kv_transfer.kv_connector.v1.offloading.metrics import (
     OffloadingConnectorStats,
     _ConnectorMetricName,
@@ -87,7 +85,8 @@ from sonar.v1.kv_offload.tiering.manager import (
 )
 from sonar.v1.kv_offload.tiering.spec import TieringOffloadingSpec
 from sonar.v1.metrics.cache_hit_source import CacheHitSource
-from tests.v1.kv_offload.conftest import make_offloading_config
+from tests.v1.kv_offload.conftest import make_offloading_config, positions_for
+from tests.v1.kv_offload.tiering.test_obj_tier import MockNixlAgent, _make_tier
 
 _CTX = ReqContext(req_id="test")
 _MOCK_OFFLOADING_SPEC = MagicMock()
@@ -1061,7 +1060,7 @@ class TestTieringOffloadingManager:
 
         # End of step 1: _maybe_process_finished_jobs() was already called by
         # prepare_store() above (setting the per-step flag), so on_schedule_end()
-        # does NOT poll get_finished_jobs() again — cascade completions remain
+        # does NOT poll get_finished_jobs() again - cascade completions remain
         # unprocessed until the next step.
         self._simulate_on_schedule_end()
 
@@ -1902,7 +1901,7 @@ class TestTieringOffloadingManager:
         result = self.manager.prepare_store(chunks, [16, 32, 48], _CTX, trigger=StoreTrigger.ON_COMPUTE)
         assert result is not None
 
-        # Complete store with failure — cascade must not happen
+        # Complete store with failure - cascade must not happen
         self.manager.complete_store(chunks, [16, 32, 48], _CTX, trigger=StoreTrigger.ON_COMPUTE, success=False)
 
         # submit_store was never called on either secondary tier
@@ -3293,7 +3292,7 @@ class TestTieringOffloadingManager:
         """reset_cache wipes every kind of orchestrator state and resets
         primary tier; pending submissions are dropped without being sent
         to the secondary tier. Active request state is retained."""
-        # Cascade — populates primary chunks and leaves cascade jobs
+        # Cascade - populates primary chunks and leaves cascade jobs
         # in _jobs (the synchronous example tier has already
         # queued completions); reset_cache's drain loop will pick them up.
         chunks = to_keys(range(3))
@@ -3302,7 +3301,7 @@ class TestTieringOffloadingManager:
         self.manager.complete_store(chunks, [16, 32, 48], _CTX, trigger=StoreTrigger.ON_COMPUTE, success=True)
         assert self.manager._jobs
 
-        # Pending promotion submission (deferred — no on_schedule_end after
+        # Pending promotion submission (deferred - no on_schedule_end after
         # the commit that staged it).
         promo_chunk = to_keys([99])[0]
         self.secondary_tier1.chunks[promo_chunk] = True
@@ -3535,7 +3534,7 @@ class TestTieringOffloadingManager:
         self._commit_promotion([key1], ctx1)
         assert key1 in self.manager._inflight_promotion_keys
 
-        # req2 commits key2 — both keys now in _inflight_promotion_keys
+        # req2 commits key2 - both keys now in _inflight_promotion_keys
         ctx2 = ReqContext(req_id="r2")
         self._start_request(ctx2)
         self._commit_promotion([key2], ctx2)

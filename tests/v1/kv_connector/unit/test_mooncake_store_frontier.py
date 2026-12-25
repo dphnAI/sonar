@@ -21,13 +21,9 @@ from sonar.distributed.kv_transfer.kv_connector.v1.mooncake_store.frontier impor
 from sonar.utils.hashing import sha256
 from sonar.v1.core.hybrid_checkpoint.keys import frontier_key
 from sonar.v1.core.kv_cache_utils import init_none_hash
-from sonar.v1.kv_cache_interface import (
-    CircularBufferSpec,
-    FullAttentionSpec,
-    KVCacheConfig,
-    KVCacheGroupSpec,
-    MambaSpec,
-)
+from sonar.v1.core.single_type_kv_cache_manager import CircularBufferManager, MambaManager
+from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheConfig, MambaSpec
+from tests.v1.kv_connector.unit.utils import make_kv_cache_group
 
 pytestmark = pytest.mark.cpu_test
 
@@ -98,32 +94,33 @@ def make_frontier(store, rank=0, world_size=1, *, prefix="test", dcp=1, num_bloc
         ),
     )
     groups = [
-        KVCacheGroupSpec(
+        make_kv_cache_group(
             ["attention"],
-            FullAttentionSpec(
+            AttentionSpec(
                 block_size=4,
                 num_kv_heads=1,
                 head_size=2,
                 dtype=torch.float32,
             ),
         ),
-        KVCacheGroupSpec(
+        make_kv_cache_group(
             ["state"],
             MambaSpec(
                 block_size=4,
                 shapes=((4, 2),),
                 dtypes=(torch.float32,),
-                mamba_cache_mode="align",
             ),
+            manager_config=MambaManager.config(enable_prefix_caching=True),
         ),
-        KVCacheGroupSpec(
+        make_kv_cache_group(
             ["ring"],
-            CircularBufferSpec(
+            AttentionSpec(
                 block_size=4,
                 num_kv_heads=1,
                 head_size=2,
                 dtype=torch.float32,
             ),
+            manager_cls=CircularBufferManager,
         ),
     ]
     kv_config = KVCacheConfig(num_blocks=num_blocks, kv_cache_tensors=[], kv_cache_groups=groups)
@@ -313,6 +310,8 @@ def make_scheduler_frontier():
     blocks = scheduler._gpu_block_pool.get_new_blocks(4)
     request = SimpleNamespace(
         request_id="frontier",
+        kv_transfer_params=None,
+        skip_reading_external_kv=False,
         num_computed_tokens=11,
         num_tokens=12,
         resumable=False,
@@ -341,8 +340,18 @@ def make_scheduler_frontier():
         managers=managers,
         entries={key: SimpleNamespace(blocks={0: blocks[1], 1: blocks[2], 2: blocks[3]})},
     )
-    scheduler.kv_cache_manager = SimpleNamespace(checkpoints=SimpleNamespace(frontiers=index, speculative=None))
+    scheduler._kv_cache_manager.checkpoints = SimpleNamespace(frontiers=index, speculative=None)
     return scheduler, request, blocks, key
+
+
+@pytest.mark.parametrize("limit", [0, 10])
+def test_frontier_over_offload_limit_never_pins_or_publishes(limit):
+    scheduler, request, blocks, _ = make_scheduler_frontier()
+    request.kv_transfer_params = {"max_offload_tokens": limit}
+    scheduler.register_finished_frontier(request)
+    assert not scheduler._finished_frontiers
+    assert not scheduler.has_pending_push_work()
+    assert all(block.ref_cnt == 1 for block in blocks)
 
 
 def test_frontier_save_pins_all_groups_until_every_rank_finishes():
@@ -363,7 +372,7 @@ def test_frontier_save_pins_all_groups_until_every_rank_finishes():
     for remaining in (1, 0):
         scheduler.update_connector_output(
             SimpleNamespace(
-                failed_recving=None,
+                failed_recving=set(),
                 kv_connector_worker_meta=MooncakeStoreWorkerMetadata({meta.store_job_id: 1}),
             )
         )
@@ -374,7 +383,7 @@ def test_frontier_save_pins_all_groups_until_every_rank_finishes():
 @pytest.mark.parametrize("in_flight", [False, True])
 def test_speculative_frontier_uses_published_stop_length(in_flight):
     scheduler, request, blocks, key = make_scheduler_frontier()
-    scheduler.kv_cache_manager.checkpoints.speculative = object()
+    scheduler._kv_cache_manager.checkpoints.speculative = object()
     request.num_in_flight_tokens = int(in_flight)
     if in_flight:
         # The mirrored stop has consumed every kept token, unlike an ordinary
@@ -476,7 +485,7 @@ def test_frontier_lookup_pending_completion_and_abort(monkeypatch, abort_phase):
     from sonar.v1.request import RequestStatus
 
     scheduler, request, _, key = make_scheduler_frontier()
-    index = scheduler.kv_cache_manager.checkpoints.frontiers
+    index = scheduler._kv_cache_manager.checkpoints.frontiers
     frontier, _ = make_frontier(MemoryStore())
     frontier.save(
         FrontierTransfer(
@@ -555,6 +564,7 @@ def test_frontier_failed_receive_reports_request_and_recomputes():
     failed = receiver.get_and_clear_failed_requests()
     assert failed == {"frontier"}
     scheduler, request, _, _ = make_scheduler_frontier()
+    scheduler._unfinished_request_ids.add(request.request_id)
     scheduler.update_connector_output(SimpleNamespace(failed_recving=failed, kv_connector_worker_meta=None))
     assert scheduler.get_num_new_matched_tokens(request, 0) == (0, False)
     assert caches["state"].numel() > 0

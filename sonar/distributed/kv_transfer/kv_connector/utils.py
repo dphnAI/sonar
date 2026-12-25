@@ -20,7 +20,7 @@ from sonar.config import (
     set_current_sonar_config,
 )
 from sonar.distributed.kv_transfer.kv_connector.factory import KVConnectorFactory
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.logger import init_logger
 from sonar.model_executor.layers.attention_layer_base import AttentionLayerBase
 from sonar.platforms import current_platform
@@ -107,7 +107,7 @@ def validate_transferred_mrope_position_delta(sonar_config: SonarConfig, request
         max_position = min(max_position, position_limit)
     max_delta = min(limits.max, max_position - sequence_len)
     if not min_delta <= delta <= max_delta:
-        raise SONARValidationError(
+        raise SonarValidationError(
             "The transferred M-RoPE positions exceed the decode worker's bounds.",
             parameter=f"kv_transfer_params.{MROPE_POSITION_DELTA_KEY}",
         )

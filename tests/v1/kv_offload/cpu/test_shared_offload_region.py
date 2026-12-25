@@ -16,13 +16,6 @@ from unittest.mock import MagicMock, call
 
 import pytest
 
-from tests.utils import core_dumped_bytes
-from tests.v1.kv_offload.cpu.helpers import (
-    PAGE_SIZE,
-    _cleanup_file,
-    _make_region,
-    _region,
-)
 from sonar.utils.system_utils import get_mp_context
 from sonar.v1.kv_offload.cpu import shared_offload_region as region_module
 from sonar.v1.kv_offload.cpu.platforms import cuda as cuda_module
@@ -30,6 +23,13 @@ from sonar.v1.kv_offload.cpu.platforms.base import DeviceRuntime
 from sonar.v1.kv_offload.cpu.shared_offload_region import (
     SharedOffloadRegion,
     _wait_for_file_size,
+)
+from tests.utils import core_dumped_bytes
+from tests.v1.kv_offload.cpu.helpers import (
+    PAGE_SIZE,
+    _cleanup_file,
+    _make_region,
+    _region,
 )
 
 # ---------------------------------------------------------------------------
@@ -275,7 +275,7 @@ def iid():
 
 
 # ---------------------------------------------------------------------------
-# create_next_worker_view — shape, stride and storage offset
+# create_next_worker_view - shape, stride and storage offset
 # ---------------------------------------------------------------------------
 
 
@@ -315,7 +315,7 @@ def test_create_next_worker_view_row_stride_with_multiple_workers(iid):
 
 
 # ---------------------------------------------------------------------------
-# create_next_worker_view — cursor advancement
+# create_next_worker_view - cursor advancement
 # ---------------------------------------------------------------------------
 
 
@@ -336,11 +336,11 @@ def test_create_next_worker_view_exact_fill_succeeds(iid):
     """Allocations whose total exactly equals cpu_page_size must all succeed."""
     with _region(iid, cpu_page_size=2 * PAGE_SIZE) as r:
         r.create_next_worker_view(PAGE_SIZE)  # first half
-        r.create_next_worker_view(PAGE_SIZE)  # fills to area end — must not raise
+        r.create_next_worker_view(PAGE_SIZE)  # fills to area end - must not raise
 
 
 # ---------------------------------------------------------------------------
-# create_next_worker_view — overflow guard
+# create_next_worker_view - overflow guard
 # ---------------------------------------------------------------------------
 
 
@@ -356,8 +356,8 @@ def test_create_next_worker_view_single_overflow_raises(iid):
 def test_create_next_worker_view_cumulative_overflow_raises(iid):
     """Successive allocations that cumulatively exceed cpu_page_size must raise."""
     with _region(iid, cpu_page_size=2 * PAGE_SIZE) as r:
-        r.create_next_worker_view(PAGE_SIZE)  # ok — half used
-        r.create_next_worker_view(PAGE_SIZE)  # ok — full
+        r.create_next_worker_view(PAGE_SIZE)  # ok - half used
+        r.create_next_worker_view(PAGE_SIZE)  # ok - full
         with pytest.raises(AssertionError, match="exceeds worker area end"):
             r.create_next_worker_view(1)  # one byte too many
 
@@ -372,7 +372,7 @@ def test_create_next_worker_view_overflow_does_not_mutate_cursor(iid):
 
 
 # ---------------------------------------------------------------------------
-# create_next_worker_view — data correctness and layout
+# create_next_worker_view - data correctness and layout
 # ---------------------------------------------------------------------------
 
 
@@ -488,7 +488,7 @@ def test_create_next_worker_view_worker_isolation(iid):
 
 
 # ---------------------------------------------------------------------------
-# Constructor — initialization and joiner semantics
+# Constructor - initialization and joiner semantics
 # ---------------------------------------------------------------------------
 
 
@@ -579,7 +579,7 @@ def test_mmap_path_checks_free_space_where_the_region_lives(iid, region_dir, mon
 
 
 def test_madvise_success_selects_madvise_population(iid, monkeypatch):
-    """A successful probe must keep using MADV_POPULATE_WRITE — the fallback
+    """A successful probe must keep using MADV_POPULATE_WRITE - the fallback
     helper must never be invoked on a kernel that accepts the advice.
 
     Spies on both helpers so we can verify call counts: 1 probe call +
@@ -938,7 +938,7 @@ def test_single_chunk_segments_preserve_shared_canonical_views(iid, monkeypatch,
 
 
 # ---------------------------------------------------------------------------
-# Multi-worker race — concurrent construction
+# Multi-worker race - concurrent construction
 # ---------------------------------------------------------------------------
 
 
@@ -1203,7 +1203,7 @@ def test_wait_for_file_size_rejects_unlinked_file(tmp_path):
 
 
 # ---------------------------------------------------------------------------
-# Constructor — capacity validation
+# Constructor - capacity validation
 # ---------------------------------------------------------------------------
 
 
@@ -1326,7 +1326,7 @@ def test_ftruncate_failure_removes_newly_created_file(monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Unlink-after-barrier — leak immunity to hard kills
+# Unlink-after-barrier - leak immunity to hard kills
 # ---------------------------------------------------------------------------
 
 

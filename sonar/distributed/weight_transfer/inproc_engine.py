@@ -14,7 +14,7 @@ from sonar.config.weight_transfer import WeightTransferConfig
 from sonar.distributed.weight_transfer.base import (
     TrainerInitInfo,
     TrainerWeightTransferEngine,
-    SONARWeightSyncClient,
+    SonarWeightSyncClient,
     WeightSource,
     WeightTransferEngine,
     WeightTransferInitInfo,
@@ -126,15 +126,15 @@ class InprocTrainerWeightTransferEngine(  # unref: ignore[unused-class]
         cls,
         init_info: InprocTrainerInitInfo,
         *,
-        client: SONARWeightSyncClient,
+        client: SonarWeightSyncClient,
         source: WeightSource | None = None,
     ) -> Self:
         from sonar.distributed.weight_transfer.clients import (
-            HTTPSONARWeightSyncClient,
-            RaySONARWeightSyncClient,
+            HTTPSonarWeightSyncClient,
+            RaySonarWeightSyncClient,
         )
 
-        if isinstance(client, (HTTPSONARWeightSyncClient, RaySONARWeightSyncClient)):
+        if isinstance(client, (HTTPSonarWeightSyncClient, RaySonarWeightSyncClient)):
             raise TypeError(
                 "The 'inproc' backend passes tensors by reference, which cannot "
                 f"cross {type(client).__name__}; use LLMWeightSyncClient."

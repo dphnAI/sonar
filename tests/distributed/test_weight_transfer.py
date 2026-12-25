@@ -994,9 +994,7 @@ class MultiSourceInferenceWorker:
         )
         import sonar.config as sonar_config_mod
 
-        sonar_config_mod.set_current_sonar_config = (
-            lambda cfg: contextlib.nullcontext()  # type: ignore[misc]
-        )
+        sonar_config_mod.set_current_sonar_config = lambda cfg: contextlib.nullcontext()
 
     def ready(self):
         return True
@@ -1530,7 +1528,7 @@ _SPARSE_DISK_VERSIONS = [
 
 class _SparseDiskServer:
     """An inference server with one sparse disk worker on a toy model, driven
-    as a `SONARWeightSyncClient`."""
+    as a `SonarWeightSyncClient`."""
 
     def __init__(self, checkpoint):
         self.model = _sparse_disk_model(_read_sparse_disk_checkpoint(checkpoint))
@@ -2035,9 +2033,7 @@ def inference_receive_ipc_tensor(
     # receive_weights enters, since sonar_config here is a mock.
     import sonar.config as _sonar_config_mod
 
-    _sonar_config_mod.set_current_sonar_config = (
-        lambda cfg: contextlib.nullcontext()  # type: ignore[misc]
-    )
+    _sonar_config_mod.set_current_sonar_config = lambda cfg: contextlib.nullcontext()
 
     init_info = IPCWeightTransferInitInfo()
     engine.init_transfer_engine(init_info)
@@ -2276,7 +2272,7 @@ class _DummyTrainerEngine(TrainerWeightTransferEngine):
     """Minimal concrete trainer engine to exercise base-class + factory."""
 
     @classmethod
-    def trainer_init(cls, init_info, *, client, source):  # type: ignore[override]
+    def trainer_init(cls, init_info, *, client, source):
         return cls(client=client, source=source)
 
     def send_weights(self):
@@ -2296,24 +2292,18 @@ class TestTrainerClients:
         def fake_post(self, path, json=None, params=None, wait_forever=False):
             captured.update(path=path, params=params)
 
-        monkeypatch.setattr(HTTPSONARWeightSyncClient, "_post", fake_post)
-        HTTPSONARWeightSyncClient("http://x").pause_generation("keep", False)
+        monkeypatch.setattr(HTTPSonarWeightSyncClient, "_post", fake_post)
+        HTTPSonarWeightSyncClient("http://x").pause_generation("keep", False)
         assert captured == {
             "path": "pause",
             "params": {"mode": "keep", "clear_cache": "false"},
         }
 
     def test_http_client_is_protocol(self):
-        assert isinstance(
-            HTTPSonarWeightSyncClient("http://localhost:8000"),
-            SonarWeightSyncClient,
-        )
+        assert isinstance(HTTPSonarWeightSyncClient("http://localhost:8000"), SonarWeightSyncClient)
 
     def test_ray_client_is_protocol(self):
-        assert isinstance(
-            RaySonarWeightSyncClient(MagicMock()),
-            SonarWeightSyncClient,
-        )
+        assert isinstance(RaySonarWeightSyncClient(MagicMock()), SonarWeightSyncClient)
 
     def test_ray_client_sends_typed_requests(self, monkeypatch):
         """Ray client must hand the actor typed Request objects, not raw dicts."""
@@ -2389,8 +2379,8 @@ class TestTrainerClients:
             captured["json"] = json
             return {"match": False, "mismatches": ["dp0:pp0:pcp0:tp0:w"]}
 
-        monkeypatch.setattr(HTTPSONARWeightSyncClient, "_post", fake_post)
-        client = HTTPSONARWeightSyncClient("http://localhost:8000")
+        monkeypatch.setattr(HTTPSonarWeightSyncClient, "_post", fake_post)
+        client = HTTPSonarWeightSyncClient("http://localhost:8000")
         baseline = {"dp0:pp0:pcp0:tp0:w": "0" * 64}
         with pytest.raises(RuntimeError, match="dp0:pp0:pcp0:tp0:w"):
             client.finish_weight_update(baseline=baseline)
@@ -2835,7 +2825,7 @@ def test_nccl_trainer_init_dispatches_subclass_hooks_only_on_sender(rank):
 
     class Trainer(NCCLTrainerWeightTransferEngine):
         @classmethod
-        def _build_worker_init_payload(cls, init_info):  # type: ignore[override]
+        def _build_worker_init_payload(cls, init_info):
             calls.append(("payload", cls, init_info))
             payload = super()._build_worker_init_payload(init_info)
             payload["master_port"] += 1
@@ -3073,7 +3063,7 @@ def test_nccl_worker_reuses_metadata_per_model(monkeypatch):
 
 
 class _ScriptedSource(WeightSource):
-    """Declares `meta` but yields whatever `pairs` says — used to drive the
+    """Declares `meta` but yields whatever `pairs` says - used to drive the
     metadata/iteration agreement checks."""
 
     def __init__(self, meta, pairs):
@@ -3375,7 +3365,7 @@ def test_sparse_nccl_trainer_send_weights_drives_client_in_order(monkeypatch):
     assert client.last_update_info["names"] == ["w"]
     assert client.last_update_info["shapes"] == [[4, 4]]
     assert client.last_update_info["num_updates_list"] == [2]
-    # One broadcast for indices + one for values per wire batch.
+    # One broadcast for indices + one for values per patch.
     assert engine.model_update_group.broadcast.call_count == 2
     engine.shutdown()
 
@@ -3624,7 +3614,7 @@ def test_modelexpress_worker_can_retry_failed_finish(mx_worker, mx_client):
 
 
 def test_native_engine_applies_and_releases_exact_versions(mx_client):
-    from modelexpress_rl.inference.engines.sonar import (
+    from modelexpress_rl.inference.engines.vllm import (
         weight_transfer_engine as mx_engine,
     )
 
@@ -3755,10 +3745,10 @@ def test_update_failure_preserves_error_and_releases_handle(mx_client, failure):
 
 
 def test_plugin_does_not_replace_native_backend(mx_client):
-    from modelexpress.engines.sonar.registration import (
+    from modelexpress.engines.vllm.registration import (
         register_plugin_weight_transfer_engine,
     )
-    from modelexpress_rl.inference.engines.sonar.weight_transfer_engine import (
+    from modelexpress_rl.inference.engines.vllm.weight_transfer_engine import (
         ModelExpressWeightTransferEngine,
     )
 

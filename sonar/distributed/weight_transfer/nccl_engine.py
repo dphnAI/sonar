@@ -484,7 +484,7 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
         return engine
 
     def send_weights(self) -> None:
-        assert self.source is not None  # guaranteed by trainer_init / __init__
+        assert self.source is not None
         source = self.source
 
         # Metadata is declared without gathering. For Megatron it is itself a
@@ -540,7 +540,7 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
             # Keep single-broadcaster payloads readable by older servers.
             del payload["src"]
         # update_weights (workers receive) must run concurrently with the
-        # trainer-side broadcast — both rendezvous inside the same NCCL calls.
+        # trainer-side broadcast - both rendezvous inside the same NCCL calls.
         exe = ThreadPoolExecutor(max_workers=1)
         try:
             future = exe.submit(self.client.update_weights, payload)
@@ -585,7 +585,7 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
                 # NCCL sends `numel` elements straight from `data_ptr()`, so a
                 # non-contiguous view would ship whatever follows its base
                 # pointer. Keep the copy referenced until the broadcast is
-                # enqueued. (The packed path copies into its chunk buffer.)
+                # enqueued. (The packed path linearizes in `pack_tensors`.)
                 send = tensor if tensor.is_contiguous() else tensor.contiguous()
                 self.model_update_group.broadcast(send, src=src, stream=stream)
 
@@ -614,8 +614,8 @@ class NCCLTrainerWeightTransferEngine(TrainerWeightTransferEngine[NCCLTrainerIni
         """Yield the sender's pairs, checking each against what the worker was
         told to expect.
 
-        The worker sizes its receive buffers — and in packed mode cuts its chunk
-        boundaries — from the update info, which is built from `metadata`. If
+        The worker sizes its receive buffers - and in packed mode cuts its chunk
+        boundaries - from the update info, which is built from `metadata`. If
         iteration disagrees with it, the two sides split the stream differently
         and the transfer hangs in NCCL or loads garbage. Checking here costs one
         comparison per parameter and turns that into an error naming the first

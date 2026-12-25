@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Unit tests for MooncakeConnector hybrid FA + GDN support.
 
-GDN is represented as a MambaSpec in Sonar, so these tests exercise the
+GDN is represented as a MambaSpec in vLLM, so these tests exercise the
 Mooncake MambaSpec path with mamba_type=GDN_ATTN. Mamba2 is intentionally not
 validated by this test module.
 """
@@ -14,8 +14,6 @@ from unittest.mock import patch
 import pytest
 import torch
 
-from tests.v1.core.utils import uniform_spec
-from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
 from sonar import SamplingParams
 from sonar.distributed.kv_transfer.kv_connector.v1.mooncake.config import (
     resolve_connector_config,
@@ -47,7 +45,8 @@ from sonar.v1.kv_cache_interface import (
     MambaSpec,
 )
 from sonar.v1.request import Request
-from tests.v1.attention.utils import dense_kv_cache_views
+from tests.v1.core.utils import uniform_spec
+from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
 
 from .test_mooncake_connector import (
     _allocate_kv_caches,

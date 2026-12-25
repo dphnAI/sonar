@@ -20,11 +20,6 @@ import numpy as np
 import pytest
 import torch
 
-from tests.v1.kv_offload.conftest import make_offloading_config
-from tests.v1.kv_offload.tiering.conftest import (
-    make_gqa_offloading_spec,
-    run_eviction_and_cross_tp_restart_promotion,
-)
 from sonar.v1.kv_offload.base import (
     Locality,
     LookupResult,
@@ -64,6 +59,11 @@ from sonar.v1.kv_offload.tiering.obj.manager import (
     _build_primary_dram_descriptors,
 )
 from sonar.v1.kv_offload.tiering.spec import TieringOffloadingSpec
+from tests.v1.kv_offload.conftest import make_offloading_config
+from tests.v1.kv_offload.tiering.conftest import (
+    make_gqa_offloading_spec,
+    run_eviction_and_cross_tp_restart_promotion,
+)
 
 # ---------------------------------------------------------------------------
 # Shared stubs
@@ -146,6 +146,7 @@ def _make_events_spec(enable_kv_cache_events: bool) -> SimpleNamespace:
     """Offloading spec stub with an explicit global KV events flag."""
     return SimpleNamespace(
         config=_make_offloading_config(enable_kv_cache_events),
+        async_init=False,
         blocks_per_chunk=1,
         kv_events_config=OffloadingKVEventsConfig(
             enable_kv_cache_events=enable_kv_cache_events,
@@ -192,7 +193,7 @@ class MockNixlAgent:
     so mypy allows reassignment in tests.
     """
 
-    # Callable attributes — tests may reassign these on instances.
+    # Callable attributes - tests may reassign these on instances.
     register_memory: Callable
     make_prepped_xfer: Callable
     check_xfer_state: Callable
@@ -570,7 +571,7 @@ class TestMockObjTierBasic:
         assert len(results) == 1 and not results[0].success
 
         # After the failed promotion the SAME request's lookup must resolve to
-        # MISS (verdict marked False) instead of serving the stale HIT — even
+        # MISS (verdict marked False) instead of serving the stale HIT - even
         # though the object itself is still present in the mock store.
         assert lookup_and_wait(self.tier, [key(1)], ctx=ctx) == [LookupResult.MISS]
 
@@ -1344,7 +1345,7 @@ def test_connectivity_probe_failure_reports_selected_config_hint(client, config_
     ):
         _make_tier(client=client, store_config=store_config)
     assert str(exc_info.value) == (
-        f"Object store tier connectivity probe failed — {config_cls.connectivity_hint} Error: {failure}"
+        f"Object store tier connectivity probe failed - {config_cls.connectivity_hint} Error: {failure}"
     )
     assert exc_info.value.__cause__ is failure
 

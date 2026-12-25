@@ -6,7 +6,6 @@ from collections.abc import Sequence
 
 import pytest
 
-from tests.v1.kv_offload.conftest import positions_for
 from sonar.v1.kv_hints import KvHintAction, KvHintsEnvelope
 from sonar.v1.kv_offload.base import (
     CompletedTransfer,
@@ -25,6 +24,7 @@ from sonar.v1.kv_offload.cpu.hints import CPUActions, parse_cpu_actions
 from sonar.v1.kv_offload.cpu.manager import CPUOffloadingManager
 from sonar.v1.kv_offload.cpu.policies.base import CachePolicy, ChunkStatus
 from sonar.v1.kv_offload.cpu.policies.factory import CachePolicyFactory
+from tests.v1.kv_offload.conftest import positions_for
 
 _TRIGGER = StoreTrigger.ON_COMPUTE
 _STEP = ScheduleEndContext(new_req_ids=(), preempted_req_ids=(), live_plan_req_ids=())

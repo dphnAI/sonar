@@ -8,18 +8,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 
-from tests.v1.kv_connector.unit.offloading_connector.test_config import (
-    _make_mamba_hybrid_kv_cache_config,
-)
-from tests.v1.kv_connector.unit.offloading_connector.utils import (
-    circular_buffer_layer,
-    make_kv_cache_group,
-    mamba_layer,
-)
-from tests.v1.kv_connector.unit.test_mooncake_store_worker import (
-    _make_store_sending_thread,
-    _run_store_req,
-)
 from sonar.config import (
     CacheConfig,
     DeviceConfig,
@@ -64,6 +52,18 @@ from sonar.v1.kv_cache_interface import (
 )
 from sonar.v1.outputs import KVConnectorOutput
 from sonar.v1.request import Request, RequestStatus
+from tests.v1.kv_connector.unit.offloading_connector.test_config import (
+    _make_mamba_hybrid_kv_cache_config,
+)
+from tests.v1.kv_connector.unit.offloading_connector.utils import (
+    circular_buffer_layer,
+    make_kv_cache_group,
+    mamba_layer,
+)
+from tests.v1.kv_connector.unit.test_mooncake_store_worker import (
+    _make_store_sending_thread,
+    _run_store_req,
+)
 
 
 class _TestMooncakeStoreScheduler(MooncakeStoreScheduler):
@@ -83,7 +83,6 @@ def _make_bare_scheduler(
     scheduler.save_decode_cache = save_decode_cache
     scheduler.frontier_write_through = False
     scheduler._finished_frontiers = []
-    scheduler._failed_frontier_loads = set()
     scheduler.enable_kv_events = False
     scheduler.lookup_async = False
     scheduler.client = _StubLookupClient(hit_tokens=0)
@@ -427,7 +426,7 @@ def _setup_decode_request(
 def test_cached_request_with_spec_decode_does_not_save_scheduled_drafts():
     # Drafts in scheduled_spec_decode_tokens are not appended to all_token_ids
     # yet, so the tracker's token_len does not advance and num_tokens_to_save
-    # stays below chunk_boundary — the save is naturally skipped.
+    # stays below chunk_boundary - the save is naturally skipped.
     scheduler = _make_bare_scheduler()
     _add_unfinished_request(
         scheduler,
@@ -801,7 +800,7 @@ def test_resumed_request_replaces_blocks():
     assert tracker.token_len // scheduler._block_size <= blocks_held
 
 
-# Focused tests for ReqMeta.from_request_tracker — the centralized guard that
+# Focused tests for ReqMeta.from_request_tracker - the centralized guard that
 # enforces "a ReqMeta never carries both a save and a load".
 
 
@@ -1573,7 +1572,7 @@ def test_shared_prefix_junction_handoff_adds_no_attention_tail(
 def test_decode_boundary_state_offload_dropped_unclaimed():
     # A hand-off past the prefill end can never complete a joint hybrid hit
     # (every other group stops saving there), so it is neither transferred nor
-    # claimed — leaving the core free to release the block immediately.
+    # claimed - leaving the core free to release the block immediately.
     scheduler = _make_bare_scheduler(hash_block_size=4, enable_partial_hash_hits=True)
     request = SimpleNamespace(
         all_token_ids=list(range(24)),

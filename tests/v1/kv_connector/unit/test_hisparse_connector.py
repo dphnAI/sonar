@@ -361,6 +361,7 @@ def test_draft_layer_rows_mirrored_after_drafter(monkeypatch, cg_mode):
         runtime = SimpleNamespace(
             is_group_leader=True,
             eager_host_mirror=True,
+            max_swap_rows=block_size,
             device_group_index=0,
             host_cache=torch.zeros(4 * block_size, width),
             request_state_indices=request_state_indices,

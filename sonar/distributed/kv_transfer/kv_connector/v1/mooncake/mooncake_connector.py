@@ -1066,7 +1066,7 @@ class MooncakeConnectorScheduler:
         )
         # Set by `bind_kv_cache_manager`, see `_num_prefill_backoff_tokens`.
         self._kv_cache_manager: KVCacheManager | None = None
-        # GDN is represented as a MambaSpec in Sonar. This Mooncake MambaSpec
+        # GDN is represented as a MambaSpec in vLLM. This Mooncake MambaSpec
         # path is currently tested with GDN; Mamba2 is not validated yet.
         self._has_mamba = kv_cache_config.has_mamba_layers
         self._bounded_replay = any(g.prefix_replay_tokens > 0 for g in kv_cache_config.kv_cache_groups)
@@ -1517,7 +1517,7 @@ class MooncakeConnectorWorker:
         logger.info("Initializing Mooncake Transfer Engine worker %s", engine_id)
 
         self.sonar_config = sonar_config
-        # Capture device BEFORE TransferEngine init — MNNVL's NVLink allocator
+        # Capture device BEFORE TransferEngine init - MNNVL's NVLink allocator
         # may change the current CUDA device during engine.initialize().
         self.device_id = torch.accelerator.current_device_index()
         current_platform.set_device(self.device_id)
@@ -2258,7 +2258,7 @@ class MooncakeConnectorWorker:
                 raise ValueError("Region-mapped imports require MLA layers")
 
     def _bind_sender_thread_device(self) -> None:
-        """ThreadPoolExecutor initializer — binds each pool thread to the
+        """ThreadPoolExecutor initializer - binds each pool thread to the
         correct CUDA device.  CUDA device selection is thread-local, so
         without this, NVLink transfers fail for TP ranks > 0."""
         current_platform.set_device(self.device_id)

@@ -31,7 +31,7 @@ from .utils import create_sonar_config
 # Helpers
 # ---------------------------------------------------------------------------
 
-_FLEXKV_ADAPTER = "flexkv.integration.sonar.sonar_v1_adapter"
+_FLEXKV_ADAPTER = "flexkv.integration.vllm.vllm_v1_adapter"
 
 
 def _make_sonar_config(
@@ -58,16 +58,16 @@ def _make_flexkv_module(
     when `FlexKVConnectorV1Impl` is instantiated."""
     flexkv_mod = types.ModuleType("flexkv")
     integration_mod = types.ModuleType("flexkv.integration")
-    integration_backend = types.ModuleType("flexkv.integration.aphrodite")
-    adapter_mod = types.ModuleType("flexkv.integration.aphrodite.aphrodite_v1_adapter")
+    integration_backend = types.ModuleType("flexkv.integration.vllm")
+    adapter_mod = types.ModuleType(_FLEXKV_ADAPTER)
 
     # Make FlexKVConnectorV1Impl() return our mock instance.
     FlexKVConnectorV1ImplCls = MagicMock(return_value=impl_mock)
     adapter_mod.FlexKVConnectorV1Impl = FlexKVConnectorV1ImplCls  # type: ignore[attr-defined]
 
     flexkv_mod.integration = integration_mod  # type: ignore[attr-defined]
-    integration_mod.aphrodite = integration_backend  # type: ignore[attr-defined]
-    integration_backend.aphrodite_v1_adapter = adapter_mod  # type: ignore[attr-defined]
+    integration_mod.vllm = integration_backend  # type: ignore[attr-defined]
+    integration_backend.vllm_v1_adapter = adapter_mod  # type: ignore[attr-defined]
 
     return flexkv_mod, adapter_mod
 
@@ -79,8 +79,8 @@ def _install_flexkv_mock(impl_mock: MagicMock):
     mods = {
         "flexkv": flexkv_mod,
         "flexkv.integration": flexkv_mod.integration,
-        "flexkv.integration.aphrodite": flexkv_mod.integration.aphrodite,
-        "flexkv.integration.aphrodite.aphrodite_v1_adapter": adapter_mod,
+        "flexkv.integration.vllm": flexkv_mod.integration.vllm,
+        _FLEXKV_ADAPTER: adapter_mod,
     }
     return patch.dict(sys.modules, mods)
 
@@ -109,15 +109,12 @@ class TestFlexKVConnectorImportError:
     """FlexKVConnectorV1 should fail with a helpful message when flexkv is
     absent."""
 
-    def test_import_error_message(self):
+    def test_import_error_message(self, monkeypatch):
         from sonar.distributed.kv_transfer.kv_connector.v1.flexkv_connector import (
             FlexKVConnectorV1,
         )
 
-        # Ensure flexkv is NOT in sys.modules
-        for key in list(sys.modules):
-            if key.startswith("flexkv"):
-                del sys.modules[key]
+        monkeypatch.setitem(sys.modules, _FLEXKV_ADAPTER, None)
 
         with pytest.raises(ImportError, match="(?i)flexkv") as exc_info:
             FlexKVConnectorV1(
@@ -235,7 +232,7 @@ class TestFlexKVConnectorDelegation:
         impl.wait_for_layer_load.assert_called_once_with("layer_0")
 
     def test_impl_gets_kv_cache_config(self):
-        """FlexKV reads Sonar's KV cache groups from the KV cache config."""
+        """FlexKV reads vLLM's KV cache groups from the KV cache config."""
         from sonar.distributed.kv_transfer.kv_connector.v1.flexkv_connector import (
             FlexKVConnectorV1,
         )
@@ -250,7 +247,7 @@ class TestFlexKVConnectorDelegation:
         )
 
     def test_class_hooks_follow_flexkv(self):
-        """FlexKV answers what Sonar asks before building the connector, e.g. it
+        """FlexKV answers what vLLM asks before building the connector, e.g. it
         turns the extensible KV cache off, as it opens the KV cache via CUDA IPC."""
         from sonar.distributed.kv_transfer.kv_connector.v1.flexkv_connector import (
             FlexKVConnectorV1,

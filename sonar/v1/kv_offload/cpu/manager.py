@@ -873,6 +873,10 @@ class CPUOffloadingManager(OffloadingManager):
         stats.set_gauge(CPUOffloadingMetrics.CPU_CACHE_WRITE_USAGE_PERC, write_usage)
         stats.set_gauge(CPUOffloadingMetrics.CPU_CACHE_READ_USAGE_PERC, read_usage)
 
+        for allocation_size in self.allocation_sizes_in_current_batch:
+            stats.observe_histogram(CPUOffloadingMetrics.CPU_ALLOCATION_SIZE, allocation_size)
+        self.allocation_sizes_in_current_batch.clear()
+
         # `usage` counts chunks in flight, not chunks resident: a ready chunk
         # with no readers is evictable and is subtracted there. The share an
         # operator needs is how much of the pool holds KV at all, so this

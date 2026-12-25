@@ -19,12 +19,6 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from tests.v1.kv_offload.conftest import (
-    elapse_p2p_retention_window,
-    make_offloading_config,
-    positions_for,
-)
-from tests.v1.kv_offload.tiering.test_tiering_offloading import _mock_mmap_region
 from sonar.utils.hashing import sha256
 from sonar.v1.core.kv_cache_utils import DEFAULT_NONE_HASH_SEED, init_none_hash
 from sonar.v1.kv_offload.base import (
@@ -73,7 +67,11 @@ from sonar.v1.kv_offload.tiering.p2p.session.protocol import (
     DisconnectMsg,
 )
 from sonar.v1.kv_offload.tiering.p2p.session.server import StoreDrainResult
-from tests.v1.kv_offload.conftest import make_offloading_config
+from tests.v1.kv_offload.conftest import (
+    elapse_p2p_retention_window,
+    make_offloading_config,
+    positions_for,
+)
 from tests.v1.kv_offload.tiering.test_tiering_offloading import _mock_mmap_region
 
 # ---------------------------------------------------------------------------
@@ -378,7 +376,7 @@ class TestLookup:
 
     def test_lookup_returns_miss_without_prefill_key(self, monkeypatch):
         """No `remote_prefiller` sub-dict means the request was not routed for
-        remote prefill — local prefill should run instead, so lookup()
+        remote prefill - local prefill should run instead, so lookup()
         returns MISS even when a stale `remote_decoder` block is present."""
         mgr = _make_manager()
         ctx = _open_request(monkeypatch, mgr, kv_params=_remote_decoder_kv_params())
@@ -581,7 +579,7 @@ class TestSubmitStore:
         mgr = _make_manager()
         bound = _FakeSession(peer_id="10.0.0.1:8000", connected=True)
         mgr._kv_to_session["req-1"] = bound
-        # Note: _sessions is intentionally untouched — this test isolates
+        # Note: _sessions is intentionally untouched - this test isolates
         # the kv_request_id → session fast path.
         job = _job_metadata(
             job_id=7,
@@ -692,7 +690,7 @@ class TestSubmitLoad:
 
     def test_missing_consumer_flag_fails(self):
         """Peer fields present but neither do_remote_prefill nor
-        do_p2p_fetch is set — submit_load fails the job rather than
+        do_p2p_fetch is set - submit_load fails the job rather than
         emit a stray FetchMsg."""
         mgr = _make_manager()
         params = {
@@ -768,13 +766,13 @@ class TestPromotionLatency:
 
 def test_pd_partial_promotion_does_not_refetch_tail(manager_lock):
     """A full primary must not turn a deferred PD tail into a second fetch."""
+    from sonar.v1.kv_offload.tiering.p2p.session import P2PSession
+    from sonar.v1.kv_offload.tiering.p2p.session.protocol import FetchMsg
     from tests.v1.kv_offload.tiering.p2p.test_sessions import (
         FakeConnection,
         FakeDataTransport,
         _activate,
     )
-    from sonar.v1.kv_offload.tiering.p2p.session import P2PSession
-    from sonar.v1.kv_offload.tiering.p2p.session.protocol import FetchMsg
 
     peer = "10.0.0.1:8000"
     p2p_tier = _make_manager(manager_lock)
@@ -1078,7 +1076,7 @@ class TestOnRequestFinished:
         """Prefiller-side finish for an id with parked unbound batches
         and no session binding is a no-op on `_unbound_stores`. The
         parked batches survive until a peer fetches them or the
-        `_reap_unbound_stores` timeout fires — `on_request_finished`
+        `_reap_unbound_stores` timeout fires - `on_request_finished`
         must not evict them."""
         from sonar.v1.kv_offload.tiering.p2p.manager import _UnboundStoreBatch
 
@@ -1657,7 +1655,7 @@ class TestShutdownDrain:
         assert control.close_calls == 1
 
     def test_shutdown_force_cancels_after_timeout(self, monkeypatch):
-        # Drain never completes — wait-cancel keeps returning the inflight set.
+        # Drain never completes - wait-cancel keeps returning the inflight set.
         # Use a synthetic clock so the test does not depend on real wallclock
         # being able to advance in <50ms on a loaded CI node:
         #   call 1 (deadline calc): 100.0  -> deadline = 100.05
@@ -1667,7 +1665,8 @@ class TestShutdownDrain:
         monkeypatch.setattr(manager_module, "_DRAIN_SLEEP_S", 0.0)
         times = iter([100.0, 100.0, 100.06])
         # Patch via a fake module on `manager_module.time` so we do not mutate
-        # the global `time` module. Other code in the process may call
+        # the global `time` module - other code in the process (e.g. the
+        # buildkite test collector's pytest_runtest_logreport hook) calls
         # time.monotonic() before monkeypatch teardown.
         fake_time = SimpleNamespace(monotonic=lambda: next(times), sleep=time.sleep)
         monkeypatch.setattr(manager_module, "time", fake_time)
@@ -1697,7 +1696,7 @@ class TestShutdownDrain:
 
 
 # ---------------------------------------------------------------------------
-# Bidirectional regression test — both managers act as client AND server
+# Bidirectional regression test - both managers act as client AND server
 # toward each other on the same peer_id. This is the case the unification
 # is meant to fix.
 # ---------------------------------------------------------------------------
@@ -2248,7 +2247,7 @@ class TestBidirectionalManager:
 
         The producer drops parked blocks once unbound_store_timeout_s
         expires. A consumer whose fetch arrives after that must learn on the
-        next tick via TransferDoneMsg(success=False) — not stall for
+        next tick via TransferDoneMsg(success=False) - not stall for
         _PD_LOAD_TIMEOUT_S and then take the abort path.
         """
         from sonar.v1.kv_offload.tiering.p2p.session.client import (
@@ -2319,7 +2318,7 @@ class TestBidirectionalManager:
 
 
 # ---------------------------------------------------------------------------
-# _accept_new_peers — duplicate connection rejection
+# _accept_new_peers - duplicate connection rejection
 # ---------------------------------------------------------------------------
 
 
@@ -2357,7 +2356,7 @@ class TestAcceptNewPeers:
     def test_creates_session_for_new_peer(self):
         """An inbound conn from a peer with no existing session creates
         a fresh connected session and registers it under conn.peer_id.
-        The prefiller has no pre-created pending session anymore — the
+        The prefiller has no pre-created pending session anymore - the
         first signal of a peer's existence is its inbound connection."""
 
         class FakeData:
@@ -2458,8 +2457,8 @@ class TestPollOnce:
 
         mgr._poll_once()
 
-        # Every session was polled — alive's results landed.
-        # Dead session was reaped — its close() failures landed.
+        # Every session was polled - alive's results landed.
+        # Dead session was reaped - its close() failures landed.
         finished = mgr._finished_jobs
         ok = {(r.job_id, r.success) for r in finished}
         assert (11, True) in ok  # alive load result
@@ -2661,7 +2660,7 @@ class TestDrainJobs:
 
         monkeypatch.setattr(manager_module, "_DRAIN_SLEEP_S", 0.0)
 
-        # Spy on the warning logger directly because Sonar's logger does not
+        # Spy on the warning logger directly - sonar's logger does not
         # propagate to root, so caplog can't see it.
         warnings: list[str] = []
 
@@ -2680,7 +2679,8 @@ class TestDrainJobs:
             sess._server._inflight = {}
 
         # Patch via a fake module on `manager_module.time` so we do not mutate
-        # the global `time` module. Other code in the process may call
+        # the global `time` module - other code in the process (e.g. the
+        # buildkite test collector's pytest_runtest_logreport hook) calls
         # time.monotonic() before monkeypatch teardown.
         fake_time = SimpleNamespace(monotonic=fake_monotonic, sleep=clearing_sleep)
         monkeypatch.setattr(manager_module, "time", fake_time)
@@ -2721,7 +2721,7 @@ class TestConnectionDeathMidTransfer:
     prefiller-side store no longer travels through the session at store
     time (it's parked in _unbound_stores keyed by kv_request_id), so its
     cleanup on connection death is via on_request_finished or the
-    unbound-store timeout — covered separately below."""
+    unbound-store timeout - covered separately below."""
 
     def test_dead_connection_with_pending_work_surfaces_failures(self):
         mgr_a, mgr_b = _build_paired_managers()
@@ -2760,7 +2760,7 @@ class TestConnectionDeathMidTransfer:
         list(mgr_a.get_finished_jobs())
 
         # Sanity: store 900 is parked in unbound_stores, not in any
-        # session — the producer no longer learns the peer at store time.
+        # session - the producer no longer learns the peer at store time.
         assert "req-store" in mgr_a._unbound_stores
 
         # Kill the control connection out from under the session.
@@ -2770,7 +2770,7 @@ class TestConnectionDeathMidTransfer:
         sess._conn.mark_dead()
 
         # Reap surfaces the load (which lived inside the session) as
-        # failed. The store 900 is not session-scoped — it survives the
+        # failed. The store 900 is not session-scoped - it survives the
         # session reap and waits for the unbound-store timeout.
         results: list[JobResult] = []
         for _ in range(3):
@@ -2786,7 +2786,7 @@ class TestConnectionDeathMidTransfer:
         assert "req-store" in mgr_a._unbound_stores
 
         # The engine signals the producer's request is done. That is a
-        # no-op for the parked batch — `on_request_finished` does not
+        # no-op for the parked batch - `on_request_finished` does not
         # evict unbound stores; only `_reap_unbound_stores` does, after
         # the unbound-store timeout. Job 900 stays unfinished here.
         mgr_a.on_request_finished(_req_context(a_prefiller_params))
@@ -2870,7 +2870,7 @@ class TestBindHostPortDefaults:
 
     @pytest.mark.parametrize("bind_host", ["localhost", "127.0.0.1", "::1", "0.0.0.0", "::", "192.0.2.5"])
     def test_host_used_verbatim(self, monkeypatch, bind_host):
-        # The host is never rewritten — loopbacks and wildcards alike become
+        # The host is never rewritten - loopbacks and wildcards alike become
         # the dial-back identity verbatim (mirrors the NIXL connector).
         mgr = self._construct(monkeypatch, host=bind_host, port=5710)
         assert mgr._local_id == f"{bind_host}:5710"
@@ -4214,7 +4214,7 @@ class TestNonDictRoleParamsRejected:
 
     def test_manager_survives_malformed_prefiller_role(self):
         """Full manager flow: malformed remote_prefiller does not crash
-        on_new_request or lookup — the request is handled locally."""
+        on_new_request or lookup - the request is handled locally."""
         mgr = _make_manager()
         ctx = _req_context(kv_params={"remote_prefiller": "not-a-dict"})
         result = mgr.on_new_request(ctx)
@@ -4233,7 +4233,7 @@ class TestNonDictRoleParamsRejected:
         assert mgr._finished_jobs == [JobResult(job_id=1, success=False)]
 
     def test_manager_survives_malformed_kv_source_role(self):
-        """Malformed remote_kv_source does not crash — request handled
+        """Malformed remote_kv_source does not crash - request handled
         locally."""
         mgr = _make_manager()
         ctx = _req_context(kv_params={"remote_kv_source": "not-a-dict"})
@@ -4293,12 +4293,12 @@ class TestFailedRequestIsolation:
 
     @staticmethod
     def _ready_session(mgr: P2PSecondaryTierManager, peer: str):
+        from sonar.v1.kv_offload.tiering.p2p.session import P2PSession
         from tests.v1.kv_offload.tiering.p2p.test_sessions import (
             FakeConnection,
             FakeDataTransport,
             _activate,
         )
-        from sonar.v1.kv_offload.tiering.p2p.session import P2PSession
 
         conn = FakeConnection(peer_id=peer)
         session = P2PSession(
@@ -4348,7 +4348,7 @@ class TestFailedRequestIsolation:
         # Step 3: Request B finishes.
         mgr.on_request_finished(ctx_b)
 
-        # Step 4: Request A is still live — must NOT revive or touch session.
+        # Step 4: Request A is still live - must NOT revive or touch session.
         assert mgr.lookup(key, ctx_a) is LookupResult.MISS
         assert "shared" not in session._client._requests
         job_a = _job_metadata(job_id=10, keys=[key], kv_params=params, req_id="req-A")

@@ -3,7 +3,7 @@
 """Unit tests for the unified bidirectional P2PSession.
 
 A P2PSession owns a single ControlConnection and dispatches every message
-type — both client-role (FetchMsg / TransferDoneMsg / AbortAck) and
+type - both client-role (FetchMsg / TransferDoneMsg / AbortAck) and
 server-role (FetchMsg / TransferDoneMsg / AbortAck from the peer's
 perspective). These tests exercise both flows independently and the
 bidirectional case where one session simultaneously serves a fetch and
@@ -279,7 +279,7 @@ class FakeParent:
     `stored` and removing it from `pending`/`retry`). `calls`
     captures every parent invocation in order for assertions.
 
-    Injected per-step via `session.serve_external_requests(parent)` —
+    Injected per-step via `session.serve_external_requests(parent)` -
     not held by the session, matching how `TieringOffloadingManager`
     hands the tier a handle valid only for that call.
     """
@@ -974,7 +974,7 @@ class TestClientFlows:
     def test_active_loads_work_list_tracks_in_flight(self):
         """collect_results / has_active_loads use the _active_loads work-list,
         armed when a fetch is issued and discarded exactly when its load
-        clears — a probe-only request never enters it, and completion empties
+        clears - a probe-only request never enters it, and completion empties
         it while the entry may briefly linger for GC."""
         session, conn, _ = _make_session()
         _activate(session, conn)
@@ -1101,7 +1101,7 @@ class TestClientFlows:
     def test_load_abort_ack_clears_request(self):
         """After load timeout sends AbortFetch, an arriving AbortAckMsg from
         the peer surfaces the failure cleanly and removes the request from
-        _requests — covers the on_abort_ack arrival path."""
+        _requests - covers the on_abort_ack arrival path."""
         session, conn, _ = _make_session()
         _activate(session, conn)
         session.request_blocks(job_id=8, kv_request_id="req-8", keys=[OffloadKey(b"k")], block_ids=[0])
@@ -1393,7 +1393,7 @@ class TestLookupFlow:
         assert msg[LookupMsg.KV_REQUEST_ID] == "req-1"
         assert sorted(msg[LookupMsg.KEYS]) == [b"hA", b"hB"]
 
-        # Idempotent re-flush sends nothing — the entries are now in-flight.
+        # Idempotent re-flush sends nothing - the entries are now in-flight.
         sent_before = len(conn._sent)
         session.flush_pending_lookups()
         assert conn._sent[sent_before:] == []
@@ -1530,7 +1530,7 @@ class TestLookupFlow:
 
         A request with no newly-registered keys is not revisited: after a
         flush the work-list is empty, an idle re-flush sends nothing, and a
-        subsequent register re-arms exactly the one affected id — even while
+        subsequent register re-arms exactly the one affected id - even while
         an unrelated request stays live in `_requests`.
         """
         session, conn, _ = _make_session()
@@ -1604,7 +1604,7 @@ class TestLookupFlow:
 
     def test_split_response_resolves_across_messages(self):
         """Producer may answer one LookupMsg's keys across multiple
-        LookupRespMsgs — pairs are self-describing so each lands."""
+        LookupRespMsgs - pairs are self-describing so each lands."""
         session, conn, _ = _make_session()
         _activate(session, conn)
 
@@ -1710,7 +1710,7 @@ class TestLookupFlow:
         assert fetches == []
 
     def test_server_lookup_deferred_until_serve_then_all_misses(self):
-        """`poll()` only enqueues an inbound LookupMsg — no response is
+        """`poll()` only enqueues an inbound LookupMsg - no response is
         sent until `serve_external_requests`. With an all-miss parent
         the aggregated LookupRespMsg carries the same keys and
         `hits=[False, ...]`."""
@@ -1728,7 +1728,7 @@ class TestLookupFlow:
         )
         session.poll()
 
-        # Dispatch alone must not answer — the parent handle is only valid
+        # Dispatch alone must not answer - the parent handle is only valid
         # during serve_external_requests.
         assert [m for m in conn._sent[sent_before:] if m[TYPE_KEY] == LookupRespMsg.TYPE] == []
 
@@ -2276,7 +2276,7 @@ class TestServerFlows:
         assert not any(m[TYPE_KEY] == AbortAckMsg.TYPE for m in conn._sent)
         assert _srv_abort_started(session, "req-1") is not None
         # First attempt happens inside _on_abort_fetch; the per-tick
-        # drain runs again at the end of poll() — both are wait-mode.
+        # drain runs again at the end of poll() - both are wait-mode.
         assert all(mode == "wait" for _, mode in transport._cancel_calls)
         assert tid in session._server._inflight  # still tracked
 
@@ -2950,7 +2950,7 @@ class TestFinishRequestServerSide:
         session.poll()
         session.add_stored_blocks("req-1", [OffloadKey(b"k1")], [0], job_id=1)
         # Mark finishing (e.g., on_request_finished racing with the last
-        # store) — but all demand is satisfied.
+        # store) - but all demand is satisfied.
         session.finish_request("req-1")
 
         tid = next(iter(transport._transfers))
@@ -2963,13 +2963,13 @@ class TestFinishRequestServerSide:
     def test_prefiller_first_finish_before_fetch(self):
         """Prefiller-first: finish_request runs before the decoder's
         fetch arrives. State is held until fetch, then
-        finalized — success=True if all demand was matched against
+        finalized - success=True if all demand was matched against
         available blocks, else success=False."""
         # Case A: all demand satisfied by available blocks.
         session, conn, transport = _make_session()
         _activate(session, conn)
         session.add_stored_blocks("req-1", [OffloadKey(b"k1")], [0], job_id=1)
-        # finish_request first — no demand received yet -> defer.
+        # finish_request first - no demand received yet -> defer.
         session.finish_request("req-1")
         assert _srv_outbound(session, "req-1") is not None
         # Fetch arrives now: demand fully satisfied by available.
@@ -3006,7 +3006,7 @@ class TestFinishRequestServerSide:
         )
         session.poll()
         # Inflight for k1 still in flight; nothing yet for the early-fail
-        # — the same code path will fire from _collect_store_results.
+        # - the same code path will fire from _collect_store_results.
         tid = next(iter(transport._transfers))
         transport._poll_done.append(tid)
         session.poll()
@@ -3039,7 +3039,7 @@ class TestFinishRequestServerSide:
             }
         )
         session.poll()
-        # We did submit_store a different block — goes to available, never
+        # We did submit_store a different block - goes to available, never
         # matches demand. Without the shortcut, job 42 sits in _store_jobs
         # for _STORE_TIMEOUT_S.
         session.add_stored_blocks("req-1", [OffloadKey(b"unrelated")], [0], job_id=42)
@@ -3172,7 +3172,7 @@ class TestFinishRequestServerSide:
         assert StoreResult(job_id=100, success=True) in stores
         assert session._server._inflight == {}
         assert outbound.remaining == 2
-        # Not yet finalized — still 2 blocks demanded.
+        # Not yet finalized - still 2 blocks demanded.
         assert _srv_outbound(session, "req-1") is not None
 
         # Round 2: k2 and k3 arrive together.
@@ -3182,11 +3182,11 @@ class TestFinishRequestServerSide:
         assert tid_2 != tid_1
         assert sorted(transport._transfers[tid_2][1]) == [1, 2]
 
-        # Transfer 2 completes — request now fully satisfied.
+        # Transfer 2 completes - request now fully satisfied.
         transport._poll_done.append(tid_2)
         stores = session.poll().stores
         assert StoreResult(job_id=200, success=True) in stores
-        # _finalize_outbound fired — request gone, peer notified with success.
+        # _finalize_outbound fired - request gone, peer notified with success.
         assert _srv_outbound(session, "req-1") is None
         done = next(m for m in conn._sent if m.get(TYPE_KEY) == TransferDoneMsg.TYPE)
         assert done[TransferDoneMsg.KV_REQUEST_ID] == "req-1"
@@ -3264,7 +3264,7 @@ class TestFinishRequestServerSide:
         done_msgs = [m for m in conn._sent if m.get(TYPE_KEY) == TransferDoneMsg.TYPE]
         assert done_msgs == []
 
-        # Transfer 1 completes — now ``_has_inflight_for("req-1")`` is False
+        # Transfer 1 completes - now ``_has_inflight_for("req-1")`` is False
         # and the elif branch in collect_results fires _finalize(success=False).
         # Both the k1 success and the deferred k2 failure surface in this poll.
         transport._poll_done.append(tid_1)
@@ -3282,7 +3282,7 @@ class TestFinishRequestServerSide:
 
 
 # ---------------------------------------------------------------------------
-# Bidirectional — the case the unification is meant to fix
+# Bidirectional - the case the unification is meant to fix
 # ---------------------------------------------------------------------------
 
 
@@ -3665,7 +3665,7 @@ class TestDisconnect:
 
     def test_send_failure_marks_connection_dead(self):
         """A raising send must mark the connection dead, not silently drop
-        the message — otherwise the session lingers alive, is never reaped,
+        the message - otherwise the session lingers alive, is never reaped,
         and in-flight lookups/loads toward the dead peer hang forever."""
         session, conn, _ = _make_session()
         _activate(session, conn)

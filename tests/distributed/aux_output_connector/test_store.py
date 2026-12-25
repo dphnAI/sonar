@@ -11,7 +11,6 @@ import numpy as np
 import pytest
 import torch
 
-from tests.v1.kv_connector.unit.utils import as_single_stage
 from sonar.config import KVTransferConfig
 from sonar.distributed.aux_output_connector import connector as connector_module
 from sonar.distributed.aux_output_connector import store as store_module
@@ -41,6 +40,7 @@ from sonar.v1.core.sched.output import CachedRequestData, SchedulerOutput
 from sonar.v1.outputs import ModelRunnerOutput
 from sonar.v1.worker.gpu import async_utils
 from sonar.v1.worker.gpu.sample.output import SamplerOutput
+from tests.v1.kv_connector.unit.utils import as_single_stage
 
 pytestmark = pytest.mark.cpu_test
 
@@ -306,6 +306,7 @@ def test_tp_failure_does_not_release_tokens_or_aux_output(monkeypatch):
         output.get_output()
 
     pending.process_output.assert_not_called()
+    pending.take_dropped_objects.assert_not_called()
 
 
 @pytest.mark.parametrize(
@@ -393,6 +394,7 @@ def test_tp_output_gate_observes_draft_fault(monkeypatch, speculative, fault_pha
             output.get_output()
         assert output.model_runner_output.sampled_token_ids is None
         pending.process_output.assert_not_called()
+        pending.take_dropped_objects.assert_not_called()
     else:
         assert output.get_output().sampled_token_ids == [[7]]
 

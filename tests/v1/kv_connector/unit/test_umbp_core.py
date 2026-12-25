@@ -9,33 +9,6 @@ import pytest
 import torch
 from transformers import PreTrainedConfig
 
-from tests.v1.core.utils import new_kv_cache_group, uniform_spec
-from tests.v1.kv_connector.umbp_test_utils import (
-    MemoryRuntime,
-    _CancellableWorkerHandle,
-    _DelayedLoadWorkerHandle,
-    _DelayedStoreWorkerHandle,
-    _EmbeddedRuntime,
-    _kv_cache_config,
-    _SchedulerHandle,
-    _StoreRecordingWorkerHandle,
-    _sonar_config,
-    _WaitRecordingDelayedLoadHandle,
-    _WorkerHandle,
-    handshake,
-    install_memory_runtime,
-    make_kv_cache_manager,
-    make_kv_caches,
-    make_request,
-    make_scheduler_output,
-)
-from tests.v1.kv_connector.unit.utils import (
-    as_pipeline_stage,
-    as_single_stage,
-    create_sonar_config,
-    make_stage_configs,
-    set_mtp_config,
-)
 from sonar import SamplingParams
 from sonar.config import KVTransferConfig, ParallelConfig, SonarConfig
 from sonar.config.kv_events import KVEventsConfig
@@ -105,6 +78,7 @@ from sonar.v1.kv_cache_interface import (
 )
 from sonar.v1.request import Request
 from sonar.v1.serial_utils import MsgpackDecoder, MsgpackEncoder
+from tests.v1.core.utils import new_kv_cache_group, uniform_spec
 from tests.v1.kv_connector.umbp_test_utils import (
     MemoryRuntime,
     _CancellableWorkerHandle,
@@ -119,11 +93,18 @@ from tests.v1.kv_connector.umbp_test_utils import (
     _WorkerHandle,
     handshake,
     install_memory_runtime,
+    make_kv_cache_manager,
     make_kv_caches,
     make_request,
     make_scheduler_output,
 )
-from tests.v1.kv_connector.unit.utils import create_sonar_config, set_mtp_config
+from tests.v1.kv_connector.unit.utils import (
+    as_pipeline_stage,
+    as_single_stage,
+    create_sonar_config,
+    make_stage_configs,
+    set_mtp_config,
+)
 
 mori_available = importlib.util.find_spec("mori") is not None
 

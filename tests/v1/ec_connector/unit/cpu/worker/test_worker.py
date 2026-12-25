@@ -11,8 +11,8 @@ Mocking policy
 --------------
 - `create_ec_shared_region` is patched to inject a real `ECSharedRegion`
   (mmap backed) with deterministic small dimensions, so byte assertions
-  hit the actual mmap. The real responsibility of the worker — block
-  index → mmap byte mapping, stream coordination, dtype/shape — is
+  hit the actual mmap. The real responsibility of the worker - block
+  index → mmap byte mapping, stream coordination, dtype/shape - is
   exercised end to end against a real GPU.
 - `is_pin_memory_available` is patched per-test so the rank-gating
   path can be probed deterministically without depending on host caps.
@@ -77,7 +77,7 @@ _requires_swap_blocks_batch = pytest.mark.skipif(
 )
 
 # Cycles to stall the compute stream for. Must comfortably outlast the host-side
-# work the lifetime tests do while a copy is deliberately held back — ~0.5 s on
+# work the lifetime tests do while a copy is deliberately held back - ~0.5 s on
 # a current datacenter GPU.
 _STALL_CYCLES = 1_000_000_000
 
@@ -561,7 +561,7 @@ def test_start_load_caches_noop_when_loads_is_empty(make_worker):
 @_requires_accelerator
 def test_start_load_caches_skips_cached_and_loads_new_in_same_step(make_worker):
     """Every hash in `meta.loads` is copied from mmap, including one whose
-    key is already resident in `encoder_cache` — there is no worker-side
+    key is already resident in `encoder_cache` - there is no worker-side
     skip."""
     worker = make_worker()
     n_blocks = 3
@@ -596,7 +596,7 @@ def test_start_load_caches_skips_cached_and_loads_new_in_same_step(make_worker):
     ids=["tp0-pcp0", "tp1-pcp0", "tp0-pcp1", "tp1-pcp1"],
 )
 def test_start_load_caches_works_on_all_ranks(make_worker, tp_rank, pcp_rank):
-    """All TP/PCP ranks must load from mmap — loads are NOT gated like saves."""
+    """All TP/PCP ranks must load from mmap - loads are NOT gated like saves."""
     worker = make_worker(tp_rank=tp_rank, pcp_rank=pcp_rank)
     n_blocks = 2
     src_orig = torch.arange(n_blocks * _HIDDEN_DIM, dtype=_DTYPE).reshape(n_blocks, _HIDDEN_DIM)
@@ -650,7 +650,7 @@ def test_save_survives_encoder_cache_free_before_copy_runs(make_worker):
     The model runner pops encoder cache entries on whatever step the scheduler
     asks it to, with no dependency on the save copy having landed. Dropping the
     last reference hands the GPU memory back to the caching allocator, which is
-    free to reuse it for the next same-sized allocation on the compute stream —
+    free to reuse it for the next same-sized allocation on the compute stream -
     the copy reads that memory on a different stream, so the allocator has no
     reason to hold it back.
 
@@ -680,8 +680,8 @@ def test_save_survives_encoder_cache_free_before_copy_runs(make_worker):
     encoder_cache.clear()
 
     # Same size on the same stream, so the allocator hands back the block just
-    # freed. Overwriting it from an ungated stream — and waiting for that write
-    # — orders the overwrite strictly before the still-stalled save copy.
+    # freed. Overwriting it from an ungated stream - and waiting for that write
+    # - orders the overwrite strictly before the still-stalled save copy.
     overwrite = torch.empty((len(block_ids), _HIDDEN_DIM), dtype=_DTYPE, device=DEVICE_TYPE)
     reused = overwrite.data_ptr() == saved_ptr
     other_stream = torch.cuda.Stream()
@@ -708,7 +708,7 @@ def test_load_buffer_survives_eviction_while_consumer_read_is_queued(make_worker
     `start_load_caches` allocates its destination inside the load stream's
     context, which ties that memory to the load stream in the caching allocator.
     Dropping the encoder cache entry returns it to the load stream's pool, where
-    the next load can claim it — while the model's read of it is still queued on
+    the next load can claim it - while the model's read of it is still queued on
     the compute stream.
     """
     worker = make_worker(pin_memory_available=True)
@@ -753,7 +753,7 @@ def test_load_buffer_survives_eviction_while_consumer_read_is_queued(make_worker
 @_requires_accelerator
 def test_buffer_pool_is_reused_across_save_steps(make_worker):
     """Once a save copy completes its descriptor buffers return to the pool and
-    are reused by the next flush — no reallocation.
+    are reused by the next flush - no reallocation.
 
     The buffers hold the addresses the copy reads, so they stay out of the pool
     until the transfer's end event fires.
@@ -781,7 +781,7 @@ def test_buffer_pool_is_reused_across_save_steps(make_worker):
 @_requires_accelerator
 def test_buffer_pool_is_reused_across_load_steps(make_worker):
     """Once a load copy completes its descriptor buffers return to the pool and
-    are reused by the next call — no reallocation."""
+    are reused by the next call - no reallocation."""
     worker = make_worker()
     worker._region.blocks[0].fill_(0x01)
     worker._region.blocks[1].fill_(0x02)
@@ -911,7 +911,7 @@ def test_init_pins_memory_when_available(pin_available, expected_pinned):
 
 
 def test_shutdown_calls_region_cleanup_and_swallows_errors(caplog, monkeypatch):
-    """`shutdown` must always call `region.cleanup` — and must never
+    """`shutdown` must always call `region.cleanup` - and must never
     raise."""
     worker = object.__new__(ECCPUWorker)
     mock_region = Mock(spec=ECSharedRegion)

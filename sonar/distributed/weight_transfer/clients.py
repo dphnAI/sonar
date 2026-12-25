@@ -4,7 +4,7 @@
 
 These adapt the inference engine's weight-sync control plane to concrete
 transports. A `TrainerWeightTransferEngine` takes one of these (or any object
-with the same methods — the protocol is structural) and drives the full
+with the same methods - the protocol is structural) and drives the full
 handshake through it.
 
 Imports of `ray` / `requests` are deferred to call time so this module is
@@ -62,7 +62,7 @@ def _json_safe_update_payload(
 
 
 class HTTPSonarWeightSyncClient:
-    """Talks to an Sonar server over the RLHF HTTP routes.
+    """Talks to a Sonar server over the RLHF HTTP routes.
 
     Mirrors `sonar/entrypoints/rl/online/api_router.py`:
     `/init_weight_transfer_engine`, `/stage_weights`, `/start_weight_update`,
