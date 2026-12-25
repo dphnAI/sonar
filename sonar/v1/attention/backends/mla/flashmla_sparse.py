@@ -1086,7 +1086,7 @@ class FlashMLASparseImpl(SparseMLACommonImpl[FlashMLASparseMetadata]):
             # merge collective. Mirror the empty-LSE shape of the regular
             # no-decode fallback (q.shape[1], not self.num_heads).
             assert not self.pcp_dcp_kv_gather
-            lse = None
+            lse: torch.Tensor | None = None
             if self.need_to_return_lse_for_decode:
                 lse = q.new_empty((0, q.shape[1]), dtype=torch.float32)
             attn_out = q.new_zeros(
@@ -1143,7 +1143,7 @@ class FlashMLASparseImpl(SparseMLACommonImpl[FlashMLASparseMetadata]):
         # prefill indices automatically come out chunk-local
         # Under PCP+DCP the decode rows are converted by the mixed-batch call
         # and the prefill rows per chunk, against the gathered workspace.
-        lse: torch.Tensor | None = None
+        lse = None
         topk_length: torch.Tensor | None = None
         kv_pages, block_stride_rows = _fp8_kv_pages(kv_c_and_k_pe_cache, attn_metadata.block_size)
         if self.pcp_dcp_kv_gather:

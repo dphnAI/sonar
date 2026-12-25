@@ -17,12 +17,27 @@ import numpy as np
 import torch
 from typing_extensions import runtime_checkable
 
+import sonar.envs as envs
 from sonar.config import CacheConfig, SonarConfig, get_layers_from_sonar_config
 from sonar.config.cache import _layout_from_name
+from sonar.distributed.kv_transfer.kv_connector.utils import (
+    get_kv_connector_cache_layout,
+)
+from sonar.logger import init_logger
+from sonar.model_executor.layers.attention_layer_base import AttentionLayerBase
+from sonar.multimodal.inputs import MultiModalFeatureSpec
 from sonar.triton_utils import tl, triton
 from sonar.utils.gpu_sync_debug import gpu_sync_allowed
 from sonar.utils.math_utils import cdiv
 from sonar.utils.torch_utils import PIN_MEMORY, async_tensor_h2d, np_to_pinned_tensor
+from sonar.v1.attention.backend import (
+    AttentionBackend,
+    AttentionImpl,
+    AttentionImplBase,
+    AttentionMetadata,
+    CommonAttentionMetadata,
+    subclass_attention_backend,
+)
 from sonar.v1.core.kv_cache_config_builder import get_kv_cache_config_builder
 from sonar.v1.kv_cache_interface import (
     KVCacheLayerConfig,
@@ -30,24 +45,6 @@ from sonar.v1.kv_cache_interface import (
     KVCacheSpec,
     MambaSpec,
     get_kv_quant_mode,
-)
-
-if TYPE_CHECKING:
-    pass
-
-import sonar.envs as envs
-from sonar.distributed.kv_transfer.kv_connector.utils import (
-    get_kv_connector_cache_layout,
-)
-from sonar.logger import init_logger
-from sonar.model_executor.layers.attention_layer_base import AttentionLayerBase
-from sonar.multimodal.inputs import MultiModalFeatureSpec
-from sonar.v1.attention.backend import (
-    AttentionBackend,
-    AttentionImpl,
-    AttentionMetadata,
-    CommonAttentionMetadata,
-    subclass_attention_backend,
 )
 
 logger = init_logger(__name__)
@@ -59,7 +56,7 @@ NULL_BLOCK_ID = 0
 ImplT = TypeVar("ImplT", bound=AttentionImpl)
 
 
-def find_attention_impl_variant(impl: AttentionImpl, impl_cls: type[ImplT]) -> ImplT | None:
+def find_attention_impl_variant(impl: AttentionImplBase, impl_cls: type[ImplT]) -> ImplT | None:
     for variant in impl.get_impl_variants():
         if isinstance(variant, impl_cls):
             return cast(ImplT, variant)
@@ -1034,9 +1031,12 @@ def create_fast_prefill_custom_backend(
     prefix: str,
     underlying_attn_backend: type[AttentionBackend],
 ) -> type[AttentionBackend]:
-    underlying_builder = underlying_attn_backend.get_builder_cls()
+    if TYPE_CHECKING:
+        from sonar.v1.attention.backend import _BackendBuilder as UnderlyingBuilder
+    else:
+        UnderlyingBuilder = underlying_attn_backend.get_builder_cls()
 
-    class FastPrefillAttentionBuilder(underlying_builder):
+    class FastPrefillAttentionBuilder(UnderlyingBuilder):
         def build(
             self,
             common_prefix_len: int,
@@ -1046,10 +1046,12 @@ def create_fast_prefill_custom_backend(
             new_common_attn_metadata = make_kv_sharing_fast_prefill_common_attn_metadata(common_attn_metadata)
             metadata = super().build(common_prefix_len, new_common_attn_metadata, fast_build)
 
-            class KVSharingFastPrefillAttentionMetadata(
-                metadata.__class__,
-                KVSharingFastPrefillMetadata,
-            ):
+            if TYPE_CHECKING:
+                from sonar.v1.attention.backend import AttentionMetadata as Metadata
+            else:
+                Metadata = type(metadata)
+
+            class KVSharingFastPrefillAttentionMetadata(Metadata, KVSharingFastPrefillMetadata):
                 def __init__(self, metadata, common_attn_metadata):
                     # Shallow copy all fields in metadata cls
                     for _field in fields(metadata.__class__):
@@ -1089,10 +1091,10 @@ def compute_causal_conv1d_metadata(
         mlist_len = len(nums_dict[BLOCK_M]["mlist"])
         nums_dict[BLOCK_M]["mlist_len"] = mlist_len
         MAX_NUM_PROGRAMS = max(1024, mlist_len) * 2
-        offsetlist = []
+        offsets: list[int] = []
         for num in nums:
-            offsetlist.extend(range(num))
-        offsetlist = torch.tensor(offsetlist, dtype=torch.int32, pin_memory=PIN_MEMORY)
+            offsets.extend(range(num))
+        offsetlist = torch.tensor(offsets, dtype=torch.int32, pin_memory=PIN_MEMORY)
         nums_dict[BLOCK_M]["offsetlist"] = offsetlist
 
         if batch_ptr is None:

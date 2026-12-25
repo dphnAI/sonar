@@ -403,46 +403,21 @@ def test_cpu_fused_moe_large_expert_weight_offset(isa: str, use_int8: bool):
     w13[-1].fill_(1 if use_int8 else 1 / hidden_size)
     w2[-1].fill_(1 if use_int8 else 1 / intermediate_size)
 
-    scales = ()
-    ref_fn, kernel = ref_fused_moe, cpu_fused_moe
-    if use_int8:
-        scales = (
-            torch.full(w13.shape[:2], 1 / hidden_size),
-            torch.full(w2.shape[:2], 1 / intermediate_size),
-        )
-        ref_fn, kernel = ref_fused_moe_int8, cpu_fused_moe_int8
-
     input = torch.ones((1, hidden_size), dtype=torch.bfloat16)
     topk_weights = torch.ones((1, 1))
     topk_ids = torch.full((1, 1), expert_num - 1, dtype=torch.int32)
     act = MoEActivation.SILU
-
-    ref_output = ref_fn(
-        input,
-        w13[-1:],
-        w2[-1:],
-        *(s[-1:] for s in scales),
-        None,
-        None,
-        topk_weights,
-        torch.zeros_like(topk_ids),
-        act,
-    )
-
+    ref_args = (None, None, topk_weights, torch.zeros_like(topk_ids), act)
+    kernel_args = (None, None, topk_weights, topk_ids, act.value, isa)
     output = torch.empty_like(input)
-    kernel(
-        output,
-        input,
-        w13,
-        w2,
-        *scales,
-        None,
-        None,
-        topk_weights,
-        topk_ids,
-        act.value,
-        isa,
-    )
+    if use_int8:
+        w13_scale = torch.full(w13.shape[:2], 1 / hidden_size)
+        w2_scale = torch.full(w2.shape[:2], 1 / intermediate_size)
+        ref_output = ref_fused_moe_int8(input, w13[-1:], w2[-1:], w13_scale[-1:], w2_scale[-1:], *ref_args)
+        cpu_fused_moe_int8(output, input, w13, w2, w13_scale, w2_scale, *kernel_args)
+    else:
+        ref_output = ref_fused_moe(input, w13[-1:], w2[-1:], *ref_args)
+        cpu_fused_moe(output, input, w13, w2, *kernel_args)
     torch.testing.assert_close(output, ref_output, atol=2e-2, rtol=2e-2)
 
 

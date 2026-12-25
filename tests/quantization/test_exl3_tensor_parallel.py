@@ -229,7 +229,9 @@ def test_moe_graph_replay_handles_expert_overflow(scratch_tokens):
         apply_router_weight_on_input=False,
     )
     for prefix, shards in (("w13", ("w1", "w3")), ("w2", ("w2",))):
-        stores = {name: {} for name in ("trellis", "suh", "svh", "mcg", "mul1")}
+        stores: dict[str, dict[tuple[int, str], torch.Tensor]] = {
+            name: {} for name in ("trellis", "suh", "svh", "mcg", "mul1")
+        }
         for expert in range(num_experts):
             for shard in shards:
                 tensors = _random_exl3(IN_FEATURES, expert * 3 + int(shard[1]))

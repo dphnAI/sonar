@@ -606,16 +606,17 @@ class MultiModalProcessor(BaseMultiModalProcessor[MultiModalProcessingInfo]):
 
         videos = hf_data["videos"]
         assert isinstance(videos, Sequence)
+        metadata: Sequence[Mapping[str, Any]]
         if self.info._video_needs_metadata:
             videos, metadata = zip(*videos)
         else:
             # The parser keeps the metadata on the side when the processor
             # does not sample frames; the fps it carries is still needed.
-            metadata = getattr(mm_items.get("video"), "metadata", None)
-            if not isinstance(metadata, list) or any(item is None for item in metadata):
+            side_metadata = getattr(mm_items.get("video"), "metadata", None)
+            if not isinstance(side_metadata, list) or any(item is None for item in side_metadata):
                 return hf_inputs
             # Do not resample frames the loader already chose.
-            metadata = [{**item, "do_sample_frames": False} for item in metadata]
+            metadata = [{**item, "do_sample_frames": False} for item in side_metadata]
 
         hf_data["videos"] = list(videos)
         hf_data["video_metadata"] = [{k: v for k, v in item.items() if k != "do_sample_frames"} for item in metadata]

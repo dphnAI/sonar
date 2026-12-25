@@ -252,7 +252,7 @@ class ErgoSwaKernel:
             )
 
             # S = Q K^T: thread holds keys 2 t, 2 t + 1 (+ 8 j) of rows g, g + 8.
-            s = [[], []]
+            s: list[list[Float32]] = [[], []]
             qk = cute.make_rmem_tensor(cute.make_layout((4, 2)), Float32)
             for j in cutlass.range_constexpr(2):
                 qk.fill(0.0)

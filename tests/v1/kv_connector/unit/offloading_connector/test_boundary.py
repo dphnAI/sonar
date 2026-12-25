@@ -4,15 +4,6 @@
 import pytest
 import torch
 
-from tests.v1.kv_connector.unit.offloading_connector.test_config import (
-    _make_mamba_hybrid_kv_cache_config,
-    _make_sonar_config,
-)
-from tests.v1.kv_connector.unit.offloading_connector.utils import (
-    MockOffloadingSpec,
-    make_kv_cache_group,
-)
-from tests.v1.kv_connector.unit.utils import as_single_stage, create_request
 from sonar.distributed.kv_transfer.kv_connector.v1.offloading.config import (
     build_offloading_config,
 )
@@ -31,6 +22,15 @@ from sonar.v1.core.single_type_kv_cache_manager import MambaManager
 from sonar.v1.kv_cache_interface import AttentionSpec, MambaSpec
 from sonar.v1.kv_offload.base import RequestOffloadingContext
 from sonar.v1.request import RequestStatus
+from tests.v1.kv_connector.unit.offloading_connector.test_config import (
+    _make_mamba_hybrid_kv_cache_config,
+    _make_sonar_config,
+)
+from tests.v1.kv_connector.unit.offloading_connector.utils import (
+    MockOffloadingSpec,
+    make_kv_cache_group,
+)
+from tests.v1.kv_connector.unit.utils import as_single_stage, create_request
 
 
 def _hybrid_scheduler_config(
@@ -236,7 +236,7 @@ def test_decode_state_sources_match_core_decode_resume_idx(
         and not blocks[core_idx].is_null
         and blocks[core_idx].block_hash is not None
     )
-    block_ids = ([], [block.block_id for block in blocks])
+    block_ids: tuple[list[int], list[int]] = ([], [block.block_id for block in blocks])
     req_status = _req_status(config, request)
     states = collect_finished_decode_states(config, req_status, block_ids)
     limit = req_status.num_offloadable_tokens(confirmed_tokens)

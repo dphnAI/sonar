@@ -262,7 +262,8 @@ class AiterW4A8ExpertsMonolithic(mk.FusedMoEExpertsMonolithic):
     ) -> bool:
         return True
 
-    def supports_routing_replay_capture(self) -> bool:
+    @staticmethod
+    def supports_routing_replay_capture() -> bool:
         return True
 
     @property

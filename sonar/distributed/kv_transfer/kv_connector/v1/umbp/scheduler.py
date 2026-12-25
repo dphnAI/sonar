@@ -780,7 +780,7 @@ class UMBPStoreConnectorScheduler:
                 block_size = self.group_block_sizes[0]
                 end = min(cdiv(end, block_size) * block_size, spec.external_tokens)
             groups = self.kv_cache_config.kv_cache_groups
-            narrowed = []
+            narrowed: list[tuple[bytes | None, ...]] = []
             for group_id, hashes in zip(
                 self.kv_cache_config.prefix_cacheable_group_ids,
                 spec.block_hashes_by_group,

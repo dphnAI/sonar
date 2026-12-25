@@ -2635,7 +2635,10 @@ def _make_paddleocr_vl_model(attn_backend=None):
     torch.set_default_dtype(_PADDLEOCR_DTYPE)
     try:
         with torch.device(_PADDLEOCR_DEVICE):
-            model = object.__new__(PaddleOCRVLForConditionalGeneration)
+            # The protocol mixins look abstract to mypy, but the concrete model
+            # can be allocated without initializing its language model.
+            model_cls = cast(type[PaddleOCRVLForConditionalGeneration], PaddleOCRVLForConditionalGeneration)
+            model = object.__new__(model_cls)
             torch.nn.Module.__init__(model)
             model.config = config
             model.visual = SiglipVisionModel(config.vision_config)

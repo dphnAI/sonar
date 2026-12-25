@@ -618,6 +618,15 @@ class MoRIIOConnector(KVConnectorBase_V1, SupportsHMA):
             return False
 
 
+def _ensure_transfer_id(request_id: str, params: dict[str, Any]) -> TransferId:
+    # NIXL-shaped sidecar requests omit transfer_id. Use the same key for
+    # admission, allocation notifications and cancellation on both peers.
+    transfer_id = params.get("transfer_id")
+    if not transfer_id:
+        transfer_id = params["transfer_id"] = f"sidecar-{request_id}"
+    return transfer_id
+
+
 def _can_route_read_release(request_id: str, params: dict[str, Any]) -> bool:
     """Whether add_new_req can build a READ release for this request."""
     if not params.get("transfer_id") or "remote_engine_id" not in params or "remote_block_ids" not in params:
@@ -1018,12 +1027,10 @@ class MoRIIOConnectorScheduler:
             # on_new_request, before the scheduler looks the request up in the
             # prefix cache.
             params = request.kv_transfer_params or {}
-            transfer_id = cast(TransferId, params.get("transfer_id"))
-            if (
-                self._wait_for_decode_alloc
-                and params.get("do_remote_decode")
-                and transfer_id not in self._allocated_transfer_ids
-            ):
+            if not self._wait_for_decode_alloc or not params.get("do_remote_decode"):
+                return 0, False
+            transfer_id = _ensure_transfer_id(request.request_id, params)
+            if transfer_id not in self._allocated_transfer_ids:
                 now = time.monotonic()
                 deadline = self._admission_deadlines.setdefault(transfer_id, now + self._defer_timeout)
                 if now < deadline:
@@ -1246,12 +1253,7 @@ class MoRIIOConnectorScheduler:
         params = request.kv_transfer_params
         if not params:
             return
-        # LLM-D sidecar compat: the nixlv2 routing sidecar emits NIXL-shaped
-        # kv_transfer_params without MoRI-IO's transfer_id. Synthesize one
-        # deterministically from request_id so producer and consumer agree
-        # without a sidecar wire-protocol change.
-        transfer_id = params.get("transfer_id") or f"sidecar-{request.request_id}"
-        params.setdefault("transfer_id", transfer_id)
+        transfer_id = _ensure_transfer_id(request.request_id, params)
         fill_remote_pod_from_config(params, self.kv_transfer_config.kv_connector_extra_config, self.is_producer)
         request_id = request.request_id
         self.map_request_id(request_id, transfer_id)
@@ -1474,15 +1476,15 @@ class MoRIIOConnectorScheduler:
                         if any(skips):
                             num_skip_blocks = skips
                     else:
-                        block_ids = blocks.get_block_ids()[0]
+                        group_block_ids = blocks.get_block_ids()[0]
                         # The hashed leading blocks are the local prefix-cache
                         # hit and already hold this KV; P writes the rest, up
                         # to the end of a range load.
                         num_skip_blocks = max(
-                            len(block_ids) - len(blocks.get_unhashed_block_ids_all_groups()[0]),
+                            len(group_block_ids) - len(blocks.get_unhashed_block_ids_all_groups()[0]),
                             min_skip_blocks,
                         )
-                        block_notify_list = block_ids[:max_blocks]
+                        block_notify_list = group_block_ids[:max_blocks]
 
                     # Wide-EP multi-pod: a pod binds notify sockets only for
                     # its LOCAL ranks, so the port offset must use the per-pod
@@ -1934,10 +1936,10 @@ class MoRIIOConnectorScheduler:
         request_id = request.request_id
         params = request.kv_transfer_params
         if self._wait_for_decode_alloc and params:
-            transfer_id = cast(TransferId, params.get("transfer_id"))
-            self._allocated_transfer_ids.discard(transfer_id)
-            self._admission_deadlines.pop(transfer_id, None)
-            self._finished_transfer_ids[transfer_id] = None
+            admission_id = _ensure_transfer_id(request_id, params)
+            self._allocated_transfer_ids.discard(admission_id)
+            self._admission_deadlines.pop(admission_id, None)
+            self._finished_transfer_ids[admission_id] = None
             if len(self._finished_transfer_ids) > _MAX_FINISHED_TRANSFER_IDS:
                 self._finished_transfer_ids.popitem(last=False)
         if self.is_producer and request.status == RequestStatus.FINISHED_ABORTED and self.mode == MoRIIOMode.WRITE:
@@ -1980,7 +1982,7 @@ class MoRIIOConnectorScheduler:
                 self.sonar_config.parallel_config.pipeline_parallel_size,
             )
         ):
-            transfer_id = params.setdefault("transfer_id", f"sidecar-{request_id}")
+            transfer_id = _ensure_transfer_id(request_id, params)
             fill_remote_pod_from_config(params, self.kv_transfer_config.kv_connector_extra_config, True)
             abort_meta = MoRIIOConnectorMetadata()
             try:

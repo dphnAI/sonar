@@ -30,7 +30,7 @@ class Glm53DsaDecode:
         self.attn = attention
         self.w_uv = attention.W_UV.contiguous()
         copies = [(attention.W_UV, self.w_uv)]
-        self.projections = {}
+        self.projections: dict[torch.nn.Module, Projection | Fp8DecodeProjection] = {}
         modules = [attention.fused_qkv_a_proj, attention.q_b_proj, attention.o_proj]
         if attention.indexer is not None:
             modules.append(attention.indexer.wq_b)

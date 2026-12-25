@@ -13,7 +13,7 @@ import shutil
 import subprocess
 from collections.abc import Callable
 from enum import Enum
-from typing import TYPE_CHECKING, Any, NoReturn
+from typing import TYPE_CHECKING, Any, ClassVar, NoReturn
 
 import regex as re
 import torch
@@ -85,6 +85,8 @@ class DeepGemmQuantScaleFMT(Enum):
     # element contains 4 scale values.
     UE8M0 = 2
 
+    _oracle_cache: ClassVar["DeepGemmQuantScaleFMT"]
+
     @classmethod
     def init_oracle_cache(cls) -> None:
         """Initialize the oracle decision and store it in the class cache."""
@@ -118,7 +120,7 @@ class DeepGemmQuantScaleFMT(Enum):
         if cached is None:
             _lazy_init()
             cls.init_oracle_cache()
-            cached = cls._oracle_cache  # type: ignore[attr-defined]
+            cached = cls._oracle_cache
         return cached
 
 

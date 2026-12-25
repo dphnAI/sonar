@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import functools
 from copy import copy
+from typing import TYPE_CHECKING
 
 import torch
 
@@ -27,9 +28,12 @@ def create_encoder_only_attention_backend(
     underlying_attn_backend: type[AttentionBackend],
 ) -> type[AttentionBackend]:
     prefix = "EncoderOnlyAttention_"
-    underlying_builder = underlying_attn_backend.get_builder_cls()
+    if TYPE_CHECKING:
+        from sonar.v1.attention.backend import _BackendBuilder as UnderlyingBuilder
+    else:
+        UnderlyingBuilder = underlying_attn_backend.get_builder_cls()
 
-    class EncoderOnlyAttentionBuilder(underlying_builder):
+    class EncoderOnlyAttentionBuilder(UnderlyingBuilder):
         def build(
             self,
             common_prefix_len: int,

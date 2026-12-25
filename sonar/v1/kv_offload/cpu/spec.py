@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from collections.abc import Mapping
-from typing import Any
+from typing import Any, ClassVar
 
 from typing_extensions import override
 
@@ -66,7 +66,7 @@ class CPUOffloadingSpec(OffloadingSpec):
     BLOCK_SIZE_ALIGNMENT = SharedOffloadRegion.BLOCK_SIZE_ALIGNMENT
     SHARED_REGION_PER_RANK = True
     _shared_region_barrier = staticmethod(_all_workers_barrier)
-    STORE_TRIGGERS_ALLOWED = (
+    STORE_TRIGGERS_ALLOWED: ClassVar[tuple[StoreTrigger, ...]] = (
         StoreTrigger.ON_COMPUTE,
         StoreTrigger.ON_PREEMPTION,
     )

@@ -274,7 +274,7 @@ DOWN_SHAPE = (2, 4, 1)
 _compiled: dict = {}
 
 
-def _gate_shape(rows: int, k: int):
+def _gate_shape(rows: int, k: int) -> tuple[int, int, int]:
     tiles = GATE_UP_SHAPE[0]
     return GATE_UP_SHAPE if rows % (16 * tiles) == 0 and k // SLICE * tiles <= 32 else DOWN_SHAPE
 
@@ -327,7 +327,7 @@ def _compile(args, limit, ue8m0):
     return _compiled[key]
 
 
-def block_fp8_params(projection):
+def block_fp8_params(projection) -> tuple[torch.Tensor, torch.Tensor] | None:
     weight = projection.weight
     scales = getattr(projection, "weight_scale_inv", None)
     if weight.ndim != 2 or weight.dtype != torch.float8_e4m3fn or scales is None:
@@ -353,7 +353,8 @@ class Fp8DecodeProjection:
         self.compiled: dict = {}
 
     def supports(self, tokens: int) -> bool:
-        return _supported(*self.weight.shape, tokens, DOWN_SHAPE[0])
+        rows, k = self.weight.shape
+        return _supported(rows, k, tokens, DOWN_SHAPE[0])
 
     def prepare(self, tokens) -> None:
         rows, k = self.weight.shape

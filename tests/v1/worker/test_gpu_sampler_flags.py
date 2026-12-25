@@ -146,6 +146,24 @@ def test_logits_processing_cache_matches_request_features(
     assert sampler.may_mask_logits[3] == may_mask
 
 
+def test_temperature_last_samples_from_custom_top_k_support():
+    sampler = _make_sampler()
+    sampler.req_states.index_to_req_id[0] = "custom"
+    sampler.req_states.prompt_len.np[0] = sampler.req_states.prefill_len.np[0] = 1
+    sampler.add_request(0, SamplingParams(temperature_last=True, temperature=0.7, top_k=1, seed=42))
+    sampler.apply_staged_writes()
+    logits = torch.zeros((1, VOCAB_SIZE), device=DEVICE)
+    logits[0, 7] = 1.0
+    slots = np.array([0], dtype=np.int32)
+    mapping = torch.from_numpy(slots).to(DEVICE)
+    pos = torch.tensor([0], device=DEVICE)
+    sampled, processed = sampler.sample(
+        logits, mapping, mapping, slots, pos, torch.tensor([3], device=DEVICE), pos, slots + 1
+    )
+    assert sampled.item() == 7
+    assert torch.isfinite(processed).sum().item() == 1
+
+
 def test_logits_processing_cache_is_overwritten_when_slot_is_reused():
     sampler = _make_sampler()
     sampler.add_request(3, SamplingParams.for_sampler_warmup())

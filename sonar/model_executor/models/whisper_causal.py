@@ -6,7 +6,7 @@ import math
 from dataclasses import replace
 from fractions import Fraction
 from functools import partial
-from typing import ClassVar, Protocol
+from typing import TYPE_CHECKING, ClassVar, Protocol
 
 import torch
 import torch.nn.functional as F
@@ -29,6 +29,7 @@ from sonar.v1.attention.backend import (
     AttentionBackend,
     AttentionCGSupport,
     AttentionMetadata,
+    AttentionMetadataBuilder,
     AttentionType,
     CommonAttentionMetadata,
     subclass_attention_backend_with_overrides,
@@ -124,10 +125,16 @@ def create_whisper_attention_backend_with_block_pooling(
     block_pool_size: int,
 ) -> type[AttentionBackend]:
     prefix = "WhisperCausalAttentionWithBlockPooling_"
-    underlying_builder = underlying_attn_backend.get_builder_cls()
+    underlying_builder: type[AttentionMetadataBuilder[AttentionMetadata]] = underlying_attn_backend.get_builder_cls()
     underlying_impl = underlying_attn_backend.get_impl_cls()
 
-    class WhisperCausalAttentionWithBlockPoolingBuilder(underlying_builder):
+    # Each backend supplies a concrete builder with this shared interface.
+    if TYPE_CHECKING:
+        BuilderBase = AttentionMetadataBuilder[AttentionMetadata]
+    else:
+        BuilderBase = underlying_builder
+
+    class WhisperCausalAttentionWithBlockPoolingBuilder(BuilderBase):
         # Full cudagraphs only for uniform single-token decode: capture bakes in
         # tensor addresses, so `build` writes metadata into persistent buffers
         # (below). Prefill/mixed batches fall back to piecewise.
@@ -238,7 +245,8 @@ def create_whisper_attention_backend_with_block_pooling(
                 max_seq_len=cm.max_seq_len * block_pool_size,
                 slot_mapping=slot_buf,
             )
-            attn_metadata = super().build(
+            attn_metadata = underlying_builder.build(
+                self,
                 common_prefix_len * block_pool_size,
                 new_common_attn_metadata,
                 fast_build,

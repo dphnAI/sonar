@@ -193,7 +193,9 @@ def _offset(dest: torch.Tensor, param: torch.Tensor) -> int:
 
 # ------------------------------------------------------------ linear under TP
 
-_LINEAR_SHAPES = {
+_Shapes = dict[str, tuple[tuple[int, ...], torch.dtype]]
+
+_LINEAR_SHAPES: _Shapes = {
     "q_proj.weight": ((8, 8), BF16),  # 4 heads of 2
     "k_proj.weight": ((4, 8), BF16),  # 2 kv heads
     "v_proj.weight": ((4, 8), BF16),
@@ -300,7 +302,7 @@ class _Layer(torch.nn.Module):
             self.quant_method = _PwalMethod(pwal)
 
 
-_TOY_SHAPES = {
+_TOY_SHAPES: _Shapes = {
     "embed.weight": ((10, 4), BF16),
     "lm_head.weight": ((10, 4), BF16),  # tied: the loader skips it
     "proj.weight": ((4, 6), BF16),  # transposing loader, transposing PWAL
@@ -400,7 +402,7 @@ def _experts_model(ep_rank: int, ep_size: int, tp_rank: int, tp_size: int):
     return make
 
 
-_EXPERT_SHAPES = {
+_EXPERT_SHAPES: _Shapes = {
     "experts.gate_up_proj": ((_E, 2 * _I, _H), BF16),
     "experts.down_proj": ((_E, _H, _I), BF16),
 }
@@ -1018,7 +1020,7 @@ def test_sparse_plan_equals_cold_start(default_sonar_config, monkeypatch, tp_ran
         monkeypatch.setattr(module, "get_tensor_model_parallel_world_size", lambda: 2)
     monkeypatch.setattr(plan_module, "_SCATTER_CHUNK", chunk)
     gen = torch.Generator().manual_seed(tp_rank)
-    toy_shapes = {**_TOY_SHAPES, "scalar.weight": ((), torch.float32)}
+    toy_shapes: _Shapes = {**_TOY_SHAPES, "scalar.weight": ((), torch.float32)}
     for make, shapes in [
         (_linear_model(), _LINEAR_SHAPES),
         (_linear_model(padding_size=3), _LINEAR_SHAPES),  # fill_on_reload padding

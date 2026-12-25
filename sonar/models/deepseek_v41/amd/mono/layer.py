@@ -1661,9 +1661,10 @@ def _k2_body(key: MonoBuild, lds, A: dict, ep_of, fuse=False):
         # the attention back's ready flags on the dual zone too
         dmb = Mailbox(tag)
         _enable_dual(dmb, layout, scratch, fx.block_idx.x, only=())
+        zone, local = cast(tuple, dmb.dual)[:2]
         for r in ("srdy", "crdy", "ardy"):
             if const_expr(r in c):
-                c[r] = DualBase(*cast(tuple, dmb.dual)[:2], _dual_offs(layout)[r])
+                c[r] = DualBase(zone, local, _dual_offs(layout)[r])
 
     # wo_b's partials leave by one of three exclusive ways (`push`)
     rsag = attn_rsag(key)

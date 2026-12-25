@@ -53,8 +53,7 @@ def test_sm120_dense_prefill_requires_rope_tail(monkeypatch) -> None:
             self.topk_indices_buffer = kwargs["topk_indices_buffer"]
 
         monkeypatch.setattr(
-            "sonar.model_executor.layers.attention.sparse_mla_attention."
-            "SparseMLACommonImpl.__init__",
+            "sonar.model_executor.layers.attention.sparse_mla_attention.SparseMLACommonImpl.__init__",
             fake_common_init,
         )
         with set_current_sonar_config(sonar_config):
@@ -84,9 +83,8 @@ def test_sm120_dense_prefill_requires_rope_tail(monkeypatch) -> None:
 
 
 def test_sm120_backend_supports_glm5next_cache_layout() -> None:
-    layouts = get_supported_kv_cache_layouts(
-        [Glm5NextIndexerBackend, KpoolTailBackend, FlashInferMLASparseSM120Backend]
-    )
+    backends = (Glm5NextIndexerBackend, KpoolTailBackend, FlashInferMLASparseSM120Backend)
+    layouts = get_supported_kv_cache_layouts(backends)
     assert KVCacheLayout.BLHNC in layouts
 
 
@@ -142,9 +140,7 @@ def test_sm120_dsv4_required_topk_tracks_dspark_width() -> None:
 
 
 @pytest.mark.parametrize("lse_shape", [(2, 4), (2, 4, 1), (2, 1, 4), (1, 2, 4)])
-def test_sm120_dcp_kernel_preserves_gathered_heads_and_empty_rank(
-    monkeypatch, lse_shape
-) -> None:
+def test_sm120_dcp_kernel_preserves_gathered_heads_and_empty_rank(monkeypatch, lse_shape) -> None:
     impl = object.__new__(FlashInferMLASparseSM120Impl)
     impl.num_heads = 2
     impl.kv_lora_rank = 8

@@ -11,6 +11,8 @@ device-scope loads on runs 0..3 from CTAs spread over every XCD; a CTA votes
 for the parity whose loads are faster, xor its die (XCC_ID 0-3 / 4-7). The
 result only picks which copy a poll reads: values never depend on it."""
 
+import functools
+
 import flydsl.compiler as flyc
 import flydsl.expr as fx
 import torch
@@ -54,6 +56,7 @@ def _wait_eq(zr, w, val):
     return g
 
 
+@functools.cache
 def _build():
     @flyc.kernel(name="dsv41_mono_numa_pp", known_block_size=[64, 1, 1])
     def kprobe(zone: Int64, out: Int64):
@@ -98,18 +101,13 @@ def _build():
     return launch
 
 
-_LAUNCH = []
-
-
 def probe_raw(buf: torch.Tensor, zoff: int) -> list:
     """Per CTA [xcc, t run 0..3 (pinger), ok, -, -] of one probe launch on the
     2 MiB-aligned page at byte `zoff` of `buf` (zero; zero again after)."""
     from sonar.v1.attention.ops.flydsl_kernels import _run_compiled
 
-    if not _LAUNCH:
-        _LAUNCH.append(_build())
     out = torch.zeros(NCTA, OUT_WORDS, dtype=torch.int32, device=buf.device)
-    _run_compiled(_LAUNCH[0], buf.data_ptr() + zoff, out.data_ptr(), torch.cuda.current_stream())
+    _run_compiled(_build(), buf.data_ptr() + zoff, out.data_ptr(), torch.cuda.current_stream())
     torch.accelerator.synchronize()
     buf[zoff : zoff + 4 * RUN].zero_()
     torch.accelerator.synchronize()

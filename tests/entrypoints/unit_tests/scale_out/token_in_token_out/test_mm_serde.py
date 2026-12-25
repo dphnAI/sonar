@@ -743,8 +743,9 @@ def test_mixed_modalities_preserve_null_metadata_slots():
     assert features.mm_metadata["audio"] == [None]
     restored = MultiModalFeatures.model_validate_json(features.model_dump_json())
     assert restored.mm_metadata == features.mm_metadata
-    kwargs = mm_kwargs_from_features(restored)
-    assert torch.equal(kwargs["audio"][0]["input_features"].data, audio_item["input_features"].data)
+    restored_audio = mm_kwargs_from_features(restored)["audio"][0]
+    assert restored_audio is not None
+    assert torch.equal(restored_audio["input_features"].data, audio_item["input_features"].data)
 
 
 @pytest.mark.parametrize("is_embed", [None, torch.tensor([True, False, True, True])], ids=["dense", "sparse"])

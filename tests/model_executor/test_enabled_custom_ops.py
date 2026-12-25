@@ -1,6 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+from typing import TYPE_CHECKING
+
 import pytest
 import torch
 
@@ -125,7 +127,11 @@ def test_register_oot_preserves_canonical_name(monkeypatch: pytest.MonkeyPatch, 
     so `CompilationConfig.custom_ops` (`+op_name`/`-op_name`) still applies."""
     import importlib
 
-    mod = importlib.import_module(module_path)
+    # Both implementations expose the same class and registry API.
+    if TYPE_CHECKING:
+        from sonar.model_executor import custom_op as mod
+    else:
+        mod = importlib.import_module(module_path)
     monkeypatch.setattr(mod, "op_registry", dict(mod.op_registry))
     monkeypatch.setattr(mod, "op_registry_oot", dict(mod.op_registry_oot))
 

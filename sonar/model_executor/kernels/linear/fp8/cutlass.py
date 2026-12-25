@@ -3,10 +3,12 @@
 
 
 from collections.abc import Sequence
+from typing import ClassVar
 
 import torch
 
 from sonar import _custom_ops as ops
+from sonar.config.kernel import LinearBackend
 from sonar.model_executor.layers.quantization.input_quant_fp8 import QuantFP8
 from sonar.model_executor.layers.quantization.utils import replace_parameter
 from sonar.model_executor.layers.quantization.utils.quant_utils import (
@@ -136,7 +138,7 @@ class CutlassFp8LinearKernel(Fp8LinearKernel):
 
 
 class CutlassFp8BlockLinearKernel(Fp8BlockLinearKernel):
-    backend = "cutlass"
+    backend: ClassVar[LinearBackend] = "cutlass"
 
     def __init__(self, config: Fp8LinearLayerConfig) -> None:
         super().__init__(config)

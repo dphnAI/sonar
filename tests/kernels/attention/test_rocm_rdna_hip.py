@@ -1099,6 +1099,7 @@ def test_prefill_refuses_malformed_mm_ranges(bad):
     """Only one sequence's (ranges, 2) on the device reaches the kernel: the
     batch's (sequences, ranges, 2) would unmask other sequences' keys."""
     v = hip.prefill_variant_for(32, 16, 256, 16, HND, 1024, torch.float16, 64)
+    assert v is not None
     module = hip.load_prefill(v)
     scratch = hip.make_prefill_scratch([v], torch.device("cuda"))
     q, kv, block_table = _prefill_inputs(v, 64, 64)

@@ -976,7 +976,8 @@ class HummingIndexedExperts(LoRAExpertsMixin, HummingExpertsBase):
             **moe_kwargs1,
         )
 
-        down_input, down_activation = gate_up_output, activation
+        down_input = gate_up_output
+        down_activation: MoEActivation | None = activation
         if lora_context is not None:
             lora_meta = self.apply_w13_lora(
                 lora_context,

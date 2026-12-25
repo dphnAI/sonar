@@ -366,7 +366,7 @@ class ErgoMoE(nn.Module, WeightReloadValidator):
             resolve_default_moe_activation_key(routed_experts.moe_config.qat_activation_key) == kMxfp8Dynamic
         )
         quant_method = routed_experts.quant_method
-        if getattr(quant_method, "experts_cls", None) is AiterMxfp4Experts:
+        if hasattr(quant_method, "experts_cls") and quant_method.experts_cls is AiterMxfp4Experts:
             quant_method.experts_cls = ErgoAiterMxfp4Experts
         moe_parallel = routed_experts.moe_config.moe_parallel_config
         # Without EP the experts are TP-sharded and their rows partial: the

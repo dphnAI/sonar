@@ -28,7 +28,6 @@ def test_stateless_many_to_one_messages_keep_each_senders_rounds():
         assert groups[0].recv_obj(2) == (2, round_id)
 
 
-@ray.remote
 class _CUDADeviceCountStatelessTestActor:
     def get_count(self):
         return current_platform.device_count()
@@ -45,7 +44,7 @@ def test_cuda_device_count_stateless():
     CUDA_VISIBLE_DEVICES is changed."""
     if current_platform.is_rocm():
         pytest.skip("Skip for ROCm because Ray uses HIP_VISIBLE_DEVICES.")
-    actor = _CUDADeviceCountStatelessTestActor.options(num_gpus=2).remote()
+    actor = ray.remote(num_gpus=2)(_CUDADeviceCountStatelessTestActor).remote()
     assert len(sorted(ray.get(actor.get_cuda_visible_devices.remote()).split(","))) == 2
     assert ray.get(actor.get_count.remote()) == 2
     ray.get(actor.set_cuda_visible_devices.remote("0"))

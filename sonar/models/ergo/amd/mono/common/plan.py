@@ -75,7 +75,8 @@ class ShardError(ValueError):
     """A width the TP size does not divide, or a TP size the model refuses."""
 
 
-class Shard(msgspec.Struct, frozen=True):
+@dataclasses.dataclass(frozen=True, slots=True)
+class Shard:
     tp: int
 
     def __post_init__(self):
@@ -104,10 +105,12 @@ def _module_file(name: str):
     """The source file of module `name` in a traced package, found on disk without
     importing anything; None for an attribute, or for a package not imported."""
     root = next((p for p in _TRACED if name == p or name.startswith(f"{p}.")), None)
-    init = getattr(sys.modules.get(root or ""), "__file__", None)
-    if init is None:  # not traced, or no aiter (nothing compiles)
+    if root is None:
         return None
-    base = Path(init).parent.joinpath(*name.split(".")[root.count(".") + 1 :])  # ty: ignore[missing-union-attribute]
+    init = getattr(sys.modules.get(root), "__file__", None)
+    if init is None:  # no aiter (nothing compiles)
+        return None
+    base = Path(init).parent.joinpath(*name.split(".")[root.count(".") + 1 :])
     files = (base / "__init__.py", base.with_suffix(".py"))
     return next((f for f in files if f.is_file()), None)
 
@@ -195,7 +198,7 @@ def key_tuple(key, sources: str) -> tuple:
     """Every build parameter in `key` as a (name, value) pair, then
     ("sources", `sources`).
 
-    `key` is a build Struct, or a builder's `locals()` before its first
+    `key` is a build Struct or dataclass, or a builder's `locals()` before its first
     assignment; a nested Struct's or dataclass's fields are flattened, as FlyDSL
     leaves Structs, dataclasses and dicts a kernel closes over out of its key."""
     items = key.items() if isinstance(key, dict) else _fields(key)

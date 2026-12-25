@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import threading
 import time
+from typing import Literal
 
 import msgspec
 import pytest
@@ -17,11 +18,11 @@ from sonar.distributed.kv_events import (
 DP_RANK = 0
 
 
-class EventSample(
-    msgspec.Struct,
-    tag=True,
-    array_like=True,
-):
+# These wire options are consumed by msgspec's metaclass, not object.__init_subclass__.
+_EVENT_ENCODING: dict[Literal["tag", "array_like"], bool] = {"tag": True, "array_like": True}
+
+
+class EventSample(msgspec.Struct, **_EVENT_ENCODING):
     """Test event for publisher testing."""
 
     id: int

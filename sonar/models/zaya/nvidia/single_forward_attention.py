@@ -8,7 +8,7 @@ import importlib.util
 import math
 import os
 import weakref
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 
@@ -1264,9 +1264,8 @@ def _joint_attention(
     if get_attention_context(attention.attn.layer_name)[3] is None:
         unified_kv_cache_update(key[:n], value[:n], attention.attn.layer_name)
     if canvas.pack_queries:
-        packed_queries = canvas.packed_queries.unflatten(  # ty: ignore[missing-union-attribute]
-            1, (-1, attention.head_dim)
-        )
+        # CCA has already allocated and filled the buffer for this joint pass.
+        packed_queries = cast(torch.Tensor, canvas.packed_queries).unflatten(1, (-1, attention.head_dim))
     else:
         packed_queries = _quantize_query(layer, query)[canvas.packed_sources]
     if canvas.mixed_plan is not None:

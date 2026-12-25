@@ -93,6 +93,7 @@ def test_phase_kernel_time_is_covered_wall_time(tmp_path):
     metric."""
     compile = {"kind": "triton_compile", "name": "k"}
     build = {"kind": "flashinfer_jit", "name": "b", "end": 3.5, "seconds": 2.0}
+    warmup = {"name": "JIT warmup", "start": 3.0, "seconds": 3.0}
     data = {
         "process_start": 0.0,
         "written_at": 10.0,
@@ -100,7 +101,7 @@ def test_phase_kernel_time_is_covered_wall_time(tmp_path):
         "phases": [
             {"name": "Load model", "start": 0.0, "seconds": 2.0},
             {"name": "Load model/Load model", "start": 0.0, "seconds": 2.0},
-            {"name": "JIT warmup", "start": 3.0, "seconds": 3.0},
+            warmup,
         ],
         "events": [
             {**compile, "end": 5.5, "seconds": 2.0},
@@ -114,7 +115,7 @@ def test_phase_kernel_time_is_covered_wall_time(tmp_path):
     assert "FlashInfer JIT 2.0s (1x), Triton compile 4.0s (2x)" in line
 
     (tmp_path / "a-1-rank0.json").write_text(json.dumps(data))
-    data["phases"][2]["seconds"] = 5.0
+    warmup["seconds"] = 5.0
     (tmp_path / "b-1-rank1.json").write_text(json.dumps(data))
     summary = startup_timing.summarize(tmp_path)
     assert summary["JIT warmup"] == 5.0

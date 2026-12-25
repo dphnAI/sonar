@@ -35,7 +35,7 @@ from sonar.model_executor.layers.fused_moe.experts.trtllm_mxfp4_moe import (
     TrtLlmMxfp4ExpertsModularBase,
 )
 from sonar.model_executor.layers.fused_moe.experts.trtllm_nvfp4_moe import (
-    TrtLlmNvFp4ExpertsBase,
+    TrtLlmNvFp4ExpertsModular,
     TrtLlmNvFp4ExpertsMonolithic,
 )
 from sonar.model_executor.layers.fused_moe.moe_output import UnfinalizedMoEOutput
@@ -320,7 +320,8 @@ class ErgoMoE(nn.Module):
             MarlinExperts,
             TritonExperts,
             TrtLlmMxfp4ExpertsModularBase,
-            TrtLlmNvFp4ExpertsBase,
+            TrtLlmNvFp4ExpertsModular,
+            TrtLlmNvFp4ExpertsMonolithic,
         )
         if not isinstance(experts, hookable):
             raise NotImplementedError(

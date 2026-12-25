@@ -1183,17 +1183,18 @@ def test_consumer_session_v4_to_v3_rolling_upgrade_handshake(caplog):
     at WARNING immediately."""
     import logging
 
-    import msgspec
-
-    class _V3XferReq(msgspec.Struct, tag="req", omit_defaults=True):
-        mm_hash: str
-        compatibility_hash: str
-        session_id: str = ""
-        connector_version: int = 3
-
-    class _V3XferAck(msgspec.Struct, tag="ack", omit_defaults=True):
-        mm_hash: str
-        status: XferStatus
+    _V3XferReq = msgspec.defstruct(
+        "_V3XferReq",
+        [("mm_hash", str), ("compatibility_hash", str), ("session_id", str, ""), ("connector_version", int, 3)],
+        tag="req",
+        omit_defaults=True,
+    )
+    _V3XferAck = msgspec.defstruct(
+        "_V3XferAck",
+        [("mm_hash", str), ("status", XferStatus)],
+        tag="ack",
+        omit_defaults=True,
+    )
 
     data = _make_data(xfer_state="DONE")
     s = _make_consumer_session(data)

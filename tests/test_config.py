@@ -509,8 +509,8 @@ def test_kda_recoverssm_derivation_is_revalidated():
             use_ubatching=False,
         ),
         kv_transfer_config=None,
-        _verify_kda_recoverssm=lambda: SonarConfig._verify_kda_recoverssm(config),
     )
+    config._verify_kda_recoverssm = lambda: SonarConfig._verify_kda_recoverssm(config)
 
     validate_mamba_cached_kernel(config)
     assert config.cache_config.use_replayssm

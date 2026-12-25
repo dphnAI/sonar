@@ -5,7 +5,7 @@ arguments."""
 
 import importlib.util
 import os
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 import torch
 from torch import nn
@@ -193,7 +193,7 @@ class ZayaCCA(MambaBase, nn.Module):
         metadata: ShortConvAttentionMetadata | None = None
         if attn_metadata is not None:
             assert isinstance(attn_metadata, dict)
-            metadata = attn_metadata.get(self.prefix)  # ty: ignore[invalid-assignment]
+            metadata = cast(ShortConvAttentionMetadata | None, attn_metadata.get(self.prefix))
         canvas = self.canvas
         if canvas is not None and canvas.active and canvas.mixed_plan is not None:
             self._mix_full_graph(proj, positions, output, canvas, canvas.mixed_plan)

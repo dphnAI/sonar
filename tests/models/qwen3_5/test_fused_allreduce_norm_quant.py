@@ -12,10 +12,10 @@ import pytest
 import torch
 from torch.multiprocessing import spawn
 
-from tests.utils import ensure_current_sonar_config, init_test_distributed_environment
 from sonar.platforms import current_platform
 from sonar.utils.network_utils import get_open_port
 from sonar.utils.torch_utils import set_random_seed
+from tests.utils import ensure_current_sonar_config, init_test_distributed_environment
 
 pytestmark = pytest.mark.skipif(
     not current_platform.has_device_capability(100),
@@ -32,11 +32,6 @@ FALLBACK_TOKENS = 8192
 @ensure_current_sonar_config()
 def _worker(local_rank, world_size, port):
     import sonar.envs as envs
-    from tests.models.qwen3_5.test_gemma_add_rms_norm_quant import (
-        _fp4_codes,
-        _fp8_codes,
-        _swizzled_sf_rows,
-    )
     from sonar import _custom_ops as ops
     from sonar.config import get_current_sonar_config
     from sonar.config.model import ModelConfig
@@ -58,6 +53,7 @@ def _worker(local_rank, world_size, port):
         mxfp8_e4m3_quantize,
     )
     from sonar.model_executor.layers.quantization.utils.quant_utils import (
+        QuantKey,
         ScaleLayout,
         kFp8DynamicTokenSym,
         kFp8StaticTensorSym,
@@ -66,6 +62,11 @@ def _worker(local_rank, world_size, port):
     )
     from sonar.models.qwen3_5.nvidia.model import Qwen3_5RMSNorm
     from sonar.utils.import_utils import has_humming
+    from tests.models.qwen3_5.test_gemma_add_rms_norm_quant import (
+        _fp4_codes,
+        _fp8_codes,
+        _swizzled_sf_rows,
+    )
 
     device = torch.device(f"cuda:{local_rank}")
     torch.accelerator.set_device_index(device)
@@ -122,7 +123,7 @@ def _worker(local_rank, world_size, port):
         return linear
 
     keys = [kFp8StaticTensorSym, kFp8DynamicTokenSym, kNvfp4Dynamic, kMxfp8Dynamic]
-    cases = [(key, None) for key in keys]
+    cases: list[tuple[QuantKey, ScaleLayout | None]] = [(key, None) for key in keys]
     if has_humming():
         cases += [(kMxfp8Dynamic, ScaleLayout.ROW_MAJOR)]
         cases += [(kNvfp4Dynamic, ScaleLayout.ROW_MAJOR)]

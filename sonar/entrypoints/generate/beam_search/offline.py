@@ -336,12 +336,12 @@ class BeamSearchOfflineMixin(OfflineInferenceMixin):
                         if token_id in eos_token_ids and not ignore_eos:
                             instance.completed.append(current_beam.append_token(token_id, logprobs))
                         else:
-                            score = get_beam_search_score(
+                            beam_score = get_beam_search_score(
                                 len(current_beam.logprobs) + 1,
                                 current_beam.cum_logprob + logprob_obj.logprob,
                                 length_penalty,
                             )
-                            candidates.append((score, current_beam, token_id, logprobs))
+                            candidates.append((beam_score, current_beam, token_id, logprobs))
 
             # Copy token and logprob histories only for beams that survive pruning.
             candidates.sort(key=itemgetter(0), reverse=True)

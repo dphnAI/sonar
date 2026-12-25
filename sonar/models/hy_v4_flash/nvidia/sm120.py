@@ -25,6 +25,8 @@ class FlashSM120Impl(FlashInferMLASparseSM120Impl):
     """SM120 impl that hands Hy4's per-head learnable sink to the kernel."""
 
     supports_indexed_sliding_window = True
+    supports_dcp = False
+    can_return_lse_for_decode = False
 
     def __init__(
         self,
@@ -51,7 +53,13 @@ class FlashSM120Impl(FlashInferMLASparseSM120Impl):
             )
         self.sinks = sinks
 
-    def _run_mqa_kernel(self, q, kv_cache, topk_indices_physical):
+    def _run_mqa_kernel(
+        self,
+        q: torch.Tensor,
+        kv_cache: torch.Tensor,
+        topk_indices_physical: torch.Tensor,
+        seq_lens: torch.Tensor | None = None,
+    ) -> tuple[torch.Tensor, None]:
         # FlashInfer's SM120 prefill has no instantiation below 8 heads (TP=8).
         pad = max(0, _MIN_PREFILL_HEADS - self.num_heads)
         sinks = self.sinks
@@ -76,7 +84,7 @@ class FlashSM120Impl(FlashInferMLASparseSM120Impl):
             kv_lora_rank=self.kv_lora_rank,
             qk_rope_head_dim=self.qk_rope_head_dim,
             block_tables=topk_indices_physical.unsqueeze(1),
-            seq_lens=None,
+            seq_lens=seq_lens,
             max_seq_len=capacity,
             out=output.unsqueeze(1),
             bmm1_scale=self.scale,
@@ -86,7 +94,9 @@ class FlashSM120Impl(FlashInferMLASparseSM120Impl):
             sinks=None if sinks is None else [sinks],
         )
         out = out.squeeze(1)
-        return out[:, : self.num_heads].contiguous() if pad else out
+        if pad:
+            out = out[:, : self.num_heads].contiguous()
+        return out, None
 
 
 class FlashSM120SparseBackend(FlashInferMLASparseSM120Backend):

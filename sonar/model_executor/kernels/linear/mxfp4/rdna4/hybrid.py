@@ -11,6 +11,7 @@ fragment ownership comes from FlyDSL copy/MMA layouts.
 """
 
 from functools import lru_cache
+from typing import TYPE_CHECKING
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -25,6 +26,9 @@ from .common import (
     tensor_load,
     tiled_wmma,
 )
+
+if TYPE_CHECKING:
+    from .common import _kernel_range as range
 
 
 @lru_cache(maxsize=256)
@@ -270,9 +274,7 @@ def build_hybrid(
 
         frag_C.fill(0)
         if const_expr(stages == 1):
-            for block, carried in range(  # ty: ignore[no-matching-overload, not-iterable]
-                0, nblocks, 1, init=[frag_C.load()]
-            ):
+            for block, carried in range(0, nblocks, 1, init=[frag_C.load()]):
                 frag_C.store(carried[0])
                 write_tile(load_tile(block), 0)
                 synchronize()
@@ -284,9 +286,7 @@ def build_hybrid(
             write_tile(load_tile(fx.Int32(0)), 0)
             synchronize()
             if const_expr((nblocks - 1) // 2 > 0):
-                for pair, carried in range(  # ty: ignore[no-matching-overload, not-iterable]
-                    0, (nblocks - 1) // 2, 1, init=[frag_C.load()]
-                ):
+                for pair, carried in range(0, (nblocks - 1) // 2, 1, init=[frag_C.load()]):
                     frag_C.store(carried[0])
                     block = fx.Int32(pair) * 2 + 1
                     data1 = load_tile(block)

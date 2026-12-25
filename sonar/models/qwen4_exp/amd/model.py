@@ -506,7 +506,7 @@ class Qwen4ExpModel(EagleModelMixin, nn.Module):
         """
         if (
             self.mono is None
-            or getattr(self, "aux_hidden_state_layers", ())
+            or bool(getattr(self, "aux_hidden_state_layers", ()))
             or intermediate_tensors is not None
             or input_ids is None
         ):

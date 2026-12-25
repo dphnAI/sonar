@@ -45,7 +45,10 @@ def _stock_cache(blocks: int) -> tuple[torch.Tensor, torch.Tensor]:
     return cache, k
 
 
-def _inputs(tokens: int, heads: int):
+_Caches = tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
+
+
+def _inputs(tokens: int, heads: int) -> tuple[torch.Tensor, _Caches]:
     """Caches, slot lists (some entries -1) and BF16 queries of `tokens`
     decode tokens."""
     swa, _ = _stock_cache(16)
@@ -56,8 +59,7 @@ def _inputs(tokens: int, heads: int):
     compressed_indices[:, 5::40] = -1
     compressed_lens = torch.randint(TOP_K // 2, TOP_K + 1, (tokens,), device=DEVICE, dtype=torch.int32)
     q = torch.randn(tokens, heads, 512, device=DEVICE).bfloat16()
-    caches = (swa, swa_indices, swa_lens, compressed, compressed_indices)
-    return q, *caches, compressed_lens
+    return q, (swa, swa_indices, swa_lens, compressed, compressed_indices, compressed_lens)
 
 
 def test_stock_records():
@@ -77,10 +79,9 @@ def test_sparse_mla_stock_records(tokens):
     from sonar.models.deepseek_v41.nvidia.specialized_decode.ampere import sparse_mla
 
     torch.manual_seed(0)
-    q, swa, swa_indices, swa_lens, compressed, compressed_indices, compressed_lens = _inputs(tokens, 8)
+    q, caches = _inputs(tokens, 8)
     sink = torch.randn(8, device=DEVICE)
-    caches = (swa, swa_indices, swa_lens, compressed, compressed_indices)
-    args = (q, *caches, compressed_lens, sink, 512**-0.5, None, None)
+    args = (q, *caches, sink, 512**-0.5, None, None)
     want = reference.sparse_mla(*args, v4_records=True)
     got = torch.full_like(q, float("nan"))
     sparse_mla.sparse_mla(*args, got, v4_records=True)
@@ -90,7 +91,7 @@ def test_sparse_mla_stock_records(tokens):
 requires_sm90 = pytest.mark.skipif(not current_platform.is_device_capability(90), reason="FlashMLA's SM90 decode")
 
 
-def _flashmla_decode(q, caches, sink):
+def _flashmla_decode(q, caches: _Caches, sink):
     from sonar.v1.attention.ops.flashmla import (
         flash_mla_with_kvcache,
         get_mla_metadata,
@@ -126,7 +127,7 @@ def _flashmla_decode(q, caches, sink):
 @pytest.mark.parametrize("tokens", [1, 48, 192])
 def test_flashmla_unpadded_decode(tokens, heads):
     torch.manual_seed(0)
-    q, *caches = _inputs(tokens, heads)
+    q, caches = _inputs(tokens, heads)
     sink = torch.randn(heads, device=DEVICE)
     got = _flashmla_decode(q, caches, sink)
     want = reference.sparse_mla(q, *caches, sink, 512**-0.5, None, None, v4_records=True)
@@ -141,7 +142,7 @@ def test_sparse_mla_matches_flashmla(tokens):
 
     torch.manual_seed(0)
     heads, padded = 8, 64
-    q, *caches = _inputs(tokens, heads)
+    q, caches = _inputs(tokens, heads)
     q_padded = torch.zeros(tokens, padded, 512, dtype=q.dtype, device=DEVICE)
     q_padded[:, :heads] = q
     sink = torch.full((padded,), float("-inf"), device=DEVICE)

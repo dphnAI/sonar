@@ -22,7 +22,7 @@ from collections.abc import Iterable
 from dataclasses import replace
 from functools import partial
 from itertools import islice
-from typing import ClassVar
+from typing import ClassVar, cast
 
 import torch
 from torch import nn
@@ -428,7 +428,7 @@ def _forward_with_kv_reader(
 ) -> torch.Tensor:
     """Run the producer's queries using the shared reader's logits-row metadata."""
     reader_metadata, reader, reader_cache, _ = get_attention_context(reader_name)
-    return reader.impl.forward(
+    return cast(Attention, reader).impl.forward(
         reader,
         query,
         key,

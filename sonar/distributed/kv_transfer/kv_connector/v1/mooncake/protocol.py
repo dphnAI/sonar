@@ -15,7 +15,11 @@ from sonar.distributed.kv_transfer.kv_connector.v1.mooncake.metadata import (
 )
 
 
-class TransferRegion(msgspec.Struct, frozen=True, array_like=True):
+class TransferRegion(
+    msgspec.Struct,
+    frozen=True,  # type: ignore[call-arg]
+    array_like=True,  # type: ignore[call-arg]
+):
     """Registered bytes of one layer in one kernel block."""
 
     layer_name: str

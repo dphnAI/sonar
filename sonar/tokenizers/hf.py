@@ -5,7 +5,7 @@ import copy
 import json
 import queue
 from pathlib import Path
-from typing import TypeAlias, TypeGuard, TypeVar
+from typing import TYPE_CHECKING, TypeAlias, TypeGuard, TypeVar
 
 from tokenizers import Encoding
 from transformers import (
@@ -229,7 +229,12 @@ def maybe_make_thread_pool(tokenizer: _T, copies: int = 1):
         finally:
             tokenizer_pool.put(tok)
 
-    class TokenizerPool(tokenizer.__class__, ThreadSafeHFTokenizerMixin):  # type: ignore
+    if TYPE_CHECKING:
+        from transformers import TokenizersBackend as PoolBase
+    else:
+        PoolBase = tokenizer.__class__
+
+    class TokenizerPool(PoolBase, ThreadSafeHFTokenizerMixin):
         def apply_chat_template(self, *args, **kwargs):
             with _borrow_from_pool() as tok:
                 return tok.apply_chat_template(*args, **kwargs)
@@ -304,7 +309,12 @@ def get_cached_tokenizer(tokenizer: HfTokenizer) -> HfTokenizer:
         with contextlib.suppress(NotImplementedError):
             max_token_id = max(max_token_id, tokenizer.vocab_size - 1)
 
-    class CachedTokenizer(tokenizer.__class__):
+    if TYPE_CHECKING:
+        from transformers import PreTrainedTokenizerBase as CacheBase
+    else:
+        CacheBase = tokenizer.__class__
+
+    class CachedTokenizer(CacheBase):
         @property
         def all_special_ids(self) -> list[int]:
             return tokenizer_all_special_ids

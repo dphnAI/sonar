@@ -772,7 +772,7 @@ def _host_group(block_size: int = BLOCK_SIZE) -> KVCacheGroup:
     )
 
 
-def _block_ids_per_group(outputs: list[SchedulerOutput], num_groups: int):
+def _block_ids_per_group(outputs: list[SchedulerOutput], num_groups: int) -> list[list[int]]:
     block_ids: list[list[int]] = [[] for _ in range(num_groups)]
     for output in outputs:
         new_block_ids = [req.block_ids for req in output.scheduled_new_reqs]
@@ -835,7 +835,8 @@ def test_kernel_warmup_never_shares_a_block_between_groups_of_a_pool(num_committ
 
     warmup._warmup_kernels(runner, outputs.append, lambda grammar_output: None)
 
-    block_ids = sum(_block_ids_per_group(outputs, num_groups=2), [])
+    pool0_ids, pool1_ids = _block_ids_per_group(outputs, num_groups=2)
+    block_ids = pool0_ids + pool1_ids
     assert len(set(block_ids)) == len(block_ids)
     assert all(0 < i < num_committable_blocks for i in block_ids)
     assert bool(block_ids) == (num_committable_blocks == 9)

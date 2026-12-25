@@ -1406,11 +1406,11 @@ class MambaMixer2(MambaBase, PluggableLayer):
         ring_buffer_len = x_ring.size(2)
 
         if not self.use_flashinfer_replayssm:
+            materialize_args = (*tables, *plan)
 
             def materialize(num_reqs: int) -> None:
                 replayssm_materialize(
-                    *tables,
-                    *plan,
+                    *materialize_args,
                     num_reqs=num_reqs,
                     state_dtype=state_dtype,
                     input_dtype=input_dtype,
@@ -1432,6 +1432,7 @@ class MambaMixer2(MambaBase, PluggableLayer):
         else:
             zero_table = torch.zeros(len(layers), dtype=torch.int64, device=device)
             tables += [zero_table, zero_table]
+        flashinfer_args = (*tables, *plan)
         mamba_config = self.mamba_config
         max_window = self.replayssm_buffer_len
         assert max_window is not None
@@ -1443,8 +1444,7 @@ class MambaMixer2(MambaBase, PluggableLayer):
                 rand_seed = torch.randint(0, 2**32, (1,), device=device, dtype=torch.int64)
                 philox_rounds = mamba_config.stochastic_rounding_philox_rounds or 10
             _load_flashinfer_replayssm_materialize()(
-                *tables,
-                *plan,
+                *flashinfer_args,
                 state_dtype=state_dtype,
                 input_dtype=input_dtype,
                 matrixA_dtype=A_dtype,

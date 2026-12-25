@@ -13,14 +13,18 @@ attention backend reads at later steps, and the sampler.
 """
 
 import json
+from typing import TYPE_CHECKING
 
 import pytest
 import torch
 
-from tests.models.ergo.amd import mono_reference as M
-from tests.models.utils import check_logprobs_close
 from sonar.model_executor.model_loader import register_model_loader
 from sonar.model_executor.model_loader.dummy_loader import DummyModelLoader
+from tests.models.ergo.amd import mono_reference as M
+from tests.models.utils import check_logprobs_close
+
+if TYPE_CHECKING:
+    from sonar.v1.worker.gpu.model_runner import GPUModelRunner
 
 TP = 8
 LOAD_FORMAT = "ergo_mono_random"
@@ -48,8 +52,10 @@ class RandomWeightLoader(DummyModelLoader):
 class MonoProbe:
     """Worker extension: the mono state of this rank's model."""
 
+    model_runner: "GPUModelRunner"
+
     def mono_state(self):
-        model = self.model_runner.model  # ty: ignore[missing-attribute]
+        model = self.model_runner.model
         mono = model.model.mono
         if mono is None:
             return None

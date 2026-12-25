@@ -16,17 +16,12 @@ import regex as re
 import torch
 from safetensors.numpy import save
 
-from tests.distributed.aux_output_connector.utils import (
-    DictObjectStore,
-    FakeMooncake,
-    fake_store,
-    wait_for_writer,
-)
 from sonar.distributed.aux_output_connector import object_store
 from sonar.distributed.aux_output_connector.object_store import (
     DEFAULT_AUX_SALT_DIR,
     EMPTY_AUX_SALT_DIR,
     AuxObjectCorrupted,
+    AuxObjects,
     AuxObjectWriter,
     AuxRowsMisaligned,
     AuxSampleReleaser,
@@ -42,6 +37,12 @@ from sonar.distributed.aux_output_connector.object_store import (
     verify_aux_rows,
 )
 from sonar.distributed.aux_output_connector.store import BlockObjectStoreError
+from tests.distributed.aux_output_connector.utils import (
+    DictObjectStore,
+    FakeMooncake,
+    fake_store,
+    wait_for_writer,
+)
 
 pytestmark = pytest.mark.cpu_test
 
@@ -879,7 +880,7 @@ def test_objects_without_a_checksum_read_as_rows_only():
 
 # One object of 6 positions per kind of auxiliary output: the binding and the
 # checksum do not depend on the arrays an object holds.
-_ARTIFACTS = {
+_ARTIFACTS: dict[str, dict[str, tuple[tuple[int, ...], type[np.generic]]]] = {
     "routed-experts": {"routed_experts": ((6, 3, 2), np.uint8)},
     "indexer-top-k": {"indexer_topk": ((6, 2, 8), np.int16)},
     # bfloat16 rows travel as their uint16 bits.
@@ -1566,7 +1567,7 @@ def test_audit_regressions_two_tuple_drop_memoryview_mr_abort_and_out_validation
         read_aux_spans_batch(mr_store, [spans], field="missing_field")
 
     # 5. _split_mr_chunks bounds chunk payload size.
-    objs = [(f"k{i}", {"a": np.zeros(1024, dtype=np.uint8)}, {}) for i in range(5)]
+    objs: AuxObjects = [(f"k{i}", {"a": np.zeros(1024, dtype=np.uint8)}, {}) for i in range(5)]
     chunks = _split_mr_chunks(objs, max_bytes=2048)
     assert [len(c) for c in chunks] == [2, 2, 1]
 

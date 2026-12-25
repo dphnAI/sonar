@@ -103,7 +103,8 @@ def _mamba_chunk_scan_combined_fwd_cpu(
     dt_softplus=False,
     dt_limit=(0.0, float("inf")),
     state_dtype=None,
-    **kwargs,
+    final_states_out=None,
+    final_state_indices=None,
 ):
     seqlen, nheads, headdim = x.shape
     _, ngroups, dstate = B.shape
@@ -140,8 +141,8 @@ def _mamba_chunk_scan_combined_fwd_cpu(
             dt_softplus,
             dt_limit,
             out_dtype,
-            kwargs.get("final_states_out"),
-            kwargs.get("final_state_indices"),
+            final_states_out,
+            final_state_indices,
         )
 
     dt_f = dt.float()
@@ -199,8 +200,8 @@ def selective_state_update(
     B,
     C,
     D=None,
-    z=None,
     dt_bias=None,
+    z=None,
     dt_softplus=False,
     state_batch_indices=None,
     dst_state_batch_indices=None,

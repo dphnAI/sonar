@@ -3,7 +3,7 @@
 
 import functools
 import inspect
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 import torch._inductor.pattern_matcher as pm
@@ -53,9 +53,7 @@ def _accepts_rope_out_buffers(impl_type: "type[AttentionImpl]") -> bool:
     """Whether do_rope_and_kv_cache_update takes query_out/key_out. Out-of-tree
     backends may still override it with the older in-place signature."""
     params = inspect.signature(impl_type.do_rope_and_kv_cache_update).parameters
-    return "query_out" in params or any(
-        p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
-    )
+    return "query_out" in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
 
 
 def fused_rope_and_unified_kv_cache_update_impl(
@@ -88,7 +86,7 @@ def fused_rope_and_unified_kv_cache_update_impl(
         # Older signature: rotate copies in place to keep the op functional.
         query_out, key_out = query.clone(), key.clone()
         query, key = query_out, key_out
-    attn_layer.impl.do_rope_and_kv_cache_update(
+    cast(Attention, attn_layer).impl.do_rope_and_kv_cache_update(
         attn_layer,
         query,
         key,

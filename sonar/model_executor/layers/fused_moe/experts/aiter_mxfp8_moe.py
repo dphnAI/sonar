@@ -364,7 +364,8 @@ class AiterTritonMxfp8ExpertsMonolithic(mk.FusedMoEExpertsMonolithic):
             return False, "kernel does not support fused shared experts"
         return mk.FusedMoEExperts.is_supported_config(cls, moe_config, weight_key, activation_key, activation_format)
 
-    def supports_routing_replay_capture(self) -> bool:
+    @staticmethod
+    def supports_routing_replay_capture() -> bool:
         return True
 
     @property

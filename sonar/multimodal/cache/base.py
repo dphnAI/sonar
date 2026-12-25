@@ -1,6 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-import operator
 import sys
 from abc import ABC, abstractmethod
 from collections.abc import Mapping, Sequence
@@ -12,7 +11,7 @@ from typing_extensions import override
 from sonar.config import ModelConfig
 from sonar.logger import init_logger
 from sonar.utils.cache import CacheInfo, LRUCache
-from sonar.utils.jsontree import json_count_leaves, json_map_leaves, json_reduce_leaves
+from sonar.utils.jsontree import json_count_leaves, json_iter_leaves
 from sonar.utils.mem_constants import GiB_bytes
 from sonar.utils.mem_utils import format_gib
 
@@ -122,7 +121,7 @@ class MultiModalCache:
             leaf,
             (MultiModalKwargsItems, MultiModalKwargsItem, MultiModalFieldElem),
         ):
-            return cls.get_item_size(leaf.data)
+            return sum(map(cls.get_leaf_size, json_iter_leaves(leaf.data)))
 
         # sys.getsizeof doesn't work for tensors
         if isinstance(leaf, torch.Tensor):
@@ -137,7 +136,7 @@ class MultiModalCache:
         *,
         debug: bool = False,
     ) -> int:
-        size = json_reduce_leaves(operator.add, json_map_leaves(cls.get_leaf_size, value))
+        size = sum(map(cls.get_leaf_size, json_iter_leaves(value)))
 
         if debug:
             leaf_count = json_count_leaves(value)

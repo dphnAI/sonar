@@ -9,6 +9,7 @@ goldens are the token ids INTELLECT-4's training renderer produces.
 """
 
 import pytest
+from openai.types.chat import ChatCompletionFunctionToolParam
 from tokenizers import AddedToken, Regex, Tokenizer, decoders, models, pre_tokenizers
 from transformers import TokenizersBackend
 
@@ -390,7 +391,7 @@ async def test_online_renderer_preserves_training_history_and_no_depth(tmp_path)
             "content": [{"type": "text", "text": "1"}, {"type": "text", "text": "2"}],
         },
     ]
-    tools = [
+    tools: list[ChatCompletionFunctionToolParam] = [
         {"type": "function", "function": {"name": "read", "parameters": {}}},
         {"type": "function", "function": {"name": "write"}},
     ]

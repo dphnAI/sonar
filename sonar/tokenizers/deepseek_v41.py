@@ -6,7 +6,7 @@ import functools
 import json
 import uuid
 from collections.abc import Callable, Iterator
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import regex as re
 import tokenizers
@@ -217,7 +217,12 @@ def get_deepseek_v41_tokenizer(tokenizer: HfTokenizer) -> HfTokenizer:
         spec["padding"] = None
         return tokenizers.Tokenizer.from_str(json.dumps(spec))
 
-    class _DeepseekV41Tokenizer(tokenizer.__class__):
+    if TYPE_CHECKING:
+        from transformers import PreTrainedTokenizerBase as Base
+    else:
+        Base = tokenizer.__class__
+
+    class _DeepseekV41Tokenizer(Base):
         def apply_chat_template(
             self,
             messages: list[ChatCompletionMessageParam],

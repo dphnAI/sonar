@@ -45,13 +45,21 @@ def test_moe_packing_uses_stored_scaling(packer, stacked: bool):
     assert packed.scaling == pytest.approx([RSLORA_SCALING] * 3)
 
 
+def test_packed_defaults_skip_missing_projection():
+    b = torch.ones(2, RANK)
+    packed = PackedLoRALayerWeights("qkv", RANK, [ALPHA, None], [torch.ones(RANK, 2), None], [b, None])
+    assert packed.scaling == [ALPHA / RANK, None]
+
+    packed.optimize()
+    torch.testing.assert_close(packed.lora_b[0], b * (ALPHA / RANK))
+    assert packed.lora_b[1] is None
+    assert packed.scaling == [1.0, None]
+
+
 def test_non_gated_moe_keeps_w3_unscaled():
     packed = PackedLoRALayerWeights.pack_moe(moe_loras(RSLORA_SCALING), "experts", is_non_gated_moe=True)
-    # PackedLoRALayerWeights stores one scaling per packed projection but
-    # inherits the base class's float annotation.
-    scaling = packed.scaling
-    assert scaling[:2] == pytest.approx([RSLORA_SCALING] * 2)  # type: ignore[index]
-    assert scaling[2] == 1.0  # type: ignore[index]
+    assert packed.scaling[:2] == pytest.approx([RSLORA_SCALING] * 2)
+    assert packed.scaling[2] == 1.0
 
 
 @pytest.mark.parametrize(

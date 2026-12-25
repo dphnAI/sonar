@@ -2961,6 +2961,7 @@ def test_fused_kv_insert_split(num_tokens: int, kv_block_size: int):
         HEAD_DIM,
         ROPE_DIM,
         num_tokens,
+        compress_scratch=torch.empty(num_tokens, HEAD_DIM, dtype=torch.float32, device=device),
     )
 
     # PyTorch reference: compress -> RMSNorm -> GPT-J RoPE (pre-quant bf16 row).

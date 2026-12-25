@@ -35,7 +35,7 @@ from sonar.tokenizers import TokenizerLike
 from sonar.tracing import init_tracer
 from sonar.usage.usage_lib import UsageContext
 from sonar.v1.engine import EngineCoreRequest, PauseMode
-from sonar.v1.engine.core_client import EngineCoreClient
+from sonar.v1.engine.core_client import EngineCoreClient, InprocClient
 from sonar.v1.engine.input_processor import InputProcessor
 from sonar.v1.engine.output_processor import OutputProcessor
 from sonar.v1.engine.parallel_sampling import ParentRequest
@@ -136,7 +136,7 @@ class LLMEngine:
             )
             self.logger_manager.log_engine_initialized()
 
-        if not multiprocess_mode:
+        if isinstance(self.engine_core, InprocClient):
             # for v0 compatibility
             self.model_executor = self.engine_core.engine_core.model_executor
 

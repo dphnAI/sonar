@@ -685,12 +685,11 @@ class NemotronShortcutRoutedExperts(RoutedExperts):
             prefix
         ):
             quant_config = None
-        nvfp4 = isinstance(quant_config, ModelOptNvFp4Config)
-        mxfp8 = isinstance(quant_config, ModelOptMxFp8Config)
-        if quant_config is not None and not (nvfp4 or mxfp8):
-            raise NotImplementedError("Nemotron Shortcut quantized experts require ModelOpt MXFP8 or NVFP4")
-        if (nvfp4 or mxfp8) and not (current_platform.is_cuda() and current_platform.has_device_capability(100)):
-            raise NotImplementedError("Nemotron Shortcut quantized experts require SM100 or newer")
+        if quant_config is not None:
+            if not isinstance(quant_config, (ModelOptNvFp4Config, ModelOptMxFp8Config)):
+                raise NotImplementedError("Nemotron Shortcut quantized experts require ModelOpt MXFP8 or NVFP4")
+            if not (current_platform.is_cuda() and current_platform.has_device_capability(100)):
+                raise NotImplementedError("Nemotron Shortcut quantized experts require SM100 or newer")
         parallel = moe_config.moe_parallel_config
         if parallel.use_ep and (
             parallel.pcp_size > 1
@@ -704,12 +703,12 @@ class NemotronShortcutRoutedExperts(RoutedExperts):
                 "allgather_reducescatter backend, and no PCP, SP or EPLB: "
                 "every EP rank sees every token"
             )
-        if nvfp4:
+        if isinstance(quant_config, ModelOptNvFp4Config):
             if moe_config.is_lora_enabled:
                 raise NotImplementedError(
                     "Nemotron Shortcut NVFP4 experts do not support LoRA yet; exclude them with --lora-target-modules"
                 )
             return NemotronShortcutModelOptNvFp4MoEMethod(quant_config, moe_config)
-        if mxfp8:
+        if isinstance(quant_config, ModelOptMxFp8Config):
             return NemotronShortcutModelOptMxfp8MoEMethod(moe_config)
         return NemotronShortcutMoEMethod(moe_config)

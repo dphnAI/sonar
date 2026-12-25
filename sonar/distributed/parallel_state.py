@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 from math import gcd
 from multiprocessing import shared_memory
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, cast
 from unittest.mock import patch
 
 import torch
@@ -64,6 +64,7 @@ from sonar.utils.torch_utils import (
 )
 
 if TYPE_CHECKING:
+    from sonar.distributed.device_communicators.cpu_communicator import CpuCommunicator
     from sonar.distributed.stateless_coordinator import StatelessGroupCoordinator
 
 
@@ -578,6 +579,8 @@ class GroupCoordinator:
         # overrides use_custom_op_collectives() to return True.
         self.use_custom_op_call = current_platform.is_tpu() or current_platform.use_custom_op_collectives()
 
+        # Only CpuCommunicator's shared-memory backend implements the synchronous
+        # tensor-dict methods; they aren't part of DeviceCommunicatorBase.
         self.use_cpu_custom_send_recv = (
             current_platform.is_cpu()
             and self.device_communicator
@@ -660,7 +663,7 @@ class GroupCoordinator:
 
         # only cuda/rocm uses this function,
         # so we don't abstract it into the base class
-        maybe_ca_context = nullcontext()
+        maybe_ca_context: AbstractContextManager[Any] = nullcontext()
         maybe_fi_pcie_ipc_context: AbstractContextManager[Any] = nullcontext()
         maybe_pcie_pull_context: AbstractContextManager[Any] = nullcontext()
         maybe_aiter_ar_context = nullcontext()
@@ -1136,7 +1139,7 @@ class GroupCoordinator:
             if self.device_communicator is None:
                 raise ValueError("No device communicator found")
             # custom device communicator path is synchronous
-            self.device_communicator.send_tensor_dict(tensor_dict, dst)
+            cast("CpuCommunicator", self.device_communicator).send_tensor_dict(tensor_dict, dst)
             return []
 
         all_gather_size = 1 if all_gather_group is None else all_gather_group.world_size
@@ -1243,7 +1246,7 @@ class GroupCoordinator:
             if self.device_communicator is None:
                 raise ValueError("No device communicator found")
             # custom device communicator path is synchronous
-            sync_tensor_dict = self.device_communicator.recv_tensor_dict(src)
+            sync_tensor_dict = cast("CpuCommunicator", self.device_communicator).recv_tensor_dict(src)
             return sync_tensor_dict, [], []
 
         all_gather_size = 1 if all_gather_group is None else all_gather_group.world_size

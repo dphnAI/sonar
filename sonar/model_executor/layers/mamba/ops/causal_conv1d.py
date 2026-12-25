@@ -617,15 +617,10 @@ def causal_conv1d_fn(
     if metadata is None:
 
         def num_program(META, seqlens):
-            tot = 0
-
-            mlist = []
-            offsetlist = []
-
             nums = -(-seqlens // META["BLOCK_M"])
-
             tot = nums.sum().item()
             mlist = np.repeat(np.arange(len(nums)), nums)
+            offsetlist: list[int] = []
             for num in nums:
                 offsetlist.extend(range(num))  # chunk-idx if a sequence is split into multiple chunks
 
@@ -1238,5 +1233,5 @@ if current_platform.is_cpu():
         causal_conv1d_update_cpu_dispatch,
     )
 
-    causal_conv1d_fn = causal_conv1d_fn_cpu_dispatch  # ty: ignore[invalid-assignment]
-    causal_conv1d_update = causal_conv1d_update_cpu_dispatch  # ty: ignore[invalid-assignment]
+    causal_conv1d_fn = causal_conv1d_fn_cpu_dispatch
+    causal_conv1d_update = causal_conv1d_update_cpu_dispatch

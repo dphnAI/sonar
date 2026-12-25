@@ -299,8 +299,7 @@ class ErgoGlobalAttnKernel:
             tcgen05.fence_after_thread_sync()
             # S is double-buffered: QK of tile i + 1 runs ahead of PV of tile i.
             qk_mbars = (k_full_mbar, k_empty_mbar, s_full_mbar)
-            pv_mbars = (v_full_mbar, v_empty_mbar, p_lo_full_mbar, p_hi_full_mbar)
-            pv_mbars += (o_done_mbar,)
+            pv_mbars = (v_full_mbar, v_empty_mbar, p_lo_full_mbar, p_hi_full_mbar, o_done_mbar)
             self._issue_qk(k_smem, tbase, Int32(0), *qk_mbars)
             for i in range(num_tiles - 1):
                 self._issue_qk(k_smem, tbase, i + 1, *qk_mbars)
@@ -334,8 +333,7 @@ class ErgoGlobalAttnKernel:
                     meta[1, req] = num_ctas
             cute.arch.barrier(barrier_id=BAR_TMEM, number_of_threads=tmem_bar_threads)
             tcgen05.fence_after_thread_sync()
-            softmax_mbars = (q_full_mbar, s_full_mbar, p_lo_full_mbar, p_hi_full_mbar)
-            softmax_mbars += (o_done_mbar,)
+            softmax_mbars = (q_full_mbar, s_full_mbar, p_lo_full_mbar, p_hi_full_mbar, o_done_mbar)
             self._softmax(
                 stage,
                 s_tmem_base[0],

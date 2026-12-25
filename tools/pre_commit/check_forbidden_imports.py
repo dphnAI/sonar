@@ -67,9 +67,9 @@ CHECK_IMPORTS = {
             "sonar/distributed/weight_transfer/ipc_engine.py",
             "sonar/distributed/weight_transfer/clients.py",
             "examples/rl/rlhf_http_ipc_no_sonar.py",
-            # CUDA IPC tensor handles between same-UID local processes only. Both
-            # peers check socket ownership and the private directory's permissions.
-            "sonar/preload/protocol.py",
+            # Local weight-cache handles only. Clients verify socket and directory
+            # ownership; the daemon checks peer UID where supported. TCP uses JSON.
+            "sonar/preload/ipc_backends/serial_utils.py",
             "tests/distributed/test_shm_broadcast.py",
             "tests/distributed/test_weight_transfer.py",
             "sonar/utils/hashing.py",
@@ -84,6 +84,9 @@ CHECK_IMPORTS = {
             "benchmarks/kernels/benchmark_machete.py",
             "benchmarks/fused_kernels/layernorm_rms_benchmarks.py",
             # cloudpickle
+            # Custom EPLB policies travel only between the parent worker and
+            # its planner child over a private, inherited socketpair.
+            "sonar/distributed/eplb/policy_process.py",
             "sonar/v1/executor/multiproc_executor.py",
             "sonar/entrypoints/llm.py",
             "tests/utils.py",

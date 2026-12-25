@@ -21,7 +21,7 @@ projections). The two projection routes share one weight layout
 """
 
 import inspect
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 
@@ -32,6 +32,8 @@ from sonar.model_executor.amd_kernels_routes import AmdKernelsRoutes, covered
 from sonar.model_executor.layers.attention.attention import get_attention_context
 
 if TYPE_CHECKING:
+    from sonar.v1.attention.backends.rocm_aiter_fa import AiterFlashAttentionImpl
+
     from .attention import ErgoAttention
 
 logger = init_logger(__name__)
@@ -95,6 +97,8 @@ class ErgoAttentionKernels:
 
     def load(self, layer: "ErgoAttention") -> None:
         """Pack the projection weights and bind the attention routes."""
+        if self.wo:
+            self.wo_packed = self._pack(layer.wo.weight, "attn_wo_skinny")
         impl = layer.attn.impl
         if not hasattr(impl, "akr_decode"):
             # the fused front, verify and prefill routes are hooks of the AITER
@@ -107,10 +111,10 @@ class ErgoAttentionKernels:
             ):
                 ROUTES.fail(route, f"attention backend {type(impl).__name__}")
             self.qkv = self.verify = self.prefill = False
+            return
+        impl = cast("AiterFlashAttentionImpl", impl)
         if self.qkv:
             self.wqkv_packed = self._pack(layer.wqkv.weight, "attn_qkv_fused")
-        if self.wo:
-            self.wo_packed = self._pack(layer.wo.weight, "attn_wo_skinny")
         if self.verify and self.is_local:
             from amd_kernels.attention import swa_decode_bf16kv_layer_blocker
 
@@ -188,7 +192,9 @@ class ErgoAttentionKernels:
             attn, rope = layer.attn, layer.rotary_emb
             _, _, kv_cache, slots = get_attention_context(attn.layer_name)
             if slots is not None and kv_cache.numel() > 0:
-                k_cache, v_cache = attn.impl._split_kv_cache(kv_cache, use_typed=True)
+                # Only the AITER FA backend gets a packed QKV weight in load().
+                impl = cast("AiterFlashAttentionImpl", attn.impl)
+                k_cache, v_cache = impl._split_kv_cache(kv_cache, use_typed=True)
                 out = x.new_empty((m, wp.shape[0]))
                 args = (
                     x,
@@ -265,7 +271,7 @@ class ErgoAttentionKernels:
                 swa_decode_bf16kv_blocker,
             )
 
-            args = (
+            swa_args = (
                 q,
                 kv_cache,
                 block_table,
@@ -277,9 +283,9 @@ class ErgoAttentionKernels:
                 True,
                 out,
             )
-            if not covered("swa_decode_bf16kv", swa_decode_bf16kv_blocker(*args)):
+            if not covered("swa_decode_bf16kv", swa_decode_bf16kv_blocker(*swa_args)):
                 return False
-            swa_decode_bf16kv(*args)
+            swa_decode_bf16kv(*swa_args)
             return True
 
         from amd_kernels.attention import verify_fp8kv, verify_fp8kv_blocker

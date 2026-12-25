@@ -96,20 +96,6 @@ def _shard_eagle_inputs(
     return torch.cat((inputs_embeds[..., start:], hidden_states[..., : end - hidden_size]), dim=-1)
 
 
-class Mistral5MTPInputProjection(RowParallelLinear):
-    """Project `[inputs_embeds, hidden_states]` -> `hidden_size`."""
-
-    def forward(  # ty: ignore[incompatible-method-override]
-        self, inputs_embeds: torch.Tensor, hidden_states: torch.Tensor
-    ) -> torch.Tensor:
-        if self.input_is_parallel:
-            proj_in = _shard_eagle_inputs(inputs_embeds, hidden_states, self.tp_rank, self.tp_size)
-        else:
-            proj_in = torch.cat((inputs_embeds, hidden_states), dim=-1)
-        out, _ = super().forward(proj_in)
-        return out
-
-
 class Mistral5MTPDecoderLayer(nn.Module):
     """Single-residual-stream SparseMQA + MoE/dense decoder block for Mistral 5 MTP."""
 
@@ -223,7 +209,7 @@ class Mistral5MTPModel(nn.Module):
         elif norm_strategy != "eagle":
             raise ValueError(f"Unsupported Mistral 5 MTP norm_strategy={norm_strategy!r}")
 
-        self.eagle_linear = Mistral5MTPInputProjection(
+        self.eagle_linear = RowParallelLinear(
             hidden_size * 2,
             hidden_size,
             bias=False,
@@ -274,7 +260,10 @@ class Mistral5MTPModel(nn.Module):
             inputs_embeds = self.norm_e(inputs_embeds)
             hidden_states = self.norm_h(hidden_states)
 
-        x = self.eagle_linear(inputs_embeds, hidden_states)
+        proj_in = _shard_eagle_inputs(
+            inputs_embeds, hidden_states, self.eagle_linear.tp_rank, self.eagle_linear.tp_size
+        )
+        x, _ = self.eagle_linear(proj_in)
         residual: torch.Tensor | None = None
         for i in range(self.config.num_hidden_layers):
             layer = self.layers[str(self.layer_offset + i)]

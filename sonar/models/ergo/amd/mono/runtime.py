@@ -309,7 +309,8 @@ def _weight_refusals(model, tp_size: int, mx: tuple[bool, bool]) -> list[str]:
         except AttributeError as err:
             reasons.append(f"layer {i}: {err}")
             break
-        experts = moe.experts.routed_experts.quant_method.moe_kernel.fused_experts
+        kernel = moe.experts.routed_experts.quant_method.moe_kernel
+        experts = None if kernel is None else kernel.fused_experts
         if not isinstance(experts, ErgoAiterMxfp4Experts) or t["w13"].numel() != local * L.w1_expert_bytes():
             reasons.append(
                 f"layer {i}: routed experts are not AITER's MXFP4 experts (SONAR_ROCM_USE_AITER=1 --moe-backend aiter)"
@@ -494,7 +495,7 @@ class ErgoMono:
         self.kv_modes: dict[int, int] = {}
         # each MoE layer hands a step the launch serves to it (`__call__`)
         self.first = min(self.tensors, default=None)
-        self.stash = None
+        self.stash: tuple[int, tuple[torch.Tensor, ...], bool] | None = None
         for i in self.tensors:
             model.layers[i].mono = self
         logger.info_once(
@@ -604,7 +605,7 @@ class ErgoMonoModelState(DefaultModelState):
         decode_query_len = sonar_config.num_spec_tokens_for_verification + self.num_new_sampled_tokens_per_step
         backbone.mono = ErgoMono(backbone, sonar_config, decode_query_len)
         self._finalizer = weakref.finalize(self, backbone.mono.close)
-        self._finalizer.atexit = False
+        self._finalizer.atexit = False  # type: ignore[misc]
 
     def close(self) -> None:
         self._finalizer()

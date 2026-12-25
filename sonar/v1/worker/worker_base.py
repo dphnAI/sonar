@@ -24,7 +24,7 @@ from sonar.v1.attention.backends.utils import (
     get_supported_kv_cache_layouts,
     record_kv_cache_layout,
 )
-from sonar.v1.kv_cache_interface import KVCacheLayerConfig
+from sonar.v1.kv_cache_interface import KVCacheConfig, KVCacheLayerConfig
 
 if TYPE_CHECKING:
     from sonar.distributed.aux_output_connector.connector import (
@@ -126,6 +126,10 @@ class WorkerBase:
         """Assign the KV cache layout and CP interleave size resolved by the core."""
         record_kv_cache_layout(self.sonar_config.cache_config, kv_cache_layout)
         self.sonar_config.parallel_config.cp_kv_cache_interleave_size = cp_kv_cache_interleave_size
+
+    def initialize_from_config(self, kv_cache_config: KVCacheConfig) -> None:
+        """Initialize the worker's KV cache with the layout selected by the engine."""
+        raise NotImplementedError
 
     def compile_or_warm_up_model(self) -> CompilationTimes:
         """Prepare model for execution through compilation/warmup.

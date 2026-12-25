@@ -146,7 +146,10 @@ class CPUWorker(Worker):
                 StandaloneCPUModelRunner,
             )
 
-            self.model_runner: CPUModelRunner = StandaloneCPUModelRunner(self.sonar_config, self.device)
+            # CPUWorker shares Worker lifecycle methods but supports a non-GPU runner.
+            self.model_runner: CPUModelRunner | StandaloneCPUModelRunner = StandaloneCPUModelRunner(  # type: ignore[assignment]
+                self.sonar_config, self.device
+            )
         else:
             self.model_runner = CPUModelRunner(self.sonar_config, self.device)
 

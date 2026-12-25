@@ -1250,11 +1250,12 @@ def test_model_runner_load_model_scopes_weights_and_runtime_pools(monkeypatch):
 
     events: list[str] = []
     dummy_model = torch.nn.Linear(2, 2)
-    monkeypatch.setattr(
-        mrv2,
-        "get_model_loader",
-        lambda _: SimpleNamespace(load_model=lambda **kwargs: (events.append("load_weights"), dummy_model)[1]),
-    )
+
+    def load_model(**kwargs):
+        events.append("load_weights")
+        return dummy_model
+
+    monkeypatch.setattr(mrv2, "get_model_loader", lambda _: SimpleNamespace(load_model=load_model))
     monkeypatch.setattr(mrv2, "log_layer_backends", lambda *args, **kwargs: None)
     monkeypatch.setattr(
         mrv2,

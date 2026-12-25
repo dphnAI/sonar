@@ -9,7 +9,9 @@ partitions A, compressed B is a small format adapter, and the epilogue copies
 C through the same tiled layout. No lane-specific WMMA ABI is encoded here.
 """
 
+import builtins
 from functools import lru_cache
+from typing import TYPE_CHECKING
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
@@ -25,6 +27,9 @@ from .common import (
     tiled_wmma,
 )
 from .config_selector import REGISTER_MAX_ACCUMULATORS
+
+if TYPE_CHECKING:
+    from .common import _kernel_range as range
 
 
 @lru_cache(maxsize=256)
@@ -62,7 +67,7 @@ def build_register(
     npad = (n + 15) // 16 * 16
     nt, groups = npad // 16, k // 32
     grid_m, grid_n = (m + bm - 1) // bm, (n + bn - 1) // bn
-    k_unroll = max(d for d in range(1, k_unroll + 1) if groups % d == 0)
+    k_unroll = max(d for d in builtins.range(1, k_unroll + 1) if groups % d == 0)
 
     @flyc.kernel(known_block_size=[threads, 1, 1])
     def mxfp4_register(
@@ -130,9 +135,7 @@ def build_register(
                 nc, _ = cB[0, j, 0].unpack()
                 refs.append(tensor_load(gRef, (pn * bn + fx.Int32(nc),), fx.Int32))
         frag_C.fill(0)
-        for gbase, carried in range(  # ty: ignore[no-matching-overload, not-iterable]
-            0, groups, k_unroll, init=[frag_C.load()]
-        ):
+        for gbase, carried in range(0, groups, k_unroll, init=[frag_C.load()]):
             frag_C.store(carried[0])
             for ku in range_constexpr(k_unroll):
                 group = fx.Int32(gbase) + ku

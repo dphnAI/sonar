@@ -272,7 +272,7 @@ def _finalize_on_cpu(monkeypatch, experts):
     )
     monkeypatch.setattr(DeepseekV4AiterMegaMoEExperts, "_uses_fixed_slot", lambda self, cap: False)
     cfg = ModuleType("aiter.ops.flydsl.kernels.mega_moe.mega_moe_config")
-    cfg.FIXED_SLOT_MAX_MTPR = 255  # ty: ignore[missing-attribute]
+    monkeypatch.setattr(cfg, "FIXED_SLOT_MAX_MTPR", 255, raising=False)
     for name in (
         "aiter",
         "aiter.ops",
@@ -309,14 +309,12 @@ def test_runtime_built_lazily_accounts_for_later_layers(monkeypatch):
     assert DeepseekV4AiterMegaMoEExperts._layer_slot_counts[key] == slots_at_finalize + 1
 
     recorded_slot_counts = []
-    monkeypatch.setattr(
-        DeepseekV4AiterMegaMoEExperts,
-        "get_runtime",
-        lambda self, max_tok_per_rank: (
-            recorded_slot_counts.append((max_tok_per_rank, self._layer_slot_counts[self._slot_group_key()]))
-            or "runtime"
-        ),
-    )
+
+    def get_runtime(self, max_tok_per_rank):
+        recorded_slot_counts.append((max_tok_per_rank, self._layer_slot_counts[self._slot_group_key()]))
+        return "runtime"
+
+    monkeypatch.setattr(DeepseekV4AiterMegaMoEExperts, "get_runtime", get_runtime)
     target._ensure_runtimes()
     # Built lazily, the runtime sees the later layer's slot too -- not the
     # frozen count from finalize time.
@@ -340,7 +338,7 @@ def test_get_runtime_passes_routed_and_slots(monkeypatch):
             calls.append(kwargs)
 
     fake_mod = ModuleType("aiter.ops.flydsl.kernels.mega_moe")
-    fake_mod.MegaMoEV2 = FakeMegaMoEV2  # ty: ignore[missing-attribute]
+    monkeypatch.setattr(fake_mod, "MegaMoEV2", FakeMegaMoEV2, raising=False)
     monkeypatch.setattr(DeepseekV4AiterMegaMoEExperts, "_runtime_cache", {})
     for name in (
         "aiter",

@@ -228,11 +228,9 @@ class PoolingIOProcessor:
             render_params = cast(EncodeCMPLRenderParams, render_params)
             prompt = render_params["prompts"]
             if isinstance(prompt, dict):
-                prompts = [self._copy_prompt_for_render(prompt)]
-            else:
-                prompts = [prompt]
+                prompt = self._copy_prompt_for_render(prompt)
             engine_input = self.renderer.render_cmpl(
-                prompts=prompts,
+                prompts=[prompt],
                 tok_params=render_params["tok_params"],
                 prompt_extras=render_params["prompt_extras"],
             )

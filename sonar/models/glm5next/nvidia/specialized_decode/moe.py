@@ -78,7 +78,7 @@ def _build_layer(moe):
         return None
 
     gate, down = shared.gate_up_proj, shared.down_proj
-    shared_weights = []
+    shared_weights: list[torch.Tensor] = []
     for proj, shape in ((gate, (2 * INTER, HIDDEN)), (down, (HIDDEN, INTER))):
         w, s = proj.weight, getattr(proj, "weight_scale_inv", None)
         if s is None or w.shape != shape or w.dtype != torch.float8_e4m3fn:

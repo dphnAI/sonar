@@ -22,8 +22,6 @@ import torch
 from PIL import Image, ImageDraw
 from transformers import AutoTokenizer
 
-from tests.multimodal.utils import create_long_gop_video
-from tests.utils import RemoteLaunchRenderServer
 from sonar import envs
 from sonar.entrypoints.scale_out.token_in_token_out.mm_serde import (
     decode_mm_kwargs_item,
@@ -31,6 +29,8 @@ from sonar.entrypoints.scale_out.token_in_token_out.mm_serde import (
 from sonar.multimodal.inputs import MultiModalFieldElem, MultiModalKwargsItem
 from sonar.multimodal.utils import encode_audio_url, encode_image_url
 from sonar.transformers_utils.repo_utils import hf_api
+from tests.multimodal.utils import create_long_gop_video
+from tests.utils import RemoteLaunchRenderServer
 
 # Pixels are normalized: one step of an 8-bit channel is about 0.015.
 MAX_MEAN_DIFF = 0.01
@@ -448,7 +448,7 @@ def test_render_matches_python(checkpoint: Checkpoint, tmp_path):
         "0",
         *checkpoint.python_args,
     ]
-    found = {}
+    found: dict[str, str] = {}
     with (
         RemoteLaunchRenderServer(model, python_args) as python_server,
         RustRenderServer(model, [*args, *checkpoint.rust_args], seed=None) as rust_server,

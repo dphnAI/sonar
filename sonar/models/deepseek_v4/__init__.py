@@ -7,6 +7,7 @@ picks the right one for the current platform on first attribute access, so
 that importing `quant_config` does not pull in the model code.
 """
 
+import importlib
 from typing import TYPE_CHECKING, Any
 
 from .quant_config import DeepseekV4FP8Config
@@ -32,28 +33,17 @@ def __getattr__(name: str) -> Any:
     from sonar.platforms import current_platform
 
     if current_platform.is_rocm():
-        from .amd.dspark import DSparkDeepseekV4ForCausalLM
-        from .amd.model import DeepseekV4ForCausalLM
-        from .amd.mtp import DeepSeekV4MTP
-        from .common.vl_model import DeepseekV4ForConditionalGeneration
+        impl = "amd"
     elif current_platform.is_xpu():
-        from .vl_stub import DeepseekV4ForConditionalGeneration
-        from .xpu.dspark import DSparkDeepseekV4ForCausalLM
-        from .xpu.model import DeepseekV4ForCausalLM
-        from .xpu.mtp import DeepSeekV4MTP
+        impl = "xpu"
     elif current_platform.is_cpu():
-        from .cpu.dspark import DSparkDeepseekV4ForCausalLM
-        from .cpu.model import DeepseekV4ForCausalLM
-        from .cpu.mtp import DeepSeekV4MTP
-        from .vl_stub import DeepseekV4ForConditionalGeneration
+        impl = "cpu"
     else:
-        from .common.vl_model import DeepseekV4ForConditionalGeneration
-        from .nvidia.dspark import DSparkDeepseekV4ForCausalLM
-        from .nvidia.model import DeepseekV4ForCausalLM
-        from .nvidia.mtp import DeepSeekV4MTP
-    return {
-        "DSparkDeepseekV4ForCausalLM": DSparkDeepseekV4ForCausalLM,
-        "DeepSeekV4MTP": DeepSeekV4MTP,
-        "DeepseekV4ForCausalLM": DeepseekV4ForCausalLM,
-        "DeepseekV4ForConditionalGeneration": DeepseekV4ForConditionalGeneration,
+        impl = "nvidia"
+    module = {
+        "DSparkDeepseekV4ForCausalLM": f".{impl}.dspark",
+        "DeepSeekV4MTP": f".{impl}.mtp",
+        "DeepseekV4ForCausalLM": f".{impl}.model",
+        "DeepseekV4ForConditionalGeneration": ".vl_stub" if impl in ("cpu", "xpu") else ".common.vl_model",
     }[name]
+    return getattr(importlib.import_module(module, __name__), name)

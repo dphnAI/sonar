@@ -236,8 +236,10 @@ def get_tokenizer(
 
     if tokenizer_cls is None or tokenizer_cls == TokenizerLike:
         tokenizer_cls_ = TokenizerRegistry.load_tokenizer_cls(tokenizer_mode)
+        use_registry = True
     else:
         tokenizer_cls_ = tokenizer_cls
+        use_registry = False
 
     # Ensure that, if the config were to come from sonar.transformers_utils.config, it is
     # registered with AutoConfig before the tokenizer is loaded. This is necessary since
@@ -262,7 +264,8 @@ def get_tokenizer(
     # Some models have an incorrect tokenizer_class on the hub.
     # For these model types, bypass AutoTokenizer and use TokenizersBackend directly.
     model_type = getattr(config, "model_type", None) if config else None
-    if model_type in _MODEL_TYPES_WITH_INCORRECT_TOKENIZER_CLASS:
+    override_hub_class = use_registry and model_type in _MODEL_TYPES_WITH_INCORRECT_TOKENIZER_CLASS
+    if override_hub_class:
         from transformers.tokenization_utils_tokenizers import TokenizersBackend
 
         logger.debug(
@@ -285,7 +288,7 @@ def get_tokenizer(
     # Report the Hub ID rather than the local snapshot it was loaded from
     if tokenizer_mode == "hf" and not envs.SONAR_USE_MODELSCOPE:
         cast(HfTokenizer, tokenizer).name_or_path = requested_name
-    if model_type in _MODEL_TYPES_WITH_INCORRECT_TOKENIZER_CLASS:
+    if override_hub_class:
         from sonar.tokenizers.hf import get_cached_tokenizer
 
         tokenizer = get_cached_tokenizer(tokenizer)
@@ -294,7 +297,9 @@ def get_tokenizer(
             "Using a slow tokenizer. This might cause a significant slowdown. Consider using a fast tokenizer instead."
         )
 
-    return tokenizer
+    # Registry lookups default to TokenizerLike. Explicit factories retain
+    # their concrete type even though the protocol returns TokenizerLike.
+    return cast(_T, tokenizer)
 
 
 cached_get_tokenizer = lru_cache(get_tokenizer)

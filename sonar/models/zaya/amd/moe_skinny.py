@@ -22,7 +22,7 @@ MAX_ROWS = 6
 def _library() -> ctypes.CDLL:
     lib = hip.load_library("moe_skinny")
     p, i64, i32 = ctypes.c_void_p, ctypes.c_long, ctypes.c_int
-    args = [p, i64, p, p, p, i64, p, i64, p, i64]
+    args = (p, i64, p, p, p, i64, p, i64, p, i64)
     lib.zaya_moe_skinny_forward.argtypes = [*args, p, i64, i32, p]
     lib.zaya_moe_skinny_forward.restype = i32
     lib.zaya_moe_skinny_head_forward.argtypes = [*args, p, i64, i32, p, p, p, p, i32, p]

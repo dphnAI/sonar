@@ -53,8 +53,8 @@ def _step(tp: int, rank: int, device, tpx: bool) -> None:
     assert all(model.layers[i].mono is mono for i in M.MOE_LAYERS)
     serving = False
     mono.serves = lambda rows: serving and rows in mono.keys
-    caches = {}
-    stock_kv = {}
+    caches: dict[str, tuple[int, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]] = {}
+    stock_kv: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
     names = {i: model.layers[i].attention.attn.layer_name for i in (2, 3)}
 
     def kv_target(attn, kvh, block_size):
@@ -71,7 +71,7 @@ def _step(tp: int, rank: int, device, tpx: bool) -> None:
         attn.forward = lambda q, k, v, *a, _n=attn.layer_name, **kw: record(q, k, v, _n)
 
     # the k / v each launch's front computed for the next layer
-    mono_kv = {}
+    mono_kv: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
     run_layer = mono_layer.run_layer
 
     def record_launch(key, t, **kw):
@@ -84,7 +84,8 @@ def _step(tp: int, rank: int, device, tpx: bool) -> None:
 
     # each MoE layer's top-8 per row, from its MoE input (the stock layer's,
     # the launch's own `x`)
-    stock_picks, mono_picks = {}, {}
+    stock_picks: dict[int, torch.Tensor] = {}
+    mono_picks: dict[int, torch.Tensor] = {}
     routed_rows = [0, 0]  # routed alike in every layer, all rows
 
     def record_route(moe, args, i):
@@ -112,9 +113,9 @@ def _step(tp: int, rank: int, device, tpx: bool) -> None:
             inp = M.step_inputs(s, tp, rank, device, seed=s)
             for i, name in names.items():
                 fp8 = not M.is_local(i)
-                scales = [torch.tensor([x], device=device) for x in (M.K_SCALE, M.V_SCALE)]
+                ks, vs = (torch.tensor([x], device=device) for x in (M.K_SCALE, M.V_SCALE))
                 cache = M.kv_cache(tp, 16, fp8, device)
-                caches[name] = (2 if fp8 else 1, cache, inp["slots"], *scales)
+                caches[name] = (2 if fp8 else 1, cache, inp["slots"], ks, vs)
             with set_current_sonar_config(vc), set_forward_context(None, vc):
                 stock_kv.clear()
                 serving = False

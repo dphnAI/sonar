@@ -96,7 +96,10 @@ def patch_state(src: str) -> str:
     refactored upstream file is never mistaken for one that returns the
     unfinalized buffers.
     """
-    span = _run_body_span(src)
+    return _patch_state(src, _run_body_span(src))
+
+
+def _patch_state(src: str, span: tuple[int, int] | None) -> str:
     if span is None:
         return UNKNOWN
     run_body = src[span[0] : span[1]]
@@ -117,15 +120,16 @@ def patch_state(src: str) -> str:
 
 def patch_source(src: str) -> str:
     """Return `src` with the flashinfer#10338 edits applied (idempotent)."""
-    state = patch_state(src)
+    span = _run_body_span(src)
+    state = _patch_state(src, span)
     if state == PATCHED:
         return src
-    if state != STOCK:
+    if state != STOCK or span is None:
         raise ValueError(
             "trtllm_fused_moe_kernel_launcher.cu matches neither stock FlashInfer "
             f"0.7.3 nor {UPSTREAM_PR}; not patching"
         )
-    start, end = _run_body_span(src)  # ty: ignore[not-iterable]
+    start, end = span
     run_body = src[start:end].replace(_BIAS_ANCHOR, _BIAS_ANCHOR + _BIAS_BIND)
     out = src[:start] + run_body + src[end:]
     out = out.replace(_FINALIZE_CHECK, "").replace(_DISPATCH_OLD, _DISPATCH_NEW)

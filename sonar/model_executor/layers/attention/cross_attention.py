@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import functools
 from copy import copy
+from typing import TYPE_CHECKING
 
 import numpy as np
 import torch
@@ -72,10 +73,13 @@ def create_cross_attention_backend(
     underlying_attn_backend: type[AttentionBackend],
 ) -> type[AttentionBackend]:
     prefix = "CrossAttention_"
-    underlying_builder = underlying_attn_backend.get_builder_cls()
+    if TYPE_CHECKING:
+        from sonar.v1.attention.backend import _BackendBuilder as UnderlyingBuilder
+    else:
+        UnderlyingBuilder = underlying_attn_backend.get_builder_cls()
     underlying_impl = underlying_attn_backend.get_impl_cls()
 
-    class CrossAttentionBuilder(underlying_builder):
+    class CrossAttentionBuilder(UnderlyingBuilder):
         def build(
             self,
             common_prefix_len: int,

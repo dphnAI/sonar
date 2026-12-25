@@ -85,7 +85,6 @@ class TurboQuantAttentionSpec(AttentionSpec):
         )
 
 
-
 def _build_turboquant_attention_spec(
     block_size: int,
     num_kv_heads: int,
@@ -198,14 +197,14 @@ class ModelCachePolicy:
                 configs[layer_name] = MambaManager.layer_config(spec)
             elif use_turboquant:
                 layer_name = f"layers.{layer_idx}.self_attn"
-                spec = _build_turboquant_attention_spec(
+                turboquant_spec = _build_turboquant_attention_spec(
                     block_size=block_size,
                     num_kv_heads=self._runner.num_kv_heads,
                     head_dim=self._runner.head_dim,
                     k_quant=config.k_quant,
                     v_quant=config.v_quant,
                 )
-                configs[layer_name] = FullAttentionManager.layer_config(spec)
+                configs[layer_name] = FullAttentionManager.layer_config(turboquant_spec)
             else:
                 kv_h = kv_heads_list[layer_idx] if kv_heads_list is not None else self._runner.num_kv_heads
                 hd = head_dim_list[layer_idx] if head_dim_list is not None else self._runner.head_dim

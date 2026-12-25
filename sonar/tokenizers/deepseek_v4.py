@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import copy
-from typing import Any
+from typing import TYPE_CHECKING, Any, cast
 
 from transformers import TokenizersBackend
 
@@ -18,7 +18,12 @@ def get_deepseek_v4_tokenizer(tokenizer: HfTokenizer) -> HfTokenizer:
 
     added_vocab = tokenizer.get_added_vocab()
 
-    class _DeepseekV4Tokenizer(tokenizer.__class__):
+    if TYPE_CHECKING:
+        from transformers import PreTrainedTokenizerBase as Base
+    else:
+        Base = tokenizer.__class__
+
+    class _DeepseekV4Tokenizer(Base):
         def apply_chat_template(
             self,
             messages: list["ChatCompletionMessageParam"],
@@ -32,21 +37,20 @@ def get_deepseek_v4_tokenizer(tokenizer: HfTokenizer) -> HfTokenizer:
                 thinking_enabled = True
             thinking_mode = "thinking" if thinking_enabled else "chat"
 
-            conversation = kwargs.get("conversation", messages)
-            messages = conversation.copy()
-            if tools is not None and len(tools) > 0:
+            # The DeepSeek encoder accepts extra fields outside the OpenAI TypedDict.
+            conversation = cast(list[dict[str, Any]], kwargs.get("conversation", messages))
+            if tools:
+                conversation = conversation.copy()
                 # Match the Rust renderer: request tools attach to the first
                 # system message; synthesize one only when none exists.
                 system_idx = next(
-                    (i for i, m in enumerate(messages) if m.get("role") == "system"),
+                    (i for i, m in enumerate(conversation) if m.get("role") == "system"),
                     None,
                 )
                 if system_idx is None:
-                    messages.insert(0, {"role": "system"})
-                    system_idx = 0
+                    conversation.insert(0, {"role": "system", "tools": tools})
                 else:
-                    messages[system_idx] = copy.copy(messages[system_idx])
-                messages[system_idx]["tools"] = tools  # type: ignore[typeddict-unknown-key]
+                    conversation[system_idx] = {**conversation[system_idx], "tools": tools}
 
             reasoning_effort = kwargs.get("reasoning_effort")
             if not isinstance(reasoning_effort, str):
@@ -67,7 +71,7 @@ def get_deepseek_v4_tokenizer(tokenizer: HfTokenizer) -> HfTokenizer:
                 reasoning_effort=reasoning_effort,
             )
 
-            prompt_str = encode_messages(messages, **encode_config)
+            prompt_str = encode_messages(conversation, **encode_config)
 
             if kwargs.get("tokenize", True):
                 tokenizer_kwargs = {k: kwargs[k] for k in ("truncation", "max_length") if k in kwargs}

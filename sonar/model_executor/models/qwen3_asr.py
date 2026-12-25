@@ -25,7 +25,7 @@
 from collections.abc import Iterable, Mapping, Sequence
 from copy import copy, deepcopy
 from types import new_class
-from typing import Any, cast
+from typing import Any
 
 import regex as re
 import torch
@@ -199,10 +199,12 @@ class Qwen3ASRProcessingInfo(BaseProcessingInfo):
         defaults = getattr(processor.valid_processor_kwargs, "_defaults", {})
         if "common_kwargs" in defaults and "common_kwargs" in self.ctx.get_merged_mm_kwargs(kwargs):
             # Transformers 5.18 merges common_kwargs into class defaults in place.
-            request_kwargs = new_class("RequestKwargs", (processor.valid_processor_kwargs,))
-            request_kwargs._defaults = deepcopy(defaults)
             processor = copy(processor)
-            processor.valid_processor_kwargs = cast(Any, request_kwargs)
+            processor.valid_processor_kwargs = new_class(
+                "RequestKwargs",
+                (processor.valid_processor_kwargs,),
+                exec_body=lambda ns: ns.update(_defaults=deepcopy(defaults)),
+            )
         return processor
 
     def get_feature_extractor(self, **kwargs: object) -> WhisperFeatureExtractor | Qwen3ASRFeatureExtractor:

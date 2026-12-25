@@ -60,6 +60,7 @@ from sonar.entrypoints.openai.responses.protocol import (
     ResponseRawMessageAndToken,
     ResponsesRequest,
     ResponsesResponse,
+    StreamingResponsesResponse,
     serialize_message,
 )
 from sonar.entrypoints.openai.responses.serving import (
@@ -1907,13 +1908,15 @@ def _make_serving_instance_with_reasoning():
     return _make_serving_instance(reasoning_parser="qwen3")
 
 
-def _identity_increment(event):
-    """Simple identity callable for _increment_sequence_number_and_return."""
-    seq = getattr(_identity_increment, "_counter", 0)
-    if hasattr(event, "sequence_number"):
-        event.sequence_number = seq
-    _identity_increment._counter = seq + 1
-    return event
+class _NumberStreamEvents:
+    def __init__(self) -> None:
+        self.sequence_number = 0
+
+    def __call__(self, event: StreamingResponsesResponse) -> StreamingResponsesResponse:
+        if hasattr(event, "sequence_number"):
+            event.sequence_number = self.sequence_number
+        self.sequence_number += 1
+        return event
 
 
 def _mock_parser_with_reasoning(serving, delta_sequence: list[DeltaMessage]):
@@ -1978,7 +1981,6 @@ class TestStreamingReasoningToContentTransition:
         request = ResponsesRequest(input="hi", tools=[], stream=True)
         sampling_params = SamplingParams(max_tokens=64)
         metadata = RequestResponseMetadata(request_id="req")
-        _identity_increment._counter = 0
 
         events = []
         async for event in serving._process_simple_streaming_events(
@@ -1990,7 +1992,7 @@ class TestStreamingReasoningToContentTransition:
             tokenizer=MagicMock(),
             request_metadata=metadata,
             created_time=0,
-            _increment_sequence_number_and_return=_identity_increment,
+            _increment_sequence_number_and_return=_NumberStreamEvents(),
         ):
             events.append(event)
 
@@ -2038,7 +2040,6 @@ class TestStreamingReasoningToContentTransition:
         request = ResponsesRequest(input="hi", tools=[], stream=True)
         sampling_params = SamplingParams(max_tokens=64)
         metadata = RequestResponseMetadata(request_id="req")
-        _identity_increment._counter = 0
 
         events = []
         async for event in serving._process_simple_streaming_events(
@@ -2050,7 +2051,7 @@ class TestStreamingReasoningToContentTransition:
             tokenizer=MagicMock(),
             request_metadata=metadata,
             created_time=0,
-            _increment_sequence_number_and_return=_identity_increment,
+            _increment_sequence_number_and_return=_NumberStreamEvents(),
         ):
             events.append(event)
 
@@ -2095,7 +2096,6 @@ class TestStreamingReasoningToContentTransition:
         request = ResponsesRequest(input="hi", tools=[], stream=True)
         sampling_params = SamplingParams(max_tokens=64)
         metadata = RequestResponseMetadata(request_id="req")
-        _identity_increment._counter = 0
 
         events = []
         async for event in serving._process_simple_streaming_events(
@@ -2107,7 +2107,7 @@ class TestStreamingReasoningToContentTransition:
             tokenizer=MagicMock(),
             request_metadata=metadata,
             created_time=0,
-            _increment_sequence_number_and_return=_identity_increment,
+            _increment_sequence_number_and_return=_NumberStreamEvents(),
         ):
             events.append(event)
 
@@ -2164,7 +2164,6 @@ class TestAutoToolStreaming:
         )
         sampling_params = SamplingParams(max_tokens=64)
         metadata = RequestResponseMetadata(request_id="req")
-        _identity_increment._counter = 0
 
         events = []
         async for event in serving._process_simple_streaming_events(
@@ -2176,7 +2175,7 @@ class TestAutoToolStreaming:
             tokenizer=MagicMock(),
             request_metadata=metadata,
             created_time=0,
-            _increment_sequence_number_and_return=_identity_increment,
+            _increment_sequence_number_and_return=_NumberStreamEvents(),
         ):
             events.append(event)
         return events

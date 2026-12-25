@@ -367,8 +367,8 @@ def apply_moe_activation(
     elif activation == MoEActivation.SWIGLUSTEP:
         from sonar.model_executor.layers.activation import swiglustep_and_mul_triton
 
-        limit = 7.0 if config.clamp_limit is None else config.clamp_limit
-        swiglustep_and_mul_triton(output, input, limit=limit)
+        swiglustep_limit = 7.0 if config.clamp_limit is None else config.clamp_limit
+        swiglustep_and_mul_triton(output, input, limit=swiglustep_limit)
 
     # Activations without gated multiplication
     elif activation == MoEActivation.SILU_NO_MUL:

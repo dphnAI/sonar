@@ -334,6 +334,7 @@ from sonar.v1.kv_cache_interface import (
 )
 
 if TYPE_CHECKING:
+    from sonar.model_executor.layers.attention.sparse_mla_attention import SparseMLAPrefillMetadata
     from sonar.v1.attention.backends.mla.index_group import (
         SparseMLAIndexGroupBuilder,
     )
@@ -645,7 +646,7 @@ class MLAAttention(nn.Module, AttentionLayerBase):
             indexer=indexer,
             **extra_impl_args,
         )
-        self.impl = impl  # type: ignore[assignment]
+        self.impl: MLAAttentionImpl = impl
         # ShardQ (see sonar.v1.attention.ops.shardq), if the impl supports it.
         self.use_shardq = shardq_eligible and impl.use_shardq
         impl.use_shardq = self.use_shardq
@@ -940,7 +941,7 @@ class MLAAttention(nn.Module, AttentionLayerBase):
             kv_cache, slot_mapping, num_rows = cache.write_target(kv_c_normed.shape[0], slot_mapping.numel())
             kv_c_normed = kv_c_normed[:num_rows]
             k_pe = k_pe[:num_rows]
-        self.impl.do_kv_cache_update(  # type: ignore[attr-defined]
+        self.impl.do_kv_cache_update(
             kv_c_normed,
             k_pe,
             kv_cache,
@@ -1166,7 +1167,7 @@ class MLAAttention(nn.Module, AttentionLayerBase):
             # their context, which still lacks the step's new tokens; every
             # rank writes all of them.
             num_dcp_decode_tokens = gathered_context.num_decode_tokens
-            self.impl.do_kv_cache_update(  # type: ignore[attr-defined]
+            self.impl.do_kv_cache_update(
                 k_c_normed[num_dcp_decode_tokens:],
                 k_pe[num_dcp_decode_tokens:],
                 gathered_context.mla_view(kv_cache),
@@ -1183,8 +1184,7 @@ class MLAAttention(nn.Module, AttentionLayerBase):
             and attn_metadata.prefill is not None
             and (
                 not self.impl.is_sparse
-                or attn_metadata.prefill.route  # type: ignore[attr-defined]
-                is SparseMLAPrefillRoute.DENSE_MHA
+                or cast("SparseMLAPrefillMetadata", attn_metadata.prefill).route is SparseMLAPrefillRoute.DENSE_MHA
             )
             and attn_metadata.prefill.chunked_context is None
             and self.impl.dcp_world_size <= 1
@@ -1198,7 +1198,7 @@ class MLAAttention(nn.Module, AttentionLayerBase):
                 mha_output = output
                 mha_output_scale = None
 
-            self.impl.forward_mha(  # type: ignore[attr-defined]
+            self.impl.forward_mha(
                 q[num_mqa_tokens:],
                 k_c_normed[num_mqa_tokens:],
                 k_pe[num_mqa_tokens:],
@@ -1244,9 +1244,7 @@ class MLAAttention(nn.Module, AttentionLayerBase):
                     decode_out = self._forward_dcp_decode(decode_q, kv_cache, attn_metadata, gathered_context)
                 elif decode_q.shape[0]:
                     # Decode tokens attend head-sharded.
-                    decode_out, _ = self.impl.forward_mqa(  # type: ignore[attr-defined]
-                        decode_q, kv_cache, attn_metadata, self
-                    )
+                    decode_out, _ = self.impl.forward_mqa(decode_q, kv_cache, attn_metadata, self)
                 mqa_metadata = shardq.attn_metadata
                 if gathered_context is not None:
                     mqa_kv_cache = gathered_context.mla_view(kv_cache)
@@ -1255,9 +1253,7 @@ class MLAAttention(nn.Module, AttentionLayerBase):
             if not self.impl.is_sparse:
                 assert attn_metadata.decode is not None
             if mqa_output_slice.shape[0] > 0:
-                attn_out, lse = self.impl.forward_mqa(  # type: ignore[attr-defined]
-                    mqa_q, mqa_kv_cache, mqa_metadata, self
-                )
+                attn_out, lse = self.impl.forward_mqa(mqa_q, mqa_kv_cache, mqa_metadata, self)
                 if shardq is not None:
                     attn_out = unshard_out(attn_out, shardq, decode_out)
             else:
@@ -1372,9 +1368,7 @@ class MLAAttention(nn.Module, AttentionLayerBase):
         assert self.dcp_manager is not None
         assert self.dcp_manager.query_gather is not None
         num_decodes = gathered_context.num_decodes
-        out, lse = self.impl.forward_mqa(  # type: ignore[attr-defined]
-            self.dcp_manager.query_gather(q), kv_cache, attn_metadata, self
-        )
+        out, lse = self.impl.forward_mqa(self.dcp_manager.query_gather(q), kv_cache, attn_metadata, self)
         assert lse is not None
         return self.dcp_manager.combine(
             out,
@@ -1421,7 +1415,7 @@ class MLAAttention(nn.Module, AttentionLayerBase):
         # The fused query kernel cannot add kv_b_proj adapters.
         if not self.is_aiter_fused_decode_query_enabled or hasattr(self.kv_b_proj, "apply_mla_absorbed_kv_b_lora"):
             return None
-        return self.impl.decode_query_padded_num_heads(attn_metadata)  # type: ignore[attr-defined]
+        return self.impl.decode_query_padded_num_heads(attn_metadata)
 
     def _prepare_mqa_query_with_rope_kv_cache(
         self,
@@ -1574,17 +1568,17 @@ class MLAAttention(nn.Module, AttentionLayerBase):
     def _use_sparse_mha(self, attn_metadata: "MLACommonMetadata") -> bool:
         if getattr(type(self.impl), "forward_mha", None) in (None, MLAAttentionImpl.forward_mha):
             return False
-        prefill = attn_metadata.prefill
-        return (
-            prefill is not None and prefill.route is not SparseMLAPrefillRoute.SPARSE_MQA  # type: ignore[attr-defined]
-        )
+        prefill = cast("SparseMLAPrefillMetadata | None", attn_metadata.prefill)
+        return prefill is not None and prefill.route is not SparseMLAPrefillRoute.SPARSE_MQA
 
     def process_weights_after_loading(self) -> None:
         act_dtype = self.act_dtype
         # SM12x cuBLAS can issue TMA reads beyond the last token when
         # heads are interleaved. Pack only the activation, not the weights.
         self._pack_mla_bmm_input = (
-            act_dtype == torch.bfloat16 and current_platform.is_cuda() and current_platform.is_device_capability_family(120)
+            act_dtype == torch.bfloat16
+            and current_platform.is_cuda()
+            and current_platform.is_device_capability_family(120)
         )
         # Let per-backend impls do their own weight packing first (no-op
         # unless overridden), mirroring Attention.process_weights_after_loading.
@@ -1718,7 +1712,7 @@ class MLAAttention(nn.Module, AttentionLayerBase):
             state_content_bytes=(
                 mxfp4_row_bytes(self.head_size)
                 if self.kv_cache_dtype == "mxfp4_mla"
-                else cast(MLAAttentionImpl, self.impl).get_fp8_ds_mla_row_bytes()
+                else self.impl.get_fp8_ds_mla_row_bytes()
                 if self.kv_cache_dtype == "fp8_ds_mla"
                 else DS_MLA_STATE_CONTENT_BYTES.get(self.kv_cache_dtype)
             ),
@@ -1765,7 +1759,7 @@ class MLAAttention(nn.Module, AttentionLayerBase):
             and cos_sin_cache.shape[-1] == self.qk_rope_head_dim
         ):
             return False
-        num_padded_heads = self.impl.decode_query_padded_num_heads(attn_metadata)  # type: ignore[attr-defined]
+        num_padded_heads = self.impl.decode_query_padded_num_heads(attn_metadata)
         if num_padded_heads is None:
             return False
         deferred = forward_context.additional_kwargs.setdefault(_DEFERRED_ROPE_KV_CACHE_KEY, {})

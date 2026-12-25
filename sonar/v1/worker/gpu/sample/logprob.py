@@ -35,7 +35,7 @@ def _topk_log_softmax_kernel(
         block = i + tl.arange(0, BLOCK_SIZE)
         logits = tl.load(row_ptr + block, mask=block < vocab_size, other=float("-inf"))
         max_val = tl.max(tl.maximum(logits, max_val))
-    max_val = max_val.to(tl.float32)
+    max_val = tl.cast(max_val, tl.float32)
 
     se = 0.0
     for i in range(0, vocab_size, BLOCK_SIZE):

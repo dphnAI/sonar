@@ -405,10 +405,9 @@ class Sampler:
                 expanded_idx_mapping,
                 idx_mapping_np,
                 pos,
-                None,
-                None,
-                False,
-                False,
+                top_k=None,
+                top_p=None,
+                use_fused_sampler=False,
             )
 
         processed_logits = self.apply_sampling_params(

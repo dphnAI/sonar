@@ -70,8 +70,8 @@ class NemotronVLProcessingInfo(BaseInternVLProcessingInfo):
             max_dynamic_patch=orig_processor.max_num_tiles,
             dynamic_image_size=True,
             use_thumbnail=orig_processor.use_thumbnail,
-            do_rescale=kwargs.get("do_rescale", True),
-            do_normalize=kwargs.get("do_normalize", True),
+            do_rescale=bool(kwargs.get("do_rescale", True)),
+            do_normalize=bool(kwargs.get("do_normalize", True)),
         )
 
     def get_hf_processor(self, **kwargs: object) -> LlamaNemotronNanoVLProcessor:

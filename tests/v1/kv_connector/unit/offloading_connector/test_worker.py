@@ -7,10 +7,6 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
-from tests.v1.kv_connector.unit.offloading_connector.utils import (
-    make_kv_cache_group,
-    make_kv_cache_group_from_specs,
-)
 from sonar.distributed.kv_transfer.kv_connector.v1.offloading.common import (
     OffloadingConnectorMetadata,
     TransferJob,
@@ -44,6 +40,10 @@ from sonar.v1.kv_offload.config import (
     OffloadingConfig,
     OffloadingModelConfig,
     OffloadingParallelConfig,
+)
+from tests.v1.kv_connector.unit.offloading_connector.utils import (
+    make_kv_cache_group,
+    make_kv_cache_group_from_specs,
 )
 
 NUM_BLOCKS = 10
@@ -1094,7 +1094,12 @@ def test_flushed_loads_are_fenced_before_current_stores(jobs_to_flush: set[int],
     worker, _ = _make_worker(_kv_cache_config(1))
     events: list[tuple[str, object]] = []
     assert worker.worker is not None
-    worker.worker.submit_store.side_effect = lambda job_id, *_: events.append(("submit", job_id)) or True
+
+    def submit_store(job_id: int, *_: object) -> bool:
+        events.append(("submit", job_id))
+        return True
+
+    worker.worker.submit_store.side_effect = submit_store
     worker.worker.make_compute_wait.side_effect = lambda job_ids: events.append(("wait", set(job_ids)))
 
     worker.start_kv_transfers(_load_metadata(58, sync=True))
@@ -1120,7 +1125,12 @@ def test_preemption_stores_submit_in_handle_preemptions(
     worker, _ = _make_worker(_kv_cache_config(1), store_triggers=(StoreTrigger.ON_PREEMPTION,))
     events: list[tuple[str, object]] = []
     assert worker.worker is not None
-    worker.worker.submit_store.side_effect = lambda job_id, *_: events.append(("submit_store", job_id)) or True
+
+    def submit_store(job_id: int, *_: object) -> bool:
+        events.append(("submit_store", job_id))
+        return True
+
+    worker.worker.submit_store.side_effect = submit_store
     worker.worker.make_compute_wait.side_effect = lambda job_ids: events.append(("compute_wait", set(job_ids)))
 
     meta = _store_metadata(62, jobs_to_flush=jobs_to_flush)

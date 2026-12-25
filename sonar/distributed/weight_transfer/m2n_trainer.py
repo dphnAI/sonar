@@ -98,7 +98,7 @@ class M2NTrainerInitInfo(TrainerInitInfo):
     def destination_mesh_dims(self) -> tuple[int, int]:
         """`dst_mesh_dims`, or a flat mesh over every inference worker."""
         if self.dst_mesh_dims is not None:
-            return tuple(self.dst_mesh_dims)
+            return self.dst_mesh_dims
         return (self.world_size - self.num_trainer_ranks, 1)
 
     def __post_init__(self) -> None:
@@ -118,7 +118,7 @@ class M2NTrainerInitInfo(TrainerInitInfo):
             )
         num_workers = self.world_size - self.num_trainer_ranks
         if self.dst_mesh_dims is not None:
-            dims = tuple(self.dst_mesh_dims)
+            dims = self.dst_mesh_dims
             try:
                 mesh = M2NMesh(dims, self.num_trainer_ranks)
             except (TypeError, ValueError) as exc:
@@ -127,6 +127,7 @@ class M2NTrainerInitInfo(TrainerInitInfo):
                 raise ValueError(
                     f"`dst_mesh_dims` {dims} must be two dims covering the {num_workers} inference workers"
                 )
+            self.dst_mesh_dims = mesh.dims
         if not 0 <= self.rank < self.num_trainer_ranks:
             raise ValueError(
                 f"trainer `rank` ({self.rank}) must be below `num_trainer_ranks` ({self.num_trainer_ranks})"

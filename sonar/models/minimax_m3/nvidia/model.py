@@ -924,8 +924,7 @@ class MiniMaxM3SparseAttention(nn.Module, AttentionLayerBase):
         self.topk_indices_buffer = topk_indices_buffer
         # Indexer (top-k selection) and main attention are separate impls, each
         # picking Triton vs MSA off its cache dtype; the FlashInfer verdict is
-        # computed once so both selectors agree. impl is AttentionImplBase
-        # (broader than the AttentionImpl that AttentionLayerBase annotates).
+        # computed once so both selectors agree.
         use_flashinfer_msa = minimax_m3_use_flashinfer_msa(
             topk_blocks=config.index_topk_blocks,
             kv_cache_dtype=self.kv_cache_dtype,
@@ -940,7 +939,7 @@ class MiniMaxM3SparseAttention(nn.Module, AttentionLayerBase):
             num_kv_heads=self.num_kv_heads,
             use_flashinfer_msa=use_flashinfer_msa,
         )
-        self.impl: MiniMaxM3SparseImpl = impl_cls(  # type: ignore[assignment]
+        self.impl: MiniMaxM3SparseImpl = impl_cls(
             self.num_heads,
             self.head_dim,
             self.scaling,

@@ -34,6 +34,7 @@ from sonar.model_executor.models.interfaces import (
     MixtureOfExperts,
     MultiModalEmbeddings,
     SupportsMRoPE,
+    SupportsMultiModal,
     SupportsPP,
 )
 from sonar.model_executor.models.qwen3_5 import (
@@ -783,18 +784,23 @@ class Qwen4ExpProcessingInfo(Qwen3VLProcessingInfo):
     dummy_inputs=Qwen3VLDummyInputsBuilder,
 )
 class Qwen4ExpForConditionalGeneration(
-    Qwen3_5ForConditionalGeneration,
+    nn.Module,
     HasInnerState,
+    SupportsMRoPE,
+    SupportsMultiModal,
+    SupportsPP,
     Qwen4ExpMixtureOfExperts,
+    IsHybrid,
 ):
     """Text-only CPU wrapper for Qwen4Exp conditional-generation checkpoints."""
 
     requires_raw_input_tokens = True
-    supports_lora: ClassVar[bool] = False  # ty: ignore[incompatible-attribute-override]
-    supports_replayssm: ClassVar[bool] = (  # ty: ignore[incompatible-attribute-override]
-        False
-    )
+    supports_lora: ClassVar[bool] = False
+    supports_replayssm: ClassVar[bool] = False
 
+    # Share the checkpoint layout without inheriting the GPU model's LoRA
+    # and ReplaySSM capabilities.
+    hf_to_sonar_mapper = Qwen3_5ForConditionalGeneration.hf_to_sonar_mapper
     packed_modules_mapping = Qwen3_5ForConditionalGeneration.packed_modules_mapping | {
         "kv_proj": ["key_proj", "value_proj"],
         "input_mix_weight_down_block_inject": [
@@ -822,17 +828,7 @@ class Qwen4ExpForConditionalGeneration(
         self.model_config = sonar_config.model_config
         self.multimodal_config = multimodal_config
         self.language_model_only = True
-        self.use_data_parallel = False
-        self.is_multimodal_pruning_enabled = False
-        self.video_pruning_method = None
-        self.video_pruning_rate = 0.0
-        self._tokenizer = None
         self.visual = StageMissingLayer("vision_tower")
-        self._tower_model_names = ()
-        self.use_deepstack = False
-        self.deepstack_num_level = 0
-        self.visual_dim = config.vision_config.out_hidden_size
-        self.multiscale_dim = 0
 
         with self._mark_language_model(sonar_config):
             self.language_model = Qwen4ExpForCausalLM(
@@ -842,6 +838,22 @@ class Qwen4ExpForConditionalGeneration(
 
         self.make_empty_intermediate_tensors = self.language_model.make_empty_intermediate_tensors
         self.set_moe_parameters(self.language_model.model.layers)
+
+    @classmethod
+    def get_placeholder_str(cls, modality: str, i: int) -> str | None:
+        return Qwen3_5ForConditionalGeneration.get_placeholder_str(modality, i)
+
+    def get_mrope_input_positions(
+        self,
+        input_tokens: list[int],
+        mm_features: list[MultiModalFeatureSpec],
+    ) -> tuple[torch.Tensor, int]:
+        return self.language_model.get_mrope_input_positions(input_tokens, mm_features)
+
+    def embed_multimodal(self, **kwargs: object) -> MultiModalEmbeddings:
+        if kwargs:
+            raise ValueError("Qwen4Exp CPU support is text-only; pass --language-model-only.")
+        return ()
 
     def embed_input_ids(
         self,
@@ -861,6 +873,12 @@ class Qwen4ExpForConditionalGeneration(
 
     def get_mtp_target_hidden_states(self) -> torch.Tensor | None:
         return self.language_model.get_mtp_target_hidden_states()
+
+    def compute_logits(self, hidden_states: torch.Tensor) -> torch.Tensor | None:
+        return self.language_model.compute_logits(hidden_states)
+
+    def compute_logits_local(self, hidden_states: torch.Tensor) -> torch.Tensor:
+        return self.language_model.compute_logits_local(hidden_states)
 
     def forward(
         self,

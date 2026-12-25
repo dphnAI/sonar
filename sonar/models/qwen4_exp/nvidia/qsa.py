@@ -643,7 +643,7 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
         self.index_group = index_group
         self.hisparse_cache = index_group.cache(0) if index_group else None
         self.attn_backend = Qwen4ExpQSAHiSparseBackend if index_group else Qwen4ExpQSABackend
-        self.impl: Qwen4ExpQSAImpl = Qwen4ExpQSAImpl(  # type: ignore[assignment]
+        self.impl: Qwen4ExpQSAImpl = Qwen4ExpQSAImpl(
             self.num_heads,
             self.head_dim,
             self.scaling,

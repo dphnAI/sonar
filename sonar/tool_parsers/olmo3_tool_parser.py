@@ -94,7 +94,7 @@ class Olmo3PythonicToolParser(ToolParser):
         try:
             module = ast.parse(model_output)
             parsed = getattr(module.body[0], "value", None)
-            if isinstance(parsed, ast.List) and all(isinstance(e, ast.Call) for e in parsed.elts):
+            if isinstance(parsed, ast.List) and parsed.elts:
                 return ExtractedToolCallInformation(
                     tools_called=True,
                     tool_calls=[handle_single_tool(e) for e in parsed.elts],
@@ -145,7 +145,7 @@ class Olmo3PythonicToolParser(ToolParser):
             valid_text = f"[{valid_text}]"
             module = ast.parse(valid_text)
             parsed = getattr(module.body[0], "value", None)
-            if not isinstance(parsed, ast.List) or not all(isinstance(e, ast.Call) for e in parsed.elts):
+            if not isinstance(parsed, ast.List):
                 raise UnexpectedAstError("Tool output must be a sequence of newline-separated calls")
             tool_calls = [handle_single_tool(e) for e in parsed.elts]
 

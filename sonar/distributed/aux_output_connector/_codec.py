@@ -34,11 +34,12 @@ _NP_TO_SAFETENSORS_DTYPE: dict[np.dtype[Any], str] = {
 }
 _SAFETENSORS_TO_NP_DTYPE: dict[str, np.dtype[Any]] = {v: k for k, v in _NP_TO_SAFETENSORS_DTYPE.items()}
 
-_xxhash: Any
 try:
-    import xxhash as _xxhash
+    import xxhash
 except ImportError:
     _xxhash = None
+else:
+    _xxhash = xxhash
 
 _CHECKSUM_META_KEYS: tuple[str, ...] = ("xxh3_64", "crc32", "checksum")
 

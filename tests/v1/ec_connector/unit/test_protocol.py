@@ -51,11 +51,12 @@ def test_xferreq_always_serializes_connector_version_for_v3_decoders():
     """A pre-v4 producer whose XferReq defaults connector_version=3 must see
     EC_CONNECTOR_VERSION on the wire rather than its own default."""
 
-    class _V3XferReq(msgspec.Struct, tag="req", omit_defaults=True):
-        mm_hash: str
-        compatibility_hash: str
-        session_id: str = ""
-        connector_version: int = 3
+    _V3XferReq = msgspec.defstruct(
+        "_V3XferReq",
+        [("mm_hash", str), ("compatibility_hash", str), ("session_id", str, ""), ("connector_version", int, 3)],
+        tag="req",
+        omit_defaults=True,
+    )
 
     req = XferReq(mm_hash="h1", compatibility_hash="c1", session_id="s1", request_id=1)
     wire = msgspec.msgpack.encode(req)

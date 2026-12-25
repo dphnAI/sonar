@@ -175,7 +175,7 @@ class SpinCondition:
             self.poller.register(self.local_notify_socket, zmq.POLLIN)
         else:
             # Writer side publishes write notifications
-            self.local_notify_socket: zmq.Socket = context.socket(PUB)
+            self.local_notify_socket = context.socket(PUB)
             # Set high water mark to 1 - we don't need to send a massive amount of
             # pings during busy operation. PUB sockets will silently drop subsequent
             # messages after the high water mark is reached.
@@ -486,6 +486,10 @@ def _close_zmq(context: zmq.Context, sockets: list[zmq.Socket]) -> None:
 
 
 class MessageQueue:
+    # Remote-only queues have neither a shared ring nor a notification socket.
+    buffer: ShmRingBuffer | None
+    _spin_condition: SpinCondition | None
+
     def __init__(
         self,
         n_reader,  # number of all readers
@@ -712,17 +716,18 @@ class MessageQueue:
 
     @contextmanager
     def acquire_write(self, timeout: float | None = None):
-        assert self._is_writer, "Only writers can acquire write"
+        buffer = self.buffer
+        assert self._is_writer and buffer is not None, "Only writers with local readers can acquire write"
         start_time = time.monotonic()
         n_warning = 1
         while True:
-            with self.buffer.get_metadata(self.current_idx) as metadata_buffer:
+            with buffer.get_metadata(self.current_idx) as metadata_buffer:
 
                 def check():
                     memory_fence()
                     read_count = sum(metadata_buffer[1:])
                     written_flag = metadata_buffer[0]
-                    return not (written_flag and read_count != self.buffer.n_reader)
+                    return not (written_flag and read_count != buffer.n_reader)
 
                 if SPINLOOP_EXT_ENABLED and not check():
                     spinloop(metadata_buffer, check, timeout=SPINLOOP_TIMEOUT_SECONDS)
@@ -754,7 +759,7 @@ class MessageQueue:
                 # mark the block as not written
                 metadata_buffer[0] = 0
                 # let caller write to the buffer
-                with self.buffer.get_data(self.current_idx) as buf:
+                with buffer.get_data(self.current_idx) as buf:
                     yield buf
 
                 # caller has written to the buffer
@@ -762,7 +767,7 @@ class MessageQueue:
                 # first set the read flags to 0
                 # then set the written flag to 1
                 # otherwise, the readers may think they already read the block
-                for i in range(1, self.buffer.n_reader + 1):
+                for i in range(1, buffer.n_reader + 1):
                     # set read flag to 0, meaning it is not read yet
                     metadata_buffer[i] = 0
                 # Memory fence here ensures the order of the buffer and flag
@@ -777,7 +782,7 @@ class MessageQueue:
                 # before we proceed. Without this, readers may spin indefinitely
                 # waiting for a write that's stuck in our CPU's store buffer.
                 memory_fence()
-                self.current_idx = (self.current_idx + 1) % self.buffer.max_chunks
+                self.current_idx = (self.current_idx + 1) % buffer.max_chunks
                 break
 
     class ReadTimeoutWithWarnings:
@@ -823,6 +828,7 @@ class MessageQueue:
         self,
         metadata_buffer,
         read_timeout: ReadTimeoutWithWarnings,
+        spin_condition: SpinCondition,
     ) -> bool:
         """Wait for the current block to be readable by this reader."""
 
@@ -846,7 +852,7 @@ class MessageQueue:
         # for readers, `self.current_idx` is the next block to read
         # if this block is not ready,
         # we need to wait until it is written
-        self._spin_condition.wait(timeout_ms=read_timeout.timeout_ms())
+        spin_condition.wait(timeout_ms=read_timeout.timeout_ms())
 
         if self.shutting_down:
             raise RuntimeError("cancelled")
@@ -868,7 +874,7 @@ class MessageQueue:
         Raises RuntimeError if the queue has been shut down."""
         if self.shutting_down:
             raise RuntimeError("cancelled")
-        if self._is_local_reader:
+        if self._is_local_reader and self.buffer is not None:
             if self._pending_overflow:
                 return bool(self.local_socket.poll(timeout=0))
             with self.buffer.get_metadata(self.current_idx) as metadata_buffer:
@@ -887,6 +893,8 @@ class MessageQueue:
         if self._is_remote_reader:
             self.remote_socket.poll(timeout=REMOTE_POLL_WAIT_MS)
             return
+        if not self._is_local_reader or self.buffer is None:
+            raise RuntimeError("Only readers can check readability")
         if self._pending_overflow:
             self.local_socket.poll(timeout=REMOTE_POLL_WAIT_MS)
             return
@@ -905,11 +913,13 @@ class MessageQueue:
         timeout: float | None = None,
         indefinite: bool = False,
     ):
-        assert self._is_local_reader, "Only readers can acquire read"
+        assert self._is_local_reader and self.buffer is not None and self._spin_condition is not None, (
+            "Only local readers can acquire read"
+        )
         read_timeout = self.ReadTimeoutWithWarnings(timeout=timeout, should_warn=not indefinite)
         with self.buffer.get_metadata(self.current_idx) as metadata_buffer:
             while True:
-                if not self._wait_until_readable(metadata_buffer, read_timeout):
+                if not self._wait_until_readable(metadata_buffer, read_timeout, self._spin_condition):
                     continue
                 # found a block that is not read by this reader
                 # let caller read from the buffer
@@ -970,7 +980,7 @@ class MessageQueue:
             pickler.dispatch_table = dispatch_table
             pickler.dump(obj)
             all_buffers[0] = bio.getvalue()
-        if self.n_local_reader > 0:
+        if self.buffer is not None and self._spin_condition is not None:
             if total_bytes + len(all_buffers[0]) >= self.buffer.max_chunk_bytes:
                 with self.acquire_write(timeout) as buf:
                     buf[0] = 1  # overflow
@@ -1166,8 +1176,10 @@ class MessageQueue:
                 pg.broadcast_obj(handle, writer_rank)
         else:
             if isinstance(pg, ProcessGroup):
-                recv = [None]
+                recv: list[Handle | None] = [None]
                 dist.broadcast_object_list(recv, src=global_ranks[writer_rank], group=pg)
+                if recv[0] is None:
+                    raise RuntimeError("Writer did not broadcast a message queue handle")
                 handle = recv[0]
             else:
                 handle = pg.broadcast_obj(None, writer_rank)

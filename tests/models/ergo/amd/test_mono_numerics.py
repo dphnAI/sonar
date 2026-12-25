@@ -117,7 +117,7 @@ def _layer_checks(mono, model, experts, inp, i, s, kv, tag):
     terms = out["out"].double().abs() @ wqkv.weight[-nv:].double().abs().t()
     bound = v_ulp + 2.0**-20 * terms.float()
     assert ((out["v"].float() - exact[:, -nv:].float()).abs() <= bound).all(), tag
-    captured = {}
+    captured: dict[str, torch.Tensor] = {}
 
     def capture(q, k, v, *args, **kwargs):
         captured.update(q=q, k=k, v=v)
@@ -190,7 +190,7 @@ def _replay(mono, rank: int, tp: int, device) -> None:
     for s in (7, 14):
         inp = M.step_inputs(s, tp, rank, device, seed=s)
         kvs = {i: _kv(tp, i, device, inp["slots"]) for i in (1, 2)}
-        outs = {}
+        outs: dict[int, dict[str, torch.Tensor]] = {}
 
         def step(s=s, inp=inp, kvs=kvs, outs=outs):
             # one epoch a step, as the step's first launch bumps it

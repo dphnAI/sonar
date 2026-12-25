@@ -3,7 +3,7 @@
 
 import inspect
 from collections.abc import Callable, Mapping
-from typing import ParamSpec
+from typing import ParamSpec, cast
 
 import torch
 import torch._inductor.pattern_matcher as pm
@@ -62,7 +62,7 @@ def fused_qk_norm_rope_and_unified_kv_cache_update_impl(
     layer_name = _resolve_layer_name(layer_name)
     _, attn_layer, kv_cache, layer_slot_mapping = get_attention_context(layer_name)
     if layer_slot_mapping is not None:
-        attn_layer.impl.do_qk_norm_rope_kvcache_update(
+        cast(Attention, attn_layer).impl.do_qk_norm_rope_kvcache_update(
             attn_layer,
             qkv,
             q_out,
@@ -136,7 +136,7 @@ def fused_qk_norm_mrope_and_unified_kv_cache_update_impl(
     if layer_slot_mapping is not None:
         if positions.ndim == 1:
             positions = positions.unsqueeze(0).expand(3, -1).contiguous()
-        attn_layer.impl.do_qk_norm_mrope_kvcache_update(
+        cast(Attention, attn_layer).impl.do_qk_norm_mrope_kvcache_update(
             attn_layer,
             qkv,
             q_out,
@@ -240,8 +240,7 @@ class QkNormRopeKvCachePattern:
         self.v_size = self.num_kv_heads * self.head_size_v
         # The kernel takes one scalar Q scale; per-head scales quantize separately.
         self.fold_query_quant = quant_query and (
-            self.query_quant_group_shape.is_per_tensor()
-            or self.query_quant_group_shape == GroupShape(-1, self.q_size)
+            self.query_quant_group_shape.is_per_tensor() or self.query_quant_group_shape == GroupShape(-1, self.q_size)
         )
 
         self.rope_matcher: MatcherRotaryEmbedding | MatcherMRotaryEmbedding = MatcherRotaryEmbedding(
@@ -292,9 +291,7 @@ class QkNormRopeKvCachePattern:
         v = v.view(-1, self.num_kv_heads, self.head_size_v)
         if self.v_norm:
             v = sonar.ir.ops.rms_norm(v, None, self.eps)
-        dummy = torch.ops.sonar.unified_kv_cache_update(
-            k_rope, v, self._get_layer_name(layer_name)
-        )
+        dummy = torch.ops.sonar.unified_kv_cache_update(k_rope, v, self._get_layer_name(layer_name))
         return dummy, q_rope, k_rope, v
 
     def _unfused_v_view(self, qkv: torch.Tensor) -> torch.Tensor:
@@ -412,9 +409,7 @@ class QkNormRopeKvCachePattern:
         v = v.view(-1, self.num_kv_heads, self.head_size_v)
         if self.v_norm:
             v = sonar.ir.ops.rms_norm(v, None, self.eps)
-        dummy = torch.ops.sonar.unified_kv_cache_update(
-            k_rope, v, self._get_layer_name(layer_name)
-        )
+        dummy = torch.ops.sonar.unified_kv_cache_update(k_rope, v, self._get_layer_name(layer_name))
         if q_scale_out is None:
             return dummy, q_rope_fp8, k_rope, v
         return dummy, q_rope_fp8, k_rope, v, q_scale_out
@@ -528,13 +523,11 @@ class QkNormRopeKvCachePattern:
 
         def is_unified_attention_user(user: fx.Node) -> bool:
             return user.op == "call_function" and (
-                user.target == attention_op
-                or (user.args and user.args[0] == attention_op)
+                user.target == attention_op or (user.args and user.args[0] == attention_op)
             )
 
         return all(
-            user in matched_nodes or is_unified_attention_user(user)
-            for user in output_nodes[output_index].users
+            user in matched_nodes or is_unified_attention_user(user) for user in output_nodes[output_index].users
         )
 
     def _extra_check(self, match: pm.Match) -> bool:
@@ -887,23 +880,17 @@ class QkNormRopeKvCacheFusionPass(SonarPatternMatcherPass):
         for layer in attn_layers.values():
             shape = (layer.num_heads, layer.num_kv_heads, layer.head_size)
             v_norm_supported_by_shape[shape] = (
-                v_norm_supported_by_shape.get(shape, True)
-                and layer.impl.fused_v_norm_kvcache_supported()
+                v_norm_supported_by_shape.get(shape, True) and layer.impl.fused_v_norm_kvcache_supported()
             )
 
         for _, layer in attn_layers.items():
-            supports_rope = (
-                layer.impl.fused_qk_norm_rope_kvcache_supported()
-                and self._head_size_supported(
-                    layer, "RoPE", SUPPORTED_FUSED_QK_NORM_ROPE_KVCACHE_HEAD_DIMS
-                )
+            supports_rope = layer.impl.fused_qk_norm_rope_kvcache_supported() and self._head_size_supported(
+                layer, "RoPE", SUPPORTED_FUSED_QK_NORM_ROPE_KVCACHE_HEAD_DIMS
             )
             supports_mrope = (
                 bool(self.mrope_configs)
                 and layer.impl.fused_qk_norm_mrope_kvcache_supported()
-                and self._head_size_supported(
-                    layer, "MRoPE", SUPPORTED_FUSED_QK_NORM_MROPE_KVCACHE_HEAD_DIMS
-                )
+                and self._head_size_supported(layer, "MRoPE", SUPPORTED_FUSED_QK_NORM_MROPE_KVCACHE_HEAD_DIMS)
             )
             if not supports_rope and not supports_mrope:
                 continue
@@ -988,9 +975,7 @@ class QkNormRopeKvCacheFusionPass(SonarPatternMatcherPass):
             self.dump_patterns(config, patterns)
 
     @staticmethod
-    def _head_size_supported(
-        layer: Attention, rope_kind: str, head_sizes: tuple[int, ...]
-    ) -> bool:
+    def _head_size_supported(layer: Attention, rope_kind: str, head_sizes: tuple[int, ...]) -> bool:
         if layer.head_size in head_sizes:
             return True
         logger.warning_once(
@@ -1005,9 +990,7 @@ class QkNormRopeKvCacheFusionPass(SonarPatternMatcherPass):
 
     @SonarInductorPass.time_and_log
     def __call__(self, graph: fx.Graph) -> None:
-        self.matched_count = sum(
-            patterns.apply(graph) for patterns in self.patterns_by_shape.values()
-        )
+        self.matched_count = sum(patterns.apply(graph) for patterns in self.patterns_by_shape.values())
         logger.info(
             "QK-Norm+RoPE/MRoPE+KVCache fusion: replaced %s pattern(s) with an AITER fused attention-prologue kernel",
             self.matched_count,

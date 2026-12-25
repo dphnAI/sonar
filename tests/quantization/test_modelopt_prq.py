@@ -10,7 +10,6 @@ import torch
 
 import sonar.model_executor.layers.mamba.mamba_mixer2 as mamba_mixer2
 import sonar.model_executor.layers.quantization.modelopt_prq as prq
-from tests.kernels.moe.utils import make_dummy_moe_config
 from sonar.config import SonarConfig, set_current_sonar_config
 from sonar.model_executor.layers.fused_moe import RoutedExperts, fused_topk
 from sonar.model_executor.layers.fused_moe.activation import MoEActivation
@@ -19,6 +18,7 @@ from sonar.model_executor.layers.quantization.modelopt import (
     ModelOptLinearMethod,
     ModelOptMixedPrecisionConfig,
 )
+from tests.kernels.moe.utils import make_dummy_moe_config
 
 MIXER = "model.layers.0.mixer"
 EXPERTS = f"{MIXER}.experts"
@@ -158,7 +158,7 @@ def _b12x_gpu():
 _GPU_SKIP = pytest.mark.skipif(not _b12x_gpu(), reason="requires B12X with PRQ support on an SM12x GPU")
 
 
-def _planes(lead, rows, k, algo, group):
+def _planes(lead, rows, k, algo, group) -> tuple[torch.Tensor, torch.Tensor]:
     seeds = torch.randint(0, 256, (*lead, rows, prq._seed_bytes(algo, k)), dtype=torch.uint8)
     signs = torch.randint(0, 2, (*lead, rows, k // group)) * 2 - 1
     scales = (signs / (2.64 * k**0.5)).to(torch.float8_e4m3fn)

@@ -229,6 +229,7 @@ def test_agent_message_keeps_images_in_place() -> None:
         }
     )
 
+    assert isinstance(request.input, list)
     (parsed,) = request.input
     assert parsed["role"] == "user"
     assert parsed["content"] == [

@@ -495,9 +495,7 @@ def _router_top1(
     moe_programs = min(num_sms - moe_first_program, 32) if prefetch else 0
     moe = {}
     lanes = 32 * num_warps
-    weight = scale = None
-    if moe_programs >= 4:
-        assert prefetch is not None
+    if prefetch is not None and moe_programs >= 4:
         weight, scale = prefetch
         # The busiest program prefetches `lanes * chunk` bytes, and the tail
         # lasts until it is done. When the row
@@ -505,29 +503,29 @@ def _router_top1(
         # MEGAMOE_PREFETCH_PROGRAM_BYTES per program, or none.
         while scale.shape[0]:
             chunk = _megamoe_prefetch_chunk(weight, scale, moe_programs * lanes)
-            if lanes * chunk <= MEGAMOE_PREFETCH_PROGRAM_BYTES:
-                break
-            # Localized weights are [domains, experts, ...] (`prefetch_weights`)
-            weight, scale = weight[..., :-1, :, :], scale[:-1]
-    if weight is not None and scale.shape[0]:  # ty: ignore[missing-union-attribute]
-        parts = weight.shape[0] if weight.dim() == 4 else 1
-        w_bytes = weight.numel() // parts * weight.element_size()
-        s_bytes = scale.numel() * scale.element_size()  # ty: ignore[missing-union-attribute]
-        chunks = parts * triton.cdiv(w_bytes, chunk) + triton.cdiv(s_bytes, chunk)
-        moe = dict(
-            moe_w_ptr=weight,
-            moe_w_bytes=w_bytes,
-            moe_w_part_stride=weight.stride(0) if parts > 1 else 0,
-            MOE_W_PARTS=parts,
-            moe_s_ptr=scale,
-            moe_s_bytes=s_bytes,
-            moe_first_program=moe_first_program,
-            num_moe_programs=moe_programs,
-            MOE_CHUNK=chunk,
-            MOE_LANES=lanes,
-            MOE_ITERS=triton.cdiv(chunks, moe_programs * lanes),
-        )
-    else:
+            if lanes * chunk > MEGAMOE_PREFETCH_PROGRAM_BYTES:
+                # Localized weights are [domains, experts, ...] (`prefetch_weights`)
+                weight, scale = weight[..., :-1, :, :], scale[:-1]
+                continue
+            parts = weight.shape[0] if weight.dim() == 4 else 1
+            w_bytes = weight.numel() // parts * weight.element_size()
+            s_bytes = scale.numel() * scale.element_size()
+            chunks = parts * triton.cdiv(w_bytes, chunk) + triton.cdiv(s_bytes, chunk)
+            moe = dict(
+                moe_w_ptr=weight,
+                moe_w_bytes=w_bytes,
+                moe_w_part_stride=weight.stride(0) if parts > 1 else 0,
+                MOE_W_PARTS=parts,
+                moe_s_ptr=scale,
+                moe_s_bytes=s_bytes,
+                moe_first_program=moe_first_program,
+                num_moe_programs=moe_programs,
+                MOE_CHUNK=chunk,
+                MOE_LANES=lanes,
+                MOE_ITERS=triton.cdiv(chunks, moe_programs * lanes),
+            )
+            break
+    if not moe:
         moe_programs = 0
     if staged is not None:
         moe.update(

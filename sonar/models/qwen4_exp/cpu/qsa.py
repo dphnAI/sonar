@@ -402,13 +402,11 @@ class Qwen4ExpQSAAttention(Qwen3NextAttention, AttentionLayerBase):
         set_default_quant_scales(self, register_buffer=True)
 
         self.attn_backend: type[AttentionBackend] = Qwen4ExpQSACPUAttentionBackend
-        self.impl: Qwen4ExpQSACPUAttentionImpl = (  # ty: ignore[incompatible-attribute-override]
-            Qwen4ExpQSACPUAttentionImpl(
-                self.num_heads,
-                self.head_dim,
-                self.num_kv_heads,
-                self.kv_cache_dtype,
-            )
+        self.impl: Qwen4ExpQSACPUAttentionImpl = Qwen4ExpQSACPUAttentionImpl(
+            self.num_heads,
+            self.head_dim,
+            self.num_kv_heads,
+            self.kv_cache_dtype,
         )
         self.indexer = QSAIndexer(
             sonar_config=sonar_config,

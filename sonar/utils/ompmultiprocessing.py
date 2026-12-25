@@ -116,11 +116,11 @@ class OMPProcessManager:
             yield
         finally:
             # restore old envs
-            for k, v in old_envs_dict.items():
-                if v is None:
+            for k, old_value in old_envs_dict.items():
+                if old_value is None:
                     os.environ.pop(k, None)
                 else:
-                    os.environ[k] = v
+                    os.environ[k] = old_value
 
     def _parse_omp_threads_bind_env(self):
         sonar_mask = envs.SONAR_CPU_OMP_THREADS_BIND

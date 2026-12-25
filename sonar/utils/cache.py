@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
-from collections import UserDict
+from collections import OrderedDict, UserDict
 from collections.abc import Callable, Hashable, Iterator, KeysView, Mapping
 from types import MappingProxyType
 from typing import NamedTuple, TypeVar, cast, overload
@@ -49,6 +49,10 @@ class CacheInfo(NamedTuple):
 
 
 class LRUCache(cachetools.LRUCache[_K, _V]):
+    # cachetools exposes no public lookup that preserves recency.
+    _Cache__data: dict[_K, _V]
+    _LRUCache__order: OrderedDict[_K, None]
+
     def __init__(self, capacity: float, getsizeof: Callable[[_V], float] | None = None):
         super().__init__(capacity, getsizeof)
 

@@ -433,21 +433,18 @@ class M2NWireParam:
                 raise ValueError("source owners must be distinct non-negative ranks")
             object.__setattr__(self, "owners", owners)
         shape = tuple(self.shape)
-        dims = tuple(self.src_mesh_dims)
-        placements = None if self.src_placements is None else tuple(self.src_placements)
         object.__setattr__(self, "shape", shape)
-        object.__setattr__(self, "src_mesh_dims", dims)
-        object.__setattr__(self, "src_placements", placements)
         if not isinstance(self.name, str) or not self.name:
             raise ValueError("M2N wire parameter name must not be empty")
         if not isinstance(self.dtype_name, str) or not self.dtype_name:
             raise ValueError(f"parameter '{self.name}' has an empty wire dtype name")
         if not shape or any(not isinstance(dim, int) or isinstance(dim, bool) or dim <= 0 for dim in shape):
             raise ValueError(f"parameter '{self.name}' shape must contain positive integers")
-        M2NMesh(dims, 0)
-        if placements is not None:
+        object.__setattr__(self, "src_mesh_dims", M2NMesh(self.src_mesh_dims, 0).dims)
+        if self.src_placements is not None:
+            object.__setattr__(self, "src_placements", tuple(self.src_placements))
             check_placements(
-                placements,
+                self.src_placements,
                 f"parameter '{self.name}' source placements",
             )
 

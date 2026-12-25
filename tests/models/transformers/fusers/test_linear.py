@@ -241,10 +241,7 @@ class UnderscoreInplaceParallelLinears(FourParallelLinears):
         return a, self.proj_b(x), self.proj_c(x), self.proj_d(x)
 
 
-class PlainQKV(nn.Module):
-    """q/k/v returned as a bare tuple: no reshape stands between the calls and
-    the return, so both QKVFuser and MergedColumnParallelFuser can rewrite it."""
-
+class _QKVProjections(nn.Module):
     def __init__(self, hidden: int = 32, heads: int = 4, head_dim: int = 8):
         super().__init__()
         self.q_proj = nn.Linear(hidden, heads * head_dim, bias=False)
@@ -252,18 +249,23 @@ class PlainQKV(nn.Module):
         self.v_proj = nn.Linear(hidden, heads * head_dim, bias=False)
         self.head_dim = head_dim
 
+
+class PlainQKV(_QKVProjections):
+    """q/k/v returned as a bare tuple: no reshape stands between the calls and
+    the return, so both QKVFuser and MergedColumnParallelFuser can rewrite it."""
+
     def forward(self, x):
         return self.q_proj(x), self.k_proj(x), self.v_proj(x)
 
 
-class SplitBeforeOutputQKV(PlainQKV):
+class SplitBeforeOutputQKV(_QKVProjections):
     """VideoLLaMA3-style: a data-dependent split stops the trace before o_proj."""
 
     def __init__(self):
         super().__init__()
         self.o_proj = nn.Linear(32, 32, bias=False)
 
-    def forward(self, x, cu_seqlens):  # ty: ignore[incompatible-method-override]
+    def forward(self, x, cu_seqlens):
         q, k, v = self.q_proj(x), self.k_proj(x), self.v_proj(x)
         lengths = (cu_seqlens[1:] - cu_seqlens[:-1]).tolist()
         return self.o_proj(torch.cat(list((q * k + v).split(lengths))))

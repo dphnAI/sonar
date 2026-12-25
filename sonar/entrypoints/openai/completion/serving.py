@@ -806,7 +806,7 @@ class OpenAIServingCompletion(GenerateBaseServing):
                     if request.echo and not has_echoed[i]:
                         assert prompt_token_ids is not None
                         echo_token_ids = prompt_token_ids
-                        echo_logprobs = None
+                        echo_logprobs: PromptLogprobs | None = None
                         if request.return_token_ids:
                             # The prompt goes back as `prompt_token_ids`, not
                             # `text`, so the logprobs cover the generated
@@ -1073,7 +1073,7 @@ class OpenAIServingCompletion(GenerateBaseServing):
                 assert request.max_tokens is not None
                 if request.echo:
                     echo_token_ids = prompt_token_ids
-                    echo_logprobs = None
+                    echo_logprobs: PromptLogprobs | None = None
                     if request.return_token_ids:
                         # The prompt goes back as `prompt_token_ids`, not
                         # `text`, so the logprobs cover the generated tokens

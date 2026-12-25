@@ -875,7 +875,7 @@ class CompilationConfig:
     dynamic_shapes_config: DynamicShapesConfig = field(default_factory=DynamicShapesConfig)
     """Configuration for dynamic shapes options"""
 
-    local_cache_dir: str = field(default=None, init=False)
+    local_cache_dir: str | None = field(default=None, init=False)
     """local cache dir for each rank"""
 
     fast_moe_cold_start: bool | None = None
@@ -1242,7 +1242,7 @@ class CompilationConfig:
         configs are set. This includes:
         - initialize compile_sizes
         """
-        computed_compile_sizes: list[int] = []
+        computed_compile_sizes: list[int | str] = []
         if self.compile_sizes is not None:
             # de-duplicate the sizes provided by the config
             self.compile_sizes = list(set(self.compile_sizes))

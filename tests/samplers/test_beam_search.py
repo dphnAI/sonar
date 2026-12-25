@@ -16,7 +16,7 @@ from transformers import AutoModelForSeq2SeqLM
 from sonar import CompletionOutput, RequestOutput
 from sonar.assets.audio import AudioAsset
 from sonar.entrypoints.llm import LLM
-from sonar.inputs import TokensInput
+from sonar.inputs import TokensInput, TokensPrompt, tokens_input
 from sonar.logprobs import Logprob, SampleLogprobs
 from sonar.platforms import current_platform
 from sonar.sampling_params import BeamSearchParams, StructuredOutputsParams
@@ -84,6 +84,10 @@ def test_beam_search_stops_at_context_limit_per_prompt(sonar_runner, model: str)
                 )
 
 
+def _preprocess_token_prompts(prompts: list[TokensPrompt]) -> list[TokensInput]:
+    return [tokens_input(prompt["prompt_token_ids"]) for prompt in prompts]
+
+
 def test_beam_search_copies_only_retained_histories(monkeypatch):
     class CountingTokens(list):
         copies = 0
@@ -107,9 +111,9 @@ def test_beam_search_copies_only_retained_histories(monkeypatch):
     llm.renderer.get_tokenizer.return_value = SimpleNamespace(
         eos_token_id=0, decode=lambda tokens, **kwargs: str(tokens)
     )
-    monkeypatch.setattr(llm, "_preprocess_cmpl", lambda prompts: prompts)
+    monkeypatch.setattr(llm, "_preprocess_cmpl", _preprocess_token_prompts)
     monkeypatch.setattr(llm, "_render_and_run_requests", run_requests)
-    prompt = TokensInput(type="token", prompt_token_ids=CountingTokens([1]))
+    prompt = TokensPrompt(prompt_token_ids=CountingTokens([1]))
     (output,) = llm.beam_search([prompt], BeamSearchParams(beam_width=2, max_tokens=2))
 
     # Tied scores keep insertion order across parents. Only the two winners
@@ -170,10 +174,9 @@ def test_beam_search_abort_returns_partial_outputs_and_continues_other_prompts(
         ),
     )
     llm.renderer = Mock(get_tokenizer=Mock(return_value=tokenizer))
-    monkeypatch.setattr(llm, "_preprocess_cmpl", lambda prompts: prompts)
+    monkeypatch.setattr(llm, "_preprocess_cmpl", _preprocess_token_prompts)
     monkeypatch.setattr(llm, "_render_and_run_requests", run_requests)
-    # Engine inputs, since _preprocess_cmpl is patched to the identity
-    prompts: list[TokensInput] = [{"type": "token", "prompt_token_ids": [token]} for token in [prompt_token, 2]]
+    prompts = [TokensPrompt(prompt_token_ids=[token]) for token in (prompt_token, 2)]
     params = BeamSearchParams(beam_width=2, max_tokens=3)
     outputs = llm.beam_search(prompts, params)
 
@@ -417,7 +420,7 @@ def test_beam_search_bounds_finished_histories(monkeypatch, later_wins):
     llm.model_config = Mock(max_model_len=32)
     llm.llm_engine.input_processor.generation_config_fields = {"eos_token_id": [1, 2]}
     llm.renderer = Mock(get_tokenizer=Mock(return_value=Mock(eos_token_id=1)))
-    monkeypatch.setattr(llm, "_preprocess_cmpl", lambda prompts: prompts)
+    monkeypatch.setattr(llm, "_preprocess_cmpl", _preprocess_token_prompts)
 
     def render(prompts, **kwargs):
         outputs = []
@@ -438,7 +441,7 @@ def test_beam_search_bounds_finished_histories(monkeypatch, later_wins):
         return production_step(**kwargs)
 
     monkeypatch.setattr(llm, "_beam_search_step", checked_step)
-    prompts: list[TokensInput] = [{"type": "token", "prompt_token_ids": [token]} for token in (3, 4)]
+    prompts = [TokensPrompt(prompt_token_ids=[token]) for token in (3, 4)]
     results = llm.beam_search(prompts, BeamSearchParams(beam_width=2, max_tokens=5))
     for prompt, result in zip(prompts, results):
         winner = prompt["prompt_token_ids"] + ([9] if later_wins else [])

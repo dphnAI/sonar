@@ -590,6 +590,7 @@ class OnlineQuantizationConfig(QuantizationConfig):
                 return quant_method_cls(moe=layer.moe_config, **kwargs)
 
             assert issubclass(quant_method_cls, OnlineLinearBase)
+            linear_method: OnlineLinearBase
             if quant_method_cls is Mxfp4OnlineLinearMethod:
                 # The normalized spec also marks an inferred default explicit.
                 override = self.get_activation_override(type(layer), prefix)

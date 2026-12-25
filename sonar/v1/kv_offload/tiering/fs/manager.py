@@ -281,8 +281,7 @@ class FileSystemTierManager(SecondaryTierManager):
                 self._lookup_manager.mark_present(store_keys)
                 self._add_stored_event(store_keys, record.job.positions, record.job.req_context)
 
-            is_load_materialized = record.job.is_promotion and block_count is not None
-            if is_load_materialized and not finished.success:
+            if record.job.is_promotion and block_count is not None and not finished.success:
                 # A batched load stops at the first bad block and reports how
                 # many loaded before it. Those earlier blocks are kept in the
                 # primary tier (reported via successful_keys); only this block

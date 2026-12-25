@@ -3,19 +3,6 @@
 import pytest
 import torch
 
-from tests.v1.kv_connector.unit.offloading_connector.utils import (
-    MockLoadStoreSpec,
-    RequestRunner,
-    generate_store_output,
-    make_kv_cache_group,
-    mamba_layer,
-    sliding_window_layer,
-)
-from tests.v1.kv_connector.unit.utils import (
-    EOS_TOKEN_ID,
-    create_model_runner_output,
-)
-from tests.v1.kv_offload.conftest import make_offloading_config
 from sonar.config import SpeculativeConfig
 from sonar.distributed.kv_transfer.kv_connector.v1.offloading.common import (
     OffloadingConnectorMetadata,
@@ -40,6 +27,19 @@ from sonar.v1.kv_offload.cpu.spec import CPUOffloadingSpec
 from sonar.v1.kv_offload.fs.spec import FSOffloadingSpec
 from sonar.v1.kv_offload.tiering.spec import TieringOffloadingSpec
 from sonar.v1.request import RequestStatus
+from tests.v1.kv_connector.unit.offloading_connector.utils import (
+    MockLoadStoreSpec,
+    RequestRunner,
+    generate_store_output,
+    make_kv_cache_group,
+    mamba_layer,
+    sliding_window_layer,
+)
+from tests.v1.kv_connector.unit.utils import (
+    EOS_TOKEN_ID,
+    create_model_runner_output,
+)
+from tests.v1.kv_offload.conftest import make_offloading_config
 
 pytestmark = pytest.mark.cpu_test
 
@@ -424,7 +424,8 @@ def test_preemption_hybrid_swa_preserves_live_window_blocks_on_same_step_reuse(
     assert isinstance(meta, OffloadingConnectorMetadata)
     # Only the reused SWA block is flushed synchronously; the remaining
     # untouched SWA + Full blocks run in an async background job.
-    (flushed_id,) = meta.jobs_to_flush or ()
+    assert meta.jobs_to_flush is not None
+    (flushed_id,) = meta.jobs_to_flush
     (bg_id,) = set(meta.store_jobs) - {flushed_id}
     flushed_job = meta.store_jobs[flushed_id]
     bg_job = meta.store_jobs[bg_id]
@@ -732,7 +733,8 @@ def test_preemption_fences_background_store_on_reuse(
 
     meta2 = out2.kv_connector_metadata
     assert isinstance(meta2, OffloadingConnectorMetadata)
-    (urgent_id,) = meta2.jobs_to_flush or ()
+    assert meta2.jobs_to_flush is not None
+    (urgent_id,) = meta2.jobs_to_flush
     (bg_id,) = set(meta2.store_jobs) - {urgent_id}
     urgent_job = meta2.store_jobs[urgent_id]
     bg_job = meta2.store_jobs[bg_id]
@@ -914,7 +916,8 @@ def test_preemption_split_keeps_multiblock_chunk_atomic(request_runner):
     assert _new_block_ids(out2) == {req1_blocks[3]}
     meta2 = out2.kv_connector_metadata
     assert isinstance(meta2, OffloadingConnectorMetadata)
-    (urgent_id,) = meta2.jobs_to_flush or ()
+    assert meta2.jobs_to_flush is not None
+    (urgent_id,) = meta2.jobs_to_flush
     (bg_id,) = set(meta2.store_jobs) - {urgent_id}
     urgent_src = meta2.store_jobs[urgent_id].src_spec
     bg_src = meta2.store_jobs[bg_id].src_spec
@@ -988,7 +991,8 @@ def test_preemption_split_partial_failure_cleans_up_fences(request_runner):
     conn = runner.connector_scheduler
     meta2 = out2.kv_connector_metadata
     assert isinstance(meta2, OffloadingConnectorMetadata)
-    (urgent_id,) = meta2.jobs_to_flush or ()
+    assert meta2.jobs_to_flush is not None
+    (urgent_id,) = meta2.jobs_to_flush
     (bg_id,) = set(meta2.store_jobs) - {urgent_id}
     req_status = conn._req_status["req1"]
     keys = list(req_status.group_states[0].offload_keys[:4])

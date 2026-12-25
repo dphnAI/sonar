@@ -172,6 +172,7 @@ class BaseResampler(nn.Module):
 
         self.query = nn.Parameter(torch.empty(self.num_queries, embed_dim))
 
+        self.kv_proj: Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor | None]]
         if kv_dim is not None and kv_dim != embed_dim:
             self.kv_proj = ReplicatedLinear(
                 kv_dim,
@@ -181,11 +182,7 @@ class BaseResampler(nn.Module):
                 prefix=f"{prefix}.kv_proj",
             )
         else:
-            # Maintain the same return value with ReplicatedLinear.forward
-            self.kv_proj = lambda *args, **kwargs: (  # noqa
-                nn.Identity()(*args, **kwargs),
-                None,
-            )
+            self.kv_proj = self._identity_projection
         self.attn = nn.MultiheadAttention(embed_dim, num_heads)
         self.ln_q = norm_layer(embed_dim)
         self.ln_kv = norm_layer(embed_dim)
@@ -194,6 +191,10 @@ class BaseResampler(nn.Module):
             self.ln_post = norm_layer(embed_dim)
             data = (embed_dim**-0.5) * torch.empty(embed_dim, embed_dim)
             self.proj = nn.Parameter(data=data)
+
+    @staticmethod
+    def _identity_projection(x: torch.Tensor) -> tuple[torch.Tensor, None]:
+        return x, None
 
     def _repeat(self, query, N: int):
         return query.unsqueeze(1).repeat(1, N, 1)

@@ -103,7 +103,7 @@ def qwen4_exp_qsa_triton_warmup(worker: "Worker") -> None:
         )
         logger.info("Warmed up Qwen4Exp QSA NVFP4 kernels: %s.", nvfp4_profiles)
         if nvfp4_owner.index_group is not None:
-            hot_profiles = warmup_qsa_nvfp4_triton(
+            nvfp4_hot_profiles = warmup_qsa_nvfp4_triton(
                 *hisparse_decode_paged_cache(nvfp4_owner),
                 num_query_heads=nvfp4_owner.num_heads,
                 block_topk=indexer.block_topk,
@@ -111,7 +111,7 @@ def qwen4_exp_qsa_triton_warmup(worker: "Worker") -> None:
             )
             logger.info(
                 "Warmed up Qwen4Exp QSA NVFP4 HiSparse decode kernels: %s.",
-                hot_profiles,
+                nvfp4_hot_profiles,
             )
 
     owner = owners.get(False)

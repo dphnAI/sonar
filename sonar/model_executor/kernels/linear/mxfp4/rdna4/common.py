@@ -4,9 +4,21 @@
 
 """Shared FlyDSL layouts, packed-weight conversion and magnitude helpers."""
 
+from typing import TYPE_CHECKING
+
 import flydsl.expr as fx
 from flydsl.expr import const_expr
 from flydsl.expr.typing import Vector as Vec
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from typing import TypeVar
+
+    _T = TypeVar("_T")
+
+    # FlyDSL rewrites range(..., init=...) into a loop with carried values.
+    # The compiler must see the bare name `range` in the kernel source.
+    def _kernel_range(start: int, stop: int, step: int, *, init: list[_T]) -> Iterator[tuple[int, list[_T]]]: ...
 
 
 def tiled_wmma(waves_m, waves_n, repeat_m, repeat_n, weight_dtype):

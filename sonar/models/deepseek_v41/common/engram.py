@@ -26,7 +26,7 @@ import tempfile
 import weakref
 from collections.abc import Callable
 from contextlib import ExitStack
-from typing import Any, BinaryIO
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 import numpy as np
 import torch
@@ -76,6 +76,9 @@ from sonar.utils.host_memory import (
     unregister_host_range,
 )
 from sonar.utils.platform_utils import is_uva_available
+
+if TYPE_CHECKING:
+    from sonar.models.deepseek_v41.nvidia.ops.engram_peer import EngramPeerExchange
 
 logger = init_logger(__name__)
 
@@ -1509,7 +1512,7 @@ class EngramBatch:
             device=device,
         )
         self._max_peer_slot = min(max_tokens, ENGRAM_A2A_MIN_SLOT - 1)
-        self.peer_exchange = None
+        self.peer_exchange: EngramPeerExchange | None = None
         self.init_peer_exchange()
         for layer in layers:
             layer._batch = self

@@ -790,10 +790,11 @@ def test_reshape_and_cache_flash_fp8_codes(dtype: torch.dtype, head_size: int) -
     )
     expected = caches.clone()
 
-    ops.reshape_and_cache_flash(key[:0], value[:0], *caches, slots[:0], "fp8", k_scale, v_scale)
+    key_cache, value_cache = caches
+    ops.reshape_and_cache_flash(key[:0], value[:0], key_cache, value_cache, slots[:0], "fp8", k_scale, v_scale)
     assert torch.equal(caches, expected)
 
-    ops.reshape_and_cache_flash(key, value, *caches, slots, "fp8", k_scale, v_scale)
+    ops.reshape_and_cache_flash(key, value, key_cache, value_cache, slots, "fp8", k_scale, v_scale)
     written = slots[slots >= 0]
     for out, x, scale in zip(expected, (key, value), (k_scale, v_scale)):
         ref = (x.float() / scale[:, None]).nan_to_num(0).clamp(-fp8_max, fp8_max)

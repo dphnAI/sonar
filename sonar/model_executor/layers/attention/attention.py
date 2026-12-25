@@ -41,6 +41,7 @@ from sonar.utils.torch_utils import (
 )
 from sonar.v1.attention.backend import (
     AttentionBackend,
+    AttentionImpl,
     AttentionMetadata,
     AttentionType,
 )
@@ -431,8 +432,8 @@ class Attention(nn.Module, AttentionLayerBase):
             if block_n is not None:
                 extra_impl_args.setdefault("block_n", block_n)
 
-        impl_cls = self.attn_backend.get_impl_cls()
-        self.impl = impl_cls(  # type: ignore[assignment]  # impl_cls always returns an AttentionImpl subclass
+        impl_cls = cast(type[AttentionImpl], self.attn_backend.get_impl_cls())
+        self.impl: AttentionImpl = impl_cls(
             num_heads,
             head_size,
             scale,
@@ -594,7 +595,7 @@ class Attention(nn.Module, AttentionLayerBase):
     def extra_repr(self) -> str:
         s = f"head_size={self.impl.head_size}"
         s += f", num_heads={self.impl.num_heads}"
-        s += f", num_kv_heads={self.impl.num_kv_heads}"
+        s += f", num_kv_heads={self.num_kv_heads}"
         s += f", scale={self.impl.scale}"
         s += f", backend={self.impl.__class__.__name__}"
         return s
@@ -777,16 +778,10 @@ def unified_kv_cache_update(
     layer_name = _resolve_layer_name(layer_name)
     _, attn_layer, kv_cache, layer_slot_mapping = get_attention_context(layer_name)
     if layer_slot_mapping is not None:
-        assert hasattr(attn_layer.impl, "do_kv_cache_update"), (
-            f"{attn_layer.impl.__class__.__name__} does not support kv cache update"
-        )
-        attn_layer.impl.do_kv_cache_update(  # type: ignore[attr-defined]
-            attn_layer,
-            key,
-            value,
-            kv_cache,
-            layer_slot_mapping,
-        )
+        # MLA has its own cache update op with a different signature.
+        impl = cast(Attention, attn_layer).impl
+        assert hasattr(impl, "do_kv_cache_update"), f"{impl.__class__.__name__} does not support kv cache update"
+        impl.do_kv_cache_update(attn_layer, key, value, kv_cache, layer_slot_mapping)
 
     return key.new_empty(0)
 
@@ -827,7 +822,8 @@ def unified_attention_with_output(
     layer_name = _resolve_layer_name(layer_name)
     attn_metadata, self, kv_cache, _ = get_attention_context(layer_name)
 
-    self.impl.forward(
+    # MLA uses a separate custom op and never enters the standard MHA forward.
+    cast(Attention, self).impl.forward(
         self,
         query,
         key,

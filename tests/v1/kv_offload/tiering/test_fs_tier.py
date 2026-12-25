@@ -46,7 +46,7 @@ from sonar.v1.kv_offload.tiering.factory import SecondaryTierFactory
 from sonar.v1.kv_offload.tiering.fs.manager import (
     FileSystemTierManager,
 )
-from sonar.v1.kv_offload.tiering.fs.thread_pool import DualQueueThreadPool
+from sonar.v1.kv_offload.tiering.fs.thread_pool import DualQueueThreadPool, FinishedJob
 from sonar.v1.kv_offload.tiering.manager import (
     JobKind,
     TieringTransferJob,
@@ -825,7 +825,7 @@ def test_store_short_write_names_likely_cause(tmp_path, monkeypatch, use_c_ext):
 
 def test_wait_idle_blocks_until_tasks_complete(monkeypatch):
     """wait_idle must not return while a task is still in flight."""
-    pool = DualQueueThreadPool(n_read_threads=1, n_write_threads=1)
+    pool = DualQueueThreadPool[int](n_read_threads=1, n_write_threads=1)
     worker_notify_all = MagicMock(wraps=pool._condition.notify_all)
     monkeypatch.setattr(pool._condition, "notify_all", worker_notify_all)
     gate = threading.Event()
@@ -849,11 +849,11 @@ def test_wait_idle_blocks_until_tasks_complete(monkeypatch):
 def test_finished_at_is_each_jobs_last_task():
     """Each job is stamped when its own last task finishes, not its first
     task and not another job's."""
-    pool = DualQueueThreadPool(n_read_threads=0, n_write_threads=2)
+    pool = DualQueueThreadPool[int](n_read_threads=0, n_write_threads=2)
     gate = threading.Event()
     pool.enqueue_store(job_id=1, n_tasks=2, tasks=[lambda: None, gate.wait])
     pool.enqueue_store(job_id=2, n_tasks=1, tasks=[lambda: None])
-    finished = {}
+    finished: dict[int, FinishedJob[int]] = {}
     try:
         deadline = time.monotonic() + 5.0
         while 2 not in finished and time.monotonic() < deadline:

@@ -8,12 +8,17 @@ import os
 from functools import partial
 from pathlib import Path
 from types import SimpleNamespace
+from typing import TYPE_CHECKING
 
 import pytest
 import ray
 import torch
 from safetensors.torch import load_file, save_file
 
+from sonar.config.kernel import AmdKernelsConfig
+from sonar.inputs import TokensPrompt
+from sonar.platforms import current_platform
+from sonar.sampling_params import SamplingParams
 from tests.models.ergo.test_mega_moe import (
     ENGINE_ARGS,
     MEAN_GAP,
@@ -25,10 +30,9 @@ from tests.models.ergo.test_mega_moe import (
     _write_checkpoint,
 )
 from tests.utils import multi_gpu_marks, multi_process_parallel
-from sonar.config.kernel import AmdKernelsConfig
-from sonar.inputs import TokensPrompt
-from sonar.platforms import current_platform
-from sonar.sampling_params import SamplingParams
+
+if TYPE_CHECKING:
+    from sonar.v1.worker.gpu.model_runner import GPUModelRunner
 
 
 def _aiter_experts() -> tuple[str, str | None, dict] | None:
@@ -107,7 +111,7 @@ def test_aiter_mxfp4_matches_triton_experts(sonar_runner, tmp_path: Path, monkey
     prompts = [TokensPrompt(prompt_token_ids=p) for p in _write_mxfp4_grid_checkpoint(tmp_path)]
     assert AITER_EXPERTS is not None
     aiter_experts, activation, device_args = AITER_EXPERTS
-    arms = {
+    arms: dict[str, dict[str, object]] = {
         "TritonExperts": dict(moe_backend="triton"),
         aiter_experts: dict(
             moe_backend="aiter",
@@ -329,9 +333,9 @@ def _greedy(request_outputs) -> tuple[list[list[int]], torch.Tensor]:
 
 @ray.remote(num_gpus=1, max_calls=1)
 def _sp_reduce_scatter_fp32_rank(monkeypatch, tp_size, pp_size, rank, port) -> None:
-    from tests.utils import cuda_communicator, init_test_distributed_environment
     from sonar.distributed import ensure_model_parallel_initialized, get_tp_group
     from sonar.models.ergo.amd.ops import sequence_parallel
+    from tests.utils import cuda_communicator, init_test_distributed_environment
 
     with monkeypatch.context() as m:
         m.delenv("CUDA_VISIBLE_DEVICES", raising=False)
@@ -446,9 +450,9 @@ def _register_fused_ep_loader() -> None:
     """Dummy loading with every weight in the checkpoint's ranges
     (`mono_reference._fill`) before post-load processing, as
     `test_mono_model` does. Registered when a worker imports this module."""
-    from tests.models.ergo.amd import mono_reference as M
     from sonar.model_executor.model_loader import register_model_loader
     from sonar.model_executor.model_loader.dummy_loader import DummyModelLoader
+    from tests.models.ergo.amd import mono_reference as M
 
     @register_model_loader(_FUSED_EP_LOAD_FORMAT)
     class _RandomWeightLoader(DummyModelLoader):
@@ -468,6 +472,7 @@ class FusedEpProbe:
     """Worker extension: whether every MoE layer has the fused-EP route, and
     how many fused-EP launches this rank ran since the last check."""
 
+    model_runner: "GPUModelRunner"
     _calls: int = 0
     _counted: bool = False
 
@@ -475,7 +480,7 @@ class FusedEpProbe:
         from sonar.models.ergo.amd.moe import ErgoMoE
         from sonar.models.ergo.amd.ops.moe import AkrFusedEp
 
-        model = self.model_runner.model  # ty: ignore[missing-attribute]
+        model = self.model_runner.model
         if not FusedEpProbe._counted:
             call = AkrFusedEp.__call__
 

@@ -34,6 +34,7 @@ blocker and logs once when it runs stock.
 """
 
 import weakref
+from typing import cast
 
 import torch
 
@@ -267,8 +268,9 @@ def poll_drafters() -> None:
     """Fail-stop when an FP32 sharded Markov chain timed out on a peer."""
     for model in list(_ATTACHED):
         chain = getattr(model, "sample_sequential", None)
-        if hasattr(chain, "poll_health"):
-            chain.poll_health()
+        poll_health = getattr(chain, "poll_health", None)
+        if poll_health is not None:
+            poll_health()
 
 
 def markov_static_reason(spec, model, dtype, sharded_cache: bool = False) -> str | None:
@@ -592,7 +594,7 @@ direct_register_custom_op(
 def draft_attention_forward(query: torch.Tensor, output: torch.Tensor, layer_name: str) -> None:
     """Body of the `akr_draft_attention` op: the draft-block kernel on the
     layer's TRITON_ATTN metadata, or the stock attention where it declines."""
-    from sonar.model_executor.layers.attention.attention import get_attention_context
+    from sonar.model_executor.layers.attention.attention import Attention, get_attention_context
 
     attn_metadata, layer, kv_cache, _ = get_attention_context(layer_name)
     handle = getattr(layer, "akr_draft_attention", None)
@@ -618,7 +620,7 @@ def draft_attention_forward(query: torch.Tensor, output: torch.Tensor, layer_nam
         )
         return
     covered("ergo_draft_attention", reason)
-    layer.impl.forward(layer, query, None, None, kv_cache, attn_metadata, output=output)
+    cast(Attention, layer).impl.forward(layer, query, None, None, kv_cache, attn_metadata, output=output)
 
 
 def _draft_attention_call_reason(handle, query, md, kv_cache) -> str | None:

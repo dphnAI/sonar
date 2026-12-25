@@ -180,10 +180,10 @@ class Step3ToolParser(ToolParser):
                     return None
 
                 function_name, arguments = self._parse_steptml_invoke(tool_body)
-                if not function_name:
+                if not function_name or arguments is None:
                     return None
 
-                tool_call_arr = {"name": function_name, "parameters": arguments or {}}
+                tool_call_arr = {"name": function_name, "parameters": arguments}
 
                 # Send the function name as soon as it's parsed.
                 if not self.current_tool_name_sent:
@@ -210,10 +210,7 @@ class Step3ToolParser(ToolParser):
                     self.position += end_tool_pos + len(self.TOOL_CALL_END)
                     self.prev_tool_call_arr[self.current_tool_id]["finished"] = True
 
-                    final_args = self._cast_arguments(
-                        function_name,
-                        tool_call_arr.get("parameters", {}),
-                    )
+                    final_args = self._cast_arguments(function_name, arguments)
                     if final_args:
                         final_args_json = json.dumps(final_args, ensure_ascii=False)
                         return DeltaMessage(

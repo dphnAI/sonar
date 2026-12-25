@@ -29,9 +29,9 @@ from torch.multiprocessing.reductions import (
 
 from sonar.distributed.weight_transfer.base import (
     ParamMeta,
+    SonarWeightSyncClient,
     TrainerWeightTransferEngine,
     TTrainerInitInfo,
-    SonarWeightSyncClient,
     WeightSource,
 )
 from sonar.distributed.weight_transfer.packed_tensor import dtype_name
@@ -757,7 +757,7 @@ class _TrainerServer(ServerAPI):
         if published is not None and not published.keep.issuperset(published.bases):
             published.tensors = None
             for sid in published.bases.keys() - published.keep:
-                self._base_cache.pop(published.exports.get(sid), None)
+                self._base_cache.pop(published.exports[sid], None)
             published.bases = {k: b for k, b in published.bases.items() if k in published.keep}
             # the cached sources are views of the import too
             for key, seqs in self._seqs.items():

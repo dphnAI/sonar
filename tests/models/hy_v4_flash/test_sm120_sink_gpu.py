@@ -105,7 +105,8 @@ def _check_sink(heads: int, topk: int, num_tokens: int) -> None:
     # One layer per shape, each under its own name in the forward context.
     impl = _sm120_layer(heads, topk, sinks, f"sink.{heads}.{topk}.{num_tokens}").impl
     assert isinstance(impl, FlashSM120Impl)
-    out = impl._run_mqa_kernel(q, rows.view(num_blocks, block_size, 656), indices)
+    out, lse = impl._run_mqa_kernel(q, rows.view(num_blocks, block_size, 656), indices)
+    assert lse is None
 
     # Reference: softmax over the selected keys plus one sink logit per head.
     keys = kv_ref[indices.clamp(min=0).long()]  # [t, k, 576]

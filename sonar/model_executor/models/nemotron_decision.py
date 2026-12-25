@@ -101,7 +101,7 @@ class NemotronPackedReadImpl(FlashAttentionImpl):
         packed: list[PackedAttention] | None = getattr(attn_metadata, "packed", None)
         if packed is None:
             return super()._forward_encoder_attention(query, key, value, output, attn_metadata, layer)
-        assert self.vllm_flash_attn_version is not None
+        assert self.flash_attn_version is not None
         # The call of the base class, with each sequence's own keys.
         for call in packed:
             descale_shape = (call.cu_seqlens_q.shape[0] - 1, self.num_kv_heads)
@@ -119,7 +119,7 @@ class NemotronPackedReadImpl(FlashAttentionImpl):
                 alibi_slopes=self.alibi_slopes,
                 window_size=None,
                 softcap=self.logits_soft_cap,
-                fa_version=self.vllm_flash_attn_version,
+                fa_version=self.flash_attn_version,
                 q_descale=layer._q_scale.expand(descale_shape)  # type: ignore[operator]
                 if self.supports_quant_query_input
                 else None,

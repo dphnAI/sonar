@@ -5,11 +5,11 @@
 # atom/mono/device/sync.py
 """The tagged mailbox between CTAs (device scope) and GPUs (system scope)."""
 
+from dataclasses import dataclass
 from enum import Enum
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
-import msgspec
 from aiter.ops.flydsl.kernels import buffer_ops as bo
 from flydsl.expr import const_expr, range_constexpr, rocdl
 from flydsl.expr.typing import T
@@ -115,7 +115,8 @@ class Space(Enum):
     PEER = "peer"  # a peer-symmetric region: system-scope hand-off between GPUs
 
 
-class Addr(msgspec.Struct, frozen=True):
+@dataclass(frozen=True, slots=True)
+class Addr:
     """A mailbox region's name, space and traced address; the space sets the scope."""
 
     region: str

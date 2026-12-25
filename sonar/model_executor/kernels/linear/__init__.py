@@ -596,14 +596,14 @@ def _first_usable_kernel(
 ) -> tuple[type[_LinearKernelT] | None, list[str]]:
     """The first kernel in priority order that is enabled and supports the layer,
     plus why earlier ones were skipped."""
-    failure_reasons = []
+    failure_reasons: list[str] = []
     for kernel_cls in kernels:
         if kernel_cls.__name__ in envs.SONAR_DISABLED_KERNELS:
-            supported, reason = False, "disabled by environment variable"
-        else:
-            supported, reason = kernel_cls.is_supported_config(
-                config, weight_quant_key, activation_quant_key, compute_capability
-            )
+            failure_reasons.append(f"{kernel_cls.__name__}: disabled by environment variable")
+            continue
+        supported, reason = kernel_cls.is_supported_config(
+            config, weight_quant_key, activation_quant_key, compute_capability
+        )
         if supported:
             return kernel_cls, failure_reasons
         failure_reasons.append(f"{kernel_cls.__name__}: {reason}")

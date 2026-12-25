@@ -337,8 +337,8 @@ class NIXLConsumerAPI(ConsumerAPI):
         # made after `pin`, so it names the receive arena
         blob = blob_to_text(agent.blob)
         for peer, buckets in zip(self._producers, per_producer):
-            body = json.dumps({"buckets": buckets, "blob": blob})
-            agent.send(peer, "register", self._consumer_id, body=body.encode())
+            body = json.dumps({"buckets": buckets, "blob": blob}).encode()
+            agent.send(peer, "register", self._consumer_id, body=body)
         waiting = set(self._producers)
         deadline = time.monotonic() + self._stall_s
         while waiting:

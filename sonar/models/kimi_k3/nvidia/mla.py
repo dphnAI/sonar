@@ -336,7 +336,7 @@ class MultiHeadLatentAttention(nn.Module, AttentionLayerBase):
         self.register_buffer("_one_scale", torch.ones(1, dtype=torch.float32), persistent=False)
 
         impl_cls = cast(type[MLAAttentionImpl], self.attn_backend.get_impl_cls())
-        self.impl = impl_cls(  # type: ignore[assignment]
+        self.impl: MLAAttentionImpl = impl_cls(
             num_heads=self.num_local_heads,
             head_size=self.head_size,
             scale=self.scale,
@@ -707,9 +707,7 @@ class MultiHeadLatentAttention(nn.Module, AttentionLayerBase):
                 assert self.dcp_manager is not None
                 assert self.dcp_manager.query_gather is not None
                 mqa_q = self.dcp_manager.query_gather(mqa_q)
-            latent_out, lse = self.impl.forward_mqa(  # type: ignore[attr-defined]
-                mqa_q, self._attn_read_kv_cache(), attn_metadata, self
-            )
+            latent_out, lse = self.impl.forward_mqa(mqa_q, self._attn_read_kv_cache(), attn_metadata, self)
             if self.dcp_world_size > 1:
                 assert lse is not None
                 assert self.dcp_manager is not None
@@ -784,7 +782,7 @@ class MultiHeadLatentAttention(nn.Module, AttentionLayerBase):
                 positions=positions,
                 cos_sin_cache=cos_sin_cache,
             )
-            if not self.impl.supports_quant_query_input:  # type: ignore[attr-defined]
+            if not self.impl.supports_quant_query_input:
                 # Backend dequantizes fp8 KV on load and takes a bf16 query
                 # (e.g. TRITON_MLA, the DSpark draft); undo the query
                 # quantization.

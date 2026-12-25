@@ -3,7 +3,6 @@
 
 from collections.abc import Sequence as GenericSequence
 from dataclasses import dataclass
-from typing import cast
 
 import torch
 import torch.types
@@ -30,16 +29,20 @@ class LoRALayerWeights:
         self.lora_a = lora_a
         self.lora_b = lora_b
 
-        if scaling is None:
-            self.scaling = self.lora_alpha / self.rank
-        else:
-            self.scaling = scaling
+        self.scaling: float | list[float | None] = self.lora_alpha / self.rank if scaling is None else scaling
+
+    @property
+    def _scalar_scaling(self) -> float:
+        if isinstance(self.scaling, list):
+            raise ValueError("Expected a single LoRA projection, got packed weights")
+        return self.scaling
 
     def optimize(self) -> "LoRALayerWeights":
         """Optimize the LoRA by merging the scaling into lora_b."""
-        if self.scaling == 1:
+        scale = self._scalar_scaling
+        if scale == 1:
             return self
-        self.lora_b = self.lora_b * self.scaling
+        self.lora_b = self.lora_b * scale
         self.scaling = 1
         return self
 
@@ -109,22 +112,17 @@ class PackedLoRALayerWeights(LoRALayerWeights):
         lora_alphas: list[int | None],
         lora_a: list[torch.Tensor | None],
         lora_b: list[torch.Tensor | None],
-        scaling: list[float] | None = None,
+        scaling: list[float | None] | None = None,
     ) -> None:
-        super().__init__(
-            module_name=module_name,
-            rank=rank,
-            lora_alpha=0,
-            lora_a=lora_a,
-            lora_b=lora_b,
-            scaling=scaling,
-        )
+        self.module_name = module_name
+        self.rank = rank
+        self.lora_alpha = 0
         self.lora_alphas = lora_alphas
-        if scaling is None:
-            self.scaling = [
-                lora_alpha / self.rank  # noqa
-                for lora_alpha in self.lora_alphas
-            ]
+        self.lora_a = lora_a
+        self.lora_b = lora_b
+        self.scaling: list[float | None] = (
+            [alpha / rank if alpha is not None else None for alpha in lora_alphas] if scaling is None else scaling
+        )
 
     @classmethod
     def pack(cls, loras: GenericSequence["LoRALayerWeights | None"]) -> "PackedLoRALayerWeights":
@@ -145,7 +143,7 @@ class PackedLoRALayerWeights(LoRALayerWeights):
             [lora.lora_alpha if lora is not None else None for lora in loras],
             [lora.lora_a if lora is not None else None for lora in loras],
             [lora.lora_b if lora is not None else None for lora in loras],
-            scaling=[1 if lora is not None else None for lora in loras],
+            scaling=[1.0 if lora is not None else None for lora in loras],
         )
         return obj
 
@@ -165,6 +163,7 @@ class PackedLoRALayerWeights(LoRALayerWeights):
         rank = first_lora.rank
         lora_alpha = first_lora.lora_alpha
         assert len(loras) % 3 == 0
+        scaling: list[float | None] = []
         for proj_loras in (loras[0::3], loras[1::3], loras[2::3]):
             experts = [lora for lora in proj_loras if lora is not None]
             if len({lora.lora_a.shape[0] for lora in experts}) > 1:
@@ -174,9 +173,10 @@ class PackedLoRALayerWeights(LoRALayerWeights):
                 )
             # The packed LoRA has one scaling per projection, so fold it into
             # lora_b where the experts differ (e.g. from alpha_pattern).
-            if len({lora.scaling for lora in experts}) > 1:
+            if len({lora._scalar_scaling for lora in experts}) > 1:
                 for lora in experts:
                     lora.optimize()
+            scaling.append(experts[0]._scalar_scaling if experts else None)
         w1_lora_a_lst = []
         w2_lora_a_lst = []
         w3_lora_a_lst = []
@@ -210,13 +210,6 @@ class PackedLoRALayerWeights(LoRALayerWeights):
         w1_lora_b = torch.stack(w1_lora_b_lst, dim=0)  # (num_experts,output_size,rank)
         w2_lora_b = torch.stack(w2_lora_b_lst, dim=0)
 
-        # Use each projection's own scaling (e.g. alpha/sqrt(r) for rsLoRA, or
-        # per-module values from rank_pattern / alpha_pattern) instead of
-        # alpha/rank.
-        w1_scaling = loras[0].scaling  # type: ignore[union-attr]
-        w2_scaling = loras[1].scaling  # type: ignore[union-attr]
-        last_scaling = loras[2].scaling if loras[2] is not None else w1_scaling
-
         if is_non_gated_moe:
             # For non-gated MoE, reuse w1 tensors for w3 to avoid memory waste
             # w3_lora_a_lst and w3_lora_b_lst are not relevant in this case
@@ -224,7 +217,7 @@ class PackedLoRALayerWeights(LoRALayerWeights):
             w3_lora_b = w1_lora_b
 
             # For non-gated MoE, avoid double-scaling by setting w3's scaling to 1.
-            last_scaling = 1.0
+            scaling[2] = 1.0
         else:
             w3_lora_a = torch.stack(w3_lora_a_lst, dim=0)
             w3_lora_b = torch.stack(w3_lora_b_lst, dim=0)
@@ -235,7 +228,7 @@ class PackedLoRALayerWeights(LoRALayerWeights):
             [lora_alpha, lora_alpha, lora_alpha],
             [w1_lora_a, w2_lora_a, w3_lora_a],
             [w1_lora_b, w2_lora_b, w3_lora_b],
-            scaling=[w1_scaling, w2_scaling, last_scaling],
+            scaling=scaling,
         )
         return obj
 
@@ -257,20 +250,19 @@ class PackedLoRALayerWeights(LoRALayerWeights):
             [lora_alpha, lora_alpha, lora_alpha],
             [w1_lora.lora_a, w2_lora.lora_a, w3_lora.lora_a],
             [w1_lora.lora_b, w2_lora.lora_b, w3_lora.lora_b],
-            scaling=[w1_lora.scaling, w2_lora.scaling, w3_lora.scaling],
+            scaling=[w1_lora._scalar_scaling, w2_lora._scalar_scaling, w3_lora._scalar_scaling],
         )
 
     def optimize(self) -> "PackedLoRALayerWeights":
         """Optimize the LoRA by merging the scaling into lora_b."""
-        scaling = cast("list[float | None]", self.scaling)
         for i in range(len(self.lora_b)):
             lora_b = self.lora_b[i]
-            scale = scaling[i]
+            scale = self.scaling[i]
             if scale == 1 or lora_b is None:
                 continue
             assert scale is not None
             self.lora_b[i] = lora_b * scale
-            scaling[i] = 1
+            self.scaling[i] = 1.0
         return self
 
     @property

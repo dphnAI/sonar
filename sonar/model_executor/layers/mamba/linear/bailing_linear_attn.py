@@ -549,11 +549,9 @@ class BailingMoELinearAttention(LinearAttention):
         positions: torch.Tensor,
     ) -> None:
         """Actual forward implementation."""
-        forward_context = get_forward_context()
-        attn_metadata = forward_context.attn_metadata
-        if attn_metadata is not None:
-            assert isinstance(attn_metadata, dict)
-            attn_metadata = attn_metadata.get(self.prefix)
+        metadata_by_layer = get_forward_context().attn_metadata
+        assert metadata_by_layer is None or isinstance(metadata_by_layer, dict)
+        attn_metadata = metadata_by_layer.get(self.prefix) if metadata_by_layer is not None else None
         if attn_metadata is not None:
             assert isinstance(attn_metadata, LinearAttentionMetadata)
             num_actual_tokens = attn_metadata.num_prefill_tokens + attn_metadata.num_decode_tokens

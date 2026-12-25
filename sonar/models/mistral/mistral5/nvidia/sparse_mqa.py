@@ -650,7 +650,7 @@ class SparseMQAImpl(AttentionImpl[SparseMQAMetadata]):
         # from the kernel; every DCP combine reads +inf as -inf (weight 0).
         # No empty-shard mask (seq_lens/query_start_loc): the +inf LSE already
         # gives those rows weight 0, and the combines default both to None.
-        return self.dcp_manager.combine(out, lse)  # ty: ignore[missing-argument]
+        return self.dcp_manager.combine(out, lse)
 
 
 def _workspace_rows(chunk: SparseMQAPrefillChunk, page_size: int, block_stride_rows: int) -> torch.Tensor:

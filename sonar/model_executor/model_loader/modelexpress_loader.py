@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import importlib
+from typing import Protocol, runtime_checkable
 
 from torch import nn
 
@@ -33,6 +34,21 @@ def _missing_modelexpress_error() -> ImportError:
     )
 
 
+class _ModelExpressLoader(Protocol):
+    """ModelExpress uses the vLLM plugin API, including its keyword names."""
+
+    def download_model(self, model_config: ModelConfig) -> None: ...
+
+    def load_weights(self, model: nn.Module, model_config: ModelConfig) -> None: ...
+
+    def load_model(self, *, vllm_config: SonarConfig, model_config: ModelConfig, prefix: str) -> nn.Module: ...
+
+
+@runtime_checkable
+class _SupportsReload(Protocol):
+    def reload_model(self, *, vllm_config: SonarConfig, model_config: ModelConfig, model: nn.Module) -> None: ...
+
+
 class ModelExpressModelLoader(BaseModelLoader):
     """Thin Sonar loader wrapper for ModelExpress."""
 
@@ -41,7 +57,7 @@ class ModelExpressModelLoader(BaseModelLoader):
         self._loader = self._load_modelexpress_loader(load_config)
 
     @staticmethod
-    def _load_modelexpress_loader(load_config: LoadConfig) -> BaseModelLoader:
+    def _load_modelexpress_loader(load_config: LoadConfig) -> _ModelExpressLoader:
         try:
             module = importlib.import_module(_MODELEXPRESS_LOADER_MODULE)
         except ModuleNotFoundError as exc:
@@ -74,7 +90,7 @@ class ModelExpressModelLoader(BaseModelLoader):
         *,
         is_checkpoint_format: bool = True,
     ) -> None:
-        if not hasattr(self._loader, "reload_model"):
+        if not isinstance(self._loader, _SupportsReload):
             super().reload_model(
                 sonar_config,
                 model_config,

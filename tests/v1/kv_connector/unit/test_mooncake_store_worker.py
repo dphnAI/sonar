@@ -6079,6 +6079,8 @@ def test_config_environment_override_validation(tmp_path, monkeypatch, segment, 
 @pytest.mark.parametrize("reuse_engine", [False, True])
 def test_worker_setup_hook_preserves_transport(tmp_path, monkeypatch, reuse_engine):
     class CustomWorker(worker.MooncakeStoreWorker):
+        store: MagicMock
+
         def _setup_store(self, config):
             self.store = MagicMock(wraps=self.store)
             super()._setup_store(replace(config, local_buffer_size=128 * 1024**2))
@@ -6867,8 +6869,8 @@ def test_hybrid_mla_disagg_keys_and_put_ownership(mla_store_worker_factory, dcp,
         shard_keys = {r.dcp_rank: r.token_dbs[0].store_layout.key_for(0, h) for r in ranks}
         assert reference is None or (keys, shard_keys) == reference
         reference = keys, shard_keys
-        normal = [Counter(), Counter()]
-        boundary = [Counter(), Counter()]
+        normal: list[Counter[str]] = [Counter(), Counter()]
+        boundary: list[Counter[str]] = [Counter(), Counter()]
         for rank in ranks:
             sender = rank.kv_send_thread
             assert sender is not None

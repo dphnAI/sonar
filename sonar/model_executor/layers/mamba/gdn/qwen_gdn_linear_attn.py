@@ -1161,11 +1161,11 @@ class QwenGatedDeltaNetAttention(GatedDeltaNetAttention):
         state_dtype, ring_dtype = state.dtype, d_ring.dtype
         num_v_heads, head_v_dim, head_k_dim = state.shape[1:]
         num_k_heads, ring_buffer_len = k_ring.size(1), d_ring.size(2)
+        materialize_args = (*tables, *plan)
 
         def materialize(num_reqs: int) -> None:
             gdn_replayssm_materialize(
-                *tables,
-                *plan,
+                *materialize_args,
                 num_reqs=num_reqs,
                 state_dtype=state_dtype,
                 ring_dtype=ring_dtype,

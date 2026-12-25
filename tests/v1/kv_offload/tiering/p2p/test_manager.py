@@ -46,6 +46,7 @@ from sonar.v1.kv_offload.tiering.manager import (
     TieringTransferJob,
 )
 from sonar.v1.kv_offload.tiering.p2p import manager as manager_module
+from sonar.v1.kv_offload.tiering.p2p.data.base import ConnectCompatField
 from sonar.v1.kv_offload.tiering.p2p.manager import (
     _RECONNECT_MAX_BACKOFF_S,
     _RETAINED_HOLD_CAP_S,
@@ -1798,7 +1799,7 @@ class _FakeData:
         self.base_addr = 0x1000
         self.num_blocks = 16
         self.config_fingerprint = ""
-        self.connect_compat_fields = {}
+        self.connect_compat_fields: dict[str, ConnectCompatField] = {}
         self._remote_peers: dict[str, dict] = {}
         self._inflight_done: list[int] = []
         self._next_id = 0

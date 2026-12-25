@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import functools
+from typing import TYPE_CHECKING
 
 import torch
 
@@ -40,9 +41,12 @@ def create_static_sink_attention_backend(
     sink_len: int = 0,
 ) -> type[AttentionBackend]:
     prefix = "StaticSink_"
-    underlying_builder = underlying_attn_backend.get_builder_cls()
+    if TYPE_CHECKING:
+        from sonar.v1.attention.backend import _BackendBuilder as UnderlyingBuilder
+    else:
+        UnderlyingBuilder = underlying_attn_backend.get_builder_cls()
 
-    class StaticSinkAttentionBuilder(underlying_builder):
+    class StaticSinkAttentionBuilder(UnderlyingBuilder):
         def __init__(
             self,
             kv_cache_spec: AttentionSpec,

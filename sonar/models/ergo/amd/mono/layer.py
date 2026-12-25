@@ -19,11 +19,11 @@ Peer regions are double-buffered by the step epoch's parity; every wait runs
 under the guard.
 """
 
+from dataclasses import dataclass
 from typing import Any
 
 import flydsl.compiler as flyc
 import flydsl.expr as fx
-import msgspec
 import torch
 from flydsl.compiler.protocol import dsl_size_of
 from flydsl.expr import const_expr
@@ -42,6 +42,7 @@ from sonar.models.ergo.amd.mono.common import guard
 from sonar.models.ergo.amd.mono.common.plan import kernel_sources, key_tuple
 from sonar.models.ergo.amd.mono.common.precompile import run_compiled
 from sonar.models.ergo.amd.mono.common.sync import (
+    Addr,
     Mailbox,
     preg,
     shift,
@@ -68,7 +69,8 @@ LDS_BYTES = 160 * 1024  # a CTA's LDS
 _STREAM = fx.Stream(None)
 
 
-class LayerBuild(msgspec.Struct, frozen=True):
+@dataclass(frozen=True, slots=True)
+class LayerBuild:
     tokens: int
     tp: int = L.TP
     kv_block_size: int = 16
@@ -245,7 +247,7 @@ def _peers(peers, own, epoch, tp: int):
     half = _half_bytes(tp)
     par = uniform(ld_i32(epoch, 0)) & 1  # signed `% 2` is -1 once it wraps
     bases = peer_bases(peers, tp)
-    out = {}
+    out: dict[str, list[Addr] | Addr | Int64 | dict[str, int]] = {}
     for region in PEER_REGIONS + TPX_REGIONS:
         off = play[region][0]
         out[region] = [shift(preg(b, off, region), fx.Int64(par) * half) for b in bases]

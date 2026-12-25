@@ -3,7 +3,7 @@
 
 from abc import abstractmethod
 from collections.abc import Iterable, Mapping, Sequence
-from typing import Annotated, Literal, Protocol, TypeAlias, TypeVar
+from typing import Annotated, Literal, Protocol, TypeAlias, TypeVar, cast
 
 import torch
 import torch.nn as nn
@@ -413,16 +413,17 @@ def _build_llava_or_pixtral_hf_processor(
     info: _I,
     dummy_inputs: BaseDummyInputsBuilder[_I],
 ) -> BaseMultiModalProcessor:
+    # The registry constructs the builder with this same info instance.
     if isinstance(info, PixtralHFProcessingInfo):
         return PixtralHFMultiModalProcessor(
             info,
-            dummy_inputs,
+            cast(BaseDummyInputsBuilder[PixtralHFProcessingInfo], dummy_inputs),
         )
 
     if isinstance(info, LlavaProcessingInfo):
         return LlavaMultiModalProcessor(
             info,
-            dummy_inputs,
+            cast(BaseDummyInputsBuilder[LlavaProcessingInfo], dummy_inputs),
         )
 
     raise NotImplementedError(type(info))

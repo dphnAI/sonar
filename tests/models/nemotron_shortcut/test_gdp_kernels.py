@@ -11,7 +11,6 @@ import pytest
 import torch
 import torch.nn.functional as F
 
-from tests.utils import multi_gpu_only
 from sonar.config import get_current_sonar_config
 from sonar.forward_context import set_forward_context
 from sonar.model_executor.layers.mamba.checkpoint import (
@@ -28,6 +27,7 @@ from sonar.models.nemotron_shortcut.nvidia.gdp import (
 )
 from sonar.platforms import current_platform
 from sonar.v1.attention.backends.gdn_attn import GDNAttentionMetadata
+from tests.utils import multi_gpu_only
 
 from .utils import build, make_config
 
@@ -327,7 +327,8 @@ def test_prefill_recording_leaves_other_threads_and_cudnn_alone(monkeypatch):
     mine, other = inputs(0), inputs(1)
     expected_mine, expected_other = flashinfer_call(mine), flashinfer_call(other)
     execute = FrostLaPlan.__dict__["execute"]
-    recorder, plans, other_results = threading.get_ident(), [], []
+    recorder, plans = threading.get_ident(), []
+    other_results: list[tuple[torch.Tensor, torch.Tensor]] = []
 
     real_map = gdp_prefill_fast._map
 

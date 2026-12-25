@@ -14,8 +14,7 @@ from transformers import TokenizersBackend
 from xgrammar import Grammar, StructuralTag
 from xgrammar.testing import _is_grammar_accept_string
 
-from tests.parser.engine.conftest import make_mock_tokenizer
-from sonar.config import StructuredOutputsConfig, SonarConfig
+from sonar.config import SonarConfig, StructuredOutputsConfig
 from sonar.entrypoints.openai.chat_completion.protocol import (
     ChatCompletionNamedFunction,
     ChatCompletionNamedToolChoiceParam,
@@ -32,6 +31,7 @@ from sonar.tool_parsers.structural_tag_registry import get_model_structural_tag
 from sonar.tool_parsers.tool_strict_level import ToolStrictLevel
 from sonar.v1.structured_output.backend_types import StructuredOutputOptions
 from sonar.v1.structured_output.backend_xgrammar import XgrammarBackend
+from tests.parser.engine.conftest import make_mock_tokenizer
 
 _ELEMENTS = ("environment", "user", "tool", "name", "content", "arg")
 _TAGS = [tag(name) for name in _ELEMENTS for tag in (open_tag, close_tag)] + [RETURN]
@@ -132,7 +132,9 @@ def stream(
     """The same result from `chunk_size` tokens per delta, the last `tail`
     tokens in one, and the deltas."""
     request = request or make_request()
-    reasoning, content, calls, deltas = "", "", {}, []
+    reasoning, content = "", ""
+    calls: dict[int, tuple[str, str]] = {}
+    deltas = []
     split = len(token_ids) - tail
     chunks = [token_ids[k : k + chunk_size] for k in range(0, split, chunk_size)]
     chunks += [token_ids[split:]] if tail else []
@@ -156,6 +158,9 @@ def stream(
             )
     parsed = [(name, json.loads(arguments)) for _, (name, arguments) in sorted(calls.items())]
     return (reasoning or None, content or None, parsed), deltas
+
+
+_ParseResult = tuple[str | None, str | None, list[tuple[str, dict[str, object]]]]
 
 
 COMPLETION = [
@@ -186,7 +191,7 @@ class TestParse:
     def test_blocks_in_any_order(self, parser):
         pieces = ["a", *user_message("b"), "c", *tool_call("get_weather")]
         pieces += [*user_message("d"), "e"]
-        expected = ("ace", "bd", [("get_weather", {})])
+        expected: _ParseResult = ("ace", "bd", [("get_weather", {})])
         assert parse(parser, ids(*pieces)) == expected
         assert stream(make_parser(parser.model_tokenizer), ids(*pieces))[0] == expected
 
@@ -407,7 +412,7 @@ class TestStream:
 
     def test_tool_choice_none_drops_calls(self, tokenizer):
         request = make_request(tool_choice="none")
-        expected = ("I should check.", "On it.", [])
+        expected: _ParseResult = ("I should check.", "On it.", [])
         assert parse(make_parser(tokenizer), ids(*COMPLETION), request) == expected
         result, _ = stream(make_parser(tokenizer), ids(*COMPLETION), request)
         assert result == expected
@@ -420,7 +425,7 @@ class TestLiteralTags:
     def test_spelled_out_call_is_reasoning(self, tokenizer):
         text = "".join(tool_call("get_weather", city="Paris"))
         token_ids = ids("say ", text)
-        expected = ("say " + text, None, [])
+        expected: _ParseResult = ("say " + text, None, [])
         assert parse(make_parser(tokenizer), token_ids) == expected
         assert stream(make_parser(tokenizer), token_ids)[0] == expected
 
@@ -817,7 +822,7 @@ class TestParserManager:
     )
     def test_either_name_selects_the_parser(self, tokenizer, flags, has_reasoning, has_tools):
         parser_cls = ParserManager.get_parser(**flags)
-        assert issubclass(parser_cls, Intellect4Parser)
+        assert parser_cls is not None and issubclass(parser_cls, Intellect4Parser)
         assert (parser_cls.reasoning_parser_cls is not None) == has_reasoning
         assert (parser_cls.tool_parser_cls is not None) == has_tools
         token_ids = ids("r", *user_message("c"))

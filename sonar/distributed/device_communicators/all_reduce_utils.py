@@ -200,7 +200,7 @@ def producer(
             consumer_queue.get()
             # check if the memory is modified
             host_data = (ctypes.c_char * 1024)()
-            lib.cudaMemcpy(host_data, pointer, 1024)
+            lib.cudaMemcpy(ctypes.c_void_p(ctypes.addressof(host_data)), pointer, 1024)
             for i in range(1024):
                 if ord(host_data[i]) != 2:
                     open_success = False
@@ -241,7 +241,7 @@ def consumer(
             consumer_queue.put(0)
             # check if the memory is modified
             host_data = (ctypes.c_char * 1024)()
-            lib.cudaMemcpy(host_data, pointer, 1024)
+            lib.cudaMemcpy(ctypes.c_void_p(ctypes.addressof(host_data)), pointer, 1024)
             for i in range(1024):
                 if ord(host_data[i]) != 2:
                     open_success = False

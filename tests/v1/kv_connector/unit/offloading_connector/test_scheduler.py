@@ -17,39 +17,6 @@ import pytest
 import torch
 from transformers import OPTConfig
 
-from tests.v1.kv_connector.unit.offloading_connector.test_config import (
-    _make_kv_cache_config,
-    _make_mamba_hybrid_kv_cache_config,
-    _make_sonar_config,
-)
-from tests.v1.kv_connector.unit.offloading_connector.utils import (
-    GPUBlock,
-    MockLoadStoreSpec,
-    MockOffloadingSpec,
-    create_worker_offload_region,
-    generate_store_output,
-    make_kv_cache_group,
-    mamba_layer,
-    record_transfers,
-    release_worker_region_on_shutdown,
-    sliding_window_layer,
-    to_keys,
-)
-from tests.v1.kv_connector.unit.test_nixl_simple_cpu_offload import (
-    NIXL_WRAPPER_PATCH,
-    FakeNixlWrapper,
-)
-from tests.v1.kv_connector.unit.utils import (
-    EOS_TOKEN_ID,
-    as_single_stage,
-    create_model_runner_output,
-    create_request,
-    create_scheduler,
-    create_sonar_config,
-    make_kv_cache_config,
-    set_mtp_config,
-)
-from tests.v1.spec_decode.utils import attach_speculator_config
 from sonar import SamplingParams
 from sonar.config import (
     KVEventsConfig,
@@ -180,6 +147,39 @@ from sonar.v1.worker.gpu.spec_decode.mtp.config import MTPSpeculatorConfig
 from sonar.v1.worker.gpu.spec_decode.multi_module_mtp.config import (
     MultiModuleMTPSpeculatorConfig,
 )
+from tests.v1.kv_connector.unit.offloading_connector.test_config import (
+    _make_kv_cache_config,
+    _make_mamba_hybrid_kv_cache_config,
+    _make_sonar_config,
+)
+from tests.v1.kv_connector.unit.offloading_connector.utils import (
+    GPUBlock,
+    MockLoadStoreSpec,
+    MockOffloadingSpec,
+    create_worker_offload_region,
+    generate_store_output,
+    make_kv_cache_group,
+    mamba_layer,
+    record_transfers,
+    release_worker_region_on_shutdown,
+    sliding_window_layer,
+    to_keys,
+)
+from tests.v1.kv_connector.unit.test_nixl_simple_cpu_offload import (
+    NIXL_WRAPPER_PATCH,
+    FakeNixlWrapper,
+)
+from tests.v1.kv_connector.unit.utils import (
+    EOS_TOKEN_ID,
+    as_single_stage,
+    create_model_runner_output,
+    create_request,
+    create_scheduler,
+    create_sonar_config,
+    make_kv_cache_config,
+    set_mtp_config,
+)
+from tests.v1.spec_decode.utils import attach_speculator_config
 
 
 def _as_mock(value: object) -> MagicMock:
@@ -10686,7 +10686,7 @@ def test_sparse_mamba_decode_checkpoint_roundtrip_async_mtp(prompt_only, externa
             block_hasher=get_request_block_hasher(16, sha256, lookahead),
         )
         engine.add_request(producer)
-        in_flight = []
+        in_flight: list[SchedulerOutput] = []
         token_id = 1000
         for _ in range(80):
             if producer.is_finished() and not in_flight and not engine.has_requests():

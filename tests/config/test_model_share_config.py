@@ -4,9 +4,9 @@
 from pathlib import Path
 
 import pytest
-from pydantic import ValidationError
+from pydantic import TypeAdapter, ValidationError
 
-from sonar.config import LoadConfig, ModelShareConfig, SpeculativeConfig, SonarConfig
+from sonar.config import LoadConfig, ModelShareConfig, SonarConfig, SpeculativeConfig
 from sonar.engine.arg_utils import EngineArgs
 from sonar.model_executor.model_loader.utils import get_draft_load_config
 from sonar.utils.argparse_utils import FlexibleArgumentParser
@@ -26,7 +26,7 @@ def test_model_share_config_tokens_and_peers(tmp_path: Path):
     assert ModelShareConfig(peers="a:1, [::1]:2, ").peers == ["a:1", "[::1]:2"]
     assert ModelShareConfig(warmup_cache_stores="mooncake, ").warmup_cache_stores == ["mooncake"]
     with pytest.raises(ValidationError):
-        ModelShareConfig(warmup_cache_stores=["bogus"])
+        TypeAdapter(ModelShareConfig).validate_python({"warmup_cache_stores": ["bogus"]})
     bad_peers = ("no-port", "[::1]", "::1:29700", "[]:29700", "host:0", "host:65536")
     for bad_peer in bad_peers:
         with pytest.raises(ValidationError):

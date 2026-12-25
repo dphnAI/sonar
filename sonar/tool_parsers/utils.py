@@ -558,13 +558,13 @@ def get_parameter_value(val: ast.expr) -> Any:
         )
         raise UnexpectedAstError("Tool call arguments must be JSON values")
     elif isinstance(val, ast.Dict):
-        if not all(isinstance(k, ast.Constant) for k in val.keys):
-            logger.warning(
-                "Dict argument keys are not all literals: %s",
-                ast.dump(val),
-            )
-            raise UnexpectedAstError("Dict tool call arguments must have literal keys")
-        return {k.value: get_parameter_value(v) for k, v in zip(val.keys, val.values)}
+        result = {}
+        for key, value in zip(val.keys, val.values):
+            if not isinstance(key, ast.Constant):
+                logger.warning("Dict argument keys are not all literals: %s", ast.dump(val))
+                raise UnexpectedAstError("Dict tool call arguments must have literal keys")
+            result[get_parameter_value(key)] = get_parameter_value(value)
+        return result
     elif isinstance(val, ast.List):
         return [get_parameter_value(v) for v in val.elts]
     elif isinstance(val, ast.Tuple):
@@ -576,12 +576,14 @@ def get_parameter_value(val: ast.expr) -> Any:
         # JSON has no set type either; a set argument (e.g.
         # ``tags={'a', 'b'}``) is treated as a list, preserving source order.
         return [get_parameter_value(v) for v in val.elts]
-    elif isinstance(val, ast.JoinedStr) and all(isinstance(part, ast.Constant) for part in val.values):
-        # An f-string without placeholders (``f'hello'``) is a plain string
-        # constant, but Python parses it as JoinedStr rather than Constant;
-        # without this branch the whole call is dropped. F-strings with real
-        # placeholders still fall through to the raise below.
-        return "".join(str(part.value) for part in val.values)
+    elif isinstance(val, ast.JoinedStr):
+        # A placeholder-free f-string is a literal, parsed as JoinedStr.
+        parts = []
+        for part in val.values:
+            if not isinstance(part, ast.Constant):
+                raise UnexpectedAstError("Tool call arguments must be literals")
+            parts.append(str(part.value))
+        return "".join(parts)
     elif isinstance(val, ast.Name) and val.id in _JSON_NAME_LITERALS:
         return _JSON_NAME_LITERALS[val.id]
     elif isinstance(val, ast.UnaryOp) and isinstance(val.op, (ast.USub, ast.UAdd)):
@@ -628,7 +630,7 @@ def _ast_callable_dotted_name(node: ast.expr) -> str:
     return ".".join(reversed(parts))
 
 
-def handle_single_tool(call: ast.Call) -> ToolCall:
+def handle_single_tool(call: ast.expr) -> ToolCall:
     """Convert a single AST function call node into a ToolCall object.
 
     Accepts both bare names (`foo(...)`) and dotted attribute chains
@@ -640,6 +642,8 @@ def handle_single_tool(call: ast.Call) -> ToolCall:
             nor a chain of attribute accesses bottoming out in a name.
 
     """
+    if not isinstance(call, ast.Call):
+        raise UnexpectedAstError("Tool output must be a list of function calls")
     if not isinstance(call.func, (ast.Name, ast.Attribute)):
         logger.warning(
             "Tool call has non-simple function name: %s",

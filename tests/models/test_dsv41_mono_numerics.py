@@ -1167,12 +1167,14 @@ def _replay_942(rank: int, tp: int, device, digests: str | None = None) -> None:
 
         found, zero, experts = {}, {}, 0
         key_lists = torch.load(os.path.join(os.path.dirname(digests), "lists.pt"))
-        steps = [(ratio, R, T, None, None, "") for R, T, ratio in EXACT_STEPS]
-        steps += [
+        exact_steps: list[tuple[int, int, int, tuple[int, ...] | None, torch.Tensor | None, str]] = [
+            (ratio, R, T, None, None, "") for R, T, ratio in EXACT_STEPS
+        ]
+        exact_steps += [
             (ratio, R, T, ctx, lists, f", {ops} keys at {list(ctx)}")
             for (ratio, R, T, ctx, ops), lists in zip(EXACT_KEY_STEPS, key_lists)
         ]
-        for ratio, R, T, ctx, lists, keys in steps:
+        for ratio, R, T, ctx, lists, keys in exact_steps:
             s, ws = layers(ratio, R, T, ctx, lists)
             M = s["M"]
             b = MonoBuild(M, tp, ratio, ug_groups=runner.ug_of(M))
@@ -1441,7 +1443,6 @@ def _check_largestep_hook(rank: int, tp: int, device, rows: int, image: bool) ->
     below LS_BLOCK_RTOL. The block quantizes x and the intermediate to MXFP8 (as the
     mono decode layer does), stock keeps them in bf16, so the block is further
     from the float64 reference than stock by design; both errors are printed."""
-    from tests.kernels.models.amd import dsv41_largestep_reference as R
     from sonar.config import set_current_sonar_config
     from sonar.distributed import tensor_model_parallel_all_reduce
     from sonar.engine.arg_utils import EngineArgs
@@ -1451,6 +1452,7 @@ def _check_largestep_hook(rank: int, tp: int, device, rows: int, image: bool) ->
     from sonar.models.deepseek_v41.amd.largestep.moe import LargeStepHook
     from sonar.models.deepseek_v41.amd.model import DeepseekV4MoE
     from sonar.utils.torch_utils import set_default_torch_dtype
+    from tests.kernels.models.amd import dsv41_largestep_reference as R
 
     vc = EngineArgs(
         model=MODEL,
@@ -1585,7 +1587,9 @@ MK_CASES = [
 MK_REPEATS = int(os.environ.get("DSV41_MARKOV_REPEATS", "3"))
 
 
-def _markov_inputs(rows: int, temps, g, device):
+def _markov_inputs(
+    rows: int, temps, g, device
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """One draft step's inputs, the same on every rank (one generator)."""
     n = rows * MK_STEPS
     base = (torch.randn(n, MK_VOCAB, generator=g, device=device) * 2).bfloat16()

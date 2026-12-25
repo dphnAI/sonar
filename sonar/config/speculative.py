@@ -523,10 +523,10 @@ class SpeculativeConfig:
     """Deprecated and has no effect. DFlash and DSpark always draft in
     parallel, and no other method supports it."""
 
-    # required configuration params passed from engine
-    target_model_config: SkipValidation[ModelConfig] = None
+    # The engine supplies these when it resolves the speculative config.
+    target_model_config: SkipValidation[ModelConfig] = None  # type: ignore[assignment]
     """The configuration of the target model."""
-    target_parallel_config: SkipValidation[ParallelConfig] = None
+    target_parallel_config: SkipValidation[ParallelConfig] = None  # type: ignore[assignment]
     """The parallel configuration for the target model."""
 
     # dynamic speculative decoding control
@@ -538,9 +538,9 @@ class SpeculativeConfig:
     """
 
     # params generated in the post-init stage
-    draft_model_config: SkipValidation[ModelConfig] = None
+    draft_model_config: SkipValidation[ModelConfig] = None  # type: ignore[assignment]
     """The configuration of the draft model initialized internal."""
-    draft_parallel_config: SkipValidation[ParallelConfig] = None
+    draft_parallel_config: SkipValidation[ParallelConfig] = None  # type: ignore[assignment]
     """The parallel configuration for the draft model initialized internal."""
 
     # Suffix decoding configuration
@@ -1840,7 +1840,8 @@ class SpeculativeConfig:
         if not isinstance(value, str):
             return value
         aliases = {"fp8": "fp8_per_channel", "nvfp4": "nvfp4_weight_only"}
-        return QuantizationConfigArgs(lm_head=aliases.get(value, value)).lm_head
+        raw: dict[str, Any] = {"lm_head": aliases.get(value, value)}
+        return QuantizationConfigArgs(**raw).lm_head
 
     @field_validator("attention_backend", mode="before")
     @classmethod

@@ -13,9 +13,9 @@ from pathlib import Path
 import pytest
 import torch
 
+from sonar.platforms import current_platform
 from tests.kernels.quantization.nvfp4_utils import break_fp4_bytes
 from tests.models.utils import check_logprobs_close
-from sonar.platforms import current_platform
 
 # End to end: a tiny Nemotron-H whose Mamba2 layers store in_proj per slice:
 # - layer 0: z in BF16, non-adjacent x and C in FP8 (two weight scales,
@@ -71,7 +71,8 @@ def _three_format_checkpoints(src: Path, split: Path, fused: Path) -> None:
     shutil.copytree(src, fused)
     tensors = load_file(src / "model.safetensors")
     generator = torch.Generator().manual_seed(0)
-    split_tensors, fused_tensors, layers = dict(tensors), dict(tensors), {}
+    split_tensors, fused_tensors = dict(tensors), dict(tensors)
+    layers: dict[str, dict[str, str | int]] = {}
     for idx, key in enumerate(sorted(k for k in tensors if k.endswith(".mixer.in_proj.weight"))):
         mixer = key.removesuffix(".in_proj.weight")
         z = split_tensors.pop(key).split(list(E2E_SIZES.values()))[0]

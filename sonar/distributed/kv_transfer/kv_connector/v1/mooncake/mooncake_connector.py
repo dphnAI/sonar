@@ -3447,7 +3447,7 @@ class MooncakeConnectorWorker:
                 )
             )
 
-        chunks = []
+        chunks: list[_Descriptors] = []
         for (split, src, dst), copies in batches.items():
             ids = _physical_block_pair(list(src), list(dst), split)
             chunks.extend(_descriptors(copies, *ids))

@@ -68,16 +68,16 @@ def gdn_forward(
     checkpoint_args: list[torch.Tensor | None] = [None, None]
 
     if md.spec_sequence_masks is not None:
-        rows = md.num_spec_decodes
+        spec_rows = md.num_spec_decodes
         mixed = md.num_prefills > 0 or md.num_decodes > 0
         assert md.spec_state_indices_tensor is not None
         assert md.num_accepted_tokens is not None
         assert md.spec_query_start_loc is not None
         spec_args = [
             md.spec_token_indx if mixed else None,
-            md.spec_state_indices_tensor[:rows].to(torch.int32),
-            md.num_accepted_tokens[:rows].to(torch.int32),
-            md.spec_query_start_loc[: rows + 1],
+            md.spec_state_indices_tensor[:spec_rows].to(torch.int32),
+            md.num_accepted_tokens[:spec_rows].to(torch.int32),
+            md.spec_query_start_loc[: spec_rows + 1],
         ]
         if mixed and md.non_spec_token_indx is not None:
             prefill_indices = md.non_spec_token_indx

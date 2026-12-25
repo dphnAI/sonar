@@ -246,13 +246,11 @@ def parse_chat_message_content_mm_part(
             return "image_url", image_url
         if "image_pil" in part:
             # "image_pil" could be None if UUID is provided.
-            image_params = cast(CustomChatCompletionContentPILImageParam, part)
-            image_pil = image_params.get("image_pil", None)
+            image_pil = _PILImageParser(part).get("image_pil", None)
             return "image_pil", image_pil
         if "image_embeds" in part:
             # "image_embeds" could be None if UUID is provided.
-            image_params = cast(ChatCompletionContentPartImageEmbedsParam, part)
-            image_embeds = image_params.get("image_embeds", None)
+            image_embeds = _ImageEmbedsParser(part).get("image_embeds", None)
             return "image_embeds", image_embeds
         if "audio_embeds" in part and part_type != "video_embeds":
             # "audio_embeds" could be None if UUID is provided.
@@ -356,7 +354,7 @@ def parse_chat_message_content_parts(
     mm_processor_kwargs: dict[str, Any] | None = None,
     multimodal_content_part_separator="\n",
 ) -> list[ConversationMessage]:
-    content = list[ContentPart]()
+    content: list[str | dict[str, str]] = []
 
     mm_parser = mm_tracker.create_parser(mm_processor_kwargs=mm_processor_kwargs)
 
@@ -373,7 +371,7 @@ def parse_chat_message_content_parts(
 
     if wrap_dicts:
         # Parsing wraps images and texts as interleaved dictionaries
-        return [ConversationMessage(role=role, content=content)]
+        return [ConversationMessage(role=role, content=cast(list[dict[str, str]], content))]
     texts = cast(list[str], content)
     mm_placeholder_storage = mm_parser.mm_placeholder_storage()
     if mm_placeholder_storage:
@@ -413,7 +411,7 @@ def parse_chat_message_content_part(
     mm_tracker: BaseMultiModalItemTracker,
     wrap_dicts: bool,
     interleave_strings: bool,
-) -> ContentPart | None:
+) -> str | dict[str, str] | None:
     """Parses a single part of a conversation. If wrap_dicts is True,
     structured dictionary pieces for texts and images will be
     wrapped in dictionaries, i.e., {"type": "text", "text", ...} and

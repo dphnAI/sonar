@@ -73,7 +73,7 @@ from sonar.v1.metrics.utils import create_metric_per_engine
 from sonar.v1.request import Request
 
 HF3FS_AVAILABLE = True
-Hf3fsClient = None
+Hf3fsClient: "type[_RealClient] | type[_MockClient]"
 try:
     from hf3fs_fuse.io import deregister_fd  # noqa: F401
 
@@ -610,7 +610,6 @@ class HF3FSKVConnector(KVConnectorBase_V1):
         try:
             # Initialize HF3FS clients
             self._ac = AtomicCounter(self._numjobs)
-            assert Hf3fsClient is not None
             self._clients = [
                 Hf3fsClient(
                     path=file_path,

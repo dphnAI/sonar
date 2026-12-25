@@ -2204,7 +2204,7 @@ class MooncakeStoreWorker:
                     for tp_rank in range(self.tp_size)
                     for pcp_rank in range(self.pcp_size)
                 ]
-                dcp_ranks = {}
+                dcp_ranks: dict[int, int] = {}
                 for start in range(0, len(rank_order), self.dcp_size):
                     group_ranks = sorted(rank_order[start : start + self.dcp_size])
                     dcp_ranks.update((rank, dcp_rank) for dcp_rank, rank in enumerate(group_ranks))

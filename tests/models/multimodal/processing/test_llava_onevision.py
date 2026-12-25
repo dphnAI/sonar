@@ -13,6 +13,7 @@ from pqdm.threads import pqdm
 from sonar import envs
 from sonar.exceptions import SonarValidationError
 from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
+from sonar.model_executor.models.llava_onevision import LlavaOnevisionProcessingInfo
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.parse import ImageSize
 from sonar.multimodal.processing import BaseMultiModalProcessor
@@ -23,12 +24,11 @@ from ...utils import build_model_context
 
 
 def _validate_image_max_tokens_one(
-    processor: BaseMultiModalProcessor,
+    info: LlavaOnevisionProcessingInfo,
     max_tokens: int,
     failed_size_excs: list[tuple[ImageSize, Exception]],
     image_size: ImageSize,
 ) -> None:
-    info = processor.info
     feature_size = info.get_num_image_tokens(image_width=image_size.width, image_height=image_size.height)
 
     try:
@@ -55,6 +55,7 @@ def test_processor_max_tokens(model_id):
     )
 
     info = processor.info
+    assert isinstance(info, LlavaOnevisionProcessingInfo)
 
     seen_aspect_ratios = set[float]()
     image_sizes = list[ImageSize]()
@@ -72,7 +73,7 @@ def test_processor_max_tokens(model_id):
 
     validate_one = partial(
         _validate_image_max_tokens_one,
-        processor,
+        info,
         info.get_max_image_tokens(),
         failed_size_excs,
     )

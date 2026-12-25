@@ -4,7 +4,7 @@
 
 import importlib.util
 from collections.abc import Callable, Iterable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import nn
@@ -410,8 +410,9 @@ class ZayaForCausalLM(nn.Module, HasInnerState, IsHybrid):
         cca: ShortConvAttentionMetadata | None = None
         attn: FlashAttentionMetadata | None = None
         if isinstance(attn_metadata, dict):
-            cca = attn_metadata.get(layer.qkv_proj.prefix)  # ty: ignore[invalid-assignment]
-            attn = attn_metadata.get(layer.attn.layer_name)  # ty: ignore[invalid-assignment]
+            # The context stores metadata for both backends under their layer names.
+            cca = cast("ShortConvAttentionMetadata | None", attn_metadata.get(layer.qkv_proj.prefix))
+            attn = cast("FlashAttentionMetadata | None", attn_metadata.get(layer.attn.layer_name))
         canvas.active = cca is not None and attn is not None
         if attn_metadata is None:
             # Profile run: size activations and workspaces for the largest

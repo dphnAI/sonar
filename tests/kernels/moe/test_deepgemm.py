@@ -164,8 +164,11 @@ def test_generic_activation_preserves_scale_oracle(monkeypatch, fp4, scale_forma
     fmt = DeepGemmQuantScaleFMT[scale_format]
     monkeypatch.setattr(DeepGemmQuantScaleFMT, "_oracle_cache", fmt, raising=False)
     monkeypatch.setattr(fp8_utils, "is_deep_gemm_e8m0_used", lambda: True)
-    experts_cls = DeepGemmFP4Experts if fp4 else DeepGemmExperts
-    experts = object.__new__(experts_cls)
+    experts: DeepGemmFP4Experts | DeepGemmExperts
+    if fp4:
+        experts = object.__new__(DeepGemmFP4Experts)
+    else:
+        experts = object.__new__(DeepGemmExperts)
     experts.quant_config = SimpleNamespace(block_shape=[128, 128])
     experts.activation_config = None
     x = torch.randn((32, 512), device="cuda", dtype=torch.bfloat16)

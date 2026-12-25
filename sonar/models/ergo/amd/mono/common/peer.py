@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ctypes
 import functools
+from typing import cast
 
 import torch
 import torch.distributed as dist
@@ -86,7 +87,8 @@ def _alloc_uncached(nbytes: int) -> int:
         "hipExtMallocWithFlags",
     )
     _check(hip_runtime().hipMemset(ptr, 0, size), "hipMemset")
-    return int(ptr.value)  # ty: ignore[invalid-argument-type]
+    # A successful HIP allocation of a nonempty peer buffer sets the pointer.
+    return cast(int, ptr.value)
 
 
 def _handle(ptr: int) -> bytes:
@@ -106,7 +108,7 @@ def _open(handle: bytes) -> int:
         hip_runtime().hipIpcOpenMemHandle(ctypes.byref(out), h, _IPC_MEM_LAZY_ENABLE_PEER_ACCESS),
         "hipIpcOpenMemHandle",
     )
-    return int(out.value)  # ty: ignore[invalid-argument-type]
+    return cast(int, out.value)  # hipIpcOpenMemHandle succeeded.
 
 
 class _DeviceBytes:

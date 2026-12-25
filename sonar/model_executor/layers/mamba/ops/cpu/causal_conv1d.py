@@ -58,9 +58,10 @@ def causal_conv1d_fn_cpu(
     has_initial_state: torch.Tensor | None = None,
     activation: str | None = "silu",
     pad_slot_id: int = PAD_SLOT_ID,
-    **kwargs,
+    *,
+    num_accepted_tokens: torch.Tensor | None = None,
 ) -> torch.Tensor:
-    """CPU implementation for causal_conv1d_fwd."""
+    """CPU implementation for prefill and packed speculative updates."""
     if isinstance(activation, bool) and activation:
         activation = "silu"
     elif isinstance(activation, bool):
@@ -90,7 +91,10 @@ def causal_conv1d_fn_cpu(
 
         seq_x = x[:, bos:eos].unsqueeze(0)
 
-        if has_initial_state is not None and bool(has_initial_state[seq_idx].item()):
+        if num_accepted_tokens is not None:
+            offset = int(num_accepted_tokens[seq_idx]) - 1
+            initial_state = conv_states[slot, :, offset : offset + state_len].unsqueeze(0)
+        elif has_initial_state is not None and bool(has_initial_state[seq_idx].item()):
             initial_state = conv_states[slot, :, :state_len].unsqueeze(0)
         else:
             initial_state = torch.zeros(
@@ -115,7 +119,10 @@ def causal_conv1d_fn_cpu(
             seq_out = F.silu(seq_out)
 
         out[:, bos:eos] = seq_out.squeeze(0)
-        conv_states[slot, :, :state_len].copy_(conv_input[..., -state_len:].squeeze(0))
+        # Speculative decode advances by one and keeps the draft window so
+        # the next step can select its history at num_accepted_tokens - 1.
+        next_state = conv_input[0, :, 1:] if num_accepted_tokens is not None else conv_input[0, :, -state_len:]
+        conv_states[slot, :, : next_state.size(-1)].copy_(next_state)
 
     return out.to(original_x_dtype)
 
@@ -162,7 +169,9 @@ def causal_conv1d_fn_cpu_dispatch(
     has_initial_state: torch.Tensor | None = None,
     activation: str | None = "silu",
     pad_slot_id: int = PAD_SLOT_ID,
-    **kwargs,
+    null_block_id: int = NULL_BLOCK_ID,
+    metadata=None,
+    validate_data=False,
 ) -> torch.Tensor:
     """causal_conv1d_fn_cpu, using the conv.cpp kernel when it applies."""
     if isinstance(activation, bool):
@@ -201,7 +210,6 @@ def causal_conv1d_fn_cpu_dispatch(
         has_initial_state,
         activation,
         pad_slot_id,
-        **kwargs,
     )
 
 
@@ -212,27 +220,52 @@ def causal_conv1d_update_cpu_dispatch(
     bias: torch.Tensor | None = None,
     activation: bool | str | None = None,
     conv_state_indices: torch.Tensor | None = None,
+    num_accepted_tokens: torch.Tensor | None = None,
     query_start_loc: torch.Tensor | None = None,
-    pad_slot_id: int | None = None,
-    **kwargs,
+    max_query_len: int = -1,
+    null_block_id: int = NULL_BLOCK_ID,
+    validate_data=False,
+    out: torch.Tensor | None = None,
+    enable_pdl: bool = False,
 ) -> torch.Tensor:
     """causal_conv1d_update_cpu, using the conv.cpp kernel when it applies."""
     if isinstance(activation, bool):
         activation = "silu" if activation else None
-    null_slot = pad_slot_id
-    if null_slot is None:
-        null_slot = kwargs.get("null_block_id", NULL_BLOCK_ID)
+    if out is not None:
+        if out.shape != x.shape:
+            raise ValueError(f"`out` shape {tuple(out.shape)} must match `x` shape {tuple(x.shape)}.")
+        if out.dtype != x.dtype or out.device != x.device:
+            raise ValueError("`out` must have the same dtype and device as the input `x`.")
     indices = conv_state_indices
-    if indices is not None and indices.dim() == 2 and indices.size(1) == 1:
+    if indices is not None and indices.dim() == 2:
         indices = indices[:, 0]
-    if (
+    if num_accepted_tokens is not None:
+        # The vector kernel assumes a single token per row and a state
+        # exactly width - 1 long. A speculative cache has extra columns.
+        if query_start_loc is None:
+            seq_len = x.size(2) if x.dim() == 3 else 1
+            query_start_loc = torch.arange(x.size(0) + 1, device=x.device, dtype=torch.int32) * seq_len
+        packed = x.transpose(1, 2).flatten(0, 1) if x.dim() == 3 else x
+        result = causal_conv1d_fn_cpu(
+            packed.t(),
+            weight,
+            bias,
+            conv_state,
+            query_start_loc,
+            cache_indices=indices,
+            activation=activation,
+            pad_slot_id=null_block_id,
+            num_accepted_tokens=num_accepted_tokens,
+        ).t()
+        if x.dim() == 3:
+            result = result.view(x.size(0), x.size(2), x.size(1)).transpose(1, 2)
+    elif (
         x.dim() == 2
-        and kwargs.get("num_accepted_tokens") is None
         and indices is not None
         and indices.dim() == 1
         and _use_cpp_conv(x, weight, bias, conv_state, activation)
     ):
-        return ops.causal_conv1d_update_cpu(
+        result = ops.causal_conv1d_update_cpu(
             x=x.contiguous(),
             conv_states=conv_state,
             weight=_packed_conv_weight(weight),
@@ -240,19 +273,20 @@ def causal_conv1d_update_cpu_dispatch(
             silu_activation=activation is not None,
             conv_state_indices=indices.to(torch.int32).contiguous(),
             is_weight_packed=True,
-            pad_slot_id=null_slot,
+            pad_slot_id=null_block_id,
         )
-    return causal_conv1d_update_cpu(
-        x,
-        conv_state,
-        weight,
-        bias,
-        activation,
-        conv_state_indices,
-        query_start_loc,
-        pad_slot_id,
-        **kwargs,
-    )
+    else:
+        result = causal_conv1d_update_cpu(
+            x,
+            conv_state,
+            weight,
+            bias,
+            activation,
+            indices,
+            query_start_loc,
+            null_block_id,
+        )
+    return result if out is None else out.copy_(result)
 
 
 def causal_conv1d_update_torch(

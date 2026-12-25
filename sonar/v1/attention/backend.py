@@ -723,6 +723,21 @@ class AttentionMetadataBuilder(ABC, Generic[M]):
         raise NotImplementedError
 
 
+if TYPE_CHECKING:
+    # Backend wrappers inherit a concrete builder selected at runtime. Its
+    # constructor and build method implement the abstract builder contract.
+    class _BackendBuilder(AttentionMetadataBuilder[AttentionMetadata]):
+        kv_cache_spec: AttentionSpec
+
+        def __init__(
+            self, kv_cache_spec: AttentionSpec, layer_names: list[str], sonar_config: SonarConfig, device: torch.device
+        ) -> None: ...
+
+        def build(
+            self, common_prefix_len: int, common_attn_metadata: CommonAttentionMetadata, fast_build: bool = False
+        ) -> AttentionMetadata: ...
+
+
 class AttentionLayer(Protocol):
     _q_scale: torch.Tensor
     _k_scale: torch.Tensor

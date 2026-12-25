@@ -214,14 +214,14 @@ class EngineCore:
         self._initialize_effective_attention_block_size()
         self.use_spec_decode = sonar_config.speculative_config is not None
         self.check_for_draft_tokens = self.use_spec_decode or sonar_config.model_config.is_diffusion
-        if self.scheduler.connector is not None:
-            self.model_executor.init_kv_output_aggregator(self.scheduler.connector)
-        if self.scheduler.ec_connector is not None:
+        kv_connector = self.scheduler.get_kv_connector()
+        if kv_connector is not None:
+            self.model_executor.init_kv_output_aggregator(kv_connector)
+        if self.scheduler.get_ec_connector() is not None:
             self.model_executor.init_ec_output_aggregator()
 
         self.mm_receiver_cache = engine_receiver_cache_from_config(sonar_config)
 
-        kv_connector = self.scheduler.get_kv_connector()
         self._set_kv_connector_handshake_metadata()
 
         # Setup batch queue for pipeline parallelism.

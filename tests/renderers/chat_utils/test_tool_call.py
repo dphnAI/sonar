@@ -6,6 +6,7 @@ from types import SimpleNamespace
 from typing import Any, cast
 
 import pytest
+from openai.types.chat import ChatCompletionMessageFunctionToolCallParam
 
 from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
 from sonar.renderers.chat_utils import ConversationMessage
@@ -158,7 +159,7 @@ def test_postprocess_messages_null_arguments_string():
 
 @pytest.mark.parametrize("container_type", [list, tuple, iter])
 def test_parse_chat_messages_does_not_mutate_caller_tool_calls(container_type):
-    raw_calls = [
+    raw_calls: list[ChatCompletionMessageFunctionToolCallParam] = [
         {
             "id": "call_0",
             "type": "function",

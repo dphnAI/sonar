@@ -32,8 +32,7 @@ def detect_hardware() -> GPUHardwareInfo:
     if not torch.cuda.is_available():
         raise RuntimeError("CUDA unavailable in this process; check the NVIDIA driver and GPU visibility")
 
-    # Count CUDA devices explicitly in the NVIDIA backend.
-    device_count = torch.cuda.device_count()  # noqa: TID251
+    device_count = torch.accelerator.device_count()
     if device_count == 0:
         raise RuntimeError("No CUDA devices visible to this process")
 

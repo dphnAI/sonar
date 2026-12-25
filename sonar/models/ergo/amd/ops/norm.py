@@ -174,11 +174,10 @@ class AllReduceBoundary:
         shared_scale: torch.Tensor | None = None,
         next_input: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        args = (branch, residual, post_weight, branch_coef, residual_coef)
-        args += (next_weight, eps, shared, shared_scale)
         if self.comms and step_rows(branch.shape[0], shared is not None):
             from amd_kernels.norm import allreduce_residual_norm_blocker
 
+            args = (branch, residual, post_weight, branch_coef, residual_coef, next_weight, eps, shared, shared_scale)
             comm = self.comms[dbo_current_ubatch_id()]
             reason = allreduce_residual_norm_blocker(comm, *args, next_input=next_input)
             # amd_kernels route `ergo_boundary_attn` / `ergo_boundary_ffn`
@@ -189,7 +188,12 @@ class AllReduceBoundary:
             shared = tensor_model_parallel_all_reduce(shared)
         return residual_norm(
             branch,
-            *args[1:7],
+            residual,
+            post_weight,
+            branch_coef,
+            residual_coef,
+            next_weight,
+            eps,
             shared=shared,
             shared_scale=shared_scale,
             next_input=next_input,

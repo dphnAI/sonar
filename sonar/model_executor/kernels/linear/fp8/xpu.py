@@ -3,9 +3,11 @@
 
 import math
 from collections.abc import Sequence
+from typing import ClassVar
 
 import torch
 
+from sonar.config.kernel import LinearBackend
 from sonar.model_executor.layers.quantization.utils.quant_utils import (
     QuantKey,
     kFp8DynamicTensorSym,
@@ -195,7 +197,7 @@ class XPUW8A16Fp8LinearKernel(Fp8LinearKernel):
 
 
 class XPUFp8BlockLinearKernel(Fp8BlockLinearKernel):
-    backend = "xpu"
+    backend: ClassVar[LinearBackend] = "xpu"
 
     @classmethod
     def is_supported(cls, compute_capability: int | None = None) -> tuple[bool, str | None]:

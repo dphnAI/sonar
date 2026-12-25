@@ -296,7 +296,7 @@ def test_all_ranks_lookup_answers_each_key_alone(tmp_path):
     """In one batch, each key hits only on its own complete set of files, here
     at TP=2 with one key missing _r0 and another missing _r1."""
     root = str(tmp_path)
-    mapped = []
+    mapped: list[tuple[OffloadKey, int]] = []
 
     class RecordingFileMapper(FileMapper):
         def get_file_names(self, keys, rank):

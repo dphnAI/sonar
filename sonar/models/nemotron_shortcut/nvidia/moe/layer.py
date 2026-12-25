@@ -9,7 +9,7 @@ a different tensor from the routed input.
 """
 
 from collections.abc import Iterable, Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, cast
 
 import torch
 from torch import nn
@@ -227,7 +227,7 @@ class NemotronShortcutMoE(nn.Module):
     @property
     def runner(self) -> NemotronShortcutMoERunner:
         # LoRA wraps the runner in a layer that only forwards `forward`.
-        return getattr(self.experts, "base_layer", self.experts)
+        return cast(NemotronShortcutMoERunner, getattr(self.experts, "base_layer", self.experts))
 
     def begin_staged(
         self,

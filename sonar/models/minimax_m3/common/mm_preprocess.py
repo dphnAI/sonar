@@ -417,17 +417,12 @@ class MiniMaxM3VLMultiModalProcessor(BaseMultiModalProcessor[MiniMaxM3VLProcessi
             # divide by zero here; NaN/inf fps would render garbage labels. The
             # HF processor emits no timestamps in these cases either, so skip
             # them to keep the two paths aligned.
-            has_timestamps = (
-                fps is not None
-                and math.isfinite(fps)
-                and fps > 0
-                and frames_indices is not None
-                and len(frames_indices) > 0
-            )
+            if fps is None or not math.isfinite(fps) or fps <= 0 or frames_indices is None or len(frames_indices) == 0:
+                frames_indices = None
 
             full: list[int] = []
             for frame_idx in range(T):
-                if has_timestamps:
+                if frames_indices is not None:
                     idx = min(frame_idx * temporal_patch_size, len(frames_indices) - 1)
                     ts = frames_indices[idx] / fps
                     full += tokenizer.encode(f"]<]{ts:.1f} seconds[>[", add_special_tokens=False)

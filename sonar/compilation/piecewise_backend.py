@@ -78,8 +78,7 @@ def create_concrete_args(graph: fx.GraphModule, size: int) -> list[Any]:
 @dataclasses.dataclass(slots=True)
 class RangeEntry:
     compile_range: Range
-    compiled: bool = False
-    runnable: Callable[..., Any] = None
+    runnable: Callable[..., Any] | None = None
 
 
 class PiecewiseBackend:
@@ -221,7 +220,7 @@ class PiecewiseBackend:
         out = {}
 
         for range_key, entry in self.range_entries.items():
-            if not entry.compiled:
+            if entry.runnable is None:
                 logger.debug(
                     "entry with range %s not compiled, so cannot get its bytes",
                     range_key,
@@ -241,7 +240,7 @@ class PiecewiseBackend:
         )
 
         for range_entry in self.range_entries.values():
-            if range_entry.compiled:
+            if range_entry.runnable is not None:
                 continue
 
             self._log_compile_start(range_entry.compile_range)
@@ -261,8 +260,6 @@ class PiecewiseBackend:
                 num_graphs=self.total_piecewise_compiles,
                 is_encoder=self.sonar_backend.is_encoder,
             )
-
-            range_entry.compiled = True
 
     @dynamo_timed("sonar_log_compile_start_torch_trace_only")
     def _log_compile_start(self, compile_range: Range):
@@ -313,7 +310,7 @@ class PiecewiseBackend:
             "load_all_ranges should only be called when compiled_runnables is set (warm start / cache loading path)."
         )
         for range_entry in self.range_entries.values():
-            if range_entry.compiled:
+            if range_entry.runnable is not None:
                 continue
             key = str(range_entry.compile_range)
             assert key in self.compiled_runnables, (
@@ -321,7 +318,6 @@ class PiecewiseBackend:
                 f"Available keys: {list(self.compiled_runnables.keys())}"
             )
             range_entry.runnable = self.get_compiled_graph_wrapper(self.compiled_runnables[key])
-            range_entry.compiled = True
 
     def _find_range_for_shape(self, runtime_shape: int) -> RangeEntry | None:
         # First we try to find the range entry for the concrete compile size
@@ -339,14 +335,14 @@ class PiecewiseBackend:
             assert range_entry is not None, f"Shape: {runtime_shape} out of considered ranges: {self.compile_ranges}"
         else:
             # All inputs have static shapes; use the only compiled range_entry
-            compiled_entries = [re for re in self.range_entries.values() if re.compiled]
+            compiled_entries = [entry for entry in self.range_entries.values() if entry.runnable is not None]
             assert len(compiled_entries) == 1, (
                 f"Expected exactly one compiled range_entry for static shape "
                 f"compilation, but found {len(compiled_entries)}"
             )
             range_entry = compiled_entries[0]
 
-        assert range_entry.compiled, (
+        assert range_entry.runnable is not None, (
             "All ranges should be compiled or loaded up front in "
             "PiecewiseBackend.__init__. "
             f"range_entry={range_entry.compile_range}"
