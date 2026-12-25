@@ -256,7 +256,7 @@ class LoRAModel:
             skip_prefixes: List of module name prefixes to skip during loading.
                 Models can define this to skip modules not used in inference
                 (e.g., MTP layers). Format: ["mtp."]
-            moe_ep_spec: When 2D FusedMoEFactory LoRA modules are present with
+            moe_ep_spec: When 2D MoERunner LoRA modules are present with
                 expert parallelism enabled, the local range of expert IDs
                 shared across all MoE layers. Non-local
                 expert weights are skipped at read time instead of being

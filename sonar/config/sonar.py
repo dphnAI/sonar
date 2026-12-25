@@ -40,6 +40,7 @@ from .compilation import (
 )
 from .device import DeviceConfig
 from .diffusion import DiffusionConfig
+from .dphn import DphnNetworkConfig
 from .ec_events import ECEventsConfig
 from .ec_manager_config import EncoderCacheManagerConfig
 from .ec_transfer import ECTransferConfig
@@ -3631,7 +3632,7 @@ class SonarConfig:
             if self.cache_config.enable_prefix_caching:
                 logger.warning(
                     "Disabling prefix caching for model without KV cache: "
-                    "there are no blocks to share (see sonar-project/sonar#55049)."
+                    "there are no blocks to share (see vllm-project/vllm#55049)."
                 )
                 self.cache_config.enable_prefix_caching = False
 

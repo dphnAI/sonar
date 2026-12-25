@@ -12,8 +12,8 @@ import torch
 
 from sonar.model_executor.warmup.jit_warmup import WarmupIntRange, zip_inputs
 from sonar.model_executor.warmup.jit_warmup_tilelang_helper import (
-    SonarTileLangJitKernel,
     TileLangLaunchSpec,
+    SonarTileLangJitKernel,
     kernel_launcher,
     make_tilelang_warmup_tensor,
 )
@@ -543,6 +543,7 @@ def mhc_pre_big_fuse_broadcast_with_norm_tilelang(
 
         for i_split in T.serial(n_splits):
             rms[0] += gemm_out_sqrsum[i_split, i]
+        # rms scale
         rms[0] = T.rsqrt(rms[0] / hidden_size + rms_eps)
         for j in T.Parallel(hc_mult3):
             mixes[j] = 0

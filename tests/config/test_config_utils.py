@@ -14,7 +14,6 @@ import pytest
 from pydantic import TypeAdapter, ValidationError
 from transformers import LlamaConfig
 
-from tests.config_utils import create_test_model_config, create_test_sonar_config
 from sonar.config import (
     CacheConfig,
     CompilationConfig,
@@ -40,6 +39,7 @@ from sonar.config.utils import (
 )
 from sonar.engine.arg_utils import get_kwargs
 from sonar.transformers_utils.repo_utils import hf_api
+from tests.config_utils import create_test_model_config, create_test_sonar_config
 
 # Helpers
 

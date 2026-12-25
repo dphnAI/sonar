@@ -7,6 +7,7 @@ import torch
 from sonar.config import SonarConfig, set_current_sonar_config
 from sonar.logger import init_logger
 from sonar.platforms import current_platform
+from sonar.profiler.wrapper import TorchProfilerWrapper
 from sonar.utils.gc_utils import freeze_gc_heap
 from sonar.utils.mem_utils import MemorySnapshot, format_gib
 from sonar.utils.torch_utils import set_random_seed

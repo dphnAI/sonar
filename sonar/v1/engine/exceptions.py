@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 from typing import Any
 
-from sonar.exceptions import SONARServerError
+from sonar.exceptions import SonarServerError
 
 
 class EngineGenerateError(SonarServerError):
@@ -28,7 +28,7 @@ class EngineDeadError(SonarServerError):
         self.__suppress_context__ = suppress_context
 
 
-class EngineUnhealthyError(SONARServerError):
+class EngineUnhealthyError(SonarServerError):
     """Raised when the engine is alive but not ready to serve traffic.
 
     Args:

@@ -7,8 +7,8 @@ import subprocess
 
 import pytest
 
-from tests.utils import RemoteOpenAIServer
 from sonar.platforms import current_platform
+from tests.utils import RemoteOpenAIServer
 
 pytestmark = [pytest.mark.cpu_model, pytest.mark.skip_global_cleanup]
 

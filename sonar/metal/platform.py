@@ -231,7 +231,6 @@ class MetalPlatform(Platform):
 
         if model_config is not None and model_config.is_hybrid and sonar_config.cache_config.enable_prefix_caching:
             sonar_config.cache_config.enable_prefix_caching = False
-            sonar_config.cache_config.mamba_cache_mode = "none"
             sonar_config.cache_config.mamba_block_size = None
             logger.warning(
                 "Metal hybrid models do not support prefix caching of recurrent state; disabling prefix caching."

@@ -480,7 +480,7 @@ class ParallelConfig:
     - Otherwise, use `mp`.
 
     Note:
-        [TPU](https://docs.vllm.ai/projects/tpu/en/latest/) platform only supports Ray
+        [TPU](https://sonar.dphn.ai/projects/tpu/en/latest/) platform only supports Ray
         for distributed inference.
     """
 

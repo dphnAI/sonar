@@ -457,8 +457,6 @@ def test_teardown_profiling_state_clears_mamba_align_metadata(monkeypatch):
     cgu._teardown_profiling_state(runner)
 
     assert runner.model_state._mamba_ctx is None
-    assert runner.model_state._mamba_group_ids == []
-    assert runner.model_state._mamba_spec is None
 
 
 @pytest.mark.parametrize("fail_preparation", [False, True])

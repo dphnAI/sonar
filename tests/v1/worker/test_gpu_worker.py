@@ -10,7 +10,6 @@ from unittest.mock import MagicMock, Mock, patch
 import pytest
 import torch
 
-from tests.utils import create_new_process_for_each_test
 from sonar import LLM
 from sonar.model_executor.model_loader.default_loader import DefaultModelLoader
 from sonar.platforms import current_platform

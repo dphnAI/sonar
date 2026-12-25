@@ -31,11 +31,6 @@ import pytest
 import regex as re
 import torch
 
-from tests.utils import (
-    RemoteOpenAIServer,
-    create_new_process_for_each_test,
-    wait_for_gpu_memory_to_clear,
-)
 from sonar import SamplingParams
 from sonar.assets.image import ImageAsset
 from sonar.platforms import current_platform
@@ -44,12 +39,48 @@ from sonar.preload.warmup_cache.flashinfer_autotune import FlashInferWarmupCache
 from sonar.utils.flashinfer import has_flashinfer
 from sonar.utils.import_utils import has_mooncake
 from sonar.utils.network_utils import get_open_port
-from tests.utils import create_new_process_for_each_test
-
-pytestmark = pytest.mark.skipif(
-    not current_platform.is_cuda_alike(),
-    reason="Weight cache IPC sharing requires CUDA or ROCm",
+from tests.utils import (
+    RemoteOpenAIServer,
+    create_new_process_for_each_test,
+    wait_for_gpu_memory_to_clear,
 )
+
+
+@pytest.fixture(autouse=True)
+def require_weight_cache_accelerator(request):
+    if request.node.get_closest_marker("cpu_test") is None and not current_platform.is_cuda_alike():
+        pytest.skip("Weight cache IPC sharing requires CUDA or ROCm")
+
+
+@pytest.mark.cpu_test
+@pytest.mark.parametrize("fill_on_reload", [False, True])
+def test_manifest_restores_reload_fill_flag_and_parameter_alias(fill_on_reload):
+    from sonar.model_executor.model_loader.utils import _register_processed_tensors
+    from sonar.preload.weight_seed.utils import (
+        build_manifest,
+        rebuild_tensors,
+    )
+
+    source = torch.nn.Parameter(torch.arange(6, dtype=torch.float32).reshape(2, 3))
+    if fill_on_reload:
+        source.fill_on_reload = True
+    manifest, _ = build_manifest({"canonical.weight": source}, {"canonical.weight": "param"})
+    # Transport serializes metadata and reconstructs tensors without Python attrs.
+    manifest = json.loads(json.dumps(manifest))
+    assert manifest["tensors"]["canonical.weight"]["fill_on_reload"] is fill_on_reload
+    tensors = rebuild_tensors(manifest, [source.detach().view(torch.uint8).reshape(-1).clone()])
+    assert not hasattr(tensors["canonical.weight"], "fill_on_reload")
+
+    model = torch.nn.Module()
+    model.canonical = torch.nn.Linear(3, 2, bias=False, device="meta")
+    model.alias = torch.nn.Linear(3, 2, bias=False, device="meta")
+    _register_processed_tensors(model, tensors, manifest, {"alias.weight": "canonical.weight"})
+
+    assert model.alias.weight is model.canonical.weight
+    assert isinstance(model.canonical.weight, torch.nn.Parameter)
+    assert getattr(model.canonical.weight, "fill_on_reload", False) is fill_on_reload
+    assert getattr(model.alias.weight, "fill_on_reload", False) is fill_on_reload
+    torch.testing.assert_close(model.canonical.weight, source)
 
 
 def _state_for_model(model, backend_name):
@@ -814,7 +845,7 @@ def test_ipc_cache_cold_start_and_warm_restart(sonar_runner, case: ModelCase, tm
 
     All runs must produce outputs identical to a default-loader baseline. The
     warm runs disable the disk fallback, so they only pass if the weights
-    really came from the daemon — for the MTP case, both the target's and the
+    really came from the daemon - for the MTP case, both the target's and the
     draft's daemon groups.
 
     Cases with `check_flashinfer_cache` additionally cover in-daemon

@@ -5,14 +5,6 @@
 import pytest
 import torch
 
-from tests.utils import set_random_seed, spawn_new_process_for_each_test
-from tests.v1.attention.utils import (
-    BatchSpec,
-    create_common_attn_metadata,
-    create_standard_kv_cache_spec,
-    create_sonar_config,
-    registered_attention_layers,
-)
 from sonar.config import AttentionConfig
 from sonar.model_executor.layers.attention import Attention
 from sonar.v1.attention.backend import AttentionType
@@ -22,12 +14,13 @@ from sonar.v1.attention.backends.flex_attention import (
     create_block_mask_compiled,
     physical_to_logical_mapping,
 )
-from tests.utils import set_random_seed
+from tests.utils import set_random_seed, spawn_new_process_for_each_test
 from tests.v1.attention.utils import (
     BatchSpec,
     create_common_attn_metadata,
     create_sonar_config,
     create_standard_kv_cache_spec,
+    registered_attention_layers,
 )
 
 from ..models.utils import check_embeddings_close, check_logprobs_close

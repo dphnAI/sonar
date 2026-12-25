@@ -19,7 +19,7 @@ from sonar.config.profiler import (
 from sonar.distributed import stateless_destroy_torch_distributed_process_group
 from sonar.distributed.parallel_state import get_dp_group
 from sonar.engine.arg_utils import EngineArgs
-from sonar.exceptions import ProfilerAlreadyActiveError, SONARValidationError
+from sonar.exceptions import ProfilerAlreadyActiveError, SonarValidationError
 from sonar.inputs import EngineInput, PromptType
 from sonar.logger import configure_logging_if_needed, init_logger
 from sonar.lora.dp_manager import resolve_dp_lora_mode
@@ -287,7 +287,7 @@ class LLMEngine:
         if lora_config is not None and request.sampling_params is not None:
             try:
                 lora_config.validate_prompt_logprobs(request.sampling_params)
-            except SONARValidationError:
+            except SonarValidationError:
                 if request.mm_features:
                     self.renderer.queue_mm_cache_invalidations([f.mm_hash or f.identifier for f in request.mm_features])
                 raise
@@ -496,7 +496,7 @@ class LLMEngine:
         adapter = (lora_request.lora_name, lora_request.lora_path)
         known = self._lora_adapters.get(lora_request.lora_int_id)
         if known is not None and known != adapter and not lora_request.load_inplace:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"lora_int_id {lora_request.lora_int_id} is already used by "
                 f"adapter '{known[0]}' from '{known[1]}', so it can't be used "
                 f"for '{adapter[0]}' from '{adapter[1]}'. Give each adapter its "

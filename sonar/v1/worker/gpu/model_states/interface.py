@@ -264,12 +264,6 @@ class ModelState(ABC):
         `update_draft_decode_metadata`."""
         return False
 
-    def prepare_draft_inputs(self, shared: dict[str, Any], groups: list[dict[str, Any]]) -> bool:
-        """Run `prepare_dflash_inputs(**shared, **group)` for every group of
-        the DFlash draft's KV cache. False, with nothing done, to leave it to
-        the speculator."""
-        return False
-
     def custom_sampler(self, sampler: Any) -> tuple[Any, Any] | None:
         """Wrap or replace the default sampler.
 

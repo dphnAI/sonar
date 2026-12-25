@@ -6,6 +6,8 @@ pynvml. However, it should not initialize cuda context.
 
 from __future__ import annotations
 
+import ctypes
+import ctypes.util
 import os
 import platform
 from collections.abc import Callable
@@ -18,7 +20,24 @@ from torch.distributed import PrefixStore, ProcessGroup
 from torch.distributed.distributed_c10d import is_nccl_available
 from typing_extensions import ParamSpec
 
-# import custom ops, trigger op registration
+
+def _preload_cuda_driver() -> None:
+    driver = ctypes.util.find_library("cuda")
+    candidates = [driver, "libcuda.so.1"]
+    for candidate in candidates:
+        if not candidate:
+            continue
+        try:
+            ctypes.CDLL(candidate, mode=ctypes.RTLD_GLOBAL)
+            return
+        except OSError:
+            continue
+
+
+_preload_cuda_driver()
+
+# Import custom ops after preloading the CUDA driver so driver symbols such as
+# cuMemAddressFree are globally available during shared library resolution.
 import sonar._C  # noqa
 import sonar.envs as envs
 from sonar.logger import init_logger
@@ -718,12 +737,10 @@ class CudaPlatformBase(Platform):
 
     @classmethod
     def support_deep_gemm(cls) -> bool:
-        """Return whether DeepGEMM is validated on this CUDA architecture.
-
-        Consumer Blackwell (SM12x) is excluded. The available DeepGEMM
-        revisions either lack its kernels or produce incorrect results there.
-        """
-        return cls.is_device_capability(90) or cls.is_device_capability_family(100)
+        """Currently, only Hopper and Blackwell GPUs are supported."""
+        return (
+            cls.is_device_capability(90) or cls.is_device_capability_family(100) or cls.is_device_capability_family(120)
+        )
 
     @classmethod
     @cache

@@ -3,6 +3,7 @@
 import pytest
 from prometheus_client import CollectorRegistry
 
+from sonar.config import SpeculativeConfig
 from sonar.v1.engine import EngineCoreEvent, EngineCoreEventType, EngineCoreOutput, EngineCoreOutputs, FinishReason
 from sonar.v1.metrics.cache_hit_source import CacheHitSource
 from sonar.v1.metrics.iteration_workload import (

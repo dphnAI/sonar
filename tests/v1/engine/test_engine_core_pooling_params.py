@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 
 from sonar.config import PoolerConfig, SonarConfig
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.pooling_params import PoolingParams
 from sonar.v1.engine import EngineCoreRequest
 from sonar.v1.engine.core import EngineCore
@@ -56,10 +56,10 @@ def test_preprocess_resolves_pooler_config_defaults():
 
 
 def test_preprocess_rejects_unsupported_task():
-    with pytest.raises(SONARValidationError, match="Unsupported task: 'embed'"):
+    with pytest.raises(SonarValidationError, match="Unsupported task: 'embed'"):
         _preprocess(_engine_core(("generate",)), PoolingParams(task="embed"))
 
 
 def test_preprocess_rejects_invalid_params():
-    with pytest.raises(SONARValidationError, match="does not support Matryoshka"):
+    with pytest.raises(SonarValidationError, match="does not support Matryoshka"):
         _preprocess(_engine_core(("embed",)), PoolingParams(task="embed", dimensions=4))

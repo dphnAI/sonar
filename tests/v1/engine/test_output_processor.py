@@ -414,7 +414,9 @@ def _validate_logprobs(
                 # logprob token id tensors associated with this
                 # position in the completion. Also break out the
                 # sampled token ranks
-                (ref_pos_logprob_toks, ref_pos_logprob_vals, ref_sampled_token_rank) = ref_logprobs[idx]
+                (ref_pos_logprob_toks, ref_pos_logprob_vals, ref_sampled_token_rank) = (
+                    ref_logprobs[idx]
+                )
                 assert pos_logprob_dict is not None
                 # For each position in the completion sequence,
                 # ensure the actual sampled token is among the
@@ -678,7 +680,9 @@ def test_logprobs_processor(
     num_prompt_logprobs: int | None,
     dummy_test_vectors,
 ):
-    output_processor = OutputProcessor(dummy_test_vectors.tokenizer, collect_stats=False)
+    output_processor = OutputProcessor(
+        dummy_test_vectors.tokenizer, collect_stats=False
+    )
 
     # Make N requests.
     request_id_list = [f"request-{idx}" for idx in range(len(dummy_test_vectors.prompt_strings))]
@@ -729,7 +733,9 @@ def test_logprobs_processor(
             break
 
         # Step the logprobs processor.
-        processed_outputs = output_processor.process_outputs(outputs, packed_logprobs=engine_core.packed_logprobs)
+        processed_outputs = output_processor.process_outputs(
+            outputs, packed_logprobs=engine_core.packed_logprobs
+        )
         request_outputs = processed_outputs.request_outputs
         requests_to_abort = processed_outputs.reqs_to_abort
         assert len(requests_to_abort) == 0
@@ -844,7 +850,9 @@ def test_stop_token(
     eos_token_id = dummy_test_vectors.tokenizer.eos_token_id if is_eos_test else None  # '<|end_of_text|>'
     stop_token_ids = [128009] if not is_eos_test else None  # '<|eot_id|>'
 
-    output_processor = OutputProcessor(dummy_test_vectors.tokenizer, collect_stats=False)
+    output_processor = OutputProcessor(
+        dummy_test_vectors.tokenizer, collect_stats=False
+    )
     # Dummy engine core outputs, with control tokens suffixed to test stops
     suffix_token = [eos_token_id] if is_eos_test else stop_token_ids
     assert suffix_token is not None and isinstance(suffix_token[0], int)
@@ -909,7 +917,9 @@ def test_stop_token(
             break
 
         # Step the Detokenizer.
-        processed_outputs = output_processor.process_outputs(outputs, packed_logprobs=engine_core.packed_logprobs)
+        processed_outputs = output_processor.process_outputs(
+            outputs, packed_logprobs=engine_core.packed_logprobs
+        )
         request_outputs = processed_outputs.request_outputs
         assert len(request_outputs) == 1
         # Stop token does not rely on abort
@@ -958,7 +968,9 @@ def test_stop_string(
     num_sample_logprobs: int | None,
     dummy_test_vectors,
 ):
-    output_processor = OutputProcessor(dummy_test_vectors.tokenizer, collect_stats=False)
+    output_processor = OutputProcessor(
+        dummy_test_vectors.tokenizer, collect_stats=False
+    )
 
     # Make N requests.
     request_id_list = [f"request-{idx}" for idx in range(len(dummy_test_vectors.prompt_strings))]
@@ -1011,7 +1023,9 @@ def test_stop_string(
             break
 
         # Step the Detokenizer.
-        processed_outputs = output_processor.process_outputs(outputs, packed_logprobs=engine_core.packed_logprobs)
+        processed_outputs = output_processor.process_outputs(
+            outputs, packed_logprobs=engine_core.packed_logprobs
+        )
         request_outputs = processed_outputs.request_outputs
         requests_to_abort = processed_outputs.reqs_to_abort
         for request_output in request_outputs:
@@ -1121,8 +1135,15 @@ def test_iteration_stats(dummy_test_vectors):
     # First iteration has 2 prefills.
     outputs = engine_core.get_outputs(num_active)
     iteration_stats = IterationStats()
-    first_outputs = output_processor.process_outputs(outputs, engine_core_timestamp, iteration_stats).request_outputs
-    total_prompt_tokens = sum([len(prompt_tokens) for prompt_tokens in dummy_test_vectors.prompt_tokens[:num_active]])
+    first_outputs = output_processor.process_outputs(
+        outputs, engine_core_timestamp, iteration_stats
+    ).request_outputs
+    total_prompt_tokens = sum(
+        [
+            len(prompt_tokens)
+            for prompt_tokens in dummy_test_vectors.prompt_tokens[:num_active]
+        ]
+    )
 
     assert iteration_stats.num_prompt_tokens == total_prompt_tokens
     assert iteration_stats.num_generation_tokens == num_active
@@ -1253,7 +1274,9 @@ def test_watermark_status_partitions_finished_requests(dummy_test_vectors):
 @pytest.mark.parametrize("collect_stats", [True, False])
 def test_lora_request_tracking(collect_stats: bool, dummy_test_vectors):
     """Test LoRA request lifecycle tracking through waiting -> running -> finished."""
-    output_processor = OutputProcessor(dummy_test_vectors.tokenizer, collect_stats=collect_stats)
+    output_processor = OutputProcessor(
+        dummy_test_vectors.tokenizer, collect_stats=collect_stats
+    )
     engine_core_timestamp = time.monotonic()
 
     # Create LoRA requests
@@ -1297,7 +1320,9 @@ def test_lora_request_tracking(collect_stats: bool, dummy_test_vectors):
         output.events = [EngineCoreEvent.new_event(EngineCoreEventType.QUEUED, engine_core_timestamp)]
 
     iteration_stats = IterationStats() if collect_stats else None
-    output_processor.process_outputs(outputs.outputs, engine_core_timestamp, iteration_stats)
+    output_processor.process_outputs(
+        outputs.outputs, engine_core_timestamp, iteration_stats
+    )
     assert outputs.scheduler_stats is not None
     output_processor.update_scheduler_stats(outputs.scheduler_stats)
 
@@ -1322,7 +1347,9 @@ def test_lora_request_tracking(collect_stats: bool, dummy_test_vectors):
         output.events = [EngineCoreEvent.new_event(EngineCoreEventType.SCHEDULED, engine_core_timestamp)]
 
     iteration_stats = IterationStats() if collect_stats else None
-    output_processor.process_outputs(outputs.outputs, engine_core_timestamp, iteration_stats)
+    output_processor.process_outputs(
+        outputs.outputs, engine_core_timestamp, iteration_stats
+    )
     assert outputs.scheduler_stats is not None
     output_processor.update_scheduler_stats(outputs.scheduler_stats)
 
@@ -1345,7 +1372,9 @@ def test_lora_request_tracking(collect_stats: bool, dummy_test_vectors):
             break
 
     iteration_stats = IterationStats() if collect_stats else None
-    output_processor.process_outputs(outputs.outputs, engine_core_timestamp, iteration_stats)
+    output_processor.process_outputs(
+        outputs.outputs, engine_core_timestamp, iteration_stats
+    )
     assert outputs.scheduler_stats is not None
     output_processor.update_scheduler_stats(outputs.scheduler_stats)
 
@@ -1367,7 +1396,9 @@ def test_lora_request_tracking(collect_stats: bool, dummy_test_vectors):
             break
 
     iteration_stats = IterationStats() if collect_stats else None
-    output_processor.process_outputs(outputs.outputs, engine_core_timestamp, iteration_stats)
+    output_processor.process_outputs(
+        outputs.outputs, engine_core_timestamp, iteration_stats
+    )
     assert outputs.scheduler_stats is not None
     output_processor.update_scheduler_stats(outputs.scheduler_stats)
 
@@ -1388,7 +1419,9 @@ def test_lora_request_tracking(collect_stats: bool, dummy_test_vectors):
             break
 
     iteration_stats = IterationStats() if collect_stats else None
-    output_processor.process_outputs(outputs.outputs, engine_core_timestamp, iteration_stats)
+    output_processor.process_outputs(
+        outputs.outputs, engine_core_timestamp, iteration_stats
+    )
     assert outputs.scheduler_stats is not None
     output_processor.update_scheduler_stats(outputs.scheduler_stats)
 
@@ -1416,7 +1449,9 @@ async def test_request_output_collector():
                         token_ids=[idx],
                         cumulative_logprob=(idx + 1 * 1.0),
                         logprobs=[{"a": idx, "b": idx}],  # type: ignore[dict-item]
-                        routed_experts=(routed_experts if idx == NUM_REQS - 1 else None),
+                        routed_experts=(
+                            routed_experts if idx == NUM_REQS - 1 else None
+                        ),
                         finish_reason="length" if (idx == NUM_REQS - 1) else None,
                     )
                 ],
@@ -2038,7 +2073,9 @@ def test_aux_objects_reach_the_final_output(output_kind: RequestOutputKind):
     )
     output_processor.add_request(request, prompt=None, queue=queue)
     listing = [("p/g/ab", 0, 3), ("p/g/tail-cd", 3, 4)]
-    output_processor.process_outputs([EngineCoreOutput(request_id="request-0-int", new_token_ids=[10])])
+    output_processor.process_outputs(
+        [EngineCoreOutput(request_id="request-0-int", new_token_ids=[10])]
+    )
     output_processor.process_outputs(
         [
             EngineCoreOutput(

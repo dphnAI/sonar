@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar.config import SonarConfig, set_current_sonar_config
 from sonar.distributed import parallel_state
 from sonar.model_executor.layers.quantization.utils.mxfp8_utils import (
@@ -32,6 +31,7 @@ from sonar.platforms import current_platform
 from sonar.transformers_utils.configs.deepseek_v41 import DeepseekV41Config
 from sonar.utils import host_memory
 from sonar.utils.torch_utils import set_default_torch_dtype
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 
 def _reference_engram_post_wkv(

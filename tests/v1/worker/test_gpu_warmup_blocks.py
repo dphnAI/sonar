@@ -37,7 +37,7 @@ from sonar.v1.worker.gpu.warmup import (
     warmup_kernels,
 )
 from tests.v1.core.test_prefix_caching import make_kv_cache_manager
-from tests.v1.core.utils import create_requests
+from tests.v1.core.utils import create_requests, new_kv_cache_group
 
 BLOCK_SIZE = 16
 MAX_MODEL_LEN = 1024
@@ -667,6 +667,28 @@ def test_sizing_warmup_fills_token_budget_beyond_max_model_len(
     assert num_decode_reqs == (1 if max_num_reqs > 2 else 0)
     assert step.total_num_scheduled_tokens == num_decode_reqs + sum(prefill_lens)
     assert step.total_num_scheduled_tokens == sum(step.num_scheduled_tokens.values())
+
+
+@pytest.mark.parametrize("num_spec_steps", [0, 3])
+def test_kernel_warmup_waits_before_reusing_staging_slots(monkeypatch, num_spec_steps):
+    runner = _make_runner([_attention_group()], num_lookahead_tokens=0, num_spec_steps=num_spec_steps)
+    events: list[str] = []
+
+    def execute(output):
+        if events:
+            assert events[-1] == "sync"
+        events.append("step")
+
+    def sample(grammar_output):
+        assert events[-1] == "step"
+        events.append("sample")
+
+    monkeypatch.setattr(torch.accelerator, "synchronize", lambda: events.append("sync"))
+    warmup._warmup_kernels(runner, execute, sample)
+
+    assert events.count("step") >= 3  # prefill, decode, cleanup
+    assert events.count("sample") == events.count("step") - 1
+    assert events[-1] == "sync"
 
 
 @pytest.mark.parametrize(

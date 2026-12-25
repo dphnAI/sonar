@@ -41,6 +41,7 @@ from sonar.config import (
     ConfigType,
     DeviceConfig,
     DiffusionConfig,
+    DphnNetworkConfig,
     ECEventsConfig,
     ECTransferConfig,
     EncoderCacheManagerConfig,
@@ -79,6 +80,7 @@ from sonar.config.cache import (
     MambaDType,
     MambaSpecStateLayout,
     PrefixCacheEviction,
+    MambaSSMDType,
     PrefixCachingHashAlgo,
 )
 from sonar.config.device import Device
@@ -119,9 +121,8 @@ from sonar.config.parallel import (
     ExpertPlacementStrategy,
 )
 from sonar.config.scheduler import SchedulerPolicy
-from sonar.config.utils import get_field, is_runtime_default, replace
 from sonar.config.sonar import OptimizationLevel, PerformanceMode
-from sonar.config.utils import get_field
+from sonar.config.utils import get_field, is_runtime_default, replace
 from sonar.config.watermarking import WatermarkConfig
 from sonar.logger import configure_logging_if_needed, init_logger, suppress_logging
 from sonar.platforms import CpuArchEnum, current_platform
@@ -590,7 +591,7 @@ class EngineArgs:
     quantization: QuantizationMethods | str | None = ModelConfig.quantization
     quantization_config: "dict[str, Any] | QuantizationConfigArgs | None" = None
     """User-facing quantization configuration. Carries per-layer-kind
-    QuantSpecs (linear, moe), ignore patterns, and ordered precision overrides; see
+    QuantSpecs (linear, moe) and ignore patterns; see
     `QuantizationConfigArgs`. Auto-populated from the matching online
     shorthand when `quantization` is one of the values in
     `ONLINE_QUANT_SHORTHAND_NAMES`."""
@@ -805,6 +806,7 @@ class EngineArgs:
     kda_decode_backend: Literal["auto", "native", "flashinfer", "triton"] | None = None
 
     def __post_init__(self):
+        self.dphn_network_config = DphnNetworkConfig.resolve(self.dphn_network, self.dphn_network_config)
         if self.enable_lora is None:
             self.enable_lora = self.enable_tower_connector_lora
         elif not self.enable_lora and self.enable_tower_connector_lora:
@@ -858,7 +860,7 @@ class EngineArgs:
         load_general_plugins()
         # when use hf offline,replace model and tokenizer id to local model path
         if huggingface_hub.constants.HF_HUB_OFFLINE:
-            # Skip cloud storage URIs (s3://, gs://, az://) — they are not
+            # Skip cloud storage URIs (s3://, gs://, az://) - they are not
             # HF repo IDs and will be resolved later by
             # ModelConfig.maybe_pull_model_tokenizer_for_runai().
             if not is_cloud_storage(self.model):
@@ -1258,7 +1260,6 @@ class EngineArgs:
         cache_group.add_argument(
             "--gpu-memory-utilization",
             "--device-memory-utilization",
-            "-gmu",
             dest="gpu_memory_utilization",
             **cache_kwargs["gpu_memory_utilization"],
         )
@@ -1698,12 +1699,12 @@ class EngineArgs:
         sonar_group.add_argument("--diffusion-config", "-dc", **sonar_kwargs["diffusion_config"])
         sonar_group.add_argument("--kv-transfer-config", **sonar_kwargs["kv_transfer_config"])
         sonar_group.add_argument("--kv-events-config", **sonar_kwargs["kv_events_config"])
-        sonar_group.add_argument("--ec-events-config", **sonar_kwargs["ec_events_config"])
         sonar_group.add_argument("--ec-transfer-config", **sonar_kwargs["ec_transfer_config"])
         sonar_group.add_argument("--ec-manager-config", **sonar_kwargs["ec_manager_config"])
         sonar_group.add_argument("--compilation-config", "-cc", **sonar_kwargs["compilation_config"])
         sonar_group.add_argument("--attention-config", "-ac", **sonar_kwargs["attention_config"])
         sonar_group.add_argument("--engram-config", **sonar_kwargs["engram_config"])
+        sonar_group.add_argument("--ec-events-config", **sonar_kwargs["ec_events_config"])
         sonar_group.add_argument(
             "--dphn-network",
             action=argparse.BooleanOptionalAction,
@@ -1845,7 +1846,6 @@ class EngineArgs:
             mm_processor_kwargs=self.mm_processor_kwargs,
             mm_processor_cache_gb=self.mm_processor_cache_gb,
             mm_processor_cache_type=self.mm_processor_cache_type,
-            mm_shm_cache_max_object_size_mb=self.mm_shm_cache_max_object_size_mb,
             mm_shm_cache_buffer_name=self.mm_shm_cache_buffer_name,
             mm_hasher_algorithm=self.mm_hasher_algorithm,
             mm_shm_cache_max_object_size_mb=self.mm_shm_cache_max_object_size_mb,
@@ -1888,9 +1888,6 @@ class EngineArgs:
                 self.model_loader_extra_config["tensorizer_config"][key] = self.model_loader_extra_config[key]
 
     def create_load_config(self) -> LoadConfig:
-        if self.quantization == "bitsandbytes":
-            self.load_format = "bitsandbytes"
-
         if self.load_format == "tensorizer":
             if hasattr(self.model_loader_extra_config, "to_serializable"):
                 self.model_loader_extra_config = self.model_loader_extra_config.to_serializable()
@@ -2538,7 +2535,7 @@ class EngineArgs:
                 "SONAR_BATCH_INVARIANT is enabled and no attention backend was specified; defaulting to TRITON_ATTN."
             )
 
-        # TurboQuant requires FlashAttention 2 — FA3 boundary layers assert
+        # TurboQuant requires FlashAttention 2 - FA3 boundary layers assert
         # FlashAttentionImpl which fails with TurboQuantAttentionImpl.
         # UltraQuant subclasses that impl, so it inherits the same limit.
         if uses_packed_kv_backend and (
@@ -2889,7 +2886,7 @@ class EngineArgs:
             # get_mm_max_tokens_per_item returns pre-computed per-item token
             # ceilings for models that override it (e.g., Gemma4), or None
             # for models that rely on dummy-input profiling. When None is
-            # returned we bail out — no dummy generation is triggered here.
+            # returned we bail out - no dummy generation is triggered here.
             max_tokens = info.get_mm_max_tokens_per_item(
                 seq_len=model_config.max_model_len,
                 mm_counts=mm_counts,

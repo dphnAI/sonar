@@ -39,7 +39,8 @@ from sonar.metal.stt.policy import (
     STT_SCHED_NOMINAL_HEAD_SIZE,
 )
 from sonar.metal.v1.model_adapter import ModelAdapter
-from sonar.v1.kv_cache_interface import FullAttentionSpec, KVCacheConfig, KVCacheSpec
+from sonar.v1.core.single_type_kv_cache_manager import FullAttentionManager, MambaManager
+from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheConfig, KVCacheLayerConfig
 
 if TYPE_CHECKING:
     from sonar.metal.v1.model_runner import MetalModelRunner
@@ -61,8 +62,8 @@ def _turboquant_page_size_bytes(block_size: int, num_kv_heads: int, head_dim: in
 
 
 @dataclass(frozen=True, kw_only=True)
-class TurboQuantAttentionSpec(FullAttentionSpec):
-    """FullAttentionSpec for TurboQuant-compressed KV cache.
+class TurboQuantAttentionSpec(AttentionSpec):
+    """AttentionSpec for TurboQuant-compressed KV cache.
 
     Reports the true packed bytes per head and stored state through
     `state_content_size_bytes`. The inherited page-size calculation then
@@ -83,39 +84,6 @@ class TurboQuantAttentionSpec(FullAttentionSpec):
             v_quant=self.v_quant,
         )
 
-    @classmethod
-    def merge(cls, specs):
-        assert all(isinstance(s, TurboQuantAttentionSpec) for s in specs), (
-            "All attention layers in the same KV cache group must be TurboQuantAttentionSpec."
-        )
-        k_set = {s.k_quant for s in specs}
-        v_set = {s.v_quant for s in specs}
-        assert len(k_set) == 1 and len(v_set) == 1, (
-            "All TurboQuant layers in the same cache group must share the "
-            "same (k_quant, v_quant); mixed-quant groups are not supported."
-        )
-        return cls(
-            block_size=specs[0].block_size,
-            block_stride_alignment=specs[0].block_stride_alignment,
-            num_kv_heads=specs[0].num_kv_heads,
-            head_size=specs[0].head_size,
-            head_size_v=specs[0].head_size_v,
-            dtype=specs[0].dtype,
-            kv_quant_mode=specs[0].kv_quant_mode,
-            dcp_sharded=specs[0].dcp_sharded,
-            max_tp_shards=specs[0].max_tp_shards,
-            page_size_padded=specs[0].page_size_padded,
-            num_head_slots=specs[0].num_head_slots,
-            state_content_bytes=specs[0].state_content_bytes,
-            tokens_per_state=specs[0].tokens_per_state,
-            sliding_window=cls.merge_window_sizes({s.sliding_window for s in specs if s.sliding_window is not None}),
-            attention_chunk_size=cls.merge_window_sizes(
-                {s.attention_chunk_size for s in specs if s.attention_chunk_size is not None}
-            ),
-            non_causal=any(s.non_causal for s in specs),
-            k_quant=k_set.pop(),
-            v_quant=v_set.pop(),
-        )
 
 
 def _build_turboquant_attention_spec(
@@ -139,17 +107,6 @@ def _build_turboquant_attention_spec(
         k_quant=k_quant,
         v_quant=v_quant,
     )
-
-
-def _register_turboquant_spec_manager() -> None:
-    """Use full-attention block scheduling for the Metal packed cache."""
-    from sonar.v1.core.single_type_kv_cache_manager import FullAttentionManager
-    from sonar.v1.kv_cache_spec_registry import KVCacheSpecRegistry
-
-    KVCacheSpecRegistry.register(TurboQuantAttentionSpec, FullAttentionManager)
-
-
-_register_turboquant_spec_manager()
 
 
 @dataclass(frozen=True)
@@ -202,15 +159,17 @@ class ModelCachePolicy:
             return "paged_attention_capacity"
         return "single_sequence_estimate"
 
-    def get_kv_cache_spec(self) -> dict[str, KVCacheSpec]:
-        """Build the scheduler-visible KV cache specification."""
+    def get_kv_cache_layer_configs(self) -> dict[str, KVCacheLayerConfig]:
+        """Build scheduler-visible cache layouts and allocation policies."""
         if self._runner._is_stt:
             return {
-                "layers.0.self_attn": FullAttentionSpec(
-                    block_size=self._runner.cache_config.block_size,
-                    num_kv_heads=1,
-                    head_size=STT_SCHED_NOMINAL_HEAD_SIZE,
-                    dtype=torch.float16,
+                "layers.0.self_attn": FullAttentionManager.layer_config(
+                    AttentionSpec(
+                        block_size=self._runner.cache_config.block_size,
+                        num_kv_heads=1,
+                        head_size=STT_SCHED_NOMINAL_HEAD_SIZE,
+                        dtype=torch.float16,
+                    )
                 ),
             }
 
@@ -222,11 +181,11 @@ class ModelCachePolicy:
 
         kv_heads_list = self._runner.kv_heads_per_layer
         head_dim_list = self._runner.head_dim_per_layer
-        specs: dict[str, KVCacheSpec] = {}
+        configs: dict[str, KVCacheLayerConfig] = {}
         for layer_idx in range(self._runner.num_layers):
             if self._runner.is_hybrid and layer_idx not in self._runner.sdpa_layer_indices:
                 layer_name = f"layers.{layer_idx}.linear_attn"
-                specs[layer_name] = _build_linear_layer_spec(
+                spec = _build_linear_layer_spec(
                     conv_kernel_dim=self._runner.linear_conv_kernel_dim,
                     conv_dim=self._runner.linear_conv_dim,
                     num_v_heads=self._runner.linear_num_v_heads,
@@ -236,27 +195,31 @@ class ModelCachePolicy:
                     page_size_padded=self._runner.cache_config.mamba_page_size_padded,
                     block_size=block_size,
                 )
+                configs[layer_name] = MambaManager.layer_config(spec)
             elif use_turboquant:
                 layer_name = f"layers.{layer_idx}.self_attn"
-                specs[layer_name] = _build_turboquant_attention_spec(
+                spec = _build_turboquant_attention_spec(
                     block_size=block_size,
                     num_kv_heads=self._runner.num_kv_heads,
                     head_dim=self._runner.head_dim,
                     k_quant=config.k_quant,
                     v_quant=config.v_quant,
                 )
+                configs[layer_name] = FullAttentionManager.layer_config(spec)
             else:
                 kv_h = kv_heads_list[layer_idx] if kv_heads_list is not None else self._runner.num_kv_heads
                 hd = head_dim_list[layer_idx] if head_dim_list is not None else self._runner.head_dim
                 layer_name = f"layers.{layer_idx}.self_attn"
-                specs[layer_name] = FullAttentionSpec(
-                    block_size=block_size,
-                    num_kv_heads=kv_h,
-                    head_size=hd,
-                    dtype=torch_dtype,
+                configs[layer_name] = FullAttentionManager.layer_config(
+                    AttentionSpec(
+                        block_size=block_size,
+                        num_kv_heads=kv_h,
+                        head_size=hd,
+                        dtype=torch_dtype,
+                    )
                 )
 
-        return specs
+        return configs
 
     def initialize_kv_cache(self, kv_cache_config: KVCacheConfig) -> None:
         """Accept engine KV cache config for API compatibility."""

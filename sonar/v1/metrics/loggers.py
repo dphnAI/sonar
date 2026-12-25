@@ -5,6 +5,7 @@ import logging
 import queue
 import threading
 import time
+import weakref
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 
@@ -12,7 +13,7 @@ from prometheus_client import Counter, Gauge, Histogram
 
 import sonar.envs as envs
 from sonar.compilation.cuda_graph import CUDAGraphLogging
-from sonar.config import CUDAGraphMode, SupportsMetricsInfo, SonarConfig
+from sonar.config import CUDAGraphMode, SonarConfig, SupportsMetricsInfo
 from sonar.distributed.ec_transfer.ec_connector.metrics import (
     ECConnectorLogging,
     ECConnectorProm,
@@ -141,8 +142,9 @@ class LoggingStatLogger(StatLoggerBase):
 
         if self.request_level_metrics:
             self.log_queue: queue.Queue[str | None] = queue.Queue()
-            self.log_thread = threading.Thread(target=self._log_worker, daemon=True)
+            self.log_thread = threading.Thread(target=self._log_worker, args=(self.log_queue,), daemon=True)
             self.log_thread.start()
+            weakref.finalize(self, self.log_queue.put, None)
 
         if self._enable_perf_stats():
             self.perf_metrics_logging = PerfMetricsLogging(sonar_config)
@@ -168,17 +170,18 @@ class LoggingStatLogger(StatLoggerBase):
         self.num_corrupted_reqs += iteration_stats.num_corrupted_reqs
         self.num_finished_reqs += len(iteration_stats.finished_requests)
 
-    def _log_worker(self) -> None:
+    @staticmethod
+    def _log_worker(log_queue: queue.Queue[str | None]) -> None:
         while True:
             try:
-                log_msg = self.log_queue.get()
+                log_msg = log_queue.get()
                 if log_msg is None:
                     break
                 logger.info(log_msg)
             except Exception as e:
                 logger.error("Error in logging thread: %s", e)
             finally:
-                self.log_queue.task_done()
+                log_queue.task_done()
 
     def _log_finished_requests(self, iteration_stats: IterationStats) -> None:
         if not iteration_stats.finished_requests:
@@ -277,15 +280,19 @@ class LoggingStatLogger(StatLoggerBase):
         engine_idx: int = 0,
     ):
         """Log Stats to standard output."""
-        if iteration_stats:
-            if self.request_level_metrics:
+        if scheduler_stats is not None:
+            self._log_iteration_details(scheduler_stats, engine_idx)
+        if self.request_level_metrics:
+            if iteration_stats:
                 self._log_finished_requests(iteration_stats)
-            else:
-                self._track_iteration_stats(iteration_stats)
+            # Interval accumulators are only drained by the aggregate logger.
+            return
+
+        if iteration_stats:
+            self._track_iteration_stats(iteration_stats)
 
         if scheduler_stats is not None:
             self.num_preemptions += scheduler_stats.num_preempted_reqs
-            self._log_iteration_details(scheduler_stats, engine_idx)
             self.prefix_caching_metrics.observe(scheduler_stats.prefix_cache_stats)
 
             if scheduler_stats.connector_prefix_cache_stats is not None:

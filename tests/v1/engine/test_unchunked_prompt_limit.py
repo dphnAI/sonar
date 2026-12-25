@@ -8,7 +8,7 @@ from transformers import HrmTextConfig, LlamaConfig
 from sonar.config.scheduler import SchedulerConfig
 from sonar.config.utils import replace
 from sonar.engine.arg_utils import EngineArgs
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 
 
 @pytest.fixture
@@ -109,7 +109,7 @@ def test_bidirectional_decoder_fits_full_prefill_step(sonar_runner):
     from sonar import SamplingParams
 
     with sonar_runner(
-        "sonar/tiny-random-LlamaForCausalLM",
+        "vllm/tiny-random-LlamaForCausalLM",
         hf_overrides={"is_causal": False},
         max_model_len=1024,
         max_num_batched_tokens=128,
@@ -121,7 +121,7 @@ def test_bidirectional_decoder_fits_full_prefill_step(sonar_runner):
         engine = runner.llm.llm_engine
         assert engine.sonar_config.model_config.max_model_len == 129
         for prompt_len in (129, 130):
-            with pytest.raises(SONARValidationError, match="maximum model length of 129"):
+            with pytest.raises(SonarValidationError, match="maximum model length of 129"):
                 engine.input_processor.process_inputs(
                     "check-length",
                     {"type": "token", "prompt_token_ids": [1] * prompt_len},

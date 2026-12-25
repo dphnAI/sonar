@@ -401,7 +401,7 @@ class EngineCore:
         if encoder_compile_time > 0:
             logger.info_once(
                 "init engine (profile, create kv cache, warmup model) took "
-                "%.2f s (compilation: %.2f s — language_model: %.2f s, "
+                "%.2f s (compilation: %.2f s - language_model: %.2f s, "
                 "encoder: %.2f s)",
                 elapsed,
                 compile_time + encoder_compile_time,
@@ -1188,7 +1188,7 @@ class EngineCore:
         if (pooling_params := request.pooling_params) is not None:
             supported_pooling_tasks = [task for task in self.get_supported_tasks() if task in POOLING_TASKS]
             if pooling_params.task not in supported_pooling_tasks:
-                raise SONARValidationError(
+                raise SonarValidationError(
                     f"Unsupported task: {pooling_params.task!r} Supported tasks: {supported_pooling_tasks}",
                     parameter="task",
                 )
@@ -2187,7 +2187,7 @@ class EngineCoreProc(EngineCore):
                             # drops the stale entry, client resends with data).
                             self._handle_mm_cache_miss(req, e)
                             continue
-                        except SONARValidationError as e:
+                        except SonarValidationError as e:
                             # Report request validation errors without terminating
                             # the engine.
                             self._handle_request_validation_error(req, e)
@@ -2627,7 +2627,7 @@ class DPEngineCoreProc(EngineCoreProc):
         )
 
         # Once a scale_down has disabled the DP coordinator, resume into
-        # always-running — no coordinator wake-up is available.
+        # always-running - no coordinator wake-up is available.
         if has_global_unfinished or (self.enable_fault_tolerance and self.ft_sentinel.coordinator_disabled):
             self.engines_running = True
 

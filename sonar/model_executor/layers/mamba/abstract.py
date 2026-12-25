@@ -135,6 +135,10 @@ class MambaBase(AttentionLayerBase):
         )
 
     def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig | None:
+        cache_config = sonar_config.cache_config
+        compact = cache_config.use_kda_recoverssm and not cache_config.use_replayssm
+        if compact and not self.supports_compact_spec_state:
+            raise ValueError(f"{type(self).__name__} does not support compact speculative state")
         spec = self.get_kv_cache_spec(sonar_config)
         checkpoint_alignment = get_kv_cache_checkpoint_alignment(sonar_config)
         return MambaManager.layer_config(
@@ -153,9 +157,10 @@ class MambaBase(AttentionLayerBase):
 
 def get_mamba_num_speculative_blocks(sonar_config: SonarConfig) -> int:
     """State blocks each request reserves for draft tokens."""
-    # ReplaySSM verifies the whole window off one checkpoint, so it never
-    # writes the baseline's per-draft-token state slots.
-    if sonar_config.cache_config.use_replayssm:
+    # ReplaySSM and RecoverSSM verify from one checkpoint rather than
+    # writing a recurrent state for every draft position.
+    cache_config = sonar_config.cache_config
+    if cache_config.use_replayssm or cache_config.use_kda_recoverssm:
         return 0
     return sonar_config.num_spec_tokens_for_verification
 

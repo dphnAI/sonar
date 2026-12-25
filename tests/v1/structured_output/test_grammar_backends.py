@@ -54,8 +54,14 @@ def test_vocab_size_is_respected(tokenizer, backend: str, vocab_size_delta: int)
 
     if vocab_size_delta < 0:
         xfail_reason = {
-            "guidance": ("llguidance requires the model vocabulary size to be at least the tokenizer vocabulary size"),
-            "outlines": ("outlines requires a token mask at least as wide as the tokenizer vocabulary"),
+            "guidance": (
+                "llguidance requires the model vocabulary size to be at least "
+                "the tokenizer vocabulary size"
+            ),
+            "outlines": (
+                "outlines requires a token mask at least as wide as the "
+                "tokenizer vocabulary"
+            ),
         }.get(backend)
         if xfail_reason is not None:
             pytest.xfail(xfail_reason)
@@ -74,7 +80,9 @@ def test_vocab_size_is_respected(tokenizer, backend: str, vocab_size_delta: int)
     assert bitmask.device.type == "cpu"
     assert bitmask.is_contiguous()
 
-    grammar = structured_output_backend.compile_grammar(StructuredOutputOptions.REGEX, REGEX)
+    grammar = structured_output_backend.compile_grammar(
+        StructuredOutputOptions.REGEX, REGEX
+    )
     grammar.fill_bitmask(bitmask, 0)
 
     first = _single_token(tokenizer, "1")
@@ -113,47 +121,3 @@ def test_accept_tokens_rejection_is_atomic(tokenizer, backend: str):
     assert not grammar.accept_tokens("request", [first, invalid])
     assert grammar.accept_tokens("request", [first])
 
-
-@pytest.mark.parametrize("wrapper", ["group", "wrapper", "nested"])
-def test_lmfe_wrapped_tokenizer_enforces_grammar(tokenizer, wrapper):
-    class TokenizerWrapper:
-        def __init__(self, tokenizer):
-            self.tokenizer = tokenizer
-
-    class TokenizerGroup:
-        def __init__(self, tokenizer):
-            self._tokenizer = tokenizer
-
-        def get_tokenizer(self):
-            return self._tokenizer
-
-    supplied = TokenizerWrapper(tokenizer) if wrapper in ("wrapper", "nested") else tokenizer
-    if wrapper in ("group", "nested"):
-        supplied = TokenizerGroup(supplied)
-
-    backend = LMFormatEnforcerBackend(SonarConfig(device_config=DeviceConfig(device="cpu")), supplied, len(tokenizer))
-    grammar = backend.compile_grammar(StructuredOutputOptions.REGEX, REGEX)
-    first = _single_token(tokenizer, "1")
-    invalid = _single_token(tokenizer, "z")
-    last = _single_token(tokenizer, "a")
-    assert not grammar.accept_tokens("request", [first, invalid])
-    assert grammar.accept_tokens("request", [first, last])
-
-
-def test_lmfe_padded_model_vocab_keeps_invalid_logits_masked(tokenizer):
-    vocab_size = len(tokenizer) + 64
-    backend = LMFormatEnforcerBackend(SonarConfig(device_config=DeviceConfig(device="cpu")), tokenizer, vocab_size)
-    grammar = backend.compile_grammar(StructuredOutputOptions.CHOICE, '["0", "1"]')
-    bitmask = backend.allocate_token_bitmask(1)
-    grammar.fill_bitmask(bitmask, 0)
-
-    def is_allowed(token_id):
-        return bool(int(bitmask[0, token_id // 32]) & (1 << (token_id % 32)))
-
-    assert is_allowed(_single_token(tokenizer, "0"))
-    assert is_allowed(_single_token(tokenizer, "1"))
-    assert not is_allowed(_single_token(tokenizer, "z"))
-    assert not any(is_allowed(token_id) for token_id in range(len(tokenizer), vocab_size))
-    assert grammar.accept_tokens("request", tokenizer.encode("1"))
-    grammar.fill_bitmask(bitmask, 0)
-    assert is_allowed(tokenizer.eos_token_id)

@@ -53,7 +53,7 @@ def test_structured_outputs_rejected_for_diffusion_models():
     with the token-by-token grammar FSM. The request must fail with a clear
     validation error instead of an FSM rejection mid-generation (#45436)."""
     params = SamplingParams(structured_outputs=StructuredOutputsParams(json=JSON_SCHEMA))
-    with pytest.raises(ValueError, match="not yet supported for diffusion"):
+    with pytest.raises(SonarValidationError, match="not yet supported for diffusion"):
         params._validate_structured_outputs(
             _StubModelConfig(is_diffusion=True),
             StructuredOutputsConfig(),
@@ -89,7 +89,7 @@ def test_degenerate_structured_outputs_rejected(structured_outputs, match):
     for the same reason: `json.loads("")` in `compile_grammar` would otherwise
     raise JSONDecodeError and surface as a per-request engine error."""
     params = SamplingParams(structured_outputs=structured_outputs)
-    with pytest.raises(ValueError, match=match):
+    with pytest.raises(SonarValidationError, match=match):
         params._validate_structured_outputs(
             _StubModelConfig(is_diffusion=False),
             StructuredOutputsConfig(),

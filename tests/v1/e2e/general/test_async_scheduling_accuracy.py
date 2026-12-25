@@ -16,13 +16,6 @@ import pytest
 import torch
 
 import sonar.envs as envs
-from sonar import SamplingParams
-from sonar.logprobs import Logprob
-from sonar.outputs import CompletionOutput, RequestOutput
-from sonar.platforms import current_platform
-from sonar.sampling_params import StructuredOutputsParams
-from sonar.utils.torch_utils import set_default_torch_num_threads
-from sonar.v1.metrics.reader import Counter, Metric
 from tests.conftest import HfRunner, SonarRunner
 from tests.utils import (
     large_gpu_mark,
@@ -37,6 +30,13 @@ from tests.v1.e2e.general.accuracy_utils import (
     check_request_accuracy,
     check_stopping,
 )
+from sonar import SamplingParams
+from sonar.logprobs import Logprob
+from sonar.outputs import CompletionOutput, RequestOutput
+from sonar.platforms import current_platform
+from sonar.sampling_params import StructuredOutputsParams
+from sonar.utils.torch_utils import set_default_torch_num_threads
+from sonar.v1.metrics.reader import Counter, Metric
 
 MODEL = "Qwen/Qwen3-0.6B"
 EAGLE3_TARGET_MODEL = "meta-llama/Llama-3.2-1B-Instruct"
@@ -245,7 +245,9 @@ def run_tests(
         stack.callback(exact.cache_clear)
         for config, batches, _ in outputs:
             assert len(batches) == len(test_sampling_params)
-            for baseline_batch, batch, overrides in zip(baseline_batches, batches, test_sampling_params, strict=True):
+            for baseline_batch, batch, overrides in zip(
+                baseline_batches, batches, test_sampling_params, strict=True
+            ):
                 assert len(batch) == len(example_prompts), config
                 params = SamplingParams(**default_params, **overrides)
                 for i, (baseline, request, prompt) in enumerate(
@@ -273,12 +275,16 @@ def run_tests(
 
     baseline_acceptances = next((o[2] for o in outputs if o[2] is not None), None)
     if baseline_acceptances is not None:
-        for settings, (config, _, acceptances) in zip(test_configs, outputs, strict=True):
+        for settings, (config, _, acceptances) in zip(
+            test_configs, outputs, strict=True
+        ):
             if acceptances is None:
                 continue
             test_preemption, _, _, spec_config, _ = settings
             assert spec_config is not None
-            for baseline, actual, params in zip(baseline_acceptances, acceptances, test_sampling_params, strict=True):
+            for baseline, actual, params in zip(
+                baseline_acceptances, acceptances, test_sampling_params, strict=True
+            ):
                 context = f"config=[{config}], params={params}"
                 if spec_config.get("max_model_len") is None:
                     # Keep the original acceptance-quality floor per batch.

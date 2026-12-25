@@ -117,7 +117,7 @@ def parse_sonar_args(argv: list[str]) -> Any:
     args = make_arg_parser(parser).parse_args(argv)
     if args.model_tag is not None:
         args.model = args.model_tag
-    if args.grpc or args.headless:
+    if args.headless:
         raise ValueError("snapshot server requires the HTTP frontend")
     if args.api_server_count not in (None, 1):
         raise ValueError("snapshot server supports one API server")

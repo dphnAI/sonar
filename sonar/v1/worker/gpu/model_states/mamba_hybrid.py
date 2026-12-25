@@ -13,15 +13,17 @@ from sonar.config.compilation import CUDAGraphMode
 from sonar.model_executor.layers.mamba.mamba_utils import MambaStateCopyFuncsByType
 from sonar.triton_utils import tl, triton
 from sonar.utils.torch_utils import async_tensor_h2d
-from sonar.v1.attention.backends.gdn_attn import GDNAttentionMetadataBuilder
+from sonar.v1.attention.backends.gdn_attn import GDNAttentionMetadata, GDNAttentionMetadataBuilder
 from sonar.v1.attention.backends.mamba2_attn import Mamba2AttentionMetadataBuilder
+from sonar.v1.attention.backends.mla.indexer import DeepseekV32IndexerMetadata, Glm5NextIndexerBackend
 from sonar.v1.attention.backends.short_conv_attn import (
     PleShortConvAttentionMetadataBuilder,
     ShortConvAttentionMetadataBuilder,
 )
 from sonar.v1.core.kv_cache_utils import MambaStateGather
 from sonar.v1.core.sched.output import NewRequestData
-from sonar.v1.kv_cache_interface import KVCacheConfig
+from sonar.v1.core.single_type_kv_cache_manager import CircularBufferManager
+from sonar.v1.kv_cache_interface import KVCacheConfig, MambaSpec
 from sonar.v1.worker.gpu.attn_utils import build_attn_metadata
 from sonar.v1.worker.gpu.block_table import BlockTables
 from sonar.v1.worker.gpu.input_batch import InputBatch
@@ -164,7 +166,7 @@ class MambaHybridModelState(DefaultModelState):
         )
 
     def apply_mamba_state_gathers(self, gathers: list[MambaStateGather]) -> None:
-        assert self._align_mode and self._mamba_ctx is not None
+        assert self.prefix_caching and self._mamba_ctx is not None
         self._mamba_ctx.run_state_gathers(gathers)
 
     def preprocess_state(
@@ -245,7 +247,11 @@ class MambaHybridModelState(DefaultModelState):
                 [
                     group
                     for group in groups
-                    if isinstance(group.kv_cache_spec, (MambaSpec, CircularBufferSpec))
+                    if isinstance(group.kv_cache_spec, MambaSpec)
+                    or issubclass(
+                        kv_cache_config.kv_cache_groups[group.kv_cache_group_id].manager_config.manager_cls,
+                        CircularBufferManager,
+                    )
                     or issubclass(group.backend, Glm5NextIndexerBackend)
                 ]
                 for groups in attn_groups
@@ -261,14 +267,13 @@ class MambaHybridModelState(DefaultModelState):
                 kv_cache_config,
                 for_capture=for_capture,
             )
-            if pcp is None:
+            if pcp is None or pcp.global_batch is None:
                 # Warmup attention gathers dummy KV, while recurrent layers keep
                 # the dummy's original request rows and token count.
                 global_batch = input_batch
                 global_block_tables = block_tables
                 global_slot_mappings = slot_mappings[:, : input_batch.num_tokens_after_padding]
             else:
-                assert pcp.global_batch is not None
                 assert pcp.global_block_tables is not None and pcp.global_slot_mappings is not None
                 global_batch = pcp.global_batch
                 global_block_tables = pcp.global_block_tables
@@ -282,7 +287,7 @@ class MambaHybridModelState(DefaultModelState):
                 kv_cache_config,
                 for_capture,
             )
-            if pcp is not None:
+            if pcp is not None and pcp.token_mapping is not None:
                 for layer_metadata in global_metadata.values():
                     if isinstance(layer_metadata, (GDNAttentionMetadata, DeepseekV32IndexerMetadata)):
                         layer_metadata.pcp_token_mapping = pcp.token_mapping
@@ -383,7 +388,6 @@ class MambaHybridModelState(DefaultModelState):
                             None if accepted is None else accepted[:graph_size],
                         )
 
-        exports = input_batch.prefill_checkpoint_positions
         mamba_attn_metadata = MambaHybridAttnMetadata(
             is_prefilling=is_prefilling,
             num_accepted_tokens=num_accepted_tokens,

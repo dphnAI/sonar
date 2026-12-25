@@ -103,6 +103,7 @@ from sonar.v1.watermarking.spec_decode import (
     create_sampler_watermarker,
     speculative_target_watermark_key,
 )
+from sonar.v1.worker.b12x_utils import warmup_b12x_cudagraphs
 from sonar.v1.worker.extensible_kv_cache import (
     ExtensibleKVCache,
     kv_cache_export_handle_types,
@@ -189,6 +190,7 @@ from sonar.v1.worker.gpu.spec_decode.adaptive_verification import (
     maybe_create_adaptive_verification_manager,
     resolve_adaptive_cudagraph_mode,
 )
+from sonar.v1.worker.gpu.spec_decode.draft_early_exit import DraftEarlyExit
 from sonar.v1.worker.gpu.spec_decode.draft_logits import DraftLogitsCache
 from sonar.v1.worker.gpu.spec_decode.eagle.eagle3_utils import (
     set_eagle3_aux_hidden_state_layers,
@@ -974,6 +976,8 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             tokens_per_req = self.speculator.num_query_per_req + draft_slots
             num_reqs = min(num_reqs, self.max_num_tokens // tokens_per_req)
             num_tokens = min(num_tokens, self.max_num_tokens - num_reqs * draft_slots)
+        if single_request_prefill:
+            num_reqs = 1
         # The block tables only fit max_model_len tokens per request, but
         # max_num_batched_tokens can exceed num_reqs * max_model_len (e.g.
         # after auto-fit lowers max_model_len).
@@ -1794,12 +1798,14 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             )
             logits = logits[:, : self.vocab_size]
         else:
-            sample_hidden_states = hidden_states[input_batch.logits_indices]
+            sample_hidden_states = self.model_state.select_sample_hidden_states(hidden_states, input_batch)
             if (
                 vocab_shard is not None
                 and isinstance(rejection_sampler, RejectionSampler)
                 and speculator is not None
+                and self.draft_early_exit is None
                 and grammar_output is None
+                and self.masked_token_ids is None
                 and input_batch.num_reqs > 0
                 and input_batch.num_draft_tokens > 0
                 and rejection_sampler.supports_vocab_parallel(input_batch)
@@ -1854,7 +1860,12 @@ class GPUModelRunner(LoRAModelRunnerMixin):
                     draft_logits.values, input_batch.idx_mapping, self._full_draft_logits_buffer.values
                 )
                 draft_logits = self._full_draft_logits_buffer
-            sampler_output = self.rejection_sampler(logits, input_batch, draft_logits)
+            sampler_output = self.rejection_sampler(
+                logits,
+                input_batch,
+                draft_logits,
+                num_drafts=(self.draft_early_exit.num_drafted_per_req if self.draft_early_exit is not None else None),
+            )
 
         if shard_metadata is not None:
             # Gather the sharded sampler outputs from the TP ranks into a single
@@ -2421,6 +2432,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
         tp_fault_status = None
         if self._pcie_pull_comm is not None and self._pcie_pull_comm.initialized and self.speculator is None:
             tp_fault_status = self._pcie_pull_comm.close_step()
+        num_drafted_tokens_per_req, num_verified_tokens_per_req = self._get_num_drafted_and_verified(input_batch)
         # Start async output copy here so that it can overlap with speculator proposal.
         async_output = AsyncOutput(
             model_runner_output=model_runner_output,
@@ -2430,6 +2442,7 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             copy_stream=self.output_copy_stream,
             check_ep_fault=self.check_ep_fault,
             pending_aux_output=pending_aux_output,
+            tp_fault_status=tp_fault_status,
             num_drafted_tokens_per_req=num_drafted_tokens_per_req,
             num_verified_tokens_per_req=num_verified_tokens_per_req,
             take_kv_transfer_results=self.kv_connector.transfer_results_taker(),
@@ -2517,6 +2530,9 @@ class GPUModelRunner(LoRAModelRunnerMixin):
             async_output.set_tp_fault_status(
                 self._pcie_pull_comm.close_step(), self.main_stream, self.output_copy_stream
             )
+        elif self.speculator is not None and self.kv_connector.requires_step_completion:
+            # The output copy was enqueued before the drafter's KV writes.
+            async_output.wait_for_stream(self.main_stream)
 
         return self.kv_connector.add_kv_checksums(async_output)
 

@@ -148,6 +148,7 @@ from sonar.preload.utils import (
     is_draft_model_cacheable,
     warmup_runner,
 )
+from sonar.model_executor.utils import weight_cache_model_construction
 from sonar.preload.weight_seed.seed import WEIGHT_COPY_LEASE_TIMEOUT_S
 from sonar.preload.weight_seed.utils import build_manifest
 from sonar.utils.mem_utils import format_gib
@@ -399,7 +400,7 @@ class WeightCacheDaemon:
             return self.model_share.load_model()
         loader = get_model_loader(load_config)
         with set_default_torch_dtype(model_config.dtype):
-            with target_device:
+            with target_device, weight_cache_model_construction():
                 model = loader.create_model(sonar_config, model_config)
             check_ipc_quant_support(model)
             loader.load_weights(model, model_config)

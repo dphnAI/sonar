@@ -686,7 +686,7 @@ def fp8_fp4_mqa_logits(
 ) -> torch.Tensor:
     """Compute MQA logits for a single sequence without KV paging.
 
-    Unified FP8/FP4 dispatch — the underlying DeepGEMM kernel takes
+    Unified FP8/FP4 dispatch - the underlying DeepGEMM kernel takes
     `q = (values, scales_or_None)`. SM100 takes MXFP8 or MXFP4 with packed
     UE8M0 block scales; SM90/SM120 also take FP8 Q with `q_scale=None`
     (per-token scale folded into `weights`).
@@ -788,7 +788,7 @@ def fp8_fp4_paged_mqa_logits(
 ) -> torch.Tensor:
     """Compute MQA logits using a paged KV-cache.
 
-    Unified FP8/FP4 dispatch — the underlying DeepGEMM kernel takes
+    Unified FP8/FP4 dispatch - the underlying DeepGEMM kernel takes
     `q = (values, scales_or_None)`; see `fp8_fp4_mqa_logits` for the
     per-architecture formats. SM100 requires the varlen form (`indices`
     with next_n == 1).
@@ -951,7 +951,7 @@ def fp8_fp4_sparse_mqa_logits(
         q: `(q_values, q_scale)`. q_values is [M, H, D] (packed FP4 viewed
             as int8, or FP8); q_scale is the packed UE8M0 scale tensor [M, H]
             int32 (mandatory, unlike the dense kernels).
-        kv: `(kv_values, kv_scale)` — the packed KV workspace with UE8M0
+        kv: `(kv_values, kv_scale)` - the packed KV workspace with UE8M0
             int32 scales.
         weights: [M, H] `torch.bfloat16` (the Q scale is NOT folded in).
         metadata: From `get_sparse_mqa_logits_metadata`.

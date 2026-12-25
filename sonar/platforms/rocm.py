@@ -59,7 +59,7 @@ except ImportError as e:
 try:
     import sonar._C  # noqa: F401
 except ImportError as e:
-    logger.warning("Failed to import from sonar._C with %r", e)
+    log_extension_import_failure("sonar._C", e, target_logger=logger)
 
 # Models not supported by ROCm.
 _ROCM_UNSUPPORTED_MODELS: list[str] = []
@@ -200,7 +200,7 @@ def _get_gcn_arch() -> str:
 
 # Resolve once at module load. Uses amdsmi (no CUDA init) so Ray workers
 # can still set CUDA_VISIBLE_DEVICES after import.
-# These are plain Python bools — fully torch.compile/Dynamo safe.
+# These are plain Python bools - fully torch.compile/Dynamo safe.
 _GCN_ARCH = _get_gcn_arch()
 
 _ON_GFX1X = any(arch in _GCN_ARCH for arch in ["gfx11", "gfx12"])
@@ -243,7 +243,7 @@ def _capability_from_gcn_arch(gcn_arch: str) -> tuple[int, int] | None:
     """
     m = re.match(r"gfx(\d+)", gcn_arch)
     if not m:
-        # Not a gfx string at all — caller should fall back to torch.cuda
+        # Not a gfx string at all - caller should fall back to torch.cuda
         return None
 
     digits = m.group(1)
@@ -646,7 +646,6 @@ class RocmPlatform(Platform):
         "mxfp4",
         "mxfp8",
         "torchao",
-        "bitsandbytes",
         "modelopt",
         "modelopt_fp4",
         "modelopt_mxfp8",

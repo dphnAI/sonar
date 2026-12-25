@@ -12,6 +12,7 @@ from sonar.config.compilation import (
 )
 from sonar.config.device import DeviceConfig
 from sonar.config.diffusion import DiffusionConfig
+from sonar.config.dphn import DphnNetworkConfig
 from sonar.config.ec_events import ECEventsConfig
 from sonar.config.ec_manager_config import EncoderCacheManagerConfig
 from sonar.config.ec_transfer import ECTransferConfig
@@ -87,6 +88,8 @@ __all__ = [
     "DeviceConfig",
     # From sonar.config.diffusion
     "DiffusionConfig",
+    # From sonar.config.dphn
+    "DphnNetworkConfig",
     # From sonar.config.ec_events
     "ECEventsConfig",
     # From sonar.config.ec_manager_config

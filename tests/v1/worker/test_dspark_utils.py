@@ -432,43 +432,44 @@ def test_dspark_draft_logits_stay_replicated_under_pcp(monkeypatch, pcp_size: in
     assert speculator.draft_logits.values.shape[0] == (4 if pcp_size == 1 else 8)
 
 
-def test_dspark_pcp_dummy_run_resets_block_tables(monkeypatch):
-    dummy_calls: list[int] = []
+def test_dspark_pcp_dummy_run_resets_block_tables():
+    class TablesReset(Exception):
+        pass
+
+    def reset(num_reqs):
+        raise TablesReset(num_reqs)
+
     speculator = object.__new__(DSparkSpeculator)
     speculator.sonar_config = SimpleNamespace(model_config=SimpleNamespace(max_model_len=128))
     speculator.context_kv_only = False
     speculator.num_query_per_req = 4
     speculator.pcp_manager = object()
     speculator._replicated_pcp_draft = False
-    speculator.draft_kv_cache_group_id = 0
-    speculator.draft_kv_cache_group_ids = []
-    speculator.draft_tokens = torch.zeros((4, 4), dtype=torch.int32)
-    speculator.block_tables = SimpleNamespace(get_dummy_block_tables=lambda n: dummy_calls.append(n))
-    monkeypatch.setattr(speculator, "_store_hidden_states", lambda *_: None)
-    monkeypatch.setattr(speculator, "_precompute_context_kv", lambda *_: None)
+    speculator.block_tables = SimpleNamespace(get_dummy_block_tables=reset)
 
     input_batch = SimpleNamespace(
         num_reqs=2,
         num_tokens=4,
         seq_lens_cpu_upper_bound=torch.tensor([8, 8], dtype=torch.int32),
     )
-    speculator.propose(
-        input_batch=input_batch,
-        attn_metadata={},
-        slot_mappings={},
-        last_hidden_states=torch.empty(0),
-        aux_hidden_states=None,
-        num_sampled=torch.empty(0),
-        num_rejected=torch.empty(0),
-        last_sampled=torch.empty(0),
-        next_prefill_tokens=torch.empty(0),
-        temperature=torch.empty(0),
-        seeds=torch.empty(0),
-        dummy_run=True,
-        num_speculative_tokens=0,
-    )
-
-    assert dummy_calls == [2]
+    # Stop at the reset, before the GPU input preparation kernel runs.
+    with pytest.raises(TablesReset) as exc:
+        speculator.propose(
+            input_batch=input_batch,
+            attn_metadata={},
+            slot_mappings={},
+            last_hidden_states=torch.empty(0),
+            aux_hidden_states=None,
+            num_sampled=torch.empty(0),
+            num_rejected=torch.empty(0),
+            last_sampled=torch.empty(0),
+            next_prefill_tokens=torch.empty(0),
+            temperature=torch.empty(0),
+            seeds=torch.empty(0),
+            dummy_run=True,
+            num_speculative_tokens=0,
+        )
+    assert exc.value.args == (2,)
 
 
 @pytest.mark.parametrize(

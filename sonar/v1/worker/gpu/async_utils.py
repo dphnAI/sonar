@@ -142,6 +142,7 @@ class AsyncOutput(AsyncModelRunnerOutput):
         copy_stream: torch.Stream,
         check_ep_fault: bool,
         pending_aux_output: "PendingAuxOutput | None",
+        tp_fault_status: torch.Tensor | None = None,
         num_drafted_tokens_per_req: torch.Tensor | None = None,
         num_verified_tokens_per_req: torch.Tensor | None = None,
         take_kv_transfer_results: Callable[[ModelRunnerOutput], None] | None = None,
@@ -229,6 +230,11 @@ class AsyncOutput(AsyncModelRunnerOutput):
         if status.is_cuda:
             status.record_stream(copy_stream)
 
+    def wait_for_stream(self, main_stream: torch.Stream) -> None:
+        """Delay output readiness until work queued on main_stream completes."""
+        self.copy_stream.wait_stream(main_stream)
+        self.copy_event.record(self.copy_stream)
+
     def get_output(self) -> ModelRunnerOutput:
         try:
             self.copy_event.synchronize()
@@ -237,6 +243,11 @@ class AsyncOutput(AsyncModelRunnerOutput):
                 # Include transfers that finished while the GPU ran this step.
                 # On failure, they are reported with the step's KV output.
                 self.take_kv_transfer_results(self.model_runner_output)
+        if self._tp_fault_status_cpu is not None and (error := self._tp_fault_status_cpu.item()):
+            raise RuntimeError(
+                f"TP PCIe pull all-reduce failed (code {int(error)}); "
+                "the engine must be restarted before serving more requests."
+            )
 
         # NOTE(woosuk): The following code is to ensure compatibility with
         # the existing model runner.

@@ -31,6 +31,7 @@ from sonar.v1.worker.cpu.logits_processors import (
 from sonar.v1.worker.cpu.logprob import LogprobTokenIdsState, compute_topk_scores
 from sonar.v1.worker.cpu.states import CPURequestState
 from sonar.v1.worker.cpu.topk_topp_sampler import apply_top_k_top_p
+from sonar.v1.worker.gpu.sample.fork import ForkSamplingState, needs_fork_sampling
 
 if TYPE_CHECKING:
     from sonar.config.reasoning import ReasoningConfig
@@ -818,7 +819,6 @@ class CPUSampler:
                 pos,
                 None,
                 None,
-                False,
                 False,
             )
         processed_logits = self.apply_sampling_params(

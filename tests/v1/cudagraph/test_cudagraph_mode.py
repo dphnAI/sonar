@@ -6,8 +6,6 @@ from contextlib import ExitStack
 
 import pytest
 
-from tests.utils import create_new_process_for_each_test
-from tests.v1.attention.utils import full_cg_backend_configs as backend_configs
 from sonar import LLM, SamplingParams, envs
 from sonar.config import CompilationConfig, CompilationMode
 from sonar.platforms import current_platform

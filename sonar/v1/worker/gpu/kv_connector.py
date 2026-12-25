@@ -249,8 +249,13 @@ class ActiveKVConnector(KVConnector):
         if is_forward_context_available():
             self.kv_connector.start_load_kv(get_forward_context(), **load_kwargs)
         else:
-            with set_forward_context(load_kwargs.get("attn_metadata"), self.sonar_config):
-                self.kv_connector.start_load_kv(get_forward_context(), **load_kwargs)
+            # This is a transfer, not a model forward. Passing attention metadata
+            # to set_forward_context would start another DP batch coordination.
+            with set_forward_context(None, self.sonar_config):
+                context = get_forward_context()
+                if "attn_metadata" in load_kwargs:
+                    context.attn_metadata = load_kwargs["attn_metadata"]
+                self.kv_connector.start_load_kv(context, **load_kwargs)
 
     def finish_forward(self) -> None:
         if not self._disabled:

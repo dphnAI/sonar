@@ -7,9 +7,9 @@ import pytest
 import torch
 from torch._dynamo.variables.torch import TorchInGraphFunctionVariable
 
-from tests.utils import spawn_new_process_for_each_test
 from sonar.platforms import current_platform
 from sonar.v1.worker.xpu_model_runner import _torch_cuda_wrapper
+from tests.utils import spawn_new_process_for_each_test
 
 pytestmark = pytest.mark.skipif(not current_platform.is_xpu(), reason="skip for non xpu platform")
 
@@ -55,7 +55,7 @@ def test_torch_cuda_wrapper_event_is_a_class() -> None:
         assert isinstance(torch.cuda.Event, type)
         assert Prefetcher.__annotations__["_prefetch_done"] == torch.cuda.Event | None
 
-        event = torch.cuda.Event(blocking=True, external=False)
+        event = torch.cuda.Event(enable_timing=True, blocking=True, external=False, interprocess=False)
         assert isinstance(event, torch.xpu.Event)
         event.record()
         event.synchronize()

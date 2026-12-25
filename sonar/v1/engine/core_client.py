@@ -382,6 +382,12 @@ class EngineCoreClient(ABC):
     ) -> list[_R]:
         raise NotImplementedError
 
+    async def dphn_prove_async(self, request_id: str, nonce: str, output_token_ids: list[int]) -> list[dict[str, Any]]:
+        raise NotImplementedError
+
+    async def dphn_snapshot_async(self, output_dir: str) -> list[dict[str, Any]]:
+        raise NotImplementedError
+
     async def stage_weights_async(self, update_info: Any) -> None:
         raise NotImplementedError
 
@@ -876,6 +882,8 @@ class MPClient(EngineCoreClient):
             if sonar_config.dphn_network_config is not None:
                 raise ValueError("DPHN weight-receipt mode requires engine readiness metadata")
             return
+        if response.dphn_network_enabled != (sonar_config.dphn_network_config is not None):
+            raise ValueError("DPHN weight-receipt mode differs between frontend and engine")
         if groups := response.kv_cache_groups:
             if not self._kv_cache_groups:
                 self._kv_cache_groups = groups

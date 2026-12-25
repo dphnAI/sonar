@@ -159,7 +159,7 @@ class GuidanceBackend(StructuredOutputBackend):
         if is_mistral_tokenizer(tokenizer):
             ll_tokenizer = tokenizer.llg_tokenizer
             if ll_tokenizer.vocab_size != vocab_size:
-                raise SONARValidationError(
+                raise SonarValidationError(
                     "Mistral tokenizer vocabulary size "
                     f"({ll_tokenizer.vocab_size}) does not match the model "
                     f"vocabulary size ({vocab_size}) for guidance."

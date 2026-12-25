@@ -9,7 +9,7 @@ from pydantic import ConfigDict, Field, model_validator
 
 from sonar.config.kernel import MEGA_MOE_BACKENDS, KernelConfig
 from sonar.config.utils import CompileFactors, config, get_compile_factors
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.logger import init_logger
 
 if TYPE_CHECKING:
@@ -117,7 +117,7 @@ class LoRAConfig:
             else self.enable_embedding_modules
         )
         if lm_head_enabled:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 "prompt_logprobs and prompt_logprob_token_ids are unsupported "
                 "when lm_head LoRA is enabled for the deployment."
             )

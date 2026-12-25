@@ -33,6 +33,7 @@ from sonar.model_executor.model_loader.tensorizer_loader import (
 )
 from sonar.platforms import current_platform
 from sonar.utils.import_utils import PlaceholderModule
+from tests.config_utils import create_test_sonar_config
 from tests.utils import SONAR_PATH, RemoteOpenAIServer
 
 from .conftest import DummyExecutor, assert_from_collective_rpc

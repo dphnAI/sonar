@@ -17,6 +17,7 @@ from sonar.platforms import current_platform
 from sonar.usage.usage_lib import UsageContext
 from sonar.utils.argparse_utils import FlexibleArgumentParser
 from sonar.utils.hashing import _xxhash
+from tests.v1.kv_connector.unit import utils as connector_utils
 
 
 def test_prefix_caching_from_cli():
@@ -83,7 +84,7 @@ def test_mm_prefix_lm_raises_batched_tokens_floor():
     from unittest.mock import patch
 
     # Simulate a prefix-LM multimodal model whose largest modality
-    # (video) requires 2496 tokens — more than the 2048 default.
+    # (video) requires 2496 tokens - more than the 2048 default.
     fake_mm_min = (2496, "video")
 
     engine_args = EngineArgs(
@@ -549,13 +550,19 @@ def test_multi_connector_kv_cache_access(children, access):
     assert transfer.kv_cache_access() == access
 
 
-@requires_lmcache
-def test_lmcache_mp_connector_declares_legacy_ipc():
-    from sonar.distributed.kv_transfer.kv_connector.v1.lmcache_mp_connector import LMCacheMPConnector
-
+@pytest.mark.parametrize(
+    ("connector_cls_name", "access"),
+    [
+        ("TestExampleConnector", KVCacheAccess.LEGACY_IPC),
+        ("RegistersKVCacheTestConnector", KVCacheAccess.REGISTERS),
+    ],
+)
+def test_lmcache_mp_connector_without_hook_uses_legacy_ipc(monkeypatch, connector_cls_name, access):
+    """LMCache uses legacy CUDA IPC unless it overrides the cache-access hook."""
+    connector_cls = getattr(connector_utils, connector_cls_name)
+    monkeypatch.setattr(KVConnectorFactory, "get_connector_class", lambda config: connector_cls)
     transfer = KVTransferConfig(kv_connector="LMCacheMPConnector", kv_role="kv_both")
-    assert KVConnectorFactory.get_connector_class(transfer) is LMCacheMPConnector
-    assert transfer.kv_cache_access() == KVCacheAccess.LEGACY_IPC
+    assert transfer.kv_cache_access() == access
 
 
 def _nixl_config_for_extensible_kv_cache(monkeypatch, *, rocm, requested, imex_channel, transfer=None, xpu=False):

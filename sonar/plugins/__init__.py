@@ -110,9 +110,8 @@ def load_endpoint_plugins(
     when it is explicitly named in `SONAR_PLUGINS`.
 
     A discovered plugin is loaded only if both hold:
-      - it is named in `SONAR_PLUGINS` (see `plugins_to_load`). Note that
-        `SONAR_PLUGINS=""` parses to `[""]`, not `None`, so it is treated as a
-        (non strict) allowlist that matches no plugin name, not as "unset".
+      - it is named in `SONAR_PLUGINS` (see `plugins_to_load`). An empty
+        `SONAR_PLUGINS` value parses to `[""]`, which matches no plugin.
       - its `required_tasks` is `None` or intersects `supported_tasks`.
 
     Args:

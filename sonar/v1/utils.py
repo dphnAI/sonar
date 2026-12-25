@@ -359,6 +359,20 @@ def rust_frontend_args(args: argparse.Namespace, model_config: "ModelConfig | No
         },
     )
 
+    # Export only the public, resolved receipt configuration. Opt-in is
+    # explicit; environment defaults must not enable the frontend by accident.
+    from dataclasses import asdict
+
+    from sonar.config.dphn import DphnNetworkConfig
+
+    dphn_enabled = bool(getattr(args, "dphn_network", False))
+    dphn_config = DphnNetworkConfig.resolve(dphn_enabled, getattr(args, "dphn_network_config", None))
+    if dphn_config is not None:
+        args_dict["dphn_network"] = True
+        args_dict["dphn_network_config"] = asdict(dphn_config)
+    else:
+        args_dict.pop("dphn_network_config", None)
+
     # `model_tag` is the positional `sonar serve` model argument. When the
     # model is supplied only through `--config`, argparse populates `model`
     # while leaving `model_tag` unset. The Rust frontend requires
@@ -486,6 +500,8 @@ class RustFrontendProcessManager:
                 )
 
         args_dict = rust_frontend_args(args, model_config)
+        if args_dict.get("dphn_network"):
+            cmd.append("--require-dphn-network")
         args_json = json.dumps(args_dict, sort_keys=True)
         cmd.extend(["--args-json", args_json])
 
@@ -842,7 +858,7 @@ def report_usage_stats(sonar_config, usage_context: UsageContext = UsageContext.
             "all2all_backend": parallel_config.all2all_backend,
             # KV connector used
             "kv_connector": kv_connector,
-            # Batching limits — tuning knobs operators commonly override
+            # Batching limits - tuning knobs operators commonly override
             "max_model_len": model_config.max_model_len,
             "max_num_seqs": scheduler_config.max_num_seqs,
             "max_num_batched_tokens": scheduler_config.max_num_batched_tokens,

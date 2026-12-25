@@ -64,6 +64,7 @@ if TYPE_CHECKING:
     from sonar.v1.worker.gpu.model_runner import GPUModelRunner
     from sonar.v1.worker.gpu.pcp_manager import PCPManager
     from sonar.v1.worker.gpu.pp_utils import PPHandler
+    from sonar.v1.worker.gpu.spec_decode.speculator import BaseSpeculator
     from sonar.v1.worker.gpu.ubatch_utils import UBatchRunner
 
 logger = init_logger(__name__)
@@ -486,32 +487,26 @@ class CudaGraphManager:
                 for desc in descs:
                     # Prepare inputs and get forward function
                     forward_fn = create_forward_fn(desc)
-                    if desc in to_warm:
+                    # Native plans use shape-specific scratch and auxiliary streams.
+                    warm = self.synchronize_warmup or desc in to_warm
+                    if warm:
                         self._warmup_for_capture(forward_fn)
-                        if desc.cg_mode == CUDAGraphMode.FULL or self.use_breakable_cg:
-                            # The eager forward consumed the prepared state.
-                            forward_fn = create_forward_fn(desc)
+                        if self.synchronize_warmup:
+                            torch.accelerator.synchronize()
 
-                    # Capture
-                    logger.debug(
-                        "CG Capture: mode=%s, batch_desc=%s",
-                        desc.cg_mode.name,
-                        desc,
-                    )
-                    if desc.cg_mode == CUDAGraphMode.PIECEWISE:
-                        forward_fn(CUDAGraphMode.PIECEWISE)
-                    else:
-                        # Capture with fresh attention state.
-                        forward_fn = create_forward_fn(desc)
+                    # Keep the prepared state and opaque-op resources alive for replay.
+                    with collect_cuda_graph_capture_resources() as resources:
+                        if warm and (desc.cg_mode == CUDAGraphMode.FULL or self.use_breakable_cg):
+                            forward_fn = create_forward_fn(desc)
+                        # Capture
+                        logger.debug(
+                            "CG Capture: mode=%s, batch_desc=%s",
+                            desc.cg_mode.name,
+                            desc,
+                        )
                         if desc.cg_mode == CUDAGraphMode.PIECEWISE:
                             forward_fn(CUDAGraphMode.PIECEWISE)
                         else:
-                            # Capture with fresh attention state.
-                            forward_fn = create_forward_fn(desc, warmup=False)
-                            if desc.cg_mode == CUDAGraphMode.PIECEWISE:
-                                forward_fn(CUDAGraphMode.PIECEWISE)
-                                self.graph_capture_resources[desc] = resources
-                                continue
                             assert desc not in self.graphs, f"Graph already captured for {desc}"
                             graph = torch.cuda.CUDAGraph()
                             # Sync offloader's copy stream before capture.
@@ -524,7 +519,7 @@ class CudaGraphManager:
                                 capture_pool(self.pool, self.sonar_config) as pool,
                                 torch.cuda.graph(graph, pool, stream=self._capture_stream(desc)),
                             ):
-                                forward_fn(CUDAGraphMode.NONE)
+                                forward_fn(CUDAGraphMode.FULL)
                                 # Join offloader's copy stream after forward to avoid
                                 # unjoined stream error. The last layer's start_prefetch
                                 # forks copy_stream, but wait_prefetch only happens in
@@ -670,6 +665,11 @@ class ModelCudaGraphManager(CudaGraphManager):
         # Rows of each non-last-stage output per captured graph; a
         # sequence-sharded tensor has fewer rows than tokens.
         self.intermediate_tensor_rows: dict[BatchExecutionDescriptor, dict[str, int]] = {}
+
+    def release_graphs(self) -> None:
+        super().release_graphs()
+        self.graph_outputs.clear()
+        self.intermediate_tensor_rows.clear()
 
     def capture(
         self,

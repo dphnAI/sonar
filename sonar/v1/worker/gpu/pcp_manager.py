@@ -50,6 +50,8 @@ class PCPBatchMetadata:
     global_block_tables: tuple[torch.Tensor, ...] | None = None
     global_slot_mappings: torch.Tensor | None = None
     token_mapping: PCPTokenMapping | None = None
+    # Maximum number of request segments over all PCP ranks, at least one.
+    max_num_segments: int | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,6 +96,7 @@ class PCPManager:
         self.dcp_rank = dcp_rank
         self.cp_interleave = cp_interleave
         self.shard_decode_requests = shard_decode_requests
+        self.recurrent_layers = recurrent_layers
         self.moe_gathers_tokens = moe_gathers_tokens
 
         self._global_batch: InputBatch | None = None
@@ -636,6 +639,7 @@ class PCPManager:
                     if self.recurrent_layers and (global_batch.has_prefill or self.shard_decode_requests)
                     else None
                 ),
+                max_num_segments=max(1, max(map(len, segments_by_rank))),
             ),
             num_computed_tokens_np=local_start_pos_np,
             prefill_len_np=local_prefill_len_np,
@@ -653,8 +657,8 @@ class PCPManager:
         return self._local_batch
 
     def should_partition_profile(self, is_profile: bool) -> bool:
-        """Profile a rank-local prefill only when MoE keeps tokens local."""
-        return is_profile and not self.moe_gathers_tokens
+        """Profile a shard only when neither MoE nor recurrence needs the full batch."""
+        return is_profile and not (self.moe_gathers_tokens or self.recurrent_layers)
 
     def prepare_inputs_for_capture_or_profile(
         self,

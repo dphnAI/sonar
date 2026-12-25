@@ -11,7 +11,7 @@ from sonar.compilation.cuda_graph import CUDAGraphLogging, CUDAGraphStat
 from sonar.config import CompilationConfig, CUDAGraphMode, SonarConfig
 from sonar.config.device import DeviceConfig
 from sonar.v1.engine import FinishReason
-from sonar.v1.metrics.loggers import StatLoggerManager
+from sonar.v1.metrics.loggers import LoggingStatLogger, StatLoggerManager
 from sonar.v1.metrics.stats import (
     FinishedRequestStats,
     IterationStats,
@@ -178,6 +178,38 @@ def test_quiet_intervals_drop_to_debug(manager, caplog_sonar):
     record = _log_and_capture(manager, caplog_sonar)
     assert record.levelno == logging.INFO
     assert _throughput(record.getMessage(), "Avg generation") > 0
+
+
+def test_request_metrics_remain_the_default(monkeypatch, caplog_sonar):
+    monkeypatch.delenv("SONAR_REQUEST_LEVEL_METRICS", raising=False)
+    caplog_sonar.set_level(logging.INFO, logger=LOGGER_NAME)
+    stat_logger = LoggingStatLogger(SonarConfig(device_config=DeviceConfig(device="cpu")))
+    try:
+        assert stat_logger.request_level_metrics
+        stats = IterationStats()
+        stats.finished_requests.append(
+            FinishedRequestStats(
+                finish_reason=FinishReason.LENGTH,
+                e2e_latency=3.0,
+                first_token_latency=0.5,
+                num_prompt_tokens=100,
+                num_generation_tokens=20,
+                num_cached_tokens=40,
+                prefill_time=1.0,
+                decode_time=2.0,
+            )
+        )
+        stat_logger.record(None, stats)
+        stat_logger.log()
+    finally:
+        stat_logger.log_queue.put(None)
+        stat_logger.log_thread.join(timeout=5)
+    assert not stat_logger.log_thread.is_alive()
+    assert "TTFT: 0.50s" in caplog_sonar.text
+    assert "Prefill: 100 tokens (100.0 tokens/s)" in caplog_sonar.text
+    assert "Decode: 20 tokens (10.0 tokens/s)" in caplog_sonar.text
+    assert "Cache hits: 40 tokens (40.0%)" in caplog_sonar.text
+    assert "Avg prompt throughput" not in caplog_sonar.text
 
 
 def test_cudagraph_summary_groups_steps_by_mode_and_batch():

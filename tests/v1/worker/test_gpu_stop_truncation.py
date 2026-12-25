@@ -212,7 +212,7 @@ def test_without_truncation_only_chunked_prefill_rows_change():
 
 
 @pytest.mark.skipif(not torch.cuda.is_available(), reason="needs UVA buffers")
-def test_stop_conditions_follow_the_sampling_params():
+def test_stop_conditions_follow_the_sampling_params(monkeypatch):
     from sonar.v1.worker.gpu.spec_decode.stop_conditions import StopConditions
     from sonar.v1.worker.gpu.states import RequestState
 
@@ -256,6 +256,8 @@ def test_stop_conditions_follow_the_sampling_params():
     assert stop_conditions.num_stop_token_ids.gpu[replacement].item() == 0
     assert stop_conditions.max_len.gpu[replacement].item() == 52
 
+    # Allow the request through validation to exercise the fixed GPU buffer limit.
+    monkeypatch.setenv("SONAR_MAX_STOP_TOKEN_IDS", str(MAX_NUM_STOP_TOKEN_IDS + 1))
     too_many = SamplingParams(stop_token_ids=list(range(MAX_NUM_STOP_TOKEN_IDS + 1)))
     with pytest.raises(ValueError, match="Too many stop tokens"):
         stop_conditions.add_request(eos, too_many)

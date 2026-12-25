@@ -194,7 +194,27 @@ def test_is_envs_cache_enabled() -> None:
     assert not envs._is_envs_cache_enabled()
 
 
-def test_rust_bench_auto_path_missing_fails_fast() -> None:
+@pytest.mark.parametrize(
+    ("value", "expected"),
+    [(None, None), ("0", False), ("1", True), ("auto", None), (" AUTO ", None)],
+)
+def test_use_rust_frontend(value: str | None, expected: bool | None) -> None:
+    env = {} if value is None else {"SONAR_USE_RUST_FRONTEND": value}
+    with patch.dict(os.environ, env, clear=True):
+        assert environment_variables["SONAR_USE_RUST_FRONTEND"]() is expected
+
+
+@pytest.mark.parametrize(
+    "env",
+    [
+        {"SONAR_USE_RUST_FRONTEND": "1"},
+        {"SONAR_USE_RUST_FRONTEND": "auto"},
+        {"SONAR_USE_RUST_BENCH": "1"},
+    ],
+)
+def test_rust_path_missing_is_none(env: dict[str, str]) -> None:
+    """`enable_envs_cache` reads the path in every process, so a missing binary
+    is left to the consumers that need it."""
     with (
         patch.dict(os.environ, env, clear=True),
         patch("sonar.envs.os.path.isfile", return_value=False),

@@ -745,7 +745,6 @@ class LoRAModelManager:
         if expert_rank is not None and any(isinstance(module, FusedMoEWithLoRA) for module in self.modules.values()):
             max_rank = expert_rank
             default_rank = min(default_rank, max_rank)
-
         if not self.lora_config.fully_sharded_loras:
             return default_rank
 
@@ -1161,7 +1160,7 @@ class LoRAModelManager:
         return new_module_names[start:end]
 
     def _build_moe_ep_load_spec(self) -> range | None:
-        """Per-rank slicing metadata for 2D RoutedEXperts LoRA modules."""
+        """Per-rank slicing metadata for 2D MoERunner LoRA modules."""
         if not self._use_ep or not self._is_moe:
             return None
         module = next(

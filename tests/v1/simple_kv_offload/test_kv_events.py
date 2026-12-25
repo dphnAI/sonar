@@ -63,25 +63,6 @@ from sonar.v1.simple_kv_offload.manager import (
     SimpleCPUOffloadScheduler,
     StoreRequestState,
 )
-from tests.v1.simple_kv_offload.test_scheduler import (
-    _BYTES_PER_BLOCK,
-    BLOCK_SIZE,
-    DTYPE,
-    HEAD_SIZE,
-    NUM_KV_HEADS,
-    SchedulerFixture,
-    _alloc_and_register,
-    _allocate_cp_gpu_blocks,
-    _allocate_gpu_blocks,
-    _make_cp_request,
-    _make_kv_cache_config,
-    _make_lookahead_config,
-    _make_scratch_kv_cache_config,
-    _make_sonar_config,
-    make_request,
-    make_scheduler_output,
-    simulate_store_completion,
-)
 
 
 def _make_mixed_kv_cache_config(

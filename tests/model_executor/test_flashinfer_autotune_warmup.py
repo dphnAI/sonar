@@ -842,16 +842,10 @@ def test_compressed_moe_extends_baseline_cache_without_retuning(monkeypatch, aut
     assert not warm.profile_groups and not warm.saves
 
 
-def test_autotune_cache_key_normalizes_kv_init_fields():
-    """mamba_block_size/kv_cache_layout only resolve at engine KV-init time;
-    they must not feed the autotune cache key, or nothing can compute the key
-    before startup (the daemon tunes before any KV init). block_size must
-    stay in the key: the daemon replays the engine's block-size resolution
-    before tuning, and different block sizes may select different ops."""
-    from sonar.config.cache import CacheConfig
-    from sonar.model_executor.warmup.flashinfer_autotune_cache import (
-        _normalize_cache_config_for_hash,
-    )
+@pytest.mark.parametrize("model_family", ["minimax", "qwen3.5"])
+def test_autotune_cache_key_normalizes_kv_init_fields(tmp_path, model_family):
+    """KV-init write-backs do not change the key; block size still does."""
+    from sonar.config import SonarConfig
 
     fresh = SonarConfig(model_config=_autotune_model_config(tmp_path / "model", model_family))
     mutated = deepcopy(fresh)

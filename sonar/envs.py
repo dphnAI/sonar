@@ -218,6 +218,7 @@ if TYPE_CHECKING:
     SONAR_HUMMING_USE_F16_ACCUM: bool = False
     SONAR_HUMMING_MOE_GEMM_TYPE: Literal["indexed", "grouped", "auto"] | None = None
     SONAR_B12X_MOE_FP4_FORCE_A16: bool = False
+    SONAR_DSV41_SM120_NATIVE: bool = False
     SONAR_STRICT_QUANT_SCHEME: bool = False
     SONAR_DEEPEPLL_NVFP4_DISPATCH: bool = False
     SONAR_V1_USE_OUTLINES_CACHE: bool = False
@@ -309,6 +310,8 @@ if TYPE_CHECKING:
     SONAR_ALLREDUCE_USE_SYMM_MEM: bool = True
     SONAR_ALLREDUCE_USE_FLASHINFER: bool = True
     SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC: bool = True
+    SONAR_ALLREDUCE_USE_PCIE_PULL: bool = False
+    SONAR_ALLREDUCE_PCIE_TRANSPORT: Literal["paired", "host"] = "paired"
     SONAR_TUNED_CONFIG_FOLDER: str | None = None
     SONAR_ENABLE_STARTUP_PLAN: bool = False
     SONAR_STARTUP_TIMING_DIR: str | None = None
@@ -354,7 +357,6 @@ if TYPE_CHECKING:
     SONAR_WSL2_ENABLE_PIN_MEMORY: bool = False
     SONAR_DISABLE_LOG_LOGO: bool = False
     SONAR_DISABLE_SM89_DSA: bool = False
-    SONAR_LORA_DISABLE_PDL: bool = False
     SONAR_ENABLE_CUDA_COMPATIBILITY: bool = False
     SONAR_CUDA_COMPATIBILITY_PATH: str | None = None
     SONAR_SKIP_MODEL_NAME_VALIDATION: bool = False
@@ -413,6 +415,10 @@ def maybe_convert_json_str_or_file(value: str | None) -> dict[str, Any] | None:
         with open(value) as f:
             return json.load(f)
     return json.loads(value)
+
+
+def _use_pcie_pull() -> bool:
+    return bool(int(os.getenv("SONAR_ALLREDUCE_USE_PCIE_PULL", "0")))
 
 
 def disable_compile_cache() -> bool:
@@ -603,11 +609,8 @@ def _use_rust_frontend() -> bool | None:
 def _resolve_rust_cli_path() -> str | None:
     """Resolve the sonar-rs binary path.
 
-    Returns None unless SONAR_USE_RUST_FRONTEND (1 or auto) or SONAR_USE_RUST_BENCH
-    is enabled. When enabled, resolves SONAR_RUST_FRONTEND_PATH ("auto" by
-    default) to the actual binary path, or None if discovery finds no binary,
-    rather than an error, since `enable_envs_cache` evaluates it in every
-    process; each consumer that needs the binary reports its absence.
+    Return None when disabled or when discovery finds no binary. The caller
+    decides whether to use the Python frontend or report a missing binary.
     """
     use_rust = _use_rust_frontend() is not False or bool(int(os.environ.get("SONAR_USE_RUST_BENCH", "0")))
     raw = os.environ.get("SONAR_RUST_FRONTEND_PATH", "auto")
@@ -896,7 +899,7 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Useful for debugging
     "SONAR_TRACE_FUNCTION": lambda: int(os.getenv("SONAR_TRACE_FUNCTION", "0")),
     # Whether to use the FlashInfer top-k / top-p sampler on CUDA. Enabled
-    # by default when the hardware supports it — set to 0 to opt out
+    # by default when the hardware supports it - set to 0 to opt out
     # explicitly, which forces the PyTorch-native (Triton for bs>=8) path.
     "SONAR_USE_FLASHINFER_SAMPLER": lambda: (
         bool(int(os.environ["SONAR_USE_FLASHINFER_SAMPLER"])) if "SONAR_USE_FLASHINFER_SAMPLER" in os.environ else True
@@ -1031,7 +1034,7 @@ environment_variables: dict[str, Callable[[], Any]] = {
     "SONAR_MAX_MEDIA_REQUEST_DOWNLOAD_SIZE_MB": lambda: int(
         os.getenv("SONAR_MAX_MEDIA_REQUEST_DOWNLOAD_SIZE_MB", "256")
     ),
-    # Backend for Video IO — selects the frame-sampling algorithm.
+    # Backend for Video IO - selects the frame-sampling algorithm.
     # - "opencv": uniform sampling.
     # - "opencv_dynamic": duration-aware dynamic sampling.
     #
@@ -1659,6 +1662,7 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # checkpoint or quantization config requests (e.g. Marlin running FP8 W8A8
     # layers as W8A16). Otherwise such fallbacks are allowed with a warning.
     "SONAR_STRICT_QUANT_SCHEME": lambda: bool(int(os.getenv("SONAR_STRICT_QUANT_SCHEME", "0"))),
+    "SONAR_DSV41_SM120_NATIVE": lambda: bool(int(os.getenv("SONAR_DSV41_SM120_NATIVE", "0"))),
     # Allow use of FlashInfer MxInt4 MoE kernels for fused moe ops.
     "SONAR_USE_FLASHINFER_MOE_INT4": lambda: bool(int(os.getenv("SONAR_USE_FLASHINFER_MOE_INT4", "0"))),
     # Split Rubin NVFP4 MoE across locality domains. Requires cuda-bindings >= 13.4,
@@ -1844,8 +1848,8 @@ environment_variables: dict[str, Callable[[], Any]] = {
         ["LBNHC", "LBHNC", "LHBNC", "NHD", "HND", "BLHNC", "BLNHC", "BHLNC"],
     ),
     # SSM conv state layout used for Mamba models.
-    # - SD: (state_len, dim) — dim contiguous (default)
-    # - DS: (dim, state_len) — TP-sharded dim on dim1,
+    # - SD: (state_len, dim) - dim contiguous (default)
+    # - DS: (dim, state_len) - TP-sharded dim on dim1,
     #   consistent with SSM temporal state and LBHNC KV cache layout.
     "SONAR_SSM_CONV_STATE_LAYOUT": env_with_choices("SONAR_SSM_CONV_STATE_LAYOUT", None, ["SD", "DS"]),
     # Enable checking whether the generated logits contain NaNs,
@@ -1903,12 +1907,13 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # Whether to use FlashInfer's single-node PCIe CUDA-IPC all-reduce for small
     # messages. On by default where auto-detected as supported (single-node PCIe
     # P2P GPUs of compute capability 12.0); otherwise falls back to another
-    # backend. Set to 0 to disable.
+    # backend. Selecting PCIe pull disables auto-selection. Explicitly
+    # enabling both remains an error during TP group initialization.
     "SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC": lambda: bool(
-        int(os.getenv("SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC", "1"))
+        int(os.getenv("SONAR_ALLREDUCE_USE_FLASHINFER_PCIE_IPC", "0" if _use_pcie_pull() else "1"))
     ),
     # Use the fixed-order, single-lane SM120 TP4 staged PCIe pull backend.
-    "SONAR_ALLREDUCE_USE_PCIE_PULL": lambda: bool(int(os.getenv("SONAR_ALLREDUCE_USE_PCIE_PULL", "0"))),
+    "SONAR_ALLREDUCE_USE_PCIE_PULL": _use_pcie_pull,
     # Host staging uses shared CPU DRAM and does not require GPU peer access.
     "SONAR_ALLREDUCE_PCIE_TRANSPORT": env_with_choices("SONAR_ALLREDUCE_PCIE_TRANSPORT", "paired", ["paired", "host"]),
     # Experimental: use this to enable MCP tool calling for non harmony models
@@ -2045,7 +2050,7 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # derives the cap from that cache size once at first use (256 MiB on
     # MI355X, 128 MiB on MI300X-class parts), with a 256 MiB fallback
     # where the size cannot be read. Hardware without a memory-side cache
-    # has no automatic cap — see the guard for how it's read.
+    # has no automatic cap - see the guard for how it's read.
     # The portable device-properties API cannot be used: it exposes only
     # the far smaller L2 (4 MiB on gfx950), which would disable the
     # fastpath on every real lm_head shard. Set a value explicitly to
@@ -2118,9 +2123,6 @@ environment_variables: dict[str, Callable[[], Any]] = {
     # kernels. Skips the SM89_MLA_SPARSE backend and the sm89 indexer logits
     # paths even if the kernels are compiled in.
     "SONAR_DISABLE_SM89_DSA": lambda: bool(int(os.getenv("SONAR_DISABLE_SM89_DSA", "0"))),
-    # Disable PDL for LoRA, as enabling PDL with LoRA on SM100 causes
-    # Triton compilation to fail.
-    "SONAR_LORA_DISABLE_PDL": lambda: bool(int(os.getenv("SONAR_LORA_DISABLE_PDL", "0"))),
     # Enable CUDA compatibility mode for datacenter GPUs with older
     # driver versions than the CUDA toolkit major version of Sonar.
     "SONAR_ENABLE_CUDA_COMPATIBILITY": lambda: (

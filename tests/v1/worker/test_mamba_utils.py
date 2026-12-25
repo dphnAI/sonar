@@ -50,6 +50,7 @@ from sonar.v1.worker.utils import (
     allocate_kv_cache,
     bind_kv_cache_to_layers,
 )
+from tests.v1.core.utils import new_kv_cache_group
 from tests.v1.worker.test_utils import _TestReplaySSMMixer
 
 # The ring trackers' state in a ReplaySSM page: (conv, ssm, x, B, dt, trackers).
@@ -1908,7 +1909,7 @@ class TestPostprocessMambaFusedKernel:
         When src_block_idx != dest_block_idx but block_table maps both to the
         same physical block ID, src_addr == dst_addr. The copy is correctly
         skipped (self-copy is a no-op), but num_accepted_tokens must be
-        preserved — only logical-index equality justifies setting it to 1.
+        preserved - only logical-index equality justifies setting it to 1.
 
         Test setup (block_size=16):
         - num_tokens_running_state = 30 + 2 - 0 = 32
@@ -1917,7 +1918,7 @@ class TestPostprocessMambaFusedKernel:
         - accept_token_bias = 32 - 32 = 0
         - dest_block_idx = 32 // 16 - 1 = 1
         - src_block_idx = 0 (set explicitly, != dest_block_idx)
-        - block_ids = [5, 5, ...] — prefix caching: both logical indices
+        - block_ids = [5, 5, ...] - prefix caching: both logical indices
           map to the same physical block 5
         """
         cfg = test_config
@@ -2292,12 +2293,12 @@ class TestPostprocessMambaFusedKernel:
             torch.testing.assert_close(
                 conv_states_gpu[i],
                 conv_states_py[i],
-                msg=(f"Conv state mismatch at layer {i} — mixed PC batch with shared/distinct blocks"),
+                msg=(f"Conv state mismatch at layer {i} - mixed PC batch with shared/distinct blocks"),
             )
             torch.testing.assert_close(
                 temporal_states_gpu[i],
                 temporal_states_py[i],
-                msg=(f"Temporal state mismatch at layer {i} — mixed PC batch with shared/distinct blocks"),
+                msg=(f"Temporal state mismatch at layer {i} - mixed PC batch with shared/distinct blocks"),
             )
 
         # --- Compare num_accepted_tokens ---
@@ -2457,7 +2458,7 @@ class TestPostprocessMambaFusedKernel:
 
         In production (the model runner), conv and temporal states share
         a raw buffer via torch.as_strided where stride(0) equals
-        page_size_bytes / elem_size — larger than either state's natural
+        page_size_bytes / elem_size - larger than either state's natural
         element count.  Using stride(0) as copy_size for temporal states
         overwrites into the next block's conv region.
 

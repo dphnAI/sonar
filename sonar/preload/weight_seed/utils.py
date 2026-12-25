@@ -58,6 +58,7 @@ def build_manifest(
             "dtype": str(tensor.dtype).removeprefix("torch."),
             "is_param": kinds[name] != "buffer",
             "deferrable": kinds[name] == "deferrable_param",
+            "fill_on_reload": bool(getattr(tensor, "fill_on_reload", False)),
         }
     manifest = {
         "storages": [

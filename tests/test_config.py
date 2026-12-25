@@ -22,7 +22,6 @@ from huggingface_hub import ResolvedRevision, constants
 from pydantic import ValidationError
 
 import sonar.config.sonar as sonar_config_module
-from tests.v1.spec_decode.utils import fake_speculative_config
 from sonar import LLM
 from sonar.compilation.backends import SonarBackend
 from sonar.config import (
@@ -53,9 +52,9 @@ from sonar.config.load import LoadConfig
 from sonar.config.mamba import MambaBackendEnum
 from sonar.config.profiler import ProfilerConfig
 from sonar.config.quantization import QuantizationConfigArgs
+from sonar.config.sonar import OPTIMIZATION_LEVEL_TO_CONFIG, OptimizationLevel
 from sonar.config.speculative import _validate_qwen3_omni_dspark
 from sonar.config.utils import get_field, hash_config, is_runtime_default
-from sonar.config.sonar import OPTIMIZATION_LEVEL_TO_CONFIG, OptimizationLevel
 from sonar.platforms import CpuArchEnum, current_platform
 from sonar.platforms.interface import DeviceCapability
 from sonar.sampling_params import BeamSearchParams
@@ -85,6 +84,7 @@ from sonar.v1.worker.gpu.spec_decode.multi_module_mtp.config import (
 )
 from sonar.v1.worker.gpu.spec_decode.ngram.config import NgramSpeculatorConfig
 from sonar.v1.worker.gpu.spec_decode.xpress.config import XPressSpeculatorConfig
+from tests.v1.spec_decode.utils import fake_speculative_config
 
 DEVICE_TYPE = current_platform.device_type
 
@@ -228,7 +228,7 @@ def test_dspark_target_lm_head_quantization_needs_tp2_on_gfx950(monkeypatch, tp_
 )
 def test_flashinfer_replayssm_validates_config(enable_prefix_caching, input_dtype, use_ubatching, pp_size, error):
     config = SimpleNamespace(
-        cache_config=SimpleNamespace(
+        cache_config=CacheConfig(
             use_replayssm=True,
             enable_prefix_caching=enable_prefix_caching,
             mamba_ssm_cache_dtype="float16",
@@ -263,7 +263,7 @@ def test_flashinfer_replayssm_validates_config(enable_prefix_caching, input_dtyp
 )
 def test_triton_replayssm_spec_decode_validates_config(buffer_len, stochastic_rounding, pp_size, error):
     config = SimpleNamespace(
-        cache_config=SimpleNamespace(
+        cache_config=CacheConfig(
             use_replayssm=True,
             enable_prefix_caching=True,
             replayssm_buffer_len=buffer_len,
@@ -490,9 +490,8 @@ def test_sampling_replay_config(config, message):
 
 def test_kda_recoverssm_derivation_is_revalidated():
     config = SimpleNamespace(
-        cache_config=SimpleNamespace(
+        cache_config=CacheConfig(
             use_replayssm=True,
-            use_kda_recoverssm=False,
             enable_prefix_caching=False,
             replayssm_buffer_len=16,
         ),
@@ -510,6 +509,7 @@ def test_kda_recoverssm_derivation_is_revalidated():
             use_ubatching=False,
         ),
         kv_transfer_config=None,
+        _verify_kda_recoverssm=lambda: SonarConfig._verify_kda_recoverssm(config),
     )
 
     validate_mamba_cached_kernel(config)
@@ -1304,6 +1304,36 @@ def _hisparse_sonar_config(monkeypatch, **kwargs) -> SonarConfig:
     )
 
 
+@pytest.mark.cpu_test
+@pytest.mark.parametrize(
+    "index_fields,supported",
+    [
+        pytest.param({"indexer_budget": 32}, True, id="qsa"),
+        pytest.param({"index_topk": 128}, True, id="dsa"),
+        pytest.param({}, False, id="dense"),
+        pytest.param({"indexer_budget": None}, False, id="unset-budget"),
+    ],
+)
+def test_hisparse_model_admission(monkeypatch, tmp_path, index_fields, supported):
+    # Use a local text config to isolate the indexer fields from model loading.
+    _write_json(tmp_path / "config.json", {"model_type": "llama", "architectures": ["LlamaForCausalLM"]})
+    model_config = ModelConfig(model=str(tmp_path), tokenizer_mode="skip", max_model_len=2048)
+    model_config.hf_text_config.update(index_fields)
+
+    with nullcontext() if supported else pytest.raises(ValueError, match="index_topk.*indexer_budget"):
+        config = _hisparse_sonar_config(
+            monkeypatch,
+            model_config=model_config,
+            device_config=DeviceConfig(device="cpu"),
+            kv_transfer_config=KVTransferConfig(
+                kv_connector="HiSparseConnector",
+                kv_role="kv_both",
+                kv_connector_extra_config={"host_pool_gib": 1},
+            ),
+        )
+        assert isinstance(config.attention_config.hisparse_config, HiSparseConfig)
+
+
 @pytest.mark.parametrize(
     "enable_prefix_caching,connectors",
     [
@@ -1464,6 +1494,37 @@ def test_rocm_breakable_cudagraph_architecture_defaults(monkeypatch):
         assert "DeepseekV41ForCausalLM" in breakable_architectures
     finally:
         default_breakable_cudagraph_architectures.cache_clear()
+
+
+@pytest.mark.cpu_test
+@pytest.mark.parametrize(
+    ("eager", "requested", "expected"),
+    [
+        (False, None, CUDAGraphMode.FULL),
+        (True, None, None),
+        (False, CUDAGraphMode.NONE, CUDAGraphMode.NONE),
+        (False, CUDAGraphMode.FULL_DECODE_ONLY, CUDAGraphMode.FULL_DECODE_ONLY),
+    ],
+)
+def test_dsv41_sm120_cudagraph_policy(monkeypatch, eager, requested, expected):
+    from sonar.model_executor.models.config import DeepseekV41ForCausalLMConfig
+
+    monkeypatch.setenv("SONAR_DSV41_SM120_NATIVE", "1")
+    compilation = CompilationConfig() if requested is None else CompilationConfig(cudagraph_mode=requested)
+    config = SimpleNamespace(
+        model_config=SimpleNamespace(enforce_eager=eager),
+        attention_config=AttentionConfig(),
+        cache_config=CacheConfig(),
+        parallel_config=ParallelConfig(),
+        compilation_config=compilation,
+    )
+    DeepseekV41ForCausalLMConfig.verify_and_update_config(config)
+
+    assert compilation.mode == CompilationMode.NONE
+    if expected is None:
+        assert is_runtime_default(compilation.cudagraph_mode)
+    else:
+        assert compilation.cudagraph_mode == expected
 
 
 @pytest.mark.parametrize(
@@ -3888,8 +3949,8 @@ def test_update_config():
     ("model_id", "expected_runner_type", "expected_convert_type"),
     [
         ("distilbert/distilgpt2", "generate", "none"),
-        ("sonar/multilingual-e5-small", "pooling", "none"),
-        ("sonar/Qwen2.5-1.5B-apeach", "pooling", "classify"),
+        ("vllm/multilingual-e5-small", "pooling", "none"),
+        ("vllm/Qwen2.5-1.5B-apeach", "pooling", "classify"),
         ("cross-encoder/ms-marco-MiniLM-L-6-v2", "pooling", "none"),
         ("Qwen/Qwen2.5-Math-RM-72B", "pooling", "none"),
         ("openai/whisper-small", "generate", "none"),
@@ -3906,8 +3967,8 @@ def test_auto_runner(model_id, expected_runner_type, expected_convert_type):
     ("model_id", "expected_runner_type", "expected_convert_type"),
     [
         ("distilbert/distilgpt2", "pooling", "embed"),
-        ("sonar/multilingual-e5-small", "pooling", "none"),
-        ("sonar/Qwen2.5-1.5B-apeach", "pooling", "classify"),
+        ("vllm/multilingual-e5-small", "pooling", "none"),
+        ("vllm/Qwen2.5-1.5B-apeach", "pooling", "classify"),
         ("cross-encoder/ms-marco-MiniLM-L-6-v2", "pooling", "none"),
         ("Qwen/Qwen2.5-Math-RM-72B", "pooling", "none"),
         ("openai/whisper-small", "pooling", "embed"),
@@ -4109,7 +4170,7 @@ def test_sentence_transformers_config_reads_hub_cache(
     tmp_path, monkeypatch, module_type, reader, config, expected, shared_blob
 ):
     monkeypatch.setattr(constants, "HF_HUB_CACHE", str(tmp_path))
-    repo = tmp_path / "models--sonar-project--test-model"
+    repo = tmp_path / "models--vllm-project--test-model"
     model = repo / "snapshots" / ("a" * 40)
     _write_json(model / "modules.json", [{"type": module_type, "path": "module"}])
 
@@ -4139,8 +4200,8 @@ def test_get_pooling_config_from_args():
 @pytest.mark.parametrize(
     ("model_id", "default_pooling_type", "pooling_type"),
     [
-        ("sonar/Qwen3-Reranker-0.6B-seq-cls", "LAST", "LAST"),  # LLM
-        ("sonar/e5-small", "CLS", "MEAN"),  # BertModel
+        ("vllm/Qwen3-Reranker-0.6B-seq-cls", "LAST", "LAST"),  # LLM
+        ("vllm/e5-small", "CLS", "MEAN"),  # BertModel
     ],
 )
 def test_default_seq_pooling_type(model_id, default_pooling_type, pooling_type):
@@ -4651,7 +4712,7 @@ def test_s3_url_different_model_and_tokenizer(mock_pull_files):
     [
         # pooling models
         (
-            "sonar/Qwen2.5-1.5B-apeach",
+            "vllm/Qwen2.5-1.5B-apeach",
             "decoder",
             True,
             "Pooling models with causal attn and LAST/ALL pooling support chunked prefill.",  # noqa: E501
@@ -4681,13 +4742,13 @@ def test_s3_url_different_model_and_tokenizer(mock_pull_files):
             "Pooling models with bidirectional attn do not support chunked prefill.",  # noqa: E501
         ),
         (
-            "sonar/NeuroBERT-NER",
+            "vllm/NeuroBERT-NER",
             "encoder_only",
             False,
             "Pooling models with bidirectional attn do not support chunked prefill.",  # noqa: E501
         ),
         (
-            "sonar/xlm-roberta-base-language-detection",
+            "vllm/xlm-roberta-base-language-detection",
             "encoder_only",
             False,
             "Pooling models with bidirectional attn do not support chunked prefill.",  # noqa: E501
@@ -4699,7 +4760,7 @@ def test_s3_url_different_model_and_tokenizer(mock_pull_files):
             "Pooling models with bidirectional attn do not support chunked prefill.",  # noqa: E501
         ),
         (
-            "sonar/e5-small",
+            "vllm/e5-small",
             "encoder_only",
             False,
             "Pooling models with bidirectional attn do not support chunked prefill.",  # noqa: E501
@@ -4737,7 +4798,7 @@ def test_s3_url_different_model_and_tokenizer(mock_pull_files):
             "Generative models support chunked prefill.",  # noqa: E501
         ),
         (
-            "sonar/mamba2-130m-hf",
+            "vllm/mamba2-130m-hf",
             "attention_free",
             True,
             "Generative models support chunked prefill.",  # noqa: E501
@@ -4771,7 +4832,7 @@ def test_is_chunked_prefill_supported(
     [
         # pooling models
         (
-            "sonar/Qwen2.5-1.5B-apeach",
+            "vllm/Qwen2.5-1.5B-apeach",
             "decoder",
             True,
             "Pooling models with causal attn and LAST/ALL pooling support prefix caching.",  # noqa: E501
@@ -4801,13 +4862,13 @@ def test_is_chunked_prefill_supported(
             "Pooling models with bidirectional attn do not support prefix caching.",  # noqa: E501
         ),
         (
-            "sonar/NeuroBERT-NER",
+            "vllm/NeuroBERT-NER",
             "encoder_only",
             False,
             "Pooling models with bidirectional attn do not support prefix caching.",  # noqa: E501
         ),
         (
-            "sonar/xlm-roberta-base-language-detection",
+            "vllm/xlm-roberta-base-language-detection",
             "encoder_only",
             False,
             "Pooling models with bidirectional attn do not support prefix caching.",  # noqa: E501
@@ -4819,7 +4880,7 @@ def test_is_chunked_prefill_supported(
             "Pooling models with bidirectional attn do not support prefix caching.",  # noqa: E501
         ),
         (
-            "sonar/e5-small",
+            "vllm/e5-small",
             "encoder_only",
             False,
             "Pooling models with bidirectional attn do not support prefix caching.",  # noqa: E501
@@ -4857,7 +4918,7 @@ def test_is_chunked_prefill_supported(
             "Generative hybrid models support prefix caching.",  # noqa: E501
         ),
         (
-            "sonar/mamba2-130m-hf",
+            "vllm/mamba2-130m-hf",
             "attention_free",
             False,
             "Attention free models do not support prefix caching since the feature is still experimental.",  # noqa: E501
@@ -5499,7 +5560,7 @@ def test_eagle_draft_model_config():
     """Test that EagleDraft model config is correctly set."""
     target_model_config = ModelConfig("meta-llama/Meta-Llama-3-8B-Instruct")
     speculative_config = SpeculativeConfig(
-        model="sonar/EAGLE-LLaMA3-Instruct-8B",
+        model="vllm/EAGLE-LLaMA3-Instruct-8B",
         num_speculative_tokens=1,
         target_model_config=target_model_config,
         target_parallel_config=ParallelConfig(),

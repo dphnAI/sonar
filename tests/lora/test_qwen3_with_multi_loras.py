@@ -7,17 +7,16 @@
 
 import pytest
 
-from tests.utils import create_new_process_for_each_test, multi_gpu_only
 from sonar import SamplingParams
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.lora.request import LoRARequest
-from tests.utils import multi_gpu_test
+from tests.utils import create_new_process_for_each_test, multi_gpu_only
 
 MODEL_PATH = "Qwen/Qwen3-0.6B"
 LORA_NAME_PATH_MAP = {
-    "Alice": "sonar/self_cognition_Alice",
-    "Bob": "sonar/self_cognition_Bob",
-    "Cat": "sonar/self_cognition_Bob",  # same as Bob
+    "Alice": "vllm/self_cognition_Alice",
+    "Bob": "vllm/self_cognition_Bob",
+    "Cat": "vllm/self_cognition_Bob",  # same as Bob
 }
 
 LORA_NAME_ID_MAP = {}
@@ -176,7 +175,7 @@ def test_multiple_lora_requests(sonar_runner):
             assert prompt_logprobs is not None and any(prompt_logprobs)
 
         # Exception raised, if the size of params does not match the size of prompts
-        with pytest.raises(SONARValidationError):
+        with pytest.raises(SonarValidationError):
             outputs = runner.llm.generate(PROMPTS, lora_request=lora_request[:1])
 
         # Single LoRARequest should be applied to every prompt
@@ -227,7 +226,7 @@ def test_load_inplace_offline_reload(
         )
         # Generation requests reject load_inplace instead of reloading the
         # adapter from disk on every step.
-        with pytest.raises(SONARValidationError, match="load_inplace"):
+        with pytest.raises(SonarValidationError, match="load_inplace"):
             runner.llm.chat([messages], sampling_params, lora_request=woofing_request)
         assert runner.llm.llm_engine.add_lora(woofing_request)
 
@@ -275,5 +274,5 @@ def test_load_inplace_false_no_reload(
             lora_int_id=adapter_id,
             lora_path=qwen3_woofing_lora_files,
         )
-        with pytest.raises(SONARValidationError, match="already used"):
+        with pytest.raises(SonarValidationError, match="already used"):
             runner.llm.chat([messages], sampling_params, lora_request=woofing_request_no_reload)

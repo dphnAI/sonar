@@ -300,19 +300,6 @@ class Platform:
         return "sonar.compilation.passes.pass_manager.PostGradPassManager"
 
     @classmethod
-    def seed_everything(cls, seed: int | None = None) -> None:
-        """Seed the Python, NumPy, and torch RNGs. `torch.manual_seed`
-        seeds all devices; a None seed is a no-op."""
-        if seed is not None:
-            import random
-
-            import numpy as np
-
-            random.seed(seed)
-            np.random.seed(seed)
-            torch.manual_seed(seed)
-
-    @classmethod
     def get_compile_backend(cls) -> str:
         """Get the custom compile backend for current platform."""
         return cls.simple_compile_backend
@@ -416,7 +403,7 @@ class Platform:
         try:
             import sonar._C  # noqa: F401
         except ImportError as e:
-            logger.warning_once("Failed to import from sonar._C: %s", repr(e))
+            log_extension_import_failure("sonar._C", e)
 
     @classmethod
     def register_triton_kernel_overrides(cls) -> None:
@@ -973,6 +960,7 @@ class Platform:
         from sonar.utils.torch_utils import STR_DTYPE_TO_TORCH_DTYPE
         from sonar.v1.attention.backend import MultipleOf
         from sonar.v1.kv_cache_interface import (
+            DS_MLA_STATE_CONTENT_BYTES,
             AttentionSpec,
             MambaSpec,
             MLAAttentionSpec,
@@ -1017,7 +1005,7 @@ class Platform:
             # AttentionSpec formula over-sizes them and trips
             # unify_kv_cache_spec_page_size when all attention layers are
             # packed. With mixed skip+packed the skip layers still use the
-            # standard layout — take max so mamba padding covers the largest
+            # standard layout - take max so mamba padding covers the largest
             # actual page. Each dtype packs via its own backend.
             _pack_backend: type[AttentionBackend]
             if cache_config.cache_dtype == "ultraquant_4bit":
@@ -1065,6 +1053,11 @@ class Platform:
             # customize_spec may read the model config (e.g. Octave's rotary dim).
             with set_current_sonar_config(sonar_config):
                 attn_page_size_1_token = backend_cls.customize_spec(attn_spec).page_size_bytes
+                ds_blob_bytes = DS_MLA_STATE_CONTENT_BYTES.get(cache_config.cache_dtype)
+                if ds_blob_bytes is not None:
+                    # Packed MLA rows include NoPE, RoPE, and scales rather than
+                    # the plain quantized storage priced by the generic spec.
+                    attn_page_size_1_token = ds_blob_bytes
                 # A drafter whose attention layers hold more KV per token than the
                 # target's (e.g. an EAGLE head with more KV heads) sets the common
                 # page; size the block for it too (lcm, as for the skip layers

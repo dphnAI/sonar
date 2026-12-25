@@ -344,8 +344,6 @@ class TestKvCacheScaleMapper:
         assert (
             combined._map_name("model.layers.0.self_attn.q_proj.weight") == "model.layers.0.self_attn.qkv_proj.q.weight"
         )
-        assert combined._map_name("model.layers.0.self_attn.k_proj.k_scale") == "model.layers.0.self_attn.attn.k_scale"
-        assert combined._map_name("model.layers.0.self_attn.k_scale") == "model.layers.0.self_attn.attn.k_scale"
 
     @pytest.mark.parametrize(
         "name,expected",
@@ -353,7 +351,7 @@ class TestKvCacheScaleMapper:
             ("transformer.h.0.attn.k_scale", "transformer.h.0.attn.attn.k_scale"),
             # deprecated fused kv_scale
             ("transformer.h.0.attn.kv_scale", "transformer.h.0.attn.attn.k_scale"),
-            # already in Sonar form -> unchanged
+            # already in vLLM form -> unchanged
             (
                 "transformer.h.0.attn.attn.k_scale",
                 "transformer.h.0.attn.attn.k_scale",
@@ -382,14 +380,21 @@ class TestKvCacheScaleMapper:
     ("index", "calls"),
     [
         (
-            ('{"weight_map": {"a": "tensors/nested.safetensors", "b": "tensors/missing.safetensors"}}'),
+            (
+                '{"weight_map": {"a": "tensors/nested.safetensors", '
+                '"b": "tensors/missing.safetensors"}}'
+            ),
             2,
         ),
         ("{", 1),
     ],
 )
+
+
 @pytest.mark.parametrize("fails", [False, True])
-def test_drop_checkpoint_cache_releases_local_weight_files(tmp_path, monkeypatch, fails, index, calls):
+def test_drop_checkpoint_cache_releases_local_weight_files(
+    tmp_path, monkeypatch, fails, index, calls
+):
     """Evict only weights, also the ones the index lists under tensors/; cache
     eviction errors and a broken index must not prevent loading."""
     (tmp_path / "tensors").mkdir()

@@ -100,8 +100,8 @@ def warmup_kernels(
         ]
 
     block_count = _warmup_block_counter(model_runner)
-    prefill_block_counts = [block_count(prompt_len, g) for g in kv_cache_groups]
-    decode_block_counts = [block_count(decode_len, g) for g in kv_cache_groups]
+    prefill_block_counts = [block_count(prompt_len, group) for group in kv_cache_groups]
+    decode_block_counts = [block_count(decode_len, group) for group in kv_cache_groups]
     max_blocks_per_req = sum(decode_block_counts)
 
     num_reqs = min(

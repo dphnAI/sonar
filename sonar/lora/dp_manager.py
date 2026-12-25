@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING, Literal
 
 from sonar import envs
 from sonar.config import LoRAConfig, ParallelConfig, SonarConfig
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.lora.request import LoRARequest
 
 if TYPE_CHECKING:
@@ -65,7 +65,7 @@ class StaticDPLoRAManager(DPLoRAManager):
         return True
 
     async def remove_lora(self, lora_id: int) -> bool:
-        raise SONARValidationError(
+        raise SonarValidationError(
             "Data-parallel LoRA adapters cannot be unloaded. Restart the engine to release adapter slots."
         )
 
@@ -73,7 +73,7 @@ class StaticDPLoRAManager(DPLoRAManager):
         if request is None:
             return
         if request.load_inplace:
-            raise SONARValidationError("Data-parallel LoRA does not support load_inplace.")
+            raise SonarValidationError("Data-parallel LoRA does not support load_inplace.")
         adapter_id = request.lora_int_id
         identity = self._identity(request)
         if self._adapters.get(adapter_id) == identity:
@@ -86,15 +86,15 @@ class StaticDPLoRAManager(DPLoRAManager):
         async with self._lock:
             if adapter_id in self._adapters:
                 if self._adapters[adapter_id] != identity:
-                    raise SONARValidationError(f"Data-parallel LoRA adapter ID {adapter_id} is already in use.")
+                    raise SonarValidationError(f"Data-parallel LoRA adapter ID {adapter_id} is already in use.")
                 return
             if self._load_failed:
-                raise SONARValidationError(
+                raise SonarValidationError(
                     "A previous LoRA load may have left DP ranks out of sync. "
                     "Restart the engine before loading another adapter."
                 )
             if len(self._adapters) >= self._capacity:
-                raise SONARValidationError(f"Data-parallel LoRA GPU slots are full (max_loras={self._capacity}).")
+                raise SonarValidationError(f"Data-parallel LoRA GPU slots are full (max_loras={self._capacity}).")
             self._load_failed = True
             try:
                 if not await self._client.add_lora_async(request):
@@ -104,7 +104,7 @@ class StaticDPLoRAManager(DPLoRAManager):
                 if any(adapter_id in loras for loras in ranks):
                     raise
                 self._load_failed = False
-                raise SONARValidationError(f"Failed to load LoRA adapter {request.lora_name!r}: {e}") from e
+                raise SonarValidationError(f"Failed to load LoRA adapter {request.lora_name!r}: {e}") from e
             self._adapters[adapter_id] = identity
             self._load_failed = False
 

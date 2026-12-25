@@ -10,7 +10,6 @@ import requests
 from tests.utils import SONAR_PATH, RemoteOpenAIServer
 from tests.v1.utils import get_prometheus_metrics
 from sonar.platforms import current_platform
-from tests.utils import SONAR_PATH, RemoteOpenAIServer
 
 if TYPE_CHECKING:
     import torch
@@ -116,7 +115,7 @@ def test_dense_dp_world_size():
 def test_dense_dp_ranks_follow_dynamic_sd_schedule():
     """The DP ranks of a dense model draft as their dynamic speculative
     decoding schedule says instead of falling back to the static K."""
-    model = "sonar/tiny-random-LlamaForCausalLM"
+    model = "vllm/tiny-random-LlamaForCausalLM"
     # The schedule drafts no tokens at any batch size; the static K is 3.
     speculative_config = {
         "method": "draft_model",
@@ -148,7 +147,9 @@ def test_dense_dp_ranks_follow_dynamic_sd_schedule():
             )
             response.raise_for_status()
 
-        draft_tokens = get_prometheus_metrics(server)["sonar:spec_decode_num_draft_tokens_total"]
+        draft_tokens = get_prometheus_metrics(server)[
+            "sonar:spec_decode_num_draft_tokens_total"
+        ]
         assert sum(draft_tokens.values()) == 0, draft_tokens
 
 

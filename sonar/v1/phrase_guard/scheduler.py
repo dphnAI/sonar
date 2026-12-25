@@ -9,13 +9,11 @@ from sonar.tokenizers.registry import cached_tokenizer_from_config
 from sonar.v1.core.sched.async_scheduler import AsyncScheduler
 from sonar.v1.core.sched.utils import check_stop
 from sonar.v1.engine.detokenizer import FastIncrementalDetokenizer, IncrementalDetokenizer
-from sonar.v1.kv_cache_interface import (
-    ChunkedLocalAttentionSpec,
-    FullAttentionSpec,
-    MambaSpec,
-    MLAAttentionSpec,
-    SlidingWindowMLASpec,
-    SlidingWindowSpec,
+from sonar.v1.core.single_type_kv_cache_manager import (
+    ChunkedLocalAttentionManager,
+    FullAttentionManager,
+    MambaManager,
+    SlidingWindowManager,
 )
 from sonar.v1.phrase_guard.logprobs import PendingLogprobs, join_logprobs
 from sonar.v1.phrase_guard.matcher import MAX_RETRIES, PendingText, validate_phrases
@@ -69,15 +67,7 @@ class PhraseScheduler(AsyncScheduler):
         if not self.cache_config.enable_prefix_caching:
             raise ValueError("PhraseScheduler requires prefix caching for replay")
         if any(
-            type(group.kv_cache_spec)
-            not in (
-                FullAttentionSpec,
-                MLAAttentionSpec,
-                MambaSpec,
-                SlidingWindowSpec,
-                SlidingWindowMLASpec,
-                ChunkedLocalAttentionSpec,
-            )
+            group.manager_cls not in (FullAttentionManager, MambaManager, SlidingWindowManager, ChunkedLocalAttentionManager)
             for group in self.kv_cache_config.kv_cache_groups
         ):
             raise ValueError("Unsupported cache layout for experimental PhraseScheduler")

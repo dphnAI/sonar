@@ -7,6 +7,10 @@ from typing import Any
 import pytest
 import torch._dynamo.config as dynamo_config
 
+from tests.utils import (
+    large_gpu_mark,
+    single_gpu_only,
+)
 from sonar import SamplingParams
 from sonar.logprobs import Logprob
 from sonar.platforms import current_platform

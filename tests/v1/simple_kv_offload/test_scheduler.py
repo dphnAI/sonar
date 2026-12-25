@@ -11,13 +11,6 @@ from dataclasses import dataclass
 import pytest
 import torch
 
-from tests.v1.core.utils import uniform_spec
-from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
-from tests.v1.kv_connector.unit.utils import (
-    as_single_stage,
-    create_scheduler,
-    set_mtp_config,
-)
 from sonar import SamplingParams
 from sonar.config import (
     CacheConfig,
@@ -72,6 +65,13 @@ from sonar.v1.simple_kv_offload.manager import SimpleCPUOffloadScheduler
 from sonar.v1.simple_kv_offload.metadata import (
     SimpleCPUOffloadMetadata,
     SimpleCPUOffloadWorkerMetadata,
+)
+from tests.v1.core.utils import uniform_spec
+from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
+from tests.v1.kv_connector.unit.utils import (
+    as_single_stage,
+    create_scheduler,
+    set_mtp_config,
 )
 
 pytestmark = pytest.mark.skip_global_cleanup
@@ -1034,7 +1034,7 @@ def test_reset_releases_unsubmitted_finished_stores() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Test 1b: Boundary — max_hit_len cap drops the last full block when the
+# Test 1b: Boundary - max_hit_len cap drops the last full block when the
 # prompt is an exact multiple of BLOCK_SIZE.
 # ---------------------------------------------------------------------------
 def test_max_hit_len_cap_drops_last_full_block() -> None:
@@ -1134,7 +1134,7 @@ def test_lazy_store_and_load_roundtrip(num_lookahead) -> None:
     # Free fillers to restore pool capacity.
     gpu_pool.free_blocks(fillers)
 
-    # --- Step 3: Re-schedule req_old — should get CPU cache hit ---
+    # --- Step 3: Re-schedule req_old - should get CPU cache hit ---
     req_old2 = Request(
         request_id="req-old-reload",
         prompt_token_ids=req_old.prompt_token_ids,
@@ -1185,7 +1185,7 @@ def test_eager_duplicate_store_skipped() -> None:
     simulate_store_completion(sched, meta1.store_event)
     cpu_free_after_first = get_cpu_free_blocks(sched)
 
-    # Second request with identical hashes — should skip store
+    # Second request with identical hashes - should skip store
     req2 = Request(
         request_id="req-dup-eager",
         prompt_token_ids=req.prompt_token_ids,
@@ -1242,7 +1242,7 @@ def test_eager_in_flight_store_dedup_across_steps() -> None:
 
     # Second request shares the prefix and reuses the same GPU block IDs
     # (the real scheduler path: GPU prefix cache returns the same blocks).
-    # Do NOT simulate completion — the first store is still in-flight.
+    # Do NOT simulate completion - the first store is still in-flight.
     req2 = Request(
         request_id="req-dup-eager-inflight",
         prompt_token_ids=req.prompt_token_ids,
@@ -1908,7 +1908,7 @@ def test_multi_group_null_blocks_skipped() -> None:
     gpu_blocks = _allocate_gpu_blocks(gpu_pool, req, num_blocks, group_id=0)
     null_block = gpu_pool.null_block
 
-    # Mix: [real_block, null_block] — null_block has no hash, should be skipped
+    # Mix: [real_block, null_block] - null_block has no hash, should be skipped
     mixed_blocks = [gpu_blocks[0], null_block]
     kv_blocks = KVCacheBlocks(blocks=(mixed_blocks,))
     req.num_computed_tokens = num_blocks * BLOCK_SIZE
@@ -2043,7 +2043,7 @@ def test_chunked_prefill_reads_live_block_ids() -> None:
     # Should still be exactly 1 entry in _reqs_to_store
     assert list(sched._reqs_to_store.keys()).count(req.request_id) == 1
 
-    # Build connector meta with 2 blocks — stores the first 2
+    # Build connector meta with 2 blocks - stores the first 2
     ids_first = kv_blocks_first.get_block_ids()
     sched_out1 = make_scheduler_output(
         {req.request_id: 2 * BLOCK_SIZE},
@@ -2161,7 +2161,7 @@ def test_partial_gpu_prefix_plus_cpu_load() -> None:
 
         | comp (N) | ext_comp (M) | new (P) |
 
-    External blocks sit in the middle — not at the beginning or end.
+    External blocks sit in the middle - not at the beginning or end.
     The load path must target hashes at positions [N, N+M).
 
     Request: 6 blocks (0..5).
@@ -2191,7 +2191,7 @@ def test_partial_gpu_prefix_plus_cpu_load() -> None:
     assert meta.store_event >= 0
     simulate_store_completion(sched, meta.store_event)
 
-    # New request with same tokens — but only partial GPU prefix hit.
+    # New request with same tokens - but only partial GPU prefix hit.
     req2 = Request(
         request_id="req-partial-gpu",
         prompt_token_ids=req.prompt_token_ids,
@@ -2221,7 +2221,7 @@ def test_partial_gpu_prefix_plus_cpu_load() -> None:
     external_tokens = num_ext_blocks * BLOCK_SIZE
 
     # Build block list matching real layout: | comp(2) | ext_comp(2) | new(2) |
-    # comp: GPU prefix cache hit — blocks with hashes
+    # comp: GPU prefix cache hit - blocks with hashes
     gpu_comp = _allocate_gpu_blocks(gpu_pool, req2, 2, group_id=0)
     # ext_comp + new: freshly allocated, no hashes
     gpu_ext_and_new = gpu_pool.get_new_blocks(num_ext_blocks + num_new_blocks)
@@ -2293,8 +2293,8 @@ def test_toctou_cpu_hit_evicted_between_phases_no_crash() -> None:
     Setup: `num_cpu_blocks=5` (4 usable; null_block takes 1).
         1. Store req_a's 2 blocks to CPU. CPU: [a0, a1, _, _].
         2. Phase A on req_b (same prompt as req_a) reports a 2-block hit.
-           Without the fix this does NOT pin a0/a1 — they remain at LRU front.
-        3. Store req_c (2) + req_d (2) — 4 more blocks into 4 slots. With
+           Without the fix this does NOT pin a0/a1 - they remain at LRU front.
+        3. Store req_c (2) + req_d (2) - 4 more blocks into 4 slots. With
            a0/a1 unpinned and at LRU front, they get evicted. CPU: [c0, c1,
            d0, d1].
         4. Phase B on req_b: re-searches the CPU coordinator, finds 0
@@ -2320,7 +2320,7 @@ def test_toctou_cpu_hit_evicted_between_phases_no_crash() -> None:
     assert meta_a.store_event >= 0
     simulate_store_completion(sched, meta_a.store_event)
 
-    # --- Step 2: Phase A — req_b (same prompt as req_a) reports a CPU hit ---
+    # --- Step 2: Phase A - req_b (same prompt as req_a) reports a CPU hit ---
     req_b = Request(
         request_id="req-b-toctou",
         prompt_token_ids=req_a.prompt_token_ids,
@@ -2333,7 +2333,7 @@ def test_toctou_cpu_hit_evicted_between_phases_no_crash() -> None:
     assert hit_tokens == 2 * BLOCK_SIZE, f"Phase A should report 2 blocks of CPU hit, got {hit_tokens}"
     assert is_async is True
 
-    # --- Step 3: TOCTOU window — fill CPU cache so LRU evicts req_a's blocks
+    # --- Step 3: TOCTOU window - fill CPU cache so LRU evicts req_a's blocks
     # (in production this corresponds to other concurrent requests landing
     # between Phase A and Phase B for req_b). 4 usable slots, req_a occupies 2;
     # req_c (2) + req_d (2) require evicting 2 LRU blocks. ---
@@ -2357,7 +2357,7 @@ def test_toctou_cpu_hit_evicted_between_phases_no_crash() -> None:
     assert meta_pressure.store_event >= 0
     simulate_store_completion(sched, meta_pressure.store_event)
 
-    # --- Step 4: Phase B — must not crash ---
+    # --- Step 4: Phase B - must not crash ---
     # Before fix: AssertionError: Expected 32 hit tokens, got 0
     # After fix: Phase A pinned the hits → Step 3 evicted req_c instead,
     # Phase B consumes the cached (cpu_hit_blocks, hit_length) tuple.
@@ -2441,7 +2441,7 @@ def test_reset_pending_lazy_stores() -> None:
     num_blocks = 2
     req = make_request(num_blocks=num_blocks)
 
-    # Allocate, hash, and free — blocks move to free queue with hashes
+    # Allocate, hash, and free - blocks move to free queue with hashes
     gpu_blocks = _allocate_gpu_blocks(gpu_pool, req, num_blocks, group_id=0)
     gpu_pool.free_blocks(gpu_blocks)
 
@@ -2524,7 +2524,7 @@ def test_reset_pending_loads() -> None:
     meta = sched.build_connector_meta(sched_out)
     simulate_store_completion(sched, meta.store_event)
 
-    # Start a load — CPU cache hit
+    # Start a load - CPU cache hit
     req2 = Request(
         request_id="req-load-reset",
         prompt_token_ids=req.prompt_token_ids,
@@ -2740,7 +2740,7 @@ def test_cp_eager_store_and_load_roundtrip(dcp_world_size: int, pcp_world_size: 
     assert len(meta.store_cpu_blocks) == num_blocks
     simulate_store_completion(sched, meta.store_event)
 
-    # New request with same tokens — should get a full CPU cache hit.
+    # New request with same tokens - should get a full CPU cache hit.
     req2 = Request(
         request_id="req-cp-load",
         prompt_token_ids=req.prompt_token_ids,

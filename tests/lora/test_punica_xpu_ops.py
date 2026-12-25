@@ -3,8 +3,12 @@
 
 import pytest
 import torch
-
-from sonar.lora.ops.xpu_ops import bgmv_expand, bgmv_expand_slice, bgmv_shrink
+from sonar.lora.ops.xpu_ops import (
+    bgmv_expand,
+    bgmv_expand_slice,
+    bgmv_shrink,
+    lora_linear,
+)
 from sonar.platforms import current_platform
 from tests.lora.utils import (
     PunicaTensors,

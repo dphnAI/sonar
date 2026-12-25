@@ -651,7 +651,7 @@ class CpuPlatform(Platform):
                     import sonar._C_AVX2  # noqa: F401
                 except ImportError as e:
                     if ignored_msg not in e.msg:
-                        logger.warning_once("Failed to import from sonar._C_AVX2: %s", repr(e))
+                        log_extension_import_failure("sonar._C_AVX2", e, target_logger=logger)
         elif (
             Platform.get_cpu_architecture() in (CpuArchEnum.ARM,)
             and torch.cpu.get_capabilities().get("bf16", False)
@@ -665,7 +665,7 @@ class CpuPlatform(Platform):
                     import sonar._C_SVE256  # noqa: F401
                 except ImportError as e:
                     if ignored_msg not in e.msg:
-                        logger.warning_once("Failed to import from sonar._C_SVE256: %s", repr(e))
+                        log_extension_import_failure("sonar._C_SVE256", e, target_logger=logger)
             elif (
                 find_spec("sonar._C_SVE128") is not None
                 and torch.cpu.get_capabilities().get("sve_max_length", False) == 128
@@ -674,12 +674,12 @@ class CpuPlatform(Platform):
                     import sonar._C_SVE128  # noqa: F401
                 except ImportError as e:
                     if ignored_msg not in e.msg:
-                        logger.warning_once("Failed to import from sonar._C_SVE128: %s", repr(e))
+                        log_extension_import_failure("sonar._C_SVE128", e, target_logger=logger)
             else:
                 try:
                     import sonar._C  # noqa: F401
                 except ImportError as e:
-                    logger.warning_once("Failed to import from sonar._C: %s", repr(e))
+                    log_extension_import_failure("sonar._C", e, target_logger=logger)
         else:
             try:
                 import sonar._C  # noqa: F401

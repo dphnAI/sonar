@@ -5,7 +5,6 @@ import pytest
 import torch
 from einops import repeat
 
-from sonar import _custom_ops as ops  # noqa: F401
 from sonar.model_executor.layers.mamba.ops.mamba_ssm import (
     CONVERT_RS_LAUNCH_KWARGS,
     convert_rs_fp16x2,
@@ -19,7 +18,6 @@ from tests.kernels.mamba.utils import (
     requires_triton_stochastic_rounding,
     selective_state_update_ref,
 )
-from tests.kernels.utils import opcheck
 
 DEVICE = current_platform.device_type
 

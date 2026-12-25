@@ -15,14 +15,14 @@ from sonar.config import (
     set_current_sonar_config,
 )
 from sonar.distributed.kv_transfer.kv_connector.utils import MROPE_POSITION_DELTA_KEY
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.model_executor.layers.rotary_embedding.mrope import MRotaryEmbedding
 from sonar.platforms import current_platform
 from sonar.v1.engine import EngineCoreRequest
 from sonar.v1.engine.core import EngineCore
 from sonar.v1.request import Request
 
-MODEL_NAME = "sonar/tiny-random-LlamaForCausalLM"
+MODEL_NAME = "vllm/tiny-random-LlamaForCausalLM"
 
 
 def test_preprocess_error_handling(monkeypatch: pytest.MonkeyPatch):
@@ -119,7 +119,7 @@ def test_transferred_mrope_delta_fits_staging_range(mrope_model: str):
         )
 
     last_delta = torch.iinfo(torch.int32).max - 5
-    with pytest.raises(SONARValidationError, match=MROPE_POSITION_DELTA_KEY):
+    with pytest.raises(SonarValidationError, match=MROPE_POSITION_DELTA_KEY):
         validate_transferred_mrope_position_delta(config, request(last_delta + 1))
     validate_transferred_mrope_position_delta(config, request(last_delta))
 

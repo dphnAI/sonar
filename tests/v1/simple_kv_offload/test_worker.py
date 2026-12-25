@@ -16,22 +16,12 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
-from tests.v1.kv_connector.unit.utils import as_single_stage
 from sonar.platforms import current_platform
+from tests.v1.kv_connector.unit.utils import as_single_stage
 
 if not current_platform.is_cuda_alike():
     pytest.skip("Requires CUDA or ROCm", allow_module_level=True)
 
-from tests.v1.attention.utils import dense_kv_cache_tensor
-from tests.v1.core.utils import (
-    new_kv_cache_layer,
-    new_mamba_layer,
-    new_sliding_window_layer,
-    plan_kv_cache,
-)
-from tests.v1.kv_connector.unit.offloading_connector.utils import (
-    make_kv_cache_group_from_specs,
-)
 from sonar.config import CacheConfig, KVTransferConfig, ModelConfig, SonarConfig
 from sonar.distributed.kv_transfer.kv_connector.v1.simple_cpu_offload_connector import (
     SimpleCPUOffloadConnector,
@@ -70,7 +60,16 @@ from sonar.v1.simple_kv_offload.metadata import (
 from sonar.v1.simple_kv_offload.worker import SimpleCPUOffloadWorker
 from sonar.v1.worker.gpu.kv_connector import ActiveKVConnector
 from sonar.v1.worker.utils import allocate_kv_cache
-from tests.v1.attention.utils import dense_kv_cache_tensor, dense_kv_cache_views
+from tests.v1.attention.utils import dense_kv_cache_tensor
+from tests.v1.core.utils import (
+    new_kv_cache_layer,
+    new_mamba_layer,
+    new_sliding_window_layer,
+    plan_kv_cache,
+)
+from tests.v1.kv_connector.unit.offloading_connector.utils import (
+    make_kv_cache_group_from_specs,
+)
 
 NUM_BLOCKS = 64
 BLOCK_BYTES = 4096
@@ -95,6 +94,34 @@ def _make_empty_scheduler_output() -> SchedulerOutput:
 
 def _make_worker(kv_cache_config: KVCacheConfig | None, cpu_capacity_bytes: int) -> SimpleCPUOffloadWorker:
     return SimpleCPUOffloadWorker(None, kv_cache_config, cpu_capacity_bytes)
+
+
+@pytest.mark.parametrize("initialization_fails", [False, True])
+def test_cpu_backend_published_after_initialization(monkeypatch, initialization_fails):
+    import sonar.v1.simple_kv_offload.worker as worker_module
+
+    worker = object.__new__(SimpleCPUOffloadWorker)
+    worker.num_cpu_blocks = 1
+    worker.load_stream = MagicMock()
+    worker.store_stream = MagicMock()
+    worker._backend = None
+    worker._alloc_cpu_caches = MagicMock(return_value={})
+    backend = MagicMock()
+
+    def initialize(*args):
+        assert worker._backend is None
+        if initialization_fails:
+            raise RuntimeError("DMA initialization failed")
+
+    backend.init.side_effect = initialize
+    monkeypatch.setattr(worker_module, "DmaCopyBackend", lambda: backend)
+    if initialization_fails:
+        with pytest.raises(RuntimeError, match="DMA initialization failed"):
+            worker._init_cpu_mode({}, 0, torch.device("cuda"))
+        assert worker._backend is None
+    else:
+        worker._init_cpu_mode({}, 0, torch.device("cuda"))
+        assert worker._backend is backend
 
 
 # One BLOCK_BYTES page per block.

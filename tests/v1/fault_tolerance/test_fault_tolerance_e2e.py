@@ -18,7 +18,7 @@ import requests
 
 from sonar.utils.import_utils import has_nixl_ep
 from sonar.utils.network_utils import get_open_port
-from tests.utils import RemoteOpenAIServer, multi_gpu_test
+from tests.utils import RemoteOpenAIServer, find_server_process, multi_gpu_test
 
 MODEL_NAME = os.getenv("MODEL_NAME", "Qwen/Qwen3-30B-A3B")
 

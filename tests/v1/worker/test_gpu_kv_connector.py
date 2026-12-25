@@ -121,6 +121,31 @@ def test_load_start_phase(
     assert start_load_kv.call_args.kwargs == {}
 
 
+@pytest.mark.parametrize("has_sync_kv_loads", [False, True])
+def test_load_outside_forward_preserves_metadata_without_dp_sync(monkeypatch, has_sync_kv_loads):
+    from sonar.config import CompilationConfig
+    from sonar.forward_context import is_forward_context_available, override_forward_context
+
+    # Keep the fake transfer backend but use real forward contexts.
+    with monkeypatch.context() as setup:
+        connector = _make_connector(setup, [])
+    connector.sonar_config.compilation_config = CompilationConfig()
+    connector.sonar_config.parallel_config.data_parallel_size = 2
+    connector.sonar_config.parallel_config.is_moe_model = True
+    batch = SimpleNamespace(idx_mapping=torch.tensor([0]), req_ids=["r"], num_tokens=1)
+    metadata = {"layer": object()}
+    with override_forward_context(None):
+        connector.pre_forward(_scheduler_output(has_sync_kv_loads), batch, attn_metadata=metadata)
+        connector.post_forward(set())
+        assert not is_forward_context_available()
+
+    start_load_kv = connector.kv_connector.start_load_kv
+    assert isinstance(start_load_kv, Mock)
+    context = start_load_kv.call_args.args[0]
+    assert context.attn_metadata is metadata
+    assert context.dp_metadata is None
+
+
 def test_no_forward_starts_deferred_load_once(monkeypatch: pytest.MonkeyPatch):
     events: list[str] = []
     connector = _make_connector(monkeypatch, events)

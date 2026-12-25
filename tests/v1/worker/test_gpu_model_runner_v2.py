@@ -13,7 +13,6 @@ import torch
 
 import sonar.distributed.aux_output_connector.worker as aux_output_worker
 import sonar.v1.worker.gpu.model_runner as model_runner_module
-from tests.v1.core.utils import new_kv_cache_group
 from sonar.config import (
     AttentionConfig,
     AuxOutputConfig,
@@ -50,6 +49,7 @@ from sonar.v1.worker.gpu.model_runner import ExecuteModelState, GPUModelRunner
 from sonar.v1.worker.gpu.model_states.default import DefaultModelState
 from sonar.v1.worker.gpu.spec_decode.standalone_ar import speculator as ar_module
 from sonar.v1.worker.gpu.spec_decode.utils import get_drafter_hidden_states
+from tests.v1.core.utils import new_kv_cache_group
 
 
 @pytest.mark.parametrize("eligible,expected_bound", [(True, 8), (False, None)])
@@ -805,6 +805,44 @@ def test_dummy_inputs_embeds_holds_random_input_id_embeddings(multimodal):
     assert inputs_embeds.shape == (6, model_config.get_inputs_embeds_size())
     torch.testing.assert_close(inputs_embeds[:5], expected)
     torch.testing.assert_close(state.dummy_inputs_embeds(5), expected)
+
+
+@pytest.mark.parametrize("capture_bound,expected", [(None, 1), (8, 8)])
+def test_encoder_decoder_attention_preserves_capture_query_bound(monkeypatch, capture_bound, expected):
+    from sonar.v1.worker.gpu.model_states import encoder_decoder
+
+    state = encoder_decoder.EncoderDecoderModelState.__new__(encoder_decoder.EncoderDecoderModelState)
+    state.model_config = SimpleNamespace(max_model_len=64)
+    monkeypatch.setattr(state, "_get_encoder_seq_lens", lambda *args: {})
+    query_start = torch.tensor([0, 1], dtype=torch.int32)
+    seq_lens = torch.tensor([4], dtype=torch.int32)
+    batch = SimpleNamespace(
+        req_ids=["request"],
+        num_reqs_after_padding=1,
+        num_tokens_after_padding=1,
+        query_start_loc_np=query_start.numpy(),
+        query_start_loc=query_start,
+        max_query_len=capture_bound,
+        num_scheduled_tokens=torch.tensor([1]).numpy(),
+        seq_lens_cpu_upper_bound=seq_lens,
+        seq_lens=seq_lens,
+        dcp_local_seq_lens=None,
+        prompt_lens=None,
+    )
+    build = Mock(return_value={})
+    monkeypatch.setattr(encoder_decoder, "build_attn_metadata", build)
+
+    state.prepare_attn(
+        batch,
+        model_runner_module.CUDAGraphMode.FULL,
+        (),
+        torch.empty(0, dtype=torch.int64),
+        [],
+        Mock(),
+        for_capture=True,
+    )
+    assert build.call_args.kwargs["max_query_len"] == expected
+    assert build.call_args.kwargs["max_seq_len"] == 64
 
 
 def test_speculator_request_hooks(gpu_model_runner_for_requests):

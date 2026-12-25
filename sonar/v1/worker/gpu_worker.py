@@ -278,6 +278,8 @@ class Worker(WorkerBase):
         self.profiler_config = sonar_config.profiler_config
         self._validate_profiler_config()
 
+        self._b12x_session = None
+
         # Chosen by SONAR_PP_TRANSPORT in load_model; None without PP.
         self._pp_transport: PPTransport | None = None
 
@@ -807,6 +809,7 @@ class Worker(WorkerBase):
             # max_num_batched_tokens
             with set_current_sonar_config(self.sonar_config):
                 profile_b12x_memory(self)
+                self._reserve_dbo_workspaces()
 
             msg = (
                 f"Initial free memory {format_gib(self.init_snapshot.free_memory)} "
@@ -845,6 +848,7 @@ class Worker(WorkerBase):
             set_current_sonar_config(self.sonar_config),
         ):
             profile_b12x_memory(self)
+            self._reserve_dbo_workspaces()
 
         # Profile CUDA graph memory if graphs will be captured. The runner
         # decides itself, since encoder graphs don't depend on cudagraph_mode.
@@ -1077,6 +1081,11 @@ class Worker(WorkerBase):
         if kv_cache_config.needs_kv_cache_zeroing and hasattr(self.model_runner, "_init_kv_zero_meta"):
             self.model_runner._init_kv_zero_meta()
 
+        from sonar.model_executor.warmup.b12x_prepare import run_b12x_preparation
+
+        # Rebind final storage through the selection cache, not warmup-only defaults.
+        run_b12x_preparation(self, stage="bind")
+
     def extensible_kv_cache_unsupported_reason(self) -> str | None:
         # Every rank must reach the same decision: one that keeps the feature
         # would wait in the block-count all-reduces for one that dropped it.
@@ -1203,7 +1212,7 @@ class Worker(WorkerBase):
                 startup_timing.phase("CUDA graph capture"),
                 self._get_cudagraph_capture_context(),
             ):
-                cuda_graph_memory_bytes = self.model_runner.capture_model()
+                cuda_graph_memory_bytes = capture_b12x_model(self)
 
         # Compare actual vs estimated CUDA graph memory (if we did profiling)
         if hasattr(self, "cudagraph_memory_estimate") and self.cudagraph_memory_estimate > 0:
@@ -1298,6 +1307,10 @@ class Worker(WorkerBase):
 
             trigger_inductor_lazy_init(self.device)
 
+        pcie_pull_comm = getattr(self, "_pcie_pull_comm", None)
+        if pcie_pull_comm is not None:
+            pcie_pull_comm.validate_startup()
+
         if current_platform.is_rocm():
             from sonar._aiter_ops import rocm_aiter_ops
 
@@ -1310,7 +1323,7 @@ class Worker(WorkerBase):
             self.model_share_engine.push_warmup_caches()
             self.model_share_engine.share(self.model_runner.get_model())
 
-        # All warmup is done — start monitoring for unexpected JIT
+        # All warmup is done - start monitoring for unexpected JIT
         # compilations that would cause latency spikes during inference.
         self._maybe_activate_jit_monitor()
 
@@ -1321,7 +1334,7 @@ class Worker(WorkerBase):
         freeze_gc_heap()
         maybe_attach_gc_debug_callback()
 
-        # Warmup / first-compile is done — activate the `SONAR_GPU_SYNC_CHECK`
+        # Warmup / first-compile is done - activate the `SONAR_GPU_SYNC_CHECK`
         # gate so subsequent `execute_model` / `sample_tokens` calls enforce it.
         enable_gpu_sync_check()
 
@@ -1471,9 +1484,9 @@ class Worker(WorkerBase):
                     "execute_",
                     str(total_scheduled_tokens),
                     "_context_",
-                    str(iteration_details.num_prefill_requests),
+                    str(iteration_details.num_ctx_requests),
                     "(sq",
-                    str(iteration_details.num_prefill_tokens),
+                    str(iteration_details.num_ctx_tokens),
                     "sk",
                     str(ctx_seq_len_sum),
                     "sqsq",
@@ -1481,9 +1494,9 @@ class Worker(WorkerBase):
                     "sqsk",
                     str(ctx_qk_compute),
                     ")_generation_",
-                    str(iteration_details.num_decode_requests),
+                    str(iteration_details.num_generation_requests),
                     "(sq",
-                    str(iteration_details.num_decode_tokens),
+                    str(iteration_details.num_generation_tokens),
                     "sk",
                     str(gen_seq_len_sum),
                     "sqsq",
@@ -1497,13 +1510,14 @@ class Worker(WorkerBase):
             annotation = "".join(
                 [
                     "execute_context_",
-                    str(iteration_details.num_prefill_requests),
+                    str(iteration_details.num_ctx_requests),
                     "(",
-                    str(iteration_details.num_prefill_tokens),
-                    ")_generation_",
-                    str(iteration_details.num_decode_requests),
+                    str(iteration_details.num_ctx_tokens),
+                    ")",
+                    "_generation_",
+                    str(iteration_details.num_generation_requests),
                     "(",
-                    str(iteration_details.num_decode_tokens),
+                    str(iteration_details.num_generation_tokens),
                     ")",
                 ]
             )

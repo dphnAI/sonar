@@ -352,14 +352,14 @@ class AsyncLLM(EngineClient):
         - `max_num_queued_reqs`: approximate global cap on the number of
           unfinished requests (waiting + running). A request with `n > 1`
           counts as `n` slots.
-        - `max_num_queued_tokens`: TTFT QoS — cap on the total prompt
+        - `max_num_queued_tokens`: TTFT QoS - cap on the total prompt
           tokens of requests still in prefill.
 
         Note: `get_num_queued_tokens` uses `prompt_len` for all prefilling requests.
         Chunked prefill progress and prefix-cache hits are not subtracted because the
         scheduler's `num_computed_tokens` and `num_cached_tokens` are only
         propagated to the API server after prefill completes. The overestimation is
-        conservative — earlier rejection, preserving TTFT targets.
+        conservative - earlier rejection, preserving TTFT targets.
 
         Args:
             n: Number of sequences the request will occupy.

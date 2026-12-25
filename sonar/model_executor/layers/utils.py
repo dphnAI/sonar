@@ -465,7 +465,7 @@ def rocm_unquantized_gemm_impl(x: torch.Tensor, weight: torch.Tensor, bias: torc
 
         return linear_batch_invariant(x, weight, bias)
 
-    from sonar.platforms.rocm import on_gfx1x, on_gfx9, on_gfx11, on_gfx950, on_rdna4
+    from sonar.platforms.rocm import on_gfx1x, on_gfx9, on_gfx11, on_gfx950, on_gfx1250, on_rdna4
 
     n = x.numel() // x.size(-1)
     m = weight.shape[0]
@@ -669,7 +669,7 @@ def warmup_rocm_skinny_gemm_workspaces(device: torch.device) -> None:
     use, so that two streams never share the split-K partials and counters.
 
     The pool is otherwise created lazily on the first qualifying GEMM
-    (csrc/rocm/skinny_gemms_wvsplitkrc.cu), which can be the first real request — after
+    (csrc/rocm/skinny_gemms_wvsplitkrc.cu), which can be the first real request - after
     the KV cache backing buffer exists. If it landed in that segment's rounding
     tail, it would pin the entire segment at engine shutdown; it could also land
     inside a cudagraph capture, where it would be taken from the graph's private

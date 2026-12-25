@@ -8,16 +8,6 @@ import numpy as np
 import pytest
 import torch
 
-from tests.v1.attention.test_gdn_metadata_builder import (
-    DEVICE,
-    _common_attn_metadata,
-    _create_gdn_builder,
-)
-from tests.v1.attention.utils import (
-    BatchSpec,
-    create_sonar_config,
-    register_mamba_layers,
-)
 from sonar.config import SpeculativeConfig
 from sonar.config.compilation import CUDAGraphMode
 from sonar.config.mamba import MambaBackendEnum
@@ -45,14 +35,14 @@ from sonar.v1.worker.mamba_utils import MambaSpecDecodeGPUContext
 from sonar.v1.worker.replayssm_utils import ReplaySSMModelContext
 from sonar.v1.worker.utils import AttentionGroup
 from tests.v1.attention.test_gdn_metadata_builder import (
-    BLOCK_SIZE,
     DEVICE,
+    _common_attn_metadata,
     _create_gdn_builder,
 )
 from tests.v1.attention.utils import (
     BatchSpec,
-    create_common_attn_metadata,
     create_sonar_config,
+    register_mamba_layers,
 )
 
 
@@ -149,6 +139,7 @@ def test_prepare_attn_binds_mrv2_inputs_per_mamba2_group(
     state.sonar_config = config
     state.num_speculative_tokens = config.num_spec_tokens_for_verification
     state.prefix_caching = True
+    state._pcp_enabled = False
     state._use_replayssm_trackers = False
     state.recoverssm = None
     state._mamba_ctx = ctx
@@ -255,6 +246,7 @@ def test_prepare_attn_forwards_positions(monkeypatch: pytest.MonkeyPatch) -> Non
     state.num_speculative_tokens = 0
     state.model_config = SimpleNamespace(max_model_len=8192)
     state.prefix_caching = False
+    state._pcp_enabled = False
     state._use_replayssm_trackers = False
     state.recoverssm = None
 
@@ -301,6 +293,7 @@ def test_add_request_seeds_state_idx_in_mamba_blocks() -> None:
     state = object.__new__(MambaHybridModelState)
     state.cache_config = SimpleNamespace(block_size=16, mamba_block_size=880)
     state.prefix_caching = True
+    state._pcp_enabled = False
     state.mm_prefix_ranges = None
     state.rope_state = None
     state.prompt_embeds_state = None
@@ -325,6 +318,7 @@ def test_padded_prompt_tail_builds_as_spec_decode(
     state.num_speculative_tokens = k
     state.model_config = SimpleNamespace(max_model_len=8192)
     state.prefix_caching = False
+    state._pcp_enabled = False
     state._use_replayssm_trackers = False
     state.recoverssm = None
     state._mamba_num_accepted_tokens_batch = None
@@ -337,8 +331,6 @@ def test_padded_prompt_tail_builds_as_spec_decode(
     is_prefilling = [False, True, True]
     query_start_loc = np.array([0, 4, 8, 12], dtype=np.int32)
     input_batch = SimpleNamespace(
-        pcp=None,
-        prefill_checkpoint_positions=None,
         num_reqs=3,
         num_tokens=12,
         num_reqs_after_padding=3,
@@ -393,6 +385,7 @@ def _mamba_hybrid_state(num_speculative_tokens: int) -> MambaHybridModelState:
     state.num_speculative_tokens = num_speculative_tokens
     state.model_config = SimpleNamespace(max_model_len=8192)
     state.prefix_caching = False
+    state._pcp_enabled = False
     state._use_replayssm_trackers = False
     state.recoverssm = None
     state._mamba_num_accepted_tokens_batch = None
@@ -416,8 +409,6 @@ def _input_batch(
     num_tokens = int(query_start_loc[-1])
     seq_lens = torch.full((num_reqs,), 10, dtype=torch.int32)
     return SimpleNamespace(
-        pcp=None,
-        prefill_checkpoint_positions=None,
         num_reqs=num_reqs,
         num_reqs_after_padding=num_reqs_after_padding or num_reqs,
         num_tokens=num_tokens,
@@ -891,6 +882,7 @@ def test_postprocess_state_scalar_with_int32_mapping(num_sampled: int, expected_
     state = object.__new__(MambaHybridModelState)
     state.num_accepted_tokens_gpu = torch.full((4,), 9, dtype=torch.int32, device=GPU_DEVICE)
     state.prefix_caching = False
+    state._pcp_enabled = False
     state._use_replayssm_trackers = False
     state.recoverssm = None
     state._mamba_ctx = None
@@ -906,6 +898,7 @@ def test_postprocess_state_scalar_with_int32_mapping(num_sampled: int, expected_
 def test_flashinfer_replayssm_prefix_uses_original_accepted_counts() -> None:
     state = object.__new__(MambaHybridModelState)
     state.prefix_caching = True
+    state._pcp_enabled = False
     state._use_replayssm_trackers = True
     state.recoverssm = None
     state.num_accepted_tokens_gpu = torch.ones(4, dtype=torch.int32, device="cuda")
@@ -976,6 +969,7 @@ def test_recoverssm_align_tracks_mixed_batch_state_and_neutralizes_copy_bias(
 ) -> None:
     state = object.__new__(MambaHybridModelState)
     state.prefix_caching = True
+    state._pcp_enabled = False
     state._use_replayssm_trackers = False
     state._mamba_ctx = None
     state._mamba_state_idx_gpu = torch.full((5,), -1, dtype=torch.int32, device=GPU_DEVICE)

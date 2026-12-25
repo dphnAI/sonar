@@ -557,7 +557,12 @@ def _run_flashinfer_autotune_mm_encoder(runner: "GPUModelRunner") -> None:
         del outputs
 
 
-def _run_flashinfer_autotune_dummy_runs(runner: "GPUModelRunner", *, skip_attn: bool = False) -> None:
+def _run_flashinfer_autotune_dummy_runs(
+    runner: "GPUModelRunner",
+    *,
+    skip_attn: bool = False,
+    token_counts: tuple[int, ...] | None = None,
+) -> None:
     import sonar.utils.flashinfer as fi_utils
     from sonar.models.deepseek_v41.attention import autotune_indexer_wq_b
 
@@ -724,6 +729,10 @@ def flashinfer_autotune(runner: "GPUModelRunner", *, skip_attn: bool = False) ->
             if not cache_hit:
                 _run_flashinfer_autotune_dummy_runs(runner, skip_attn=skip_attn)
                 _run_flashinfer_autotune_mm_encoder(runner)
+            elif token_counts := _flashinfer_compressed_moe_token_counts(runner):
+                # Baseline caches predate the compressed small-batch routed op.
+                # Keep their tactics and let FlashInfer tune only missing keys.
+                _run_flashinfer_autotune_dummy_runs(runner, skip_attn=skip_attn, token_counts=token_counts)
             replayssm_autotune_warmup(runner)
             _autotune_kimi_k3_kda_qkvg(runner.get_model())
             if "mxfp8_gemm" not in (skip_ops or ()):

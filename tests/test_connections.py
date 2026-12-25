@@ -20,7 +20,7 @@ from sonar.connections import (
     MediaFetchDeadlineExceededError,
     MediaRequestDownloadBudget,
 )
-from sonar.exceptions import SONARUnprocessableEntityError
+from sonar.exceptions import SonarUnprocessableEntityError
 from sonar.multimodal.media.connector import MediaConnector
 
 pytestmark = [pytest.mark.cpu_test, pytest.mark.skip_global_cleanup]
@@ -206,7 +206,7 @@ def test_media_connector_deadline_interrupts_slow_stream(
     connector = MediaConnector(connection=HTTPConnection(reuse_client=False))
     start = time.monotonic()
 
-    with pytest.raises(SONARUnprocessableEntityError, match="Media fetch exceeded its time limit"):
+    with pytest.raises(SonarUnprocessableEntityError, match="Media fetch exceeded its time limit"):
         connector.fetch_image(f"{local_media_server}/drip")
 
     assert time.monotonic() - start < 2

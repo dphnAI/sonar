@@ -311,7 +311,7 @@ class EngineClient(ABC):
         """Export actual runtime-weight snapshots from every managed worker."""
         raise NotImplementedError
 
-    async def compute_weight_checksums(self) -> list[dict[str, str]]:
+    async def compute_weight_checksums(self, model: "WeightCheckerModel" = "target") -> list[dict[str, str]]:
         """Return rank-qualified weight digests from every worker of every engine."""
         raise NotImplementedError
 

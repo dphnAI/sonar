@@ -3,7 +3,7 @@
 
 import inspect
 import os
-from collections.abc import Callable, Generator, Hashable
+from collections.abc import Callable, Generator, Hashable, Iterator
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from contextvars import ContextVar
 from itertools import accumulate
@@ -141,7 +141,10 @@ class WorkspaceManager:
     def _get_workspace_id(self) -> int:
         lane = _workspace_lane.get()
         if lane >= self._num_lanes:
-            raise RuntimeError(f"Workspace lane {lane} is not configured; manager has {self._num_lanes} lane(s).")
+            raise RuntimeError(
+                f"Workspace lane {lane} is not configured; manager has "
+                f"{self._num_lanes} lane(s)."
+            )
         # One set of workspaces shared by every microbatch (TP-only DBO) or one
         # per microbatch.
         ubatch = dbo_current_ubatch_id() if self._num_ubatches > 1 else 0
@@ -194,6 +197,16 @@ class WorkspaceManager:
                 f"dtype={workspace.dtype}; requested shape={shape}, dtype={dtype}."
             )
         return workspace
+
+    def reserve_ubatch_workspaces(self, *, lane: int) -> None:
+        """Grow a lane's peer microbatch slots to microbatch 0's current size.
+
+        Take a one-time snapshot of scratch capacity after profiling and before
+        memory accounting and graph capture. Later growth stays slot-local.
+        """
+        required_bytes = self._workspace_size_bytes(self._current_workspaces[lane])
+        for ubatch in range(1, self._num_ubatches):
+            self._ensure_workspace_size(required_bytes, ubatch * self._num_lanes + lane)
 
     def get_stream_simultaneous(
         self, stream_id: int, *shapes_and_dtypes: tuple[tuple[int, ...], torch.dtype]
@@ -312,7 +325,9 @@ class WorkspaceManager:
         view = current_workspace[start : start + num_bytes].view(dtype).reshape(shape)
         return view, intact
 
-    def _ensure_workspace_size(self, required_bytes: int, workspace_id: int | None = None) -> torch.Tensor:
+    def _ensure_workspace_size(
+        self, required_bytes: int, workspace_id: int | None = None
+    ) -> torch.Tensor:
         """Ensure workspace is allocated and large enough, return current workspace.
 
         Args:

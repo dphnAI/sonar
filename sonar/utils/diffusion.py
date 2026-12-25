@@ -5,6 +5,7 @@
 from typing import TYPE_CHECKING
 
 from sonar.exceptions import SonarValidationError
+from sonar.sampling_params import _SAMPLING_EPS
 
 if TYPE_CHECKING:
     from sonar.sampling_params import SamplingParams
@@ -30,7 +31,7 @@ def validate_diffusion_sampling_params(
         or params.bad_words
         or params.allowed_token_ids
     ):
-        raise SONARValidationError(
+        raise SonarValidationError(
             "The min_p, seed, min_tokens, logit_bias, "
             "bad_words, and allowed_token_ids sampling parameters "
             "are not yet supported with diffusion models."

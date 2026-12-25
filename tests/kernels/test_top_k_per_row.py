@@ -6,13 +6,13 @@ import numpy as np
 import pytest
 import torch
 
-from tests.utils import create_new_process_for_each_test
 from sonar._aiter_ops import (
     _GFX942_DSA_FLYDSL_MAX_DECODE_ROWS,
     _GFX942_DSA_FLYDSL_MIN_DECODE_SEQ_LEN,
 )
 from sonar.platforms import current_platform
 from sonar.utils.torch_utils import set_random_seed
+from tests.utils import create_new_process_for_each_test
 
 # Test parameters
 NUM_ROWS = [1, 32, 2050]

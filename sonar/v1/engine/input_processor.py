@@ -10,7 +10,7 @@ import sonar.envs as envs
 from sonar.config import SonarConfig
 from sonar.config.utils import hash_factors
 from sonar.distributed.aux_output_connector.params import check_object_request_n
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.inputs import (
     EngineInput,
     PromptType,
@@ -280,9 +280,9 @@ class InputProcessor:
 
         # LoRA request passed in while LoRA is not enabled
         if not self.lora_config:
-            raise SONARValidationError(f"Got lora_request {lora_request} but LoRA is not enabled!")
+            raise SonarValidationError(f"Got lora_request {lora_request} but LoRA is not enabled!")
         if lora_request.load_inplace:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 "load_inplace is not supported on generation requests. Reload "
                 "the adapter with add_lora(load_inplace=True) first, then send "
                 "requests without it."
@@ -675,7 +675,7 @@ class InputProcessor:
                 and not self.sonar_config.is_mm_encoder_only
                 and total_num_embeds > self.mm_encoder_cache_size
             ):
-                raise SONARValidationError(
+                raise SonarValidationError(
                     f"The prompt's multimodal items need {total_num_embeds} "
                     "encoder cache tokens, more than the encoder cache size of "
                     f"{self.mm_encoder_cache_size}. They must fit together when "

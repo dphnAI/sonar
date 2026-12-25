@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 import dataclasses
+from collections.abc import Sequence
 from typing import Any, cast
 
 import numpy as np
@@ -20,7 +21,7 @@ from sonar.triton_utils import tl, triton
 from sonar.utils.gpu_sync_debug import gpu_sync_allowed
 from sonar.utils.torch_utils import async_tensor_h2d
 from sonar.v1.attention.backends.registry import MambaAttentionBackendEnum
-from sonar.v1.core.kv_cache_utils import is_mamba_group, is_mamba_prefix_caching_group
+from sonar.v1.core.kv_cache_utils import MambaStateGather, is_mamba_group, is_mamba_prefix_caching_group
 from sonar.v1.core.single_type_kv_cache_manager import MambaManager
 from sonar.v1.kv_cache_interface import (
     KVCacheConfig,

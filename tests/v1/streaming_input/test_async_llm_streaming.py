@@ -10,6 +10,7 @@ import pytest
 
 from sonar.engine.protocol import StreamingInput
 from sonar.exceptions import SonarValidationError
+from sonar.lora.dp_manager import DPLoRAManager
 from sonar.outputs import STREAM_FINISHED, RequestOutput
 from sonar.sampling_params import RequestOutputKind, SamplingParams
 from sonar.v1.engine.async_llm import AsyncLLM

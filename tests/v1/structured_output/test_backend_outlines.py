@@ -107,7 +107,7 @@ class TestValidateRegexIsBuildable:
 
         @pytest.mark.parametrize("regex", NOT_BUILDABLE)
         def test_not_buildable(self, regex):
-            with pytest.raises(SONARValidationError):
+            with pytest.raises(SonarValidationError):
                 validate_regex_is_buildable(regex)
 
         @pytest.mark.parametrize("regex", BUILDABLE + NOT_BUILDABLE)
@@ -124,6 +124,6 @@ class TestValidateRegexIsBuildable:
             try:
                 validate_regex_is_buildable(regex)
                 ours_ok = True
-            except SONARValidationError:
+            except SonarValidationError:
                 ours_ok = False
             assert ours_ok == core_ok

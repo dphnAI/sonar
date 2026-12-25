@@ -24,6 +24,7 @@ import contextlib
 import math
 import threading
 import zipfile
+from collections.abc import Iterator
 from io import BytesIO
 from typing import Final
 
@@ -79,13 +80,13 @@ def check_torch_archive_size(payload: bytes, *, parameter: str) -> None:
         with zipfile.ZipFile(BytesIO(payload)) as archive:
             inflated_bytes = sum(info.file_size for info in archive.infolist())
     except (zipfile.BadZipFile, ValueError) as exc:
-        raise SONARValidationError(
+        raise SonarValidationError(
             f"`{parameter}` payload is not a readable torch.save archive.",
             parameter=parameter,
         ) from exc
 
     if inflated_bytes > max_bytes:
-        raise SONARValidationError(
+        raise SonarValidationError(
             f"`{parameter}` payload inflates to {inflated_bytes} bytes "
             f"({inflated_bytes / MiB_bytes:.0f} MiB) when loaded, exceeding "
             f"the {max_bytes} byte limit. Set SONAR_MAX_EMBED_DECODE_BYTES to "
@@ -114,7 +115,7 @@ def check_numpy_payload_size(payload: bytes, *, parameter: str) -> None:
     shape, _, dtype = read_header(buffer)
     nbytes = math.prod(shape) * dtype.itemsize
     if nbytes > max_bytes:
-        raise SONARValidationError(
+        raise SonarValidationError(
             f"`{parameter}` declares shape {shape}, which would allocate "
             f"{nbytes} bytes ({nbytes / MiB_bytes:.0f} MiB) when loaded, "
             f"exceeding the {max_bytes} byte limit. Set "
@@ -144,7 +145,7 @@ def load_torch_payload(
         The deserialized dense tensor.
 
     Raises:
-        SONARValidationError: If the payload cannot be deserialized as a tensor.
+        SonarValidationError: If the payload cannot be deserialized as a tensor.
         MemoryError: If deserialization exhausts host memory.
         torch.OutOfMemoryError: If deserialization exhausts device memory.
 
@@ -161,7 +162,7 @@ def load_torch_payload(
         except (torch.OutOfMemoryError, MemoryError):
             raise
         except Exception as exc:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"`{parameter}` could not be deserialized as a torch tensor: {_truncated_reason(exc)}",
                 parameter=parameter,
             ) from exc

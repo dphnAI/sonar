@@ -17,6 +17,8 @@ import torch
 if TYPE_CHECKING:
     from b12x.preparation import PreparationRequest
 
+    from sonar.config import SonarConfig
+
 # Logical elements and encoded bytes per block.
 B12X_BLOCK_CODECS = {"iq2_xs": (256, 74), "iq2_xxs": (256, 66), "q8_0": (32, 34)}
 # PRQ dense recipe -> routed seed codec of `PackedSource(format="prq2")`.

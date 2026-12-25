@@ -19,7 +19,6 @@ import numpy as np
 import pytest
 import torch
 
-from tests.utils import create_new_process_for_each_test
 from sonar import _custom_ops as ops
 from sonar.models.deepseek_v4.common.ops import (
     compute_global_topk_indices_and_lens,
@@ -42,23 +41,20 @@ from sonar.v1.attention.ops.rocm_aiter_mla_sparse import (
     cp_gather_indexer_k_quant_cache_triton,
     indexer_k_quant_and_cache_triton,
 )
+from tests.utils import create_new_process_for_each_test
 
 from .test_fused_indexer_q_rope_quant import quantize_to_mxfp4
 
 
-def test_compute_global_topk_reuses_output_buffers():
+def test_compute_global_topk_maps_slots_and_masks_padding():
     device = "cuda"
     topk_indices = torch.tensor([[0, 3, -1], [1, 2, -1]], dtype=torch.int32, device=device)
     token_to_req = torch.tensor([0, 1], dtype=torch.int32, device=device)
     block_table = torch.tensor([[5, 7], [11, 13]], dtype=torch.int32, device=device)
     is_valid = torch.tensor([True, False], device=device)
-    args = (topk_indices, token_to_req, block_table, 2, is_valid)
-    expected = compute_global_topk_indices_and_lens(*args)
-    outputs = tuple(torch.empty_like(tensor) for tensor in expected)
-    actual = compute_global_topk_indices_and_lens(*args, output_buffers=outputs)
-    for result, output, reference in zip(actual, outputs, expected):
-        assert result.data_ptr() == output.data_ptr()
-        torch.testing.assert_close(result, reference)
+    indices, lengths = compute_global_topk_indices_and_lens(topk_indices, token_to_req, block_table, 2, is_valid)
+    torch.testing.assert_close(indices, torch.tensor([[10, 15, -1], [23, 26, -1]], dtype=torch.int32, device=device))
+    torch.testing.assert_close(lengths, torch.tensor([2, 0], dtype=torch.int32, device=device))
 
 
 @pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="CUDA/ROCm only")
@@ -117,7 +113,6 @@ def test_dspark_context_kv_matches_query_insert(platform, cache_dtype, kv_mxfp8,
         if cache_dtype == torch.uint8:
             torch.ops._C.fused_deepseek_v4_qnorm_rope_kv_rope_quant_insert(
                 q,
-                torch.empty_like(q),
                 kv,
                 reference.view(num_blocks, -1),
                 slots,
@@ -223,7 +218,6 @@ def test_v41_pcp_swa_cache_matches_non_pcp_writer(kv_mxfp8, monkeypatch):
 
     torch.ops._C.fused_deepseek_v4_qnorm_rope_kv_rope_quant_insert(
         torch.zeros(num_tokens, num_heads, 512, dtype=torch.bfloat16, device="cuda"),
-        torch.empty(num_tokens, num_heads, 512, dtype=torch.bfloat16, device="cuda"),
         gathered_kv,
         reference.view(num_blocks, -1),
         cache_slots,
@@ -2946,7 +2940,6 @@ def test_fused_kv_insert_split(num_tokens: int, kv_block_size: int):
 
     kv_n_blocks = (num_tokens + kv_block_size - 1) // kv_block_size + 1
     kv_cache = torch.zeros(kv_n_blocks, kv_block_size, HEAD_BYTES, dtype=torch.uint8, device=device)
-    compress_scratch = torch.empty(num_tokens, HEAD_DIM, dtype=torch.float32, device=device)
 
     _launch_two_stage_sparse_attn_compressor(
         state_cache,
@@ -2968,7 +2961,6 @@ def test_fused_kv_insert_split(num_tokens: int, kv_block_size: int):
         HEAD_DIM,
         ROPE_DIM,
         num_tokens,
-        compress_scratch,
     )
 
     # PyTorch reference: compress -> RMSNorm -> GPT-J RoPE (pre-quant bf16 row).
@@ -3297,6 +3289,86 @@ def test_v41_indexer_forward_q(quant_tuple, from_hidden):
         "use_fp4": False,
         "weights_out_dtype": torch.float32,
     }
+
+
+@pytest.mark.skipif(not current_platform.is_cuda(), reason="CUDA only")
+@pytest.mark.parametrize("row_bytes", [584, 528, 288, 132, 68])
+@pytest.mark.parametrize("compress_ratio", [1, 2])
+@pytest.mark.parametrize("num_tokens,use_graph", [(1, False), (17, False), (1025, True)])
+def test_pipeline_cache_relay_matches_direct_insert(row_bytes, compress_ratio, num_tokens, use_graph):
+    """Relayed rows equal the cache writer's own insert at the receiver's slots.
+
+    The relay copies packed rows without decoding them, so the writers define the
+    expected bytes, including the skipped slots, open groups and page padding.
+    """
+    from sonar.models.deepseek_v41.common.ops.fused_compress_quant_cache import (
+        copy_pipeline_cache_rows,
+        rope_quant_insert,
+    )
+    from sonar.models.deepseek_v41.common.ops.indexer_k_store import (
+        indexer_k_norm_rope_store,
+    )
+
+    indexer = row_bytes in (132, 68)
+    if row_bytes in (288, 68) and not current_platform.is_device_capability_family(100):
+        pytest.skip("FP4 cache writer test requires an SM100-family GPU")
+    torch.manual_seed(0)
+    block_size = 32
+    num_blocks = math.ceil(num_tokens / block_size) + 1
+    stride = block_size * row_bytes + 256
+    backings = [torch.full((num_blocks, stride), 165, dtype=torch.uint8, device="cuda") for _ in range(3)]
+    source, target, expected = (
+        b.as_strided((num_blocks, block_size, row_bytes), (stride, row_bytes, 1)) for b in backings
+    )
+    # Offset views exercise the alignment variants used by sliced PP batches.
+    positions = torch.arange(num_tokens + 1, device="cuda")[1:]
+    source_slots = torch.arange(num_tokens + 1, device="cuda")[1:]
+    source_slots[2::5] = -1
+    # Valid rows land at another physical location on the receiver.
+    target_slots = torch.where(source_slots >= 0, source_slots + block_size, -1)
+    angles = torch.randn(num_tokens + 2, 32, device="cuda")
+    cos_sin = torch.cat((angles.cos(), angles.sin()), dim=-1)
+    norm_weight = torch.randn(128, dtype=torch.bfloat16, device="cuda")
+    inputs = torch.empty(num_tokens, 128 if indexer else 512, dtype=torch.bfloat16, device="cuda")
+    rows = torch.empty((num_tokens + 1, row_bytes), device="cuda", dtype=torch.uint8)[1:]
+
+    def insert(cache, slots):
+        if indexer:
+            indexer_k_norm_rope_store(
+                inputs,
+                positions,
+                cos_sin,
+                norm_weight,
+                1e-6,
+                cache,
+                slots,
+                compress_ratio,
+                row_bytes == 68,
+            )
+        else:
+            rope_quant_insert(inputs, positions, cos_sin, cache, slots, compress_ratio)
+
+    def relay():
+        copy_pipeline_cache_rows(source, rows, positions, source_slots, compress_ratio, scatter=False)
+        copy_pipeline_cache_rows(target, rows, positions, target_slots, compress_ratio, scatter=True)
+
+    def write_inputs():
+        inputs.normal_()
+        for backing in backings:
+            backing.fill_(165)
+        insert(source, source_slots)
+        insert(expected, target_slots)
+
+    write_inputs()
+    relay()
+    torch.testing.assert_close(backings[1], backings[2])
+    if use_graph:
+        graph = torch.cuda.CUDAGraph()
+        with torch.cuda.graph(graph):
+            relay()
+        write_inputs()
+        graph.replay()
+        torch.testing.assert_close(backings[1], backings[2])
 
 
 @pytest.mark.skipif(not _on_gfx950(), reason="gfx950-only kernel")

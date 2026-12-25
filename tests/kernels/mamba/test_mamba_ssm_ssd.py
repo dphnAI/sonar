@@ -12,6 +12,7 @@ from sonar.model_executor.layers.mamba.ops import (
     ssd_chunk_state,
     ssd_state_passing,
 )
+
 from sonar.model_executor.layers.mamba.ops.ssd_chunk_scan import (
     _chunk_scan_fwd,
     _chunk_scan_fwd_kernel,
@@ -21,7 +22,7 @@ from sonar.model_executor.layers.mamba.ops.ssd_combined import (
 )
 from sonar.model_executor.layers.mamba.ops.triton_helpers import _autotuned_configs
 from sonar.platforms import current_platform
-from sonar.triton_utils import tl
+from sonar.triton_utils import tl, triton
 from sonar.utils.torch_utils import set_random_seed
 from sonar.v1.attention.backends.mamba2_attn import compute_varlen_chunk_metadata
 
@@ -556,8 +557,12 @@ def test_mamba_chunk_scan_cont_batch_prefill_chunking(chunk_size, seqlens):
 
 requires_td = pytest.mark.skipif(
     not hasattr(tl, "make_tensor_descriptor")
-    or not (current_platform.is_xpu() or (current_platform.is_cuda() and current_platform.has_device_capability(90))),
-    reason="SSD TD path is tested on XPU and on CUDA sm90+ (TMA) only; it needs tl.make_tensor_descriptor",
+    or not (
+        current_platform.is_xpu()
+        or (current_platform.is_cuda() and current_platform.has_device_capability(90))
+    ),
+    reason="SSD TD path is tested on XPU and on CUDA sm90+ (TMA) only; it needs "
+    "tl.make_tensor_descriptor",
 )
 
 
@@ -580,7 +585,11 @@ def _ssd_pins(scan_cfg, state_cfg):
 def _find_config(kernel, kwargs, stages_warps):
     """The matching config of `kernel`, or None if this platform drops it
     (e.g. `_drop_racy_wgmma_configs` on sm90)."""
-    matches = [c for c in kernel.configs if c.kwargs == kwargs and stages_warps in (None, (c.num_stages, c.num_warps))]
+    matches = [
+        c
+        for c in kernel.configs
+        if c.kwargs == kwargs and stages_warps in (None, (c.num_stages, c.num_warps))
+    ]
     assert len(matches) <= 1, matches
     return matches[0] if matches else None
 
@@ -598,7 +607,9 @@ DEFAULT_SCAN_CFG = (64, 64, 32, 1, 4)
 DEFAULT_STATE_CFG = (64, 64, 32, 4, 2)
 
 
-def _pin_ssd_configs(monkeypatch, scan_cfg=DEFAULT_SCAN_CFG, state_cfg=DEFAULT_STATE_CFG):
+def _pin_ssd_configs(
+    monkeypatch, scan_cfg=DEFAULT_SCAN_CFG, state_cfg=DEFAULT_STATE_CFG
+):
     """Pin each autotuned SSD kernel to one config."""
     for kernel, kwargs, stages_warps in _ssd_pins(scan_cfg, state_cfg):
         config = _find_config(kernel, kwargs, stages_warps)
@@ -654,12 +665,18 @@ def _misaligned(t: torch.Tensor) -> torch.Tensor:
     return out.view(t.shape).copy_(t)
 
 
-def _make_td_inputs(nheads, headdim, dstate, ngroups, seqlens, dtype, *, z, hdim_D, state_dtype):
+def _make_td_inputs(
+    nheads, headdim, dstate, ngroups, seqlens, dtype, *, z, hdim_D, state_dtype
+):
     """Inputs as in the mixer2 prefill call: x, B, C are views of one buffer."""
     set_random_seed(0)
     T = sum(seqlens)
-    xBC = torch.randn(T, nheads * headdim + 2 * ngroups * dstate, device=DEVICE, dtype=dtype)
-    x, B, C = torch.split(xBC, [nheads * headdim, ngroups * dstate, ngroups * dstate], dim=-1)
+    xBC = torch.randn(
+        T, nheads * headdim + 2 * ngroups * dstate, device=DEVICE, dtype=dtype
+    )
+    x, B, C = torch.split(
+        xBC, [nheads * headdim, ngroups * dstate, ngroups * dstate], dim=-1
+    )
     D_shape = (nheads, headdim) if hdim_D else (nheads,)
     return dict(
         x=x.view(T, nheads, headdim),
@@ -676,7 +693,9 @@ def _make_td_inputs(nheads, headdim, dstate, ngroups, seqlens, dtype, *, z, hdim
 
 def _run_ssd(inputs, seqlens, chunk_size, initial_states, misaligned_out=False):
     cu_seqlens = torch.tensor((0, *seqlens), device=DEVICE).cumsum(0).to(torch.int32)
-    cu_chunk_seqlens, last_chunk_indices, seq_idx = compute_varlen_chunk_metadata(cu_seqlens, chunk_size)
+    cu_chunk_seqlens, last_chunk_indices, seq_idx = compute_varlen_chunk_metadata(
+        cu_seqlens, chunk_size
+    )
     out = torch.empty_like(inputs["x"])
     if misaligned_out:
         out = _misaligned(out)
@@ -767,9 +786,13 @@ def test_ssd_td_matches_pointer(
     )
     initial_states = None
     if variant != "fresh":
-        initial_states = 0.1 * torch.randn(len(TD_SEQLENS), nheads, headdim, dstate, device=DEVICE).to(state_dtype)
+        initial_states = 0.1 * torch.randn(
+            len(TD_SEQLENS), nheads, headdim, dstate, device=DEVICE
+        ).to(state_dtype)
 
-    results, calls = _run_both_paths(monkeypatch, inputs, TD_SEQLENS, chunk_size, initial_states)
+    results, calls = _run_both_paths(
+        monkeypatch, inputs, TD_SEQLENS, chunk_size, initial_states
+    )
 
     assert all(calls[True]["scan"]) and all(calls[True]["state"]), calls[True]
     _assert_same_result(results)
@@ -821,7 +844,9 @@ def test_ssd_td_matches_pointer_across_tiles(dstate, scan_cfg, state_cfg, monkey
         dtype=torch.bfloat16,
     )
 
-    results, calls = _run_both_paths(monkeypatch, inputs, TD_SEQLENS, chunk_size, initial_states)
+    results, calls = _run_both_paths(
+        monkeypatch, inputs, TD_SEQLENS, chunk_size, initial_states
+    )
 
     assert all(calls[True]["scan"]) and all(calls[True]["state"]), calls[True]
     _assert_same_result(results)
@@ -843,7 +868,9 @@ def test_ssd_td_matches_pointer_across_tiles(dstate, scan_cfg, state_cfg, monkey
         ("out", False, True),
     ],
 )
-def test_ssd_td_falls_back_per_operand(case, scan_td, state_td, pin_ssd_configs, monkeypatch):
+def test_ssd_td_falls_back_per_operand(
+    case, scan_td, state_td, pin_ssd_configs, monkeypatch
+):
     """A kernel with an operand a descriptor cannot cover falls back to the
     pointer path; the result still matches."""
     seqlens = (300, 17, 500)
@@ -860,7 +887,9 @@ def test_ssd_td_falls_back_per_operand(case, scan_td, state_td, pin_ssd_configs,
         hdim_D=False,
         state_dtype=torch.bfloat16,
     )
-    initial_states = 0.1 * torch.randn(len(seqlens), 4, headdim, 128, device=DEVICE, dtype=torch.bfloat16)
+    initial_states = 0.1 * torch.randn(
+        len(seqlens), 4, headdim, 128, device=DEVICE, dtype=torch.bfloat16
+    )
     if case == "initial_states":
         initial_states = _misaligned(initial_states)
     elif case in inputs:
@@ -890,7 +919,9 @@ def test_ssd_td_falls_back_per_operand(case, scan_td, state_td, pin_ssd_configs,
     ],
 )
 @pytest.mark.parametrize("itype", [torch.float32, torch.bfloat16])
-def test_ssd_td_single_example_vs_reference(d_head, uses_td, itype, pin_ssd_configs, monkeypatch):
+def test_ssd_td_single_example_vs_reference(
+    d_head, uses_td, itype, pin_ssd_configs, monkeypatch
+):
     """TD and the pointer fallback both match the torch reference."""
     monkeypatch.setenv("SONAR_TRITON_USE_TD", "1")
     calls = _spy_use_td(monkeypatch)

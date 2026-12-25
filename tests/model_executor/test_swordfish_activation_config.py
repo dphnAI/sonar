@@ -87,3 +87,49 @@ def test_swordfish_forwards_activation_config(grouped):
     assert config.clamp_limit == 7.0
     assert config.alpha == 1.5
     assert config.beta == 0.5
+
+
+@pytest.mark.parametrize("group_size", [-1, 128])
+@pytest.mark.parametrize("capturing", [False, True])
+def test_grouped_prefill_requires_group_scales_and_eager_execution(group_size, capturing):
+    experts = object.__new__(SwordfishExperts)
+    experts.quant_config = SimpleNamespace(
+        use_int4_w4a16=True,
+        block_shape=None if group_size == -1 else [0, group_size],
+        w1_scale=torch.ones(1),
+        w2_scale=torch.ones(1),
+    )
+    experts.activation_config = None
+    hidden = torch.ones((128, 128), dtype=torch.bfloat16)
+    ids = torch.zeros((128, 1), dtype=torch.int32)
+    weights = torch.ones((128, 1))
+    path = "sonar.model_executor.layers.fused_moe.experts.swordfish_moe"
+    with (
+        patch(f"{path}._sm_count", return_value=32),
+        patch("torch.cuda.is_current_stream_capturing", return_value=capturing),
+        patch.object(experts, "_apply_grouped") as grouped,
+        patch.object(experts, "activation"),
+        patch(f"{path}.ops.swordfish_moe_mm", side_effect=[torch.ones((128, 256)), hidden]) as routed,
+        patch(f"{path}.ops.moe_sum"),
+        patch(f"{path}.moe_align_block_size", return_value=(ids, ids, ids)),
+    ):
+        experts.apply(
+            torch.empty_like(hidden),
+            hidden,
+            torch.empty((1, 4, 2, 1)),
+            torch.empty((1, 2, 2, 1)),
+            weights,
+            ids,
+            MoEActivation.SILU,
+            1,
+            None,
+            None,
+            None,
+            torch.empty(0),
+            torch.empty(0),
+            None,
+            False,
+        )
+    expect_grouped = group_size != -1 and not capturing
+    assert grouped.call_count == int(expect_grouped)
+    assert routed.call_count == (0 if expect_grouped else 2)

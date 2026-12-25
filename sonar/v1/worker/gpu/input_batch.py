@@ -567,6 +567,7 @@ def _get_num_sampled_and_rejected_kernel(
     TRUNCATE_AT_STOP: tl.constexpr,
     NUM_SAMPLED_SLOTS: tl.constexpr,
     BLOCK_STOP: tl.constexpr,
+    IS_SINGLE_TOKEN: tl.constexpr,
 ):
     batch_idx = tl.program_id(0)
     req_state_idx = tl.load(idx_mapping_ptr + batch_idx)
@@ -624,6 +625,7 @@ def get_num_sampled_and_rejected(
     cu_num_logits: torch.Tensor,
     idx_mapping: torch.Tensor,
     prefill_len: torch.Tensor,
+    single_token: bool = False,
     *,
     stop_conditions: "StopConditions | None" = None,
     sampled: torch.Tensor | None = None,
@@ -631,6 +633,7 @@ def get_num_sampled_and_rejected(
     prompt_len: torch.Tensor | None = None,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Count accepted tokens, optionally truncating at token and length stops."""
+    # If single_token, num_sampled is output-only and need not be initialized.
     num_reqs = idx_mapping.shape[0]
     num_rejected = torch.empty_like(num_sampled)
     if stop_conditions is not None:
@@ -666,6 +669,7 @@ def get_num_sampled_and_rejected(
         TRUNCATE_AT_STOP=stop_conditions is not None,
         NUM_SAMPLED_SLOTS=num_sampled_slots,
         BLOCK_STOP=block_stop,
+        IS_SINGLE_TOKEN=single_token,
     )
     return num_sampled, num_rejected
 
