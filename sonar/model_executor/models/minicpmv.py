@@ -1243,7 +1243,6 @@ class MiniCPMVBaseModel(nn.Module, SupportsMultiModal, SupportsPP):
                 image_embeds=image_embeds,
             )
 
-        assert isinstance(pixel_values, list)
         assert is_list_of(pixel_values, list, check="all")
         pixel_values_list: list[list[torch.Tensor]] = []
         for pixel_value in pixel_values:

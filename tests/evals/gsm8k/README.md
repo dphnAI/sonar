@@ -15,16 +15,16 @@ pytest -s -v tests/evals/gsm8k/test_gsm8k_correctness.py \
 
 ```bash
 # Start the Sonar server first
-sonar serve Qwen/Qwen2.5-1.5B-Instruct --port 8000
+sonar serve Qwen/Qwen2.5-1.5B-Instruct --port 2242
 
 # Run evaluation
-python tests/evals/gsm8k/gsm8k_eval.py --port 8000
+python tests/evals/gsm8k/gsm8k_eval.py --port 2242
 ```
 
 For chat-only models, send the prompts through `/v1/chat/completions`:
 
 ```bash
-python tests/evals/gsm8k/gsm8k_eval.py --port 8000 \
+python tests/evals/gsm8k/gsm8k_eval.py --port 2242 \
     --use-chat-completions --max-tokens 1024 \
     --chat-template-kwargs '{"enable_thinking": false}'
 ```

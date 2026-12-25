@@ -14,7 +14,7 @@ from transformers import AutoConfig, AutoProcessor
 
 from sonar.config import ModelConfig, SchedulerConfig, SonarConfig
 from sonar.config.multimodal import MultiModalConfig
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from sonar.model_executor.models.qwen2_vl import Qwen2VLProcessingInfo
 from sonar.multimodal import MULTIMODAL_REGISTRY
@@ -1175,7 +1175,7 @@ def test_qwen2_5_vl_epd_partition_for_undeclared_processor(kwargs, unsupported):
 
     positional_kwargs = {**kwargs, "_epd_video_partition": [1, 2]}
     if unsupported:
-        with pytest.raises(SONARValidationError, match=f"does not support.*{unsupported}"):
+        with pytest.raises(SonarValidationError, match=f"does not support.*{unsupported}"):
             run(positional_kwargs)
         return
 

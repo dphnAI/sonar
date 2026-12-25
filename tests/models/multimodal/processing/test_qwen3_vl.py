@@ -17,7 +17,7 @@ from transformers.models.qwen3_vl import Qwen3VLVideoProcessor
 from sonar import envs
 from sonar.config import ModelConfig
 from sonar.config.multimodal import MultiModalDummyOptions
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.model_executor.models.qwen3_vl import Qwen3VLProcessingInfo
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.cache import MultiModalProcessorOnlyCache
@@ -725,7 +725,7 @@ def test_processor_per_video_hashes_survive_partitioning(
 def test_processor_rejects_invalid_epd_video_position(partition: object) -> None:
     ctx = build_model_context(MODEL_ID, limit_mm_per_prompt={"video": 1})
     processor = MULTIMODAL_REGISTRY.create_processor(ctx.model_config)
-    with pytest.raises(SONARValidationError, match="Invalid EPD video position"):
+    with pytest.raises(SonarValidationError, match="Invalid EPD video position"):
         processor(
             "<|vision_start|><|video_pad|><|vision_end|>",
             mm_items=processor.info.parse_mm_data(_build_video_mm_data(num_frames=8)),
@@ -747,7 +747,7 @@ def test_processor_validates_active_epd_video_overrides(kwargs, error):
     video = _build_video_mm_data(num_frames=16)["video"][0]
     items = processor.info.parse_mm_data({"video": [video, video]})
 
-    with pytest.raises(SONARValidationError, match=error):
+    with pytest.raises(SonarValidationError, match=error):
         processor(
             "<|vision_start|><|video_pad|><|vision_end|>" * 2,
             mm_items=items,
@@ -980,5 +980,5 @@ def test_video_budget_rejects_num_frames_before_sampling(monkeypatch: pytest.Mon
 
     # Sonar's timestamps and HF's sampler both build their indices with linspace.
     monkeypatch.setattr(np, "linspace", fail_sampling)
-    with pytest.raises(SONARValidationError, match="SONAR_MAX_MEDIA_PREPROCESSING_BYTES"):
+    with pytest.raises(SonarValidationError, match="SONAR_MAX_MEDIA_PREPROCESSING_BYTES"):
         process(64)

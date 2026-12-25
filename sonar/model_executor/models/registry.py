@@ -775,7 +775,6 @@ _SPECULATIVE_DECODING_MODELS = {
         "sonar.models.mistral.mistral_large4",
         "MistralLarge4DSparkForCausalLM",
     ),
-    "DFlashLagunaForCausalLM": ("laguna_dflash", "DFlashLagunaForCausalLM"),
     "Gemma4DSparkModel": ("gemma4_dspark", "Gemma4DSparkForCausalLM"),
     "Eagle3LlamaForCausalLM": ("llama_eagle3", "Eagle3LlamaForCausalLM"),
     "Eagle3MiniMaxM2ForCausalLM": ("llama_eagle3", "Eagle3LlamaForCausalLM"),
@@ -833,8 +832,8 @@ _SPECULATIVE_DECODING_MODELS = {
 }
 
 _TRANSFORMERS_SUPPORTED_MODELS = {
-    # Text generation models
     "AXK1ForCausalLM": ("transformers", "TransformersMoEForCausalLM"),
+    # Text generation models
     "ArceeForCausalLM": ("transformers", "TransformersForCausalLM"),
     "CwmForCausalLM": ("transformers", "TransformersForCausalLM"),
     "Ernie4_5ForCausalLM": ("transformers", "TransformersForCausalLM"),

@@ -13,14 +13,15 @@ Run: pytest tests/models/quantization/test_gpt_oss.py
 
 import importlib.metadata
 import importlib.util
-from dataclasses import dataclass
 
 import huggingface_hub
+import lm_eval
 import pytest
 from packaging import version
 
 from sonar.platforms import current_platform
 from sonar.transformers_utils.repo_utils import hf_api
+from tests.utils import RemoteOpenAIServer
 
 if current_platform.is_rocm():
     from sonar.platforms.rocm import on_gfx950, on_gfx1250
@@ -49,37 +50,13 @@ QUARK_MXFP4_AVAILABLE = importlib.util.find_spec("quark") is not None and versio
 
 def has_huggingface_access(repo):
     try:
-        huggingface_hub.list_repo_refs(repo)
+        hf_api().list_repo_refs(repo)
         return True
     except huggingface_hub.errors.RepositoryNotFoundError:
         return False
 
 
 HF_HUB_AMD_ORG_ACCESS = all([has_huggingface_access(model_name) for model_name in MODEL_ACCURACIES])
-
-
-@dataclass(slots=True)
-class ModelCase:
-    model_id: str
-    tp: int
-
-
-@dataclass(slots=True)
-class EvaluationConfig:
-    model_name: str
-
-    def get_model_args(self, tp_size: int):
-        return {
-            "pretrained": self.model_name,
-            "chat_template_args": {"reasoning_effort": "low"},
-            "enable_thinking": True,
-            "think_end_token": "200008",
-            "tensor_parallel_size": tp_size,
-            "dtype": "auto",
-            "trust_remote_code": False,
-            "enable_prefix_caching": False,
-            "enforce_eager": False,
-        }
 
 
 @pytest.mark.skipif(not QUARK_MXFP4_AVAILABLE, reason="amd-quark>=0.9 is not available")
@@ -101,21 +78,21 @@ def test_gpt_oss_attention_quantization(
     if "amd/gpt-oss-20b-MoE-Quant-W-MXFP4-A-FP8-KV-FP8" in model_name and on_gfx950():
         monkeypatch.setenv("SONAR_ROCM_USE_AITER", "1")
 
-    model_args = EvaluationConfig(model_name).get_model_args(tp_size)
-
-    extra_run_kwargs = {
-        "gen_kwargs": {"max_gen_toks": 8000},
-        "apply_chat_template": True,
-        "fewshot_as_multiturn": True,
-        "num_fewshot": 5,
-    }
-
-    lm_eval_out = evaluate_sonar(
-        model_args,
-        tasks="gsm8k_platinum",
-        batch_size="auto",
-        **extra_run_kwargs,
-    )
+    server_args = ["--tensor-parallel-size", str(tp_size), "--no-enable-prefix-caching"]
+    with RemoteOpenAIServer(model_name, server_args, seed=1234, max_wait_seconds=1200) as server:
+        lm_eval_out = lm_eval.simple_evaluate(
+            model="local-chat-completions",
+            model_args={
+                "model": model_name,
+                "base_url": server.url_for("v1/chat/completions"),
+                "num_concurrent": 64,
+            },
+            tasks="gsm8k_platinum",
+            gen_kwargs={"max_gen_toks": 8000, "reasoning_effort": "low"},
+            apply_chat_template=True,
+            fewshot_as_multiturn=True,
+            num_fewshot=5,
+        )
     measured_accuracy = float(lm_eval_out["results"]["gsm8k_platinum"]["exact_match,flexible-extract"])
 
     rtol = 0.02

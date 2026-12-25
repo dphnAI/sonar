@@ -261,8 +261,6 @@ _SHARED_CLASS_ARCHITECTURES: dict[tuple[str, str], str] = {
 # Checkpoints whose served model is nested in `thinker_config`
 _THINKER_MODEL_TYPES: set[str] = {"qwen3_asr", "qwen2_5_omni", "qwen3_omni_moe"}
 
-_PATCH_HF_VALIDATE_ROPE: set[str] = {"sarvam_mla"}
-
 # Model types whose checkpoints declare layer types not yet registered by
 # transformers. Keep its strict validation in sync with those checkpoints.
 _PATCH_HF_ALLOWED_LAYER_TYPES: dict[str, tuple[str, ...]] = {

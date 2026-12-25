@@ -23,7 +23,7 @@ from tests.utils import RemoteLaunchRenderServer
 from sonar import SamplingParams, envs
 from sonar.config import ModelConfig, MultiModalConfig
 from sonar.engine.arg_utils import EngineArgs
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.model_executor.layers.fusion.mm_input_norm import FusedMMInputNorm
 from sonar.model_executor.layers.linear import UnquantizedLinearMethod
 from sonar.model_executor.layers.quantization.modelopt import (
@@ -301,11 +301,11 @@ def test_static_image_preprocessing_budget(
     itemsize = torch.float32.itemsize if do_cpu_normalize else torch.uint8.itemsize
     required_bytes = 2 * sum(expected_patches) * 3 * 16**2 * itemsize
     monkeypatch.setattr(envs, "SONAR_MAX_MEDIA_PREPROCESSING_BYTES", required_bytes - 1)
-    with pytest.raises(SONARValidationError, match="SONAR_MAX_MEDIA_PREPROCESSING_BYTES"):
+    with pytest.raises(SonarValidationError, match="SONAR_MAX_MEDIA_PREPROCESSING_BYTES"):
         processor(text=text, images=images, max_num_tiles=2)
     with profiling_media():
         processor(text=text, images=images, max_num_tiles=2)
-    with pytest.raises(SONARValidationError, match="SONAR_MAX_MEDIA_PREPROCESSING_BYTES"):
+    with pytest.raises(SonarValidationError, match="SONAR_MAX_MEDIA_PREPROCESSING_BYTES"):
         processor(text=text, images=images, max_num_tiles=2)
 
     monkeypatch.setattr(envs, "SONAR_MAX_MEDIA_PREPROCESSING_BYTES", required_bytes)
@@ -331,7 +331,7 @@ def test_cpu_image_preprocessing_budget_counts_largest_source(
     # The source float32 copies are created one at a time.
     budget = (target_pixels + 64**2) * 3 * torch.float32.itemsize
     monkeypatch.setattr(envs, "SONAR_MAX_MEDIA_PREPROCESSING_BYTES", budget - 1)
-    with pytest.raises(SONARValidationError, match="Image preprocessing exceeds"):
+    with pytest.raises(SonarValidationError, match="Image preprocessing exceeds"):
         processor(text="<image><image>", images=images, max_num_tiles=1)
     with profiling_media():
         profiled = processor(text="<image><image>", images=images, max_num_tiles=1)
@@ -348,7 +348,7 @@ def test_dynamic_uint8_image_budget_counts_resize_temporary(monkeypatch: pytest.
     # The 40x24 output may coexist with the source and horizontal resize buffer.
     budget = 3 * (40 * 24 + 64 * 48 + 64 * 24)
     monkeypatch.setattr(envs, "SONAR_MAX_MEDIA_PREPROCESSING_BYTES", budget - 1)
-    with pytest.raises(SONARValidationError, match="Image preprocessing exceeds"):
+    with pytest.raises(SonarValidationError, match="Image preprocessing exceeds"):
         processor(text="<image>", images=[image])
 
     monkeypatch.setattr(envs, "SONAR_MAX_MEDIA_PREPROCESSING_BYTES", budget)
@@ -372,7 +372,7 @@ def test_dynamic_image_budget_counts_patch_packing(
     # The resized images, rearranged patches, and packed tensor coexist.
     budget = 3 * len(images) * 8**2 * 3 * dtype.itemsize
     monkeypatch.setattr(envs, "SONAR_MAX_MEDIA_PREPROCESSING_BYTES", budget - 1)
-    with pytest.raises(SONARValidationError, match="Image preprocessing exceeds"):
+    with pytest.raises(SonarValidationError, match="Image preprocessing exceeds"):
         processor(text=text, images=images)
 
     monkeypatch.setattr(envs, "SONAR_MAX_MEDIA_PREPROCESSING_BYTES", budget)
@@ -389,7 +389,7 @@ def test_device_resize_image_budget_counts_staged_source_pixels(monkeypatch: pyt
     images = [Image.new("RGB", (96, 96)), Image.new("RGB", (8, 8))]
     budget = 3 * (96**2 + 8**2)
     monkeypatch.setattr(envs, "SONAR_MAX_MEDIA_PREPROCESSING_BYTES", budget - 1)
-    with pytest.raises(SONARValidationError, match="Image preprocessing exceeds"):
+    with pytest.raises(SonarValidationError, match="Image preprocessing exceeds"):
         processor(text="<image><image>", images=images)
 
     monkeypatch.setattr(envs, "SONAR_MAX_MEDIA_PREPROCESSING_BYTES", budget)

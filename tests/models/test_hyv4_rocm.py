@@ -14,6 +14,7 @@ from sonar.config import CompilationConfig
 from sonar.config.compilation import CompilationMode, CUDAGraphMode
 from sonar.platforms import current_platform
 from sonar.v1.metrics.reader import Counter
+from tests.models.utils import check_logprobs_close, dummy_hf_overrides
 from tests.utils import multi_gpu_marks
 
 pytestmark = pytest.mark.skipif(not current_platform.is_rocm(), reason="ROCm-specific tests")

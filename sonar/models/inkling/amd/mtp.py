@@ -252,10 +252,7 @@ class InklingMTP(nn.Module, SupportsMultiModalEmbeddings):
         assert sonar_config.speculative_config is not None
         config: InklingTextConfig = sonar_config.speculative_config.draft_model_config.hf_config
         self.config = config
-        self.model = InklingMultiTokenPredictor(
-            sonar_config=sonar_config,
-            prefix=maybe_prefix(prefix, "model"),
-        )
+        self.model = InklingMultiTokenPredictor(sonar_config=sonar_config, prefix=maybe_prefix(prefix, "model"))
         # The target's (vocab-sharded) LM head, attached by load_eagle_model;
         # never materialized here (same reasoning as model.embed_tokens).
         self.lm_head: ParallelLMHead = None  # type: ignore[assignment]

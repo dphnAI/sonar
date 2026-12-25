@@ -52,7 +52,7 @@ class NoDownGLU(nn.Module):
 
 
 class GLUMLP(NoDownGLU):
-    """`down(act(gate(x)) * up(x))` — the canonical HF GLU MLP."""
+    """`down(act(gate(x)) * up(x))` - the canonical HF GLU MLP."""
 
     def __init__(self, hidden: int = 16, inter: int = 32, bias: bool = False):
         super().__init__(hidden, inter, bias)
@@ -63,7 +63,7 @@ class GLUMLP(NoDownGLU):
 
 
 class ReversedGLUMLP(GLUMLP):
-    """`up(x) * act(gate(x))` — operands swapped (multiply is commutative)."""
+    """`up(x) * act(gate(x))` - operands swapped (multiply is commutative)."""
 
     def forward(self, x):
         return self.down_proj(self.up_proj(x) * self.act_fn(self.gate_proj(x)))
@@ -169,7 +169,7 @@ class FakeAttention(nn.Module):
 
 
 class ReversedFakeAttention(FakeAttention):
-    """Projections computed in (v, k, q) order — q must still be identified."""
+    """Projections computed in (v, k, q) order - q must still be identified."""
 
     def forward(self, hidden_states, attention_mask=None, past_key_values=None, **kwargs):
         from transformers.modeling_utils import ALL_ATTENTION_FUNCTIONS

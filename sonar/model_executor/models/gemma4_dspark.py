@@ -34,7 +34,7 @@ from .qwen3_dspark import (
     DSparkMarkovHead,
     Qwen3DSparkForCausalLM,
 )
-from .utils import extract_layer_index, get_draft_quant_config, maybe_prefix
+from .utils import extract_layer_index, maybe_prefix
 
 
 class Gemma4DSparkAttention(Gemma4MTPAttention):
@@ -158,7 +158,7 @@ class Gemma4DSparkModel(DFlashQwen3Model):
         self.target_layer_ids = tuple(getattr(config, "dspark_target_layer_ids", None) or config.target_layer_ids)
         current_sonar_config = get_current_sonar_config()
         cache_config = current_sonar_config.cache_config
-        quant_config = get_draft_quant_config(sonar_config)
+        quant_config = current_sonar_config.quant_config
 
         self.embed_tokens = VocabParallelEmbedding(
             config.vocab_size,
@@ -224,7 +224,6 @@ class Gemma4DSparkModel(DFlashQwen3Model):
         self._kv_size = attn0.kv_size
         self._head_dim = attn0.head_dim
         self._num_kv_heads = attn0.num_kv_heads
-        self._dcp_kv_replicas = getattr(attn0, "dcp_kv_replicas", 1)
         self._rms_norm_eps = attn0.q_norm.variance_epsilon
         self._attn_layers = [layer.self_attn.attn for layer in self.layers]
 

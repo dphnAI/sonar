@@ -6,6 +6,7 @@ import pytest
 
 from sonar.assets.audio import AudioAsset
 from tests.models.registry import HF_EXAMPLE_MODELS
+from sonar import SamplingParams
 
 MODELS = {
     "Gemma3nForConditionalGeneration": "google/gemma-3n-E2B-it",

@@ -10,6 +10,7 @@ import torch
 from PIL import Image as PILImage
 from transformers.models.gemma4 import Gemma4AudioFeatureExtractor
 
+from sonar.config import ModelConfig
 from sonar.exceptions import SonarValidationError
 from sonar.model_executor.layers.fusion.mm_input_norm import (
     FusedMMInputNorm,
@@ -607,7 +608,7 @@ def test_limit_mm_per_prompt(
 
     mm_data = {"image": images}
 
-    # Expect validation failure when exceeding the configured limit.
+    # Expect ValueError when exceeding limit
     with pytest.raises(SonarValidationError, match="At most 1 image"):
         processor(
             prompt,

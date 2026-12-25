@@ -25,7 +25,7 @@ from transformers import BatchFeature, PreTrainedConfig, TensorType
 from transformers.image_transforms import to_pil_image
 
 from sonar import envs
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.logger import init_logger
 from sonar.model_executor.models.parakeet import ParakeetExtractor
 from sonar.multimodal.inputs import AudioItem
@@ -189,7 +189,11 @@ def cvcuda_bicubic_resize(
 
     num_frames, height, width, _ = frames.shape
     out = torch.empty((num_frames, 3, *size), dtype=torch.uint8, device=device)
-    upload = _upload_stream(torch_stream.device_index) if frames.device.type == "cpu" else None
+    upload = (
+        _upload_stream(torch_stream.device_index)
+        if frames.device.type == "cpu"
+        else None
+    )
     resize = (height, width) != tuple(size)
     step = max(1, max_chunk_bytes // (height * width * 3))
     if resize:
@@ -198,7 +202,9 @@ def cvcuda_bicubic_resize(
         # extreme aspect ratio need more than the cap on their own.
         frame_scratch = 12 * height * size[1]
         filter_scratch = 136 * (size[0] + size[1])
-        step = max(1, min(step, (_CVCUDA_SCRATCH_BYTES - filter_scratch) // frame_scratch))
+        step = max(
+            1, min(step, (_CVCUDA_SCRATCH_BYTES - filter_scratch) // frame_scratch)
+        )
     for start in range(0, num_frames, step):
         chunk = frames[start : start + step]
         if upload is None:
@@ -217,7 +223,9 @@ def cvcuda_bicubic_resize(
             tvresize(resized, src)
             src = resized
         cvcuda.reformat_into(
-            cvcuda.as_tensor(_CudaArrayOnStream(out[start : start + step], stream_id), "NCHW"),
+            cvcuda.as_tensor(
+                _CudaArrayOnStream(out[start : start + step], stream_id), "NCHW"
+            ),
             cvcuda.as_tensor(_CudaArrayOnStream(src, stream_id), "NHWC"),
             stream=stream,
         )
@@ -713,8 +721,13 @@ class BaseNanoNemotronVLProcessor(ABC):
             if do_cpu_normalize:
                 raise ValueError("device_resize requires mm_device_do_normalize=True")
             if not _cvcuda_available():
-                raise ValueError("device_resize requires CUDA and CV-CUDA: pip install sonar[cvcuda]")
-            logger.info_once("Resizing Nemotron VL images and video frames on the GPU with CV-CUDA (device_resize).")
+                raise ValueError(
+                    "device_resize requires CUDA and CV-CUDA: pip install sonar[cvcuda]"
+                )
+            logger.info_once(
+                "Resizing Nemotron VL images and video frames on the GPU with "
+                "CV-CUDA (device_resize)."
+            )
         # With device_resize, dynamic-resolution images and video frames are
         # sent to the model as decoded uint8 RGB at their source resolution and
         # resized on its device with CV-CUDA (`cvcuda_bicubic_resize`).
@@ -796,7 +809,9 @@ class BaseNanoNemotronVLProcessor(ABC):
         if self.do_cpu_normalize:
             dtype = self.dtype or torch.float32
             itemsize = max(torch.float32.itemsize, dtype.itemsize)
-            scratch_pixels = max((image.width * image.height for image in images), default=0)
+            scratch_pixels = max(
+                (image.width * image.height for image in images), default=0
+            )
             scratch_itemsize = torch.float32.itemsize
         else:
             itemsize = scratch_itemsize = torch.uint8.itemsize
@@ -818,7 +833,7 @@ class BaseNanoNemotronVLProcessor(ABC):
     @staticmethod
     def _validate_image_preprocessing_budget(size_bytes: int, limit: int) -> None:
         if size_bytes > limit:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 "Image preprocessing exceeds SONAR_MAX_MEDIA_PREPROCESSING_BYTES="
                 f"{limit} (estimated {size_bytes} bytes).",
                 parameter="image",
@@ -847,7 +862,9 @@ class BaseNanoNemotronVLProcessor(ABC):
                 images,
                 [(height, width) for _, width, height in tilings],
                 num_patches * self.image_size**2,
-                concatenates=(len(images) > 1 or (self.use_thumbnail and num_patches > 1)),
+                concatenates=(
+                    len(images) > 1 or (self.use_thumbnail and num_patches > 1)
+                ),
             )
             self._validate_image_preprocessing_budget(size_bytes, limit)
 
@@ -879,7 +896,9 @@ class BaseNanoNemotronVLProcessor(ABC):
         if tiler := self.dynamic_tiler:
             sans_images = text[0].replace("<image>", "")
             text_prompt_length = len(self.tokenizer(sans_images, add_special_tokens=False).input_ids)
-            params = tiler.compute_params(images, tiler.max_num_tokens_available(text_prompt_length))
+            params = tiler.compute_params(
+                images, tiler.max_num_tokens_available(text_prompt_length)
+            )
             imgs_sizes = [tiler.get_target_size(p) for p in params]
             limit = envs.SONAR_MAX_MEDIA_PREPROCESSING_BYTES
             if limit > 0 and not is_profiling_media():
@@ -888,8 +907,14 @@ class BaseNanoNemotronVLProcessor(ABC):
                     size_bytes = source_pixels * 3 * torch.uint8.itemsize
                 else:
                     resized_pixels = sum(height * width for height, width in imgs_sizes)
-                    size_bytes = self._estimate_image_resize_bytes(images, imgs_sizes, resized_pixels)
-                    output_dtype = (self.dtype or torch.float32) if self.do_cpu_normalize else torch.uint8
+                    size_bytes = self._estimate_image_resize_bytes(
+                        images, imgs_sizes, resized_pixels
+                    )
+                    output_dtype = (
+                        (self.dtype or torch.float32)
+                        if self.do_cpu_normalize
+                        else torch.uint8
+                    )
                     # Packing retains resized images, rearranged patches, and the
                     # concatenated output after the resize scratch is released.
                     output_bytes = resized_pixels * 3 * output_dtype.itemsize
@@ -900,12 +925,22 @@ class BaseNanoNemotronVLProcessor(ABC):
                 pixel_values = [_pil_to_nhwc_tensor(p.media)[0] for p in params]
                 num_tokens_per_image = [p.num_embeddings for p in params]
             else:
-                pixel_values_lst, num_tokens_per_image = tiler.get_image_tensors(params, dtype=self.dtype)
-                pixel_values = DynamicResolutionImageTiler.stack(pixel_values_lst, self.config.patch_size)[0]
+                pixel_values_lst, num_tokens_per_image = tiler.get_image_tensors(
+                    params, dtype=self.dtype
+                )
+                pixel_values = DynamicResolutionImageTiler.stack(
+                    pixel_values_lst, self.config.patch_size
+                )[0]
             image_num_patches = torch.tensor(
-                [(height // self.config.patch_size) * (width // self.config.patch_size) for height, width in imgs_sizes]
+                [
+                    (height // self.config.patch_size)
+                    * (width // self.config.patch_size)
+                    for height, width in imgs_sizes
+                ]
             )
-            pixels_key = "pixel_values_raw" if self.device_resize else "pixel_values_flat"
+            pixels_key = (
+                "pixel_values_raw" if self.device_resize else "pixel_values_flat"
+            )
             image_inputs = {
                 pixels_key: pixel_values,
                 "image_num_patches": image_num_patches,
@@ -1106,14 +1141,18 @@ class NanoNemotronVLProcessor(BaseNanoNemotronVLProcessor):
 
         if self.device_resize:
             # The model resizes the decoded frames on its device.
-            pixel_values_lst_video = [torch.from_numpy(np.ascontiguousarray(video)) for video in videos_lst]
+            pixel_values_lst_video = [
+                torch.from_numpy(np.ascontiguousarray(video)) for video in videos_lst
+            ]
             frame_sizes = [self._video_frame_size(video) for video in videos_lst]
         else:
             pixel_values_lst_video = self._videos_to_pixel_values_lst(
                 videos_lst,
                 dtype=self.dtype,
             )
-            frame_sizes = [(pv.shape[-2], pv.shape[-1]) for pv in pixel_values_lst_video]
+            frame_sizes = [
+                (pv.shape[-2], pv.shape[-1]) for pv in pixel_values_lst_video
+            ]
 
         # We use frame duration in milliseconds (as integer) to ensure
         # we have consistent timestamps calculation. At preprocessing
@@ -1127,7 +1166,11 @@ class NanoNemotronVLProcessor(BaseNanoNemotronVLProcessor):
 
         # One tensor per video: videos that keep their aspect ratio can differ
         # in frame size. Normalization is already fused into the resize above.
-        pixels_key = "pixel_values_raw_video" if self.device_resize else "pixel_values_flat_video"
+        pixels_key = (
+            "pixel_values_raw_video"
+            if self.device_resize
+            else "pixel_values_flat_video"
+        )
         video_inputs: dict[str, Any] = {
             pixels_key: pixel_values_lst_video,
             "video_frame_sizes": torch.tensor(frame_sizes),
@@ -1151,7 +1194,9 @@ class NanoNemotronVLProcessor(BaseNanoNemotronVLProcessor):
             tokens_in_single_frame = int((frame_h * frame_w // patch_size**2) * (downsample_ratio**2))
             num_tubelets = math.ceil(num_frames / T) if T > 1 else num_frames
 
-            use_video_pruning = self.video_pruning_rate is not None and self.video_pruning_rate > 0.0
+            use_video_pruning = (
+                self.video_pruning_rate is not None and self.video_pruning_rate > 0.0
+            )
             if self.video_pruning_rate is not None and self.video_pruning_rate > 0.0:
                 # Start of EVS-specific code
                 num_tokens = compute_retained_tokens_count(
@@ -1412,5 +1457,7 @@ class NanoNemotronVLProcessor(BaseNanoNemotronVLProcessor):
             all_token_ids.extend(img_end_token_ids)
 
         if select_token_ids:
-            return PromptUpdateDetails.select_token_ids(all_token_ids, img_context_token_ids)
+            return PromptUpdateDetails.select_token_ids(
+                all_token_ids, img_context_token_ids
+            )
         return PromptUpdateDetails.from_seq(all_token_ids)

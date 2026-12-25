@@ -15,12 +15,6 @@ import torch.distributed as dist
 import torch.nn.functional as F
 from torch.multiprocessing import spawn
 
-from tests.utils import (
-    ensure_current_sonar_config,
-    init_test_distributed_environment,
-    multi_gpu_marks,
-    multi_gpu_test,
-)
 from sonar.distributed import get_tp_group
 from sonar.model_executor.layers.fused_moe.runner import moe_runner
 from sonar.model_executor.layers.layernorm import RMSNorm
@@ -33,6 +27,7 @@ from sonar.utils.network_utils import get_open_port
 from tests.utils import (
     ensure_current_sonar_config,
     init_test_distributed_environment,
+    multi_gpu_marks,
     multi_gpu_test,
 )
 
@@ -256,7 +251,9 @@ def _kimi_k3_moe(prefix: str, tp_world: int, num_experts: int = 896) -> KimiMoE:
     return moe
 
 
-def _check_merged_front_matches_unmerged(device: torch.device, tp_world: int, rank: int) -> None:
+def _check_merged_front_matches_unmerged(
+    device: torch.device, tp_world: int, rank: int
+) -> None:
     from sonar.config import get_current_sonar_config
     from sonar.forward_context import set_forward_context
     from sonar.model_executor.model_loader.weight_utils import finalize_model_weights
@@ -280,14 +277,16 @@ def _check_merged_front_matches_unmerged(device: torch.device, tp_world: int, ra
         assert moe.merged_front_weight is not None
         for num_tokens, x in xs.items():
             ref = unmerged[num_tokens]
-            torch.testing.assert_close(moe(x), ref, atol=2**-6 * ref.abs().max().item(), rtol=0)
+            torch.testing.assert_close(
+                moe(x), ref, atol=2**-6 * ref.abs().max().item(), rtol=0
+            )
 
         other = _kimi_k3_moe("model.layers.1.mlp", tp_world, num_experts=384)
         finalize_model_weights(other)
         assert other.merged_front_weight is None
 
 
-_CHECKS = {
+_CHECKS: dict[str, Callable[[torch.device, int, int], None]] = {
     "matches_replicated": _check_matches_replicated,
     "matches_replicated_ep": _check_matches_replicated_under_ep,
     "presharded_matches_replicated": _check_presharded_matches_replicated,
@@ -489,8 +488,12 @@ def test_falls_back_when_the_config_breaks_the_shard(build_runner, override: dic
     assert runner._up_proj_shard_size == 0
 
 
-@pytest.mark.parametrize("tp_size", [pytest.param(n, marks=multi_gpu_marks(num_gpus=n)) for n in (2, 4, 8)])
-def test_merged_front_matches_unmerged(tp_size: int, monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize(
+    "tp_size", [pytest.param(n, marks=multi_gpu_marks(num_gpus=n)) for n in (2, 4, 8)]
+)
+def test_merged_front_matches_unmerged(
+    tp_size: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
     from sonar.platforms.rocm import on_gfx950
 
     if not on_gfx950():

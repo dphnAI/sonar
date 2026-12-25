@@ -436,7 +436,9 @@ class NemotronShortcutFc1Relu2QGemmKernel(_Sm100BlockScaledGemmCommon):
             * Cluster shape M/N must be <= 4 for scale factor multicasts due to limited scale factor size.
 
     Example:
-        >>> gemm = NemotronShortcutFc1Relu2QGemmKernel(sf_vec_size=16, mma_tiler_mn=(256, 128), cluster_shape_mn=(2, 1))
+        >>> gemm = NemotronShortcutFc1Relu2QGemmKernel(
+        ...     sf_vec_size=16, mma_tiler_mn=(256, 128), cluster_shape_mn=(2, 1)
+        ... )
         >>> gemm(
         ...     a_tensor,
         ...     b_tensor,

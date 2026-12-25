@@ -16,7 +16,7 @@ configs with `assert_reload`, so elsewhere a silently skipped reload
 (e.g. offloading disabled) would not be flagged.
 
 Covers both KV offloading connectors (OffloadingConnector and
-SimpleCPUOffloadConnector) across five architecture families, plus
+SimpleCPUOffloadConnector) across four architecture families, plus
 UMBPStoreConnector on ROCm for Gemma 4 and Qwen 3.8:
   - Hybrid Mamba (NemotronH: attention + Mamba)
   - Heterogeneous head dim (Gemma 4)
@@ -136,6 +136,7 @@ class OffloadingModelConfig:
     accuracy_threshold: float
     tolerance: float = 0.05
     extra_server_args: list[str] = field(default_factory=list)
+    env_dict: dict[str, str] = field(default_factory=dict)
     cpu_offload_gib: int = 4
     startup_timeout: int = 600
     assert_reload: bool = False
@@ -306,7 +307,6 @@ def test_gsm8k_offloading_correctness(cfg: OffloadingModelConfig):
         "--no-disable-hybrid-kv-cache-manager",
         "--kv-transfer-config",
         _kv_transfer_config(cfg.connector, cfg.cpu_offload_gib),
-        "--trust-remote-code",
         "--disable-uvicorn-access-log",
         *cfg.extra_server_args,
     ]
@@ -315,7 +315,7 @@ def test_gsm8k_offloading_correctness(cfg: OffloadingModelConfig):
         cfg.model,
         server_args,
         # /reset_prefix_cache requires dev mode.
-        env_dict={"SONAR_SERVER_DEV_MODE": "1"},
+        env_dict={**cfg.env_dict, "SONAR_SERVER_DEV_MODE": "1"},
         max_wait_seconds=cfg.startup_timeout,
     ) as server:
         base_url = f"http://{server.host}:{server.port}"

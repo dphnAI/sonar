@@ -85,7 +85,7 @@ class Glm5NextIndexerCache(DeepseekV32IndexerCache):
     `seq_lens` / `cu_seq_lens` / `page_table` for free, and shrinks the
     cache allocation store one state per `index_kpool` tokens. The pool
     *content* (softmax-weighted sum vs keep-every-Nth) is computed by the
-    kpool compress kernel inside the indexer op — the cache only provides the
+    kpool compress kernel inside the indexer op - the cache only provides the
     addressing, which is identical for both schemes.
 
     The indexer shares one block with the co-located MLA (a single
@@ -176,10 +176,8 @@ class Glm5NextTailCache(DeepseekV32IndexerCache):
             # Tiny per-request ring; every DCP rank keeps the full tail so the
             # rank owning a pool can compress it.
             dcp_sharded=False,
-            resume_catchup="decode",
-            compression_ratio=self._index_kpool,
         )
-        return CircularBufferManager.layer_config(spec)
+        return CircularBufferManager.layer_config(spec, resume_catchup="decode", compression_ratio=self._index_kpool)
 
     def get_attn_backend(self):
         from sonar.v1.attention.backends.mla.indexer import KpoolTailBackend
@@ -341,7 +339,7 @@ class Indexer(nn.Module):
             q = torch.cat([q_pe, q_nope], dim=-1)
             # `k_pe` is [num_tokens, 1, rope_dim] (MQA).
             k = torch.cat([k_pe.squeeze(-2), k_nope], dim=-1)
-        # else: qk_rope_head_dim=0 — no rope component. q is already
+        # else: qk_rope_head_dim=0 - no rope component. q is already
         # [num_tokens, n_head, head_dim] and k is [num_tokens, head_dim] (all
         # nope), so skip the rope split / rotary / cat entirely; otherwise the
         # split/reshape would build 0-element tensors (breaks dynamo tracing).

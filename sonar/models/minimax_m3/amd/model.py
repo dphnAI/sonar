@@ -493,7 +493,8 @@ class MiniMaxM3MoE(nn.Module):
         # trivial single group (num_expert_group=topk_group=1) reduces to plain
         # top-k while applying the sigmoid + bias correction and appending the
         # always-on shared expert; aiter applies the routed scaling internally.
-        # The AITER and Sonar top-k kernels apply routed scaling internally.
+        # Every other path (Sonar top-k bias router, or no fusion) applies the
+        # routed scaling to the MoE output here.
         self.experts = FusedMoEFactory(
             num_experts=config.num_local_experts,
             top_k=config.num_experts_per_tok,
@@ -511,7 +512,7 @@ class MiniMaxM3MoE(nn.Module):
             swiglu_alpha=config.swiglu_alpha,
             swiglu_beta=1.0,
             routed_scaling_factor=self.routed_scaling_factor,
-            routed_scale_mode=RoutedScaleMode.ROUTER,
+            routed_scale_mode=RoutedScaleMode.ROUTER if self.use_aiter_moe_fse else RoutedScaleMode.OUTPUT,
             router_logits_dtype=self.gate.out_dtype,
             # The NVFP4 checkpoint's input_global_scale values are placeholders.
             qat_activation_key=kNvfp4DynamicToken,

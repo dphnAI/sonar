@@ -115,7 +115,9 @@ def _v_bf16x8(codes, scale_pairs):
     f8 = [None, None]
     for j in range_constexpr(4):
         v = cvt_fp4x2_f16(codes, j) * scale_pairs[j]
-        v = _arith.MinNumFOp(fx.as_ir_value(v), fx.as_ir_value(big), fastmath=_nnan()).result
+        v = _arith.MinNumFOp(
+            fx.as_ir_value(v), fx.as_ir_value(big), fastmath=_nnan()
+        ).result
         v = _arith.MaxNumFOp(v, fx.as_ir_value(small), fastmath=_nnan()).result
         old = Vec.filled(2, 0, fx.Int16) if j % 2 == 0 else f8[j // 2]
         f8[j // 2] = Vec(
@@ -246,7 +248,9 @@ def compile_nvfp4_sparse_decode(
         topk = global_i32_ptr(arg_topk)
         bt = global_i32_ptr(arg_bt)
         seq_p = global_i32_ptr(arg_seq)
-        f32p = fx.PointerType.get(T.f32, address_space=fx.AddressSpace.Global, alignment=4)
+        f32p = fx.PointerType.get(
+            T.f32, address_space=fx.AddressSpace.Global, alignment=4
+        )
         c = f32_c * fx.Float32(fx.inttoptr(f32p, fx.Int64(arg_ks))[0])
         v_scale = fx.Float32(fx.inttoptr(f32p, fx.Int64(arg_vs))[0])
         neg_inf = fx.Float32(float("-inf"))
@@ -287,7 +291,9 @@ def compile_nvfp4_sparse_decode(
 
         # Lane = top-k slot.
         slot_ok = lane < TOPK
-        blk = fx.Int32(topk[kvh * i32_topk_hs + rowc * TOPK + slot_ok.select(lane, fx.Int32(0))])
+        blk = fx.Int32(
+            topk[kvh * i32_topk_hs + rowc * TOPK + slot_ok.select(lane, fx.Int32(0))]
+        )
         ok = slot_ok & (blk >= 0) & (blk <= self_blk)
         page = fx.Int32(bt[req * i32_bt_s + ok.select(blk, fx.Int32(0))])
         page = ok.select(page, fx.Int32(-1))
@@ -299,7 +305,9 @@ def compile_nvfp4_sparse_decode(
             rank = fx.Int32(fx.math.ctpop(vmask & below).to(fx.Int32))
             chunk = (n_v + (SPLITS - 1)) // SPLITS
             lo = fx.block_idx.z * chunk
-            vmask = fx.Int64(fx.rocdl.ballot(T.i64, ok & (rank >= lo) & (rank < lo + chunk)))
+            vmask = fx.Int64(
+                fx.rocdl.ballot(T.i64, ok & (rank >= lo) & (rank < lo + chunk))
+            )
             n_v = fx.Int32(fx.math.ctpop(vmask).to(fx.Int32))
 
         lim = pos % BLK - w * KPW
@@ -308,7 +316,9 @@ def compile_nvfp4_sparse_decode(
         )
         q_row = (rowc * i32_H + kvh * HG + n) * (D // 2) + g * 16
         qf = [
-            fx.Vector(buffer_ops.buffer_load(qr, q_row + ks * 4, vec_width=4, dtype=fx.Int32))
+            fx.Vector(
+                buffer_ops.buffer_load(qr, q_row + ks * 4, vec_width=4, dtype=fx.Int32)
+            )
             for ks in range_constexpr(NKS)
         ]
 
@@ -328,25 +338,38 @@ def compile_nvfp4_sparse_decode(
                     )
                 kf.append(
                     [
-                        Vec.from_elements(_k_bf16x8(raw[st * 4 + ks], *tabs[ks // 2]), fx.Int32)
+                        Vec.from_elements(
+                            _k_bf16x8(raw[st * 4 + ks], *tabs[ks // 2]), fx.Int32
+                        )
                         for ks in range_constexpr(NKS)
                     ]
                 )
             return kf
 
         def dequant_v(raw):
-            sp = [cvt_fp8x2_f16(raw[17 + j // 2], j % 2 == 1) for j in range_constexpr(4)]
-            return [Vec.from_elements(_v_bf16x8(raw[9 + dt], sp), fx.Int32) for dt in range_constexpr(NDT)]
+            sp = [
+                cvt_fp8x2_f16(raw[17 + j // 2], j % 2 == 1) for j in range_constexpr(4)
+            ]
+            return [
+                Vec.from_elements(_v_bf16x8(raw[9 + dt], sp), fx.Int32)
+                for dt in range_constexpr(NDT)
+            ]
 
         fx.gpu.barrier()  # LUT in LDS
 
         zero4 = Vec.filled(4, 0.0, fx.Float32)
-        key_off = [8 * g + 4 * st + e for st in range_constexpr(2) for e in range_constexpr(4)]
-        first = (n_v > 0).select(fx.Int32(fx.math.cttz(vmask).to(fx.Int32)), fx.Int32(0))
+        key_off = [
+            8 * g + 4 * st + e for st in range_constexpr(2) for e in range_constexpr(4)
+        ]
+        first = (n_v > 0).select(
+            fx.Int32(fx.math.cttz(vmask).to(fx.Int32)), fx.Int32(0)
+        )
 
         def slot_at(mask):
             """The lowest slot left in `mask`, the first one when empty."""
-            return (mask != fx.Int64(0)).select(fx.Int32(fx.math.cttz(mask).to(fx.Int32)), first)
+            return (mask != fx.Int64(0)).select(
+                fx.Int32(fx.math.cttz(mask).to(fx.Int32)), first
+            )
 
         def page_of(slot):
             pg = fx.Int32(fx.rocdl.readlane(T.i32, page, slot))
@@ -362,7 +385,10 @@ def compile_nvfp4_sparse_decode(
                 a += [acc[e] for e in range_constexpr(4)]
             diag = cur_blk == self_blk
             dead = live == fx.Int32(0)
-            a = [(dead | (diag & (key_off[i] > lim))).select(neg_inf, a[i]) for i in range_constexpr(8)]
+            a = [
+                (dead | (diag & (key_off[i] > lim))).select(neg_inf, a[i])
+                for i in range_constexpr(8)
+            ]
             mx = a[0]
             for i in range_constexpr(1, 8):
                 mx = maxf_nn(mx, a[i])
@@ -379,7 +405,10 @@ def compile_nvfp4_sparse_decode(
                 fx.Int32,
             )
             av = Vec.filled(4, alpha, fx.Float32)
-            o_t = [mfma_16x16x32(vf[dt], pf, o_t[dt] * av, False) for dt in range_constexpr(NDT)]
+            o_t = [
+                mfma_16x16x32(vf[dt], pf, o_t[dt] * av, False)
+                for dt in range_constexpr(NDT)
+            ]
             return m_new, l_t * alpha + ps, o_t
 
         # Two blocks per iteration, the next pair's loads in flight; an odd last
@@ -444,7 +473,9 @@ def compile_nvfp4_sparse_decode(
             sb = (
                 amax.shrui(fx.Int32(23))
                 - fx.Int32(8)
-                + ((amax & fx.Int32(0x7FFFFF)) > fx.Int32(0x600000)).select(fx.Int32(1), fx.Int32(0))
+                + ((amax & fx.Int32(0x7FFFFF)) > fx.Int32(0x600000)).select(
+                    fx.Int32(1), fx.Int32(0)
+                )
             )
             sb = (sb > fx.Int32(0)).select(sb, fx.Int32(0))
             sb = (sb < fx.Int32(254)).select(sb, fx.Int32(254))
@@ -454,7 +485,10 @@ def compile_nvfp4_sparse_decode(
                 vals.append((wd << 16).bitcast(fx.Float32) * rescale)
                 vals.append((wd & fx.Int32(-65536)).bitcast(fx.Float32) * rescale)
             dwords = [
-                _fp8_pack4(vals[4 * k], vals[4 * k + 1], vals[4 * k + 2], vals[4 * k + 3]) for k in range_constexpr(8)
+                _fp8_pack4(
+                    vals[4 * k], vals[4 * k + 1], vals[4 * k + 2], vals[4 * k + 3]
+                )
+                for k in range_constexpr(8)
             ]
             head = row * i32_H + kvh * HG + n
             qr = buffer_ops.create_buffer_resource_from_addr(
@@ -473,7 +507,9 @@ def compile_nvfp4_sparse_decode(
                 arg_os,
                 num_records_bytes=fx.Int64(i32_rows) * fx.Int64(i32_H) * (D // 32),
             )
-            buffer_ops.buffer_store(sb.to(fx.Int8), sr, head * (D // 32) + g, mask=row < i32_rows)
+            buffer_ops.buffer_store(
+                sb.to(fx.Int8), sr, head * (D // 32) + g, mask=row < i32_rows
+            )
 
         def store_out(acc, inv):
             if const_expr(FP8_OUT):
@@ -486,7 +522,10 @@ def compile_nvfp4_sparse_decode(
             o_row = (row * i32_H + kvh * HG + n) * (D // 2) + g * 16
             for e in range_constexpr(4):
                 val = Vec.from_elements(
-                    [pk_bf16(acc[2 * j][e] * inv, acc[2 * j + 1][e] * inv) for j in range_constexpr(4)],
+                    [
+                        pk_bf16(acc[2 * j][e] * inv, acc[2 * j + 1][e] * inv)
+                        for j in range_constexpr(4)
+                    ],
                     fx.Int32,
                 )
                 buffer_ops.buffer_store(val, outr, o_row + e * 4, mask=row < i32_rows)
@@ -533,7 +572,9 @@ def compile_nvfp4_sparse_decode(
                     acc[dt] = acc[dt] + Vec(r.load()).bitcast(fx.Float32) * wv
             if const_expr(SPLITS > 1):
                 tid = row * i32_hkv + kvh
-                pr = buffer_ops.create_buffer_resource_from_addr(arg_part, num_records_bytes=i64_part_bytes)
+                pr = buffer_ops.create_buffer_resource_from_addr(
+                    arg_part, num_records_bytes=i64_part_bytes
+                )
                 row_f = (tid * SPLITS + fx.block_idx.z) * 64 + lane
                 for dt in range_constexpr(NDT):
                     buffer_ops.buffer_store(
@@ -551,10 +592,20 @@ def compile_nvfp4_sparse_decode(
                 # The partial is stored before the ticket is taken.
                 fx.rocdl.s_waitcnt(vmcnt=0)
                 if lane == 0:
-                    smem.ticket.ptr[0] = _global_atomic_add(arg_cnt + fx.Int64(tid) * 4, 1)
+                    smem.ticket.ptr[0] = _global_atomic_add(
+                        arg_cnt + fx.Int64(tid) * 4, 1
+                    )
                 fx.rocdl.s_waitcnt(lgkmcnt=0)
-                if fx.Int32(fx.rocdl.readfirstlane(T.i32, fx.Int32(smem.ticket.ptr[0]))) == SPLITS - 1:
-                    rows_f = [(tid * SPLITS + sp) * 64 + lane for sp in range_constexpr(SPLITS)]
+                if (
+                    fx.Int32(
+                        fx.rocdl.readfirstlane(T.i32, fx.Int32(smem.ticket.ptr[0]))
+                    )
+                    == SPLITS - 1
+                ):
+                    rows_f = [
+                        (tid * SPLITS + sp) * 64 + lane
+                        for sp in range_constexpr(SPLITS)
+                    ]
                     mls = [
                         Vec(
                             buffer_ops.buffer_load(
@@ -576,7 +627,9 @@ def compile_nvfp4_sparse_decode(
                     l_all = fx.Float32(0.0)
                     for sp in range_constexpr(SPLITS):
                         l_all = l_all + as_f32(mls[sp][1]) * ws[sp]
-                    inv_all = (l_all > fx.Float32(0.0)).select(v_scale / l_all, fx.Float32(0.0))
+                    inv_all = (l_all > fx.Float32(0.0)).select(
+                        v_scale / l_all, fx.Float32(0.0)
+                    )
                     acc_all = [zero4 for _ in range_constexpr(NDT)]
                     for sp in range_constexpr(SPLITS):
                         wv = Vec.filled(4, ws[sp], fx.Float32)

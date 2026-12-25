@@ -90,7 +90,6 @@ from sonar.v1.attention.backends.short_conv_attn import (
 )
 from sonar.v1.attention.backends.utils import NULL_BLOCK_ID
 from sonar.v1.kv_cache_interface import MambaSpec
-from tests.v1.attention.utils import BatchSpec, create_common_attn_metadata
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"])

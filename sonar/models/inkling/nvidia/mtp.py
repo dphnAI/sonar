@@ -31,7 +31,6 @@ from sonar.model_executor.layers.vocab_parallel_embedding import ParallelLMHead
 from sonar.model_executor.model_loader.weight_utils import default_weight_loader
 from sonar.model_executor.models.interfaces import SupportsMultiModalEmbeddings
 from sonar.model_executor.models.utils import WeightsMapper, maybe_prefix
-from sonar.models.inkling.configs import InklingModelConfig
 from sonar.sequence import IntermediateTensors
 
 from .layernorm import InklingRMSNorm
@@ -104,7 +103,7 @@ class InklingMTPDepthLayer(nn.Module):
     def forward(self, combined: torch.Tensor, positions: torch.Tensor) -> torch.Tensor:
         # ``combined`` is the fused-normed [rmsnorm(hidden) | embed_norm(emb)]
         # input, built by InklingMultiTokenPredictor.fused_input_cat in one launch.
-        hidden, _ = self.input_proj(combined)
+        hidden = self.input_proj(combined)
         # The short conv self-fetches its paged SWA-cache metadata from the
         # forward context (via its conv_owner prefix); no conv_meta to thread.
         out = self.transformer_block(positions, hidden)
@@ -230,7 +229,7 @@ class InklingMTP(nn.Module, SupportsMultiModalEmbeddings):
         self.model = InklingMultiTokenPredictor(sonar_config=sonar_config, prefix=maybe_prefix(prefix, "model"))
         # The target's (vocab-sharded) LM head, attached by load_eagle_model.
         self.lm_head: ParallelLMHead = None  # type: ignore[assignment]
-        self.logits_processor = LogitsProcessor(
+        self.logits_processor = InklingLogitsProcessor(
             config.vocab_size,
             org_vocab_size=config.unpadded_vocab_size or config.vocab_size,
             soft_cap=config.final_logit_softcapping,

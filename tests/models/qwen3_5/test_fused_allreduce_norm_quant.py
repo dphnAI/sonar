@@ -12,10 +12,10 @@ import pytest
 import torch
 from torch.multiprocessing import spawn
 
+from tests.utils import ensure_current_sonar_config, init_test_distributed_environment
 from sonar.platforms import current_platform
 from sonar.utils.network_utils import get_open_port
 from sonar.utils.torch_utils import set_random_seed
-from tests.utils import ensure_current_sonar_config, init_test_distributed_environment
 
 pytestmark = pytest.mark.skipif(
     not current_platform.has_device_capability(100),

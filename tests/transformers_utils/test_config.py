@@ -68,6 +68,30 @@ def test_gemma4_dspark_rope_config_preserves_parameters(tmp_path, layout):
         assert set(config.rope_parameters) == set(per_layer)
 
 
+def test_qwen3_asr_legacy_nested_config(tmp_path):
+    from transformers import Qwen3ASRConfig
+
+    (tmp_path / "config.json").write_text(
+        json.dumps(
+            {
+                "model_type": "qwen3_asr",
+                "architectures": ["Qwen3ASRForConditionalGeneration"],
+                "thinker_config": {
+                    "model_type": "qwen3_asr_thinker",
+                    "audio_config": {"model_type": "qwen3_asr_audio_encoder"},
+                    "text_config": {"model_type": "qwen3_asr_text"},
+                    "audio_token_id": 151676,
+                },
+            }
+        )
+    )
+    _, config = config_module.HFConfigParser().parse(tmp_path, trust_remote_code=False)
+    assert isinstance(config, Qwen3ASRConfig)
+    assert config.audio_config.model_type == "qwen3_asr_encoder"
+    assert config.text_config.model_type == "qwen3"
+    assert config.audio_token_id == 151676
+
+
 @pytest.mark.parametrize(
     ("checkpoint_config", "checkpoint_architecture", "served_architecture"),
     [

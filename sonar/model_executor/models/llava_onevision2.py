@@ -23,8 +23,6 @@ from __future__ import annotations
 
 import hashlib
 import importlib
-import json
-import os
 from collections.abc import Callable, Iterable, Mapping, Sequence, Sized
 from functools import lru_cache
 from typing import (
@@ -112,7 +110,7 @@ from sonar.multimodal.video import (
 )
 from sonar.sequence import IntermediateTensors
 from sonar.transformers_utils.processor import _merge_mm_kwargs
-from sonar.transformers_utils.repo_utils import hf_api
+from sonar.transformers_utils.repo_utils import get_hf_file_to_dict
 from sonar.transformers_utils.utils import convert_model_repo_to_path
 from sonar.utils.tensor_schema import TensorSchema, TensorShape
 
@@ -171,11 +169,8 @@ def _load_ov2_processor(
     # codec video backend keeps its configured defaults.
     codec_config: dict = {}
     try:
-        config_file = os.path.join(path, "preprocessor_config.json")
-        if not os.path.isfile(config_file):
-            config_file = hf_api().hf_hub_download(path, "preprocessor_config.json", revision=revision)
-        with open(config_file, encoding="utf-8") as f:
-            codec_config = json.load(f).get("codec", {}) or {}
+        preprocessor_config = get_hf_file_to_dict("preprocessor_config.json", path, revision)
+        codec_config = (preprocessor_config or {}).get("codec", {}) or {}
     except Exception:
         logger.debug("OV2: no codec defaults found in preprocessor_config.json")
 
@@ -566,7 +561,7 @@ def _expand_video_markers_in_prompt(
 # ``qwen_vl_utils.smart_nframes`` (the policy the OV2 hf-chat recipe validated)
 # -- frame count and index selection are byte-identical to qwen. The one
 # residual difference is the source frame *count*: qwen decodes via decord
-# whereas Sonar uses OpenCV/PyAV, whose ``CAP_PROP_FRAME_COUNT`` (a duration x
+# whereas Sonar uses OpenCV, whose ``CAP_PROP_FRAME_COUNT`` (a duration x
 # fps estimate) can differ by +/-1 frame on some containers, shifting sampled
 # indices by one frame on those files. Downstream metrics stay within noise.
 _OV2_FRAME_FACTOR = 2
@@ -614,8 +609,8 @@ class LlavaOnevision2VideoBackend(VideoBackend):
 
     Selected automatically for OV2 via the `video_processor` binding
     (`video_processor_type == "LlavaOnevision2VideoProcessor"` in the model's
-    `video_preprocessor_config.json`). Decoding uses the inherited OpenCV /
-    PyAV codecs; only the sampling index policy is overridden to match qwen.
+    `video_preprocessor_config.json`). Decoding uses the inherited video codecs.
+    The sampling index policy matches Qwen.
     """
 
     _sampling_suffix = "_llava_onevision2"

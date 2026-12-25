@@ -321,12 +321,13 @@ class Base(
         `_create_attention_instances` are used
         - Sets the dtype to the default torch dtype set by Sonar because Transformers
         uses the config dtype when creating the model
-        - Sets `tie_word_embeddings` on both configs, the top-level value wins
+        - Uses the top-level tying policy unless the output head has separate quantized weights
         """
         self.text_config._attn_implementation = SONAR_ATTN_IMPL
         self.config.dtype = torch.get_default_dtype()
         if not hasattr(self.config, "tie_word_embeddings"):
             self.config.tie_word_embeddings = getattr(self.text_config, "tie_word_embeddings", False)
+        self.config.tie_word_embeddings = model_should_use_tied_lm_head(self.config, self.quant_config)
         self.text_config.tie_word_embeddings = self.config.tie_word_embeddings
 
     @contextmanager

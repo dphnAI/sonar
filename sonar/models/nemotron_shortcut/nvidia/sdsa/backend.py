@@ -742,12 +742,16 @@ def _nvfp4_prefill_launches(
     largest region), and per group (request, first token, tokens, region
     offset in its launch, dense).
 
-    >>> launches, groups = _nvfp4_prefill_launches((2816, 50), (200_000, 150_000), 2048, 1 << 20, 65535, 256)
+    >>> launches, groups = _nvfp4_prefill_launches(
+    ...     (2816, 50), (200_000, 150_000), 2048, 1 << 20, 65535, 256
+    ... )
     >>> launches
     [(0, 2, 0, 2866, 200000)]
     >>> groups.tolist()
     [[0, 0, 2816, 0, 1], [1, 2816, 50, 200000, 0]]
-    >>> launches, _ = _nvfp4_prefill_launches((3000,), (900_000,), 2048, 300_000, 65535, 256)
+    >>> launches, _ = _nvfp4_prefill_launches(
+    ...     (3000,), (900_000,), 2048, 300_000, 65535, 256
+    ... )
     >>> len(launches), launches[0], launches[-1]
     (21, (0, 1, 0, 146, 299008), (20, 21, 2920, 3000, 163840))
     """
@@ -987,7 +991,7 @@ class SdsaAttentionImpl(AttentionImpl):
         from flashinfer.token_sparse import token_sparse_kv_indices
 
         from sonar.models.nemotron_shortcut.nvidia.sdsa.mask import sdsa_mask_mod
-        from sonar.sonar_flash_attn.cute.interface import _flash_attn_fwd
+        from sonar.vllm_flash_attn.cute.interface import _flash_attn_fwd
 
         # Requested before the profiling run returns, so their memory is counted.
         manager = current_workspace_manager()

@@ -4,7 +4,7 @@
 import pytest
 from PIL import Image
 
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.model_executor.models.alpamayo2_edge import (
     Alpamayo2EdgeForConditionalGeneration,
 )
@@ -51,7 +51,7 @@ def test_pre_resized_frames_keep_their_size(processor) -> None:
 
 def test_video_input_is_rejected(processor) -> None:
     assert set(processor.info.supported_mm_limits) == {"image"}
-    with pytest.raises(SONARValidationError, match="At most 0 video"):
+    with pytest.raises(SonarValidationError, match="At most 0 video"):
         processor.info.validate_num_items("video", 1)
 
 

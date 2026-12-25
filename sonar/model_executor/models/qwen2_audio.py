@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 # Copyright 2024 The Qwen team.
-# Copyright 2023 The vLLM team.
+# Copyright 2023 The Sonar team.
 # Copyright 2022 EleutherAI and the HuggingFace Inc. team. All rights reserved.
 #
 # This code is based on EleutherAI's GPT-NeoX library and the GPT-NeoX
@@ -44,7 +44,7 @@ from sonar import envs
 from sonar.config import SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.distributed import get_tensor_model_parallel_world_size
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.inputs import ModalityData, MultiModalDataDict, MultiModalInput
 from sonar.model_executor.layers.activation import get_act_fn
 from sonar.model_executor.layers.attention import MMEncoderAttention
@@ -676,9 +676,9 @@ def audio_int_option(options: Mapping[str, Any], key: str, default: int, *, mini
     try:
         result = index(value)
     except TypeError as exc:
-        raise SONARValidationError(f"{key} must be an integer.", parameter="mm_processor_kwargs") from exc
+        raise SonarValidationError(f"{key} must be an integer.", parameter="mm_processor_kwargs") from exc
     if result < minimum:
-        raise SONARValidationError(f"{key} must be at least {minimum}.", parameter="mm_processor_kwargs")
+        raise SonarValidationError(f"{key} must be at least {minimum}.", parameter="mm_processor_kwargs")
     return result
 
 
@@ -774,7 +774,7 @@ class Qwen2AudioMultiModalProcessor(BaseMultiModalProcessor[Qwen2AudioProcessing
             fixed_bytes + sum(lengths) * 4 + len(lengths) * (padded_samples * 8 + spectrum_bytes + 3 * feature_bytes)
         )
         if estimated_bytes > limit:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"Qwen2-Audio preprocessing exceeds SONAR_MAX_MEDIA_PREPROCESSING_BYTES={limit}.",
                 parameter="audio",
             )

@@ -258,7 +258,7 @@ class UnlimitedOCRForCausalLMConfig(VerifyAndUpdateConfig):
     def verify_and_update_config(sonar_config: "SonarConfig") -> None:
         """Configure Unlimited-OCR attention backends for R-SWA and vision.
 
-        Backend selection — controlled by the standard `--attention-config`
+        Backend selection - controlled by the standard `--attention-config`
         CLI argument (priority order):
 
           1. `--attention-config '{"backend": "FLASH_ATTN"}'`
@@ -281,7 +281,7 @@ class UnlimitedOCRForCausalLMConfig(VerifyAndUpdateConfig):
         blocks are not reusable), and single-turn image-led OCR prompts rarely
         hit the prefix cache.
 
-        Example — force FlexAttention even on a machine with FA4::
+        Example - force FlexAttention even on a machine with FA4::
 
             sonar serve baidu/Unlimited-OCR \\
                 --attention-config '{"backend": "FLEX_ATTENTION"}'
@@ -327,16 +327,16 @@ class UnlimitedOCRForCausalLMConfig(VerifyAndUpdateConfig):
                 )
                 attn_config.flash_attn_version = 4
             logger.info(
-                "Unlimited-OCR: FlashAttention FA%d + rswa_mask_mod — exact R-SWA.",
+                "Unlimited-OCR: FlashAttention FA%d + rswa_mask_mod - exact R-SWA.",
                 attn_config.flash_attn_version,
             )
 
         elif attn_config.backend == AttentionBackendEnum.TRITON_ATTN:
-            logger.info("Unlimited-OCR: TritonAttention — R-SWA via unified attention mask.")
+            logger.info("Unlimited-OCR: TritonAttention - R-SWA via unified attention mask.")
 
         elif attn_config.backend == AttentionBackendEnum.FLEX_ATTENTION:
             logger.info(
-                "Unlimited-OCR: FlexAttention — R-SWA via Triton block mask%s.",
+                "Unlimited-OCR: FlexAttention - R-SWA via Triton block mask%s.",
                 "" if not fa4_available else (" (FA4 available but not used; pass backend=FLASH_ATTN to upgrade)"),
             )
 
@@ -931,6 +931,20 @@ class DeepseekV41ForCausalLMConfig(DeepseekV4ForCausalLMConfig):
         verify_and_update_config(sonar_config)
 
 
+ERGO_STRICT_THINKING = "sonar.models.ergo.strict_thinking:ErgoStrictThinkingLogitsProcessor"
+
+
+class ErgoForCausalLMConfig(VerifyAndUpdateConfig):
+    @staticmethod
+    def verify_and_update_model_config(model_config: "ModelConfig") -> None:
+        # Ergo is served with strict thinking; it reads the Ergo tokenizer.
+        if model_config.skip_tokenizer_init or model_config.tokenizer_mode != "ergo":
+            return
+        processors = list(model_config.logits_processors or [])
+        if ERGO_STRICT_THINKING not in processors:
+            model_config.logits_processors = [*processors, ERGO_STRICT_THINKING]
+
+
 class KimiK3ForConditionalGenerationConfig(VerifyAndUpdateConfig):
     """Route MXFP4-checkpointed Kimi-K3 MoE experts to the MXFP4 interface.
 
@@ -965,8 +979,13 @@ class KimiK3ForConditionalGenerationConfig(VerifyAndUpdateConfig):
 
     @classmethod
     def verify_and_update_config(cls, sonar_config: "SonarConfig") -> None:
-        """Select the sparse MLA cache format for a DSA text backbone."""
-        hf_text_config = sonar_config.model_config.hf_text_config
+        """Default the kv-cache dtype when the text backbone carries DSA:
+        per-tensor fp8 for FLASHINFER_MLA_SPARSE, the default on SM10x, and
+        "fp8_ds_mla" otherwise."""
+        hf_config = sonar_config.model_config.hf_config
+        # Multimodal composite configs carry dsa_config on text_config;
+        # text-only models have it at the top level.
+        hf_text_config = getattr(hf_config, "text_config", hf_config)
         if getattr(hf_text_config, "dsa_config", None) is None:
             return
         from sonar.platforms import current_platform
@@ -980,10 +999,8 @@ class KimiK3ForConditionalGenerationConfig(VerifyAndUpdateConfig):
             # FlashInfer consumes per-tensor FP8 rows, not the ds_mla formats.
             if cache_config.cache_dtype == "auto":
                 cache_config.cache_dtype = "fp8_e4m3"
-                logger.info("Using per-tensor fp8 kv-cache for Kimi K3 DSA")
         elif cache_config.cache_dtype == "auto" or cache_config.cache_dtype.startswith("fp8"):
             cache_config.cache_dtype = "fp8_ds_mla"
-            logger.info("Using custom fp8 kv-cache format for Kimi K3 DSA")
         if sonar_config.speculative_config is not None:
             from sonar.models.kimi_k3.nvidia.dense_draft import configure_dense_draft
 

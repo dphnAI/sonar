@@ -8,7 +8,7 @@ from PIL import Image
 from transformers.image_utils import get_image_size
 
 import sonar.envs as envs
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.multimodal.inputs import HfImageItem
 from sonar.multimodal.processing.context import is_profiling_media
 
@@ -54,7 +54,7 @@ def validate_image_tensor_budget(
                 scratch_bytes, 2 * scratch_view_pixels * bytes_per_pixel
             )
         if output_bytes + scratch_bytes > limit:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 "Image preprocessing exceeds "
                 f"SONAR_MAX_MEDIA_PREPROCESSING_BYTES={limit}.",
                 parameter="image",

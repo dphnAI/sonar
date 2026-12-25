@@ -1172,9 +1172,7 @@ class Glm5NextModel(nn.Module, EagleModelMixin):
         return loaded_params
 
 
-class Glm5NextForCausalLM(
-    nn.Module, HasInnerState, SupportsPP, MixtureOfExperts, IsHybrid, SupportsEagle3, SupportsCompactSpecState
-):
+class Glm5NextForCausalLM(nn.Module, HasInnerState, SupportsPP, MixtureOfExperts, IsHybrid, SupportsEagle3):
     def __init__(self, *, sonar_config: SonarConfig, prefix: str = ""):
         super().__init__()
         self.model_config = sonar_config.model_config
@@ -1295,8 +1293,8 @@ class Glm5NextForConditionalGeneration(
     HasInnerState,
     IsHybrid,
     MixtureOfExperts,
-    SupportsEagle3,
     SupportsCompactSpecState,
+    SupportsEagle3,
 ):
     # The text model (KDA + dense-MLA + MoE) is a hybrid mamba model. The
     # multimodal wrapper must declare the same interfaces so Sonar treats it as

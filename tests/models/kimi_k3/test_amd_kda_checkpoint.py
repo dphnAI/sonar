@@ -33,6 +33,7 @@ from tests.v1.attention.utils import (
     BatchSpec,
     create_common_attn_metadata,
     create_sonar_config,
+    register_mamba_layers,
 )
 
 pytestmark = pytest.mark.skipif(

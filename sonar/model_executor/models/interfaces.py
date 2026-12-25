@@ -48,6 +48,7 @@ if TYPE_CHECKING:
         SpeechToTextConfig,
         SpeechToTextParams,
     )
+    from sonar.config.multimodal import VideoPruningMethod
     from sonar.inputs import PromptType, TokensPrompt
     from sonar.lora.model_manager import LoRAModelManager
     from sonar.model_executor.layers.fused_moe import MoERunner
@@ -563,7 +564,7 @@ class SupportsMultiModalPruning(Protocol):
     """
 
     supports_multimodal_pruning: ClassVar[Literal[True]] = True
-    supported_video_pruning_methods: ClassVar[tuple[str, ...]] = ("evs",)
+    supported_video_pruning_methods: ClassVar[tuple["VideoPruningMethod", ...]] = ("evs",)
 
     def recompute_mrope_positions(
         self,

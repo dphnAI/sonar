@@ -14,7 +14,7 @@ from PIL import Image
 from tests.utils import RemoteLaunchRenderServer
 from sonar import envs
 from sonar.config.multimodal import MultiModalDummyOptions, VideoDummyOptions
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.model_executor.models.molmo2 import (
     Molmo2DummyInputsBuilder,
     Molmo2ForConditionalGeneration,
@@ -171,7 +171,9 @@ def test_crop_kwargs_match_processed_image_tokens(max_crops, prompt_as_tokens):
                 mm_items=processor.info.parse_mm_data({"image": images}),
                 hf_processor_mm_kwargs={} if on_engine else kwargs,
             )
-            for placeholder, item in zip(result["mm_placeholders"]["image"], result["mm_kwargs"]["image"]):
+            for placeholder, item in zip(
+                result["mm_placeholders"]["image"], result["mm_kwargs"]["image"]
+            ):
                 assert item is not None
                 image_tokens = item["image_tokens"].data
                 pixels = item["pixel_values"].data
@@ -180,7 +182,10 @@ def test_crop_kwargs_match_processed_image_tokens(max_crops, prompt_as_tokens):
                 expected = image_tokens.tolist()
                 assert placeholder.length == len(expected)
                 start = placeholder.offset
-                assert result["prompt_token_ids"][start : start + len(expected)] == expected
+                assert (
+                    result["prompt_token_ids"][start : start + len(expected)]
+                    == expected
+                )
                 assert pixels.shape[0] <= max_crops + 1
         results.append(result["prompt_token_ids"])
     assert results[0] == results[1]
@@ -199,7 +204,7 @@ def test_molmo2_rejects_cumulative_image_crops_before_processing(monkeypatch):
 
     monkeypatch.setattr(envs, "SONAR_MAX_MEDIA_PREPROCESSING_BYTES", 25_000_000)
     prompt = processor.dummy_inputs.get_dummy_text({"image": 2})
-    with pytest.raises(SONARValidationError, match="Image preprocessing exceeds"):
+    with pytest.raises(SonarValidationError, match="Image preprocessing exceeds"):
         processor(
             prompt,
             mm_items=processor.info.parse_mm_data({"image": images}),
@@ -309,7 +314,9 @@ def test_molmo2_render_validates_image_preprocessing():
                 assert "Image preprocessing exceeds" in response.text
 
 
-@pytest.mark.parametrize("kwargs", [{}, {"num_frames": 4}, {"max_fps": 1}, {"do_sample_frames": False}])
+@pytest.mark.parametrize(
+    "kwargs", [{}, {"num_frames": 4}, {"max_fps": 1}, {"do_sample_frames": False}]
+)
 @pytest.mark.parametrize("kwargs_on_init", [False, True])
 @pytest.mark.parametrize("token_prompt", [False, True])
 def test_video_placeholders_follow_processor_sampling(
@@ -345,19 +352,25 @@ def test_video_placeholders_follow_processor_sampling(
     )
     expected_ids = reference["input_ids"][0].tolist()
     if token_prompt:
-        prompt = [expected_ids[0]] + ctx.tokenizer.encode(prompt, add_special_tokens=False)
+        prompt = [expected_ids[0]] + ctx.tokenizer.encode(
+            prompt, add_special_tokens=False
+        )
     cache = MultiModalProcessorOnlyCache(ctx.model_config)
     for _ in range(2):
         processed = processor(
             prompt,
-            mm_items=processor.info.parse_mm_data({"video": [(frames, deepcopy(metadata))]}),
+            mm_items=processor.info.parse_mm_data(
+                {"video": [(frames, deepcopy(metadata))]}
+            ),
             hf_processor_mm_kwargs={} if kwargs_on_init else kwargs,
             cache=cache,
         )
         data = processed["mm_kwargs"].get_data()
         num_video_tokens = data["num_video_tokens"]
         assert isinstance(num_video_tokens, torch.Tensor)
-        assert processed["mm_placeholders"]["video"][0].get_num_embeds() == int(num_video_tokens.sum())
+        assert processed["mm_placeholders"]["video"][0].get_num_embeds() == int(
+            num_video_tokens.sum()
+        )
         assert processed["prompt_token_ids"] == expected_ids
 
 
@@ -383,7 +396,9 @@ def test_embed_multimodal_adds_patch_features_to_token_embeddings(
             super().__init__()
             self.features = features
 
-        def forward(self, images: torch.Tensor, token_pooling: torch.Tensor) -> torch.Tensor:
+        def forward(
+            self, images: torch.Tensor, token_pooling: torch.Tensor
+        ) -> torch.Tensor:
             return self.features
 
     img_patch_id = 1
@@ -409,7 +424,9 @@ def test_embed_multimodal_adds_patch_features_to_token_embeddings(
         ]
     )
 
-    model: Molmo2ForConditionalGeneration = object.__new__(cast(Any, Molmo2ForConditionalGeneration))
+    model: Molmo2ForConditionalGeneration = object.__new__(
+        cast(Any, Molmo2ForConditionalGeneration)
+    )
     torch.nn.Module.__init__(model)
     model.img_patch_id = img_patch_id
     model.model = _StubLanguageModel(embed)
@@ -452,7 +469,9 @@ def test_embed_multimodal_adds_patch_features_to_token_embeddings(
     expected_patches = patch_features.split(num_pooled_patches.tolist(), dim=0)
     for out_i, tokens_i, patch_feats_i in zip(result, tokens_list, expected_patches):
         is_patch = tokens_i == img_patch_id
-        torch.testing.assert_close(out_i[is_patch], embed(tokens_i[is_patch]) + patch_feats_i)
+        torch.testing.assert_close(
+            out_i[is_patch], embed(tokens_i[is_patch]) + patch_feats_i
+        )
         torch.testing.assert_close(out_i[~is_patch], embed(tokens_i[~is_patch]))
 
     torch.testing.assert_close(embed.weight, orig_weight)

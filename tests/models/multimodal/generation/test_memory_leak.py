@@ -10,7 +10,6 @@ import pytest
 import torch
 from PIL import Image
 
-from tests.models.registry import HF_EXAMPLE_MODELS
 from sonar import SamplingParams
 from sonar.platforms import current_platform
 from sonar.renderers.chat_utils import ChatCompletionMessageParam

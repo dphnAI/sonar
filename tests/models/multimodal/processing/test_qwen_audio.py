@@ -9,7 +9,7 @@ import pytest
 
 from sonar import envs
 from sonar.config import ModelConfig, SonarConfig
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.cache import (
     LruKeyReplicatedSenderCache,
@@ -106,7 +106,7 @@ def test_budget_counts_configured_padding(monkeypatch, model, options, limit):
     monkeypatch.setenv(_BUDGET, str(limit))
     config = ModelConfig(model, dtype="float32", mm_processor_kwargs=options)
     processor = MULTIMODAL_REGISTRY.create_processor(config)
-    with pytest.raises(SONARValidationError, match="preprocessing exceeds"):
+    with pytest.raises(SonarValidationError, match="preprocessing exceeds"):
         processor(
             processor.dummy_inputs.get_dummy_text({"audio": 1}),
             mm_items=processor.info.parse_mm_data({"audio": np.zeros(16000, np.float32)}),
@@ -117,7 +117,7 @@ def test_budget_counts_configured_padding(monkeypatch, model, options, limit):
 @pytest.mark.parametrize("key,value", [("max_length", -1), ("pad_to_multiple_of", 0)])
 def test_budget_rejects_invalid_padding(model, key, value):
     processor = MULTIMODAL_REGISTRY.create_processor(ModelConfig(model))
-    with pytest.raises(SONARValidationError, match=key):
+    with pytest.raises(SonarValidationError, match=key):
         processor(
             processor.dummy_inputs.get_dummy_text({"audio": 1}),
             mm_items=processor.info.parse_mm_data({"audio": np.zeros(16_001, np.float32)}),
@@ -142,7 +142,7 @@ def test_asr_budget_counts_extractor_buffers(monkeypatch, samples, count, limit)
     monkeypatch.setenv(_BUDGET, str(limit))
     processor = MULTIMODAL_REGISTRY.create_processor(ModelConfig(_ASR, dtype="float32"))
     audios = [np.zeros(samples, np.float32)] * count
-    with pytest.raises(SONARValidationError, match="preprocessing exceeds"):
+    with pytest.raises(SonarValidationError, match="preprocessing exceeds"):
         processor(
             processor.dummy_inputs.get_dummy_text({"audio": count}),
             mm_items=processor.info.parse_mm_data({"audio": audios}),
@@ -152,7 +152,7 @@ def test_asr_budget_counts_extractor_buffers(monkeypatch, samples, count, limit)
 def test_asr_common_window_overrides_ignored_flat_option(monkeypatch):
     monkeypatch.setenv(_BUDGET, "900000")
     processor = MULTIMODAL_REGISTRY.create_processor(ModelConfig(_ASR + "-hf", dtype="float32"))
-    with pytest.raises(SONARValidationError, match="preprocessing exceeds"):
+    with pytest.raises(SonarValidationError, match="preprocessing exceeds"):
         processor(
             processor.dummy_inputs.get_dummy_text({"audio": 1}),
             mm_items=processor.info.parse_mm_data({"audio": np.zeros(16000, np.float32)}),
@@ -168,7 +168,7 @@ def test_asr_common_padding_does_not_change_defaults(monkeypatch):
     processor = MULTIMODAL_REGISTRY.create_processor(ModelConfig(_ASR, dtype="float32"))
     prompt = processor.dummy_inputs.get_dummy_text({"audio": 1})
     items = processor.info.parse_mm_data({"audio": np.zeros(16000, np.float32)})
-    with pytest.raises(SONARValidationError, match="preprocessing exceeds"):
+    with pytest.raises(SonarValidationError, match="preprocessing exceeds"):
         processor(
             prompt,
             mm_items=items,
@@ -193,7 +193,7 @@ def test_qwen2_budget_counts_untruncated_audio(monkeypatch):
     items = processor.info.parse_mm_data({"audio": np.zeros(60 * 16000, np.float32)})
     inputs = processor(prompt, mm_items=items)
     assert inputs["mm_kwargs"].get_data()["input_features"].shape[-1] == 3000
-    with pytest.raises(SONARValidationError, match="Qwen2-Audio preprocessing exceeds"):
+    with pytest.raises(SonarValidationError, match="Qwen2-Audio preprocessing exceeds"):
         processor(
             prompt,
             mm_items=items,
@@ -223,7 +223,7 @@ def test_budget_counts_cached_clips(monkeypatch, model, samples, limit, lower_li
     # A zero-length estimate fits, but the cached clip does not.
     monkeypatch.setenv(_BUDGET, str(lower_limit))
     for data in (items, cached):
-        with pytest.raises(SONARValidationError, match="preprocessing exceeds"):
+        with pytest.raises(SonarValidationError, match="preprocessing exceeds"):
             processor(prompt, mm_items=data, mm_uuid_items=uuids, cache=cache)
 
 
@@ -258,7 +258,7 @@ def test_audio_budget_tracks_shm_eviction(monkeypatch):
         key = process("a", audio)
         assert process("a", None) == key
         monkeypatch.setenv(_BUDGET, "19000000")
-        with pytest.raises(SONARValidationError, match="preprocessing exceeds"):
+        with pytest.raises(SonarValidationError, match="preprocessing exceeds"):
             process("a", None)
         process("b", audio[:16_000])
         assert not sender.is_cached_item(key)

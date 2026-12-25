@@ -102,6 +102,7 @@ from .utils import (
     make_layers,
     maybe_fuse_shared_experts,
     maybe_prefix,
+    model_should_use_tied_lm_head,
 )
 
 
@@ -379,7 +380,7 @@ class Qwen3_5ForCausalLMBase(
     @classmethod
     def get_mamba_state_dtype_from_config(
         cls,
-        sonar_config: "SonarConfig",
+        sonar_config: SonarConfig,
     ) -> tuple[torch.dtype, ...]:
         return MambaStateDtypeCalculator.gated_delta_net_state_dtype(
             sonar_config.model_config.dtype,
@@ -389,7 +390,7 @@ class Qwen3_5ForCausalLMBase(
         )
 
     @classmethod
-    def get_mamba_state_shape_from_config(cls, sonar_config: "SonarConfig") -> MambaStateShapes:
+    def get_mamba_state_shape_from_config(cls, sonar_config: SonarConfig) -> MambaStateShapes:
         parallel_config = sonar_config.parallel_config
         hf_config = sonar_config.model_config.hf_text_config
         tp_size = parallel_config.tensor_parallel_size

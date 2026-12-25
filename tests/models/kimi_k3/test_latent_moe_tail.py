@@ -53,7 +53,12 @@ class FakeMoEConfig:
 
 def build_runner(
     monkeypatch: pytest.MonkeyPatch,
-    topology: latent_moe_runner.SymmetricMemoryTopology = (latent_moe_runner.SymmetricMemoryTopology.CROSS_NODE_NVLINK),
+    topology: latent_moe_runner.SymmetricMemoryTopology = (
+        latent_moe_runner.SymmetricMemoryTopology.CROSS_NODE_NVLINK
+    ),
+    *,
+    nf12: bool = False,
+    sleep: bool = False,
 ) -> tuple[latent_moe_runner.LatentMoERunner, FakeMoEConfig, dict[str, object]]:
     moe_config = FakeMoEConfig()
     quant_method = SimpleNamespace(
@@ -127,6 +132,12 @@ def test_deferred_finalize_enabled_before_moe_kernel_setup(
     assert moe_config.use_deferred_moe_finalize  # type: ignore[misc]
     assert moe_config.defer_moe_finalize_max_num_tokens == 128
     assert initialized_with["experts_per_token"] == 16
+
+
+def test_nf12_tail_rejects_sleep_without_disabling_bf16_sleep(monkeypatch):
+    build_runner(monkeypatch, sleep=True)
+    with pytest.raises(ValueError, match="NF12.*sleep mode"):
+        build_runner(monkeypatch, nf12=True, sleep=True)
 
 
 @pytest.mark.parametrize(

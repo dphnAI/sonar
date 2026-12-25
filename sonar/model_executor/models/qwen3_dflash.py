@@ -13,10 +13,7 @@ from transformers import Qwen3Config
 from sonar import _custom_ops as ops
 from sonar.compilation.decorators import support_torch_compile
 from sonar.config import CacheConfig, SonarConfig, get_current_sonar_config
-from sonar.distributed import (
-    get_dcp_group,
-    get_tensor_model_parallel_world_size,
-)
+from sonar.distributed import get_tensor_model_parallel_world_size
 from sonar.logger import init_logger
 from sonar.model_executor.layers.attention import Attention
 from sonar.model_executor.layers.attention.attention import get_attention_context
@@ -359,7 +356,6 @@ class DFlashQwen3Attention(nn.Module):
         self.attention_sink_bias = make_attention_sink(self.num_heads) if add_swa_attention_sink_bias else None
 
         self.sliding_window = sliding_window
-        self.dcp_kv_replicas = dcp_kv_head_replicas(self.total_num_kv_heads)
         self.attn = Attention(
             self.num_heads,
             self.head_dim,
@@ -371,7 +367,6 @@ class DFlashQwen3Attention(nn.Module):
             prefix=f"{prefix}.attn",
             attn_type=attn_type,
             sinks=self.attention_sink_bias,
-            cache_num_kv_heads=self.num_kv_heads * self.dcp_kv_replicas,
             query_pre_quantized=query_pre_quantized,
         )
         self.causal = causal
@@ -765,7 +760,6 @@ class DFlashQwen3Model(nn.Module):
         self._head_dim = attn0.head_dim
         self._num_kv_heads = attn0.num_kv_heads
         self._rms_norm_eps = attn0.q_norm.variance_epsilon
-        self._dcp_kv_replicas = getattr(attn0, "dcp_kv_replicas", 1)
         # Validation that all layers have the same attention config
         for attn in layers_attn[1:]:
             assert (
@@ -942,10 +936,6 @@ class DFlashQwen3Model(nn.Module):
             all_v.mul_(v_scale)
 
         all_k_final = all_k_normed.view(L, num_ctx, nkv, hd)
-        if self._dcp_kv_replicas > 1:
-            dcp_group = get_dcp_group()
-            all_k_final = dcp_group.all_gather(all_k_final.contiguous(), dim=2)
-            all_v = dcp_group.all_gather(all_v.contiguous(), dim=2)
 
         # --- Per-layer cache insert ---
         per_layer = isinstance(context_slot_mapping, (list, tuple))
@@ -1034,11 +1024,7 @@ class DFlashQwen3ForCausalLM(Qwen3ForCausalLM):
             ),
             prefix=maybe_prefix(prefix, "lm_head"),
         )
-        self.logits_processor = LogitsProcessor(
-            self.config.draft_vocab_size,
-            scale=logit_scale,
-            soft_cap=getattr(self.config, "final_logit_softcapping", None),
-        )
+        self.logits_processor = LogitsProcessor(self.config.draft_vocab_size, scale=logit_scale)
         target_vocab_size = sonar_config.model_config.get_vocab_size()
         if self.config.draft_vocab_size != target_vocab_size:
             self.draft_id_to_target_id = nn.Parameter(

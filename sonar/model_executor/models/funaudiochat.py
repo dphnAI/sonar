@@ -28,7 +28,7 @@ from transformers.modeling_outputs import BaseModelOutput
 from sonar import envs
 from sonar.config import SonarConfig
 from sonar.config.multimodal import MultiModalDummyOptions
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.inputs import MultiModalDataDict
 from sonar.model_executor.layers.attention.mm_encoder_attention import MMEncoderAttention
 from sonar.model_executor.layers.linear import QKVParallelLinear, RowParallelLinear
@@ -133,13 +133,13 @@ class FunAudioChatAudioAttention(nn.Module):
             bias=True,
         )
 
-    def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
         with torch.no_grad():
             if self.qkv_proj.bias is not None:
                 # HF FunAudioChat uses bias=False for k_proj. Ensure the missing
                 # shard starts as zeros, while allowing q/v shards to load.
                 self.qkv_proj.bias.zero_()
 
+    def load_weights(self, weights: Iterable[tuple[str, torch.Tensor]]) -> set[str]:
         loader = AutoWeightsLoader(self)
         return loader.load_weights(weights, mapper=self.hf_to_sonar_mapper)
 
@@ -546,7 +546,7 @@ class FunAudioChatProcessingInfo(BaseProcessingInfo):
         available_bytes = max(0, budget - fixed_bytes)
         max_items = available_bytes // bytes_per_item
         if num_items > max_items:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"At most {max_items} audio(s) fit the FunAudioChat preprocessing budget.",
                 parameter="audio",
             )
@@ -560,7 +560,7 @@ class FunAudioChatProcessingInfo(BaseProcessingInfo):
         waveform_copy_samples = sum(max(min_samples, len(audio)) for audio in audio_items if audio is not None)
         waveform_copy_bytes = 2 * waveform_copy_samples * np.dtype(np.float32).itemsize
         if num_items * bytes_per_item + waveform_copy_bytes > available_bytes:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"FunAudioChat waveform preprocessing exceeds SONAR_MAX_MEDIA_PREPROCESSING_BYTES={budget}.",
                 parameter="audio",
             )

@@ -40,6 +40,7 @@ from tests.v1.attention.utils import (
     BatchSpec,
     create_common_attn_metadata,
     create_sonar_config,
+    register_mamba_layers,
 )
 
 BLOCK_SIZE = 16

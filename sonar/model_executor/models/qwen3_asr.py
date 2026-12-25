@@ -36,10 +36,10 @@ from transformers.models.qwen3_asr import Qwen3ASRFeatureExtractor, Qwen3ASRProc
 from transformers.models.whisper import WhisperFeatureExtractor
 
 from sonar import envs
-from sonar.config import ModelConfig, SpeechToTextConfig, SonarConfig
+from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.config.speech_to_text import SpeechToTextParams
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.inputs import (
     ModalityData,
     MultiModalDataDict,
@@ -71,7 +71,6 @@ from sonar.model_executor.models.qwen2_audio import (
 )
 from sonar.model_executor.models.qwen3 import Qwen3ForCausalLM
 from sonar.model_executor.models.qwen3_omni_moe_thinker import (
-    Qwen2_5OmniAudioFeatureInputs,
     Qwen3OmniMoeAudioEncoder,
     Qwen3OmniMoeAudioEncoderCudaGraphMixin,
 )
@@ -345,7 +344,7 @@ class Qwen3ASRMultiModalProcessor(
             postprocess_bytes += 2 * valid_frames * extractor.feature_size * 4
 
         if fixed_bytes + max(extraction_peak, retained_bytes + postprocess_bytes) > limit:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"Qwen3-ASR audio preprocessing exceeds SONAR_MAX_MEDIA_PREPROCESSING_BYTES={limit}.",
                 parameter="audio",
             )

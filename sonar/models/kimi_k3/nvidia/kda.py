@@ -433,7 +433,9 @@ def _flashkda_prefill(
         initial_state=initial_state.contiguous(),
         final_state=final_state,
         checkpoint_state=checkpoint_state,
-        checkpoint_offsets=(checkpoint_offsets.contiguous() if checkpoint_offsets is not None else None),
+        checkpoint_offsets=(
+            checkpoint_offsets.contiguous() if checkpoint_offsets is not None else None
+        ),
     )
     return out, final_state
 
@@ -565,8 +567,6 @@ def _make_decode_norm_weight_loader(
 
 
 class KimiK3DeltaAttention(GatedDeltaNetAttention):
-    supports_compact_spec_state = True
-
     def get_attn_backend(self) -> type[AttentionBackend]:
         return KimiK3KDAAttentionBackend
 
@@ -803,12 +803,18 @@ class KimiK3DeltaAttention(GatedDeltaNetAttention):
             recurrent_state_dtype,
             self.gate_lower_bound,
         )
-        self._flashkda_buffer_specs: tuple[tuple[tuple[int, ...], torch.dtype], ...] | None = None
-        self._flashinfer_buffer_specs: tuple[tuple[tuple[int, ...], torch.dtype], ...] | None = None
+        self._flashkda_buffer_specs: (
+            tuple[tuple[tuple[int, ...], torch.dtype], ...] | None
+        ) = None
+        self._flashinfer_buffer_specs: (
+            tuple[tuple[tuple[int, ...], torch.dtype], ...] | None
+        ) = None
         self._triton_checkpoint_spec: TritonKDACheckpointSpec | None = None
         self._checkpoint_exporter: FlashKDAPrefillCheckpointExporter | None = None
         if kda_prefill_checkpoint_alignment(self.kda_prefill_backend) is not None:
-            self._checkpoint_exporter = FlashKDAPrefillCheckpointExporter(state_len=self.conv_size - 1)
+            self._checkpoint_exporter = FlashKDAPrefillCheckpointExporter(
+                state_len=self.conv_size - 1
+            )
         if self.kda_prefill_backend == "flashkda":
             T = sonar_config.scheduler_config.max_num_batched_tokens
             N = sonar_config.scheduler_config.max_num_seqs
@@ -829,7 +835,9 @@ class KimiK3DeltaAttention(GatedDeltaNetAttention):
             H, D = self.local_num_heads, self.head_dim
             state_dtype = self.get_state_dtype()[1]
             enable_prefix_caching = sonar_config.cache_config.enable_prefix_caching
-            specs: list[tuple[tuple[int, ...], torch.dtype]] = [((1, T, H, D), self.model_config.dtype)]
+            specs: list[tuple[tuple[int, ...], torch.dtype]] = [
+                ((1, T, H, D), self.model_config.dtype)
+            ]
             if enable_prefix_caching:
                 specs.append(((N, H, D, D), state_dtype))
             self._flashinfer_buffer_specs = tuple(specs)
@@ -851,9 +859,13 @@ class KimiK3DeltaAttention(GatedDeltaNetAttention):
         # KV cache is sized. Layers share the manager's grow-only allocation.
         if is_workspace_manager_initialized():
             if self._flashkda_buffer_specs is not None:
-                current_workspace_manager().get_simultaneous(*self._flashkda_buffer_specs)
+                current_workspace_manager().get_simultaneous(
+                    *self._flashkda_buffer_specs
+                )
             elif self._flashinfer_buffer_specs is not None:
-                current_workspace_manager().get_simultaneous(*self._flashinfer_buffer_specs)
+                current_workspace_manager().get_simultaneous(
+                    *self._flashinfer_buffer_specs
+                )
 
         self.o_norm = FusedRMSNormGated(self.head_dim, activation="sigmoid")
         decode_norm_weight = None
@@ -1438,12 +1450,20 @@ class KimiK3DeltaAttention(GatedDeltaNetAttention):
                     if q_ns.shape[1] > initial_state.shape[0]:
                         assert m.flashinfer_prefill_seq_order is not None
                     need_workspace_out = non_spec_out is None and has_spec_decode
-                    flashinfer_out = core_attn_out[:, : q_ns.shape[1]] if non_spec_out is None else non_spec_out
-                    plan = m.flashinfer_checkpoint_plan if checkpoint is not None else None
+                    flashinfer_out = (
+                        core_attn_out[:, : q_ns.shape[1]]
+                        if non_spec_out is None
+                        else non_spec_out
+                    )
+                    plan = (
+                        m.flashinfer_checkpoint_plan if checkpoint is not None else None
+                    )
                     state_checkpoints = None
                     if need_workspace_out or checkpoint is not None:
                         assert self._flashinfer_buffer_specs is not None
-                        bufs = current_workspace_manager().get_simultaneous(*self._flashinfer_buffer_specs)
+                        bufs = current_workspace_manager().get_simultaneous(
+                            *self._flashinfer_buffer_specs
+                        )
                         if need_workspace_out:
                             flashinfer_out = bufs[0][:, : q_ns.shape[1]]
                         if checkpoint is not None:
@@ -1466,9 +1486,15 @@ class KimiK3DeltaAttention(GatedDeltaNetAttention):
                         out=flashinfer_out,
                         seq_order=m.flashinfer_prefill_seq_order,
                         state_checkpoints=state_checkpoints,
-                        checkpoint_cu_starts=(plan.cu_starts if plan is not None else None),
-                        checkpoint_every_n_tokens=(plan.every_n_tokens if plan is not None else 0),
-                        checkpoint_state_indices=(plan.slots if plan is not None else None),
+                        checkpoint_cu_starts=(
+                            plan.cu_starts if plan is not None else None
+                        ),
+                        checkpoint_every_n_tokens=(
+                            plan.every_n_tokens if plan is not None else 0
+                        ),
+                        checkpoint_state_indices=(
+                            plan.slots if plan is not None else None
+                        ),
                     )
                     if checkpoint is not None:
                         assert self._checkpoint_exporter is not None
@@ -1483,10 +1509,12 @@ class KimiK3DeltaAttention(GatedDeltaNetAttention):
                             recurrent_rows=plan.rows,
                         )
                 else:
-                    checkpoint_state, checkpoint_offsets = get_triton_kda_checkpoint_buffer(
-                        checkpoint,
-                        self._triton_checkpoint_spec,
-                        initial_state.shape[0],
+                    checkpoint_state, checkpoint_offsets = (
+                        get_triton_kda_checkpoint_buffer(
+                            checkpoint,
+                            self._triton_checkpoint_spec,
+                            initial_state.shape[0],
+                        )
                     )
                     (
                         core_attn_out_non_spec,
@@ -1518,7 +1546,9 @@ class KimiK3DeltaAttention(GatedDeltaNetAttention):
                             recurrent_state=recurrent_state,
                             cu_seqlens=non_spec_query_start_loc,
                         )
-                recurrent_state[non_spec_state_indices_tensor] = last_recurrent_state.to(recurrent_state.dtype)
+                recurrent_state[non_spec_state_indices_tensor] = (
+                    last_recurrent_state.to(recurrent_state.dtype)
+                )
             else:
                 # Pure non-speculative decode.
                 assert non_spec_state_indices_tensor is not None

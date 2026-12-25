@@ -10,7 +10,7 @@ from transformers import AutoConfig, AutoProcessor
 
 from sonar import envs
 from sonar.config import ModelConfig, SchedulerConfig, SonarConfig
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.encoder_budget import MultiModalBudget, get_mm_max_toks_per_item
 from sonar.multimodal.processing.context import (
@@ -43,7 +43,7 @@ def test_video_item_limit_defaults_to_32_and_honors_explicit_limit(model_id: str
         model_config = ModelConfig(model=model_id, limit_mm_per_prompt=limit)
         info = MULTIMODAL_REGISTRY.get_processing_info(model_config)
         info.validate_num_items("video", 32)
-        with pytest.raises(SONARValidationError, match="At most 32 video"):
+        with pytest.raises(SonarValidationError, match="At most 32 video"):
             info.validate_num_items("video", 33)
 
     for video_limit in (33, {"count": 999, "num_frames": 16}):

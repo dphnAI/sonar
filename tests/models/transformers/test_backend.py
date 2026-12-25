@@ -32,7 +32,6 @@ from sonar.config import (
     ModelConfig,
     ParallelConfig,
     SchedulerConfig,
-    SpeculativeConfig,
     SonarConfig,
     SpeculativeConfig,
     set_current_sonar_config,
@@ -98,7 +97,7 @@ def enable_pickle(monkeypatch):
     monkeypatch.setenv("SONAR_ALLOW_INSECURE_SERIALIZATION", "1")
 
 
-@pytest.mark.parametrize("text_tied,model_tied", [(False, False), (True, False), (False, True), (True, True)])
+@pytest.mark.parametrize("text_tied,model_tied", [(False, False), (True, False), (False, True), (True, True), (True, None)])
 @pytest.mark.parametrize("head_quantization", [None, "quantized_lm_head", "head_bits"])
 def test_tied_embeddings_respect_quantized_output_head(text_tied, model_tied, head_quantization):
     quant_config = None
@@ -108,10 +107,13 @@ def test_tied_embeddings_respect_quantized_output_head(text_tied, model_tied, he
         quant_config = SimpleNamespace(has_quantized_lm_head=lambda: False, head_bits=4)
     model = SimpleNamespace(
         text_config=SimpleNamespace(tie_word_embeddings=text_tied),
-        config=SimpleNamespace(tie_word_embeddings=model_tied),
+        config=SimpleNamespace() if model_tied is None else SimpleNamespace(tie_word_embeddings=model_tied),
         quant_config=quant_config,
     )
-    assert Base._get_tie_word_embeddings(model) == ((text_tied or model_tied) and head_quantization is None)
+    Base._patch_config(model)
+    expected = (text_tied if model_tied is None else model_tied) and head_quantization is None
+    assert model.config.tie_word_embeddings is expected
+    assert model.text_config.tie_word_embeddings is expected
 
 
 def get_model(arch: str) -> str:
@@ -186,7 +188,7 @@ def check_implementation(
     "model,model_impl,num_fused,trust_remote_code",
     [
         ("meta-llama/Llama-3.2-1B-Instruct", "transformers", None, False),
-        ("sonar/Ilama-3.2-1B", "auto", None, True),
+        ("vllm/Ilama-3.2-1B", "auto", None, True),
         ("allenai/OLMoE-1B-7B-0924", "transformers", {"QKVFuser": 1}, False),  # MoE
     ],
 )
@@ -366,7 +368,7 @@ def test_hybrid_attention(sonar_runner: type[SonarRunner]) -> None:
         sonar_runner,
         sonar_runner,
         prompts,
-        model="sonar/tiny-random-Gemma2ForCausalLM",
+        model="vllm/tiny-random-Gemma2ForCausalLM",
         kwargs_ref=kwargs_ref,
         kwargs_test=kwargs_test,
     )
@@ -425,7 +427,7 @@ def test_sinks(hf_runner: type[HfRunner], sonar_runner: type[SonarRunner]) -> No
 
 
 def test_mla(sonar_runner: type[SonarRunner], example_prompts: list[str]) -> None:
-    model = "sonar/tiny-random-DeepseekV2ForCausalLM"
+    model = "vllm/tiny-random-DeepseekV2ForCausalLM"
     args = (example_prompts, 32, 5)
     kwargs: dict[str, Any] = {"max_model_len": 2048, "enforce_eager": True}
 
@@ -480,7 +482,7 @@ def test_distributed(
 @pytest.mark.parametrize(
     "model, quantization_kwargs",
     [
-        ("sonar/TinyLlama-1.1B-Chat-v0.3-AWQ", {}),
+        ("vllm/TinyLlama-1.1B-Chat-v0.3-AWQ", {}),
         ("LnL-AI/TinyLlama-1.1B-Chat-v1.0-GPTQ-4bit", {}),
     ],
 )

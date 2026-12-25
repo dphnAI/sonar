@@ -381,7 +381,7 @@ def _compiled_masked_step(
     # Sampled output: the commit step emits the canvas that was fed to the
     # model this step; denoise steps emit nothing. A canvas truncated by
     # max_model_len can converge with unresolved masks in its tail (only the
-    # scheduled prefix is denoised); never emit mask tokens — commit stops at
+    # scheduled prefix is denoised); never emit mask tokens - commit stops at
     # the first remaining mask (for leftmost reveal this is exactly the clean
     # prefix).
     mask_in_canvas = (cur_canvas == mask_token_id) & valid
@@ -622,6 +622,7 @@ class MaskedDiffusionSampler:
         selection_policy: str = "confidence_threshold",
         confidence_threshold: float = 0.9,
     ):
+        self._base_sampler = sampler
         self.sampling_states = sampler.sampling_states
         self.req_states = sampler.req_states
         self.vocab_size = vocab_size
@@ -671,6 +672,16 @@ class MaskedDiffusionSampler:
 
     def apply_staged_writes(self) -> None:
         self.sampling_states.apply_staged_writes()
+
+    def remove_request(self, req_idx: int) -> None:
+        self._wide_logprobs.pop(req_idx, None)
+        self._base_sampler.remove_request(req_idx)
+
+    def finish_request(self, req_id: str) -> None:
+        self._base_sampler.finish_request(req_id)
+
+    def update_custom_state(self, input_batch: Any, sampler_output: Any) -> None:
+        self._base_sampler.update_custom_state(input_batch, sampler_output)
 
     @property
     def penalties_state(self):

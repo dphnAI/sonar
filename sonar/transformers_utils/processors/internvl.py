@@ -13,6 +13,7 @@ import torch
 import torchvision.transforms as T
 from PIL import Image
 from transformers import BaseVideoProcessor, BatchFeature, ImageProcessingMixin, TensorType
+from transformers.image_transforms import to_pil_image
 from transformers.processing_utils import ProcessorMixin
 
 from sonar.multimodal.image import convert_image_mode
@@ -29,8 +30,14 @@ def build_transform(input_size: int, do_normalize: bool = True):
     return T.Compose(
         [
             T.Lambda(lambda img: convert_image_mode(img, "RGB")),
-            T.Resize((input_size, input_size), interpolation=T.InterpolationMode.BICUBIC),
-            *([T.ToTensor(), T.Normalize(mean=MEAN, std=STD)] if do_normalize else [T.PILToTensor()]),
+            T.Resize(
+                (input_size, input_size), interpolation=T.InterpolationMode.BICUBIC
+            ),
+            *(
+                [T.ToTensor(), T.Normalize(mean=MEAN, std=STD)]
+                if do_normalize
+                else [T.PILToTensor()]
+            ),
         ]
     )
 
@@ -228,7 +235,9 @@ class InternVLChatImageProcessor(ImageProcessingMixin):
         do_normalize: bool = True,
     ) -> None:
         if do_rescale != do_normalize:
-            raise ValueError("InternVL requires do_rescale and do_normalize to have the same value")
+            raise ValueError(
+                "InternVL requires do_rescale and do_normalize to have the same value"
+            )
         self.image_size = image_size
         self.min_dynamic_patch = min_dynamic_patch
         self.max_dynamic_patch = max_dynamic_patch

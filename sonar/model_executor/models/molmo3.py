@@ -19,7 +19,7 @@ from sonar.distributed import (
     get_tensor_model_parallel_world_size,
     tensor_model_parallel_all_gather,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.inputs import MultiModalDataDict, MultiModalHashes
 from sonar.logger import init_logger
 from sonar.model_executor.layers.linear import (
@@ -504,7 +504,7 @@ class Molmo3MultiModalProcessor(BaseMultiModalProcessor[Molmo3ProcessingInfo]):
             * crop_w
         )
         if 2 * out_px * 3 * max(4, torch.get_default_dtype().itemsize) > limit:
-            raise SONARValidationError(
+            raise SonarValidationError(
                 f"Image preprocessing exceeds SONAR_MAX_MEDIA_PREPROCESSING_BYTES={limit}.",
                 parameter="image",
             )

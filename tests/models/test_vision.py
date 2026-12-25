@@ -26,6 +26,7 @@ from sonar.platforms import current_platform
 from sonar.utils.network_utils import get_open_port
 from sonar.utils.system_utils import update_environment_variables
 from sonar.utils.torch_utils import set_default_torch_dtype, set_random_seed
+from tests.utils import ensure_current_sonar_config, multi_gpu_test
 
 pytestmark = pytest.mark.cpu_test
 
@@ -299,7 +300,9 @@ def test_run_dp_sharded_mrope_vision_model_rope_2d_temporal_pooling_tp2():
     )
 
 
-def run_rope_2d_temporal_pooling_worker(local_rank: int, world_size: int, master_port: int):
+def run_rope_2d_temporal_pooling_worker(
+    local_rank: int, world_size: int, master_port: int
+):
     device = f"{current_platform.device_type}:{local_rank}"
     torch.accelerator.set_device_index(device)
     torch.set_default_device(device)
@@ -550,7 +553,9 @@ def test_pos_emb_keeps_dtype_for_video_chunks(t: int):
     construction (e.g. ModelOpt-quantized checkpoints)."""
     height, width, dim = 4, 4, 8
     with set_default_torch_dtype(torch.bfloat16):
-        pos_emb = Learnable2DInterpPosEmbDivided_fixed(height=height, width=width, num_frames=4, dim=dim)
+        pos_emb = Learnable2DInterpPosEmbDivided_fixed(
+            height=height, width=width, num_frames=4, dim=dim
+        )
     assert pos_emb.weight.dtype == torch.bfloat16
     assert pos_emb.time_weight.dtype == torch.float32
 

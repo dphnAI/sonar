@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 """Kimi-K3 decode GEMM selection for unquantized BF16 on SM90/SM100/SM103/SM107.
 
-Dispatch is purely by local `(N, K)` shape and token count `M` — the module
+Dispatch is purely by local `(N, K)` shape and token count `M` - the module
 name plays no role. Each measured shape maps to a `ProjectionSpec`
 holding the winning backend per token count. The static part of the decision is
 resolved once per module at install time into a small `{M: call}` plan, so the

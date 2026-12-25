@@ -34,7 +34,7 @@ from sonar.distributed import (
     split_tensor_along_last_dim,
     tensor_model_parallel_all_gather,
 )
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.inputs import MultiModalDataDict
 from sonar.logger import init_logger
 from sonar.model_executor.layers.activation import MulAndSilu, SiluAndMul, get_act_fn
@@ -1777,7 +1777,7 @@ class Molmo2MultiModalProcessor(BaseMultiModalProcessor[Molmo2ProcessingInfo]):
             bytes_per_channel = max(4, torch.get_default_dtype().itemsize)
             # The image processor retains individual crops while concatenating them.
             if 2 * output_pixels * 3 * bytes_per_channel > limit:
-                raise SONARValidationError(
+                raise SonarValidationError(
                     f"Image preprocessing exceeds SONAR_MAX_MEDIA_PREPROCESSING_BYTES={limit}.",
                     parameter="image",
                 )

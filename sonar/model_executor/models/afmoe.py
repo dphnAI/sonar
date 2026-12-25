@@ -83,7 +83,9 @@ class AfmoeMLP(nn.Module):
             prefix=f"{prefix}.down_proj",
         )
         if hidden_act != "silu":
-            raise ValueError(f"Unsupported activation: {hidden_act}. Only silu is supported for now.")
+            raise ValueError(
+                f"Unsupported activation: {hidden_act}. Only silu is supported for now."
+            )
         self.act_fn = SiluAndMul()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -504,7 +506,6 @@ class AfmoeForCausalLM(nn.Module, SupportsPP, SupportsEagle3, SupportsLoRA, Mixt
     hf_to_sonar_mapper = WeightsMapper(
         orig_to_new_suffix={
             ".router.gate.weight": ".gate.weight",
-            ".gate.e_score_correction_bias": ".expert_bias",
         },
         orig_to_new_stacked={
             # weight_name: (param_name, shard_id)

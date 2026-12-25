@@ -51,6 +51,9 @@ from sonar.models.minimax_m3.amd.specialized_decode.mono.runner import (  # noqa
 from tests.models.minimax_m3.amd_specialized_decode import (  # noqa: E402
     _xcd_stress as xs,
 )
+from tests.models.minimax_m3.amd_specialized_decode._reference import (  # noqa: E402
+    reference_experts,
+)
 
 E = ffn.EXPERTS + 1
 H, INTER = ffn.HIDDEN, ffn.INTER

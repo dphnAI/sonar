@@ -11,7 +11,7 @@ from PIL import Image
 from pqdm.threads import pqdm
 
 from sonar import envs
-from sonar.exceptions import SONARValidationError
+from sonar.exceptions import SonarValidationError
 from sonar.model_executor.layers.fusion.mm_input_norm import build_mm_input_norm
 from sonar.multimodal import MULTIMODAL_REGISTRY
 from sonar.multimodal.parse import ImageSize
@@ -262,5 +262,5 @@ def test_video_budget_rejects_frames_before_sampling(monkeypatch: pytest.MonkeyP
         raise AssertionError("Frames were sampled before the budget check.")
 
     monkeypatch.setattr(type(hf_processor.video_processor), "sample_frames", fail_sampling)
-    with pytest.raises(SONARValidationError, match="SONAR_MAX_MEDIA_PREPROCESSING_BYTES"):
+    with pytest.raises(SonarValidationError, match="SONAR_MAX_MEDIA_PREPROCESSING_BYTES"):
         process(13)

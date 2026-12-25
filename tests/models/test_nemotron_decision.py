@@ -676,7 +676,7 @@ def test_request_validator_refuses_lengths_that_are_not_a_packed_read(lengths, r
     """A server that runs packed reads refuses segment lengths that are not
     those of one. A request without the key is a plain read."""
     from sonar import SamplingParams
-    from sonar.exceptions import SONARValidationError
+    from sonar.exceptions import SonarValidationError
     from sonar.model_executor.models.nemotron_packed_layout import SEGMENT_LENGTHS
     from sonar.v1.worker.gpu.sample.logits_processor import (
         build_custom_logits_processors_params_validator,
@@ -690,7 +690,7 @@ def test_request_validator_refuses_lengths_that_are_not_a_packed_read(lengths, r
     if refusal is None:
         validate(params)
     else:
-        with pytest.raises(SONARValidationError, match=refusal):
+        with pytest.raises(SonarValidationError, match=refusal):
             validate(params)
 
 
@@ -712,7 +712,7 @@ def test_segment_lengths_are_checked_when_a_request_is_admitted(config, lengths,
     are not those of a packed read, and with any on a server that does not run
     packed reads."""
     from sonar import SamplingParams
-    from sonar.exceptions import SONARValidationError
+    from sonar.exceptions import SonarValidationError
     from sonar.inputs import TokensPrompt
     from sonar.model_executor.models.nemotron_packed_layout import SEGMENT_LENGTHS
     from sonar.v1.engine.input_processor import InputProcessor
@@ -727,5 +727,5 @@ def test_segment_lengths_are_checked_when_a_request_is_admitted(config, lengths,
         assert request.sampling_params is not None
         assert request.sampling_params.extra_args == extra_args
     else:
-        with pytest.raises(SONARValidationError, match=refusal):
+        with pytest.raises(SonarValidationError, match=refusal):
             processor.process_inputs("read", prompt, params, ("generate",))
