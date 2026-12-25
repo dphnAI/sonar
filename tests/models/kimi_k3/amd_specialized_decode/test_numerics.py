@@ -1157,9 +1157,7 @@ def _m1_worker(
         )
 
     def post(b, q, gate, core, layer=3, ranks=R):
-        key = MlaPostBuild(
-            tokens=core.size(0), qlen=q, ranks=ranks, peer_off=runner.mla_post_off
-        )
+        key = MlaPostBuild(tokens=core.size(0), qlen=q, ranks=ranks, peer_off=runner.mla_post_off)
         _launch_together(key)
         mla_post(
             key,

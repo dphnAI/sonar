@@ -11,7 +11,7 @@ from transformers import (
     Qwen2Config,
 )
 
-from sonar.config import ModelConfig, SpeechToTextConfig, SonarConfig
+from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.inputs import MultiModalDataDict, PromptType

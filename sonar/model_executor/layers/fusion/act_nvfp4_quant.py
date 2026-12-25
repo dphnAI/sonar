@@ -44,8 +44,7 @@ def _max_ignore_nan(a, b):
 @triton.jit
 def _e4m3_satfinite(x):
     packed = tl.inline_asm_elementwise(
-        "{ .reg .b16 v; cvt.rn.satfinite.e4m3x2.f32 v, 0f00000000, $1; "
-        "cvt.u32.u16 $0, v; }",
+        "{ .reg .b16 v; cvt.rn.satfinite.e4m3x2.f32 v, 0f00000000, $1; cvt.u32.u16 $0, v; }",
         constraints="=r,f",
         args=[x],
         dtype=tl.int32,
@@ -78,10 +77,7 @@ def _act_nvfp4_quant_kernel(
         index = row[:, None].to(tl.int64) * K + col[:, None] * 16 + pair[None, :] * 2
         valid = groups[:, None] < NUM_GROUPS
         values = tl.load(
-            x_ptr
-            + row[:, None].to(tl.int64) * K
-            + col[:, None] * 16
-            + tl.arange(0, 16)[None, :],
+            x_ptr + row[:, None].to(tl.int64) * K + col[:, None] * 16 + tl.arange(0, 16)[None, :],
             valid,
             other=0,
         )
@@ -134,19 +130,13 @@ def _act_nvfp4_quant_kernel(
     # Initialize only padding; these stores never overlap the live scale stores.
     if pid < PADDED_SCALE_SIZE // 512:
         offsets = pid * 512 + tl.arange(0, 512)
-        padded_row = (
-            (pid // (PADDED_SCALE_COLS // 4)) * 128
-            + (offsets % 16 // 4) * 32
-            + offsets % 512 // 16
-        )
+        padded_row = (pid // (PADDED_SCALE_COLS // 4)) * 128 + (offsets % 16 // 4) * 32 + offsets % 512 // 16
         padded_col = (pid % (PADDED_SCALE_COLS // 4)) * 4 + offsets % 4
         is_padding = (padded_row >= M) | (padded_col >= K // 16)
         tl.store(scale_ptr + offsets, 0.0, is_padding)
 
 
-def _act_nvfp4_quant_fake(
-    x: torch.Tensor, global_scale: torch.Tensor, act: str
-) -> tuple[torch.Tensor, torch.Tensor]:
+def _act_nvfp4_quant_fake(x: torch.Tensor, global_scale: torch.Tensor, act: str) -> tuple[torch.Tensor, torch.Tensor]:
     m, k = x.shape
     output = torch.empty((m, k // 2), dtype=torch.uint8, device=x.device)
     block_scale = torch.empty(
@@ -157,9 +147,7 @@ def _act_nvfp4_quant_fake(
     return output, block_scale
 
 
-def _act_nvfp4_quant(
-    x: torch.Tensor, global_scale: torch.Tensor, act: str
-) -> tuple[torch.Tensor, torch.Tensor]:
+def _act_nvfp4_quant(x: torch.Tensor, global_scale: torch.Tensor, act: str) -> tuple[torch.Tensor, torch.Tensor]:
     m, k = x.shape
     # vLLM can reuse compiled graphs without checking Dynamo's shape guards.
     assert m <= _act_nvfp4_max_rows(k), "NVFP4 row limit exceeded"
@@ -196,17 +184,13 @@ direct_register_custom_op(
 )
 
 
-def act_nvfp4_quant(
-    x: torch.Tensor, linear: LinearBase, act: str
-) -> QuantizedActivation:
+def act_nvfp4_quant(x: torch.Tensor, linear: LinearBase, act: str) -> QuantizedActivation:
     """Fuse ReLU2 or exact GELU, selected by act ("relu2" or "gelu"), and block16
     NVFP4 with 128x4 swizzled scales."""
     from sonar.model_executor.layers.fusion.quant_activation import QuantizedActivation
     from sonar.model_executor.layers.quantization.utils.quant_utils import kNvfp4Dynamic
 
-    output, block_scale = torch.ops.sonar.act_nvfp4_quant(
-        x, linear.input_global_scale_inv, act
-    )
+    output, block_scale = torch.ops.sonar.act_nvfp4_quant(x, linear.input_global_scale_inv, act)
     return QuantizedActivation(
         data=output,
         scale=block_scale,

@@ -655,23 +655,15 @@ def test_mxfp4_experts_quant_ignores_memory_past_offsets(num_experts, fuse_silu_
         return buf.to(device)[: num_experts + 1]
 
     expert_offsets = [i * tokens_per_expert for i in range(num_experts + 1)]
-    blockscale_offsets = [
-        i * align(tokens_per_expert, 128) for i in range(num_experts + 1)
-    ]
-    quant = (
-        ops.silu_and_mul_mxfp4_experts_quant
-        if fuse_silu_mul
-        else ops.mxfp4_experts_quant
-    )
+    blockscale_offsets = [i * align(tokens_per_expert, 128) for i in range(num_experts + 1)]
+    quant = ops.silu_and_mul_mxfp4_experts_quant if fuse_silu_mul else ops.mxfp4_experts_quant
     row_bytes = (k // MXFP4_BLOCK_SIZE + 3) // 4 * 4
 
     def valid_scales(output_sf: torch.Tensor) -> torch.Tensor:
         sf = output_sf.flatten()
         return torch.cat(
             [
-                untile_cutlass_scale(
-                    sf[blockscale_offsets[e] * row_bytes :], tokens_per_expert, k
-                )
+                untile_cutlass_scale(sf[blockscale_offsets[e] * row_bytes :], tokens_per_expert, k)
                 for e in range(num_experts)
             ]
         )
@@ -719,17 +711,11 @@ def test_mxfp4_experts_quant_shared_offsets_path(num_experts, fuse_silu_mul):
     counts = (weights / weights.sum() * m_topk).floor().to(torch.int64)
     counts[0] += m_topk - int(counts.sum())
     expert_offsets = [0] + torch.cumsum(counts, 0).tolist()
-    blockscale_offsets = [0] + torch.cumsum(
-        torch.tensor([align(int(c), 128) for c in counts]), 0
-    ).tolist()
+    blockscale_offsets = [0] + torch.cumsum(torch.tensor([align(int(c), 128) for c in counts]), 0).tolist()
 
     width = 2 * k if fuse_silu_mul else k
     input_tensor = torch.randn(m_topk, width, device=device, dtype=torch.bfloat16)
-    quant = (
-        ops.silu_and_mul_mxfp4_experts_quant
-        if fuse_silu_mul
-        else ops.mxfp4_experts_quant
-    )
+    quant = ops.silu_and_mul_mxfp4_experts_quant if fuse_silu_mul else ops.mxfp4_experts_quant
 
     def offsets(values: list[int]) -> torch.Tensor:
         return torch.tensor(values, device=device, dtype=torch.int32)

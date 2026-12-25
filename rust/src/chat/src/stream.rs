@@ -6,11 +6,11 @@ use std::sync::Arc;
 use std::task::{Context, Poll};
 
 use futures::Stream;
-use trait_set::trait_set;
 use sonar_engine_core_client::protocol::output::RequestSpecDecodeMetrics;
 use sonar_engine_core_client::protocol::tensor::WireNdArray;
 use sonar_llm::{RequestTimestamps, WeightVersionSpan};
 use sonar_text::{DecodedLogprobs, DecodedPromptLogprobs, EffectiveSampling};
+use trait_set::trait_set;
 
 use crate::FinishReason;
 use crate::error::{Error, Result};

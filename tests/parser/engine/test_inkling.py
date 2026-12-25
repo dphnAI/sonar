@@ -16,12 +16,6 @@ import pytest
 import xgrammar
 
 import sonar.parser.inkling as inkling_module
-from tests.parser.engine.conftest import make_mock_tokenizer
-from tests.parser.engine.streaming_helpers import (
-    collect_content,
-    collect_function_name,
-    collect_tool_arguments,
-)
 from sonar.entrypoints.openai.chat_completion.protocol import (
     ChatCompletionRequest,
     ChatCompletionToolsParam,
@@ -46,6 +40,12 @@ from sonar.parser.parser_manager import ParserManager
 from sonar.parser.utils import JsonMemberScan, extract_json_member_object
 from sonar.sampling_params import SamplingParams
 from sonar.v1.structured_output.backend_xgrammar import validate_xgrammar_grammar
+from tests.parser.engine.conftest import make_mock_tokenizer
+from tests.parser.engine.streaming_helpers import (
+    collect_content,
+    collect_function_name,
+    collect_tool_arguments,
+)
 
 MSG_MODEL = "<|message_model|>"
 TEXT_START = "<|content_text|>"

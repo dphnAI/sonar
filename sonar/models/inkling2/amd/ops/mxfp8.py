@@ -42,9 +42,7 @@ def _mxfp8_block(groups):
     inverse = tl.where(exponent == 0, 2.0**127, tl.div_rn(1.0, scale))
     inverse = tl.where(exponent == 255, 0.0, inverse)
     values = groups * inverse[:, None]
-    values = tl.minimum(
-        tl.maximum(values, -448.0), 448.0, propagate_nan=tl.PropagateNan.ALL
-    )
+    values = tl.minimum(tl.maximum(values, -448.0), 448.0, propagate_nan=tl.PropagateNan.ALL)
     return values.to(tl.float8e4nv), exponent
 
 
@@ -74,9 +72,7 @@ def _mxfp8_quantize_kernel(X, Y, S, M, N: tl.constexpr, BLOCK: tl.constexpr):
         cols = tl.program_id(1) * BLOCK + tl.arange(0, BLOCK)
         x = tl.load(X + row * N + cols, cols < N, other=0).to(tl.float32)
         values, exponent = _mxfp8_block(tl.reshape(x, (BLOCK // 32, 32)))
-        _store_mxfp8_block(
-            Y, S, row, tl.program_id(1) * BLOCK, values, exponent, N, BLOCK, 0
-        )
+        _store_mxfp8_block(Y, S, row, tl.program_id(1) * BLOCK, values, exponent, N, BLOCK, 0)
 
 
 def mxfp8_quantize(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:

@@ -52,9 +52,7 @@ def prefill_row_shard(
     work = int((query_lens_cpu.long() * (seq_lens_cpu // compress_ratio)).sum())
     if work < ROW_SHARD_MIN_WORK:
         return None
-    return balanced_prefill_row_shard(
-        seq_lens_cpu, query_lens_cpu, compress_ratio, tp_size
-    )
+    return balanced_prefill_row_shard(seq_lens_cpu, query_lens_cpu, compress_ratio, tp_size)
 
 
 class HopperIndexerMetadataBuilder(DeepseekV32IndexerMetadataBuilder):
@@ -81,14 +79,10 @@ class HopperIndexerMetadataBuilder(DeepseekV32IndexerMetadataBuilder):
         # An upper bound for async-spec extend rows, exact for prefill rows.
         assert m.seq_lens_cpu_upper_bound is not None
         seq_lens_cpu = m.seq_lens_cpu_upper_bound[num_decodes:]
-        query_lens_cpu = torch.diff(
-            m.query_start_loc_cpu[num_decodes : num_decodes + metadata.num_prefills + 1]
-        )
+        query_lens_cpu = torch.diff(m.query_start_loc_cpu[num_decodes : num_decodes + metadata.num_prefills + 1])
         metadata.prefill = RowShardedPrefillMetadata.of(
             prefill,
-            prefill_row_shard(
-                seq_lens_cpu, query_lens_cpu, self.compress_ratio, tp_size
-            ),
+            prefill_row_shard(seq_lens_cpu, query_lens_cpu, self.compress_ratio, tp_size),
         )
         return metadata
 

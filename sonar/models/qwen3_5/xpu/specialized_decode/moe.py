@@ -68,9 +68,7 @@ class FusedMoeDecode:
             self.reason = weights
             return
         self._weights = weights
-        w13, w2, shared_w13, shared_w2, s13, s2, shared_s13, shared_s2, gate = (
-            self._weights
-        )
+        w13, w2, shared_w13, shared_w2, s13, s2, shared_s13, shared_s2, gate = self._weights
         self.plan = FusedMoe(
             w13=w13,
             w13_scales=s13,
@@ -84,9 +82,7 @@ class FusedMoeDecode:
             top_k=self.top_k,
         )
 
-        self._scratch = tuple(
-            self.plan.workspace(rows) for rows in range(1, MAX_DECODE_ROWS + 1)
-        )
+        self._scratch = tuple(self.plan.workspace(rows) for rows in range(1, MAX_DECODE_ROWS + 1))
         self._bindings = tuple(self._binding(t) for t in self._weights)
 
     @staticmethod

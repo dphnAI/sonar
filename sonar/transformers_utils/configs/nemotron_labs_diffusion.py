@@ -86,9 +86,7 @@ class NemotronLabsDiffusionConfig(PreTrainedConfig):
         """
         if getattr(self, "ar_mode", False):
             return None
-        if "NemotronLabsDiffusionForCausalLM" in (
-            getattr(self, "architectures", None) or ()
-        ):
+        if "NemotronLabsDiffusionForCausalLM" in (getattr(self, "architectures", None) or ()):
             return None
         return self.block_size
 

@@ -56,9 +56,7 @@ async def _salted_requests(status_for: Callable[[int, bool], int]) -> list[bool]
             model_id="stub",
             model_name="stub",
             tokenizer=None,
-            input_requests=[
-                SampleRequest(prompt="hello", prompt_len=1, expected_output_len=1)
-            ],
+            input_requests=[SampleRequest(prompt="hello", prompt_len=1, expected_output_len=1)],
             logprobs=None,
             request_rate=float("inf"),
             burstiness=1.0,
@@ -85,11 +83,7 @@ def test_transient_ready_check_error_keeps_cache_salt():
 
 
 def test_rejected_cache_salt_falls_back_despite_transient_error():
-    salted = asyncio.run(
-        _salted_requests(
-            lambda n, has_salt: (503 if n == 3 else 400) if has_salt else 200
-        )
-    )
+    salted = asyncio.run(_salted_requests(lambda n, has_salt: (503 if n == 3 else 400) if has_salt else 200))
     # ready check (400) + unsalted, warmups (503, 400) + 2 unsalted, measured request
     assert salted == [True, False, True, True, False, False, False]
 

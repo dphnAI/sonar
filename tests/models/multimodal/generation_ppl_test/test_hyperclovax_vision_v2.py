@@ -3,10 +3,10 @@
 
 import pytest
 
+from sonar.transformers_utils.config import get_config
 from tests.models.registry import HF_EXAMPLE_MODELS
 from tests.models.utils import GenerateModelInfo
 from tests.utils import large_gpu_mark
-from sonar.transformers_utils.config import get_config
 
 from .ppl_utils import vqa_ppl_test
 

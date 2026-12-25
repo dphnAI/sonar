@@ -109,19 +109,13 @@ def _add_argument(
     param_types: dict[str, ParameterTypes],
 ) -> None:
     # Accept wrappers emitted by existing MiniCPM5 checkpoints.
-    if (
-        key in {"properties", "arguments"}
-        and allowed_props
-        and key not in allowed_props
-    ):
+    if key in {"properties", "arguments"} and allowed_props and key not in allowed_props:
         parsed_val, parsed_ok = _parse_arguments(val_text)
         if parsed_ok and isinstance(parsed_val, dict):
             for wrapped_key, wrapped_value in parsed_val.items():
                 if wrapped_key in allowed_props and wrapped_key not in seen_keys:
                     seen_keys.add(wrapped_key)
-                    arguments[wrapped_key] = _coerce_argument_value(
-                        func_name, wrapped_key, wrapped_value, param_types
-                    )
+                    arguments[wrapped_key] = _coerce_argument_value(func_name, wrapped_key, wrapped_value, param_types)
         return
 
     if key in seen_keys or (allowed_props and key not in allowed_props):
@@ -213,13 +207,9 @@ def _build_tool_maps(
         params = function.parameters or {}
         properties = params.get("properties")
         required = params.get("required")
-        name_to_allowed_props[function.name] = (
-            set(properties) if isinstance(properties, dict) else set()
-        )
+        name_to_allowed_props[function.name] = set(properties) if isinstance(properties, dict) else set()
         name_to_required[function.name] = (
-            {key for key in required if isinstance(key, str)}
-            if isinstance(required, list)
-            else set()
+            {key for key in required if isinstance(key, str)} if isinstance(required, list) else set()
         )
 
     return set(name_to_allowed_props), name_to_allowed_props, name_to_required
@@ -267,9 +257,7 @@ class MiniCPM5XMLToolParser(ToolParser):
 
     engine_based_streaming = True
 
-    def __init__(
-        self, tokenizer: TokenizerLike, tools: list[Tool] | None = None
-    ) -> None:
+    def __init__(self, tokenizer: TokenizerLike, tools: list[Tool] | None = None) -> None:
         super().__init__(tokenizer, tools)
         self._remainder = ""
         self._request: ChatCompletionRequest | ResponsesRequest | None = None
@@ -347,11 +335,7 @@ class MiniCPM5XMLToolParser(ToolParser):
 
             name, args = _normalize_alias_tool_call(name, args, tool_names)
             if name in tool_names and required[name].issubset(args):
-                calls.append(
-                    FunctionCall(
-                        name=name, arguments=json.dumps(args, ensure_ascii=False)
-                    )
-                )
+                calls.append(FunctionCall(name=name, arguments=json.dumps(args, ensure_ascii=False)))
             else:
                 # Keep rejected blocks visible. Dropping them makes a failed
                 # call disappear from both tool_calls and content.
@@ -367,31 +351,22 @@ class MiniCPM5XMLToolParser(ToolParser):
             content = content.strip()
         return ExtractedToolCallInformation(
             tools_called=bool(calls),
-            tool_calls=[
-                ToolCall(id=make_tool_call_id(), type="function", function=call)
-                for call in calls
-            ],
+            tool_calls=[ToolCall(id=make_tool_call_id(), type="function", function=call) for call in calls],
             content=None if calls else _strip_thinking_content(content),
         )
 
-    def _make_delta(
-        self, content: str, calls: list[FunctionCall]
-    ) -> DeltaMessage | None:
+    def _make_delta(self, content: str, calls: list[FunctionCall]) -> DeltaMessage | None:
         deltas = []
         for call in calls:
             self.current_tool_id += 1
-            self.prev_tool_call_arr.append(
-                {"name": call.name, "arguments": call.arguments}
-            )
+            self.prev_tool_call_arr.append({"name": call.name, "arguments": call.arguments})
             self.streamed_args_for_tool.append(call.arguments)
             deltas.append(
                 DeltaToolCall(
                     index=self.current_tool_id,
                     id=make_tool_call_id(),
                     type="function",
-                    function=DeltaFunctionCall(
-                        name=call.name, arguments=call.arguments
-                    ).model_dump(exclude_none=True),
+                    function=DeltaFunctionCall(name=call.name, arguments=call.arguments).model_dump(exclude_none=True),
                 )
             )
         if content or deltas:

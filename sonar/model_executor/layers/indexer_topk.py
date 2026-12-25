@@ -8,7 +8,6 @@ import time
 import torch
 
 import sonar.envs as envs
-
 from sonar import _custom_ops as ops
 from sonar.config import get_current_sonar_config, get_current_sonar_config_or_none
 from sonar.logger import init_logger
@@ -171,10 +170,7 @@ class SparseIndexerTopk(torch.nn.Module):
         self._prefill_deep_select = (
             self._has_deep_select
             and _HAS_DEEP_SELECT_C
-            and (
-                backend == "deep_select"
-                or (backend == "auto" and not envs.SONAR_BATCH_INVARIANT)
-            )
+            and (backend == "deep_select" or (backend == "auto" and not envs.SONAR_BATCH_INVARIANT))
         )
         self._has_flashinfer_topk = has_flashinfer()
         self._has_flashinfer_gvr2 = (
@@ -271,9 +267,7 @@ class SparseIndexerTopk(torch.nn.Module):
             and self.resolve_backend(logits, topk_tokens, num_rows) == "persistent"
         )
 
-    def prefill_takes_bf16_logits(
-        self, logits: torch.Tensor, topk_tokens: int, dcp_world_size: int
-    ) -> bool:
+    def prefill_takes_bf16_logits(self, logits: torch.Tensor, topk_tokens: int, dcp_world_size: int) -> bool:
         """Whether a prefill chunk ranks its BF16 logits with DeepSelect instead
         of an FP32 copy: for "deep_select", and for "auto" unless batch-invariant
         mode is on. The DCP top-k merge reads FP32 logits."""
@@ -590,11 +584,7 @@ class SparseIndexerTopk(torch.nn.Module):
         # The kernel writes rows of topk_tokens back to back.
         direct = topk_indices.is_contiguous()
         out = (
-            topk_indices
-            if direct
-            else torch.empty(
-                topk_indices.shape, dtype=topk_indices.dtype, device=logits.device
-            )
+            topk_indices if direct else torch.empty(topk_indices.shape, dtype=topk_indices.dtype, device=logits.device)
         )
         ops.top_k_per_row_decode(
             logits,

@@ -51,7 +51,7 @@ def test_lora_functions_sync(sonar_runner):
         run_check(llm.add_lora, make_lora_request(1), [1])
         run_check(llm.add_lora, make_lora_request(2), [1, 2])
 
-    # Pin LoRA 1 and test that it is never removed on subsequent adds.
+        # Pin LoRA 1 and test that it is never removed on subsequent adds.
         run_check(llm.pin_lora, 1, [1, 2])
         run_check(llm.add_lora, make_lora_request(3), [1, 2, 3])
         run_check(llm.add_lora, make_lora_request(4), [1, 2, 3, 4])
@@ -62,13 +62,13 @@ def test_lora_functions_sync(sonar_runner):
         run_check(llm.add_lora, make_lora_request(9), [1, 8, 9, 7])
         run_check(llm.add_lora, make_lora_request(10), [1, 8, 9, 10])
 
-    # Remove LoRA 1 and continue adding.
+        # Remove LoRA 1 and continue adding.
         run_check(llm.remove_lora, 1, [8, 9, 10])
         run_check(llm.add_lora, make_lora_request(11), [8, 9, 10, 11])
         run_check(llm.add_lora, make_lora_request(12), [12, 9, 10, 11])
         run_check(llm.add_lora, make_lora_request(13), [12, 13, 10, 11])
 
-    # Remove all LoRAs.
+        # Remove all LoRAs.
         run_check(llm.remove_lora, 13, [12, 10, 11])
         run_check(llm.remove_lora, 12, [10, 11])
         run_check(llm.remove_lora, 11, [10])
@@ -81,9 +81,7 @@ def test_lora_functions_sync(sonar_runner):
         with pytest.raises(SonarValidationError, match="already used"):
             llm.add_lora(other)
         with pytest.raises(SonarValidationError, match="already used"):
-            llm.add_request(
-                "req", "Hi", SamplingParams(max_tokens=1), lora_request=other
-            )
+            llm.add_request("req", "Hi", SamplingParams(max_tokens=1), lora_request=other)
         run_check(llm.remove_lora, 1, [])
         run_check(llm.add_lora, other, [1])
 
@@ -136,9 +134,7 @@ async def test_lora_functions_async():
         await run_check(llm.remove_lora, 10, [])
 
 
-def test_same_lora_name_with_different_ids(
-    sonar_runner, qwen3_meowing_lora_files, qwen3_woofing_lora_files
-):
+def test_same_lora_name_with_different_ids(sonar_runner, qwen3_meowing_lora_files, qwen3_woofing_lora_files):
     """An adapter unloaded and loaded again under the same name gets a new id
     while requests for the old id may still be running; each request in the
     shared batch must use its own adapter."""
@@ -172,12 +168,8 @@ def test_same_lora_name_with_different_ids(
         assert "Woof Woof Woof" in outputs[1].outputs[0].text
 
 
-@pytest.mark.parametrize(
-    ("specialize_active_lora", "max_loras"), [(True, 1), (True, 4), (False, 1)]
-)
-def test_lora_cuda_graphs_with_base_requests(
-    sonar_runner, specialize_active_lora, max_loras
-):
+@pytest.mark.parametrize(("specialize_active_lora", "max_loras"), [(True, 1), (True, 4), (False, 1)])
+def test_lora_cuda_graphs_with_base_requests(sonar_runner, specialize_active_lora, max_loras):
     """CUDA graphs must apply an adapter whether its request runs alone or
     shares the batch with a base model request."""
     with sonar_runner(
@@ -202,9 +194,7 @@ def test_lora_cuda_graphs_with_base_requests(
 
         def run(lora_by_request_id: dict[str, LoRARequest | None]) -> dict[str, str]:
             for request_id, lora_request in lora_by_request_id.items():
-                llm.add_request(
-                    request_id, prompt, sampling_params, lora_request=lora_request
-                )
+                llm.add_request(request_id, prompt, sampling_params, lora_request=lora_request)
             texts = {}
             while llm.has_unfinished_requests():
                 for output in llm.step():
@@ -281,9 +271,7 @@ class _MemoryLoRAWorkerExtension:
                 "memory",
                 2,
                 "worker-local",
-                _peft_config=json.loads(
-                    (Path(path) / "adapter_config.json").read_text()
-                ),
+                _peft_config=json.loads((Path(path) / "adapter_config.json").read_text()),
                 _lora_tensors=torch.load(
                     Path(path) / "adapter_model.bin",
                     map_location="cpu",
@@ -331,9 +319,7 @@ def test_memory_lora_loading_and_reload(
             )[0].outputs[0]
 
         disk = generate(LoRARequest("disk", 1, qwen3_meowing_lora_files))
-        assert all(
-            llm.collective_rpc("load_memory_lora", args=(qwen3_meowing_lora_files,))
-        )
+        assert all(llm.collective_rpc("load_memory_lora", args=(qwen3_meowing_lora_files,)))
         # Generation carries only adapter identity, never the training tensors.
         memory = LoRARequest("memory", 2, "worker-local")
         loaded = generate(memory)
@@ -341,11 +327,7 @@ def test_memory_lora_loading_and_reload(
         assert loaded.token_ids == disk.token_ids
 
         # All generation is complete before the framework replaces the adapter.
-        assert all(
-            llm.collective_rpc(
-                "load_memory_lora", args=(qwen3_woofing_lora_files, True)
-            )
-        )
+        assert all(llm.collective_rpc("load_memory_lora", args=(qwen3_woofing_lora_files, True)))
         assert llm.llm_engine.reset_prefix_cache()
         updated = generate(memory)
         reference = generate(LoRARequest("woof", 3, qwen3_woofing_lora_files))

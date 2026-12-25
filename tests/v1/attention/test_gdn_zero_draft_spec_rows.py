@@ -81,12 +81,8 @@ def _decode_metadata(builder, num_accepted: list[int], seq_len: int = 64):
     `num_accepted` is what the previous step accepted (bonus token included,
     so one is the minimum), which is what decides the state slot.
     """
-    batch = BatchSpec(
-        seq_lens=[seq_len] * len(num_accepted), query_lens=[1] * len(num_accepted)
-    )
-    common = create_common_attn_metadata(
-        batch, BLOCK_SIZE, DEVICE, arange_block_indices=True
-    )
+    batch = BatchSpec(seq_lens=[seq_len] * len(num_accepted), query_lens=[1] * len(num_accepted))
+    common = create_common_attn_metadata(batch, BLOCK_SIZE, DEVICE, arange_block_indices=True)
     if builder.sonar_config.cache_config.enable_prefix_caching:
         # The gather takes the last 1 + num_speculative_blocks columns starting at
         # the request's current block, so the table has to reach past the end of
@@ -154,17 +150,13 @@ def test_plain_decode_without_spec_decode_skips_the_speculative_path():
         # the guarantee has to hold for that state shape and prefix caching too.
         (
             True,
-            MambaStateShapeCalculator.kda_state_shape(
-                tp_world_size=1, num_heads=4, head_dim=32, num_spec=NUM_SPEC
-            ),
+            MambaStateShapeCalculator.kda_state_shape(tp_world_size=1, num_heads=4, head_dim=32, num_spec=NUM_SPEC),
             (torch.bfloat16, torch.bfloat16),
         ),
     ],
     ids=["gdn_no_prefix_caching", "kimi_kda_prefix_caching"],
 )
-def test_zero_draft_batch_still_applies_the_accepted_token_offset(
-    enable_prefix_caching, shapes, dtypes
-):
+def test_zero_draft_batch_still_applies_the_accepted_token_offset(enable_prefix_caching, shapes, dtypes):
     """The numeric difference the fix makes, on the batch shape that triggers it.
 
     The recurrent kernels read their state at column `num_accepted_tokens - 1`

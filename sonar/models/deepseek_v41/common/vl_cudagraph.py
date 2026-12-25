@@ -60,9 +60,7 @@ class DeepseekV4VLEncoderCudaGraphMixin:
 
     # -- helpers shared with the eager multimodal path --
 
-    def _build_image_span(
-        self, image_embeds: torch.Tensor, types: torch.Tensor
-    ) -> torch.Tensor:
+    def _build_image_span(self, image_embeds: torch.Tensor, types: torch.Tensor) -> torch.Tensor:
         """Full image span: aligner rows at IMAGE slots, the learned
         delimiter vectors at IMAGE_START/IMAGE_NEW_LINE/IMAGE_END."""
         n_rows = image_embeds.shape[0]
@@ -92,11 +90,7 @@ class DeepseekV4VLEncoderCudaGraphMixin:
 
     def get_encoder_cudagraph_config(self) -> EncoderCudaGraphConfig:
         mm_cfg = self.multimodal_config
-        if (
-            mm_cfg is not None
-            and mm_cfg.mm_encoder_attn_dtype == "fp8"
-            and mm_cfg.mm_encoder_fp8_scale_path is None
-        ):
+        if mm_cfg is not None and mm_cfg.mm_encoder_attn_dtype == "fp8" and mm_cfg.mm_encoder_fp8_scale_path is None:
             raise ValueError(
                 "cudagraph_mm_encoder is incompatible with dynamic FP8 "
                 "scaling for the vision encoder (the amax history is "
@@ -175,14 +169,10 @@ class DeepseekV4VLEncoderCudaGraphMixin:
             cum_spans.append(cum_spans[-1] + lh * (lw + 1) + 2)
 
         return {
-            "patches": torch.cat(
-                [patches[cum_patches[i] : cum_patches[i + 1]] for i in indices]
-            ),
+            "patches": torch.cat([patches[cum_patches[i] : cum_patches[i + 1]] for i in indices]),
             "vit_grid": torch.tensor([vit_grid[i] for i in indices], dtype=torch.int64),
             "llm_grid": torch.tensor([llm_grid[i] for i in indices], dtype=torch.int64),
-            "types": torch.cat(
-                [types[cum_spans[i] : cum_spans[i + 1]] for i in indices]
-            ),
+            "types": torch.cat([types[cum_spans[i] : cum_spans[i + 1]] for i in indices]),
         }
 
     def prepare_encoder_cudagraph_capture_inputs(
@@ -195,10 +185,7 @@ class DeepseekV4VLEncoderCudaGraphMixin:
         path: str = "default",
         axis_keys: tuple[Hashable, ...] | None = None,
     ) -> EncoderCudaGraphCaptureInputs:
-        if (
-            self.multimodal_config is not None
-            and self.multimodal_config.get_limit_per_prompt("image") == 0
-        ):
+        if self.multimodal_config is not None and self.multimodal_config.get_limit_per_prompt("image") == 0:
             raise RuntimeError(
                 "cudagraph_mm_encoder requires the vision tower, but it was "
                 "stubbed out because the image limit is 0. Disable "
@@ -258,18 +245,14 @@ class DeepseekV4VLEncoderCudaGraphMixin:
 
         # Unpadded: the manager zero-pads patches/cos/sin/merge buffers and
         # pads the cu_seqlens tail with zero-length sequences.
-        metadata = self.vision.build_packed_vit_metadata(
-            vit_grid, device=patches.device
-        )
+        metadata = self.vision.build_packed_vit_metadata(vit_grid, device=patches.device)
         merge = build_packed_merge_metadata(
             vit_grid,
             self.config.vision_downsample_ratio,
             device=patches.device,
             dtype=dtype,
         )
-        return EncoderCudaGraphReplayBuffers(
-            values={"patches": patches, **metadata, **merge}
-        )
+        return EncoderCudaGraphReplayBuffers(values={"patches": patches, **metadata, **merge})
 
     def encoder_cudagraph_forward(
         self,
@@ -283,9 +266,7 @@ class DeepseekV4VLEncoderCudaGraphMixin:
             values["cu_seqlens"],
             values["max_seqlen"],
         )
-        return self.aligner.forward_packed(
-            vit_out, values["merge_idx"], values["merge_mask"]
-        )
+        return self.aligner.forward_packed(vit_out, values["merge_idx"], values["merge_mask"])
 
     def encoder_eager_forward(
         self,
@@ -295,9 +276,7 @@ class DeepseekV4VLEncoderCudaGraphMixin:
         """Run all images as one unpadded varlen batch."""
         vit_grid = self._get_grid_list(mm_kwargs, "vit_grid")
         if not vit_grid:
-            return mm_kwargs["patches"].new_zeros(
-                (0, self.config.hidden_size), dtype=self.aligner.w1.weight.dtype
-            )
+            return mm_kwargs["patches"].new_zeros((0, self.config.hidden_size), dtype=self.aligner.w1.weight.dtype)
         inputs = self.prepare_encoder_cudagraph_replay_buffers(
             mm_kwargs,
             max_batch_size=len(vit_grid),

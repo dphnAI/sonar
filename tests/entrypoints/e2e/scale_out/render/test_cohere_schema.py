@@ -9,8 +9,8 @@ import httpx
 import pytest
 from transformers import Cohere2Config, PreTrainedTokenizerBase
 
-from tests.utils import RemoteLaunchRenderServer
 from sonar.tokenizers import get_tokenizer
+from tests.utils import RemoteLaunchRenderServer
 
 MODEL_NAME = "vllm/tiny-random-LlamaForCausalLM"
 

@@ -191,9 +191,7 @@ def _markov_last_kernel(
     # The last round's token of row r, as a round takes its previous token.
     r = tl.program_id(0)
     j = tl.arange(0, BLOCKS_P2)
-    m = tl.load(
-        prev_max_ptr + r * num_blocks + j, mask=j < num_blocks, other=float("-inf")
-    )
+    m = tl.load(prev_max_ptr + r * num_blocks + j, mask=j < num_blocks, other=float("-inf"))
     best = tl.argmax(m, axis=0, tie_break_left=True)
     tl.store(
         tokens_ptr + r * tokens_stride + STEP,
@@ -246,16 +244,11 @@ def _why_not(spec, num_reqs: int) -> str | None:
         return "a quantized Markov head"
     # The base logits are bf16 when the lm_head runs in bf16.
     bf16 = (None, torch.bfloat16)
-    if (
-        model.lm_head.weight.dtype not in bf16
-        or model.logits_processor.head_dtype not in bf16
-    ):
+    if model.lm_head.weight.dtype not in bf16 or model.logits_processor.head_dtype not in bf16:
         return "base logits not bf16"
     cache = spec.draft_logits
     if cache is not None and (
-        cache.row_mapping is not None
-        or cache.values.dtype != torch.bfloat16
-        or cache.values.shape[-1] != w2.shape[0]
+        cache.row_mapping is not None or cache.values.dtype != torch.bfloat16 or cache.values.shape[-1] != w2.shape[0]
     ):
         return "the draft logits cache layout"
     return None

@@ -631,9 +631,7 @@ class LegacyCacheManager(EncoderCacheManager):
 
 @pytest.mark.parametrize("enable_events", [True, False])
 def test_create_manager_keeps_custom_constructor_compatible(enable_events):
-    sonar_config = SimpleNamespace(
-        ec_events_config=ECEventsConfig(enable_ec_cache_events=enable_events)
-    )
+    sonar_config = SimpleNamespace(ec_events_config=ECEventsConfig(enable_ec_cache_events=enable_events))
 
     manager = LegacyCacheManager.create_manager(cache_size=4, sonar_config=sonar_config)
     req = MockRequest("req1", ["img1"], [4])

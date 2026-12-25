@@ -22,7 +22,6 @@ from PIL import Image
 from examples.disaggregated.disaggregated_encoder.disagg_epd_proxy import (
     rewrite_for_decode,
 )
-from tests.utils import RemoteOpenAIServer
 from sonar.distributed.ec_transfer.ec_connector.cpu.protocol import (
     XferAck,
     XferReq,
@@ -30,6 +29,7 @@ from sonar.distributed.ec_transfer.ec_connector.cpu.protocol import (
 )
 from sonar.multimodal.utils import encode_image_url
 from sonar.platforms import current_platform
+from tests.utils import RemoteOpenAIServer
 
 MODEL = os.environ.get("MODEL", "Qwen/Qwen2.5-VL-3B-Instruct")
 DEFAULT_EC_CPU_BYTES = 64 << 20

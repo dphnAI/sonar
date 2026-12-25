@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 import torch
 
-from sonar.config import SpeculativeConfig, SonarConfig, replace, set_current_sonar_config
+from sonar.config import SonarConfig, SpeculativeConfig, replace, set_current_sonar_config
 from sonar.model_executor.models.interfaces import SupportsEagleBase
 from sonar.platforms import current_platform
 from sonar.v1.worker.gpu.spec_decode.eagle.config import EagleSpeculatorConfig

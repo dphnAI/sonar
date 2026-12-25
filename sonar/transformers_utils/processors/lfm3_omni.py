@@ -16,26 +16,20 @@ class Lfm3OmniProcessor(Lfm3VlProcessor):
     ):
         # Not a constructor attribute: the Qwen3-VL base passes its three
         # sub-processors positionally.
-        self.feature_extractor: Lfm3AudioFeatureExtractor = kwargs.pop(
-            "feature_extractor"
-        )
+        self.feature_extractor: Lfm3AudioFeatureExtractor = kwargs.pop("feature_extractor")
         super().__init__(image_processor, tokenizer, video_processor, chat_template)
         self.audio_token = audio_token
         self.audio_token_id = tokenizer.convert_tokens_to_ids(audio_token)
 
     @classmethod
     def from_pretrained(cls, pretrained_model_name_or_path, **kwargs):
-        vl_processor = Lfm3VlProcessor.from_pretrained(
-            pretrained_model_name_or_path, **kwargs
-        )
+        vl_processor = Lfm3VlProcessor.from_pretrained(pretrained_model_name_or_path, **kwargs)
         kwargs.pop("tokenizer", None)
         return cls(
             image_processor=vl_processor.image_processor,
             tokenizer=vl_processor.tokenizer,
             video_processor=vl_processor.video_processor,
-            feature_extractor=Lfm3AudioFeatureExtractor.from_pretrained(
-                pretrained_model_name_or_path, **kwargs
-            ),
+            feature_extractor=Lfm3AudioFeatureExtractor.from_pretrained(pretrained_model_name_or_path, **kwargs),
         )
 
     def replace_audio_token(self, audio_inputs, audio_idx, **kwargs) -> str:

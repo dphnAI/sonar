@@ -4,9 +4,9 @@
 import pytest
 from transformers import AutoTokenizer
 
-from tests.reasoning.utils import run_reasoning_extraction
 from sonar.reasoning import ReasoningParser, ReasoningParserManager
 from sonar.reasoning.hunyuan_a13b_reasoning_parser import HunyuanA13BReasoningParser
+from tests.reasoning.utils import run_reasoning_extraction
 
 parser_name = "hunyuan_a13b"
 START_REASONING = "<think>\n"
@@ -198,11 +198,7 @@ def test_reasoning_end_gate_matches_streaming_extraction(output: str):
     assert extraction_end is not None
 
     gate = _new_parser()
-    gate_steps = [
-        i
-        for i in range(1, len(ids) + 1)
-        if gate.is_reasoning_end_streaming(ids[:i], ids[i - 1 : i])
-    ]
+    gate_steps = [i for i in range(1, len(ids) + 1) if gate.is_reasoning_end_streaming(ids[:i], ids[i - 1 : i])]
     assert gate_steps == [extraction_end]
     assert not gate.is_reasoning_end(ids[: extraction_end - 1])
     assert gate.is_reasoning_end(ids[:extraction_end])
@@ -226,17 +222,12 @@ def test_is_reasoning_end_ignores_prior_turns_in_prompt():
         {"role": "assistant", "content": SIMPLE_REASONING["output"]},
         {"role": "user", "content": "again"},
     ]
-    prompt = tokenizer.apply_chat_template(
-        messages, tokenize=False, add_generation_prompt=True
-    )
+    prompt = tokenizer.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
     prompt_ids = tokenizer.encode(prompt, add_special_tokens=False)
     parser = _new_parser()
 
     assert not parser.is_reasoning_end(prompt_ids)
-    assert not parser.is_reasoning_end(
-        prompt_ids + tokenizer.encode(START_REASONING, add_special_tokens=False)
-    )
+    assert not parser.is_reasoning_end(prompt_ids + tokenizer.encode(START_REASONING, add_special_tokens=False))
     assert parser.is_reasoning_end(
-        prompt_ids
-        + tokenizer.encode(COMPLETE_REASONING["output"], add_special_tokens=False)
+        prompt_ids + tokenizer.encode(COMPLETE_REASONING["output"], add_special_tokens=False)
     )

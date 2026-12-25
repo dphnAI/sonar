@@ -64,9 +64,7 @@ from .triton_unified_attention import unified_attention
 
 
 @triton.jit
-def _segmented_kv_upcast(
-    value, dtype: tl.constexpr, native: tl.constexpr, pack: tl.constexpr = 1
-):
+def _segmented_kv_upcast(value, dtype: tl.constexpr, native: tl.constexpr, pack: tl.constexpr = 1):
     if native:
         if pack == 4 and dtype == tl.bfloat16:
             width: tl.constexpr = value.shape[-1]
@@ -242,9 +240,7 @@ def _segmented_attention_stage(
                 inside = ns % PAGE
             block = tl.load(TABLE + seq * T0 + page * T1, mask=valid, other=0).to(tl.int64)
             scores = tl.zeros((BM, BN), tl.float32)
-            for ki in tl.range(
-                D // BK, num_stages=QK_PIPELINE, loop_unroll_factor=QK_UNROLL
-            ):
+            for ki in tl.range(D // BK, num_stages=QK_PIPELINE, loop_unroll_factor=QK_UNROLL):
                 kd = ki * BK + tl.arange(0, BK)
                 if BK == D:
                     q = q_full
@@ -262,9 +258,7 @@ def _segmented_attention_stage(
                 if NATIVE_FP8_UPCAST and NATIVE_FP8_PACK == 4:
                     k = _segmented_kv_upcast(k.T, q.dtype, True, 4).T
                 else:
-                    k = _segmented_kv_upcast(
-                        k, q.dtype, NATIVE_FP8_UPCAST, NATIVE_FP8_PACK
-                    )
+                    k = _segmented_kv_upcast(k, q.dtype, NATIVE_FP8_UPCAST, NATIVE_FP8_PACK)
                 scores = tl.dot(q, k, scores)
             scores *= SCALE * 1.4426950408889634 * k_scale
             # A complete prefix tile is visible to every valid causal row when
@@ -296,16 +290,12 @@ def _segmented_attention_stage(
                 prob = p.to(Q.dtype.element_ty)
                 acc_low = tl.dot(
                     prob,
-                    _segmented_kv_upcast(
-                        v_low, prob.dtype, NATIVE_FP8_UPCAST, NATIVE_FP8_PACK
-                    ),
+                    _segmented_kv_upcast(v_low, prob.dtype, NATIVE_FP8_UPCAST, NATIVE_FP8_PACK),
                     acc_low,
                 )
                 acc_high = tl.dot(
                     prob,
-                    _segmented_kv_upcast(
-                        v_high, prob.dtype, NATIVE_FP8_UPCAST, NATIVE_FP8_PACK
-                    ),
+                    _segmented_kv_upcast(v_high, prob.dtype, NATIVE_FP8_UPCAST, NATIVE_FP8_PACK),
                     acc_high,
                 )
             else:
@@ -320,9 +310,7 @@ def _segmented_attention_stage(
                     # accumulator live range for the register-heavy wide tiles.
                     acc = tl.dot(
                         p.to(Q.dtype.element_ty),
-                        _segmented_kv_upcast(
-                            v, Q.dtype.element_ty, NATIVE_FP8_UPCAST, NATIVE_FP8_PACK
-                        ),
+                        _segmented_kv_upcast(v, Q.dtype.element_ty, NATIVE_FP8_UPCAST, NATIVE_FP8_PACK),
                         acc,
                     )
                 elif FP8:
@@ -523,10 +511,7 @@ def can_use_segmented_attention(q, k, v, out, kc, vc, table, starts, lengths, k_
         any(t.shape != (q.shape[0], hkv, dim) for t in projected_kv)
         or kc.shape != (kc.shape[0], page, hkv, dim)
         or vc.shape != kc.shape
-        or any(
-            t.device != q.device
-            for t in (*projected_kv, out, kc, vc, table, starts, lengths)
-        )
+        or any(t.device != q.device for t in (*projected_kv, out, kc, vc, table, starts, lengths))
         or any(t.stride(-1) != 1 for t in (q, *projected_kv, out, kc, vc))
     ):
         return False
@@ -695,9 +680,7 @@ def _launch_segmented_attention(
     fp8 = kc.element_size() == 1
     splits = cfg["splits"]
     mode = segmented_kv_upcast_mode(cfg)
-    native_fp8_upcast = mode != "normal" and supports_segmented_native_fp8(
-        q.dtype, kc.dtype
-    )
+    native_fp8_upcast = mode != "normal" and supports_segmented_native_fp8(q.dtype, kc.dtype)
     stage_grid = (
         batch * hk,
         triton.cdiv(qcap * (hq // hk), cfg["bm"]),

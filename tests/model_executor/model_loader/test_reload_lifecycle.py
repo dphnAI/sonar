@@ -109,9 +109,7 @@ class _CPUOffloadedEngram(torch.nn.Module):
     def __init__(self):
         super().__init__()
         self.weight = torch.nn.Parameter(torch.zeros(8, 4), requires_grad=False)
-        self.weight_scale_inv = torch.nn.Parameter(
-            torch.zeros(8, 1), requires_grad=False
-        )
+        self.weight_scale_inv = torch.nn.Parameter(torch.zeros(8, 1), requires_grad=False)
         self.loads = 0
         self.finalized: list[dict[str, torch.Tensor]] = []
         for param in self.parameters():
@@ -122,9 +120,7 @@ class _CPUOffloadedEngram(torch.nn.Module):
         param.data.copy_(loaded_weight)
 
     def process_weights_after_loading(self):
-        self.finalized.append(
-            {name: param.clone() for name, param in self.named_parameters()}
-        )
+        self.finalized.append({name: param.clone() for name, param in self.named_parameters()})
 
 
 @pytest.mark.parametrize("mode", ["layerwise", "direct"])
@@ -139,10 +135,7 @@ def test_cpu_offloaded_table_keeps_storage_and_loader_across_updates(monkeypatch
     assert max_layer_reload_bytes(model) == linear.weight.nbytes
     process_weights_after_loading(model, _MODEL_CONFIG, _DEVICE)
     table.finalized.clear()
-    originals = {
-        name: (param, param.data_ptr(), param.weight_loader)
-        for name, param in table.named_parameters()
-    }
+    originals = {name: (param, param.data_ptr(), param.weight_loader) for name, param in table.named_parameters()}
     linear_weight = linear.weight
 
     for update, value in enumerate((1, 2, 1), start=1):
@@ -161,9 +154,7 @@ def test_cpu_offloaded_table_keeps_storage_and_loader_across_updates(monkeypatch
             assert table.loads == calls_before + 1
             assert torch.equal(param, expected[name])
         new_linear_weight = torch.full_like(linear_weight, value)
-        getattr(linear.weight, "weight_loader", default_weight_loader)(
-            linear.weight, new_linear_weight
-        )
+        getattr(linear.weight, "weight_loader", default_weight_loader)(linear.weight, new_linear_weight)
         finish_reload(model, _MODEL_CONFIG, _DEVICE)
 
         assert table.loads == update * len(originals)

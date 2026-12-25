@@ -31,16 +31,12 @@ SLEEPING = EngineHealthState.SLEEPING
         pytest.param(DPEngineCoreProc, False, False, False, OK, False, id="moe-dp"),
     ],
 )
-def test_engine_probes_only_idle_ranks(
-    core_cls, busy, paused, asleep, expected, probed
-):
+def test_engine_probes_only_idle_ranks(core_cls, busy, paused, asleep, expected, probed):
     """Idle ranks run the forward probe; busy ranks get no extra work, and
     paused or sleeping ranks are not probed."""
     core = object.__new__(core_cls)
     core.has_work = Mock(return_value=busy)  # type: ignore[method-assign]
-    core.scheduler = SimpleNamespace(
-        pause_state=PauseState.PAUSED_ALL if paused else PauseState.UNPAUSED
-    )
+    core.scheduler = SimpleNamespace(pause_state=PauseState.PAUSED_ALL if paused else PauseState.UNPAUSED)
     core.model_executor = SimpleNamespace(is_sleeping=asleep, probe_forward=Mock())
 
     assert core.check_health_generate() == expected
@@ -78,14 +74,10 @@ def make_async_engine(*rank_results) -> AsyncLLM:
     [
         pytest.param([SLEEPING, OK], "sleeping", [0], id="sleeping"),
         pytest.param([BUSY, None], "probe_timeout", [1], id="one-dp-rank-hung"),
-        pytest.param(
-            [OK, RuntimeError("CUDA error")], "probe_failed", [1], id="probe-failed"
-        ),
+        pytest.param([OK, RuntimeError("CUDA error")], "probe_failed", [1], id="probe-failed"),
     ],
 )
-async def test_check_health_generate_aggregates_engine_ranks(
-    rank_results, reason, engine_ranks
-):
+async def test_check_health_generate_aggregates_engine_ranks(rank_results, reason, engine_ranks):
     engine = make_async_engine(*rank_results)
 
     error = EngineSleepingError if reason == "sleeping" else EngineUnhealthyError

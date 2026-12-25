@@ -52,18 +52,12 @@ def test_process_inputs_async_routes_by_modality():
         return threading.current_thread().name
 
     processor.process_inputs = fake_process_inputs  # type: ignore[method-assign]
-    processor._process_text_inputs_async = make_async(
-        fake_process_inputs, executor=text_pool
-    )
-    processor._process_mm_inputs_async = make_async(
-        fake_process_inputs, executor=mm_pool
-    )
+    processor._process_text_inputs_async = make_async(fake_process_inputs, executor=text_pool)
+    processor._process_mm_inputs_async = make_async(fake_process_inputs, executor=mm_pool)
 
     async def run():
         text = await processor.process_inputs_async("r0", {"prompt": "hi"}, None)
-        mm = await processor.process_inputs_async(
-            "r1", {"prompt": "hi", "multi_modal_data": {"image": object()}}, None
-        )
+        mm = await processor.process_inputs_async("r1", {"prompt": "hi", "multi_modal_data": {"image": object()}}, None)
         return text, mm
 
     try:

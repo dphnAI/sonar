@@ -47,9 +47,7 @@ def get_bench_params() -> list[bench_params_t]:
     GROUP_SIZES = [[1, 64], [1, 128]]
 
     combinations = product(NUM_TOKENS, HIDDEN_SIZES, ADD_RESIDUAL, DTYPES, GROUP_SIZES)
-    bench_params = list(
-        map(lambda x: bench_params_t(x[0], x[1], x[2], x[3], x[4]), combinations)
-    )
+    bench_params = list(map(lambda x: bench_params_t(x[0], x[1], x[2], x[3], x[4]), combinations))
     return bench_params
 
 
@@ -105,9 +103,7 @@ def unfused_groupwise_fp8_impl(
         torch_out, _ = rms_norm_layer.forward_cuda(x, residual)
 
     # Quant
-    torch_out, _ = per_token_group_quant_fp8(
-        torch_out, group_size=group_size[1], use_ue8m0=False
-    )
+    torch_out, _ = per_token_group_quant_fp8(torch_out, group_size=group_size[1], use_ue8m0=False)
 
 
 def fused_impl(
@@ -117,9 +113,7 @@ def fused_impl(
     quant_dtype: torch.dtype,
     group_size: list[int],
 ):
-    out, _ = ops.rms_norm_dynamic_per_token_quant(
-        x, rms_norm_layer.weight, 1e-6, quant_dtype, residual=residual
-    )
+    out, _ = ops.rms_norm_dynamic_per_token_quant(x, rms_norm_layer.weight, 1e-6, quant_dtype, residual=residual)
 
 
 def fused_groupwise_impl(
@@ -178,15 +172,8 @@ def bench(params: bench_params_t, label: str, sub_label: str) -> Iterable[TMeasu
     layer.weight.data.normal_(mean=1.0, std=0.1)
     # Make inputs
     scale = 1 / params.hidden_size
-    x = (
-        torch.randn(
-            params.num_tokens, params.hidden_size, dtype=params.dtype, device="cuda"
-        )
-        * scale
-    )
-    residual = (
-        (torch.randn_like(x) * scale).to(device="cuda") if params.add_residual else None
-    )
+    x = torch.randn(params.num_tokens, params.hidden_size, dtype=params.dtype, device="cuda") * scale
+    residual = (torch.randn_like(x) * scale).to(device="cuda") if params.add_residual else None
 
     timers = []
 

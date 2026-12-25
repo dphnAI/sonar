@@ -70,9 +70,7 @@ def test_sparse_mqa_only_backend_declares_no_dense_prefill():
     ],
     ids=["decode-only", "mixed-fresh", "mixed-continuation"],
 )
-def test_sm89_metadata_retains_wrapper_counts(
-    monkeypatch, query_lens, seq_lens, expected_counts
-):
+def test_sm89_metadata_retains_wrapper_counts(monkeypatch, query_lens, seq_lens, expected_counts):
     from sonar.v1.attention.backend import CommonAttentionMetadata
     from sonar.v1.attention.backends.mla import sm89_mla_sparse as sm89
 
@@ -161,13 +159,9 @@ def test_allocation_and_warmup_follow_addressing_mode(monkeypatch, layout, backe
         indexer=None,
     )
     layer._uses_flat_kv_cache = MethodType(MLAAttention._uses_flat_kv_cache, layer)
-    layer_config = customize_layer_config(
-        backend, MLAAttention.get_kv_cache_config(layer, config), "layer.0"
-    )
+    layer_config = customize_layer_config(backend, MLAAttention.get_kv_cache_config(layer, config), "layer.0")
     spec = layer_config.spec
-    indexer = SimpleNamespace(
-        cache_config=config.cache_config, head_dim=132, dtype=torch.uint8
-    )
+    indexer = SimpleNamespace(cache_config=config.cache_config, head_dim=132, dtype=torch.uint8)
     index_config = DeepseekV32IndexerCache.get_kv_cache_config(indexer, config)
     index_spec = index_config.spec
     assert index_spec.block_stride_alignment is None

@@ -43,15 +43,11 @@ def _ld_v4(address: Int64, *, loc=None, ip=None) -> tuple[Int32, ...]:
         loc=loc,
         ip=ip,
     )
-    return tuple(
-        Int32(llvm.extractvalue(T.i32(), out, [i], loc=loc, ip=ip)) for i in range(4)
-    )
+    return tuple(Int32(llvm.extractvalue(T.i32(), out, [i], loc=loc, ip=ip)) for i in range(4))
 
 
 @dsl_user_op
-def _st_v4(
-    address: Int64, a: Int32, b: Int32, c: Int32, d: Int32, *, loc=None, ip=None
-) -> None:
+def _st_v4(address: Int64, a: Int32, b: Int32, c: Int32, d: Int32, *, loc=None, ip=None) -> None:
     llvm.inline_asm(
         None,
         [
@@ -192,25 +188,18 @@ class DcpContextPushKernel(SonarCuTeDSLJitKernel["DcpContextPushKernel.CompileKe
             local_seq_len = cutlass.max(seq_len - rank + world - 1, 0) // world
             local_context_len = cutlass.max(context_len - rank + world - 1, 0) // world
             first_local = page * PAGE_TOKENS + local0
-            num_index = cutlass.max(
-                cutlass.min(local_seq_len - first_local, tokens_per_cta), 0
-            )
-            num_mla = cutlass.max(
-                cutlass.min(local_context_len - first_local, tokens_per_cta), 0
-            )
+            num_index = cutlass.max(cutlass.min(local_seq_len - first_local, tokens_per_cta), 0)
+            num_mla = cutlass.max(cutlass.min(local_context_len - first_local, tokens_per_cta), 0)
             if num_index > 0:
                 # Local page j holds global tokens [W * 64 * j, W * 64 * (j + 1)).
                 dst_page = Int64(dst_block_table[req, 0]) + Int64(world * page)
                 mla_dst = [Int64(dst_addrs[d]) for d in range(world)]
-                index_dst = [
-                    Int64(dst_addrs[d]) + dst_index_offset for d in range(world)
-                ]
+                index_dst = [Int64(dst_addrs[d]) + dst_index_offset for d in range(world)]
 
                 # MLA blocks may span several pages.
                 mla_src = (
                     mla_base
-                    + Int64(mla_block_table[req, page // mla_pages_per_block])
-                    * mla_block_stride
+                    + Int64(mla_block_table[req, page // mla_pages_per_block]) * mla_block_stride
                     + Int64((page % mla_pages_per_block) * mla_page)
                 )
                 copy_tokens(
@@ -224,10 +213,7 @@ class DcpContextPushKernel(SonarCuTeDSLJitKernel["DcpContextPushKernel.CompileKe
                     0,
                     mla_bytes,
                 )
-                index_src = (
-                    index_base
-                    + Int64(index_block_table[req, page]) * index_block_stride
-                )
+                index_src = index_base + Int64(index_block_table[req, page]) * index_block_stride
                 # Values, then scales (a static loop: not over a range).
                 for section, token_bytes in ((0, index_bytes), (scale_offset, 4)):
                     copy_tokens(
@@ -337,9 +323,7 @@ class DcpContextPushKernel(SonarCuTeDSLJitKernel["DcpContextPushKernel.CompileKe
         blocks of whole pages, indexer blocks of one page). `dst_addrs` holds
         every rank's workspace: MLA pages, then indexer pages at
         `dst_index_offset`."""
-        assert mla_cache.shape[1] % PAGE_TOKENS == 0 and index_cache.shape[1] == (
-            PAGE_TOKENS
-        )
+        assert mla_cache.shape[1] % PAGE_TOKENS == 0 and index_cache.shape[1] == (PAGE_TOKENS)
         for cache in (mla_cache, index_cache):
             assert cache.element_size() == 1 and cache.stride(1) == cache.shape[2]
         compile_key = self.CompileKey(

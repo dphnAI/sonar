@@ -97,9 +97,7 @@ def _dequant_unpack_kernel(
     )
 
 
-def quant_pack(
-    x: torch.Tensor, groups: int, rows_per_group: int, head_dim: int
-) -> torch.Tensor:
+def quant_pack(x: torch.Tensor, groups: int, rows_per_group: int, head_dim: int) -> torch.Tensor:
     """Quantize `x` `[num_rows, groups * cols]` per (row, head) into a packed
     `[groups, rows_per_group, row_bytes]` uint8 buffer: column group `g` of row
     `r` lands at `[g, r]`. Rows past `num_rows` are zero."""
@@ -108,9 +106,7 @@ def quant_pack(
     cols = width // groups
     assert cols % head_dim == 0 and head_dim % 4 == 0 and num_rows <= rows_per_group
     nbytes = row_bytes(cols, head_dim)
-    out = torch.empty(
-        (groups, rows_per_group, nbytes), dtype=torch.uint8, device=x.device
-    )
+    out = torch.empty((groups, rows_per_group, nbytes), dtype=torch.uint8, device=x.device)
     total_heads = width // head_dim
     grid = (rows_per_group, triton.cdiv(total_heads, _HEADS_PER_PROGRAM))
     fp8 = current_platform.fp8_dtype()

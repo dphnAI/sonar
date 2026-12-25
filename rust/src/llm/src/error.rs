@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
-use thiserror::Error;
 use sonar_engine_core_client::protocol::output::RequestError;
+use thiserror::Error;
 
 pub type Result<T> = std::result::Result<T, Error>;
 

@@ -109,9 +109,7 @@ def _lora_linear_impl(
         # the mapping also get the delta; their outputs are discarded, and BGMV
         # reads stale indices for them anyway.
         offset = 0
-        for lora_a, lora_b, slice_size in zip(
-            lora_a_weights, lora_b_weights, output_slices
-        ):
+        for lora_a, lora_b, slice_size in zip(lora_a_weights, lora_b_weights, output_slices):
             hidden = torch.mm(inputs, lora_a[slot, 0].t())
             if scaling != 1.0:
                 hidden.mul_(scaling)

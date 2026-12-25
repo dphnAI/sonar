@@ -7,8 +7,6 @@ import prometheus_client
 import pytest
 import torch
 
-from tests.conftest import SonarRunner, narrow_dummy_fp8_init
-from tests.utils import create_new_process_for_each_test
 from sonar.config import AttentionConfig, HiSparseConfig, KVTransferConfig
 from sonar.distributed.kv_transfer.kv_connector.v1.hisparse.connector import (
     HiSparseConnector,
@@ -25,6 +23,8 @@ from sonar.utils.gpu_sync_debug import gpu_sync_allowed
 from sonar.v1.core.sched.scheduler import Scheduler
 from sonar.v1.engine.core_client import InprocClient
 from sonar.v1.hisparse.coordinator import get_hisparse_coordinator
+from tests.conftest import SonarRunner, narrow_dummy_fp8_init
+from tests.utils import create_new_process_for_each_test
 
 MODEL = "deepseek-ai/DeepSeek-V3.2"
 

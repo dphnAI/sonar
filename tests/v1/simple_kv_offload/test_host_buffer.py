@@ -5,11 +5,11 @@ import sys
 
 import pytest
 
-from tests.utils import core_dumped_bytes
 from sonar.v1.simple_kv_offload.host_buffer import (
     alloc_host_buffer,
     parse_hugepage_size,
 )
+from tests.utils import core_dumped_bytes
 
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux mm APIs")
 

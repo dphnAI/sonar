@@ -16,9 +16,7 @@ import torch
 
 from sonar.platforms import current_platform
 
-pytestmark = pytest.mark.skipif(
-    not current_platform.is_rocm(), reason="ROCm-specific tests"
-)
+pytestmark = pytest.mark.skipif(not current_platform.is_rocm(), reason="ROCm-specific tests")
 
 HEADS, DIM, PAGE, TOPK = 32, 128, 64, 512
 MAX_MODEL_LEN = 1 << 16
@@ -132,9 +130,7 @@ def _run(monkeypatch, cache, split=None, tokens=None, cand=None, write=False):
         num_decode_tokens=0,
         num_prefills=len(REQUESTS),
         num_prefill_tokens=ROWS,
-        prefill=DeepseekV32IndexerPrefillMetadata(
-            chunks, shardq_gather_indices=indices, shardq_split=split
-        ),
+        prefill=DeepseekV32IndexerPrefillMetadata(chunks, shardq_gather_indices=indices, shardq_split=split),
     )
     context = SimpleNamespace(
         attn_metadata={PREFIX: metadata},

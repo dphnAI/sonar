@@ -6,11 +6,11 @@ import weakref
 import pytest
 from PIL import Image, ImageDraw
 
-from tests.utils import ROCM_ENGINE_KWARGS, SONAR_PATH
 from sonar import PoolingParams, ScoringRequestOutput
 from sonar.exceptions import SonarValidationError
 from sonar.multimodal.utils import encode_image_url, fetch_image
 from sonar.platforms import current_platform
+from tests.utils import ROCM_ENGINE_KWARGS, SONAR_PATH
 
 # =============================================================================
 # Constants

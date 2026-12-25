@@ -120,23 +120,17 @@ class MonoRunner:
             error = f"{type(why).__name__}: {why}"
         failed = _tp_agreed(error, self.cpu_group, npes)
         if failed:
-            raise RuntimeError(
-                "Mistral Large 4 specialized decode weight build failed: "
-                + "; ".join(failed)
-            )
+            raise RuntimeError("Mistral Large 4 specialized decode weight build failed: " + "; ".join(failed))
         # the KV scales are final once the weights are loaded: refuse at startup,
         # not on the first decode step
         failed = _tp_agreed(_kv_scale_refusal(self.moe), self.cpu_group, npes)
         if failed:
-            raise ValueError(
-                "Mistral Large 4 specialized decode unsupported: " + "; ".join(failed)
-            )
+            raise ValueError("Mistral Large 4 specialized decode unsupported: " + "; ".join(failed))
         repacked = sum(
             t.numel() * t.element_size()
             for lw in self.moe
             for name, t in lw.args.items()
-            if not name.startswith(("w_ug", "s_ug", "w_dn", "s_dn"))
-            or name.endswith("_sh")
+            if not name.startswith(("w_ug", "s_ug", "w_dn", "s_dn")) or name.endswith("_sh")
         )
         logger.info(
             "Mistral Large 4 specialized decode: %d layer launches (%s), rows %s, "
@@ -177,10 +171,7 @@ class MonoRunner:
         unit = math.lcm(64, page)
         index_max_seq = block_table_stride * page // unit * unit
         if index_max_seq < self.max_model_len:
-            raise ValueError(
-                f"block table covers {index_max_seq} < max_model_len "
-                f"{self.max_model_len}"
-            )
+            raise ValueError(f"block table covers {index_max_seq} < max_model_len {self.max_model_len}")
         build_kwargs = dict(
             heads=heads, npes=npes, topk=cfg.topk,
             launches_per_step=len(self.moe), index_max_seq=index_max_seq,
@@ -211,9 +202,7 @@ class MonoRunner:
                     self.indices_offset[rows] = scr["indices"]
                 for name, off in sym_l.items():
                     if name != "_bytes" and sym.setdefault(name, off) != off:
-                        raise ValueError(
-                            f"peer layouts disagree on {name} at {rows} rows"
-                        )
+                        raise ValueError(f"peer layouts disagree on {name} at {rows} rows")
                 sym_bytes = max(sym_bytes, sym_l["_bytes"])
         fault_offset = -(-sym_bytes // FAULT_WORD_BYTES) * FAULT_WORD_BYTES
         self.launch = {
@@ -232,29 +221,20 @@ class MonoRunner:
         # one rank-local scratch per kernel package (sized for the widest
         # step): mailboxes of different geometries never share bytes; the RoPE
         # package's holds the top-k the index-sharing layers read
-        self.scratch = {
-            key: torch.zeros(n, dtype=torch.uint8, device=dev)
-            for key, n in scratch_bytes.items()
-        }
+        self.scratch = {key: torch.zeros(n, dtype=torch.uint8, device=dev) for key, n in scratch_bytes.items()}
         self.peers = SymmetricPeerBuffer(
             fault_offset + FAULT_WORD_BYTES,
             rank=self.rank,
             npes=npes,
             group=self.cpu_group,
         )
-        self.fault_word = self.peers.storage[fault_offset : fault_offset + 4].view(
-            torch.int32
-        )
+        self.fault_word = self.peers.storage[fault_offset : fault_offset + 4].view(torch.int32)
         self.step = torch.zeros(1, dtype=torch.int32, device=dev)
-        self.x = [
-            torch.empty(self.max_rows, HIDDEN, dtype=torch.bfloat16, device=dev)
-            for _ in range(2)
-        ]
+        self.x = [torch.empty(self.max_rows, HIDDEN, dtype=torch.bfloat16, device=dev) for _ in range(2)]
         self.indptr = torch.zeros(self.max_rows + 1, dtype=torch.int32, device=dev)
         self.block_table_stride = block_table_stride
         logger.info(
-            "Mistral Large 4 specialized decode bound: page %d, index capacity %d, "
-            "%d launchers",
+            "Mistral Large 4 specialized decode bound: page %d, index capacity %d, %d launchers",
             page,
             index_max_seq,
             len(self.launch),
@@ -275,11 +255,7 @@ class MonoRunner:
         rows = positions.shape[0]
         assert rows in self.widths
         model = self.model
-        hidden = (
-            inputs_embeds
-            if inputs_embeds is not None
-            else model.embed_input_ids(input_ids)
-        )
+        hidden = inputs_embeds if inputs_embeds is not None else model.embed_input_ids(input_ids)
         log_positions = torch.log(positions.to(torch.float32) + 1)
         layer0 = model.layers[0]
         hidden, residual = layer0.input_norm(hidden, None)
@@ -289,9 +265,7 @@ class MonoRunner:
         aux_hidden_states: list[torch.Tensor] = []
         if 0 in taps:
             aux_hidden_states.append(residual.clone())
-        hidden, residual = layer0(
-            positions, hidden, residual, log_positions, model.rotary_emb
-        )
+        hidden, residual = layer0(positions, hidden, residual, log_positions, model.rotary_emb)
         if layer0.defer_allreduce:
             # the dense MLP left a TP-partial sum (its reduction is fused into
             # the next layer's input norm, which the kernels replace)

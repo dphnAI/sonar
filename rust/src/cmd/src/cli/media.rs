@@ -122,8 +122,11 @@ impl MediaArgs {
     pub fn media_access(&self) -> MediaAccess {
         MediaAccess {
             allowed_domains: self.allowed_media_domains.clone(),
-            allowed_local_media_path: self.allowed_local_media_path.as_ref()
-                .filter(|path| !path.as_os_str().is_empty()).cloned(),
+            allowed_local_media_path: self
+                .allowed_local_media_path
+                .as_ref()
+                .filter(|path| !path.as_os_str().is_empty())
+                .cloned(),
             fetch_max_retries: self.media_fetch_max_retries.map_or(0, |retries| retries.0),
         }
     }

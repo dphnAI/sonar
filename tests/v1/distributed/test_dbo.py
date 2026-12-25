@@ -10,9 +10,9 @@ correctly with the DeepSeek-V2-Lite model using GSM8K evaluation.
 import pytest
 import torch
 
-from tests.utils import RemoteOpenAIServer
 from sonar.platforms import current_platform
 from sonar.utils.import_utils import has_deep_ep
+from tests.utils import RemoteOpenAIServer
 
 # Detect Blackwell / B200 (compute capability 10.x)
 try:

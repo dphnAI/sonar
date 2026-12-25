@@ -208,9 +208,7 @@ class LlavaNextVideoMultiModalProcessor(BaseMultiModalProcessor[LlavaNextVideoPr
                 num_video_tokens = videos.get_feature_size(item_idx)
             else:
                 assert isinstance(videos, VideoProcessorItems)
-                pixel_values = out_mm_kwargs["video"][item_idx][
-                    "pixel_values_videos"
-                ].data
+                pixel_values = out_mm_kwargs["video"][item_idx]["pixel_values_videos"].data
                 assert isinstance(pixel_values, torch.Tensor)
                 num_video_tokens = self.info.get_num_video_tokens(
                     image_width=pixel_values.shape[-1],
@@ -336,9 +334,7 @@ class LlavaNextVideoForConditionalGeneration(
         )
 
         with self._mark_tower_model(sonar_config, "video"):
-            self.input_norm = build_mm_input_norm(
-                sonar_config.model_config, layout="bchw"
-            )
+            self.input_norm = build_mm_input_norm(sonar_config.model_config, layout="bchw")
             # Initialize the vision tower only up to the required feature layer
             self.vision_tower = init_vision_tower_for_llava(
                 config,

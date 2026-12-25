@@ -52,9 +52,7 @@ logger = init_logger(__name__)
 # Indexer key formats (fp8 or MXFP4): 16-byte aligned values, one 4-byte scale.
 INDEX_SCALE_BYTES = 4
 
-DcpShardQPlanner = Callable[
-    [CommonAttentionMetadata, ShardQSplit], "DcpShardQContext | None"
-]
+DcpShardQPlanner = Callable[[CommonAttentionMetadata, ShardQSplit], "DcpShardQContext | None"]
 
 
 def _token_bytes(spec: KVCacheSpec, mla_layer: "MLAAttention") -> tuple[int, int]:
@@ -73,10 +71,7 @@ def _token_bytes(spec: KVCacheSpec, mla_layer: "MLAAttention") -> tuple[int, int
 
 def workspace_pages(sonar_config: "SonarConfig") -> int:
     """Workspace pages: `max_model_len` tokens, each request rounded up."""
-    return (
-        cdiv(sonar_config.model_config.max_model_len, PAGE_TOKENS)
-        + sonar_config.scheduler_config.max_num_seqs
-    )
+    return cdiv(sonar_config.model_config.max_model_len, PAGE_TOKENS) + sonar_config.scheduler_config.max_num_seqs
 
 
 @dataclass
@@ -99,10 +94,7 @@ def _workspace(nbytes: int, device: torch.device) -> _Workspace:
         storage = symm_mem.empty(nbytes, dtype=torch.uint8, device=device)
         handle = symm_mem.rendezvous(storage, group.group_name)
         peer_ptrs = torch.tensor(
-            [
-                handle.get_buffer(peer, [nbytes], torch.uint8, 0).data_ptr()
-                for peer in range(group.size())
-            ],
+            [handle.get_buffer(peer, [nbytes], torch.uint8, 0).data_ptr() for peer in range(group.size())],
             dtype=torch.int64,
             device=storage.device,
         )
@@ -122,14 +114,10 @@ def reserve_dcp_shardq(mla_layer: "MLAAttention", device: torch.device) -> None:
     collectives allocate on first use."""
     global _dcp_path_warmed_up
     sonar_config = mla_layer._sonar_config
-    mla_bytes, index_bytes = _token_bytes(
-        mla_layer.get_kv_cache_config(sonar_config).spec, mla_layer
-    )
+    mla_bytes, index_bytes = _token_bytes(mla_layer.get_kv_cache_config(sonar_config).spec, mla_layer)
     if not mla_bytes:
         return
-    _workspace(
-        workspace_pages(sonar_config) * PAGE_TOKENS * (mla_bytes + index_bytes), device
-    )
+    _workspace(workspace_pages(sonar_config) * PAGE_TOKENS * (mla_bytes + index_bytes), device)
     dcp = mla_layer.dcp_manager
     assert dcp is not None
     if _dcp_path_warmed_up:
@@ -153,9 +141,7 @@ def reserve_dcp_shardq(mla_layer: "MLAAttention", device: torch.device) -> None:
         device=dcp.device,
     )
     lse = torch.zeros(output.shape[:2], dtype=torch.float32, device=dcp.device)
-    query_start_loc = torch.tensor(
-        [0, num_tokens], dtype=torch.int32, device=dcp.device
-    )
+    query_start_loc = torch.tensor([0, num_tokens], dtype=torch.int32, device=dcp.device)
     seq_lens = torch.ones(1, dtype=torch.int32, device=dcp.device)
     dcp.combine(output, lse, seq_lens=seq_lens, query_start_loc=query_start_loc)
     del query
@@ -261,9 +247,7 @@ class DcpShardQContext:
         assert buffer is not None
         # Peers may still read the previous layer from their workspaces.
         buffer.handle.barrier()
-        self.push(
-            mla_cache, mla_block_table, index_cache, index_block_table, buffer.peer_ptrs
-        )
+        self.push(mla_cache, mla_block_table, index_cache, index_block_table, buffer.peer_ptrs)
         buffer.handle.barrier()
         return index_view
 
@@ -319,12 +303,8 @@ def build_dcp_shardq_context(
     # compactly, each at its position; the query ranges are renumbered over
     # those tokens.
     local_start = int(split.num_tokens_per_rank[:rank].sum())
-    local_token_ids = split.token_ids[
-        local_start : local_start + int(split.num_tokens_per_rank[rank])
-    ]
-    gather_indices = np.concatenate(
-        (np.arange(num_decode_tokens), local_token_ids + num_decode_tokens)
-    )
+    local_token_ids = split.token_ids[local_start : local_start + int(split.num_tokens_per_rank[rank])]
+    gather_indices = np.concatenate((np.arange(num_decode_tokens), local_token_ids + num_decode_tokens))
     token_to_req = np.searchsorted(all_qsl[1:], gather_indices, side="right")
     positions = gather_indices + all_seq_lens[token_to_req] - all_qsl[token_to_req + 1]
     compact_qsl = np.searchsorted(gather_indices, all_qsl)
@@ -372,9 +352,7 @@ def build_dcp_shardq_context(
         num_decodes=num_decodes,
         num_decode_tokens=num_decode_tokens,
         seq_lens=seq_lens_gpu[num_decodes:],
-        query_start_loc=common_attn_metadata.query_start_loc[
-            num_decodes : num_reqs + 1
-        ],
+        query_start_loc=common_attn_metadata.query_start_loc[num_decodes : num_reqs + 1],
         max_local_pages=max_local_pages,
         block_table=block_table_gpu,
         slot_mapping=to_device(slot_mapping, torch.int64),
@@ -401,9 +379,7 @@ def make_dcp_shardq_planner(
 
     sonar_config = mla_layer._sonar_config
     world = get_dcp_group().world_size
-    DCP_CONTEXT_PUSH_KERNEL.register_warmup(
-        world=world, mla_token_bytes=mla_bytes, index_token_bytes=index_bytes
-    )
+    DCP_CONTEXT_PUSH_KERNEL.register_warmup(world=world, mla_token_bytes=mla_bytes, index_token_bytes=index_bytes)
     return partial(
         build_dcp_shardq_context,
         mla_token_bytes=mla_bytes,

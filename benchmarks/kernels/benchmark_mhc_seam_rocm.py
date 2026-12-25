@@ -58,9 +58,7 @@ def load_weights(args, hidden: int) -> dict[str, torch.Tensor]:
             fn=torch.randn(24, HC * hidden, device="cuda", generator=g) * 0.01,
             scale=torch.tensor([0.7, 1.3, 0.9], device="cuda"),
             base=torch.randn(24, device="cuda", generator=g) * 0.5,
-            norm=(1 + 0.2 * torch.randn(hidden, device="cuda", generator=g)).to(
-                torch.bfloat16
-            ),
+            norm=(1 + 0.2 * torch.randn(hidden, device="cuda", generator=g)).to(torch.bfloat16),
         )
     from safetensors import safe_open
 
@@ -266,9 +264,7 @@ def residual_in_bound(actual, expected, x) -> bool:
     if "sublayer_out" not in x:
         return torch.equal(actual, x["residual"])
     terms = x["post_layer_mix"] * x["sublayer_out"].float().abs().unsqueeze(1)
-    terms += torch.einsum(
-        "tij,tih->tjh", x["comb_res_mix"], x["residual"].float().abs()
-    )
+    terms += torch.einsum("tij,tih->tjh", x["comb_res_mix"], x["residual"].float().abs())
     a, b = actual.float(), expected.float()
     return bool(((a - b).abs() <= bf16_ulp(a, b) + 8 * 2**-24 * terms).all())
 
@@ -289,9 +285,7 @@ def measure(out, ref, x) -> dict:
             in_bound = residual_in_bound(actual, ref[i], x)
         else:
             atol, rtol = ATOL_RTOL[label]
-            close = torch.isclose(
-                actual.double(), ref[i].double(), rtol=rtol, atol=atol
-            )
+            close = torch.isclose(actual.double(), ref[i].double(), rtol=rtol, atol=atol)
             in_bound = bool(close.all())
         if not in_bound:
             outside.append(label)
@@ -368,12 +362,8 @@ def versions() -> dict:
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--tokens", type=int, nargs="+", default=DEFAULT_TOKENS)
-    parser.add_argument(
-        "--modes", nargs="+", default=["post", "no_post"], choices=["post", "no_post"]
-    )
-    parser.add_argument(
-        "--backends", nargs="+", default=list(BACKENDS), choices=list(BACKENDS)
-    )
+    parser.add_argument("--modes", nargs="+", default=["post", "no_post"], choices=["post", "no_post"])
+    parser.add_argument("--backends", nargs="+", default=list(BACKENDS), choices=list(BACKENDS))
     parser.add_argument("--hidden", type=int, default=5120)
     parser.add_argument("--checkpoint", help="DeepSeek-V4.1 checkpoint directory")
     parser.add_argument("--layer", type=int, default=30)
@@ -393,9 +383,7 @@ def main() -> None:
     rows = []
     for t_index, tokens in enumerate(args.tokens):
         for mode in args.modes:
-            backends = [
-                b for b in args.backends if b != "overlap_main" or mode == "post"
-            ]
+            backends = [b for b in args.backends if b != "overlap_main" or mode == "post"]
             if t_index % 2:
                 backends.reverse()
             count = math.ceil(ROTATE_BYTES / slot_bytes(tokens, args.hidden, mode))

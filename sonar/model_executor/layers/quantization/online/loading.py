@@ -41,9 +41,7 @@ def _load_quantized(layer: torch.nn.Module, name: str, *scale_names: str):
     return load_quantized
 
 
-def quantize_on_load(
-    layer: torch.nn.Module, name: str, quantize: Callable, *scale_names: str
-) -> None:
+def quantize_on_load(layer: torch.nn.Module, name: str, quantize: Callable, *scale_names: str) -> None:
     """Make quantized `layer.<name>` load high-precision tensors via `quantize`."""
     load = _load_quantized(layer, name, *scale_names)
 

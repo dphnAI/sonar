@@ -9,7 +9,6 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tests.v1.core.utils import full_layer, mamba_layer
 from sonar.config import CacheConfig
 from sonar.models.nemotron_shortcut.nvidia.gdp import gdp_state_dtype, gdp_state_shape
 from sonar.models.nemotron_shortcut.nvidia.model import (
@@ -28,6 +27,7 @@ from sonar.v1.kv_cache_interface import (
     get_kv_quant_mode,
 )
 from sonar.v1.worker.utils import customize_attention_spec
+from tests.v1.core.utils import full_layer, mamba_layer
 
 from ..utils import make_config
 

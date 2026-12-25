@@ -138,9 +138,7 @@ def routed_fp64(x, w13, w13_s, w2, w2_s, topk_ids, topk_w, inter) -> torch.Tenso
     return y.view(x.shape[0], TOPK, -1).sum(1)
 
 
-def shared_fp64(
-    x: torch.Tensor, w_gate_up: torch.Tensor, w_down: torch.Tensor
-) -> torch.Tensor:
+def shared_fp64(x: torch.Tensor, w_gate_up: torch.Tensor, w_down: torch.Tensor) -> torch.Tensor:
     """One TP rank's shared expert in float64: W_down swiglu(W_gate x, W_up x).
     w_gate_up: float64 [2 I, H] (gate rows, then up rows); w_down: [H, I]."""
     gu = x.double() @ w_gate_up.T

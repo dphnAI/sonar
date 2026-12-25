@@ -42,9 +42,7 @@ BASE_CFG = (SPLIT, 8, 1, 1, 0, 1, 0, 1, 0, 0, 0, 1)
 RA_CHECK = 1
 PUSH_MODE = 4  # unicast into the boundary exchange (4 column slices per row)
 RA_TAB_WORDS = 8
-O_PROJ_SMEM_BOUND = (
-    224 * 1024
-)  # router CTAs: max dynamic smem (W'' + W' slices, 224 KB carveout)
+O_PROJ_SMEM_BOUND = 224 * 1024  # router CTAs: max dynamic smem (W'' + W' slices, 224 KB carveout)
 
 
 def grid_ctas(n_out: int = H, split: int = SPLIT, ra: int = NR) -> int:
@@ -88,38 +86,20 @@ class OProjRouterStage:
         blobs: tuple[torch.Tensor, torch.Tensor] | None = None,
     ):
         if rows not in (1, 2, 4, 8):
-            raise ValueError(
-                f"OProjRouterStage: rows {rows} must be 1, 2, 4 or 8 (router CTA row "
-                "passes)"
-            )
+            raise ValueError(f"OProjRouterStage: rows {rows} must be 1, 2, 4 or 8 (router CTA row passes)")
         if transport.world != WORLD:
             raise ValueError(f"OProjRouterStage: world {transport.world}, need {WORLD}")
         if o_weight.shape != (H, KO) or o_weight.dtype != torch.float8_e4m3fn:
-            raise ValueError(
-                f"o_weight must be e4m3 [{H}, {KO}], got {o_weight.dtype} "
-                f"{tuple(o_weight.shape)}"
-            )
-        if (
-            residual_mid.dtype != torch.bfloat16
-            or residual_mid.shape[-1] != H
-            or not residual_mid.is_contiguous()
-        ):
+            raise ValueError(f"o_weight must be e4m3 [{H}, {KO}], got {o_weight.dtype} {tuple(o_weight.shape)}")
+        if residual_mid.dtype != torch.bfloat16 or residual_mid.shape[-1] != H or not residual_mid.is_contiguous():
             raise ValueError("residual_mid must be contiguous bf16 [rows, 6144]")
-        if (
-            xq.dtype != torch.float8_e4m3fn
-            or tuple(xq.shape) != (rows, KO)
-            or not xq.is_contiguous()
-        ):
+        if xq.dtype != torch.float8_e4m3fn or tuple(xq.shape) != (rows, KO) or not xq.is_contiguous():
             raise ValueError(f"xq must be contiguous e4m3 [{rows}, {KO}]")
         if xq.data_ptr() % 16 or xsf.numel() < 128 * (KO // 32):
-            raise ValueError(
-                "xq must be 16-byte aligned and xsf hold 128 x 64 swizzled scale bytes"
-            )
+            raise ValueError("xq must be 16-byte aligned and xsf hold 128 x 64 swizzled scale bytes")
         # the router CTAs size the rx parity half by the exchange bucket
         if rx.maxt != bucket(rows):
-            raise ValueError(
-                f"rx slot maxt {rx.maxt} != exchange bucket {bucket(rows)}"
-            )
+            raise ValueError(f"rx slot maxt {rx.maxt} != exchange bucket {bucket(rows)}")
         self.transport, self.rx, self.rows = transport, rx, rows
         self.rank = transport.rank
         dev = xq.device
@@ -128,9 +108,7 @@ class OProjRouterStage:
         self.residual, self.xq, self.xsf = residual_mid, xq, xsf
         if blobs is None:
             sf = hw.unswizzle_128x4(self.ws_scale, H, KO // 32)
-            a, r, _, _ = hw.blobs(
-                router_weight, post_norm_weight, self.w, sf, self.rank, WORLD
-            )
+            a, r, _, _ = hw.blobs(router_weight, post_norm_weight, self.w, sf, self.rank, WORLD)
         else:
             # Integration: the blobs depend only on the layer's weights and the rank, so
             # the stages of one layer (one per row count) share them (``hw.blobs`` folds
@@ -181,8 +159,7 @@ class OProjRouterStage:
         spec = _arch.device_spec()
         if spec.smem_per_block_opt_in < O_PROJ_SMEM_BOUND:
             raise _arch.ResidencyError(
-                f"o_proj: needs up to 224 KB dynamic smem per CTA, {spec.name} allows "
-                f"{spec.smem_per_block_opt_in}"
+                f"o_proj: needs up to 224 KB dynamic smem per CTA, {spec.name} allows {spec.smem_per_block_opt_in}"
             )
         gemv.compile_call(
             self.xq,
@@ -204,9 +181,7 @@ class OProjRouterStage:
             self.xq.data_ptr(),
             self.xsf.data_ptr(),
         ) != self._ptrs:
-            raise RuntimeError(
-                "OProjRouterStage: residual / xq / xsf moved after the build"
-            )
+            raise RuntimeError("OProjRouterStage: residual / xq / xsf moved after the build")
         y = gemv.m3_mx_gemv(
             self.xq,
             self.xsf,
@@ -219,9 +194,7 @@ class OProjRouterStage:
             out=self.y,
         )
         if y is None:
-            raise RuntimeError(
-                f"o_proj GEMV declined (uncompiled key {gemv.last_uncompiled})"
-            )
+            raise RuntimeError(f"o_proj GEMV declined (uncompiled key {gemv.last_uncompiled})")
 
 
 __all__ = ["OProjRouterStage", "grid_ctas"]

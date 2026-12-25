@@ -150,9 +150,9 @@ pub(super) fn is_address_item(item: &MmKwargsItem) -> bool {
 #[cfg(test)]
 pub(super) mod tests {
     use llm_multimodal::{FrameSampling, MediaContentPart, TransparencyPolicy, hasher};
-    use thiserror_ext::AsReport as _;
     use sonar_engine_core_client::protocol::dtype::ModelDtype;
     use sonar_engine_core_client::protocol::multimodal::{MmFeatures, MmKwargValue, MmKwargsItem};
+    use thiserror_ext::AsReport as _;
 
     use super::super::tests::{
         QWEN3_IMAGE_PAD_ID, kimi_k3_info, muse_spark_info, nemotron_omni_info, qwen3_vl_info,

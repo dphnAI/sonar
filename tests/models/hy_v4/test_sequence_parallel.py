@@ -5,11 +5,11 @@ from functools import partial
 
 import pytest
 
-from tests.models.utils import check_logprobs_close
 from sonar import SamplingParams
 from sonar.outputs import CompletionOutput
 from sonar.platforms import current_platform
 from sonar.transformers_utils.configs.hy_v4 import HYV4Config
+from tests.models.utils import check_logprobs_close
 
 
 def _keep_ihc_rows_replicated(worker):

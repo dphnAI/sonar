@@ -19,9 +19,7 @@ from sonar.models.deepseek_v41.sm120 import quant_config as sm120
 
 @pytest.fixture
 def rocm(monkeypatch):
-    monkeypatch.setattr(
-        quant_config, "current_platform", SimpleNamespace(is_cuda=lambda: False)
-    )
+    monkeypatch.setattr(quant_config, "current_platform", SimpleNamespace(is_cuda=lambda: False))
 
     def fail(*args, **kwargs):
         raise AssertionError("the NVIDIA quantization choices ran on ROCm")
@@ -47,9 +45,7 @@ def test_rocm_keeps_the_stock_expert_method(rocm, monkeypatch):
 
 
 def test_cuda_asks_the_nvidia_module(monkeypatch):
-    monkeypatch.setattr(
-        quant_config, "current_platform", SimpleNamespace(is_cuda=lambda: True)
-    )
+    monkeypatch.setattr(quant_config, "current_platform", SimpleNamespace(is_cuda=lambda: True))
     monkeypatch.setattr(quantization, "mxfp8_linear_method_cls", lambda: "linear")
     monkeypatch.setattr(quantization, "mxfp4_moe_method", lambda moe: ("experts", moe))
     assert quant_config._mxfp8_linear_method_cls() == "linear"

@@ -28,8 +28,7 @@ KDA = "language_model.model.layers.0.self_attn"
 # As in zai-org/GLM-5.3-Flash's config.json.
 NOT_CONVERTED = [
     f"model.layers.0.self_attn.{name}"
-    for name in ("q_proj", "k_proj", "v_proj", "b_proj", "f_a_proj", "g_a_proj")
-    + ("o_proj",)
+    for name in ("q_proj", "k_proj", "v_proj", "b_proj", "f_a_proj", "g_a_proj") + ("o_proj",)
 ]
 
 
@@ -47,9 +46,7 @@ NOT_CONVERTED = [
     ],
     ids=["o_proj", "fused-in_proj", "o_proj+online", "shared-expert"],
 )
-def test_fp8_checkpoint_keeps_kda_projections_bf16(
-    default_sonar_config, dist_init, prefix, online, method_cls
-):
+def test_fp8_checkpoint_keeps_kda_projections_bf16(default_sonar_config, dist_init, prefix, online, method_cls):
     default_sonar_config.model_config = ModelConfig(dtype="bfloat16")
     quant_config = Fp8Config.from_config(
         {

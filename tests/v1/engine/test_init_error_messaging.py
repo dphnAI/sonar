@@ -4,9 +4,9 @@
 import pytest
 import torch
 
-from tests.v1.core.utils import full_layer, get_kv_cache_configs
 from sonar.config import CacheConfig, ModelConfig, SonarConfig
 from sonar.v1.kv_cache_interface import AttentionSpec
+from tests.v1.core.utils import full_layer, get_kv_cache_configs
 
 
 def _make_config(
@@ -28,13 +28,7 @@ def _make_config(
 
 def test_kv_cache_oom_no_memory():
     config = _make_config(enable_extensible_kv_cache=False)
-    spec = {
-        "layer_0": full_layer(
-            AttentionSpec(
-                block_size=16, num_kv_heads=8, head_size=128, dtype=torch.float16
-            )
-        )
-    }
+    spec = {"layer_0": full_layer(AttentionSpec(block_size=16, num_kv_heads=8, head_size=128, dtype=torch.float16))}
 
     with pytest.raises(ValueError, match="No available memory for the cache blocks"):
         get_kv_cache_configs(config, [spec], [0])
@@ -45,9 +39,7 @@ def test_kv_cache_oom_insufficient_memory():
         enable_extensible_kv_cache=True,
         gpu_memory_utilization=0.9,
     )
-    attn_spec = AttentionSpec(
-        block_size=16, num_kv_heads=8, head_size=128, dtype=torch.float16
-    )
+    attn_spec = AttentionSpec(block_size=16, num_kv_heads=8, head_size=128, dtype=torch.float16)
     spec = {"layer_0": full_layer(attn_spec)}
 
     # An explicit utilization below 1.0, not the device, limits the cache.

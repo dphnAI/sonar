@@ -79,8 +79,8 @@ from sonar.config.cache import (
     KVOffloadingBackend,
     MambaDType,
     MambaSpecStateLayout,
-    PrefixCacheEviction,
     MambaSSMDType,
+    PrefixCacheEviction,
     PrefixCachingHashAlgo,
 )
 from sonar.config.device import Device

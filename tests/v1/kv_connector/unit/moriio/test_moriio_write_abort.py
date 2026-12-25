@@ -43,9 +43,7 @@ def _setup(*, mamba=False, empty=False):
     wrapper.local_memory_registered = True
     wrapper.moriio_engine = SimpleNamespace(allocate_transfer_uid=lambda: 1)
     vars(wrapper).update(
-        send_notify=lambda tid, host, port, message_type, **kw: notifications.append(
-            (tid, message_type)
-        )
+        send_notify=lambda tid, host, port, message_type, **kw: notifications.append((tid, message_type))
     )
 
     def submit(*args):
@@ -158,9 +156,7 @@ def test_empty_plan_does_not_close_submission_gate(monkeypatch):
     consumer = MoRIIOWrapper()
     monkeypatch.setattr(moriio_engine, "get_role", lambda: ROLE.CONSUMER)
     for kind in ["write_failed", "write_failed", "write_done"]:
-        consumer._handle_message(
-            msgpack.dumps({"type": kind, "transfer_id": "transfer"})
-        )
+        consumer._handle_message(msgpack.dumps({"type": kind, "transfer_id": "transfer"}))
     assert consumer.pop_failed_write_req_ids() == {"transfer"}
     assert not consumer.pop_failed_write_req_ids()
     assert not consumer.pop_finished_write_req_ids()
@@ -184,18 +180,13 @@ def test_abort_and_first_submit_have_one_winner(submit_wins, mamba):
         future = executor.submit(_run, h)
         try:
             assert reached.wait(5)
-            assert (
-                h.writer.abort_before_write(h.task.request_id, h.meta)
-                is not submit_wins
-            )
+            assert h.writer.abort_before_write(h.task.request_id, h.meta) is not submit_wins
         finally:
             resume.set()
         future.result(timeout=5)
     h.writer.seal_pending_transfers()
     assert len(h.attempts) == int(submit_wins)
-    assert h.notifications == [
-        ("transfer", "write_done" if submit_wins else "write_failed")
-    ]
+    assert h.notifications == [("transfer", "write_done" if submit_wins else "write_failed")]
     assert _acks(h) == ["transfer"]
 
 
@@ -251,9 +242,7 @@ def test_possible_submit_failure_releases_source_only(later_layer):
     assert _acks(h) == ["transfer"]
 
 
-@pytest.mark.parametrize(
-    ("allocated", "missing_peer_fields"), [(False, False), (False, True), (True, False)]
-)
+@pytest.mark.parametrize(("allocated", "missing_peer_fields"), [(False, False), (False, True), (True, False)])
 def test_abort_before_alloc_uses_configured_peer_pods(allocated, missing_peer_fields):
     config = create_sonar_config(role="kv_producer")
     config.parallel_config.tensor_parallel_size = 2
@@ -287,9 +276,7 @@ def test_abort_before_alloc_uses_configured_peer_pods(allocated, missing_peer_fi
     assert len(routed) == 16
     finished, _ = h.worker.get_finished()
     assert finished == {request.request_id}
-    scheduler.update_from_output(
-        step, create_model_runner_output([], finished_sending=finished)
-    )
+    scheduler.update_from_output(step, create_model_runner_output([], finished_sending=finished))
     assert request.request_id not in scheduler.requests
     assert pool.get_num_free_blocks() == free_before
     assert _acks(h) == []  # The one source ACK was consumed.

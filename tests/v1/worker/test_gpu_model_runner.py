@@ -356,8 +356,8 @@ def test_packed_hybrid_block_size_hook_sets_the_block_size(monkeypatch, enable_p
     size update must ask the model and use its answer without padding any Mamba
     page. If the call is dropped, such models start with a different KV cache
     layout and no error."""
-    from tests.v1.attention.utils import create_sonar_config
     from sonar.model_executor.models import ModelRegistry
+    from tests.v1.attention.utils import create_sonar_config
 
     # Qwen3.5-0.8B is hybrid; give its class a hook that records each call.
     sonar_config = create_sonar_config(model_name="Qwen/Qwen3.5-0.8B")

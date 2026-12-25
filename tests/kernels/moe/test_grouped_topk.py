@@ -33,9 +33,7 @@ from sonar.utils.torch_utils import set_random_seed
 @pytest.mark.parametrize("skip_env", ["0", "1"])
 @pytest.mark.parametrize("skip_padding", [False, True])
 @pytest.mark.parametrize("use_fused", [False, True])
-def test_grouped_topk_masks_padding(
-    skip_env: str, skip_padding: bool, use_fused: bool, monkeypatch
-):
+def test_grouped_topk_masks_padding(skip_env: str, skip_padding: bool, use_fused: bool, monkeypatch):
     """Grouped top-k gives padding rows expert id -1 whenever
     SONAR_MOE_SKIP_PADDING is on, like fused top-k; on ROCm AITER only when the
     model opts in."""
@@ -61,9 +59,7 @@ def test_grouped_topk_masks_padding(
     ids, order = topk_ids[0].sort()
     baseline_ids_sorted, baseline_order = baseline_ids[0].sort()
     assert torch.equal(ids, baseline_ids_sorted)
-    torch.testing.assert_close(
-        topk_weights[0][order], baseline_weights[0][baseline_order]
-    )
+    torch.testing.assert_close(topk_weights[0][order], baseline_weights[0][baseline_order])
     masks = skip_padding or not rocm_aiter_ops.is_fused_moe_enabled()
     assert router.masks_padding is masks
     if masks and skip_env == "1":
@@ -79,9 +75,7 @@ def test_grouped_topk_masks_padding(
     reason="This test is skipped on non-CUDA/ROCm platform.",
 )
 @pytest.mark.parametrize("use_fused", [False, True])
-def test_grouped_topk_skips_mask_for_rows_gathered_before_routing(
-    use_fused: bool, monkeypatch
-):
+def test_grouped_topk_skips_mask_for_rows_gathered_before_routing(use_fused: bool, monkeypatch):
     """Under naive DP dispatch the router sees every rank's rows, which the
     local padding mask does not describe; route them all instead of failing
     the kernel's mask size check."""
@@ -105,9 +99,7 @@ def test_grouped_topk_skips_mask_for_rows_gathered_before_routing(
     assert torch.all(topk_ids >= 0)
 
 
-@pytest.mark.skipif(
-    not current_platform.is_cuda(), reason="This test is skipped on non-CUDA platform."
-)
+@pytest.mark.skipif(not current_platform.is_cuda(), reason="This test is skipped on non-CUDA platform.")
 @pytest.mark.parametrize(
     "num_experts,num_groups,topk_group,topk",
     [(128, 1, 1, 8), (896, 1, 1, 16), (256, 8, 4, 8), (512, 8, 4, 8)],

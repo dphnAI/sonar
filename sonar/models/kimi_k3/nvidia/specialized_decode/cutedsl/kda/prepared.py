@@ -45,9 +45,7 @@ SPEC_SCHEDULE = {
 # projection -> core -> o-projection and all-reduce). Default off; other shapes keep the
 # table above.
 if envs.SONAR_KIMI_K3_LOW_LATENCY_DECODE:
-    SPEC_SCHEDULE[12] = (
-        "1:1.8.2.8,2-3:1.8.3.8,4-5:1.8.2.4,6-9:1.8.3.4,10-12:1.8.2.2,13-16:1.8.3.2"
-    )
+    SPEC_SCHEDULE[12] = "1:1.8.2.8,2-3:1.8.3.8,4-5:1.8.2.4,6-9:1.8.3.4,10-12:1.8.2.2,13-16:1.8.3.2"
 
 
 # (request, head) items from which KdaWide (a whole head per CTA, two CTAs per SM)

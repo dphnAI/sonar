@@ -211,9 +211,7 @@ def test_minicpmv4_6_image_budget_covers_largest_image(
     processor = MULTIMODAL_REGISTRY.create_processor(ctx.model_config)
     info = processor.info
     assert isinstance(info, MiniCPMV4_6ProcessingInfo)
-    max_tokens = info.get_mm_max_tokens_per_item(
-        seq_len=ctx.model_config.max_model_len, mm_counts={"image": 1}
-    )
+    max_tokens = info.get_mm_max_tokens_per_item(seq_len=ctx.model_config.max_model_len, mm_counts={"image": 1})
     assert max_tokens is not None
     budget = max_tokens["image"]
     dummy = processor.get_dummy_mm_inputs({"image": 1})
@@ -285,13 +283,9 @@ def test_minicpmv4_6_video_profile_covers_largest_scheduled_video(
 
     profiled = _profiled_patches(budget)
 
-    assert budget.mm_max_toks_per_item["video"] == _num_video_embeds(
-        processor, _video_item(16, 1265, 1112)
-    )
+    assert budget.mm_max_toks_per_item["video"] == _num_video_embeds(processor, _video_item(16, 1265, 1112))
     assert budget.get_encoder_budget() == encoder_budget
-    thin_frames = encoder_budget // _num_video_embeds(
-        processor, _video_item(1, 7566, 266)
-    )
+    thin_frames = encoder_budget // _num_video_embeds(processor, _video_item(1, 7566, 266))
     for frames, width, height in ((16, 1265, 1112), (thin_frames, 7566, 266)):
         video = _process_video(processor, _video_item(frames, width, height))
         num_embeds = sum(p.get_num_embeds() for p in video["mm_placeholders"]["video"])
@@ -315,9 +309,7 @@ def test_minicpmv4_6_image_dummy_keeps_most_padded_shape_per_token_count():
         hf_processor_mm_kwargs={},
     )
 
-    assert processed["mm_placeholders"]["image"][0].get_num_embeds() <= (
-        info.get_max_image_tokens()
-    )
+    assert processed["mm_placeholders"]["image"][0].get_num_embeds() <= (info.get_max_image_tokens())
     assert _padded_patches(dummy, "image") >= _padded_patches(processed, "image")
 
 
@@ -389,9 +381,7 @@ def test_minicpmv4_6_profile_covers_thin_image_batch_with_4x_video(num_images):
     for color in range(num_images):
         processed = processor(
             info.image_pattern,
-            mm_items=info.parse_mm_data(
-                {"image": [Image.new("RGB", (20000, 100), (color, 0, 0))]}
-            ),
+            mm_items=info.parse_mm_data({"image": [Image.new("RGB", (20000, 100), (color, 0, 0))]}),
             hf_processor_mm_kwargs={},
         )
         images.append(("image", processed["mm_kwargs"]["image"][0]))
@@ -504,9 +494,7 @@ def test_minicpmv4_6_dummy_covers_inputs_within_size_hint(
     processor = MULTIMODAL_REGISTRY.create_processor(ctx.model_config)
     info = processor.info
     assert isinstance(info, MiniCPMV4_6ProcessingInfo)
-    max_tokens = info.get_mm_max_tokens_per_item(
-        seq_len=ctx.model_config.max_model_len, mm_counts={modality: 1}
-    )
+    max_tokens = info.get_mm_max_tokens_per_item(seq_len=ctx.model_config.max_model_len, mm_counts={modality: 1})
     assert max_tokens is not None
     dummy = processor.get_dummy_mm_inputs({modality: 1})
     dummy_embeds = sum(p.get_num_embeds() for p in dummy["mm_placeholders"][modality])
@@ -588,9 +576,7 @@ def test_minicpmv4_6_budget_follows_configured_kwargs(
     info = processor.info
     assert isinstance(info, MiniCPMV4_6ProcessingInfo)
     seq_len = ctx.model_config.max_model_len
-    max_tokens = info.get_mm_max_tokens_per_item(
-        seq_len=seq_len, mm_counts={modality: 1}
-    )
+    max_tokens = info.get_mm_max_tokens_per_item(seq_len=seq_len, mm_counts={modality: 1})
     assert max_tokens is not None
     budget = max_tokens[modality]
     dummy = processor.get_dummy_mm_inputs({modality: 1})
@@ -698,9 +684,7 @@ def test_minicpmv4_6_dummy_follows_size_hint(
     ("max_model_len", "previous_budget"),
     [(6400, 5832), (8192, 7776), (10000, 9720), (11520, 10368)],
 )
-def test_minicpmv4_6_video_budget_fills_short_context(
-    max_model_len: int, previous_budget: int
-):
+def test_minicpmv4_6_video_budget_fills_short_context(max_model_len: int, previous_budget: int):
     ctx = build_model_context(
         "openbmb/MiniCPM-V-4_6",
         model_config_kwargs={"max_model_len": max_model_len},

@@ -139,9 +139,7 @@ class DeepseekV41AmpereAttention(DeepseekV4Attention):
         """No padding: the kernel takes any head count."""
         return num_heads
 
-    def _indexer_cls(
-        self, k_cache: DeepseekV4IndexerCache | None
-    ) -> type[DeepseekV4Indexer]:
+    def _indexer_cls(self, k_cache: DeepseekV4IndexerCache | None) -> type[DeepseekV4Indexer]:
         """The indexer with SM80 query quantization and logits."""
         return AmpereIndexer
 
@@ -185,13 +183,9 @@ class DeepseekV41AmpereAttention(DeepseekV4Attention):
             # Profile run: no metadata and nothing to read.
             output.zero_()
             return
-        swa_metadata = cast(
-            "DeepseekSparseSWAMetadata", attn_metadata[self.swa_cache_layer.prefix]
-        )
+        swa_metadata = cast("DeepseekSparseSWAMetadata", attn_metadata[self.swa_cache_layer.prefix])
         compressed_metadata = (
-            cast(
-                DeepseekV4FlashMLAMetadata, attn_metadata[self.compressed_cache_prefix]
-            )
+            cast(DeepseekV4FlashMLAMetadata, attn_metadata[self.compressed_cache_prefix])
             if self.compressed_cache_prefix is not None
             else None
         )
@@ -228,14 +222,12 @@ class DeepseekV41AmpereAttention(DeepseekV4Attention):
                 assert self.topk_indices_buffer is not None
                 assert swa_metadata.token_to_req_indices is not None
                 assert swa_metadata.is_valid_token is not None
-                compressed_indices, compressed_lens = (
-                    compute_global_topk_indices_and_lens(
-                        self.topk_indices_buffer[rows],
-                        swa_metadata.token_to_req_indices[rows],
-                        compressed_metadata.block_table,
-                        compressed_metadata.block_size // self.compress_ratio,
-                        swa_metadata.is_valid_token[rows],
-                    )
+                compressed_indices, compressed_lens = compute_global_topk_indices_and_lens(
+                    self.topk_indices_buffer[rows],
+                    swa_metadata.token_to_req_indices[rows],
+                    compressed_metadata.block_table,
+                    compressed_metadata.block_size // self.compress_ratio,
+                    swa_metadata.is_valid_token[rows],
                 )
                 compressed_cache = self._compressed_kv_cache()
             sparse_mla(

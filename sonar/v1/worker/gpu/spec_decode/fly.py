@@ -11,9 +11,7 @@ import math
 import torch
 
 
-def compute_fly_entropy(
-    values: torch.Tensor, entropy_top_k: int, *, from_logits: bool = False
-) -> torch.Tensor:
+def compute_fly_entropy(values: torch.Tensor, entropy_top_k: int, *, from_logits: bool = False) -> torch.Tensor:
     """Normalized top-k entropy in `[0, 1]`.
 
     Takes the largest `k` target scores, renormalizes them into a

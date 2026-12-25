@@ -337,9 +337,7 @@ def _loaded_act_pre_scales(layer: torch.nn.Module) -> list[torch.Tensor] | None:
     elif set(scales) == {None}:
         ordered = [scales[None]]
     else:
-        raise ValueError(
-            f"act_pre_scale was loaded for shards {list(scales)} of {shard_ids}"
-        )
+        raise ValueError(f"act_pre_scale was loaded for shards {list(scales)} of {shard_ids}")
     if all(torch.equal(ordered[0], scale) for scale in ordered[1:]):
         ordered = ordered[:1]
     input_size = layer.input_size_per_partition
@@ -391,18 +389,11 @@ class TorchAOLinearMethod(LinearMethodBase):
             requires_grad=False,
         )
         if self.quant_config.is_checkpoint_torchao_serialized:
-            weight = torchao_quantize_param_data(
-                weight, self.quant_config.torchao_config
-            )
-            if (
-                getattr(weight, "act_pre_scale", None) is not None
-                and "weight_loader" in extra_weight_attrs
-            ):
+            weight = torchao_quantize_param_data(weight, self.quant_config.torchao_config)
+            if getattr(weight, "act_pre_scale", None) is not None and "weight_loader" in extra_weight_attrs:
                 weight.act_pre_scale = None
                 layer.torchao_act_pre_scales = {}
-                extra_weight_attrs["weight_loader"] = _take_act_pre_scales(
-                    layer, extra_weight_attrs["weight_loader"]
-                )
+                extra_weight_attrs["weight_loader"] = _take_act_pre_scales(layer, extra_weight_attrs["weight_loader"])
 
         set_weight_attrs(weight, {"input_dim": 1, "output_dim": 0})
 
@@ -454,9 +445,7 @@ class TorchAOLinearMethod(LinearMethodBase):
 
             _restore_weight_attrs(layer.weight, recorded_weight_attr)
             if act_pre_scales is not None:
-                layer.torchao_shards = [
-                    (act_pre_scales[0].to(layer.weight.device), layer.weight)
-                ]
+                layer.torchao_shards = [(act_pre_scales[0].to(layer.weight.device), layer.weight)]
             return
 
         # online quantize the weight if the checkpoint is not already

@@ -76,9 +76,7 @@ class OnlineRequantizationMixin:
         existing_parameter_names = set(layer._parameters)
         # Schemes may select kernels in `create_weights`: skip them for sources.
         with skip_checkpoint_backend_selection():
-            self.requantization_source.create_weights(
-                layer, *weight_args, **extra_weight_attrs
-            )
+            self.requantization_source.create_weights(layer, *weight_args, **extra_weight_attrs)
         self.requantization_source_parameters = {
             name: parameter
             for name, parameter in layer._parameters.items()
@@ -102,8 +100,6 @@ class OnlineRequantizationMixin:
         for name in self.requantization_source_parameters:
             # Materialization re-creates the parameter, keeping its attributes.
             parameter = layer._parameters.get(name)
-            if parameter is not None and getattr(
-                parameter, "requantization_source", False
-            ):
+            if parameter is not None and getattr(parameter, "requantization_source", False):
                 delattr(layer, name)
         self.requantization_source_parameters.clear()

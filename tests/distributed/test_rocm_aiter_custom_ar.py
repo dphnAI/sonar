@@ -226,9 +226,7 @@ def test_rocm_aiter_custom_allreduce_skips_copy_with_expandable_segments(
 
 def _get_aiter_ag_rs_comm():
     device_communicator = cuda_communicator(get_dp_group())
-    assert device_communicator.use_aiter_ag_rs, (
-        "AITER custom AG/RS was not enabled on the DP group."
-    )
+    assert device_communicator.use_aiter_ag_rs, "AITER custom AG/RS was not enabled on the DP group."
     aiter_comm = device_communicator.aiter_ar_comm
     assert aiter_comm is not None, "AITER custom AG/RS was not initialized."
     assert not aiter_comm.disabled, "AITER custom AG/RS is disabled."

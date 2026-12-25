@@ -17,10 +17,10 @@ use futures::{Stream, StreamExt as _, pin_mut};
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Value;
+use sonar_chat::{ChatContent, ChatContentPart};
 use thiserror_ext::AsReport;
 use tracing::trace;
 use uuid::Uuid;
-use sonar_chat::{ChatContent, ChatContentPart};
 
 use crate::error::{ApiError, bail_invalid_request};
 

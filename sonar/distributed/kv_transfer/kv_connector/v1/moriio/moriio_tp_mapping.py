@@ -241,22 +241,13 @@ def validate_peer_dcp_layout(
     if peer_dcp_size is None:
         return
     if peer_dcp_size == local_dcp_size:
-        if (
-            local_dcp_size > 1
-            and peer_interleave_size is not None
-            and peer_interleave_size != local_interleave_size
-        ):
+        if local_dcp_size > 1 and peer_interleave_size is not None and peer_interleave_size != local_interleave_size:
             raise ValueError(
                 "MoRIIO needs the same --cp-kv-cache-interleave-size on both "
                 f"instances with decode_context_parallel_size={local_dcp_size}: "
                 f"{local_interleave_size} here, {peer_interleave_size} on the peer"
             )
-        if (
-            local_dcp_size > 1
-            and tp_size is not None
-            and peer_tp_size is not None
-            and tp_size != peer_tp_size
-        ):
+        if local_dcp_size > 1 and tp_size is not None and peer_tp_size is not None and tp_size != peer_tp_size:
             raise ValueError(
                 "MoRIIO needs the same tensor_parallel_size on both instances "
                 f"with decode_context_parallel_size={local_dcp_size}: {tp_size} "
@@ -316,9 +307,7 @@ def dcp_write_runs(
     A rank that holds none of them (a prompt shorter than `dcp_size` runs)
     gets empty runs and must still be sent write_done.
     """
-    runs = np.arange(
-        dcp_rank, len(local_block_ids) * block_size // interleave_size, dcp_size
-    )
+    runs = np.arange(dcp_rank, len(local_block_ids) * block_size // interleave_size, dcp_size)
     tokens = runs * interleave_size
     positions = runs // dcp_size * interleave_size
     needed = cdiv(len(runs) * interleave_size, block_size)

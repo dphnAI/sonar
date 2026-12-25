@@ -70,11 +70,7 @@ def layout(
         ("kv_a", samples * (config.kv_lora + config.pe_dim) * pair_bytes),
         (
             "gate",
-            (
-                samples * heads * config.v_dim * pair_bytes
-                if config.attention_output_gate
-                else 0
-            ),
+            (samples * heads * config.v_dim * pair_bytes if config.attention_output_gate else 0),
         ),
         ("kvnew", samples * config.kv_lora * pair_bytes),
         ("penew", samples * config.pe_dim * pair_bytes),
@@ -92,10 +88,7 @@ def layout(
             ("scores", samples * config.n_experts * pair_bytes),
             (
                 "xq",
-                samples
-                * config.hidden
-                // (4 if quant_group is not None else 2)
-                * pair_bytes,
+                samples * config.hidden // (4 if quant_group is not None else 2) * pair_bytes,
             ),
             ("xqs", samples * xq_blocks * pair_bytes),
             ("sel", samples * config.moe_slots * pair_bytes),
@@ -141,9 +134,7 @@ def stage_tasks(
         ("cache", 1),
         (
             "q_b",
-            heads
-            * (config.nope_dim + (0 if config.nope_dim == 128 else config.pe_dim))
-            // Q_B_TILE,
+            heads * (config.nope_dim + (0 if config.nope_dim == 128 else config.pe_dim)) // Q_B_TILE,
         ),
         ("uk", heads * config.kv_lora // UK_TILE),
         (

@@ -72,9 +72,7 @@ def _make_connector(kv_lease_duration: int = _LEASE):
     worker = connector.connector_worker
     assert isinstance(worker.nixl_wrapper, FakeNixlWrapper)
     worker.kv_cache_layout = "LBHNC"
-    remote_agents, _ = worker._nixl_handshake(
-        host="localhost", port=1234, remote_tp_size=1, expected_engine_id=_REMOTE
-    )
+    remote_agents, _ = worker._nixl_handshake(host="localhost", port=1234, remote_tp_size=1, expected_engine_id=_REMOTE)
     worker._remote_agents[_REMOTE] = remote_agents
     worker._engine_by_address[("localhost", 1234)] = _REMOTE
     worker._engine_clock_offset[_REMOTE] = 0.0
@@ -99,9 +97,7 @@ def _recv_meta(expiry_delta: float | None, local_blocks=([10, 11],)):
         params["remote_blocks_expiry_time"] = time.perf_counter() + expiry_delta
         params["remote_lease_extension"] = _EXTENSION
     meta = NixlConnectorMetadata()
-    meta.add_new_req_to_recv(
-        request_id="req", local_block_ids=local_blocks, kv_transfer_params=params
-    )
+    meta.add_new_req_to_recv(request_id="req", local_block_ids=local_blocks, kv_transfer_params=params)
     return meta
 
 
@@ -129,9 +125,7 @@ def _load(connector, meta):
 
 
 def _assert_declined(worker, result, declined: bool):
-    assert worker.xfer_stats.data["num_declined_expired_reads"] == (
-        [1] if declined else []
-    )
+    assert worker.xfer_stats.data["num_declined_expired_reads"] == ([1] if declined else [])
     # A declined read is neither a transport failure nor a P-side expiry.
     assert worker.xfer_stats.data["num_failed_transfers"] == []
     assert worker.xfer_stats.data["num_kv_expired_reqs"] == []
@@ -208,9 +202,7 @@ def test_clock_offset_rebases_the_deadline(dist_init):
         (100.0, -10.0, False),
     ],
 )
-def test_lease_model_decides_the_read(
-    dist_init, expiry_delta, model_deadline_delta, expect_declined
-):
+def test_lease_model_decides_the_read(dist_init, expiry_delta, model_deadline_delta, expect_declined):
     connector, worker = _make_connector()
     worker._remote_leases[_KEY] = time.perf_counter() + model_deadline_delta
     result = _load(connector, _recv_meta(expiry_delta))
@@ -247,9 +239,7 @@ def test_model_for_another_engine_does_not_count(dist_init):
         ([], 20.0, False),
     ],
 )
-def test_heartbeat_chain_end_to_end(
-    dist_init, monkeypatch, heartbeat_times, read_time, expect_declined
-):
+def test_heartbeat_chain_end_to_end(dist_init, monkeypatch, heartbeat_times, read_time, expect_declined):
     """Drive the real heartbeat path (_send_heartbeats) on a fake clock and
     check the read decision the resulting model leads to."""
     connector, worker = _make_connector()
@@ -370,9 +360,7 @@ def test_failed_heartbeat_send_is_not_recorded(dist_init):
     """A heartbeat that never left cannot have renewed anything."""
     _, worker = _make_connector()
     leases = {"a": (time.perf_counter() + 30.0, 20)}
-    with patch.object(
-        worker.nixl_wrapper, "send_notif", side_effect=RuntimeError("down")
-    ):
+    with patch.object(worker.nixl_wrapper, "send_notif", side_effect=RuntimeError("down")):
         worker._send_heartbeats(_hb_meta("a", leases=leases))
     assert worker._remote_leases == {}
 
@@ -444,9 +432,7 @@ def test_heartbeat_round_in_the_read_step_is_credited_first(dist_init, monkeypat
 def test_prefill_request_finished_exports_lease_deadline(kv_lease_duration):
     """P exports the lease deadline (its perf_counter) and how much each
     heartbeat renews it; the consumer-side rebasing is covered above."""
-    sonar_config = create_sonar_config(
-        kv_connector_extra_config={"kv_lease_duration": kv_lease_duration}
-    )
+    sonar_config = create_sonar_config(kv_connector_extra_config={"kv_lease_duration": kv_lease_duration})
     scheduler = create_scheduler(sonar_config)
     block_size = sonar_config.cache_config.block_size
     request = create_request(
@@ -458,9 +444,7 @@ def test_prefill_request_finished_exports_lease_deadline(kv_lease_duration):
     scheduler.add_request(request)
     scheduler_output = scheduler.schedule()
     before = time.perf_counter()
-    engine_core_outputs = scheduler.update_from_output(
-        scheduler_output, create_model_runner_output([request])
-    )
+    engine_core_outputs = scheduler.update_from_output(scheduler_output, create_model_runner_output([request]))
     after = time.perf_counter()
     kv = engine_core_outputs[0].outputs[0].kv_transfer_params
     assert kv is not None and kv["do_remote_prefill"] is True

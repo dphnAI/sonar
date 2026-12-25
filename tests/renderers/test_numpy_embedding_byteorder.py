@@ -32,9 +32,7 @@ def _load_array(handler, array, route, tmp_path):
 @pytest.mark.parametrize("route", ["bytes", "base64", "file"])
 @pytest.mark.parametrize("dtype", ["f2", "f4", "f8"])
 @pytest.mark.parametrize("byteorder", ["=", ">"])
-def test_numpy_embedding_values_preserve_byteorder(
-    handler_type, route, dtype, byteorder, tmp_path
-):
+def test_numpy_embedding_values_preserve_byteorder(handler_type, route, dtype, byteorder, tmp_path):
     # np.save must preserve logical values of transposed/strided arrays too.
     values = np.arange(120, dtype=np.float64).reshape(4, 5, 6)
     values = (values / 8 - 3).astype(np.dtype(dtype).newbyteorder(byteorder))
@@ -42,9 +40,7 @@ def test_numpy_embedding_values_preserve_byteorder(
     original = view.copy()
     expected = torch.tensor(
         view.tolist(),
-        dtype=getattr(
-            torch, {"f2": "float16", "f4": "float32", "f8": "float64"}[dtype]
-        ),
+        dtype=getattr(torch, {"f2": "float16", "f4": "float32", "f8": "float64"}[dtype]),
     )
 
     actual = _load_array(handler_type(), view, route, tmp_path)
@@ -57,9 +53,7 @@ def test_numpy_embedding_values_preserve_byteorder(
 
 @pytest.mark.parametrize("handler_type", [ImageEmbeddingMediaIO, VideoEmbeddingMediaIO])
 @pytest.mark.parametrize("route", ["bytes", "base64", "file"])
-def test_numpy_embedding_metadata_preserves_large_integers(
-    handler_type, route, tmp_path
-):
+def test_numpy_embedding_metadata_preserves_large_integers(handler_type, route, tmp_path):
     values = [[2**53 + 1, -(2**53) - 3], [2**63 - 1, -(2**63)]]
     array = np.array(values, dtype=">i8")
     actual = _load_array(handler_type(), array, route, tmp_path)
@@ -85,9 +79,7 @@ def test_numpy_embedding_rejects_object_arrays(handler_type):
 
 
 @pytest.mark.parametrize("byteorder", ["=", ">"])
-def test_numpy_image_embedding_is_consumed_by_native_llava(
-    tmp_path, sonar_runner, byteorder
-):
+def test_numpy_image_embedding_is_consumed_by_native_llava(tmp_path, sonar_runner, byteorder):
     from safetensors.torch import load_file, save_file
     from tokenizers import AddedToken, Tokenizer
     from tokenizers.models import WordLevel
@@ -140,9 +132,7 @@ def test_numpy_image_embedding_is_consumed_by_native_llava(
     state = {}
     for name, tensor in load_file(checkpoint).items():
         for prefix in ("model.vision_tower.", "vision_tower."):
-            if name.startswith(prefix) and not name.startswith(
-                prefix + "vision_model."
-            ):
+            if name.startswith(prefix) and not name.startswith(prefix + "vision_model."):
                 name = prefix + "vision_model." + name[len(prefix) :]
                 break
         state[name] = tensor
@@ -179,11 +169,7 @@ def test_numpy_image_embedding_is_consumed_by_native_llava(
     )
     processor.save_pretrained(model_path)
 
-    values = (
-        np.linspace(-0.5, 0.5, 256)
-        .reshape(4, 64)
-        .astype(np.dtype("f4").newbyteorder(byteorder))
-    )
+    values = np.linspace(-0.5, 0.5, 256).reshape(4, 64).astype(np.dtype("f4").newbyteorder(byteorder))
     loaded = _load_array(ImageEmbeddingMediaIO(), values, "base64", tmp_path)
     direct = torch.tensor(values.tolist(), dtype=torch.float32)
     torch.testing.assert_close(loaded, direct, rtol=0, atol=0)

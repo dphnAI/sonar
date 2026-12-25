@@ -89,11 +89,7 @@ def fused_allreduce_rms_norm(
         # decode-size inputs only: beyond the one-stage kernel's limits the
         # fused op's two-stage variant is slower than all-reduce + norm
         aiter_ar = rocm_aiter_ops.get_aiter_allreduce()
-        if (
-            residual is not None
-            and aiter_ar is not None
-            and aiter_ar.use_1stage_fused_ar_rms(hidden_states)
-        ):
+        if residual is not None and aiter_ar is not None and aiter_ar.use_1stage_fused_ar_rms(hidden_states):
             return rocm_aiter_ops.get_fused_allreduce_rmsnorm_op()(
                 hidden_states, residual, norm.weight, norm.variance_epsilon
             )

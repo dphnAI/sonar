@@ -41,9 +41,7 @@ requires_gfx12 = pytest.mark.skipif(
         (torch.bfloat16, torch.bfloat16, False),
     ],
 )
-def test_native_fp8_requires_supported_query_cache_and_architecture(
-    monkeypatch, gfx12, dtype, kv_dtype, eligible
-):
+def test_native_fp8_requires_supported_query_cache_and_architecture(monkeypatch, gfx12, dtype, kv_dtype, eligible):
     import sys
     from types import SimpleNamespace
 
@@ -54,9 +52,7 @@ def test_native_fp8_requires_supported_query_cache_and_architecture(
         "sonar.platforms.rocm",
         SimpleNamespace(on_gfx12x=lambda: gfx12),
     )
-    assert segmented.supports_segmented_native_fp8(dtype, kv_dtype) == (
-        gfx12 and eligible
-    )
+    assert segmented.supports_segmented_native_fp8(dtype, kv_dtype) == (gfx12 and eligible)
 
 
 @triton.jit
@@ -265,12 +261,8 @@ def test_segmented_tuning_candidates_preserve_workspace_bound():
         (4, 256, 8192, 8, 1, 512, True),
         (4, 1025, 32768, 16, 2, 512, False),
     ):
-        default = segmented.select_segmented_config(
-            batch, query_len, seq_len, heads, kv_heads, dim, fp8
-        )
-        candidates = tuning._candidate_configs(
-            default, batch, query_len, heads, dim, native_fp8=fp8
-        )
+        default = segmented.select_segmented_config(batch, query_len, seq_len, heads, kv_heads, dim, fp8)
+        candidates = tuning._candidate_configs(default, batch, query_len, heads, dim, native_fp8=fp8)
         assert candidates
         assert tuning._normalized_config(default, batch, query_len, heads, dim) in candidates
         assert all(config["splits"] <= default["splits"] for config in candidates)
@@ -328,14 +320,10 @@ def test_segmented_fp8_long_extend_split_workspace_bound(dim):
         pytest.param(16, 524288, 2, True, 32, id="fp8-max-splits"),
     ],
 )
-def test_segmented_d512_gqa8_long_extend_splits(
-    query_len, seq_len, kv_heads, fp8, expected_splits
-):
+def test_segmented_d512_gqa8_long_extend_splits(query_len, seq_len, kv_heads, fp8, expected_splits):
     from sonar.v1.attention.ops.segmented_attention_config import select_segmented_config
 
-    config = select_segmented_config(
-        1, query_len, seq_len, 8 * kv_heads, kv_heads, 512, fp8
-    )
+    config = select_segmented_config(1, query_len, seq_len, 8 * kv_heads, kv_heads, 512, fp8)
     assert config["splits"] == expected_splits
 
 
@@ -389,9 +377,7 @@ def test_segmented_bf16_d256_long_extend_matches_dense_reference():
     ],
 )
 @torch.inference_mode()
-def test_segmented_fp8_long_extend_matches_dense_reference(
-    query_len, heads, qk_amplitude, dim
-):
+def test_segmented_fp8_long_extend_matches_dense_reference(query_len, heads, qk_amplitude, dim):
     from sonar.v1.attention.ops.segmented_attention import run_segmented_attention
 
     case = _make_paged_attention_case(
@@ -440,13 +426,9 @@ def test_segmented_fp8_long_extend_matches_dense_reference(
 
 
 @requires_gfx12
-@pytest.mark.parametrize(
-    "dim,pv_split", [(64, False), (128, False), (256, False), (512, False), (512, True)]
-)
+@pytest.mark.parametrize("dim,pv_split", [(64, False), (128, False), (256, False), (512, False), (512, True)])
 @pytest.mark.parametrize("pack", [1, 4])
-def test_segmented_native_upcast_preserves_peaked_logits(
-    monkeypatch, dim, pv_split, pack
-):
+def test_segmented_native_upcast_preserves_peaked_logits(monkeypatch, dim, pv_split, pack):
     from sonar.v1.attention.ops import segmented_attention as segmented
 
     selector = segmented.select_segmented_config
@@ -815,9 +797,7 @@ def test_segmented_attention_ragged_unified_graph_replay(
         monkeypatch.setattr(
             dispatcher,
             "select_segmented_config",
-            lambda *args, **kwargs: dict(
-                original(*args, **kwargs), splits=force_splits
-            ),
+            lambda *args, **kwargs: dict(original(*args, **kwargs), splits=force_splits),
         )
     query_lengths = [0, 1, 2, 7, 33, 129]
     contexts = [0, 67, 0, page - 1, page + 1, 33]
@@ -930,13 +910,10 @@ def test_segmented_attention_ragged_unified_graph_replay(
 @pytest.mark.parametrize("fp8", [False, True])
 @pytest.mark.parametrize(
     "head_size,gqa_ratio,force_splits",
-    [(256, 6, None), (256, 6, 4), (512, 6, 4)]
-    + [(512, ratio, None) for ratio in range(1, 17)],
+    [(256, 6, None), (256, 6, 4), (512, 6, 4)] + [(512, ratio, None) for ratio in range(1, 17)],
 )
 @torch.inference_mode()
-def test_segmented_ragged_prefill_matches_dense_reference(
-    fp8, force_splits, head_size, gqa_ratio
-):
+def test_segmented_ragged_prefill_matches_dense_reference(fp8, force_splits, head_size, gqa_ratio):
     if fp8 and not on_gfx12x():
         pytest.skip("RDNA segmented prefill (FP8 requires gfx12)")
     case = _make_paged_attention_case(
@@ -1004,9 +981,7 @@ def test_rocm_segmented_attn_layout_cache_update(fp8, head_size):
 @pytest.mark.parametrize("fp8", [False, True])
 @pytest.mark.parametrize("head_size,gqa,window", [(256, 2, 32), (512, 8, 0)])
 @torch.inference_mode()
-def test_rocm_segmented_attn_cache_only_reader(
-    monkeypatch, fp8, head_size, gqa, window
-):
+def test_rocm_segmented_attn_cache_only_reader(monkeypatch, fp8, head_size, gqa, window):
     """Gemma MTP readers use cached K/V through native attention and graphs."""
     from types import SimpleNamespace
 
@@ -1063,9 +1038,7 @@ def test_rocm_segmented_attn_cache_only_reader(
         causal=True,
     )
     expected = torch.empty_like(case["query"])
-    impl.forward(
-        layer, case["query"], case["key"], case["value"], cache, metadata, expected
-    )
+    impl.forward(layer, case["query"], case["key"], case["value"], cache, metadata, expected)
     output = torch.empty_like(expected)
 
     def read_cache():
@@ -1073,9 +1046,7 @@ def test_rocm_segmented_attn_cache_only_reader(
 
     read_cache()
     torch.testing.assert_close(output, expected, rtol=0, atol=0)
-    relative = (output.float() - case["reference"]).norm(dim=-1) / case[
-        "reference"
-    ].norm(dim=-1).clamp_min(1e-6)
+    relative = (output.float() - case["reference"]).norm(dim=-1) / case["reference"].norm(dim=-1).clamp_min(1e-6)
     assert torch.isfinite(output).all() and relative.max().item() < 0.01
     graph = torch.cuda.CUDAGraph()
     with torch.cuda.graph(graph):

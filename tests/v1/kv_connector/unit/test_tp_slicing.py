@@ -11,6 +11,8 @@ layouts.
 import pytest
 import torch
 
+from sonar.distributed.kv_transfer.kv_connector.utils import pair_shards
+from sonar.v1.kv_cache_interface import AttentionSpec, MambaSpec
 from tests.v1.kv_connector.unit.utils import (
     MAMBA_LAYERS,
     gdn_spec,
@@ -18,8 +20,6 @@ from tests.v1.kv_connector.unit.utils import (
     mamba_rank_pages,
     transfer_kv,
 )
-from sonar.distributed.kv_transfer.kv_connector.utils import pair_shards
-from sonar.v1.kv_cache_interface import AttentionSpec, MambaSpec
 
 pytestmark = pytest.mark.cpu_test
 

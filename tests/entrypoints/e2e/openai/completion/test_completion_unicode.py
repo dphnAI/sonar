@@ -8,8 +8,8 @@ import pytest_asyncio
 from tokenizers import Tokenizer, decoders, normalizers, processors
 from transformers import TokenizersBackend
 
-from tests.utils import RemoteOpenAIServer
 from sonar.tokenizers import get_tokenizer
+from tests.utils import RemoteOpenAIServer
 
 UNICODE_SERVER_ARGS = [
     "--dtype",

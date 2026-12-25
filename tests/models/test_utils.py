@@ -358,6 +358,4 @@ def test_cache_scale_rules_run_before_stacked_rules(quant_config, name, expected
     assert mapped_name == expected
     assert mapped_scale is scale
     assert getattr(mapped_scale, "shard_id", None) is None
-    assert mapper.map_name("h.0.self_attn.k_proj.weight") == (
-        "h.0.self_attn.qkv_proj.weight"
-    )
+    assert mapper.map_name("h.0.self_attn.k_proj.weight") == ("h.0.self_attn.qkv_proj.weight")

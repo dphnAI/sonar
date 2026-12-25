@@ -272,9 +272,7 @@ def _planar_conv_kernel(
             mask=mask_f[:, None] & ((nxt_t < num_tokens) & (it + 1 < TILES))[None, :],
             other=0.0,
         )
-        yt, h1, h2, h3 = _conv_tile(
-            xt, h1, h2, h3, w0, w1, w2, w3, acc0, dt, SILU_ACTIVATION
-        )
+        yt, h1, h2, h3 = _conv_tile(xt, h1, h2, h3, w0, w1, w2, w3, acc0, dt, SILU_ACTIVATION)
         tl.store(
             out_base[:, None] + offs_t[None, :] * out_stride_1,
             yt,
@@ -320,12 +318,8 @@ def _planar_conv_tma_kernel(
     for it in tl.range(0, TILES, num_stages=NUM_STAGES):
         t0 = t_first + it * TILE_TOKENS
         xt = tl.trans(x_desc.load([t0, f0]))  # [BLOCK_N, TILE_TOKENS]
-        yt, h1, h2, h3 = _conv_tile(
-            xt, h1, h2, h3, w0, w1, w2, w3, acc0, dt, SILU_ACTIVATION
-        )
-        out_desc.store(
-            [plane, t0, col0], tl.reshape(tl.trans(yt), [1, TILE_TOKENS, BLOCK_N])
-        )
+        yt, h1, h2, h3 = _conv_tile(xt, h1, h2, h3, w0, w1, w2, w3, acc0, dt, SILU_ACTIVATION)
+        out_desc.store([plane, t0, col0], tl.reshape(tl.trans(yt), [1, TILE_TOKENS, BLOCK_N]))
 
 
 @triton.jit
@@ -443,20 +437,14 @@ def _planar_conv_fixup_kernel(
     plane = (tl.program_id(1) * BLOCK_N) // plane_dim
     out_base = out_ptr + plane.to(tl.int64) * out_stride_0 + offs_f - plane * plane_dim
     x_base = x_ptr + offs_f
-    st_base = (
-        conv_states_ptr
-        + cache_idx * conv_states_stride_0
-        + offs_f * conv_states_stride_1
-    )
+    st_base = conv_states_ptr + cache_idx * conv_states_stride_0 + offs_f * conv_states_stride_1
     m_st = mask_f & has_state
     s0 = tl.load(st_base, mask=m_st, other=0.0)
     s1 = tl.load(st_base + conv_states_stride_2, mask=m_st, other=0.0)
     s2 = tl.load(st_base + 2 * conv_states_stride_2, mask=m_st, other=0.0)
     x0 = tl.load(x_base + start * x_stride_0, mask=mask_f, other=0.0)
     y = _conv_silu(s0, s1, s2, x0, w0, w1, w2, w3, acc0, SILU_ACTIVATION)
-    tl.store(
-        out_base + start * out_stride_1, y.to(out_ptr.dtype.element_ty), mask=mask_f
-    )
+    tl.store(out_base + start * out_stride_1, y.to(out_ptr.dtype.element_ty), mask=mask_f)
     m1 = mask_f & (seq_len > 1)
     x1 = tl.load(x_base + (start + 1) * x_stride_0, mask=m1, other=0.0)
     y = _conv_silu(s1, s2, x0, x1, w0, w1, w2, w3, acc0, SILU_ACTIVATION)
@@ -551,11 +539,7 @@ def _planar_conv_state_update_kernel(
     seq_len = (tl.load(query_start_loc_ptr + seq + 1) - seq_start).to(tl.int32)
     if null_or_pad | (seq_len <= 0):
         return
-    state_base = (
-        conv_states_ptr
-        + cache_idx * conv_states_stride_0
-        + offs_f * conv_states_stride_1
-    )
+    state_base = conv_states_ptr + cache_idx * conv_states_stride_0 + offs_f * conv_states_stride_1
     # All loads happen before the first store.
     v0 = _planar_conv_new_state(
         x_ptr,
@@ -633,19 +617,9 @@ def planar_conv_impl(
         # the plane width.
         out_ok = (plane_dim * e) % 16 == 0
     else:
-        out_ok = (
-            out.data_ptr() % 16 == 0
-            and (out.stride(0) * e) % 16 == 0
-            and (out.stride(1) * e) % 16 == 0
-        )
+        out_ok = out.data_ptr() % 16 == 0 and (out.stride(0) * e) % 16 == 0 and (out.stride(1) * e) % 16 == 0
     block_ok = block_n * e >= 16
-    if (
-        current_platform.is_cuda()
-        and current_platform.has_device_capability(90)
-        and x_ok
-        and out_ok
-        and block_ok
-    ):
+    if current_platform.is_cuda() and current_platform.has_device_capability(90) and x_ok and out_ok and block_ok:
         return "tma"
     if impl == "tma":
         missing = []
@@ -654,19 +628,13 @@ def planar_conv_impl(
         elif not current_platform.has_device_capability(90):
             missing.append("SM90 or newer (this device is older)")
         if not x_ok:
-            missing.append(
-                f"16-byte aligned x rows (row stride {x.stride(0) * e} bytes at "
-                f"{x.data_ptr() % 16} mod 16)"
-            )
+            missing.append(f"16-byte aligned x rows (row stride {x.stride(0) * e} bytes at {x.data_ptr() % 16} mod 16)")
         if not out_ok:
             missing.append("16-byte aligned output rows")
         if not block_ok:
-            missing.append(
-                f"channel blocks of at least 16 bytes (block_n {block_n} x {e} bytes)"
-            )
+            missing.append(f"channel blocks of at least 16 bytes (block_n {block_n} x {e} bytes)")
         raise ValueError(
-            f"impl='tma' needs {' and '.join(missing)}; use impl='auto' to "
-            "fall back to the register kernel"
+            f"impl='tma' needs {' and '.join(missing)}; use impl='auto' to fall back to the register kernel"
         )
     return "regs"
 
@@ -690,9 +658,7 @@ PLANAR_MIN_PREFILL_TOKENS = {64: 1024, 32: 1536, 16: 2048, 8: 4096}
 PLANAR_TOKENS_PER_DECODE_ROW = 6
 
 
-def planar_conv_pays_off(
-    num_prefill_tokens: int, num_decode_rows: int, local_num_heads: int
-) -> bool:
+def planar_conv_pays_off(num_prefill_tokens: int, num_decode_rows: int, local_num_heads: int) -> bool:
     """Whether `causal_conv1d_planar` is expected to beat
     `causal_conv1d_fn` on a step with `num_prefill_tokens` prefill tokens
     and `num_decode_rows` single-token rows at `local_num_heads` heads:
@@ -705,9 +671,7 @@ def planar_conv_pays_off(
         if local_num_heads >= heads:
             intercept = tokens
             break
-    return (
-        num_prefill_tokens > intercept + PLANAR_TOKENS_PER_DECODE_ROW * num_decode_rows
-    )
+    return num_prefill_tokens > intercept + PLANAR_TOKENS_PER_DECODE_ROW * num_decode_rows
 
 
 # --- launches and JIT warmup -------------------------------------------------
@@ -745,12 +709,8 @@ def _stencil_warmup_inputs(
     case = dict(
         x=TritonWarmupTensor(dtype, shape=(_TILE_TOKENS, dim), strides=(row_stride, 1)),
         weight=TritonWarmupTensor(weight_dtype, shape=(dim, _CONV_WIDTH)),
-        bias=None
-        if bias_dtype is None
-        else TritonWarmupTensor(bias_dtype, shape=(dim,)),
-        out=TritonWarmupTensor(
-            dtype, shape=(num_planes, _TILE_TOKENS, dim // num_planes)
-        ),
+        bias=None if bias_dtype is None else TritonWarmupTensor(bias_dtype, shape=(dim,)),
+        out=TritonWarmupTensor(dtype, shape=(num_planes, _TILE_TOKENS, dim // num_planes)),
         block_n=block_n,
         tiles=tiles,
         num_warps=num_warps,
@@ -779,16 +739,10 @@ def _per_seq_warmup_inputs(
     per-sequence kernels do not specialize on the strides that vary between
     steps, so one case per pool covers every step. With `num_planes` (and the
     weight and bias dtypes) the case is the fixup's, else the state update's."""
-    strides = (
-        (state_len * dim, state_len, 1)
-        if conv_state_dim_first
-        else (state_len * dim, 1, dim)
-    )
+    strides = (state_len * dim, state_len, 1) if conv_state_dim_first else (state_len * dim, 1, dim)
     case = dict(
         x=TritonWarmupTensor(dtype, shape=(_TILE_TOKENS, dim)),
-        conv_states=TritonWarmupTensor(
-            conv_state_dtype, shape=(1, dim, state_len), strides=strides
-        ),
+        conv_states=TritonWarmupTensor(conv_state_dtype, shape=(1, dim, state_len), strides=strides),
         cache_indices=TritonWarmupTensor(torch.int32, shape=(2,)),
         has_initial_state=TritonWarmupTensor(torch.bool, shape=(2,)),
         query_start_loc=TritonWarmupTensor(torch.int32, shape=(3,)),
@@ -798,12 +752,8 @@ def _per_seq_warmup_inputs(
     if num_planes is not None:
         case.update(
             weight=TritonWarmupTensor(weight_dtype, shape=(dim, _CONV_WIDTH)),
-            bias=None
-            if bias_dtype is None
-            else TritonWarmupTensor(bias_dtype, shape=(dim,)),
-            out=TritonWarmupTensor(
-                dtype, shape=(num_planes, _TILE_TOKENS, dim // num_planes)
-            ),
+            bias=None if bias_dtype is None else TritonWarmupTensor(bias_dtype, shape=(dim,)),
+            out=TritonWarmupTensor(dtype, shape=(num_planes, _TILE_TOKENS, dim // num_planes)),
             activation="silu",
         )
     return case
@@ -824,22 +774,14 @@ def _stencil_launch(x, out, bias, block_n, tiles, num_warps, activation):
     )
 
 
-@triton_kernel_dispatcher_with_warmup(
-    kernel=_planar_conv_kernel, warmup_inputs=_stencil_warmup_inputs
-)
-def _planar_stencil_regs(
-    x, weight, bias, out, block_n, tiles, num_warps, activation
-) -> DispatchSpec:
+@triton_kernel_dispatcher_with_warmup(kernel=_planar_conv_kernel, warmup_inputs=_stencil_warmup_inputs)
+def _planar_stencil_regs(x, weight, bias, out, block_n, tiles, num_warps, activation) -> DispatchSpec:
     grid, kwargs = _stencil_launch(x, out, bias, block_n, tiles, num_warps, activation)
     return grid, dict(kwargs, num_tokens=x.shape[0])
 
 
-@triton_kernel_dispatcher_with_warmup(
-    kernel=_planar_conv_tma_kernel, warmup_inputs=_stencil_warmup_inputs
-)
-def _planar_stencil_tma(
-    x, weight, bias, out, block_n, tiles, num_warps, num_stages, activation
-) -> DispatchSpec:
+@triton_kernel_dispatcher_with_warmup(kernel=_planar_conv_tma_kernel, warmup_inputs=_stencil_warmup_inputs)
+def _planar_stencil_tma(x, weight, bias, out, block_n, tiles, num_warps, num_stages, activation) -> DispatchSpec:
     from triton.tools.tensor_descriptor import TensorDescriptor
 
     num_tokens, dim = x.shape
@@ -849,12 +791,8 @@ def _planar_stencil_tma(
     # as zero and stores there are dropped.
     return grid, dict(
         kwargs,
-        x_desc=TensorDescriptor(
-            x, [num_tokens, dim], [x.stride(0), 1], [_TILE_TOKENS, block_n]
-        ),
-        x_halo_desc=TensorDescriptor(
-            x, [num_tokens, dim], [x.stride(0), 1], [_CONV_WIDTH, block_n]
-        ),
+        x_desc=TensorDescriptor(x, [num_tokens, dim], [x.stride(0), 1], [_TILE_TOKENS, block_n]),
+        x_halo_desc=TensorDescriptor(x, [num_tokens, dim], [x.stride(0), 1], [_CONV_WIDTH, block_n]),
         out_desc=TensorDescriptor(
             out,
             [num_planes, num_tokens, plane_dim],
@@ -865,9 +803,7 @@ def _planar_stencil_tma(
     )
 
 
-@triton_kernel_dispatcher_with_warmup(
-    kernel=_planar_conv_fixup_kernel, warmup_inputs=_per_seq_warmup_inputs
-)
+@triton_kernel_dispatcher_with_warmup(kernel=_planar_conv_fixup_kernel, warmup_inputs=_per_seq_warmup_inputs)
 def _planar_fixup(
     x,
     weight,
@@ -894,9 +830,7 @@ def _planar_fixup(
     )
 
 
-@triton_kernel_dispatcher_with_warmup(
-    kernel=_planar_conv_state_update_kernel, warmup_inputs=_per_seq_warmup_inputs
-)
+@triton_kernel_dispatcher_with_warmup(kernel=_planar_conv_state_update_kernel, warmup_inputs=_per_seq_warmup_inputs)
 def _planar_state_update(
     x,
     conv_states,
@@ -954,9 +888,7 @@ def planar_conv_warmup_plan(
     )
     plan: list[tuple[Any, dict[str, Any]]] = []
     for row_stride in dict.fromkeys(row_strides):
-        rows = TritonWarmupTensor(
-            dtype, shape=(_TILE_TOKENS, dim), strides=(row_stride, 1)
-        )
+        rows = TritonWarmupTensor(dtype, shape=(_TILE_TOKENS, dim), strides=(row_stride, 1))
         if planar_conv_impl(impl, rows, None, num_planes, block_n) == "tma":
             plan.append(
                 (
@@ -1057,8 +989,7 @@ def causal_conv1d_planar(
     """
     if x.dim() != 2 or x.stride(1) != 1:
         raise ValueError(
-            "x must be a 2D [T, dim] tensor with dense channels, got shape "
-            f"{tuple(x.shape)} with strides {x.stride()}"
+            f"x must be a 2D [T, dim] tensor with dense channels, got shape {tuple(x.shape)} with strides {x.stride()}"
         )
     num_tokens, dim = x.shape
     if weight.dim() != 2 or weight.shape[1] != _CONV_WIDTH:
@@ -1069,27 +1000,15 @@ def causal_conv1d_planar(
     width = weight.shape[1]
     if weight.shape[0] != dim:
         raise ValueError(f"weight has {weight.shape[0]} channels, x has {dim}")
-    if bias is not None and (
-        bias.dim() != 1 or bias.numel() != dim or bias.device != x.device
-    ):
-        raise ValueError(
-            f"bias must be a [{dim}] tensor on {x.device}, got shape "
-            f"{tuple(bias.shape)} on {bias.device}"
-        )
+    if bias is not None and (bias.dim() != 1 or bias.numel() != dim or bias.device != x.device):
+        raise ValueError(f"bias must be a [{dim}] tensor on {x.device}, got shape {tuple(bias.shape)} on {bias.device}")
     if num_planes < 1 or dim % num_planes != 0:
         raise ValueError(f"dim {dim} is not divisible by num_planes {num_planes}")
-    if (
-        conv_states.dim() != 3
-        or conv_states.shape[1] != dim
-        or conv_states.shape[2] < width - 1
-    ):
+    if conv_states.dim() != 3 or conv_states.shape[1] != dim or conv_states.shape[2] < width - 1:
         raise ValueError(
-            f"conv_states must be [num_slots, {dim}, >= {width - 1}], got shape "
-            f"{tuple(conv_states.shape)}"
+            f"conv_states must be [num_slots, {dim}, >= {width - 1}], got shape {tuple(conv_states.shape)}"
         )
-    if conv_states.dtype != x.dtype and not (
-        weight.dtype == torch.float32 and conv_states.dtype == torch.float32
-    ):
+    if conv_states.dtype != x.dtype and not (weight.dtype == torch.float32 and conv_states.dtype == torch.float32):
         raise TypeError(
             f"conv_states dtype {conv_states.dtype} with x dtype {x.dtype} and "
             f"weight dtype {weight.dtype}: causal_conv1d_fn casts x to the "
@@ -1098,9 +1017,7 @@ def causal_conv1d_planar(
             "give the same results"
         )
     if activation not in ("silu", "swish", None):
-        raise ValueError(
-            f"Unsupported activation {activation!r}: 'silu', 'swish' or None"
-        )
+        raise ValueError(f"Unsupported activation {activation!r}: 'silu', 'swish' or None")
     if block_n < 1 or block_n & (block_n - 1):
         raise ValueError(f"block_n must be a power of two, got {block_n}")
     if tiles < 1 or num_stages < 1 or num_warps < 1 or num_warps & (num_warps - 1):
@@ -1126,9 +1043,7 @@ def causal_conv1d_planar(
             f"{tuple(cache_indices.shape)} and {tuple(has_initial_state.shape)}"
         )
     if cache_indices.dtype.is_floating_point or cache_indices.dtype == torch.bool:
-        raise ValueError(
-            f"cache_indices must be an integer tensor, got {cache_indices.dtype}"
-        )
+        raise ValueError(f"cache_indices must be an integer tensor, got {cache_indices.dtype}")
     if cache_indices.numel() < num_seqs or has_initial_state.numel() < num_seqs:
         raise ValueError(
             f"cache_indices ({cache_indices.numel()}) and has_initial_state "
@@ -1147,9 +1062,7 @@ def causal_conv1d_planar(
     # Programs must not straddle planes.
     block_n = math.gcd(block_n, plane_dim)
     if out is None:
-        out = torch.empty(
-            (num_planes, num_tokens, plane_dim), dtype=x.dtype, device=x.device
-        )
+        out = torch.empty((num_planes, num_tokens, plane_dim), dtype=x.dtype, device=x.device)
     elif (
         out.dim() != 3
         or out.shape[0] != num_planes
@@ -1163,14 +1076,10 @@ def causal_conv1d_planar(
             f"{out.stride()}"
         )
     elif out.dtype != x.dtype or out.device != x.device:
-        raise TypeError(
-            f"out must match x in dtype and device ({x.dtype}, {x.device}), got "
-            f"{out.dtype}, {out.device}"
-        )
+        raise TypeError(f"out must match x in dtype and device ({x.dtype}, {x.device}), got {out.dtype}, {out.device}")
     impl_used = planar_conv_impl(impl, x, out, num_planes, block_n)
     logger.info_once(
-        "causal_conv1d_planar: %s kernel for %d channels in %d planes (x row "
-        "stride %d bytes, impl=%r)",
+        "causal_conv1d_planar: %s kernel for %d channels in %d planes (x row stride %d bytes, impl=%r)",
         impl_used,
         dim,
         num_planes,
@@ -1180,13 +1089,9 @@ def causal_conv1d_planar(
     if num_tokens == 0 or num_seqs <= 0:
         return out[:, :num_tokens]
     if impl_used == "tma":
-        _planar_stencil_tma(
-            x, weight, bias, out, block_n, tiles, num_warps, num_stages, activation
-        )
+        _planar_stencil_tma(x, weight, bias, out, block_n, tiles, num_warps, num_stages, activation)
     else:
-        _planar_stencil_regs(
-            x, weight, bias, out, block_n, tiles, num_warps, activation
-        )
+        _planar_stencil_regs(x, weight, bias, out, block_n, tiles, num_warps, activation)
     _planar_fixup(
         x,
         weight,

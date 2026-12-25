@@ -82,9 +82,7 @@ class MiniMaxM3EncoderCudaGraphMixin(SupportsEncoderCudaGraph):
             ],
             out_hidden_size=self.vision_tower.out_hidden_size,
             padding_logics={
-                **MMEncoderAttention.get_cu_seqlens_padding_logics(
-                    backend, "cu_seqlens"
-                ),
+                **MMEncoderAttention.get_cu_seqlens_padding_logics(backend, "cu_seqlens"),
                 "rotary_cos": pad_rope_planes,
                 "rotary_sin": pad_rope_planes,
             },

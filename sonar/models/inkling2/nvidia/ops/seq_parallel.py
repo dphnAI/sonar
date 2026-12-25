@@ -77,22 +77,15 @@ class SeqParallel:
             enable_multicast=False,
             allocate_signal_pads=False,
         )
-        self.buffer = create_tensor_from_cuda_memory(
-            self.memory.uc_ptrs[self.rank], (size,), torch.uint8, device
-        )
+        self.buffer = create_tensor_from_cuda_memory(self.memory.uc_ptrs[self.rank], (size,), torch.uint8, device)
         self.buffer[:_FLAG_BYTES].zero_()
         self.bases = self.memory.uc_ptrs_dev
         # Every rank's buffer, starting with this rank's (push order).
         ptrs = self.memory.uc_ptrs
-        self.push_bases = torch.tensor(
-            ptrs[self.rank :] + ptrs[: self.rank], dtype=torch.int64, device=device
-        )
+        self.push_bases = torch.tensor(ptrs[self.rank :] + ptrs[: self.rank], dtype=torch.int64, device=device)
         # This rank's slot in every rank's buffer.
         self.slot_bases = torch.tensor(
-            [
-                ptr + self.partial_offset + self.rank * self.slot_rows * row_bytes
-                for ptr in ptrs
-            ],
+            [ptr + self.partial_offset + self.rank * self.slot_rows * row_bytes for ptr in ptrs],
             dtype=torch.int64,
             device=device,
         )
@@ -124,9 +117,9 @@ class SeqParallel:
         return self._view(self.partial_offset, (num_tokens, self.hidden_size))
 
     def gathered(self, num_queries: int, num_tokens: int) -> torch.Tensor:
-        return self._view(
-            self.gather_offset, (_MAX_QUERIES, self.max_tokens, self.hidden_size)
-        )[:num_queries, :num_tokens]
+        return self._view(self.gather_offset, (_MAX_QUERIES, self.max_tokens, self.hidden_size))[
+            :num_queries, :num_tokens
+        ]
 
     def reduce_scatter(self, num_tokens: int) -> tuple[torch.Tensor, int]:
         """The reduced rows of this rank's shard, preceded by the conv taps'
@@ -154,7 +147,5 @@ class SeqParallel:
         shard every rank pushed (`ops.moe.combine_push`), and the halo count."""
         begin, end, _ = self.shard(num_tokens)
         halo = min(begin, HALO_ROWS)
-        slots = self._view(
-            self.partial_offset, (self.world_size, self.slot_rows, self.hidden_size)
-        )
+        slots = self._view(self.partial_offset, (self.world_size, self.slot_rows, self.hidden_size))
         return slots[:, HALO_ROWS - halo : HALO_ROWS + end - begin], halo

@@ -46,18 +46,14 @@ CompileKey = tuple[int, int, int, torch.dtype, int]
 
 
 class HcUpGateMixSmallM:
-    def __init__(
-        self, hidden: int, low_rank: int, row_groups_per_cta: int, use_pdl: bool
-    ):
+    def __init__(self, hidden: int, low_rank: int, row_groups_per_cta: int, use_pdl: bool):
         self.hidden = hidden
         self.low_rank = low_rank
         self.row_groups_per_cta = row_groups_per_cta
         self.use_pdl = use_pdl
 
     @cute.jit
-    def __call__(
-        self, low: Tensor, xn: Tensor, weight: Tensor, out: Tensor, stream: CUstream
-    ):
+    def __call__(self, low: Tensor, xn: Tensor, weight: Tensor, out: Tensor, stream: CUstream):
         row_tiles = cute.ceil_div(low.shape[0], GROUP_ROWS * self.row_groups_per_cta)
         self.kernel(low, xn, weight, out).launch(
             grid=(self.hidden // COLUMNS, row_tiles, 1),
@@ -79,12 +75,8 @@ class HcUpGateMixSmallM:
         # Shift alternating rows by 16 banks for the warp's vector loads.
         smem_row_stride = low_rank + (32 if low_rank % 64 == 0 else 0)
         allocator = cutlass.memory.SmemAllocator()
-        shared_bytes = max(
-            rows_per_cta * smem_row_stride * 2, STREAMS * rows_per_cta * COLUMNS * 4
-        )
-        shared = allocator.allocate_array(
-            cutlass.Uint8, shared_bytes, byte_alignment=16
-        )
+        shared_bytes = max(rows_per_cta * smem_row_stride * 2, STREAMS * rows_per_cta * COLUMNS * 4)
+        shared = allocator.allocate_array(cutlass.Uint8, shared_bytes, byte_alignment=16)
         staged_low = cute.make_tensor(
             cute.recast_ptr(shared, dtype=dtype),
             cute.make_layout((rows_per_cta, low_rank), stride=(smem_row_stride, 1)),
@@ -125,28 +117,20 @@ class HcUpGateMixSmallM:
             l1c_evict_priority=cute.nvgpu.CacheEvictionPriority.NO_ALLOCATE,
         )
         cute.copy(load_weight, lane_weight, weight_regs)
-        load_128b = cute.make_copy_atom(
-            cute.nvgpu.CopyUniversalOp(), dtype, num_bits_per_copy=128
-        )
+        load_128b = cute.make_copy_atom(cute.nvgpu.CopyUniversalOp(), dtype, num_bits_per_copy=128)
         # MMA A alternates value pairs from the two hidden rows.
-        copy_pair = cute.make_copy_atom(
-            cute.nvgpu.CopyUniversalOp(), dtype, num_bits_per_copy=32
-        )
+        copy_pair = cute.make_copy_atom(cute.nvgpu.CopyUniversalOp(), dtype, num_bits_per_copy=32)
         mma_weights = cute.make_tensor(
             weight_regs.iterator,
             cute.make_layout(((2, 2, 2), 2, num_k_tiles), stride=((1, 8, 2), 4, 16)),
         )
 
         load_atom = cute.make_copy_atom(
-            cute.nvgpu.cpasync.CopyG2SOp(
-                cache_mode=cute.nvgpu.cpasync.LoadCacheMode.GLOBAL
-            ),
+            cute.nvgpu.cpasync.CopyG2SOp(cache_mode=cute.nvgpu.cpasync.LoadCacheMode.GLOBAL),
             dtype,
             num_bits_per_copy=128,
         )
-        mma = cute.make_mma_atom(
-            cute.nvgpu.warp.MmaF16BF16Op(dtype, Float32, (16, 8, 16))
-        )
+        mma = cute.make_mma_atom(cute.nvgpu.warp.MmaF16BF16Op(dtype, Float32, (16, 8, 16)))
 
         if cutlass.const_expr(self.use_pdl):
             # Trigger after the weight loads, before the wait: with these loads,
@@ -206,12 +190,8 @@ class HcUpGateMixSmallM:
             for acc_idx in cutlass.range_constexpr(4):
                 tile_row = GROUP_ROWS * row_group + 2 * lane_in_group + (acc_idx & 1)
                 column = lane_group + 8 * (acc_idx >> 1)
-                gate = cute.math.rcp(
-                    1.0 + cute.math.exp(-accumulators[row_group][acc_idx]), approx=True
-                )
-                gated_values[stream_id, tile_row, column] = (
-                    gate * stream_values[4 * row_group + acc_idx]
-                )
+                gate = cute.math.rcp(1.0 + cute.math.exp(-accumulators[row_group][acc_idx]), approx=True)
+                gated_values[stream_id, tile_row, column] = gate * stream_values[4 * row_group + acc_idx]
         cute.arch.sync_threads()
 
         # Stream mean in stream order: ((((m0 + m1) + m2) + m3) / 4).
@@ -237,12 +217,9 @@ class HcUpGateMixSmallMKernel(SonarCuTeDSLJitKernel[CompileKey]):
         use_pdl = capability is not None and capability.major >= 9
         return HcUpGateMixSmallM(hidden, low_rank, row_groups_per_cta, use_pdl)
 
-    def get_warmup_keys(
-        self, hidden: int, rank: int, max_m: int, dtype: torch.dtype, device: int
-    ) -> list[CompileKey]:
+    def get_warmup_keys(self, hidden: int, rank: int, max_m: int, dtype: torch.dtype, device: int) -> list[CompileKey]:
         return [
-            (hidden, rank, row_groups_per_cta, dtype, device)
-            for row_groups_per_cta in range(1, (max_m + 15) // 16 + 1)
+            (hidden, rank, row_groups_per_cta, dtype, device) for row_groups_per_cta in range(1, (max_m + 15) // 16 + 1)
         ]
 
     def warmup_inputs(self, key: CompileKey) -> tuple[Any, ...]:
@@ -263,9 +240,7 @@ class HcUpGateMixSmallMKernel(SonarCuTeDSLJitKernel[CompileKey]):
             super().compile(key)
 
     @kernel_launcher
-    def __call__(
-        self, low: torch.Tensor, xn: torch.Tensor, w_up: torch.Tensor
-    ) -> CuTeDSLLaunchSpec[CompileKey]:
+    def __call__(self, low: torch.Tensor, xn: torch.Tensor, w_up: torch.Tensor) -> CuTeDSLLaunchSpec[CompileKey]:
         """`mean_s(sigmoid(low @ w_up_s.T) * xn_s)` over the four streams.
 
         low: `[M, rank]`, 16-byte aligned, with unit column stride and a row

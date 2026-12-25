@@ -50,12 +50,9 @@ def validate_image_tensor_budget(
         if scratch_view_pixels is None:
             scratch_bytes = output_bytes
         else:
-            scratch_bytes = max(
-                scratch_bytes, 2 * scratch_view_pixels * bytes_per_pixel
-            )
+            scratch_bytes = max(scratch_bytes, 2 * scratch_view_pixels * bytes_per_pixel)
         if output_bytes + scratch_bytes > limit:
             raise SonarValidationError(
-                "Image preprocessing exceeds "
-                f"SONAR_MAX_MEDIA_PREPROCESSING_BYTES={limit}.",
+                f"Image preprocessing exceeds SONAR_MAX_MEDIA_PREPROCESSING_BYTES={limit}.",
                 parameter="image",
             )

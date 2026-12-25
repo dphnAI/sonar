@@ -13,14 +13,6 @@ from unittest.mock import patch
 import pytest
 import torch
 
-from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
-from tests.v1.kv_connector.unit.utils import (
-    as_single_stage,
-    create_model_runner_output,
-    create_request,
-    create_scheduler,
-    create_sonar_config,
-)
 from sonar import SamplingParams
 from sonar.distributed.kv_transfer.kv_connector.v1.multi_connector import (
     MultiConnector,
@@ -46,6 +38,14 @@ from sonar.v1.request import Request
 from sonar.v1.simple_kv_offload.metadata import (
     SimpleCPUOffloadMetadata,
     SimpleCPUOffloadWorkerMetadata,
+)
+from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
+from tests.v1.kv_connector.unit.utils import (
+    as_single_stage,
+    create_model_runner_output,
+    create_request,
+    create_scheduler,
+    create_sonar_config,
 )
 
 NIXL_WRAPPER_PATCH = "sonar.distributed.kv_transfer.kv_connector.v1.nixl.base_worker.NixlWrapper"

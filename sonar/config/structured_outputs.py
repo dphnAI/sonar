@@ -51,8 +51,5 @@ class StructuredOutputsConfig:
         if self.disable_any_whitespace and self.backend not in ("xgrammar", "guidance"):
             raise ValueError("disable_any_whitespace is only supported for xgrammar and guidance backends.")
         if self.disable_additional_properties and self.backend != "guidance":
-            raise ValueError(
-                "disable_additional_properties is only supported "
-                "for the guidance backend."
-            )
+            raise ValueError("disable_additional_properties is only supported for the guidance backend.")
         return self

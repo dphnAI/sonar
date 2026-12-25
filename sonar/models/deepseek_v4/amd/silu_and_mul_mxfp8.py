@@ -51,9 +51,7 @@ def _silu_and_mul_mxfp8_kernel(
     sb = tl.ceil(tl.log2(amax / FP8_MAX)) + 127.0
     sb = tl.minimum(tl.maximum(sb, 0.0), 254.0)
     q = tl.reshape(y * tl.exp2(127.0 - sb)[:, :, None], (BLOCK_M, BLOCK_N))
-    tl.store(
-        q_ptr + rows64 * D + cols[None, :], q.to(q_ptr.dtype.element_ty), mask=mask
-    )
+    tl.store(q_ptr + rows64 * D + cols[None, :], q.to(q_ptr.dtype.element_ty), mask=mask)
     groups = tl.program_id(1) * (BLOCK_N // 32) + tl.arange(0, BLOCK_N // 32)
     tl.store(s_ptr + rows64 * (D // 32) + groups[None, :], sb.to(tl.uint8), mask=mask)
 
@@ -71,18 +69,14 @@ def _config(num_tokens: int, d: int) -> tuple[int, int, int]:
     return block_m, block_n, warps
 
 
-def silu_and_mul_mxfp8(
-    x: torch.Tensor, swiglu_limit: float | None
-) -> tuple[torch.Tensor, torch.Tensor]:
+def silu_and_mul_mxfp8(x: torch.Tensor, swiglu_limit: float | None) -> tuple[torch.Tensor, torch.Tensor]:
     """`[M, 2 * D]` gate/up -> MXFP8 `[M, D]` e4m3 values and `[M, D / 32]`
     uint8 E8M0 scales of `silu(clamp(gate)) * clamp(up)`."""
     assert x.dim() == 2 and x.is_contiguous()
     num_tokens, d = x.shape[0], x.shape[1] // 2
     assert d % MXFP8_BLOCK_SIZE == 0
     values = torch.empty((num_tokens, d), dtype=MXFP8_VALUE_DTYPE, device=x.device)
-    scales = torch.empty(
-        (num_tokens, d // MXFP8_BLOCK_SIZE), dtype=MXFP8_SCALE_DTYPE, device=x.device
-    )
+    scales = torch.empty((num_tokens, d // MXFP8_BLOCK_SIZE), dtype=MXFP8_SCALE_DTYPE, device=x.device)
     if num_tokens == 0:
         return values, scales
     block_m, block_n, warps = _config(num_tokens, d)

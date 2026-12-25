@@ -43,9 +43,7 @@ class ExpertPlan:
 
 
 @functools.cache
-def expert_plan(
-    tokens: int, topk: int, num_experts: int, tile: int | None = None
-) -> ExpertPlan:
+def expert_plan(tokens: int, topk: int, num_experts: int, tile: int | None = None) -> ExpertPlan:
     """Plan for `tokens` routed to `topk` of all experts, `num_experts`
     of them local."""
     if tile is None:

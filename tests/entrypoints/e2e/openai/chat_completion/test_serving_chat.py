@@ -5,8 +5,8 @@ import pytest
 import pytest_asyncio
 from openai import OpenAI
 
-from tests.utils import RemoteOpenAIServer
 from sonar._aiter_ops import is_aiter_found_and_supported
+from tests.utils import RemoteOpenAIServer
 
 GPT_OSS_MODEL_NAME = "openai/gpt-oss-20b"
 GPT_OSS_SPECULATOR_NAME = "RedHatAI/gpt-oss-20b-speculator.eagle3"

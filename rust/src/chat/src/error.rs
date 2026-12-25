@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
+pub use sonar_text::ErrorKind;
 use thiserror::Error;
 use thiserror_ext::{Construct, Macro};
-pub use sonar_text::ErrorKind;
 
 pub(crate) type BoxedError = Box<dyn std::error::Error + Send + Sync>;
 

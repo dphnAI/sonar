@@ -29,8 +29,6 @@ use llm_multimodal::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use thiserror_ext::AsReport as _;
-use tracing::{Instrument as _, warn};
 use sonar_engine_core_client::protocol::dtype::ModelDtype;
 use sonar_engine_core_client::protocol::multimodal::{
     MmFeatureSpec, MmFeatures, MmKwargsItem, PlaceholderRange,
@@ -39,6 +37,8 @@ use sonar_mm_cache::{MmCacheEntry, MmProcessorShmCache};
 use sonar_text::Prompt;
 use sonar_text::tokenizer::{DynTokenizer, Tokenizer};
 use sonar_tokenizer::read_checkpoint_json;
+use thiserror_ext::AsReport as _;
+use tracing::{Instrument as _, warn};
 
 use crate::error::{
     Error, Result, bail_invalid_preprocessed_multimodal, bail_multimodal, multimodal,
@@ -1204,7 +1204,8 @@ fn new_media_connector(config: MediaConnectorConfig) -> Result<MediaConnector> {
         // The connector finishes the build (forcing its redirect policy
         // and DNS resolver). llm-multimodal enables no reqwest TLS
         // backend; this workspace's `native-tls` feature provides it.
-        reqwest_0_13::Client::builder().user_agent(format!("Sonar/{}", sonar_build_info::version())),
+        reqwest_0_13::Client::builder()
+            .user_agent(format!("Sonar/{}", sonar_build_info::version())),
         config,
     )?)
 }

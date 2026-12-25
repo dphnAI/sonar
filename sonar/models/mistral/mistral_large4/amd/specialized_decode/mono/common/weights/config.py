@@ -111,9 +111,7 @@ def as_moe_mode(value: MoeMode | str) -> MoeMode:
         return MoeMode(value)
     except ValueError as error:
         choices = ", ".join(mode.value for mode in MoeMode)
-        raise ValueError(
-            f"unsupported MoE mode {value!r}; expected one of: {choices}"
-        ) from error
+        raise ValueError(f"unsupported MoE mode {value!r}; expected one of: {choices}") from error
 
 
 def moe_format(value: MoeMode | str) -> MoeFormat:
@@ -128,9 +126,7 @@ def _as_layout(value, enum_type, name):
         return enum_type(value)
     except ValueError as error:
         choices = ", ".join(layout.value for layout in enum_type)
-        raise ValueError(
-            f"unsupported {name} {value!r}; expected one of: {choices}"
-        ) from error
+        raise ValueError(f"unsupported {name} {value!r}; expected one of: {choices}") from error
 
 
 def as_mxfp4_weight_layout(value: Mxfp4WeightLayout | str) -> Mxfp4WeightLayout:
@@ -237,6 +233,4 @@ def as_layer_config(value: LayerConfig | str) -> LayerConfig:
         return MODEL_CONFIGS[value]
     except KeyError as error:
         choices = ", ".join(MODEL_CONFIGS) or "(no model has registered one)"
-        raise ValueError(
-            f"unsupported model profile {value!r}; expected one of: {choices}"
-        ) from error
+        raise ValueError(f"unsupported model profile {value!r}; expected one of: {choices}") from error

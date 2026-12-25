@@ -317,9 +317,7 @@ def test_bailing_prefill_exports_state_at_checkpoint():
             continue
         part = [x[start : start + offset] for x in qkv]
         _, stopped = run(part, 0, [offset], [slot])
-        torch.testing.assert_close(
-            with_checkpoint[ckpt_slot], stopped[slot], rtol=0, atol=0
-        )
+        torch.testing.assert_close(with_checkpoint[ckpt_slot], stopped[slot], rtol=0, atol=0)
         with_checkpoint[ckpt_slot] = without_checkpoint[ckpt_slot]
     torch.testing.assert_close(with_checkpoint, without_checkpoint)
 
@@ -328,9 +326,7 @@ def test_bailing_prefill_exports_state_at_checkpoint():
     ref = []
     for start, n, slot in zip(starts, prefill_lens, slots[1:]):
         q, k, v = (x[start : start + n].transpose(0, 1)[None].double() for x in qkv)
-        out_ref, _ = reference_lightning_attention(
-            q, k, v, slope.double(), 256, initial[slot][None].double()
-        )
+        out_ref, _ = reference_lightning_attention(q, k, v, slope.double(), 256, initial[slot][None].double())
         ref.append(out_ref[0].transpose(0, 1).reshape(n, -1))
     error = lambda o: (o.double() - torch.cat(ref)).abs().max()
     assert error(out_ckpt) <= 2 * error(out)
@@ -345,9 +341,7 @@ def test_lightning_attention_prefill_decay(seq_len, with_history):
 
     set_random_seed(42)
     shape = (2, 4, seq_len, 64)
-    q, k, v = [
-        torch.nn.functional.silu(torch.randn(shape, device=DEVICE)) for _ in range(3)
-    ]
+    q, k, v = [torch.nn.functional.silu(torch.randn(shape, device=DEVICE)) for _ in range(3)]
     slopes = torch.tensor([0.0, 0.01, 0.5, 0.917], device=DEVICE)
     history = torch.randn(2, 4, 64, 64, device=DEVICE) if with_history else None
     original_history = history.clone() if history is not None else None
@@ -372,9 +366,7 @@ def test_lightning_attention_prefill_decay(seq_len, with_history):
     # Allow TF32 rounding, while keeping errors relative to each head's scale.
     output_scale = expected.square().mean(dim=(-2, -1), keepdim=True).sqrt()
     state_scale = expected_state.square().mean(dim=(-2, -1), keepdim=True).sqrt()
-    torch.testing.assert_close(
-        output.double() / output_scale, expected / output_scale, atol=0.03, rtol=0.01
-    )
+    torch.testing.assert_close(output.double() / output_scale, expected / output_scale, atol=0.03, rtol=0.01)
     torch.testing.assert_close(
         states[:, :, -1].double() / state_scale,
         expected_state / state_scale,

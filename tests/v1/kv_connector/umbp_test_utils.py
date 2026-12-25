@@ -22,7 +22,6 @@ from types import SimpleNamespace
 
 import torch
 
-from tests.v1.core.utils import new_kv_cache_group
 from sonar.distributed.kv_transfer.kv_connector.v1.umbp.data import (
     BlockTransferPlan,
     KVLayoutDescriptor,
@@ -49,6 +48,7 @@ from sonar.v1.kv_cache_interface import (
     MambaSpec,
 )
 from sonar.v1.outputs import KVConnectorOutput
+from tests.v1.core.utils import new_kv_cache_group
 
 
 class _EmbeddedStore:

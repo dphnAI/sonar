@@ -148,10 +148,7 @@ class KimiMLP(nn.Module):
         return get_input_quant_key(self.gate_up_proj)
 
     def forward(self, x):
-        if (
-            not isinstance(x, torch.Tensor)
-            or x.shape[-1] == self.gate_up_proj.input_size
-        ):
+        if not isinstance(x, torch.Tensor) or x.shape[-1] == self.gate_up_proj.input_size:
             gate_up, _ = self.gate_up_proj(x)
             x = self.act_fn(gate_up)
         x, _ = self.down_proj(x)
@@ -302,9 +299,7 @@ class KimiMoE(nn.Module):
         self.num_shared_experts = config.num_shared_experts
         self.layer_idx = layer_idx
         self.padded_moe_intermediate_size = moe_intermediate_size
-        min_moe_intermediate_per_partition = getattr(
-            config, "min_moe_intermediate_per_partition", 256
-        )
+        min_moe_intermediate_per_partition = getattr(config, "min_moe_intermediate_per_partition", 256)
         enable_ep = get_current_sonar_config().parallel_config.enable_expert_parallel
         if self.tp_size > 1 and not enable_ep:
             moe_intermediate_per_partition = moe_intermediate_size // self.tp_size
@@ -469,14 +464,11 @@ class KimiMoE(nn.Module):
             (896, 7168),
             (3584, 7168),
         ] or not all(
-            isinstance(layer.quant_method, UnquantizedLinearMethod)
-            and layer.weight.dtype == torch.bfloat16
+            isinstance(layer.quant_method, UnquantizedLinearMethod) and layer.weight.dtype == torch.bfloat16
             for layer in layers
         ):
             return
-        merged = refill_derived(
-            self, "merged_front_weight", torch.cat([layer.weight for layer in layers])
-        )
+        merged = refill_derived(self, "merged_front_weight", torch.cat([layer.weight for layer in layers]))
         start = 0
         for layer in layers:
             end = start + layer.weight.shape[0]
@@ -484,9 +476,7 @@ class KimiMoE(nn.Module):
             start = end
         runner.merged_front_core = self._merged_front_core
 
-    def _merged_front_core(
-        self, hidden_states: torch.Tensor
-    ) -> tuple[torch.Tensor, torch.Tensor]:
+    def _merged_front_core(self, hidden_states: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         runner = cast(ROCmLatentMoERunner, self.experts)
         num_tokens = hidden_states.shape[0]
         # Above 4096 tokens the GEMMs are compute-bound and the merged GEMM's fp32
@@ -497,9 +487,7 @@ class KimiMoE(nn.Module):
             and num_tokens <= envs.SONAR_SHARED_EXPERTS_STREAM_TOKEN_THRESHOLD
         ):
             router_logits, _ = self.gate(hidden_states)
-            routed_input, shared_input = runner.apply_routed_input_transform(
-                hidden_states
-            )
+            routed_input, shared_input = runner.apply_routed_input_transform(hidden_states)
         else:
             from aiter.ops.triton.moe.moe_situ_epilogue import moe_situ_epilogue
 
@@ -507,9 +495,7 @@ class KimiMoE(nn.Module):
             assert shared is not None and self.merged_front_weight is not None
             act = cast(SituAndMul, shared.act_fn)
             shared_input, router_logits, routed_input = moe_situ_epilogue(
-                torch.mm(
-                    hidden_states, self.merged_front_weight.t(), out_dtype=torch.float32
-                ),
+                torch.mm(hidden_states, self.merged_front_weight.t(), out_dtype=torch.float32),
                 shared_intermediate_size=shared.gate_up_proj.weight.shape[0] // 2,
                 num_experts=self.gate.weight.shape[0],
                 routed_latent_size=self.moe_hidden_size,

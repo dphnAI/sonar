@@ -423,9 +423,7 @@ def test_override_kernel_heuristics_changes_launch_values(
     assert jit_kernel.launched["BLOCK_SIZE"] == 1024
     assert jit_kernel.launched["HAS_BIAS"] is False
 
-    override_kernel_heuristics(
-        {name: {"BLOCK_SIZE": lambda args: 16 * args["num_tokens"]}}
-    )
+    override_kernel_heuristics({name: {"BLOCK_SIZE": lambda args: 16 * args["num_tokens"]}})
     kernel[(1,)](None, 4)
     assert jit_kernel.launched["BLOCK_SIZE"] == 64
 

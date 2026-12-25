@@ -68,9 +68,7 @@ class RopeState:
         applied when `mm_features` is empty.
         """
         mrope_model = cast(SupportsMRoPE, model)
-        prefill_positions, delta = mrope_model.get_mrope_input_positions(
-            prefill_token_ids, mm_features
-        )
+        prefill_positions, delta = mrope_model.get_mrope_input_positions(prefill_token_ids, mm_features)
         if position_delta is not None and not mm_features:
             # Past the last media item, text positions advance by one per token
             # from `index + delta`, so shifting the text-only positions gives
@@ -185,9 +183,7 @@ def _prepare_rope_positions_kernel(
     for i in range(0, query_len, BLOCK_SIZE):
         block = i + tl.arange(0, BLOCK_SIZE)
         mask = block < query_len
-        orig_pos = tl.load(
-            input_positions_ptr + query_start + block, mask=mask, other=0
-        )
+        orig_pos = tl.load(input_positions_ptr + query_start + block, mask=mask, other=0)
 
         for j in tl.static_range(NUM_DIMS):
             if is_prefill:

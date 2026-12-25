@@ -165,12 +165,8 @@ def test_eagle_correctness_medium(
     )
 
 
-@pytest.mark.parametrize(
-    "draft_vocab_size", [8201, 8193], ids=["equal_vocab", "narrow_vocab"]
-)
-def test_eagle_vocabulary_width_preserves_target_distribution(
-    tmp_path, sonar_runner, draft_vocab_size: int
-):
+@pytest.mark.parametrize("draft_vocab_size", [8201, 8193], ids=["equal_vocab", "narrow_vocab"])
+def test_eagle_vocabulary_width_preserves_target_distribution(tmp_path, sonar_runner, draft_vocab_size: int):
     """Equal and narrow EAGLE vocabularies must preserve the target distribution."""
     import torch
     from safetensors.torch import save_file
@@ -197,9 +193,7 @@ def test_eagle_vocabulary_width_preserves_target_distribution(
         target.model.norm.weight.fill_(1)
         target.lm_head.weight.fill_(-1)
         for token, probability in zip(support, probabilities):
-            target.lm_head.weight[token].fill_(
-                torch.log(torch.tensor(probability)).item() / hidden_size
-            )
+            target.lm_head.weight[token].fill_(torch.log(torch.tensor(probability)).item() / hidden_size)
     target_path, draft_path = tmp_path / "target", tmp_path / "draft"
     target.save_pretrained(target_path)
     config.num_hidden_layers = 1
@@ -212,9 +206,7 @@ def test_eagle_vocabulary_width_preserves_target_distribution(
         if name.startswith("model.layers.0.") and "input_layernorm" not in name
     }
     # The EAGLE head shares target embeddings/lm_head and may truncate its logits.
-    weights["fc.weight"] = torch.cat(
-        [torch.eye(hidden_size), torch.zeros(hidden_size, hidden_size)], dim=1
-    )
+    weights["fc.weight"] = torch.cat([torch.eye(hidden_size), torch.zeros(hidden_size, hidden_size)], dim=1)
     save_file(weights, draft_path / "model.safetensors")
 
     with sonar_runner(
@@ -236,16 +228,11 @@ def test_eagle_vocabulary_width_preserves_target_distribution(
     ) as runner:
         outputs = runner.llm.generate(
             [{"prompt_token_ids": [0, 1, 0]} for _ in range(512)],
-            [
-                SamplingParams(temperature=1, max_tokens=16, ignore_eos=True, seed=i)
-                for i in range(512)
-            ],
+            [SamplingParams(temperature=1, max_tokens=16, ignore_eos=True, seed=i) for i in range(512)],
         )
     # Exclude the first token, which is sampled before speculative verification.
     tokens = torch.tensor([t for o in outputs for t in o.outputs[0].token_ids[1:]])
     assert tokens.numel() == 512 * 15
     assert torch.isin(tokens, torch.tensor(support)).all()
     observed = torch.stack([(tokens == token).float().mean() for token in support])
-    torch.testing.assert_close(
-        observed, torch.tensor(probabilities), atol=0.035, rtol=0
-    )
+    torch.testing.assert_close(observed, torch.tensor(probabilities), atol=0.035, rtol=0)

@@ -44,9 +44,7 @@ def test_store_entry_rejects_any_buffer_size_mismatch(
 
     with pytest.raises(
         ValueError,
-        match=(
-            f"buffer size is {actual_size} bytes, expected exactly {file_size_bytes}"
-        ),
+        match=(f"buffer size is {actual_size} bytes, expected exactly {file_size_bytes}"),
     ):
         io.store_entry(
             entry_path,
@@ -59,9 +57,7 @@ def test_store_entry_rejects_any_buffer_size_mismatch(
     assert not temporary_path.exists()
 
 
-def test_store_entry_retries_partial_writes(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_store_entry_retries_partial_writes(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     entry_path, temporary_path = _paths(tmp_path)
 
     def partial_writev(fd: int, buffers: list[memoryview]) -> int:
@@ -79,9 +75,7 @@ def test_store_entry_retries_partial_writes(
     assert entry_path.read_bytes() == b"abcdef"
 
 
-def test_store_entry_cleans_temporary_file_after_failure(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_store_entry_cleans_temporary_file_after_failure(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     entry_path, temporary_path = _paths(tmp_path)
 
     def failed_writev(fd: int, buffers: list[memoryview]) -> int:
@@ -120,9 +114,7 @@ def test_load_entry_fills_all_destinations(
     assert second == b"efgh"
 
 
-def test_load_entry_retries_partial_reads(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_load_entry_retries_partial_reads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     entry_path, _ = _paths(tmp_path)
     entry_path.parent.mkdir(parents=True)
     entry_path.write_bytes(b"abcdef")

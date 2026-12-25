@@ -63,19 +63,12 @@ class DiffusionScheduler(Scheduler):
     ) -> dict[int, EngineCoreOutputs]:
         out = model_runner_output
         held_lp, held_tid = self._held_logprobs, self._held_token_id_logprobs
-        if (
-            held_lp
-            or held_tid
-            or out.prompt_logprobs_dict
-            or out.prompt_token_id_logprobs_dict
-        ):
+        if held_lp or held_tid or out.prompt_logprobs_dict or out.prompt_token_id_logprobs_dict:
             sampled = out.sampled_token_ids or ()
             emitting = {r for r, t in zip(out.req_ids, sampled) if t}
             out = replace(
                 out,
-                prompt_logprobs_dict=_hold_prompt_scores(
-                    out.prompt_logprobs_dict, held_lp, emitting
-                ),
+                prompt_logprobs_dict=_hold_prompt_scores(out.prompt_logprobs_dict, held_lp, emitting),
                 prompt_token_id_logprobs_dict=_hold_prompt_scores(
                     out.prompt_token_id_logprobs_dict, held_tid, emitting
                 ),

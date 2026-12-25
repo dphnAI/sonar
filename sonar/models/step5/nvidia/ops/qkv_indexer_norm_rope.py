@@ -67,29 +67,20 @@ def _prepare_main(
     sums = tl.sum(tl.where(lane[None, :] == 0, partial, 0.0), 1)
     inverse = tl.rsqrt(tl.div_rn(sums, 192.0) + EPS)
     weight_ptr = tl.where((h < QH)[:, None], QWeight + d[None, :], KWeight + d[None, :])
-    weight = (
-        tl.load(weight_ptr, (h < QH + KH)[:, None] & (d < DIM)[None, :], other=0).to(
-            tl.float32
-        )
-        + BIAS
-    )
+    weight = tl.load(weight_ptr, (h < QH + KH)[:, None] & (d < DIM)[None, :], other=0).to(tl.float32) + BIAS
     normalized = (x * inverse[:, None]) * weight
     # Norm is rounded before RoPE; its second half uses an explicit FMA.
     normalized = normalized.to(QKV.dtype.element_ty).to(tl.float32)
     if ROTARY > 0:
         half: tl.constexpr = ROTARY // 2
         partner = tl.where(d < half, d + half, tl.where(d < ROTARY, d - half, d))
-        partner_x = tl.gather(
-            normalized, tl.broadcast_to(partner[None, :], (GROUP, 256)), 1
-        )
+        partner_x = tl.gather(normalized, tl.broadcast_to(partner[None, :], (GROUP, 256)), 1)
         position = tl.load(Positions + token)
         cos = tl.load(Rope + position * ROPE_STRIDE + d % half).to(tl.float32)
         sin = tl.load(Rope + position * ROPE_STRIDE + half + d % half).to(tl.float32)
         low = normalized * cos[None, :] - partner_x * sin[None, :]
         high = tl.fma(partner_x, sin[None, :], normalized * cos[None, :])
-        normalized = tl.where(
-            (d < ROTARY)[None, :], tl.where((d < half)[None, :], low, high), normalized
-        )
+        normalized = tl.where((d < ROTARY)[None, :], tl.where((d < half)[None, :], low, high), normalized)
     result = tl.where((h < QH + KH)[:, None], normalized.to(QKV.dtype.element_ty), raw)
     if FP8_QUERY:
         q_value = tl.div_rn(result.to(tl.float32), QScale)
@@ -290,9 +281,7 @@ def qkv_indexer_norm_rope(
     decode_slots: torch.Tensor | None = None,
     q_dtype: torch.dtype | None = None,
     q_scale: float = 1.0,
-) -> tuple[
-    torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor
-]:
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
     """Prepare indexer/attention tensors and write their separate cache states."""
     (
         main_qkv,
@@ -347,9 +336,7 @@ def qkv_indexer_norm_rope(
         dtype=torch.float8_e4m3fn,
     )
     k = torch.empty((tokens, 1, 256), device=key.device, dtype=key.dtype)
-    w = torch.empty(
-        (groups, tokens, padded_heads), device=weights.device, dtype=torch.float32
-    )
+    w = torch.empty((groups, tokens, padded_heads), device=weights.device, dtype=torch.float32)
     if tokens:
         indexer_programs = groups * padded_heads + 1
         main_programs = triton.cdiv(main_qh + 2 * main_kh, main_group)
@@ -375,11 +362,7 @@ def qkv_indexer_norm_rope(
             decode_z.stride(0) if decode_z is not None else 0,
             decode_slots.stride(0) if decode_slots is not None else 0,
             decode_ring.capacity if decode_ring is not None else 8,
-            *(
-                summary_layout(decode_cache.mean)
-                if decode_cache is not None
-                else (0, 8)
-            ),
+            *(summary_layout(decode_cache.mean) if decode_cache is not None else (0, 8)),
             query.stride(0),
             key.stride(0),
             weights.stride(0),

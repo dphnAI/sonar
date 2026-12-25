@@ -237,9 +237,7 @@ def test_decode_attention_fp8(B, L, H_Q, H_KV, D_QK, D_V, CACHE_SIZE, PAGE_SIZE)
 @pytest.mark.parametrize("PAGE_SIZE", [16])
 # 36: a DSpark draft layer's window (rows attend to their last 36 keys).
 @pytest.mark.parametrize("sliding_window", [None, 36])
-def test_decode_attention_cross_layer_view(
-    H_Q, H_KV, D_QK, D_V, is_mla, PAGE_SIZE, sliding_window
-):
+def test_decode_attention_cross_layer_view(H_Q, H_KV, D_QK, D_V, is_mla, PAGE_SIZE, sliding_window):
     """The kernel must honor the cache's page-dim stride, not assume pages are
     packed back-to-back. A per-layer view into a cross-layer (block-major)
     cache has stride(0) inflated by num_layers; outputs must match a
@@ -420,9 +418,7 @@ def _make_q(layout, B, H_Q, D_QK, dtype):
         return q
     if layout == "row_stride_unaligned":
         # stride(1) = D_QK + 1 elements: not a multiple of 16 bytes
-        return torch.randn(B, H_Q, D_QK + 1, dtype=dtype, device=DEVICE_TYPE)[
-            ..., :D_QK
-        ]
+        return torch.randn(B, H_Q, D_QK + 1, dtype=dtype, device=DEVICE_TYPE)[..., :D_QK]
     if layout == "base_unaligned":
         # base pointer one element (2 bytes) past a 16-byte boundary
         buf = torch.randn(B * H_Q * D_QK + 8, dtype=dtype, device=DEVICE_TYPE)
@@ -484,24 +480,14 @@ def test_decode_attention_mla_tensor_descriptor(
     if kv_dtype != dtype:
         k, k_scale = _quantize_to_fp8(k)
         v_scale = k_scale
-    v = (
-        k[..., :D_V]
-        if is_mla
-        else torch.randn(
-            num_pages, PAGE_SIZE, H_KV, D_V, dtype=dtype, device=DEVICE_TYPE
-        )
-    )
-    req_to_page = torch.randint(
-        0, num_pages, (B, cdiv(seq_len, PAGE_SIZE)), device=DEVICE_TYPE
-    )
+    v = k[..., :D_V] if is_mla else torch.randn(num_pages, PAGE_SIZE, H_KV, D_V, dtype=dtype, device=DEVICE_TYPE)
+    req_to_page = torch.randint(0, num_pages, (B, cdiv(seq_len, PAGE_SIZE)), device=DEVICE_TYPE)
     b_seq_len = torch.full((B,), seq_len, device=DEVICE_TYPE)
 
     def run(td_env):
         o = torch.zeros(B, H_Q, D_V, dtype=dtype, device=DEVICE_TYPE)
         lse = torch.zeros(B, H_Q, dtype=dtype, device=DEVICE_TYPE)
-        attn_logits = torch.empty(
-            (B, H_Q, num_kv_splits, D_V + 1), dtype=torch.float32, device=DEVICE_TYPE
-        )
+        attn_logits = torch.empty((B, H_Q, num_kv_splits, D_V + 1), dtype=torch.float32, device=DEVICE_TYPE)
         with monkeypatch.context() as m:
             if td_env is None:
                 m.delenv("SONAR_TRITON_USE_TD", raising=False)
@@ -536,9 +522,7 @@ def test_decode_attention_mla_tensor_descriptor(
         assert use_td == expected_td
         for actual, expected in zip(out, ref):
             assert torch.equal(actual, expected)
-    o_ref = _decode_reference(
-        q, k, v, req_to_page, b_seq_len, PAGE_SIZE, sm_scale, k_scale, v_scale
-    )
+    o_ref = _decode_reference(q, k, v, req_to_page, b_seq_len, PAGE_SIZE, sm_scale, k_scale, v_scale)
     torch.testing.assert_close(out[0].float(), o_ref, atol=2e-2, rtol=2e-2)
 
 
@@ -549,9 +533,7 @@ def test_use_q_tensor_descriptor_strided_last_dim(monkeypatch):
     k = torch.empty(4, 16, 1, 576, dtype=torch.bfloat16, device=DEVICE_TYPE)
     q = torch.empty(2, 576, 16, dtype=torch.bfloat16, device=DEVICE_TYPE)
     q = q.transpose(1, 2)  # (2, 16, 576) with stride(-1) == 16
-    assert tda._use_q_tensor_descriptor(q.contiguous(), k, True) == (
-        current_platform.is_xpu()
-    )
+    assert tda._use_q_tensor_descriptor(q.contiguous(), k, True) == (current_platform.is_xpu())
     assert not tda._use_q_tensor_descriptor(q, k, True)
 
 

@@ -71,9 +71,7 @@ def test_reports_rust_changes_committed_after_the_binary(checkout):
     _commit(checkout, "rust/src/lib.rs", "// v2\n")
     _commit(checkout, "sonar/model.py", "")
 
-    unbuilt = find_unbuilt_rust_changes(
-        _binary(checkout / "sonar", _version(built)), str(checkout / "sonar")
-    )
+    unbuilt = find_unbuilt_rust_changes(_binary(checkout / "sonar", _version(built)), str(checkout / "sonar"))
 
     assert unbuilt is not None
     assert unbuilt.binary_commit == built
@@ -84,9 +82,7 @@ def test_reports_uncommitted_rust_changes(checkout):
     built = _git(checkout, "rev-parse", "HEAD")
     (checkout / "rust/src/lib.rs").write_text("// edited\n")
 
-    unbuilt = find_unbuilt_rust_changes(
-        _binary(checkout / "sonar", _version(built)), str(checkout / "sonar")
-    )
+    unbuilt = find_unbuilt_rust_changes(_binary(checkout / "sonar", _version(built)), str(checkout / "sonar"))
 
     assert unbuilt is not None
     assert unbuilt.changed_paths == ["rust/src/lib.rs"]
@@ -97,9 +93,7 @@ def test_reports_untracked_rust_files(checkout):
     # Cargo discovers a new build script without any tracked file changing.
     (checkout / "rust/build.rs").write_text("fn main() {}\n")
 
-    unbuilt = find_unbuilt_rust_changes(
-        _binary(checkout / "sonar", _version(built)), str(checkout / "sonar")
-    )
+    unbuilt = find_unbuilt_rust_changes(_binary(checkout / "sonar", _version(built)), str(checkout / "sonar"))
 
     assert unbuilt is not None
     assert unbuilt.changed_paths == ["rust/build.rs"]
@@ -111,9 +105,7 @@ def test_reports_a_symlinked_packaged_binary(tmp_path, checkout):
     # E.g. linked from another worktree's build.
     (checkout / "sonar/sonar-rs").symlink_to(_binary(tmp_path, _version(built)))
 
-    unbuilt = find_unbuilt_rust_changes(
-        str(checkout / "sonar/sonar-rs"), str(checkout / "sonar")
-    )
+    unbuilt = find_unbuilt_rust_changes(str(checkout / "sonar/sonar-rs"), str(checkout / "sonar"))
 
     assert unbuilt is not None
     assert unbuilt.changed_paths == ["rust/src/lib.rs"]
@@ -123,12 +115,7 @@ def test_ignores_changes_outside_rust(checkout):
     built = _git(checkout, "rev-parse", "HEAD")
     _commit(checkout, "sonar/model.py", "")
 
-    assert (
-        find_unbuilt_rust_changes(
-            _binary(checkout / "sonar", _version(built)), str(checkout / "sonar")
-        )
-        is None
-    )
+    assert find_unbuilt_rust_changes(_binary(checkout / "sonar", _version(built)), str(checkout / "sonar")) is None
 
 
 @pytest.mark.parametrize(
@@ -145,12 +132,7 @@ def test_no_evidence_without_a_known_clean_build_commit(checkout, version):
     if version is None:
         version = _version(built, dirty=True)
 
-    assert (
-        find_unbuilt_rust_changes(
-            _binary(checkout / "sonar", version), str(checkout / "sonar")
-        )
-        is None
-    )
+    assert find_unbuilt_rust_changes(_binary(checkout / "sonar", version), str(checkout / "sonar")) is None
 
 
 def test_no_evidence_from_undecodable_version_output(checkout):
@@ -172,22 +154,14 @@ def test_no_evidence_for_a_package_outside_the_checkout_sources(checkout):
     site_sonar = checkout / ".venv/lib/site-packages/sonar"
     site_sonar.mkdir(parents=True)
 
-    assert (
-        find_unbuilt_rust_changes(_binary(site_sonar, _version(built)), str(site_sonar))
-        is None
-    )
+    assert find_unbuilt_rust_changes(_binary(site_sonar, _version(built)), str(site_sonar)) is None
 
 
 def test_no_evidence_for_a_binary_outside_the_package(tmp_path, checkout):
     built = _git(checkout, "rev-parse", "HEAD")
     _commit(checkout, "rust/src/lib.rs", "// v2\n")
 
-    assert (
-        find_unbuilt_rust_changes(
-            _binary(tmp_path, _version(built)), str(checkout / "sonar")
-        )
-        is None
-    )
+    assert find_unbuilt_rust_changes(_binary(tmp_path, _version(built)), str(checkout / "sonar")) is None
 
 
 def test_warns_about_a_stale_binary(checkout, monkeypatch):

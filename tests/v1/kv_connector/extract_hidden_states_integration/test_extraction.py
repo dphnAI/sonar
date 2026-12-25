@@ -10,13 +10,6 @@ from typing import Any
 import pytest
 import torch
 
-from tests.models.multimodal.generation.test_nemotron_parse_35 import (
-    MODEL as NEMOTRON_PARSE_MODEL,
-)
-from tests.models.multimodal.generation.test_nemotron_parse_35 import (
-    PROMPT as NEMOTRON_PARSE_PROMPT,
-)
-from tests.utils import create_new_process_for_each_test, multi_gpu_test
 from sonar import LLM, SamplingParams
 from sonar.assets.image import ImageAsset
 from sonar.distributed.kv_transfer.kv_connector.v1 import (
@@ -24,6 +17,13 @@ from sonar.distributed.kv_transfer.kv_connector.v1 import (
 )
 from sonar.inputs import TextPrompt
 from sonar.platforms import current_platform
+from tests.models.multimodal.generation.test_nemotron_parse_35 import (
+    MODEL as NEMOTRON_PARSE_MODEL,
+)
+from tests.models.multimodal.generation.test_nemotron_parse_35 import (
+    PROMPT as NEMOTRON_PARSE_PROMPT,
+)
+from tests.utils import create_new_process_for_each_test, multi_gpu_test
 
 
 def get_and_check_output(output, expected_shape):

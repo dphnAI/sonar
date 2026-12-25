@@ -56,9 +56,7 @@ def process_requests(
     while test_prompts or engine.has_unfinished_requests():
         if test_prompts:
             prompt, sampling_params, lora_request = test_prompts.pop(0)
-            engine.add_request(
-                str(request_id), prompt, sampling_params, lora_request=lora_request
-            )
+            engine.add_request(str(request_id), prompt, sampling_params, lora_request=lora_request)
             request_id += 1
 
         request_outputs: list[RequestOutput] = engine.step()
@@ -69,9 +67,7 @@ def process_requests(
                 print(f"Output: {request_output.outputs[0].text}")
 
 
-def initialize_engine(
-    model: str, quantization: str, lora_repo: str | None
-) -> LLMEngine:
+def initialize_engine(model: str, quantization: str, lora_repo: str | None) -> LLMEngine:
     """Initialize the LLMEngine."""
     engine_args = EngineArgs(
         model=model,
@@ -109,9 +105,7 @@ def main():
 
     for test_config in test_configs:
         print(f"~~~~~~~~~~~~~~~~ Running: {test_config['name']} ~~~~~~~~~~~~~~~~")
-        engine = initialize_engine(
-            test_config["model"], test_config["quantization"], test_config["lora_repo"]
-        )
+        engine = initialize_engine(test_config["model"], test_config["quantization"], test_config["lora_repo"])
         lora_path = snapshot_download(repo_id=test_config["lora_repo"])
         test_prompts = create_test_prompts(lora_path)
         process_requests(engine, test_prompts)

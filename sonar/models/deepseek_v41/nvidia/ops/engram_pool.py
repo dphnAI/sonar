@@ -55,9 +55,7 @@ def _dequant_rows_kernel(
     src = packed + rows * ROW_STRIDE
     cols = tl.arange(0, DIM)
     if PACKED_FP4:
-        byte = tl.load(
-            src[:, None] + (cols // 2)[None, :], mask=valid[:, None], other=0
-        ).to(tl.int32)
+        byte = tl.load(src[:, None] + (cols // 2)[None, :], mask=valid[:, None], other=0).to(tl.int32)
         nib = tl.where(cols[None, :] % 2 == 0, byte & 0xF, (byte >> 4) & 0xF)
         e = (nib & 0x7) >> 1
         m = (nib & 0x1).to(tl.float32)
@@ -108,9 +106,7 @@ def _unpack_fp8_kernel(
     data = tl.load(src[:, None] + cols[None, :], mask=live[:, None], other=0)
     tl.store(values + row[:, None] * DIM + cols[None, :], data, mask=valid[:, None])
     scale_cols = tl.arange(0, DIM // _SCALE)
-    scale = tl.load(
-        src[:, None] + DIM + scale_cols[None, :], mask=live[:, None], other=0
-    )
+    scale = tl.load(src[:, None] + DIM + scale_cols[None, :], mask=live[:, None], other=0)
     group = head[:, None] * (DIM // _SCALE) + scale_cols[None, :]
     offset = mxfp8_scale_offset(token[:, None], group, HEADS * DIM // _SCALE)
     tl.store(scales + offset, scale)
@@ -154,9 +150,7 @@ class PoolEngramEmbedding(ParallelEngramEmbedding):
         self.weight_scale_inv = nn.Parameter(scales, requires_grad=False)
         weight_loader = self._weight_loader
         if pool.host_shards and weight.is_cuda:
-            weight_loader = partial(
-                _engram_head_shard_weight_loader, max_copy_bytes=64 << 20
-            )
+            weight_loader = partial(_engram_head_shard_weight_loader, max_copy_bytes=64 << 20)
         for param in (self.weight, self.weight_scale_inv):
             set_weight_attrs(
                 param,
@@ -177,9 +171,7 @@ class PoolEngramEmbedding(ParallelEngramEmbedding):
             raise RuntimeError("Engram pool table parameters must not be replaced")
         self.pool.ready(self.table)
 
-    def lookup(
-        self, indices: torch.Tensor, out: torch.Tensor, background: bool = False
-    ) -> None:
+    def lookup(self, indices: torch.Tensor, out: torch.Tensor, background: bool = False) -> None:
         """Look up every head of `indices` into BF16 `out`."""
         assert self.table is not None and out.dtype == torch.bfloat16
         rows = indices.shape[0] * self.n_hash_cols
@@ -200,9 +192,7 @@ class PoolEngramEmbedding(ParallelEngramEmbedding):
 class PoolEngram(Engram):
     """An Engram layer whose table is split over an Engram pool."""
 
-    def _create_embedding(
-        self, layout: EngramLayout, layer_hash_index: int
-    ) -> ParallelEngramEmbedding:
+    def _create_embedding(self, layout: EngramLayout, layer_hash_index: int) -> ParallelEngramEmbedding:
         # One fetch reads every Engram layer's table.
         n_hash_cols = (layout.max_ngram_size - 1) * layout.n_heads
         max_tokens = get_current_sonar_config().scheduler_config.max_num_batched_tokens
@@ -227,18 +217,14 @@ class PoolEngramBatch(EngramBatch):
 
     def __init__(self, layers: list[Engram], max_tokens: int) -> None:
         first = layers[0].layer_hash_index
-        assert [layer.layer_hash_index for layer in layers] == list(
-            range(first, first + len(layers))
-        )
+        assert [layer.layer_hash_index for layer in layers] == list(range(first, first + len(layers)))
         self.layers, self.first = layers, first
         table = layers[0].embed_tokens
         assert isinstance(table, PoolEngramEmbedding)
         self.peer_exchange = None
         device = layers[0].staged_rows.device
         width = table.n_hash_cols * table.dim
-        self.fp8_values = torch.empty(
-            len(layers), max_tokens, width, dtype=torch.uint8, device=device
-        )
+        self.fp8_values = torch.empty(len(layers), max_tokens, width, dtype=torch.uint8, device=device)
         self.fp8_scales = torch.empty(
             len(layers),
             mxfp8_scale_bytes(max_tokens, width),
@@ -250,9 +236,7 @@ class PoolEngramBatch(EngramBatch):
         self._num_tokens = 0
         for layer in layers:
             layer._batch = self
-            layer.staged_rows = layer.staged_rows.new_empty(
-                (0, *layer.staged_rows.shape[1:])
-            )
+            layer.staged_rows = layer.staged_rows.new_empty((0, *layer.staged_rows.shape[1:]))
 
     @classmethod
     def create(cls, layers: list[Engram], max_tokens: int) -> "EngramBatch | None":

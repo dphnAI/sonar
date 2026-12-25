@@ -39,16 +39,12 @@ class KimiK3MultiHeadLatentAttentionWrapper(MultiHeadLatentAttentionWrapper):
         self._use_eager_qk_rmsnorm_fusion = bool(rocm_aiter_ops.is_enabled())
         self._fused_qk_prep = self._fused_qk_prep_supported()
         self._identity_rope: tuple[torch.Tensor, torch.Tensor] | None = None
-        self._qkv_gate_fused = isinstance(
-            self.fused_qkv_a_proj, KimiK3MergedQKVGateLinear
-        )
+        self._qkv_gate_fused = isinstance(self.fused_qkv_a_proj, KimiK3MergedQKVGateLinear)
         self._fused_q_heads = self.num_heads
         if self._fused_qk_prep:
             from sonar.v1.attention.backends.mla.rocm_aiter_mla import AiterMLAHelper
 
-            self._fused_q_heads = AiterMLAHelper.get_actual_mla_num_heads(
-                self.num_heads
-            )
+            self._fused_q_heads = AiterMLAHelper.get_actual_mla_num_heads(self.num_heads)
         # Positions fed to the fused kernel's identity RoPE; see _fused_decode.
         # Allocated once here so every captured CUDA graph shares one zeroed
         # buffer instead of capturing a memset per layer.
@@ -91,19 +87,12 @@ class KimiK3MultiHeadLatentAttentionWrapper(MultiHeadLatentAttentionWrapper):
         if attn.hisparse_cache is not None or attn.q_pad_num_heads is not None:
             return False
         # Only the W_UK variants reproduced in _fused_decode are supported.
-        return (
-            attn.is_aiter_triton_fp4_bmm_enabled
-            or not attn.is_aiter_triton_fp8_bmm_enabled
-        )
+        return attn.is_aiter_triton_fp4_bmm_enabled or not attn.is_aiter_triton_fp8_bmm_enabled
 
     def get_input_quant_key(self) -> QuantKey | None:
         if self.indexer is not None:
             return None
-        consumers = (
-            [self.fused_qkv_a_proj]
-            if self.q_lora_rank is not None
-            else [self.kv_a_proj_with_mqa, self.q_proj]
-        )
+        consumers = [self.fused_qkv_a_proj] if self.q_lora_rank is not None else [self.kv_a_proj_with_mqa, self.q_proj]
         if self.g_proj is not None:
             consumers.append(self.g_proj)
         if any(layer is None for layer in consumers):
@@ -148,11 +137,7 @@ class KimiK3MultiHeadLatentAttentionWrapper(MultiHeadLatentAttentionWrapper):
         L = w_uk.shape[0]
         w = w_qb.view(N, P + R, -1).float()
         nope = torch.einsum("lnp,npk->nlk", w_uk.float(), w[:, :P])  # [N, L, Lq]
-        return (
-            torch.cat([nope.reshape(N * L, -1), w[:, P:].reshape(N * R, -1)])
-            .to(w_qb.dtype)
-            .contiguous()
-        )
+        return torch.cat([nope.reshape(N * L, -1), w[:, P:].reshape(N * R, -1)]).to(w_qb.dtype).contiguous()
 
     @staticmethod
     def _split_fold_output(
@@ -180,9 +165,7 @@ class KimiK3MultiHeadLatentAttentionWrapper(MultiHeadLatentAttentionWrapper):
         refill_derived(
             self,
             "_w_fold",
-            self._compute_w_fold(
-                w_qb, W_UK, self.num_heads, self.qk_nope_head_dim, self.qk_rope_head_dim
-            ),
+            self._compute_w_fold(w_qb, W_UK, self.num_heads, self.qk_nope_head_dim, self.qk_rope_head_dim),
         )
 
     def process_weights_after_loading(self) -> None:
@@ -216,13 +199,9 @@ class KimiK3MultiHeadLatentAttentionWrapper(MultiHeadLatentAttentionWrapper):
 
             assert self._w_fold is not None
             y = gemm_a16w16(q, self._w_fold)
-            ql_nope, q_pe = self._split_fold_output(
-                y, self.num_heads, self.kv_lora_rank, self.qk_rope_head_dim
-            )
+            ql_nope, q_pe = self._split_fold_output(y, self.num_heads, self.kv_lora_rank, self.qk_rope_head_dim)
         else:
-            q_nope, q_pe = q.split(
-                [self.qk_nope_head_dim, self.qk_rope_head_dim], dim=-1
-            )
+            q_nope, q_pe = q.split([self.qk_nope_head_dim, self.qk_rope_head_dim], dim=-1)
             q_nope_t = q_nope.transpose(0, 1)
 
             if attn.is_aiter_triton_fp4_bmm_enabled:
@@ -314,22 +293,14 @@ class KimiK3MultiHeadLatentAttentionWrapper(MultiHeadLatentAttentionWrapper):
     ) -> torch.Tensor:
         q_c = None
         num_tokens = (
-            hidden_states.orig_shape[0]
-            if isinstance(hidden_states, QuantizedActivation)
-            else hidden_states.shape[0]
+            hidden_states.orig_shape[0] if isinstance(hidden_states, QuantizedActivation) else hidden_states.shape[0]
         )
         gate = None
 
         if self.q_lora_rank is not None:
-            assert self.fused_qkv_a_proj is not None, (
-                "fused_qkv_a_proj is required when q_lora_rank is not None"
-            )
-            assert self.q_a_layernorm is not None, (
-                "q_a_layernorm is required when q_lora_rank is not None"
-            )
-            assert self.q_b_proj is not None, (
-                "q_b_proj is required when q_lora_rank is not None"
-            )
+            assert self.fused_qkv_a_proj is not None, "fused_qkv_a_proj is required when q_lora_rank is not None"
+            assert self.q_a_layernorm is not None, "q_a_layernorm is required when q_lora_rank is not None"
+            assert self.q_b_proj is not None, "q_b_proj is required when q_lora_rank is not None"
 
             qkv_lora = self.fused_qkv_a_proj(hidden_states)[0]
             if self._qkv_gate_fused:
@@ -344,22 +315,14 @@ class KimiK3MultiHeadLatentAttentionWrapper(MultiHeadLatentAttentionWrapper):
                 [self.q_lora_rank, self.kv_lora_rank + self.qk_rope_head_dim],
                 dim=-1,
             )
-            kv_c, k_pe = kv_lora.split(
-                [self.kv_lora_rank, self.qk_rope_head_dim], dim=-1
-            )
+            kv_c, k_pe = kv_lora.split([self.kv_lora_rank, self.qk_rope_head_dim], dim=-1)
             q_proj_input, kv_c_normed = self._normalize_q_kv(q_c, kv_c)
             q_proj_layer = self.q_b_proj
         else:
-            assert self.kv_a_proj_with_mqa is not None, (
-                "kv_a_proj_with_mqa is required when q_lora_rank is None"
-            )
-            assert self.q_proj is not None, (
-                "q_proj is required when q_lora_rank is None"
-            )
+            assert self.kv_a_proj_with_mqa is not None, "kv_a_proj_with_mqa is required when q_lora_rank is None"
+            assert self.q_proj is not None, "q_proj is required when q_lora_rank is None"
             kv_lora = self.kv_a_proj_with_mqa(hidden_states)[0]
-            kv_c, k_pe = kv_lora.split(
-                [self.kv_lora_rank, self.qk_rope_head_dim], dim=-1
-            )
+            kv_c, k_pe = kv_lora.split([self.kv_lora_rank, self.qk_rope_head_dim], dim=-1)
             kv_c_normed = self.kv_a_layernorm(kv_c)
             q_proj_layer = self.q_proj
             q_proj_input = hidden_states
@@ -372,9 +335,7 @@ class KimiK3MultiHeadLatentAttentionWrapper(MultiHeadLatentAttentionWrapper):
         attn_metadata = layer = kv_cache = slot_mapping = None
         fuse = self._fused_qk_prep and not self.dcp_q_replicate
         if fuse:
-            attn_metadata, layer, kv_cache, slot_mapping = get_attention_context(
-                self.mla_attn.layer_name
-            )
+            attn_metadata, layer, kv_cache, slot_mapping = get_attention_context(self.mla_attn.layer_name)
             # PIECEWISE graphs replay any batch shape; this check only sees the
             # decode-only capture batch.
             fuse = (

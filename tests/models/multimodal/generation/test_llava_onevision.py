@@ -14,13 +14,8 @@ def test_llava_onevision_mixed_frame_count_videos(sonar_runner: type[SonarRunner
     """Preserve all video tokens when one request has unequal frame counts,
     with the input frames and with per-request frame sampling."""
     frame_counts = (2, 3)
-    videos = [
-        np.full((frames, 384, 384, 3), 128, dtype=np.uint8) for frames in frame_counts
-    ]
-    prompt = (
-        "<|im_start|>user\n<video>\n<video>\nDescribe the videos."
-        "<|im_end|>\n<|im_start|>assistant\n"
-    )
+    videos = [np.full((frames, 384, 384, 3), 128, dtype=np.uint8) for frames in frame_counts]
+    prompt = "<|im_start|>user\n<video>\n<video>\nDescribe the videos.<|im_end|>\n<|im_start|>assistant\n"
     with sonar_runner(
         "llava-hf/llava-onevision-qwen2-0.5b-ov-hf",
         dtype="half",
@@ -52,9 +47,7 @@ def test_llava_onevision_mixed_frame_count_videos(sonar_runner: type[SonarRunner
             # This checkpoint pools each frame to 14 x 14 tokens, plus one
             # newline token per video.
             expected_video_tokens = sum(frames * 196 + 1 for frames in sampled_counts)
-            assert output.prompt_token_ids.count(config.video_token_index) == (
-                expected_video_tokens
-            )
+            assert output.prompt_token_ids.count(config.video_token_index) == (expected_video_tokens)
             completion = output.outputs[0]
             assert completion.token_ids
             assert completion.logprobs is not None

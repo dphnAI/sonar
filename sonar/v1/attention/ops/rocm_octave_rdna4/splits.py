@@ -38,10 +38,7 @@ def recommend_splits(
     The workspace budget bounds FP32 split scratch; one split needs none.
     Capacity is a host scheduling hint. Kernels use the live causal lengths.
     """
-    if (
-        min(tokens, heads, kv_heads, requests, capacity, page_size) <= 0
-        or heads % kv_heads
-    ):
+    if min(tokens, heads, kv_heads, requests, capacity, page_size) <= 0 or heads % kv_heads:
         return 1
     group = heads // kv_heads
     maximum = min(256, _floor2(budget // (tokens * heads * (head_dim + 2) * 4)))
@@ -49,28 +46,12 @@ def recommend_splits(
         rows = 16
         head_tile = min(group, rows)
         head_tiles = math.ceil(group / head_tile)
-        tile_queries = (
-            max(1, rows // head_tile)
-            if prefill and tokens >= 16 and tokens > requests
-            else 1
-        )
-        scalar = (
-            head_dim < 32
-            or (not prefill and group < 4)
-            or (prefill and (tokens < 16 or tokens <= requests))
-        )
-        blocks = (
-            tokens * heads
-            if scalar
-            else math.ceil(tokens / tile_queries) * kv_heads * head_tiles
-        )
+        tile_queries = max(1, rows // head_tile) if prefill and tokens >= 16 and tokens > requests else 1
+        scalar = head_dim < 32 or (not prefill and group < 4) or (prefill and (tokens < 16 or tokens <= requests))
+        blocks = tokens * heads if scalar else math.ceil(tokens / tile_queries) * kv_heads * head_tiles
         # A small matrix grid benefits from shorter merge chains; scalar
         # batches need more independent context work to fill the device.
-        target = (
-            128
-            if not prefill and group >= 4 and tokens <= 4 and capacity <= 32768
-            else 384
-        )
+        target = 128 if not prefill and group >= 4 and tokens <= 4 and capacity <= 32768 else 384
         # A tiny MHA query grid pays heavily for repeated setup/partial writes.
         # Keep enough matrix work per context partition to amortize that cost.
         if prefill and not scalar and group == 1 and tokens < 32:
@@ -112,12 +93,7 @@ def recommend_splits(
                 splits = max(occupancy, _nearest2(capacity / segment))
             # Request-boundary FP32 tails need enough context partitions in
             # short batched chunks; wide grids otherwise avoid oversplitting.
-            if (
-                group == 6
-                and 256 <= tokens <= 2048
-                and 64 <= per_request < 256
-                and requests > 1
-            ):
+            if group == 6 and 256 <= tokens <= 2048 and 64 <= per_request < 256 and requests > 1:
                 splits = max(splits, 8 if prefix >= 2048 else 4 if prefix >= 512 else 1)
             if tokens >= 4096:
                 splits = min(splits, 8)

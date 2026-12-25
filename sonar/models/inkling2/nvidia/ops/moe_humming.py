@@ -56,9 +56,7 @@ class HummingNVFP4Experts(HummingExperts):
             weights,
             shapes,
             nvfp4=True,
-            input_schema=ModeloptNvfp4InputSchema(
-                quant_algo="NVFP4", dynamic=True
-            ).to_humming_schema(torch.bfloat16),
+            input_schema=ModeloptNvfp4InputSchema(quant_algo="NVFP4", dynamic=True).to_humming_schema(torch.bfloat16),
         )
 
     def bmm(

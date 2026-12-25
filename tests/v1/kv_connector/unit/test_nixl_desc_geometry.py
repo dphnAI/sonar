@@ -26,11 +26,6 @@ import numpy as np
 import pytest
 import torch
 
-from tests.v1.kv_connector.unit.utils import (
-    KVCacheGroupSpec,
-    make_kv_cache_group_from_specs,
-    remote_stage,
-)
 from sonar.config import ParallelConfig, set_current_sonar_config
 from sonar.distributed.kv_transfer.kv_connector.utils import (
     KVOutputAggregator,
@@ -77,6 +72,11 @@ from sonar.v1.kv_cache_interface import (
 )
 from sonar.v1.request import RequestStatus
 from sonar.v1.worker.utils import allocate_kv_cache
+from tests.v1.kv_connector.unit.utils import (
+    KVCacheGroupSpec,
+    make_kv_cache_group_from_specs,
+    remote_stage,
+)
 
 from .utils import (
     as_pipeline_stage,

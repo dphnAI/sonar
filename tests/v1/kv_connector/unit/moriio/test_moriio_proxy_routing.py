@@ -96,12 +96,8 @@ def _proxy_import_stubs():
         "sonar": _package("sonar"),
         "sonar.distributed": _package("sonar.distributed"),
         "sonar.distributed.kv_transfer": _package("sonar.distributed.kv_transfer"),
-        "sonar.distributed.kv_transfer.kv_connector": _package(
-            "sonar.distributed.kv_transfer.kv_connector"
-        ),
-        "sonar.distributed.kv_transfer.kv_connector.v1": _package(
-            "sonar.distributed.kv_transfer.kv_connector.v1"
-        ),
+        "sonar.distributed.kv_transfer.kv_connector": _package("sonar.distributed.kv_transfer.kv_connector"),
+        "sonar.distributed.kv_transfer.kv_connector.v1": _package("sonar.distributed.kv_transfer.kv_connector.v1"),
         "sonar.distributed.kv_transfer.kv_connector.v1.moriio": _package(
             "sonar.distributed.kv_transfer.kv_connector.v1.moriio"
         ),

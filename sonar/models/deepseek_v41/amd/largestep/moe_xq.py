@@ -43,27 +43,14 @@ def build_quant_x():
             t = blk // GROUPS
             gi = blk % GROUPS
             col = gi * 32 + fx.min(lane, 31)
-            v = fx.Float32(
-                fx.BFloat16(
-                    bo.buffer_load(rsrc(x), t * HIDDEN + col, vec_width=1, dtype=T.bf16)
-                )
-            )
+            v = fx.Float32(fx.BFloat16(bo.buffer_load(rsrc(x), t * HIDDEN + col, vec_width=1, dtype=T.bf16)))
             v = (lane < 32).select(v, fx.Float32(0.0))
-            amax = fx.max(
-                butterfly(abs(v), (1, 2, 4, 8, 16), fx.max), fx.Float32(1e-10)
-            )
+            amax = fx.max(butterfly(abs(v), (1, 2, 4, 8, 16), fx.max), fx.Float32(1e-10))
             # FP8_MAX is 224 on gfx942, so this is the FNUZ code directly
             # (`mono.common.mx`).
             code = code_ceil(amax * fx.Float32(1.0 / FP8_MAX))
-            q = fx.max(
-                fx.min(v * rcp_pow2(code), fx.Float32(FP8_MAX)), fx.Float32(-FP8_MAX)
-            )
-            got = [
-                lane_gather(q.bitcast(fx.Int32), fx.min(lane + i, 63)).bitcast(
-                    fx.Float32
-                )
-                for i in range(8)
-            ]
+            q = fx.max(fx.min(v * rcp_pow2(code), fx.Float32(FP8_MAX)), fx.Float32(-FP8_MAX))
+            got = [lane_gather(q.bitcast(fx.Int32), fx.min(lane + i, 63)).bitcast(fx.Float32) for i in range(8)]
             if (lane < 32) & (lane % 8 == 0):
                 at = (t * HIDDEN + gi * 32 + lane) // 4
                 eo_lo = fp8_pack4(got[0], got[2], got[4], got[6])
@@ -82,8 +69,6 @@ def build_quant_x():
         s: Int32,
         stream: fx.Stream = _STREAM,
     ):
-        kernel(x, xb, xs, s).launch(
-            grid=((s * GROUPS + 3) // 4,), block=(THREADS,), stream=stream
-        )
+        kernel(x, xb, xs, s).launch(grid=((s * GROUPS + 3) // 4,), block=(THREADS,), stream=stream)
 
     return launch

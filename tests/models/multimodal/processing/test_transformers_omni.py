@@ -55,8 +55,7 @@ def _hf_mm_kwargs(mm_data):
         kwargs |= {
             "videos": [frames for frames, _ in videos],
             "video_metadata": [
-                {k: v for k, v in metadata.items() if k != "do_sample_frames"}
-                for _, metadata in videos
+                {k: v for k, v in metadata.items() if k != "do_sample_frames"} for _, metadata in videos
             ],
             "do_sample_frames": videos[0][1]["do_sample_frames"],
         }
@@ -77,9 +76,7 @@ def _prompt(hf_processor, *modalities):
 def test_omni_multimodal_processor(model_id):
     """One prompt holding every modality yields one placeholder each,
     and the token ids the HF processor produces itself."""
-    mm_processor = MULTIMODAL_REGISTRY.create_processor(
-        ModelConfig(model=model_id, model_impl="transformers")
-    )
+    mm_processor = MULTIMODAL_REGISTRY.create_processor(ModelConfig(model=model_id, model_impl="transformers"))
     info = mm_processor.info
     assert isinstance(info, MultiModalProcessingInfo)
     hf_processor = info.get_hf_processor()
@@ -103,9 +100,7 @@ def test_omni_multimodal_processor(model_id):
 def test_omni_fields_stay_on_their_own_modality():
     """The audio branch does not claim the image or video processor's outputs."""
     model_id = "Qwen/Qwen2.5-Omni-3B"
-    mm_processor = MULTIMODAL_REGISTRY.create_processor(
-        ModelConfig(model=model_id, model_impl="transformers")
-    )
+    mm_processor = MULTIMODAL_REGISTRY.create_processor(ModelConfig(model=model_id, model_impl="transformers"))
     mm_data = _mm_data()
 
     result = mm_processor(
@@ -122,9 +117,7 @@ def test_omni_fields_stay_on_their_own_modality():
     assert video_item is not None
     assert {"input_features", "feature_attention_mask"} <= set(audio_item.keys())
     assert {"pixel_values", "image_grid_thw"} <= set(image_item.keys())
-    assert {"pixel_values_videos", "video_grid_thw", "second_per_grid_ts"} <= set(
-        video_item.keys()
-    )
+    assert {"pixel_values_videos", "video_grid_thw", "second_per_grid_ts"} <= set(video_item.keys())
     assert not set(audio_item.keys()) & set(video_item.keys())
 
 

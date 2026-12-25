@@ -4,17 +4,15 @@
 import pytest
 import torch
 
-from tests.v1.core.utils import new_kv_cache_group
 from sonar.v1.kv_cache_interface import AttentionSpec
 from sonar.v1.worker.utils import add_kv_sharing_layers_to_kv_cache_groups
+from tests.v1.core.utils import new_kv_cache_group
 
 pytestmark = pytest.mark.cpu_test
 
 
 def new_kv_cache_spec():
-    return AttentionSpec(
-        block_size=16, num_kv_heads=1, head_size=1, dtype=torch.float32
-    )
+    return AttentionSpec(block_size=16, num_kv_heads=1, head_size=1, dtype=torch.float32)
 
 
 def test_initialize_kv_cache_for_kv_sharing_same_attn_groups():

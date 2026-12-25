@@ -214,9 +214,7 @@ def test_gfx942_picks_aiter_triton():
 def test_aiter_triton_is_supported_config(gfx942, aiter_moe, overrides, reason):
     if overrides.pop("use_ep", False):
         cfg = _triton_config()
-        overrides["moe_parallel_config"] = dataclasses.replace(
-            cfg.moe_parallel_config, ep_size=2, use_ep=True
-        )
+        overrides["moe_parallel_config"] = dataclasses.replace(cfg.moe_parallel_config, ep_size=2, use_ep=True)
     with _gfx942(gfx942), _aiter_moe_enabled(aiter_moe):
         ok, why = AiterTritonMxfp8ExpertsMonolithic.is_supported_config(
             AiterTritonMxfp8ExpertsMonolithic,

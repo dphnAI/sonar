@@ -136,9 +136,7 @@ class ParentRequest:
         finished = not self.child_requests
         return outputs, finished
 
-    def observe_prefill(
-        self, num_cached_tokens: int, num_cache_creation_tokens: int
-    ) -> None:
+    def observe_prefill(self, num_cached_tokens: int, num_cache_creation_tokens: int) -> None:
         if self.num_cached_tokens is None or num_cached_tokens < self.num_cached_tokens:
             self.num_cached_tokens = num_cached_tokens
             self.num_cache_creation_tokens = num_cache_creation_tokens

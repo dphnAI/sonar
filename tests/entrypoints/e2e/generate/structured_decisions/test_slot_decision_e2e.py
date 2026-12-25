@@ -8,12 +8,12 @@ from functools import partial
 import pytest
 import requests
 
+from sonar.platforms import current_platform
 from tests.models.language.generation.test_block_bidirectional import (
     build_tiny_checkpoint,
     build_tiny_gemma4_checkpoint,
 )
 from tests.utils import RemoteOpenAIServer
-from sonar.platforms import current_platform
 
 pytestmark = [
     pytest.mark.skipif(not current_platform.is_cuda(), reason="block attention needs a CUDA GPU"),

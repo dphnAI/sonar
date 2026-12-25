@@ -15,8 +15,6 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use futures::{StreamExt as _, TryStreamExt as _, future, pin_mut};
-use thiserror_ext::AsReport as _;
-use tracing::{Instrument as _, error, info};
 use sonar_chat::multimodal::{MultimodalInput, RawMedia};
 use sonar_engine_core_client::protocol::multimodal::MmFeatureSpec;
 use sonar_llm::FinishReason;
@@ -24,6 +22,8 @@ use sonar_text::{
     CollectedTextOutput, DecodedLogprobs, DecodedPositionLogprobs, DecodedTextEvent, Finished,
     SampledDelta, TextOutputStream, TextOutputStreamExt as _,
 };
+use thiserror_ext::AsReport as _;
+use tracing::{Instrument as _, error, info};
 
 use self::convert::{ResponseOptions, prepare_generate_request};
 pub(crate) use self::features::{MmPayload, MultiModalFeatures};

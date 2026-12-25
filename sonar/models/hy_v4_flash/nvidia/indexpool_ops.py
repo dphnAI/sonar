@@ -162,9 +162,7 @@ def _quantize_query_kernel(
     a1 = tl.load(source + 32 + col, mask, 0).to(tl.float32)
     even = tl.load(source + 64 + 2 * col, mask, 0).to(tl.float32)
     odd = tl.load(source + 65 + 2 * col, mask, 0).to(tl.float32)
-    frequency = _rope_frequency(
-        Pos, Inv, token, live, POS_PLANE, POS_STRIDE, THREE, INTERLEAVED, S0, S1, S2
-    )
+    frequency = _rope_frequency(Pos, Inv, token, live, POS_PLANE, POS_STRIDE, THREE, INTERLEAVED, S0, S1, S2)
     q0, q1, q2, q3, scale = _rotate_fwht_quantize(a0, a1, even, odd, frequency, BM)
     _store_quant(Quant, row.to(tl.int64) * 128, q0, q1, q2, q3, in_bounds)
     weight = tl.load(HeadWeights + token * HEAD_WEIGHT_TOKEN + head, live, 0)
@@ -250,9 +248,7 @@ def _pool_quantize_write_kernel(
     even = (pooled2 * rstd * tl.load(NormWeight + 64 + 2 * col)).to(tl.bfloat16)
     odd = (pooled3 * rstd * tl.load(NormWeight + 65 + 2 * col)).to(tl.bfloat16)
 
-    frequency = _rope_frequency(
-        Pos, Inv, slot64, live, POS_PLANE, POS_STRIDE, THREE, INTERLEAVED, S0, S1, S2
-    )
+    frequency = _rope_frequency(Pos, Inv, slot64, live, POS_PLANE, POS_STRIDE, THREE, INTERLEAVED, S0, S1, S2)
     q0, q1, q2, q3, scale = _rotate_fwht_quantize(
         a0.to(tl.float32),
         a1.to(tl.float32),
@@ -286,8 +282,7 @@ def _rope_arguments(positions, parameters, device):
     key = (theta, device)
     if key not in _inverse_frequencies:
         _inverse_frequencies[key] = theta ** (
-            -torch.arange(0, _ROPE_DIM, 2, device=device, dtype=torch.float32)
-            / _ROPE_DIM
+            -torch.arange(0, _ROPE_DIM, 2, device=device, dtype=torch.float32) / _ROPE_DIM
         )
     three = positions.ndim == 2
     section = parameters.get("mrope_section") if three else (0, 0, 0)
@@ -330,12 +325,8 @@ def quantize_query(
     tokens, heads, dim = query.shape
     assert dim == INDEX_DIM and query.stride(2) == 1 and query.stride(1) == dim
     assert head_weights.stride(-1) == 1
-    quant = torch.empty(
-        (tokens, padded_heads, dim), dtype=torch.float8_e4m3fn, device=query.device
-    )
-    weights = torch.empty(
-        (tokens, padded_heads), dtype=torch.float32, device=query.device
-    )
+    quant = torch.empty((tokens, padded_heads, dim), dtype=torch.float8_e4m3fn, device=query.device)
+    weights = torch.empty((tokens, padded_heads), dtype=torch.float32, device=query.device)
     rows = tokens * padded_heads
     if rows:
         block = 16

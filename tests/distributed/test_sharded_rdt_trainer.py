@@ -14,13 +14,13 @@ import torch
 
 import sonar.distributed.weight_transfer.sharded_rdt_trainer as trainer_mod
 import sonar.distributed.weight_transfer.sharded_trainer as shared_mod
-from tests.distributed.sharded_rdt_utils import make_server, patch_for_cpu
-from tests.distributed.test_weight_transfer import RecordingClient
 from sonar.distributed.weight_transfer import ParamMeta, WeightSource
 from sonar.distributed.weight_transfer.sharded_rdt_trainer import (
     ShardedRDTTrainerInitInfo,
     ShardedRDTTrainerWeightTransferEngine,
 )
+from tests.distributed.sharded_rdt_utils import make_server, patch_for_cpu
+from tests.distributed.test_weight_transfer import RecordingClient
 
 
 class _Source(WeightSource):

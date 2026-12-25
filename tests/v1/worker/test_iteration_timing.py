@@ -224,9 +224,7 @@ def test_output_carrying_records_keeps_its_kv_connector_output(gpu):
 
 
 def test_only_the_output_rank_times_iterations():
-    parallel_config = SimpleNamespace(
-        world_size=8, tensor_parallel_size=2, prefill_context_parallel_size=1
-    )
+    parallel_config = SimpleNamespace(world_size=8, tensor_parallel_size=2, prefill_context_parallel_size=1)
     config = SimpleNamespace(gpu_iteration_timing=True, parallel_config=parallel_config)
     executor = SimpleNamespace(world_size=8, parallel_config=parallel_config)
     output_rank = MultiprocExecutor._get_output_rank(executor)
@@ -271,9 +269,7 @@ def test_gpu_iteration_timing_conditions(change, expected, monkeypatch):
         SimpleNamespace(SONAR_ENABLE_V1_MULTIPROCESSING=case["multiprocessing"]),
     )
     config = SimpleNamespace(
-        observability_config=SimpleNamespace(
-            enable_logging_iteration_details=case["flag"]
-        ),
+        observability_config=SimpleNamespace(enable_logging_iteration_details=case["flag"]),
         device_config=SimpleNamespace(device_type=case["device_type"]),
         model_config=SimpleNamespace(runner_type=case["runner_type"]),
         is_mm_encoder_only=case["is_mm_encoder_only"],
@@ -293,12 +289,8 @@ def test_logger_logs_every_iteration_record(gpu, monkeypatch):
     stats = SchedulerStats(iteration_records=worker.completed())
     info = Mock()
     monkeypatch.setattr(loggers.logger, "info", info)
-    stat_logger = SimpleNamespace(
-        kv_cache_device="GPU", _log_prefix_for_engine=lambda engine_idx: ""
-    )
-    stat_logger._log_iteration = lambda *args: loggers.LoggingStatLogger._log_iteration(
-        stat_logger, *args
-    )
+    stat_logger = SimpleNamespace(kv_cache_device="GPU", _log_prefix_for_engine=lambda engine_idx: "")
+    stat_logger._log_iteration = lambda *args: loggers.LoggingStatLogger._log_iteration(stat_logger, *args)
 
     loggers.LoggingStatLogger._log_iteration_details(stat_logger, stats, 0)
 

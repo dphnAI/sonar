@@ -9,8 +9,6 @@ use std::time::Duration;
 
 use futures::StreamExt as _;
 use futures::stream::BoxStream;
-use tokio::sync::watch;
-use tracing::Span;
 use sonar_engine_core_client::protocol::dtype::ModelDtype;
 use sonar_engine_core_client::protocol::multimodal::MmFeatures;
 use sonar_engine_core_client::protocol::request::EngineCoreRequest;
@@ -18,6 +16,8 @@ use sonar_engine_core_client::protocol::sampling::EngineCoreSamplingParams;
 use sonar_engine_core_client::{EngineCoreClient, EngineCoreOutputStream};
 use sonar_metrics::METRICS;
 use sonar_mm_cache::MmHandouts;
+use tokio::sync::watch;
+use tracing::Span;
 
 mod admission;
 mod aux_output;

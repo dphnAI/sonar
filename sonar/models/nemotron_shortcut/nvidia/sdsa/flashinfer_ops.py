@@ -42,9 +42,7 @@ def _missing(required: dict[str, tuple[str, ...]]) -> tuple[str, ...]:
         except Exception as e:  # ImportError, or a module failing to load
             missing.append(f"{module_name} ({type(e).__name__}: {e})")
             continue
-        missing += [
-            f"{module_name}.{name}" for name in names if not hasattr(module, name)
-        ]
+        missing += [f"{module_name}.{name}" for name in names if not hasattr(module, name)]
     return tuple(missing)
 
 
@@ -73,6 +71,5 @@ def check_requirements() -> None:
     if missing := missing_requirements():
         raise RuntimeError(
             "SDSA attention needs FlashInfer with its SDSA kernels and Sonar's "
-            "FlashAttention 4 (sonar.vllm_flash_attn.cute); missing: "
-            + ", ".join(missing)
+            "FlashAttention 4 (sonar.vllm_flash_attn.cute); missing: " + ", ".join(missing)
         )

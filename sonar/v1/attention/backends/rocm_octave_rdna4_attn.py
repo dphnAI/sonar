@@ -61,16 +61,13 @@ class RocmOctaveRdna4MetadataBuilder(RocmOctaveMetadataBuilder):
         if (
             md.max_query_len > _DECODE_MAX_QUERY_LEN
             and prefills > 0
-            and md.num_actual_tokens - md.num_decode_tokens
-            == prefills * md.max_query_len
+            and md.num_actual_tokens - md.num_decode_tokens == prefills * md.max_query_len
         ):
             # Host estimates choose a kernel. Device lengths still bound every tile.
             if requests == 1:
                 md.uniform_prefill_prefix = md.max_seq_len - md.max_query_len
             elif (lens := common_attn_metadata.seq_lens_cpu_upper_bound) is not None:
-                md.uniform_prefill_prefix = (
-                    int(lens[md.num_decodes : requests].min()) - md.max_query_len
-                )
+                md.uniform_prefill_prefix = int(lens[md.num_decodes : requests].min()) - md.max_query_len
         return md
 
 
@@ -118,14 +115,10 @@ class RocmOctaveRdna4AttentionImpl(AttentionImpl):
             requests=scheduler.max_num_seqs,
             capacity=self.config.model_config.max_model_len,
         )
-        rope_dim = sq.rope_dim_from_hf_config(
-            self.config.model_config.hf_text_config, head_size
-        )
+        rope_dim = sq.rope_dim_from_hf_config(self.config.model_config.hf_text_config, head_size)
         self.layout = OctaveGeometry(head_size, rope_dim).layout(kv_cache_dtype)
         sq.register_rope_dim(head_size, rope_dim)
-        arch = torch.cuda.get_device_properties(
-            torch.accelerator.current_device_index()
-        ).gcnArchName.split(":")[0]
+        arch = torch.cuda.get_device_properties(torch.accelerator.current_device_index()).gcnArchName.split(":")[0]
         self.engine = _engine(head_size, rope_dim, arch)
         self._sign_words: torch.Tensor | None = None
         logger.debug_once(
@@ -216,10 +209,7 @@ class RocmOctaveRdna4AttentionImpl(AttentionImpl):
         if is_workspace_manager_initialized():
             buffers = current_workspace_manager().get_simultaneous(*shapes)
         else:
-            buffers = [
-                torch.empty(shape, device=query.device, dtype=dtype)
-                for shape, dtype in shapes
-            ]
+            buffers = [torch.empty(shape, device=query.device, dtype=dtype) for shape, dtype in shapes]
         fp32 = buffers[0]
         signs = self._signs(query.device)
         args = (cache, table, mapping, lengths, signs, self.kv_cache_dtype)

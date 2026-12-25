@@ -85,9 +85,7 @@ class PeerBuffer:
         self._opened: list[int] = []
         addresses = [self.local]
         if npes > 1:
-            handles = _ipc_heap().gather_object_list_via_broadcast(
-                group, _ipc_heap().get_mem_handle_bytes(self.local)
-            )
+            handles = _ipc_heap().gather_object_list_via_broadcast(group, _ipc_heap().get_mem_handle_bytes(self.local))
             addresses, failure = [], None
             try:
                 for peer, handle in enumerate(handles):
@@ -102,8 +100,7 @@ class PeerBuffer:
             if not tp_agree(failure is None, group):
                 self.close()
                 raise MonoUnsupported(
-                    f"peer memory handshake failed on {'this' if failure else 'another'}"
-                    " TP rank"
+                    f"peer memory handshake failed on {'this' if failure else 'another'} TP rank"
                 ) from failure
         self.addresses = torch.tensor(addresses, dtype=torch.int64, device=device)
 
@@ -193,9 +190,7 @@ class SymmetricPeerBuffer:
                 # failed IPC export here must disable mono, not take the server
                 # down with it. The old PeerBuffer raised MonoUnsupported for
                 # the same reason.
-                raise MonoUnsupported(
-                    f"symmetric peer allocation/export failed: {detail}"
-                )
+                raise MonoUnsupported(f"symmetric peer allocation/export failed: {detail}")
 
             addresses = []
             open_error = None
@@ -215,11 +210,7 @@ class SymmetricPeerBuffer:
 
             open_status = [None] * npes
             dist.all_gather_object(open_status, open_error, group=group)
-            failed = [
-                (peer, error)
-                for peer, error in enumerate(open_status)
-                if error is not None
-            ]
+            failed = [(peer, error) for peer, error in enumerate(open_status) if error is not None]
             if failed:
                 for remote_base in self._remote_bases:
                     with contextlib.suppress(Exception):  # best-effort unwind
@@ -244,9 +235,7 @@ class SymmetricPeerBuffer:
                 import torch.distributed as dist
 
                 if not dist.is_initialized():
-                    raise RuntimeError(
-                        "the distributed process group must remain initialized until peer buffers close"
-                    )
+                    raise RuntimeError("the distributed process group must remain initialized until peer buffers close")
                 dist.barrier(group=self.group)
             self._safety_barrier_complete = True
         failed = []

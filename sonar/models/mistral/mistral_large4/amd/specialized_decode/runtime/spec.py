@@ -68,9 +68,7 @@ class DecodeConfig:
         spec = config.speculative_config
         if spec is not None:
             if getattr(spec, "method", None) not in SPEC_METHODS:
-                reasons.append(
-                    "supports only " + "/".join(SPEC_METHODS) + " speculative decoding"
-                )
+                reasons.append("supports only " + "/".join(SPEC_METHODS) + " speculative decoding")
             dynamic = getattr(spec, "uses_dynamic_speculative_decoding", None)
             if dynamic is not None and dynamic():
                 reasons.append("does not support dynamic speculative decoding")
@@ -94,8 +92,7 @@ class DecodeConfig:
             or os.environ.get("SONAR_FP8_MOE_REQUANT_ACT", "a8w4").lower() != "a4w4"
         ):
             reasons.append(
-                "requires MXFP4 a4w4 routed experts (SONAR_FP8_MOE_REQUANT=mxfp4 "
-                "SONAR_FP8_MOE_REQUANT_ACT=a4w4)"
+                "requires MXFP4 a4w4 routed experts (SONAR_FP8_MOE_REQUANT=mxfp4 SONAR_FP8_MOE_REQUANT_ACT=a4w4)"
             )
         return reasons
 
@@ -120,14 +117,10 @@ def specialized_decode_config(config: SonarConfig) -> DecodeConfig | None:
     if backend == AUTO:
         return None
     if backend != SPECIALIZED:
-        raise ValueError(
-            f"decode_backend must be '{AUTO}' or '{SPECIALIZED}', got {backend!r}"
-        )
+        raise ValueError(f"decode_backend must be '{AUTO}' or '{SPECIALIZED}', got {backend!r}")
     reasons = DECODE_CONFIG.refusal_reasons(config)
     if reasons:
-        raise ValueError(
-            "Mistral Large 4 specialized decode unsupported: " + "; ".join(reasons)
-        )
+        raise ValueError("Mistral Large 4 specialized decode unsupported: " + "; ".join(reasons))
     spec = config.speculative_config
     if spec is None:
         return DECODE_CONFIG

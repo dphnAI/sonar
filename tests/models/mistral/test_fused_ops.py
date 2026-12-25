@@ -85,9 +85,7 @@ def _assert_close_ulp(actual, expected, ulps=0):
         return
     a, e = actual.float(), expected.float()
     tol = ulps * 2**-7 * torch.maximum(a.abs(), e.abs())
-    assert ((a - e).abs() <= tol).all(), (
-        f"{((a - e).abs() > tol).sum().item()} elements beyond {ulps} bf16 ulp"
-    )
+    assert ((a - e).abs() <= tol).all(), f"{((a - e).abs() > tol).sum().item()} elements beyond {ulps} bf16 ulp"
 
 
 def _eager_config() -> SonarConfig:
@@ -123,10 +121,7 @@ def _inputs(num_tokens: int, num_heads: int, param_dtype: torch.dtype = torch.bf
 
 def _ssmax_ref(q, log_positions, s, b):
     """`SSMaxScaling.forward` (unfused)."""
-    scale = (
-        log_positions.to(q.dtype)[:, None, None] * s.to(q.dtype)[:, None]
-        + b.to(q.dtype)[:, None]
-    )
+    scale = log_positions.to(q.dtype)[:, None, None] * s.to(q.dtype)[:, None] + b.to(q.dtype)[:, None]
     return q * scale
 
 
@@ -145,9 +140,7 @@ def test_ssmax_scaling(num_tokens: int, pad: int, param_dtype: torch.dtype):
 def test_mla_rope_ssmax(rope, num_tokens: int):
     nope_dim, num_heads = 64, 16
     positions, log_positions, s, b = _inputs(num_tokens, num_heads)
-    q = torch.randn(
-        num_tokens, num_heads, nope_dim + ROPE_DIM, device=DEVICE, dtype=torch.bfloat16
-    )
+    q = torch.randn(num_tokens, num_heads, nope_dim + ROPE_DIM, device=DEVICE, dtype=torch.bfloat16)
     # k_pe is a strided slice of the kv_a projection, as in the model.
     kv = torch.randn(num_tokens, 512 + ROPE_DIM, device=DEVICE, dtype=torch.bfloat16)
 
@@ -157,9 +150,7 @@ def test_mla_rope_ssmax(rope, num_tokens: int):
     q_ref = _ssmax_ref(q_ref, log_positions, s, b)
 
     k = kv[:, None, 512:]
-    fused_rope_ssmax_scaling_(
-        q, k, positions, rope.cos_sin_cache, log_positions, s, b, nope_dim, False
-    )
+    fused_rope_ssmax_scaling_(q, k, positions, rope.cos_sin_cache, log_positions, s, b, nope_dim, False)
     _assert_close_ulp(q[..., :nope_dim], q_ref[..., :nope_dim])
     _assert_close_ulp(q[..., nope_dim:], q_ref[..., nope_dim:], ulps=1)
     _assert_close_ulp(k, k_ref, ulps=1)
@@ -171,13 +162,9 @@ def test_mla_rope_ssmax(rope, num_tokens: int):
 def test_indexer_q(rope, num_tokens: int, use_rope: bool):
     num_heads, head_dim = 32, 128
     positions, log_positions, s, b = _inputs(num_tokens, num_heads)
-    q = 3 * torch.randn(
-        num_tokens, num_heads, head_dim, device=DEVICE, dtype=torch.bfloat16
-    )
+    q = 3 * torch.randn(num_tokens, num_heads, head_dim, device=DEVICE, dtype=torch.bfloat16)
     # Per-head weights are a strided slice of the wk/weights projection.
-    kw = torch.randn(
-        num_tokens, head_dim + num_heads, device=DEVICE, dtype=torch.bfloat16
-    )
+    kw = torch.randn(num_tokens, head_dim + num_heads, device=DEVICE, dtype=torch.bfloat16)
     weights = kw[:, head_dim:]
     softmax_scale, head_scale = head_dim**-0.5, num_heads**-0.5
 
@@ -214,9 +201,7 @@ def test_indexer_q(rope, num_tokens: int, use_rope: bool):
     )
     # The RoPE reference is another Triton kernel whose fma contraction may
     # differ: allow rare one-step FP8 code differences.
-    code_diff = (
-        q_fp8.view(torch.uint8).int() - q_fp8_ref.view(torch.uint8).int()
-    ).abs()
+    code_diff = (q_fp8.view(torch.uint8).int() - q_fp8_ref.view(torch.uint8).int()).abs()
     assert code_diff.max() <= 1
     assert code_diff.count_nonzero() <= max(1, q.numel() // 100_000)
     torch.testing.assert_close(w, w_ref, atol=0, rtol=0)
@@ -284,9 +269,7 @@ def test_indexer_q_input_norm(num_tokens: int):
 # Packed: the cache is one layer's page inside wider blocks, as block-outer KV
 # layouts (DCP with a replicated DSpark draft) lay it out.
 @pytest.mark.parametrize("packed", [False, True])
-def test_indexer_k_cache_write(
-    rope, num_tokens: int, use_rope: bool, block_size: int, packed: bool
-):
+def test_indexer_k_cache_write(rope, num_tokens: int, use_rope: bool, block_size: int, packed: bool):
     """The fused cache write stores the same bytes as quantizing the fused bf16
     K with the indexer's insert op; padded and negative slots are skipped. On
     ROCm the readers (prefill gather, paged MQA logits) see the same keys."""
@@ -317,35 +300,25 @@ def test_indexer_k_cache_write(
     )
 
     def empty_cache():
-        return torch.zeros(
-            num_blocks, block_size, head_dim + 4, dtype=torch.uint8, device=DEVICE
-        )
+        return torch.zeros(num_blocks, block_size, head_dim + 4, dtype=torch.uint8, device=DEVICE)
 
     cache_ref = empty_cache()
     k = fused_indexer_k_norm_rope(*args)
     # Same scale format and layout as the indexer's own cache insert (on ROCm
     # the Triton insert, whose 16x16 SHUFFLE layout the readers expect).
     scale_fmt = "mxfp8" if mqa_logits_use_mx_scales() else "ue8m0"
-    insert = (
-        indexer_k_quant_and_cache_triton
-        if current_platform.is_rocm()
-        else ops.indexer_k_quant_and_cache
-    )
+    insert = indexer_k_quant_and_cache_triton if current_platform.is_rocm() else ops.indexer_k_quant_and_cache
     insert(k[:num_slots], cache_ref, slot_mapping, 128, scale_fmt)
     if packed:
         page = block_size * (head_dim + 4)
         # Other layers' pages on both sides of this one in every block.
-        blocks = torch.full(
-            (num_blocks, 3 * page), 0xA5, dtype=torch.uint8, device=DEVICE
-        )
+        blocks = torch.full((num_blocks, 3 * page), 0xA5, dtype=torch.uint8, device=DEVICE)
         blocks[:, page : 2 * page] = 0
         cache = blocks[:, page : 2 * page].view(num_blocks, block_size, head_dim + 4)
         assert cache.stride(0) == 3 * page
     else:
         cache = empty_cache()
-    fused_indexer_k_norm_rope_cache_write(
-        *args, kv_cache=cache, slot_mapping=slot_mapping
-    )
+    fused_indexer_k_norm_rope_cache_write(*args, kv_cache=cache, slot_mapping=slot_mapping)
     assert cache_ref.any(), "the reference write stored nothing"
     torch.testing.assert_close(cache, cache_ref, atol=0, rtol=0)
     if packed:
@@ -396,9 +369,7 @@ def _check_indexer_cache_readers(cache, k, slot_mapping, block_size: int):
     )
     gathered = k_fp8.float() * k_scale.view(torch.float32)
     written = slot_mapping >= 0
-    torch.testing.assert_close(
-        gathered[slot_mapping[written]], k[written].float(), atol=0.25, rtol=0.07
-    )
+    torch.testing.assert_close(gathered[slot_mapping[written]], k[written].float(), atol=0.25, rtol=0.07)
 
     # Decode over the whole cache, read in the cache's layout: one token
     # (next_n=1) and a speculative verify block (next_n=4, causal rows).
@@ -418,9 +389,7 @@ def _check_indexer_cache_readers(cache, k, slot_mapping, block_size: int):
             last = capacity - next_n + row  # the row's own position
             ref = (q[0, row].float() @ gathered[: last + 1].T).relu()
             ref = (ref * weights[row, :, None]).sum(0)
-            torch.testing.assert_close(
-                logits[row, : last + 1], ref, atol=1e-3, rtol=1e-3
-            )
+            torch.testing.assert_close(logits[row, : last + 1], ref, atol=1e-3, rtol=1e-3)
 
 
 def test_indexer_q_clears_topk(rope):
@@ -435,9 +404,7 @@ def test_indexer_q_clears_topk(rope):
     expected[:num_tokens] = -1
 
     q_fp8_ref, w_ref = fused_indexer_q_ssmax_rope_quant(*args, is_neox=False)
-    q_fp8, w = fused_indexer_q_ssmax_rope_quant(
-        *args, is_neox=False, topk_indices=topk_indices
-    )
+    q_fp8, w = fused_indexer_q_ssmax_rope_quant(*args, is_neox=False, topk_indices=topk_indices)
     torch.testing.assert_close(topk_indices, expected, atol=0, rtol=0)
     assert torch.equal(q_fp8.view(torch.uint8), q_fp8_ref.view(torch.uint8))
     torch.testing.assert_close(w, w_ref, atol=0, rtol=0)

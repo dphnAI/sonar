@@ -51,15 +51,11 @@ def _select_kernel(
     `src2dst` of the flat rows of one token."""
     token = tl.program_id(0) + tl.arange(0, 1)
     bias = _load_bias(Bias, E, E_POW2)
-    ids, weights = _select_experts(
-        Partials, bias, token, T, route_scale, E, E_POW2, GROUPS, TOPK, SORT
-    )
+    ids, weights = _select_experts(Partials, bias, token, T, route_scale, E, E_POW2, GROUPS, TOPK, SORT)
     padding = None
     if IsPadding is not None:
         padding = tl.load(IsPadding + token)
-    local = _local_experts(
-        ids, tl.load(ExpertBounds), tl.load(ExpertBounds + 1), padding
-    )
+    local = _local_experts(ids, tl.load(ExpertBounds), tl.load(ExpertBounds + 1), padding)
     rows = token[:, None] * TOPK + tl.arange(0, TOPK)[None, :]
     tl.store(Ids + rows, local)
     tl.store(Weights + rows, weights)
@@ -262,9 +258,7 @@ class HummingExperts:
 
         config = self.configs[name]
         tensors = self.tensors[name]
-        out = torch.empty(
-            (rows, config.shape_n), dtype=torch.bfloat16, device=inputs.device
-        )
+        out = torch.empty((rows, config.shape_n), dtype=torch.bfloat16, device=inputs.device)
         sorted_ids, expert_ids, num_tokens_padded = alignment
         return humming_forward(
             config,
@@ -301,16 +295,10 @@ class HummingExperts:
         valid_rows = -(-rows * self.num_experts // num_global_experts)
         block_m = {name: self._block_m(name, valid_rows) for name in ("w13", "w2")}
         alignments = {
-            size: moe_align_block_size(
-                ids, size, self.num_experts, ignore_invalid_experts=True
-            )[:3]
+            size: moe_align_block_size(ids, size, self.num_experts, ignore_invalid_experts=True)[:3]
             for size in set(block_m.values())
         }
-        gate_up = self._gemm(
-            "w13", x, rows, alignments[block_m["w13"]], topk, valid_rows
-        )
+        gate_up = self._gemm("w13", x, rows, alignments[block_m["w13"]], topk, valid_rows)
         activated = swiglu(gate_up, weights, src2dst, gate_cap, up_cap)
         del gate_up
-        return self._gemm(
-            "w2", activated, rows, alignments[block_m["w2"]], 1, valid_rows
-        )
+        return self._gemm("w2", activated, rows, alignments[block_m["w2"]], 1, valid_rows)

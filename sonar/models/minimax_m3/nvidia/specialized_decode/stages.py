@@ -223,9 +223,7 @@ class IndexScoreStage(Stage):
     name = "index_score"
 
     @abstractmethod
-    def run(
-        self, attn: "MiniMaxM3SparseAttention", index_q: torch.Tensor
-    ) -> torch.Tensor:
+    def run(self, attn: "MiniMaxM3SparseAttention", index_q: torch.Tensor) -> torch.Tensor:
         """`index_q`: [rows, index_heads * index_dim], E4M3 or BF16 as the
         index cache.
 
@@ -242,9 +240,7 @@ class PageTopKStage(Stage):
     name = "page_topk"
 
     @abstractmethod
-    def run(
-        self, attn: "MiniMaxM3SparseAttention", scores: torch.Tensor
-    ) -> torch.Tensor:
+    def run(self, attn: "MiniMaxM3SparseAttention", scores: torch.Tensor) -> torch.Tensor:
         """`scores`: [rows, index_heads, max_k_tiles] FP32.
 
         Returns the selected block ids [rows, index_heads, topk_blocks] int32,
@@ -421,14 +417,11 @@ class Stages(NamedTuple):
         of its stage. Implementations only move down their lists and the
         stock ones are compatible with everything, so this ends, and the
         result is deterministic (the same on every rank)."""
-        candidates = [
-            [stage for stage in impls if stage.supports(rows)] for impls in self
-        ]
+        candidates = [[stage for stage in impls if stage.supports(rows)] for impls in self]
         for impls, found in zip(self, candidates):
             if not found:
                 raise ValueError(
-                    f"no implementation of stage {impls[-1].name!r} supports "
-                    f"{rows} rows"
+                    f"no implementation of stage {impls[-1].name!r} supports {rows} rows"
                     if impls
                     else "a stage without implementations"
                 )
@@ -443,8 +436,7 @@ class Stages(NamedTuple):
                     continue
                 if index[slot] + 1 >= len(candidates[slot]):
                     raise ValueError(
-                        f"no implementation of stage {stage.name!r} for {rows} "
-                        "rows is compatible with the other stages"
+                        f"no implementation of stage {stage.name!r} for {rows} rows is compatible with the other stages"
                     )
                 index[slot] += 1
                 demoted = True

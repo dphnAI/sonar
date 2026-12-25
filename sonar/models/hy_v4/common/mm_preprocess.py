@@ -45,9 +45,7 @@ def _get_vision_fields(inputs, temporal_patch_size):
     ):
         grid_key = f"{modality}_grid_thw"
         grid = inputs.get(grid_key, torch.empty((0, 3), dtype=torch.long))
-        result[pixel_key] = MultiModalFieldConfig.flat_from_sizes(
-            modality, grid.prod(-1)
-        )
+        result[pixel_key] = MultiModalFieldConfig.flat_from_sizes(modality, grid.prod(-1))
         result[grid_key] = MultiModalFieldConfig.batched(modality, keep_on_cpu=True)
         if modality == "video":
             tau = temporal_patch_size
@@ -130,9 +128,7 @@ class HYV4VLProcessingInfo(BaseProcessingInfo):
 
     def get_max_frames_per_video(self) -> int:
         processor = self.get_hf_processor().video_processor
-        options = self._merge_and_resolve_mm_processor_kwargs({}).get(
-            "videos_kwargs", {}
-        )
+        options = self._merge_and_resolve_mm_processor_kwargs({}).get("videos_kwargs", {})
         return int(options.get("max_frames", processor.max_frames))
 
     def get_data_parser(self):
@@ -144,9 +140,7 @@ class HYV4VLProcessingInfo(BaseProcessingInfo):
 
     def get_image_size_with_most_features(self):
         processor = self.get_hf_processor().image_processor
-        options = self._merge_and_resolve_mm_processor_kwargs({}).get(
-            "images_kwargs", {}
-        )
+        options = self._merge_and_resolve_mm_processor_kwargs({}).get("images_kwargs", {})
         factor = processor.patch_size * processor.merge_size
         maximum = options.get("max_pixels", processor.size["longest_edge"])
         minimum = options.get("min_pixels", processor.size["shortest_edge"])
@@ -157,16 +151,12 @@ class HYV4VLProcessingInfo(BaseProcessingInfo):
             if cols and rows <= cols * 200:
                 candidates.append((rows * (cols + 1), rows, cols))
         _, rows, cols = max(candidates)
-        height, width = smart_resize(
-            rows * factor, cols * factor, factor, minimum, maximum
-        )
+        height, width = smart_resize(rows * factor, cols * factor, factor, minimum, maximum)
         return ImageSize(width=width, height=height)
 
     def get_dummy_video_shape(self, seq_len, mm_counts):
         processor = self.get_hf_processor().video_processor
-        options = self._merge_and_resolve_mm_processor_kwargs({}).get(
-            "videos_kwargs", {}
-        )
+        options = self._merge_and_resolve_mm_processor_kwargs({}).get("videos_kwargs", {})
         config = self.get_hf_config().vision_config
         maximum = options.get("max_pixels", processor.size["longest_edge"])
         max_frames = options.get("max_frames", processor.max_frames)
@@ -187,12 +177,8 @@ class HYV4VLProcessingInfo(BaseProcessingInfo):
                 config.spatial_merge_size,
                 maximum,
                 side,
-                options.get(
-                    "timestamp_token_per_frame", processor.timestamp_token_per_frame
-                ),
-                options.get(
-                    "timestamp_token_reserve", processor.timestamp_token_reserve
-                ),
+                options.get("timestamp_token_per_frame", processor.timestamp_token_per_frame),
+                options.get("timestamp_token_reserve", processor.timestamp_token_reserve),
             )
             grid = (frames, height // config.patch_size, width // config.patch_size)
             count = vision_token_count(grid, config, "video")
@@ -210,9 +196,7 @@ class HYV4VLProcessingInfo(BaseProcessingInfo):
             "image",
         )
         video = self.get_hf_processor().video_processor
-        options = self._merge_and_resolve_mm_processor_kwargs({}).get(
-            "videos_kwargs", {}
-        )
+        options = self._merge_and_resolve_mm_processor_kwargs({}).get("videos_kwargs", {})
         factor = config.patch_size * config.spatial_merge_size
         max_frames = options.get("max_frames", video.max_frames)
         max_pixels = options.get("max_pixels", video.size["longest_edge"])
@@ -225,8 +209,7 @@ class HYV4VLDummyInputsBuilder(BaseDummyInputsBuilder[HYV4VLProcessingInfo]):
     def get_dummy_text(self, mm_counts):
         processor = self.info.get_hf_processor()
         return "".join(
-            processor.get_placeholder(modality) * mm_counts.get(modality, 0)
-            for modality in ("image", "video")
+            processor.get_placeholder(modality) * mm_counts.get(modality, 0) for modality in ("image", "video")
         )
 
     def get_dummy_mm_data(self, seq_len, mm_counts, mm_options):
@@ -267,11 +250,7 @@ class HYV4VLMultiModalProcessor(BaseMultiModalProcessor[HYV4VLProcessingInfo]):
     per_video_kwargs = HYV4_PER_VIDEO_KWARGS
 
     def apply(self, inputs, timing_ctx):
-        kwargs = {
-            key: value
-            for key, value in inputs.hf_processor_mm_kwargs.items()
-            if key != EPD_VIDEO_PARTITION_KEY
-        }
+        kwargs = {key: value for key, value in inputs.hf_processor_mm_kwargs.items() if key != EPD_VIDEO_PARTITION_KEY}
         processor = self.info.get_hf_processor(**kwargs)
         prompt = inputs.prompt
         for modality in ("image", "video"):
@@ -284,9 +263,7 @@ class HYV4VLMultiModalProcessor(BaseMultiModalProcessor[HYV4VLProcessingInfo]):
                 prompt = replace_token_matches(
                     prompt,
                     target,
-                    cached_encode(
-                        processor.tokenizer, f"<{modality}>", add_special_tokens=False
-                    ),
+                    cached_encode(processor.tokenizer, f"<{modality}>", add_special_tokens=False),
                 )
         return super().apply(replace(inputs, prompt=prompt), timing_ctx)
 
@@ -296,13 +273,8 @@ class HYV4VLMultiModalProcessor(BaseMultiModalProcessor[HYV4VLProcessingInfo]):
             return {}
         if not isinstance(intervals, (list, tuple)) or len(intervals) != num_videos:
             raise ValueError("second_per_grid_ts must match video count")
-        if any(
-            type(value) not in (int, float) or not math.isfinite(value) or value <= 0
-            for value in intervals
-        ):
-            raise ValueError(
-                "second_per_grid_ts must contain positive finite intervals"
-            )
+        if any(type(value) not in (int, float) or not math.isfinite(value) or value <= 0 for value in intervals):
+            raise ValueError("second_per_grid_ts must contain positive finite intervals")
         return {"second_per_grid_ts": list(intervals)}
 
     def _apply_per_video_partition(self, inputs, kwargs, values, video_index):
@@ -324,14 +296,10 @@ class HYV4VLMultiModalProcessor(BaseMultiModalProcessor[HYV4VLProcessingInfo]):
                     normalized.append(None)
                 else:
                     frames, metadata = item
-                    normalized.append(
-                        (frames, {**metadata, "second_per_grid_t": float(interval)})
-                    )
+                    normalized.append((frames, {**metadata, "second_per_grid_t": float(interval)}))
             inputs = replace(
                 inputs,
-                mm_data_items=MultiModalDataItems(
-                    {**inputs.mm_data_items, "video": VideoProcessorItems(normalized)}
-                ),
+                mm_data_items=MultiModalDataItems({**inputs.mm_data_items, "video": VideoProcessorItems(normalized)}),
             )
         # Explicit UUIDs bypass metadata in the base key, so fold in the interval.
         hashes = dict(self._get_base_mm_hashes(inputs))
@@ -351,16 +319,12 @@ class HYV4VLMultiModalProcessor(BaseMultiModalProcessor[HYV4VLProcessingInfo]):
         if inputs.mm_hashes_override is None:
             kwargs = self._resolve_per_video_kwargs(inputs.hf_processor_mm_kwargs)
             count = inputs.mm_data_items.get_count("video", strict=False)
-            intervals = self._get_per_video_lists(kwargs, count).get(
-                "second_per_grid_ts"
-            )
+            intervals = self._get_per_video_lists(kwargs, count).get("second_per_grid_ts")
             inputs = self._prepare_video_timing(inputs, intervals)
         return super()._cached_apply_hf_processor(inputs, timing_ctx)
 
     def _get_mm_fields_config(self, hf_inputs, hf_processor_mm_kwargs):
-        return _get_vision_fields(
-            hf_inputs, self.info.get_hf_config().vision_config.temporal_patch_size
-        )
+        return _get_vision_fields(hf_inputs, self.info.get_hf_config().vision_config.temporal_patch_size)
 
     def _get_prompt_updates(self, mm_items, hf_processor_mm_kwargs, out_mm_kwargs):
         processor = self.info.get_hf_processor(**hf_processor_mm_kwargs)
@@ -380,9 +344,7 @@ class HYV4VLMultiModalProcessor(BaseMultiModalProcessor[HYV4VLProcessingInfo]):
         return [
             PromptReplacement(
                 modality=modality,
-                target=cached_encode(
-                    processor.tokenizer, f"<{modality}>", add_special_tokens=False
-                ),
+                target=cached_encode(processor.tokenizer, f"<{modality}>", add_special_tokens=False),
                 replacement=partial(replacement, modality=modality),
             )
             for modality in ("image", "video")

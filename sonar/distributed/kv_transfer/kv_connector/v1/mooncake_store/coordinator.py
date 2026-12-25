@@ -79,25 +79,17 @@ class MooncakeStoreCoordinator:
         num_hash_lookahead_tokens: int = 0,
     ) -> None:
         # Match core's alignment requirements for prefix-cacheable groups.
-        assert all(
-            g.block_size % hash_block_size == 0
-            for g in kv_cache_groups
-            if g.prefix_cacheable
-        ), "block_size must be divisible by hash_block_size"
+        assert all(g.block_size % hash_block_size == 0 for g in kv_cache_groups if g.prefix_cacheable), (
+            "block_size must be divisible by hash_block_size"
+        )
         assert scheduler_block_size % hash_block_size == 0, (
             f"scheduler_block_size ({scheduler_block_size}) must be a multiple of hash_block_size ({hash_block_size})"
         )
-        assert all(
-            scheduler_block_size % g.block_size == 0
-            for g in kv_cache_groups
-            if g.prefix_cacheable
-        ), "scheduler_block_size must be a multiple of each group's block_size"
+        assert all(scheduler_block_size % g.block_size == 0 for g in kv_cache_groups if g.prefix_cacheable), (
+            "scheduler_block_size must be a multiple of each group's block_size"
+        )
         self.kv_cache_groups = kv_cache_groups
-        self.mamba_group_ids = {
-            group_id
-            for group_id, group in enumerate(kv_cache_groups)
-            if is_mamba_group(group)
-        }
+        self.mamba_group_ids = {group_id for group_id, group in enumerate(kv_cache_groups) if is_mamba_group(group)}
         self.num_hash_lookahead_tokens = num_hash_lookahead_tokens
         self.hash_block_size = hash_block_size
         self.lcm_block_size = scheduler_block_size
@@ -127,9 +119,7 @@ class MooncakeStoreCoordinator:
         alignment = kv_cache_config.cache_hit_alignment_tokens
         return cls(
             [
-                replace(
-                    group, block_size=resolve_dcp_kv_block_size(group, dcp_world_size)
-                )
+                replace(group, block_size=resolve_dcp_kv_block_size(group, dcp_world_size))
                 for group in kv_cache_config.prefix_cacheable_groups
             ],
             scheduler_block_size,
@@ -150,9 +140,7 @@ class MooncakeStoreCoordinator:
             for g in prefix_lookup_groups(self.kv_cache_groups)
         ]
         # Full attention first (matches upstream convergence ordering).
-        attention_groups.sort(
-            key=lambda g: not issubclass(g.manager_cls, FullAttentionManager)
-        )
+        attention_groups.sort(key=lambda g: not issubclass(g.manager_cls, FullAttentionManager))
         self.attention_groups = attention_groups
 
     def find_longest_cache_hit(
@@ -165,9 +153,7 @@ class MooncakeStoreCoordinator:
         group `g` populates physical block `i` (e.g. SWA and Mamba tail-only);
         recv-side callers skip False slots.
         """
-        blocks_per_group, hit_length = self._find_hit_blocks(
-            block_hashes, max_length, cached_block_pool
-        )
+        blocks_per_group, hit_length = self._find_hit_blocks(block_hashes, max_length, cached_block_pool)
         masks = tuple([blk is not cached_block_pool.null_block for blk in blocks] for blocks in blocks_per_group)
         return masks, hit_length
 
@@ -362,13 +348,9 @@ def _coverage_config(config: ManagerConfig) -> ManagerConfig:
     (`extra_retained_tokens`) below the window, so lookup, load and store
     must cover it too, as the offloading connector does.
     """
-    if (
-        isinstance(config.params, SlidingWindowManager.Params)
-        and config.params.extra_retained_tokens
-    ):
+    if isinstance(config.params, SlidingWindowManager.Params) and config.params.extra_retained_tokens:
         return config.replace_params(
-            sliding_window=config.params.sliding_window
-            + config.params.extra_retained_tokens,
+            sliding_window=config.params.sliding_window + config.params.extra_retained_tokens,
             extra_retained_tokens=0,
         )
     return config

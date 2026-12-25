@@ -100,9 +100,7 @@ def test_external_cached_block_pool_unknown_hash():
 
 
 def _attn_spec(block_size):
-    return AttentionSpec(
-        block_size=block_size, num_kv_heads=8, head_size=64, dtype=None
-    )
+    return AttentionSpec(block_size=block_size, num_kv_heads=8, head_size=64, dtype=None)
 
 
 def _full(block_size=16):
@@ -110,9 +108,7 @@ def _full(block_size=16):
 
 
 def _swa(block_size=16, sliding_window=32):
-    return SlidingWindowManager.layer_config(
-        _attn_spec(block_size), sliding_window=sliding_window
-    )
+    return SlidingWindowManager.layer_config(_attn_spec(block_size), sliding_window=sliding_window)
 
 
 def _hashes(n: int) -> list[BlockHash]:
@@ -438,9 +434,7 @@ def test_store_mask_retention_interval_zero_round_trip():
     exists: set[tuple[int, bytes]] = set()
     store_masks = coord.store_mask(96, num_prompt_tokens=100)
     for gid, (group, mask) in enumerate(zip(groups, store_masks, strict=True)):
-        group_hashes = chunk_hashes_for_block_size(
-            hashes, coord.hash_block_size, group.block_size
-        )
+        group_hashes = chunk_hashes_for_block_size(hashes, coord.hash_block_size, group.block_size)
         for chunk_id, block_hash in enumerate(group_hashes):
             if mask is None or mask[chunk_id]:
                 exists.add((gid, bytes(block_hash)))
@@ -470,9 +464,7 @@ def test_load_mask_restores_mtp_replay_tail(extra_retained_tokens):
     exists: set[tuple[int, bytes]] = set()
     store_masks = coord.store_mask(96, num_prompt_tokens=96)
     for gid, (group, mask) in enumerate(zip(groups, store_masks, strict=True)):
-        group_hashes = chunk_hashes_for_block_size(
-            hashes, coord.hash_block_size, group.block_size
-        )
+        group_hashes = chunk_hashes_for_block_size(hashes, coord.hash_block_size, group.block_size)
         for chunk_id, block_hash in enumerate(group_hashes):
             if mask is None or mask[chunk_id]:
                 exists.add((gid, bytes(block_hash)))
@@ -613,9 +605,7 @@ def test_dsv4_five_group_store_lookup_round_trip():
     store_masks = coord.store_mask(token_len)
     assert store_masks[1] == store_masks[2]
     for gid, (group, mask) in enumerate(zip(groups, store_masks, strict=True)):
-        group_hashes = chunk_hashes_for_block_size(
-            hashes, coord.hash_block_size, group.block_size
-        )
+        group_hashes = chunk_hashes_for_block_size(hashes, coord.hash_block_size, group.block_size)
         for chunk_id, block_hash in enumerate(group_hashes):
             if mask is None or mask[chunk_id]:
                 exists.add((gid, bytes(block_hash)))

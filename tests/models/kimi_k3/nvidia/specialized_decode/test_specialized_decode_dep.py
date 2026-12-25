@@ -333,9 +333,7 @@ def dep_layer_step(core, batch, q, contexts):
         attn = dsa_layer(config, topk_buffer, HEADS)
         layer, indexer = attn.mla_attn.mla_attn, attn.dsa_indexer
         spec = layer.get_kv_cache_config(config).spec
-        builder = layer.attn_backend.get_builder_cls()(
-            spec, [layer.layer_name], config, dev
-        )
+        builder = layer.attn_backend.get_builder_cls()(spec, [layer.layer_name], config, dev)
         index_config = indexer.k_cache.get_kv_cache_config(config)
         index_spec = index_config.spec
         index_builder = DeepseekV32IndexerMetadataBuilder(

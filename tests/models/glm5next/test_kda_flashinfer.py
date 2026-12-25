@@ -17,8 +17,7 @@ import pytest
 import torch
 from transformers import Glm5NextTextConfig
 
-from tests.v1.attention.utils import create_sonar_config
-from sonar.config import SpeculativeConfig, SonarConfig, set_current_sonar_config
+from sonar.config import SonarConfig, SpeculativeConfig, set_current_sonar_config
 from sonar.forward_context import set_forward_context
 from sonar.model_executor.layers.mamba.mamba_utils import get_conv_state_layout
 from sonar.model_executor.model_loader.weight_utils import default_weight_loader
@@ -30,6 +29,7 @@ from sonar.platforms import current_platform
 from sonar.utils.torch_utils import set_default_torch_dtype
 from sonar.v1.attention.backends.gdn_attn import GDNAttentionMetadata
 from sonar.v1.attention.backends.utils import compute_causal_conv1d_metadata
+from tests.v1.attention.utils import create_sonar_config
 
 if not current_platform.is_cuda():
     pytest.skip("FlashInfer KDA kernels are CUDA-only", allow_module_level=True)
@@ -46,9 +46,7 @@ PREFIX = "model.layers.0.self_attn"
 def model_dir(tmp_path_factory) -> str:
     """A one-layer GLM-5.3-Flash config; the layer needs no checkpoint."""
     path = tmp_path_factory.mktemp("glm5next")
-    config = Glm5NextTextConfig(
-        hidden_size=HIDDEN, num_hidden_layers=1, layer_types=["linear_attention"]
-    )
+    config = Glm5NextTextConfig(hidden_size=HIDDEN, num_hidden_layers=1, layer_types=["linear_attention"])
     config.architectures = ["Glm5NextForCausalLM"]
     config.save_pretrained(path)
     return str(path)
@@ -76,25 +74,19 @@ def _make_layer(
         dtype=torch.bfloat16,
         hf_config_override={"linear_num_heads": num_heads},
     )
-    sonar_config.cache_config.mamba_ssm_cache_dtype = (
-        "float32" if state_dtype == torch.float32 else "bfloat16"
-    )
+    sonar_config.cache_config.mamba_ssm_cache_dtype = "float32" if state_dtype == torch.float32 else "bfloat16"
     sonar_config.additional_config = {
         "kda_decode_backend": decode,
         "kda_prefill_backend": prefill,
     }
     if num_spec:
-        sonar_config.speculative_config = SpeculativeConfig(
-            method="ngram", num_speculative_tokens=num_spec
-        )
+        sonar_config.speculative_config = SpeculativeConfig(method="ngram", num_speculative_tokens=num_spec)
     with (
         set_current_sonar_config(sonar_config),
         set_default_torch_dtype(torch.bfloat16),
         torch.device("cuda"),
     ):
-        layer = Glm5NextLinearAttention(
-            sonar_config.model_config.hf_text_config, sonar_config, PREFIX
-        )
+        layer = Glm5NextLinearAttention(sonar_config.model_config.hf_text_config, sonar_config, PREFIX)
 
     g = torch.Generator(device="cuda").manual_seed(0)
     for param in layer.parameters():
@@ -107,9 +99,7 @@ def _make_layer(
 
     shapes, dtypes = layer.get_state_shape(), layer.get_state_dtype()
     page_bytes = sum(prod(s) * d.itemsize for s, d in zip(shapes, dtypes))
-    layer.bind_kv_cache(
-        torch.zeros(NUM_SLOTS, 1, 1, page_bytes, dtype=torch.int8, device="cuda")
-    )
+    layer.bind_kv_cache(torch.zeros(NUM_SLOTS, 1, 1, page_bytes, dtype=torch.int8, device="cuda"))
     for cache, scale in zip(layer.kv_cache, (1.0, 0.2)):
         cache.copy_(scale * torch.randn(cache.shape, device="cuda", generator=g))
     return layer, sonar_config
@@ -152,9 +142,7 @@ def _prefill_fields(
 ) -> dict[str, Any]:
     """The prefill rows' metadata, rebased past the leading decode rows."""
     qsl = qsl_cpu.cuda()
-    nums_dict, batch_ptr, token_chunk_offset_ptr = compute_causal_conv1d_metadata(
-        qsl_cpu, device=qsl.device
-    )
+    nums_dict, batch_ptr, token_chunk_offset_ptr = compute_causal_conv1d_metadata(qsl_cpu, device=qsl.device)
     return dict(
         has_initial_state=has_initial_state,
         nums_dict=nums_dict,
@@ -177,9 +165,7 @@ def _non_spec_metadata(
     `[N, block_table_width]` block table (a strided view when wider, as with
     speculative decoding)."""
     qsl_cpu = torch.tensor([0, *torch.tensor(query_lens).cumsum(0).tolist()]).int()
-    block_table = torch.zeros(
-        len(slots), block_table_width, dtype=torch.int32, device="cuda"
-    )
+    block_table = torch.zeros(len(slots), block_table_width, dtype=torch.int32, device="cuda")
     block_table[:, 0] = torch.tensor(slots, dtype=torch.int32)
     indices = block_table[:, 0]
     has_initial_state = torch.tensor(has_state, device="cuda")
@@ -215,15 +201,9 @@ def _spec_metadata(
     token_is_spec = torch.repeat_interleave(is_spec, torch.tensor(lens))
     prefill: dict[str, Any] = {}
     if prefill_lens:
-        qsl_cpu = torch.tensor(
-            [0, *torch.tensor(prefill_lens).cumsum(0).tolist()]
-        ).int()
-        indices = torch.tensor(
-            [s[0] for s in slots[num_spec_rows:]], dtype=torch.int32, device="cuda"
-        )
-        has_initial_state = torch.tensor([False, True], device="cuda")[
-            : len(prefill_lens)
-        ]
+        qsl_cpu = torch.tensor([0, *torch.tensor(prefill_lens).cumsum(0).tolist()]).int()
+        indices = torch.tensor([s[0] for s in slots[num_spec_rows:]], dtype=torch.int32, device="cuda")
+        has_initial_state = torch.tensor([False, True], device="cuda")[: len(prefill_lens)]
         prefill = _prefill_fields(qsl_cpu, 0, indices, has_initial_state)
         prefill.update(
             non_spec_query_start_loc=prefill["prefill_query_start_loc"],
@@ -237,12 +217,8 @@ def _spec_metadata(
         num_spec_decodes=num_spec_rows,
         num_spec_decode_tokens=T * num_spec_rows,
         num_actual_tokens=sum(lens),
-        spec_query_start_loc=torch.arange(
-            0, T * num_spec_rows + 1, T, dtype=torch.int32, device="cuda"
-        ),
-        spec_state_indices_tensor=torch.tensor(
-            slots[:num_spec_rows], dtype=torch.int32, device="cuda"
-        ),
+        spec_query_start_loc=torch.arange(0, T * num_spec_rows + 1, T, dtype=torch.int32, device="cuda"),
+        spec_state_indices_tensor=torch.tensor(slots[:num_spec_rows], dtype=torch.int32, device="cuda"),
         spec_sequence_masks=is_spec.cuda(),
         spec_token_indx=token_is_spec.nonzero().flatten().cuda(),
         non_spec_token_indx=(~token_is_spec).nonzero().flatten().cuda(),
@@ -292,14 +268,10 @@ def test_backend_selection(model_dir):
 
 
 @pytest.mark.parametrize("conv_state_layout", ["SD", "DS"], indirect=True)
-@pytest.mark.parametrize(
-    "state_dtype", [torch.float32, torch.bfloat16], ids=["fp32", "bf16"]
-)
+@pytest.mark.parametrize("state_dtype", [torch.float32, torch.bfloat16], ids=["fp32", "bf16"])
 @pytest.mark.parametrize("num_heads", [16, 64])
 @torch.inference_mode()
-def test_decode_step_matches_triton(
-    model_dir, num_heads, state_dtype, conv_state_layout
-):
+def test_decode_step_matches_triton(model_dir, num_heads, state_dtype, conv_state_layout):
     flashinfer = _make_layer(model_dir, num_heads, "auto", state_dtype=state_dtype)
     _require_flashinfer_decode(flashinfer[0])
     triton = _make_layer(model_dir, num_heads, state_dtype=state_dtype)
@@ -307,18 +279,14 @@ def test_decode_step_matches_triton(
     # Null rows (slot 0, also CUDA-graph padding) must not touch any cache.
     slots = [3, 0, 7, 11, 0, 19, 1, 22]
     meta = _non_spec_metadata([1] * len(slots), len(slots), slots, [True] * 8)
-    out_f, out_t, state_f, state_t = _run_both(
-        flashinfer, triton, meta, _hidden(len(slots))
-    )
+    out_f, out_t, state_f, state_t = _run_both(flashinfer, triton, meta, _hidden(len(slots)))
     tol = 2e-2 if state_dtype == torch.bfloat16 else 2e-3
     torch.testing.assert_close(state_f, state_t, atol=tol, rtol=tol)
     live = torch.tensor(slots) > 0
     torch.testing.assert_close(out_f[live], out_t[live], atol=3e-2, rtol=3e-2)
     untouched = [s for s in range(NUM_SLOTS) if s not in slots or s == 0]
     for cache, original in zip(flashinfer[0].kv_cache, before):
-        torch.testing.assert_close(
-            cache[untouched], original[untouched], atol=0, rtol=0
-        )
+        torch.testing.assert_close(cache[untouched], original[untouched], atol=0, rtol=0)
 
 
 @pytest.mark.parametrize("prefill", ["triton", "flashkda", "flashinfer"])
@@ -341,46 +309,32 @@ def test_mixed_step_matches_triton(model_dir, workspace_init, prefill):
     query_lens = [1] * n + [37, 1, 130]
     slots = decode_slots + [12, 14, 17]
     meta = _non_spec_metadata(query_lens, n, slots, [True] * n + [False, True, True])
-    out_f, out_t, state_f, state_t = _run_both(
-        flashinfer, triton, meta, _hidden(sum(query_lens))
-    )
+    out_f, out_t, state_f, state_t = _run_both(flashinfer, triton, meta, _hidden(sum(query_lens)))
     # Without the fused decode, FlashInfer's prefill also runs the decode rows
     # (as one-token sequences), and it is not batch invariant.
     tol = 1e-2 if prefill == "flashinfer" else 0
     torch.testing.assert_close(out_f[n:], out_t[n:], atol=tol, rtol=tol)
     prefill_slots = slots[n:]
-    torch.testing.assert_close(
-        state_f[prefill_slots], state_t[prefill_slots], atol=tol, rtol=tol
-    )
+    torch.testing.assert_close(state_f[prefill_slots], state_t[prefill_slots], atol=tol, rtol=tol)
     # The Triton path runs a mixed step's decode rows through the chunked
     # kernel, so they differ by chunked-vs-recurrent rounding.
     torch.testing.assert_close(out_f[:n], out_t[:n], atol=3e-2, rtol=3e-2)
-    torch.testing.assert_close(
-        state_f[decode_slots], state_t[decode_slots], atol=2e-2, rtol=2e-2
-    )
+    torch.testing.assert_close(state_f[decode_slots], state_t[decode_slots], atol=2e-2, rtol=2e-2)
 
 
 @pytest.mark.parametrize("with_prefill", [False, True], ids=["verify", "mixed"])
-@pytest.mark.parametrize(
-    "state_dtype", [torch.float32, torch.bfloat16], ids=["fp32", "bf16"]
-)
+@pytest.mark.parametrize("state_dtype", [torch.float32, torch.bfloat16], ids=["fp32", "bf16"])
 @torch.inference_mode()
 def test_spec_decode_matches_triton(model_dir, state_dtype, with_prefill):
     num_heads, num_spec = 64, 2
-    flashinfer = _make_layer(
-        model_dir, num_heads, "auto", "triton", num_spec, state_dtype
-    )
+    flashinfer = _make_layer(model_dir, num_heads, "auto", "triton", num_spec, state_dtype)
     _require_flashinfer_decode(flashinfer[0])
-    triton = _make_layer(
-        model_dir, num_heads, "triton", "triton", num_spec, state_dtype
-    )
+    triton = _make_layer(model_dir, num_heads, "triton", "triton", num_spec, state_dtype)
     # Three verify rows (the third a null row), then a fresh and a continued
     # prefill.
     slots = [[1, 2, 3], [4, 5, 6], [0, 0, 0], [9, 9, 9], [10, 10, 10]]
     meta = _spec_metadata(num_spec, [1, 3, 1], [21, 6] if with_prefill else [], slots)
-    out_f, out_t, state_f, state_t = _run_both(
-        flashinfer, triton, meta, _hidden(meta.num_actual_tokens)
-    )
+    out_f, out_t, state_f, state_t = _run_both(flashinfer, triton, meta, _hidden(meta.num_actual_tokens))
     tol = 2e-2 if state_dtype == torch.bfloat16 else 2e-3
     torch.testing.assert_close(state_f, state_t, atol=tol, rtol=tol)
     live = torch.ones(meta.num_actual_tokens, dtype=torch.bool)
@@ -388,12 +342,8 @@ def test_spec_decode_matches_triton(model_dir, state_dtype, with_prefill):
     torch.testing.assert_close(out_f[live], out_t[live], atol=3e-2, rtol=3e-2)
 
 
-@pytest.mark.parametrize(
-    "query_lens", [[40, 1, 17, 3, 96], [1]], ids=["chunked", "one-token"]
-)
-@pytest.mark.parametrize(
-    "state_dtype", [torch.float32, torch.bfloat16], ids=["fp32", "bf16"]
-)
+@pytest.mark.parametrize("query_lens", [[40, 1, 17, 3, 96], [1]], ids=["chunked", "one-token"])
+@pytest.mark.parametrize("state_dtype", [torch.float32, torch.bfloat16], ids=["fp32", "bf16"])
 @torch.inference_mode()
 def test_prefill_step_matches_triton(model_dir, state_dtype, query_lens):
     """FlashInfer's prefill updates the state pool in place at the slot
@@ -406,14 +356,10 @@ def test_prefill_step_matches_triton(model_dir, state_dtype, query_lens):
     slots = [3, 5, 8, 13, 21][: len(query_lens)]
     has_state = [False, True, True, False, True][: len(query_lens)]
     meta = _non_spec_metadata(query_lens, 0, slots, has_state)
-    flashinfer = _make_layer(
-        model_dir, num_heads, prefill="flashinfer", state_dtype=state_dtype
-    )
+    flashinfer = _make_layer(model_dir, num_heads, prefill="flashinfer", state_dtype=state_dtype)
     before = flashinfer[0].kv_cache[1].clone()
     triton = _make_layer(model_dir, num_heads, state_dtype=state_dtype)
-    out_f, out_t, state_f, state_t = _run_both(
-        flashinfer, triton, meta, _hidden(sum(query_lens))
-    )
+    out_f, out_t, state_f, state_t = _run_both(flashinfer, triton, meta, _hidden(sum(query_lens)))
     tol = 3e-2 if state_dtype == torch.bfloat16 else 1e-2
     torch.testing.assert_close(state_f[slots], state_t[slots], atol=tol, rtol=tol)
     # Different chunked kernels: compare in norm.

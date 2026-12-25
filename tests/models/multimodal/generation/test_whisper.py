@@ -467,9 +467,7 @@ def test_decoder_prompt_layout(
         "multi_modal_data": {"audio": resampled_assets[0]},
     }
 
-    with sonar_runner(
-        model, dtype="half", max_model_len=448, enforce_eager=True
-    ) as sonar_model:
+    with sonar_runner(model, dtype="half", max_model_len=448, enforce_eager=True) as sonar_model:
         llm = sonar_model.llm
         prompts = [
             WhisperForConditionalGeneration.get_generation_prompt(

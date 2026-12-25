@@ -147,7 +147,6 @@ def sample_requests(tokenizer: PreTrainedTokenizerBase, args: argparse.Namespace
             )
         return out
 
-
     if args.dataset == "json" or args.dataset == "json-unique":
         if args.json_schema_path is None:
             dir_path = os.path.dirname(os.path.realpath(__file__))
@@ -909,7 +908,9 @@ def create_argument_parser():
     )
     parser.add_argument("--seed", type=int, default=0)
     parser.add_argument(
-        "--random-prefix-len", type=int, default=0,
+        "--random-prefix-len",
+        type=int,
+        default=0,
         help="Number of prefix tokens shared by all prompts to enable prefix caching.",
     )
     parser.add_argument(

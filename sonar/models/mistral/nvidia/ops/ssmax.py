@@ -129,9 +129,7 @@ def _rope_ssmax_scaling_kernel(
     token = tl.program_id(0).to(tl.int64)
     heads = tl.arange(0, head_block)
     head_mask = heads < num_heads
-    scale = _ssmax_scale(
-        log_pos_ptr, s_ptr, b_ptr, token + heads * 0, heads, head_mask
-    )[:, None]
+    scale = _ssmax_scale(log_pos_ptr, s_ptr, b_ptr, token + heads * 0, heads, head_mask)[:, None]
     q_base = q_ptr + token * q_token_stride + heads[:, None] * q_head_stride
 
     nope = tl.arange(0, nope_block)[None, :]

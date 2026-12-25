@@ -80,14 +80,9 @@ def direct_cp_enabled(
 
     topology = get_symmetric_memory_topology(group.cpu_group)
     if topology is SymmetricMemoryTopology.UNSUPPORTED:
-        logger.warning_once(
-            "Direct CP is disabled because the ranks do not share a "
-            "symmetric-memory fabric."
-        )
+        logger.warning_once("Direct CP is disabled because the ranks do not share a symmetric-memory fabric.")
         return False
-    return use_direct is True or (
-        topology is SymmetricMemoryTopology.INTRA_NODE or _symm_mem_spans_group(group)
-    )
+    return use_direct is True or (topology is SymmetricMemoryTopology.INTRA_NODE or _symm_mem_spans_group(group))
 
 
 def direct_cp_multicast_enabled(

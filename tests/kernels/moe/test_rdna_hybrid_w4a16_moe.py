@@ -10,8 +10,6 @@ import pytest
 import torch
 
 import sonar.model_executor.layers.fused_moe.modular_kernel as mk
-from tests.kernels.moe.utils import make_dummy_moe_config
-from tests.kernels.utils import torch_experts
 from sonar.config import SonarConfig, set_current_sonar_config
 from sonar.model_executor.layers.fused_moe import fused_topk
 from sonar.model_executor.layers.fused_moe.activation import MoEActivation
@@ -28,6 +26,8 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
     pack_quantized_values_into_int32,
 )
 from sonar.scalar_type import scalar_types
+from tests.kernels.moe.utils import make_dummy_moe_config
+from tests.kernels.utils import torch_experts
 
 
 def _make_weights(

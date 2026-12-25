@@ -17,16 +17,6 @@ from unittest.mock import patch
 import pytest
 import torch
 
-from tests.v1.core.utils import full_layer, new_kv_cache_group, sliding_window_layer
-from tests.v1.kv_connector.unit.offloading_connector.utils import (
-    create_worker_offload_region,
-)
-from tests.v1.kv_connector.unit.utils import (
-    create_model_runner_output,
-    create_request,
-    create_scheduler,
-    create_sonar_config,
-)
 from sonar.config import KVTransferConfig
 from sonar.distributed.kv_transfer.kv_connector.v1.offloading.common import (
     OffloadingConnectorMetadata,
@@ -47,6 +37,16 @@ from sonar.v1.kv_offload.cpu.shared_offload_region import SharedOffloadRegion
 from sonar.v1.kv_offload.tiering.example.manager import ExampleSecondaryTierManager
 from sonar.v1.kv_offload.tiering.manager import TieringOffloadingManager
 from sonar.v1.metrics.cache_hit_source import CacheHitSource
+from tests.v1.core.utils import full_layer, new_kv_cache_group, sliding_window_layer
+from tests.v1.kv_connector.unit.offloading_connector.utils import (
+    create_worker_offload_region,
+)
+from tests.v1.kv_connector.unit.utils import (
+    create_model_runner_output,
+    create_request,
+    create_scheduler,
+    create_sonar_config,
+)
 
 BS = 4  # tokens per block, and per offloaded chunk
 MAX_STEPS = 40

@@ -196,9 +196,7 @@ def test_custom_loader_reload_reaches_the_loader_that_loaded_the_model(monkeypat
         "reloading_load_format",
         ReloadingModelLoader,
     )
-    monkeypatch.setattr(
-        base_loader_module, "process_weights_after_loading", lambda *args: None
-    )
+    monkeypatch.setattr(base_loader_module, "process_weights_after_loading", lambda *args: None)
     load_config = LoadConfig(load_format="reloading_load_format")
     sonar_config = SimpleNamespace(
         device_config=SimpleNamespace(device="cpu"),

@@ -39,9 +39,7 @@ def _eager_reference(seq_lens, qo_lens, query_start_loc, pad, varlen, buf_len, w
         is_real = pos < qo_lens.to(torch.int64)[req]
         packed = query_start_loc.to(torch.int64)[req] + pos
         q_rows = torch.where(is_real, packed, 0)
-        o_rows = torch.zeros(
-            (buf_len - 1) * w + 1, dtype=torch.int64, device=seq.device
-        )
+        o_rows = torch.zeros((buf_len - 1) * w + 1, dtype=torch.int64, device=seq.device)
         o_rows.scatter_(0, torch.where(is_real, packed, o_rows.numel() - 1), rows)
     return seq, kv_indptr, qo_indptr, q_rows, o_rows
 

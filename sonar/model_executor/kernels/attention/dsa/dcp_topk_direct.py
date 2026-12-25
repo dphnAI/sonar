@@ -124,16 +124,12 @@ class DirectDCPTopKWorkspace(DirectCPWorkspace):
         inbox_shape = (1, 2, max_rows, self.world_size, candidates_per_rank, 2)
         inboxes, peer_inbox_ptrs = self._allocate(inbox_shape, torch.float32)
         signals, peer_signal_ptrs = self._allocate((1, 1), torch.int64)
-        self.inboxes = inboxes[0].reshape(
-            2, max_rows, self.world_size * candidates_per_rank, 2
-        )
+        self.inboxes = inboxes[0].reshape(2, max_rows, self.world_size * candidates_per_rank, 2)
         self.peer_inbox_ptrs = peer_inbox_ptrs[0]
         # This rank's published epoch; its parity selects the inbox to write.
         self.write_seq = signals[0]
         self.peer_signal_ptrs = peer_signal_ptrs[0]
-        self.packed = torch.empty(
-            (max_rows, candidates_per_rank, 2), dtype=torch.float32, device=device
-        )
+        self.packed = torch.empty((max_rows, candidates_per_rank, 2), dtype=torch.float32, device=device)
 
     def merge(
         self,
@@ -208,12 +204,9 @@ def get_direct_dcp_topk_workspace(
     if not direct_cp_enabled(group, torch.float32, use_direct):
         return None
     assert group.device_group is not None
-    workspace = DirectDCPTopKWorkspace(
-        group.device_group, device, max_rows, candidates_per_rank
-    )
+    workspace = DirectDCPTopKWorkspace(group.device_group, device, max_rows, candidates_per_rank)
     logger.info_once(
-        "Using symmetric-memory direct DCP top-k candidate exchange "
-        "(max_rows=%d, candidates_per_rank=%d).",
+        "Using symmetric-memory direct DCP top-k candidate exchange (max_rows=%d, candidates_per_rank=%d).",
         max_rows,
         candidates_per_rank,
     )

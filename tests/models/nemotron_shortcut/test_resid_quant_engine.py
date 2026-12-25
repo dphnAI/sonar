@@ -4,8 +4,8 @@
 
 import pytest
 
-from tests.models.nemotron_shortcut.utils import make_config, save_checkpoint_config
 from sonar import SamplingParams
+from tests.models.nemotron_shortcut.utils import make_config, save_checkpoint_config
 
 VOCAB = 32
 

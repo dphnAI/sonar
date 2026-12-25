@@ -8,7 +8,6 @@ import pytest
 import torch
 
 import sonar.envs as envs
-from tests.utils import create_new_process_for_each_test
 from sonar import LLM, SamplingParams, TokensPrompt
 from sonar.distributed import cleanup_dist_env_and_memory
 from sonar.model_executor.layers.mamba.mamba_utils import (
@@ -23,6 +22,7 @@ from sonar.v1.engine.core_client import InprocClient
 from sonar.v1.kv_cache_interface import KVCacheConfig
 from sonar.v1.request import Request
 from sonar.v1.worker.mamba_utils import get_mamba_groups
+from tests.utils import create_new_process_for_each_test
 
 
 @dataclass(slots=True)

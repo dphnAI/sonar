@@ -18,8 +18,6 @@ from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from transformers import BatchEncoding, LlavaConfig, PreTrainedConfig, TokenizersBackend
 
-from tests.quantization.utils import is_quant_method_supported
-from tests.utils import RemoteLaunchRenderServer
 from sonar import SamplingParams, envs
 from sonar.config import ModelConfig, MultiModalConfig
 from sonar.engine.arg_utils import EngineArgs
@@ -53,6 +51,8 @@ from sonar.transformers_utils.processors.nano_nemotron_vl import (
     _bicubic_resize_and_normalize,
     cvcuda_bicubic_resize,
 )
+from tests.quantization.utils import is_quant_method_supported
+from tests.utils import RemoteLaunchRenderServer
 
 # FusedMMInputNorm runs a Triton kernel on GPU platforms, so its inputs must
 # live on the platform's device.

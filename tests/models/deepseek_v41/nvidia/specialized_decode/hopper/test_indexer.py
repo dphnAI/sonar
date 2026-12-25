@@ -63,16 +63,10 @@ def test_cooperative_candidates_match_stock(workspace_init, ends, k, width):
         return out
 
     def stock():
-        return select(
-            lambda out: select_candidate_blocks(logits, None, row_ends, k, BLOCK, out)
-        )
+        return select(lambda out: select_candidate_blocks(logits, None, row_ends, k, BLOCK, out))
 
     def cooperative():
-        return select(
-            lambda out: select_candidate_blocks_cooperative(
-                logits, row_ends, BLOCK, out
-            )
-        )
+        return select(lambda out: select_candidate_blocks_cooperative(logits, row_ends, BLOCK, out))
 
     def assert_same_sets(got, want):
         assert torch.equal(got.sort(dim=1).values, want.sort(dim=1).values)

@@ -861,7 +861,8 @@ def test_do_start_push_kv_defers_then_writes_when_handshake_ready(
 
 @pytest.mark.parametrize("cancelled", [False, True])
 def test_do_start_push_kv_drops_request_on_handshake_failure(
-    monkeypatch: pytest.MonkeyPatch, cancelled: bool,
+    monkeypatch: pytest.MonkeyPatch,
+    cancelled: bool,
 ):
     """Handshake raises: the request is dropped (not re-queued, no WRITE) and
     the failure is logged. Blocks are reclaimed by the lease/watchdog, matching

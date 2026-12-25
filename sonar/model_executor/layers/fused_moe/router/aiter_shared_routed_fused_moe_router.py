@@ -84,17 +84,13 @@ class AiterSharedRoutedFusedMoERouter(BaseRouter):
 
         token_expert_indices = torch.empty(M, topk, dtype=torch.int32, device=hidden_states.device)
 
-        if not self.has_shared_expert_gate or rocm_aiter_ops.fuse_sigmoid_in_kernel(
-            aiter_topK_meta_data
-        ):
+        if not self.has_shared_expert_gate or rocm_aiter_ops.fuse_sigmoid_in_kernel(aiter_topK_meta_data):
             assert aiter_topK_meta_data is not None, (
-                "AITER topK meta data is not initialized. Ensure "
-                "init_aiter_topK_meta_data is called before routing."
+                "AITER topK meta data is not initialized. Ensure init_aiter_topK_meta_data is called before routing."
             )
             total_topk_weights, total_topk_ids = aiter_topK_meta_data
             assert total_topk_weights.shape[0] >= M, (
-                f"AITER topK meta data supports {total_topk_weights.shape[0]} "
-                f"tokens, but got {M} tokens."
+                f"AITER topK meta data supports {total_topk_weights.shape[0]} tokens, but got {M} tokens."
             )
             total_topk_weights = total_topk_weights[:M]
             total_topk_ids = total_topk_ids[:M]

@@ -46,10 +46,7 @@ MAX_TOTAL_BYTES_ENV = "SONAR_SNAPSHOT_ATTACHMENT_MAX_TOTAL_BYTES"
 
 def _is_machine_state(path: str) -> bool:
     """Whether `path` names a machine-state root or something inside it."""
-    return any(
-        path == root or path.startswith(f"{root}{os.sep}")
-        for root in _MACHINE_STATE_ROOTS
-    )
+    return any(path == root or path.startswith(f"{root}{os.sep}") for root in _MACHINE_STATE_ROOTS)
 
 
 def _env_limit(name: str, default: int) -> int:
@@ -94,9 +91,7 @@ def fd_targets(pid: int) -> tuple[str, ...]:
     try:
         descriptors = tuple(descriptor_dir.iterdir())
     except FileNotFoundError as error:
-        raise SnapshotAttachmentError(
-            f"snapshot process exited during descriptor inventory: {pid}"
-        ) from error
+        raise SnapshotAttachmentError(f"snapshot process exited during descriptor inventory: {pid}") from error
     targets: list[str] = []
     for descriptor in descriptors:
         try:
@@ -116,9 +111,7 @@ def _mapping_targets(pid: int) -> tuple[str, ...]:
     try:
         payload = maps.read_text()
     except FileNotFoundError as error:
-        raise SnapshotAttachmentError(
-            f"snapshot process exited during mapping inventory: {pid}"
-        ) from error
+        raise SnapshotAttachmentError(f"snapshot process exited during mapping inventory: {pid}") from error
     targets: list[str] = []
     for line in payload.splitlines():
         # permissions offset dev inode pathname
@@ -180,9 +173,7 @@ def collect_generated_files(
     if limits is None:
         limits = attachment_limits()
     artifact_prefix = f"{os.path.abspath(artifact)}{os.sep}"
-    references = _referenced_generated_files(
-        process_tree, artifact_prefix, cache_prefixes
-    )
+    references = _referenced_generated_files(process_tree, artifact_prefix, cache_prefixes)
     # The image reopens the child log by path as well, and the work
     # directory holding it does not travel with the artifact. Cache
     # semantics fit: a log an earlier restore appended to is left
@@ -254,9 +245,7 @@ def _referenced_generated_files(
                 continue
             fingerprint = cache_fingerprint(Path(target))
             if fingerprint == _CACHE_UNREADABLE:
-                raise SnapshotAttachmentError(
-                    f"cache file is referenced but unreadable: {target}"
-                )
+                raise SnapshotAttachmentError(f"cache file is referenced but unreadable: {target}")
             references[target] = GeneratedFile(target, fingerprint, required=True)
     return references
 
@@ -355,9 +344,7 @@ def _install(source: Path, target: Path, *, fsync: bool) -> None:
     it, because a restore that dies mid-copy rolls the file back anyway.
     """
     # A random name with O_EXCL refuses a symlink parked on it.
-    descriptor, temporary_name = tempfile.mkstemp(
-        dir=target.parent, prefix=f".{target.name}.", suffix=".partial"
-    )
+    descriptor, temporary_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".partial")
     temporary = Path(temporary_name)
     try:
         with os.fdopen(descriptor, "wb") as handle:
@@ -409,16 +396,12 @@ def capture_attachments(
                 size=staged.stat().st_size,
             )
             if file.fingerprint is not None and file.fingerprint != attachment.digest:
-                raise SnapshotAttachmentError(
-                    f"attachment changed since inventory: {path}"
-                )
+                raise SnapshotAttachmentError(f"attachment changed since inventory: {path}")
         except (OSError, SnapshotSecurityError) as error:
             if not file.required:
                 print(f"snapshot attachment skipped: {path}: {error}", file=sys.stderr)
                 continue
-            raise SnapshotAttachmentError(
-                f"cannot capture attachment the restore reopens: {path}: {error}"
-            ) from error
+            raise SnapshotAttachmentError(f"cannot capture attachment the restore reopens: {path}: {error}") from error
         attachments.append(attachment)
     return attachments
 
@@ -435,9 +418,7 @@ def _payload_matches(attachment: SnapshotAttachment, path: Path) -> bool:
     return sha256_file(path) == attachment.digest
 
 
-def materialize_attachments(
-    artifact: Path, attachments: Iterable[SnapshotAttachment]
-) -> list[Path]:
+def materialize_attachments(artifact: Path, attachments: Iterable[SnapshotAttachment]) -> list[Path]:
     """Prepare snapshot attachments at their original paths for restore.
 
     Copy files from the artifact only when the target is missing. For existing
@@ -455,38 +436,26 @@ def materialize_attachments(
             _check_target(target)
             source = _blob_path(artifact, Path(attachment.path))
             if not source.exists():
-                raise SnapshotAttachmentError(
-                    f"attachment payload is missing from the artifact: {target}"
-                )
+                raise SnapshotAttachmentError(f"attachment payload is missing from the artifact: {target}")
             if target.exists():
                 _regular_stat(target)
                 # Cache semantics: whatever the target already holds stays.
-                if (
-                    attachment.digest == _CACHE
-                    or sha256_file(target) == attachment.digest
-                ):
+                if attachment.digest == _CACHE or sha256_file(target) == attachment.digest:
                     continue
-                raise SnapshotAttachmentError(
-                    f"attachment target file differs since capture: {target}"
-                )
+                raise SnapshotAttachmentError(f"attachment target file differs since capture: {target}")
             target.parent.mkdir(parents=True, exist_ok=True)
             # The first walk only saw components that already existed.
             _check_target(target.parent)
             # A copy truncated in transit fails here, not the engine.
             _regular_stat(source)
             if not _payload_matches(attachment, source):
-                raise SnapshotAttachmentError(
-                    f"attachment payload is truncated or differs since "
-                    f"capture: {target}"
-                )
+                raise SnapshotAttachmentError(f"attachment payload is truncated or differs since capture: {target}")
             _install(source, target, fsync=False)
             created.append(target)
     except BaseException as error:
         leftovers = rollback_attachments(created)
         if leftovers:
-            raise SnapshotAttachmentError(
-                f"{error}; attachments left behind: {', '.join(leftovers)}"
-            ) from error
+            raise SnapshotAttachmentError(f"{error}; attachments left behind: {', '.join(leftovers)}") from error
         raise
     return created
 

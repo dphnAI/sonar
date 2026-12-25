@@ -115,9 +115,7 @@ def _emit_decode_schedule(
     length = tl.load(SeqLens + row * SEQ_STRIDE, row < BATCH, other=0).to(tl.int64)
     position = tl.where(active, length - 1, 0)
     context = ((position >> 3) + 1).to(tl.int32)
-    _emit_indexer_schedule(
-        context, Schedule, BATCH, BLOCK_BATCH, NUM_SMS, BLOCK_SMS, SEARCH_STEPS
-    )
+    _emit_indexer_schedule(context, Schedule, BATCH, BLOCK_BATCH, NUM_SMS, BLOCK_SMS, SEARCH_STEPS)
 
 
 @triton.jit
@@ -146,20 +144,14 @@ def _copy_summary_page(
     valid = (region < REGIONS) & (physical >= 0) & (physical < CACHE_PAGES)
     dim = tl.arange(0, 256)
     values = tl.load(
-        Mean
-        + physical[:, None].to(tl.int64) * MEAN_BLOCK
-        + region[:, None] % REGIONS_PER_BLOCK * 256
-        + dim[None, :],
+        Mean + physical[:, None].to(tl.int64) * MEAN_BLOCK + region[:, None] % REGIONS_PER_BLOCK * 256 + dim[None, :],
         valid[:, None],
         other=0,
     )
     # Large graph batches can pack more than 2 GiB of summary bytes.
     output_page = request.to(tl.int64) * PAGES + page
     tl.store(
-        Packed
-        + output_page * (32 * 260)
-        + tl.arange(0, 32)[:, None] * 256
-        + dim[None, :],
+        Packed + output_page * (32 * 260) + tl.arange(0, 32)[:, None] * 256 + dim[None, :],
         values,
     )
     tl.store(Scales + output_page * (32 * 260 // 4) + tl.arange(0, 32), 1.0)
@@ -322,16 +314,12 @@ def _pack_summary_pages(
         )
 
 
-def _pack_summaries(
-    mean, block_table, regions, slots=None, seq_lens=None, num_sms=0, *, live_only=False
-):
+def _pack_summaries(mean, block_table, regions, slots=None, seq_lens=None, num_sms=0, *, live_only=False):
     # Blocks may be strided (block-outer KV layout); regions within one are not.
     assert mean.stride(1) == 256 and mean.stride(2) == 1
     pages = triton.cdiv(regions, 128) * 4
     batch = block_table.shape[0]
-    packed = torch.empty(
-        (batch * pages, 32 * 260), device=mean.device, dtype=torch.uint8
-    )
+    packed = torch.empty((batch * pages, 32 * 260), device=mean.device, dtype=torch.uint8)
     metadata = None
     if slots is not None:
         assert seq_lens is not None
@@ -342,9 +330,7 @@ def _pack_summaries(
             torch.empty(batch, device=mean.device, dtype=torch.int32),
             torch.empty((batch, pages), device=mean.device, dtype=torch.int32),
             torch.empty(batch, device=mean.device, dtype=torch.int32),
-            torch.empty((num_sms + 1, 2), device=mean.device, dtype=torch.int32)
-            if num_sms
-            else None,
+            torch.empty((num_sms + 1, 2), device=mean.device, dtype=torch.int32) if num_sms else None,
         )
     if live_only and slots is None:
         raise ValueError("Live packing needs decode slots")
@@ -388,9 +374,7 @@ def _pack_summaries(
     return packed.view(-1, 32, 1, 260), pages, metadata
 
 
-def pack_summary_pages(
-    mean: torch.Tensor, block_table: torch.Tensor, regions: int
-) -> tuple[torch.Tensor, int]:
+def pack_summary_pages(mean: torch.Tensor, block_table: torch.Tensor, regions: int) -> tuple[torch.Tensor, int]:
     packed, pages, _ = _pack_summaries(mean, block_table, regions)
     return packed, pages
 
@@ -406,9 +390,7 @@ def pack_decode_summary_pages(
     live_only: bool = False,
 ) -> tuple[torch.Tensor, DecodeIndexerMetadata]:
     """Pack summaries and emit decode metadata in the same launch."""
-    packed, _, metadata = _pack_summaries(
-        mean, block_table, regions, slots, seq_lens, num_sms, live_only=live_only
-    )
+    packed, _, metadata = _pack_summaries(mean, block_table, regions, slots, seq_lens, num_sms, live_only=live_only)
     assert metadata is not None
     return packed, metadata
 
@@ -583,9 +565,7 @@ def _stable_topk_regions(
         if SORT:
             tl.debug_barrier()
             sorted_col = tl.arange(0, BLOCK_SORT)
-            valid_sort = (
-                sorted_col < tl.minimum(length, K) if HISTORY_ONLY else sorted_col <= K
-            )
+            valid_sort = sorted_col < tl.minimum(length, K) if HISTORY_ONLY else sorted_col <= K
             selected = tl.load(output + sorted_col, valid_sort, other=2147483647)
             selected = tl.sort(selected, descending=False)
             if HISTORY_ONLY:
@@ -662,21 +642,16 @@ def select_regions(
     if backend == "auto":
         backend = (
             "deep_select"
-            if current_platform.is_device_capability_family(100)
-            and is_deep_select_supported(scores, k)
+            if current_platform.is_device_capability_family(100) and is_deep_select_supported(scores, k)
             else "per_row"
         )
     if backend in ("cooperative", "persistent"):
-        raise ValueError(
-            "Step5 requires exact FP32 top-k; use auto, deep_select, or per_row."
-        )
+        raise ValueError("Step5 requires exact FP32 top-k; use auto, deep_select, or per_row.")
     # Only DeepSelect guarantees a deterministic unsorted selection order.
     sort = sort or backend != "deep_select"
     # DeepSelect needs 32-byte row alignment; per_row writes contiguous rows.
     stride = triton.cdiv(k, 8) * 8 if backend == "deep_select" else k
-    indices = torch.empty((rows, stride), device=scores.device, dtype=torch.int32)[
-        :, :k
-    ]
+    indices = torch.empty((rows, stride), device=scores.device, dtype=torch.int32)[:, :k]
     get_indexer_topk(backend)(
         scores,
         current.to(torch.int32).contiguous() if topk_lengths is None else topk_lengths,

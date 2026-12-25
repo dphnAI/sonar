@@ -106,9 +106,7 @@ def test_mla_forward_preserves_output_shape_with_fp8_input(
         g_proj=None,
         o_proj=lambda value: (value, None),
     )
-    attention.mla_attn = lambda q, kv, pe, **kwargs: attention_output(
-        "regular", kwargs["output_shape"]
-    )
+    attention.mla_attn = lambda q, kv, pe, **kwargs: attention_output("regular", kwargs["output_shape"])
     if fused_decode:
         attention.mla_attn.layer_name = "test"
         monkeypatch.setattr(
@@ -121,12 +119,8 @@ def test_mla_forward_preserves_output_shape_with_fp8_input(
             ),
         )
 
-    with override_forward_context(
-        SimpleNamespace(cudagraph_runtime_mode=cudagraph_mode)
-    ):
-        output = KimiK3MultiHeadLatentAttentionWrapper.forward(
-            attention, torch.arange(4), hidden_states
-        )
+    with override_forward_context(SimpleNamespace(cudagraph_runtime_mode=cudagraph_mode)):
+        output = KimiK3MultiHeadLatentAttentionWrapper.forward(attention, torch.arange(4), hidden_states)
 
     fused = fused_decode and cudagraph_mode != CUDAGraphMode.PIECEWISE
     assert output is projected

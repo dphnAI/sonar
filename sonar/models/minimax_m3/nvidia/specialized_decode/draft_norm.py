@@ -92,13 +92,7 @@ def _norm_quant_kernel(
     qv = tl.minimum(tl.maximum(qv, -448.0), 448.0)
     tl.store(q_ptr + row * n + offs, qv.to(tl.float8e4nv), mask=gmask[:, None])
     k_pad = (n // 32 + 3) // 4 * 4
-    sf_off = (
-        (grp % 4)
-        + (grp // 4) * 512
-        + (row % 32) * 16
-        + ((row % 128) // 32) * 4
-        + (row // 128) * 128 * k_pad
-    )
+    sf_off = (grp % 4) + (grp // 4) * 512 + (row % 32) * 16 + ((row % 128) // 32) * 4 + (row // 128) * 128 * k_pad
     tl.store(sf_ptr + sf_off, s.to(tl.uint8), mask=gmask)
 
 
@@ -120,9 +114,7 @@ def _quantized(quant, x: torch.Tensor):
         kMxfp8Dynamic,
     )
 
-    return QuantizedActivation(
-        quant[0], quant[1], x.dtype, quant[0].shape, kMxfp8Dynamic
-    )
+    return QuantizedActivation(quant[0], quant[1], x.dtype, quant[0].shape, kMxfp8Dynamic)
 
 
 def _takes_mxfp8(consumer: nn.Module | None) -> bool:
@@ -152,9 +144,7 @@ class FusedGemmaNormQuant:
 
     def __call__(self, x: torch.Tensor, residual: torch.Tensor | None = None):
         if self._quant is None:
-            self._quant = _takes_mxfp8(self._consumer) and (
-                self._guard is None or self._guard()
-            )
+            self._quant = _takes_mxfp8(self._consumer) and (self._guard is None or self._guard())
         if (
             not self._quant
             or x.dim() != 2
@@ -163,17 +153,12 @@ class FusedGemmaNormQuant:
             or x.stride(-1) != 1
             or x.shape[1] % 32
             or x.shape[1] > _BLOCK
-            or (
-                residual is not None
-                and (residual.shape != x.shape or residual.stride(-1) != 1)
-            )
+            or (residual is not None and (residual.shape != x.shape or residual.stride(-1) != 1))
         ):
             return self.stock(x, residual)
         scratch = _SCRATCH.get(x.device)
         if scratch is None or scratch.shape[1] != x.shape[1]:
-            scratch = _SCRATCH[x.device] = torch.empty(
-                MAX_ROWS, x.shape[1], dtype=torch.bfloat16, device=x.device
-            )
+            scratch = _SCRATCH[x.device] = torch.empty(MAX_ROWS, x.shape[1], dtype=torch.bfloat16, device=x.device)
         quant = _quant_buffers(x)
         norm = self._norm
         res = residual if residual is not None else x  # x is rewritten unchanged
@@ -238,9 +223,7 @@ def attach_fused_norms(model: nn.Module, stock_forward) -> int:
             (layer.post_attention_layernorm, layer.mlp.gate_up_proj, None),
         ]
         for norm, consumer, guard in pairs:
-            norm.forward = FusedGemmaNormQuant(
-                norm, consumer, stock_forward(norm), guard=guard
-            )
+            norm.forward = FusedGemmaNormQuant(norm, consumer, stock_forward(norm), guard=guard)
             count += 1
     # The context states' norm feeds the fused context K/V projection.
     hidden_norm = getattr(inner, "hidden_norm", None)

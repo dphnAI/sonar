@@ -117,9 +117,7 @@ launch_qkv_front = _front.launch
 def sm100_family() -> bool:
     """Whether this is an SM100-family GPU, which each of the kernels needs
     (clusters of up to 16 CTAs, TMA, st.async, PDL)."""
-    return current_platform.is_cuda() and current_platform.is_device_capability_family(
-        100
-    )
+    return current_platform.is_cuda() and current_platform.is_device_capability_family(100)
 
 
 # Each provider asks for its own kernels.
@@ -152,9 +150,7 @@ def unsupported_kv_cache(attention: torch.nn.Module) -> str | None:
         return f"KV cache dtype {dtype}"
     if attention.kv_sharing_target_layer_name is not None:
         return "a KV cache shared with another layer"
-    if KV_CACHE_KINDS[dtype] != "bf16" and (
-        attention._k_scale.numel() != 1 or attention._v_scale.numel() != 1
-    ):
+    if KV_CACHE_KINDS[dtype] != "bf16" and (attention._k_scale.numel() != 1 or attention._v_scale.numel() != 1):
         return f"per-head {dtype} KV cache scales"
     return None
 
@@ -227,17 +223,14 @@ def attn2_workspace_bytes(num_reqs: int, num_kv_heads: int, num_splits: int) -> 
     return _attn2.workspace_bytes(rows, num_splits)
 
 
-def split_qkv(
-    qkv: torch.Tensor, num_kv_heads: int
-) -> tuple[torch.Tensor, torch.Tensor]:
+def split_qkv(qkv: torch.Tensor, num_kv_heads: int) -> tuple[torch.Tensor, torch.Tensor]:
     """The q and gate column views of the attention front's output rows
     `[q | k | v | gate]` (q and gate: 8 heads of 64 per KV head)."""
     q_width = HEADS_PER_KV_HEAD * num_kv_heads * HEAD_DIM
     kv_width = num_kv_heads * HEAD_DIM
     if qkv.dim() != 2 or qkv.shape[1] != 2 * q_width + 2 * kv_width:
         raise ValueError(
-            f"qkv must be [tokens, {2 * q_width + 2 * kv_width}] for "
-            f"{num_kv_heads} KV heads, got {tuple(qkv.shape)}"
+            f"qkv must be [tokens, {2 * q_width + 2 * kv_width}] for {num_kv_heads} KV heads, got {tuple(qkv.shape)}"
         )
     return qkv[:, :q_width], qkv[:, q_width + 2 * kv_width :]
 
@@ -292,16 +285,10 @@ class RoutingMetadata(NamedTuple):
         return dict(
             total_num_padded_tokens=m[META_PADDED_TOKENS : META_PADDED_TOKENS + 1],
             num_non_exiting_ctas=m[META_NUM_CTAS : META_NUM_CTAS + 1],
-            expanded_idx_to_permuted_idx=m[
-                META_EXPANDED_TO_PERMUTED : META_EXPANDED_TO_PERMUTED + routes
-            ],
+            expanded_idx_to_permuted_idx=m[META_EXPANDED_TO_PERMUTED : META_EXPANDED_TO_PERMUTED + routes],
             cta_idx_xy_to_batch_idx=m[META_CTA_BATCH : META_CTA_BATCH + routes],
             cta_idx_xy_to_mn_limit=m[META_CTA_LIMIT : META_CTA_LIMIT + routes],
-            permuted_idx_to_token_idx=m[
-                META_PERMUTED_TO_TOKEN : META_PERMUTED_TO_TOKEN
-                + routes * self.tile_n
-                + 1
-            ],
+            permuted_idx_to_token_idx=m[META_PERMUTED_TO_TOKEN : META_PERMUTED_TO_TOKEN + routes * self.tile_n + 1],
         )
 
 
@@ -397,9 +384,6 @@ def supports_call(
     check before `launch_qkv_front`); otherwise the caller keeps the unfused
     path."""
     return (
-        _front.unsupported(
-            x, weight, positions, cos_sin_cache, slot_mapping, kv_cache, out, kv_quant
-        )
-        is None
+        _front.unsupported(x, weight, positions, cos_sin_cache, slot_mapping, kv_cache, out, kv_quant) is None
         and kv_cache.shape[1] == num_kv_heads
     )

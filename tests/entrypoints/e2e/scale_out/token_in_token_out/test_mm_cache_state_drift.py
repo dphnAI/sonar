@@ -9,8 +9,8 @@ import pytest
 import pytest_asyncio
 from PIL import Image
 
-from tests.utils import RemoteOpenAIServer
 from sonar.multimodal.utils import encode_image_url
+from tests.utils import RemoteOpenAIServer
 
 pytestmark = pytest.mark.skip_rust_frontend("supports --mm-processor-cache-gb only with the shm cache")
 

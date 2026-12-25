@@ -31,9 +31,7 @@ def _pack_routes_kernel(
     tl.store(out_ptr + (k * num_tokens + t) * H + offs, x, mask=mask)
 
 
-def pack_routes(
-    rows: torch.Tensor, permuted_idx: torch.Tensor, shared: torch.Tensor
-) -> torch.Tensor:
+def pack_routes(rows: torch.Tensor, permuted_idx: torch.Tensor, shared: torch.Tensor) -> torch.Tensor:
     """`[K + 1, T, H]`: `rows[permuted_idx[t, k]]` (zero for `-1`) for each
     route, then `shared[t]`."""
     num_tokens, K = permuted_idx.shape

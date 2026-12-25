@@ -98,9 +98,7 @@ def test_attn2_page_size_only_changes_addressing(kv_heads, max_len, seq_lens, wi
 @pytest.mark.parametrize("slots", [16, 32])
 @pytest.mark.parametrize("kv_heads,max_len,seq_lens,window", PATHS)
 @torch.inference_mode()
-def test_attn2_fp8_cache_matches_bf16_on_its_dequantization(
-    slots, kv_heads, max_len, seq_lens, window
-):
+def test_attn2_fp8_cache_matches_bf16_on_its_dequantization(slots, kv_heads, max_len, seq_lens, window):
     from sonar.models.muse_spark.nvidia.specialized_decode.cutedsl.attention import (
         kv_format,
     )
@@ -141,9 +139,7 @@ def test_qkv_front_fp8_insert_is_the_stock_store(slots, m):
     with torch.device("cuda"):
         weight = (torch.randn(n, qkv_front.HIDDEN) * 0.02).bfloat16()
         x = torch.randn(m, qkv_front.HIDDEN).bfloat16()
-        freqs = torch.arange(4096)[:, None] / (
-            10000 ** (torch.arange(0, head_dim, 2) / head_dim)
-        )
+        freqs = torch.arange(4096)[:, None] / (10000 ** (torch.arange(0, head_dim, 2) / head_dim))
         cos_sin = torch.cat([freqs.cos(), freqs.sin()], -1).contiguous()
         positions = torch.randint(0, 4096, (m,))
         slot_mapping = torch.randperm(pages * slots)[:m]
@@ -151,16 +147,12 @@ def test_qkv_front_fp8_insert_is_the_stock_store(slots, m):
             slot_mapping[0] = -1  # a padded token: no insert
         bf16_cache = torch.zeros(pages, hkv, slots, 2 * head_dim, dtype=torch.bfloat16)
         bf16_out = torch.empty(m, n, dtype=torch.bfloat16)
-        qkv_front.qkv_front(
-            x, weight, positions, cos_sin, slot_mapping, bf16_cache, bf16_out, 1e-5
-        )
+        qkv_front.qkv_front(x, weight, positions, cos_sin, slot_mapping, bf16_cache, bf16_out, 1e-5)
         cache = torch.zeros(pages, hkv, slots, 2 * head_dim, dtype=torch.uint8)
         expected = torch.zeros_like(cache)
         k_cache, v_cache = expected.transpose(1, 2).split(head_dim, dim=-1)
         out = torch.empty_like(bf16_out)
-        qkv_front.qkv_front(
-            x, weight, positions, cos_sin, slot_mapping, cache, out, 1e-5, quant
-        )
+        qkv_front.qkv_front(x, weight, positions, cos_sin, slot_mapping, cache, out, 1e-5, quant)
         # The stock store of the BF16 variant's k and v.
         valid = slot_mapping >= 0
         slots_v = slot_mapping[valid]
@@ -186,9 +178,7 @@ def _padded(cache: torch.Tensor, pad: int) -> torch.Tensor:
     pages, page = cache.shape[0], cache[0].numel()
     storage = torch.full((pages, page + pad), 0x55, dtype=cache.dtype)
     storage[:, :page] = cache.reshape(pages, page)
-    return storage.as_strided(
-        cache.shape, (page + pad, *cache.stride()[1:]), storage.storage_offset()
-    )
+    return storage.as_strided(cache.shape, (page + pad, *cache.stride()[1:]), storage.storage_offset())
 
 
 @pytest.mark.parametrize("kind", ["bf16", "fp8"])
@@ -239,11 +229,7 @@ def test_qkv_front_writes_padded_pages(kind):
         padded = _padded(torch.zeros(shape, dtype=dtype), 1024)
         out = torch.empty(m, n, dtype=torch.bfloat16)
         for cache in (dense, padded):
-            qkv_front.qkv_front(
-                x, weight, positions, None, slot_mapping, cache, out, 1e-5, quant
-            )
-        padding = padded.as_strided(
-            (pages, 1024), (padded.stride(0), 1), padded[0].numel()
-        )
+            qkv_front.qkv_front(x, weight, positions, None, slot_mapping, cache, out, 1e-5, quant)
+        padding = padded.as_strided((pages, 1024), (padded.stride(0), 1), padded[0].numel())
     torch.testing.assert_close(padded.contiguous(), dense, atol=0, rtol=0)
     assert bool((padding == 0x55).all())

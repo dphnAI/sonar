@@ -32,9 +32,7 @@ def _rotate(x: Tensor, cos: Tensor, sin: Tensor, is_neox: bool) -> Tensor:
     return torch.stack((o1, o2), dim=-1).flatten(-2)
 
 
-def _apply_rope(
-    x: Tensor, cos: Tensor, sin: Tensor, head_size: int, is_neox: bool
-) -> Tensor:
+def _apply_rope(x: Tensor, cos: Tensor, sin: Tensor, head_size: int, is_neox: bool) -> Tensor:
     rotary_dim = 2 * cos.shape[-1]
     shape = x.shape
     x = x.view(cos.shape[0], -1, head_size)
@@ -42,9 +40,7 @@ def _apply_rope(
     return torch.cat((x_rot, x[..., rotary_dim:]), dim=-1).reshape(shape)
 
 
-def _lookup_cos_sin(
-    positions: Tensor, query: Tensor, cos_sin_cache: Tensor
-) -> tuple[Tensor, Tensor]:
+def _lookup_cos_sin(positions: Tensor, query: Tensor, cos_sin_cache: Tensor) -> tuple[Tensor, Tensor]:
     if positions.dim() == 1:
         # Size by query's token dim, not positions: equating the two here
         # would unify their symbols when this impl is lowered after graph
@@ -116,16 +112,8 @@ def _rotary_embedding_query_only_fake(
     return torch.empty_like(query)
 
 
-def _cos_sin_cache(
-    rotary_dim: int, dtype: torch.dtype, device: torch.device | str | None
-) -> Tensor:
-    inv_freq = 1.0 / (
-        10000
-        ** (
-            torch.arange(0, rotary_dim, 2, dtype=torch.float, device=device)
-            / rotary_dim
-        )
-    )
+def _cos_sin_cache(rotary_dim: int, dtype: torch.dtype, device: torch.device | str | None) -> Tensor:
+    inv_freq = 1.0 / (10000 ** (torch.arange(0, rotary_dim, 2, dtype=torch.float, device=device) / rotary_dim))
     freqs = torch.outer(torch.arange(4096, dtype=torch.float, device=device), inv_freq)
     return torch.cat((freqs.cos(), freqs.sin()), dim=-1).to(dtype)
 

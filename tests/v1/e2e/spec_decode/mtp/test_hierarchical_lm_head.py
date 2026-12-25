@@ -32,27 +32,19 @@ def test_nemotron_router_checkpoint(tmp_path, monkeypatch, sonar_runner):
     monkeypatch.setenv("SONAR_ALLOW_INSECURE_SERIALIZATION", "1")
     api = hf_api()
     config = json.loads(Path(api.hf_hub_download(MODEL, "config.json")).read_text())
-    index = json.loads(
-        Path(api.hf_hub_download(MODEL, "model.safetensors.index.json")).read_text()
-    )["weight_map"]
+    index = json.loads(Path(api.hf_hub_download(MODEL, "model.safetensors.index.json")).read_text())["weight_map"]
     weights: dict[str, torch.Tensor] = {}
     for shard in {value for name, value in index.items() if name.startswith("mtp.")}:
         with safe_open(api.hf_hub_download(MODEL, shard), framework="pt") as tensors:
             names = tensors.keys()
-            weights.update(
-                (name, tensors.get_tensor(name))
-                for name in names
-                if name.startswith("mtp.")
-            )
+            weights.update((name, tensors.get_tensor(name)) for name in names if name.startswith("mtp."))
     centroids = torch.ones(2, config["hidden_size"], dtype=torch.bfloat16)
     ordering = torch.arange(config["vocab_size"] - 1, -1, -1)
     weights["masked_embedding.centroids.weight"] = centroids
     weights["masked_embedding.token_ordering"] = ordering
     save_file(weights, tmp_path / "model.safetensors")
     del weights
-    config.update(
-        use_ordered_embeddings=True, num_centroids=2, centroid_intermediate_top_k=2
-    )
+    config.update(use_ordered_embeddings=True, num_centroids=2, centroid_intermediate_top_k=2)
     (tmp_path / "config.json").write_text(json.dumps(config))
     sampling = SamplingParams(temperature=0, max_tokens=32, ignore_eos=True)
     with sonar_runner(
@@ -75,9 +67,7 @@ def test_nemotron_router_checkpoint(tmp_path, monkeypatch, sonar_runner):
         assert actual[0]["top_k"] == 2
         torch.testing.assert_close(actual[0]["centroids"], centroids)
         torch.testing.assert_close(actual[0]["ordering"], ordering)
-        outputs = runner.llm.generate(
-            ["The capital of France is", "Count from one to ten:"], sampling
-        )
+        outputs = runner.llm.generate(["The capital of France is", "Count from one to ten:"], sampling)
         assert all(len(output.outputs[0].token_ids) == 32 for output in outputs)
         assert compute_acceptance_rate(runner.llm.get_metrics()) > 0
 

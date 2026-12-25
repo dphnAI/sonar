@@ -106,9 +106,7 @@ IS_RMS_NORM = [True, False]
 SEEDS = [0, 42]
 
 
-@pytest.mark.parametrize(
-    "rows_per_token,groups_per_row", [(1, 1), (2, 1), (4, 1), (8, 1), (16, 1), (1, 48)]
-)
+@pytest.mark.parametrize("rows_per_token,groups_per_row", [(1, 1), (2, 1), (4, 1), (8, 1), (16, 1), (1, 48)])
 def test_layer_norm_fwd_warmup_keys_cover_qwen_gdn(
     rows_per_token: int,
     groups_per_row: int,

@@ -22,10 +22,7 @@ pytestmark = pytest.mark.skipif(
     not (
         current_platform.is_cuda()
         and deep_gemm.has_deep_gemm()
-        and (
-            current_platform.is_device_capability(90)
-            or current_platform.is_device_capability_family(100)
-        )
+        and (current_platform.is_device_capability(90) or current_platform.is_device_capability_family(100))
     ),
     reason="needs DeepGEMM on SM90 or SM100",
 )

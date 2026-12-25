@@ -26,11 +26,7 @@ class HYV4FlashFeedForward(HYV4FeedForward):
             quant_config=quant_config,
             prefix=prefix,
         )
-        self.post_fc2_norm = (
-            RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
-            if config.sandwich_norm
-            else None
-        )
+        self.post_fc2_norm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps) if config.sandwich_norm else None
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
         result = super().forward(x)
@@ -73,15 +69,9 @@ class HYV4FlashMoE(HYV4MoEFused):
         self.routed_expert_down_proj = down
         self.routed_expert_up_proj = up
         self.combine_output_norm = (
-            RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
-            if config.sandwich_norm
-            else None
+            RMSNorm(config.hidden_size, eps=config.rms_norm_eps) if config.sandwich_norm else None
         )
 
     def forward(self, hidden_states: torch.Tensor) -> torch.Tensor:
         result = super().forward(hidden_states)
-        return (
-            self.combine_output_norm(result)
-            if self.combine_output_norm is not None
-            else result
-        )
+        return self.combine_output_norm(result) if self.combine_output_norm is not None else result

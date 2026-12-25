@@ -5,9 +5,9 @@ import openai  # use the official client for correctness check
 import pytest
 import pytest_asyncio
 
-from tests.utils import RemoteOpenAIServer
 from sonar import envs
 from sonar.tokenizers import get_tokenizer
+from tests.utils import RemoteOpenAIServer
 
 # any model with a chat template defined in tokenizer_config should work here
 MODEL_NAME = "Qwen/Qwen2.5-1.5B-Instruct"

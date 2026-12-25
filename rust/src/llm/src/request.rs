@@ -5,12 +5,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::Deserialize;
-use uuid::Uuid;
 use sonar_engine_core_client::protocol::kv_hints::KvHintsEnvelope;
 use sonar_engine_core_client::protocol::lora::LoraRequest;
 use sonar_engine_core_client::protocol::multimodal::MmFeatures;
 use sonar_engine_core_client::protocol::request::{EngineCoreRequest, ReasoningParserKwargs};
 use sonar_engine_core_client::protocol::sampling::EngineCoreSamplingParams;
+use uuid::Uuid;
 
 use crate::error::{Error, Result};
 use crate::request_metrics::current_unix_timestamp_secs;

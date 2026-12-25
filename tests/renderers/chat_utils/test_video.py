@@ -8,7 +8,6 @@ import requests
 import torch
 
 import sonar.envs as envs
-from tests.multimodal.utils import create_long_gop_video
 from sonar.config import ModelConfig
 from sonar.connections import MediaFetchDeadlineExceededError
 from sonar.entrypoints.serve.exception_handling.error_response import (
@@ -21,6 +20,7 @@ from sonar.renderers.chat_utils.types import (
     ChatCompletionContentPartVideoParam,
 )
 from sonar.utils.serial_utils import tensor2base64
+from tests.multimodal.utils import create_long_gop_video
 
 from .utils import (
     assert_mm_data_inputs,
@@ -620,9 +620,7 @@ def _hf_processor_unavailable(monkeypatch: pytest.MonkeyPatch) -> list[int]:
         calls[0] += 1
         raise OSError("Can't load image processor")
 
-    monkeypatch.setattr(
-        context, "cached_processor_from_config", cached_processor_from_config
-    )
+    monkeypatch.setattr(context, "cached_processor_from_config", cached_processor_from_config)
     return calls
 
 
@@ -680,9 +678,7 @@ def test_parse_chat_messages_video_passes_the_frame_caps_once(
         limits.append(get_video_frame_limits(self))
         return limits[-1]
 
-    monkeypatch.setattr(
-        BaseProcessingInfo, "get_video_frame_limits", counting_get_video_frame_limits
-    )
+    monkeypatch.setattr(BaseProcessingInfo, "get_video_frame_limits", counting_get_video_frame_limits)
     seen = []
 
     def fetch_video(self, video_url, **kwargs):

@@ -37,18 +37,14 @@ class _FakeRegion:
     ("block_ids", "run_count"),
     [((), 0), ((0,), 1), ((0, 1, 2, 3), 1), ((0, 2, 3), 2), ((2, 0, 1), 2)],
 )
-def test_block_runs_preserve_full_block_bytes_and_alias_storage(
-    block_ids, run_count
-) -> None:
+def test_block_runs_preserve_full_block_bytes_and_alias_storage(block_ids, run_count) -> None:
     region = _FakeRegion()
     cache = EmbeddingCache(region.num_blocks)
     primary = ECCPUPrimaryAdapter(region, cache)
     views = primary.block_views(block_ids)
 
     assert len(views) == run_count
-    assert b"".join(views) == b"".join(
-        bytes([ord("a") + block_id]) * 64 for block_id in block_ids
-    )
+    assert b"".join(views) == b"".join(bytes([ord("a") + block_id]) * 64 for block_id in block_ids)
     if block_ids:
         views[0][0] = ord("z")
         assert region.blocks._data[block_ids[0] * 64] == ord("z")
@@ -75,17 +71,15 @@ def test_coalesced_views_round_trip_full_blocks_through_filesystem(tmp_path) -> 
 
 
 def test_tiering_borrows_cpu_scheduler_objects_and_leaves_cleanup_to_owner(monkeypatch):
-    from tests.v1.ec_connector.unit.utils import create_ec_sonar_config
     from sonar.distributed.ec_transfer.ec_connector.cpu import scheduler as cpu
     from sonar.distributed.ec_transfer.ec_connector.tiering.scheduler import (
         ECTieringScheduler,
     )
+    from tests.v1.ec_connector.unit.utils import create_ec_sonar_config
 
     region = _FakeRegion()
     cleanups = []
-    monkeypatch.setattr(
-        region, "cleanup", lambda keep_mapping=False: cleanups.append(True)
-    )
+    monkeypatch.setattr(region, "cleanup", lambda keep_mapping=False: cleanups.append(True))
     monkeypatch.setattr(cpu, "create_ec_shared_region", lambda config: region)
     scheduler = ECTieringScheduler(create_ec_sonar_config())
     try:

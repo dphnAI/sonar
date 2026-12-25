@@ -14,11 +14,11 @@ use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::{Map, Value};
-use uuid::Uuid;
 use sonar_chat::{
     AssistantBlockKind, AssistantContentBlock, AssistantToolCall, ChatEvent, FinishReason, Phase,
 };
 use sonar_text::{DecodedPositionLogprobs, DecodedTokenLogprob};
+use uuid::Uuid;
 
 use super::tools::{ResponsesToolNames, ToolIdentity};
 use super::types::{

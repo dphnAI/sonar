@@ -25,9 +25,7 @@ def test_dfly_speculator_config_rejects_unknown_rejection_method():
         enable_adaptive_verification=False,
         rejection_sample_method="typical_acceptance",
     )
-    with pytest.raises(
-        ValueError, match="DFly requires standard or synthetic target verification"
-    ):
+    with pytest.raises(ValueError, match="DFly requires standard or synthetic target verification"):
         DFlySpeculatorConfig.apply_options(spec)
 
 

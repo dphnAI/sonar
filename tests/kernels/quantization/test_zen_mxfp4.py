@@ -14,7 +14,6 @@ import importlib.metadata
 import pytest
 import torch
 
-from tests.kernels.moe.test_cpu_fused_moe import _make_moe_config
 from sonar.model_executor.kernels.linear import (
     _POSSIBLE_MXFP4_KERNELS,
     zentorch_utils,
@@ -41,6 +40,7 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
     kMxfp4Static,
 )
 from sonar.platforms import PlatformEnum, current_platform
+from tests.kernels.moe.test_cpu_fused_moe import _make_moe_config
 
 if not current_platform.is_cpu():
     pytest.skip("skipping CPU-only tests", allow_module_level=True)

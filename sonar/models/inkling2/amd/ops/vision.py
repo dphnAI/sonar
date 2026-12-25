@@ -59,15 +59,9 @@ def _gather_patches_kernel(
     feature = tl.arange(0, BLOCK)
     mask = feature < PATCH * PATCH * 3
     channel = feature % 3
-    src = (
-        tl.load(offsets_ptr + row).to(tl.int64)
-        + (feature // (PATCH * 3)) * (SIDE * 3)
-        + feature % (PATCH * 3)
-    )
+    src = tl.load(offsets_ptr + row).to(tl.int64) + (feature // (PATCH * 3)) * (SIDE * 3) + feature % (PATCH * 3)
     mean = tl.where(channel == 0, mean0, tl.where(channel == 1, mean1, mean2))
-    clip_std = tl.where(
-        channel == 0, clip_std0, tl.where(channel == 1, clip_std1, clip_std2)
-    )
+    clip_std = tl.where(channel == 0, clip_std0, tl.where(channel == 1, clip_std1, clip_std2))
     std = tl.where(channel == 0, std0, tl.where(channel == 1, std1, std2))
     value = tl.load(pixels_ptr + src, mask=mask).to(tl.float32)
     value = _round_bf16(tl.div_rn(tl.div_rn(value, 255.0) - mean, clip_std))

@@ -83,9 +83,7 @@ def make_scheduled_workload(
             kv_tokens = request.num_computed_tokens
             if is_new or request.is_prefill_chunk:
                 prefill_kv_tokens += kv_tokens
-                prefill_lengths.append(
-                    2 * kv_tokens + num_scheduled_tokens[request.request_id]
-                )
+                prefill_lengths.append(2 * kv_tokens + num_scheduled_tokens[request.request_id])
             else:
                 decode_lengths.append(kv_tokens)
     return ScheduledWorkload(

@@ -17,8 +17,6 @@ use axum::response::{IntoResponse, Response};
 use futures::future::Either;
 use futures::{StreamExt as _, future, pin_mut};
 use serde_json::Value;
-use thiserror_ext::AsReport as _;
-use tracing::{Instrument as _, debug, error, info};
 use sonar_engine_core_client::protocol::output::StopReason;
 use sonar_llm::WeightVersionSpan;
 use sonar_text::tokenizer::{DynTokenizer, Tokenizer};
@@ -26,6 +24,8 @@ use sonar_text::{
     DecodedPromptLogprobs, DecodedTextEvent, FinishReason, SampledDelta, TextOutputStream,
     TextOutputStreamExt as _, TextRequest,
 };
+use thiserror_ext::AsReport as _;
+use tracing::{Instrument as _, debug, error, info};
 
 use self::convert::{PreparedPrompt, ResponseOptions, prepare_completion_request};
 pub(crate) use self::types::CompletionRequest;

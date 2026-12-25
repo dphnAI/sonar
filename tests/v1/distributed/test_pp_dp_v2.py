@@ -15,12 +15,12 @@ from contextlib import ExitStack
 import jsonschema
 import pytest
 
-from tests.utils import RemoteOpenAIServer
 from sonar import SamplingParams
 from sonar.engine.arg_utils import AsyncEngineArgs
 from sonar.platforms import current_platform
 from sonar.sampling_params import RequestOutputKind
 from sonar.v1.engine.async_llm import AsyncLLM
+from tests.utils import RemoteOpenAIServer
 
 PP_DP_MODEL = "ibm-research/PowerMoE-3b"  # smallest cached MoE that supports PP
 PROMPT = "This is a test of data parallel and pipeline parallel together"

@@ -11,7 +11,6 @@ import numpy as np
 import pytest
 import torch
 
-from tests.v1.core.utils import new_kv_cache_group
 from sonar.benchmarks.forward.batch import build_batch
 from sonar.benchmarks.forward.capture import write_input_ids
 from sonar.benchmarks.forward.kv_init import touched_kv_views, zero_kv_blocks
@@ -27,6 +26,7 @@ from sonar.v1.core.single_type_kv_cache_manager import FullAttentionManager, Mam
 from sonar.v1.kv_cache_interface import MambaSpec, MLAAttentionSpec
 from sonar.v1.worker.gpu.input_batch import InputBatch, InputBuffers
 from sonar.v1.worker.utils import AttentionGroup
+from tests.v1.core.utils import new_kv_cache_group
 
 MODEL_NAME = "meta-llama/Llama-3.2-1B-Instruct"
 

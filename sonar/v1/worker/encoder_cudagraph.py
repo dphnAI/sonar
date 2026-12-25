@@ -661,9 +661,7 @@ class EncoderCudaGraphManager:
                 )
                 if graph_output is None:
                     with torch.inference_mode():
-                        output = self.model.encoder_eager_forward(
-                            batch_mm_kwargs, path=path
-                        )
+                        output = self.model.encoder_eager_forward(batch_mm_kwargs, path=path)
                 else:
                     output = graph_output
             graph_outputs[path] = output
@@ -683,11 +681,7 @@ class EncoderCudaGraphManager:
         outputs = [outputs_by_orig_idx[i] for i in range(num_items)]
         if eager_fast_path:
             # Do not retain a whole batch for one cached item.
-            copy_indices = [
-                i
-                for i, output in enumerate(outputs)
-                if output.untyped_storage().nbytes() > output.nbytes
-            ]
+            copy_indices = [i for i, output in enumerate(outputs) if output.untyped_storage().nbytes() > output.nbytes]
             if copy_indices:
                 copied = torch._foreach_clone([outputs[i] for i in copy_indices])
                 for i, output in zip(copy_indices, copied):

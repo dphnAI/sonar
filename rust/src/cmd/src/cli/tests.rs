@@ -1104,8 +1104,13 @@ fn frontend_takes_logging_config_flag() {
 
 #[test]
 fn serve_args_forward_disable_log_stats_to_managed_engine() {
-    let cli = Cli::try_parse_from(["sonar-rs", "serve", "Qwen/Qwen3-0.6B", "--disable-log-stats"])
-        .unwrap();
+    let cli = Cli::try_parse_from([
+        "sonar-rs",
+        "serve",
+        "Qwen/Qwen3-0.6B",
+        "--disable-log-stats",
+    ])
+    .unwrap();
 
     let Command::Serve(args) = cli.command else {
         panic!("expected serve args");
@@ -3005,8 +3010,8 @@ fn hf_token_reaches_model_files_and_managed_engine() {
     // `/server_info` serializes the config.
     assert!(!serde_json::to_string(&config.server).unwrap().contains("hf_secret"));
 
-    let cli =
-        Cli::try_parse_from(["sonar-rs", "render", "org/model", "--hf-token", "hf_secret"]).unwrap();
+    let cli = Cli::try_parse_from(["sonar-rs", "render", "org/model", "--hf-token", "hf_secret"])
+        .unwrap();
     let Command::Render(args) = cli.command else {
         panic!("expected render args");
     };
@@ -3922,7 +3927,12 @@ fn frontend_requires_descriptors_unless_dry_run() {
         ("--output-listener-fd", "5"),
     ];
     for (missing, _) in fds {
-        let mut argv = vec!["sonar-rs", "frontend", "--args-json", r#"{"model_tag":"m"}"#];
+        let mut argv = vec![
+            "sonar-rs",
+            "frontend",
+            "--args-json",
+            r#"{"model_tag":"m"}"#,
+        ];
         for (flag, fd) in fds.into_iter().filter(|&(flag, _)| flag != missing) {
             argv.extend([flag, fd]);
         }
@@ -3986,8 +3996,14 @@ fn serve_args_reject_unsupported_modality_in_limit_mm_per_prompt() {
 
 #[test]
 fn serve_args_reject_flags_before_model() {
-    let error = Cli::try_parse_from(["sonar-rs", "serve", "--python", "python3", "Qwen/Qwen3-0.6B"])
-        .unwrap_err();
+    let error = Cli::try_parse_from([
+        "sonar-rs",
+        "serve",
+        "--python",
+        "python3",
+        "Qwen/Qwen3-0.6B",
+    ])
+    .unwrap_err();
 
     expect![[r#"
             error: the model must appear immediately after the command
@@ -4011,7 +4027,9 @@ fn serve_args_accept_headless_mode() {
 
 fn parse_serve_flags(flags: &[&str]) -> Result<super::ServeArgs, clap::Error> {
     let cli = Cli::try_parse_from(
-        ["sonar-rs", "serve", "Qwen/Qwen3-0.6B"].into_iter().chain(flags.iter().copied()),
+        ["sonar-rs", "serve", "Qwen/Qwen3-0.6B"]
+            .into_iter()
+            .chain(flags.iter().copied()),
     )?;
     let Command::Serve(args) = cli.command else {
         unreachable!()
@@ -4419,7 +4437,8 @@ fn serve_args_keep_python_multi_char_engine_aliases_after_separator() {
 
 #[test]
 fn serve_args_auto_forward_unknown_flags_without_separator() {
-    let cli = Cli::try_parse_from(["sonar-rs", "serve", "Qwen/Qwen3-0.6B", "--foo", "bar"]).unwrap();
+    let cli =
+        Cli::try_parse_from(["sonar-rs", "serve", "Qwen/Qwen3-0.6B", "--foo", "bar"]).unwrap();
 
     let Command::Serve(args) = cli.command else {
         panic!("expected serve args");
@@ -5254,8 +5273,14 @@ fn frontend_config_trusts_request_chat_template_from_args_json() {
 
 #[test]
 fn root_path_reaches_config_from_serve_args_and_args_json() {
-    let cli = Cli::try_parse_from(["sonar-rs", "serve", "Qwen/Qwen3-0.6B", "--root-path", "/llm"])
-        .unwrap();
+    let cli = Cli::try_parse_from([
+        "sonar-rs",
+        "serve",
+        "Qwen/Qwen3-0.6B",
+        "--root-path",
+        "/llm",
+    ])
+    .unwrap();
     let Command::Serve(args) = cli.command else {
         panic!("expected serve args");
     };
@@ -5797,17 +5822,21 @@ fn allowed_local_media_path_must_be_an_existing_directory() {
     for (path, reason) in [(missing, "does not exist"), (file, "must be a directory")] {
         let expected = format!("Invalid `--allowed-local-media-path`: The path {path} {reason}.");
 
-        let error = serve_config(&["--allowed-local-media-path", path]).validate(&crate::model_registry()).unwrap_err();
+        let error = serve_config(&["--allowed-local-media-path", path])
+            .validate(&crate::model_registry())
+            .unwrap_err();
         assert_eq!(error.to_string(), expected);
 
         let config = frontend_json_config(serde_json::json!({
             "model_tag": "Qwen/Qwen3-0.6B",
             "allowed_local_media_path": path,
         }));
-        assert_eq!(config.validate(&crate::model_registry()).unwrap_err().to_string(), expected);
+        assert_eq!(
+            config.validate(&crate::model_registry()).unwrap_err().to_string(),
+            expected
+        );
     }
 }
-
 
 #[test]
 fn dphn_requires_explicit_opt_in_and_forwards_public_config() {
@@ -5834,7 +5863,13 @@ fn dphn_requires_explicit_opt_in_and_forwards_public_config() {
         frontend.dphn_network_config.as_ref().unwrap().num_raw_terms,
         4
     );
-    let engine = args.to_managed_engine_config(29550, &topology(&args), None, None, &crate::model_registry());
+    let engine = args.to_managed_engine_config(
+        29550,
+        &topology(&args),
+        None,
+        None,
+        &crate::model_registry(),
+    );
     assert!(engine.python_args.iter().any(|a| a == "--dphn-network"));
     let exported = engine.python_args.windows(2).find(|a| a[0] == "--dphn-network-config").unwrap();
     let exported: serde_json::Value = serde_json::from_str(&exported[1]).unwrap();
@@ -5895,7 +5930,10 @@ fn frontend_dphn_capability_requires_enabled_runtime() {
         r#"{"model_tag":"Qwen/Qwen3-0.6B"}"#,
         r#"{"model_tag":"Qwen/Qwen3-0.6B","dphn_network":false}"#,
     ] {
-        let error = parse(json).unwrap().frontend_config().expect_err("required receipt mode must not be ignored");
+        let error = parse(json)
+            .unwrap()
+            .frontend_config()
+            .expect_err("required receipt mode must not be ignored");
         assert!(error.to_string().contains("--require-dphn-network requires dphn_network=true"));
     }
     let cli = parse(r#"{"model_tag":"Qwen/Qwen3-0.6B","dphn_network":true,"dphn_network_config":{"public_key":"public-key","worker_id":"worker","model_manifest_id":"manifest"}}"#).unwrap();

@@ -16,8 +16,7 @@ LATENT, ROPE, PAGE = 512, 64, 64
 SCALE = 1.0 / math.sqrt(192)
 
 requires_sm100 = pytest.mark.skipif(
-    not current_platform.is_cuda()
-    or not current_platform.is_device_capability_family(100),
+    not current_platform.is_cuda() or not current_platform.is_device_capability_family(100),
     reason="the KV-balanced MLA decode runs on SM100-family GPUs",
 )
 
@@ -37,15 +36,10 @@ def test_kv_balanced_backend_is_registered_and_opt_in():
     assert backend.get_class() is KimiK3KvBalancedMLABackend
     assert KimiK3KvBalancedMLABackend.get_name() == backend.name
     assert KimiK3KvBalancedMLABackend.get_impl_cls() is KimiK3KvBalancedMLAImpl
-    assert (
-        KimiK3KvBalancedMLABackend.get_builder_cls()
-        is KimiK3KvBalancedMLAMetadataBuilder
-    )
+    assert KimiK3KvBalancedMLABackend.get_builder_cls() is KimiK3KvBalancedMLAMetadataBuilder
     assert not KimiK3KvBalancedMLAImpl.lse_base_on_e
     for major in (9, 10, 12):
-        assert backend not in _get_backend_priorities(
-            use_mla=True, device_capability=DeviceCapability(major, 0)
-        )
+        assert backend not in _get_backend_priorities(use_mla=True, device_capability=DeviceCapability(major, 0))
 
 
 def test_kv_balanced_backend_rejects_unsupported(monkeypatch):
@@ -57,9 +51,7 @@ def test_kv_balanced_backend_rejects_unsupported(monkeypatch):
     )
     from sonar.platforms.interface import DeviceCapability
 
-    text_config = SimpleNamespace(
-        qk_nope_head_dim=128, qk_rope_head_dim=64, v_head_dim=128, kv_lora_rank=512
-    )
+    text_config = SimpleNamespace(qk_nope_head_dim=128, qk_rope_head_dim=64, v_head_dim=128, kv_lora_rank=512)
     config = SimpleNamespace(model_config=SimpleNamespace(hf_text_config=text_config))
     monkeypatch.setattr(sonar.config, "get_current_sonar_config", lambda: config)
 
@@ -110,9 +102,7 @@ def _paged(rows_per_request, device):
     pages = [-(-len(rows) // PAGE) for rows in rows_per_request]
     cache = torch.zeros(sum(pages) + 2, PAGE, LATENT + ROPE, device=device)
     order = torch.randperm(cache.shape[0], device=device).to(torch.int32)
-    block_table = torch.zeros(
-        len(pages), max(max(pages), 1), dtype=torch.int32, device=device
-    )
+    block_table = torch.zeros(len(pages), max(max(pages), 1), dtype=torch.int32, device=device)
     start = 0
     for b, (rows, count) in enumerate(zip(rows_per_request, pages)):
         block_table[b, :count] = order[start : start + count]
@@ -149,14 +139,8 @@ def _reference(query, cache, block_table, local, lengths, causal, cp=(1, 0, 1)):
             # Row i of a request sees global positions up to length - q + i.
             visible = int(lengths[b]) - q + torch.arange(q, device=kv.device)
             local_pos = torch.arange(n, device=kv.device)
-            position = (
-                local_pos // interleave * interleave * world
-                + rank * interleave
-                + local_pos % interleave
-            )
-            scores = scores.masked_fill(
-                position[None, None, :] > visible[:, None, None], float("-inf")
-            )
+            position = local_pos // interleave * interleave * world + rank * interleave + local_pos % interleave
+            scores = scores.masked_fill(position[None, None, :] > visible[:, None, None], float("-inf"))
         outs.append(torch.einsum("qhk,kd->qhd", scores.softmax(-1), kv[:, :LATENT]))
         lses.append(torch.logsumexp(scores, -1) / math.log(2))
     return torch.stack(outs), torch.stack(lses)
@@ -224,18 +208,12 @@ def test_kv_balanced_decode_matches_reference(lengths, heads, q, causal, cp):
     torch.manual_seed(0)
     device = torch.device("cuda")
     local = [_shard_len(n, cp) for n in lengths]
-    cache, block_table = _paged(
-        [torch.randn(n, LATENT + ROPE, device=device) / 2 for n in local], device
-    )
-    query = (torch.randn(len(lengths), q, heads, LATENT + ROPE, device=device) / 2).to(
-        torch.float8_e4m3fn
-    )
+    cache, block_table = _paged([torch.randn(n, LATENT + ROPE, device=device) / 2 for n in local], device)
+    query = (torch.randn(len(lengths), q, heads, LATENT + ROPE, device=device) / 2).to(torch.float8_e4m3fn)
     as_tensor = lambda x: torch.tensor(x, dtype=torch.int32, device=device)  # noqa: E731
     local_t, totals = as_tensor(local), as_tensor(lengths)
     out, lse = _run(query, cache, block_table, local_t, totals, causal, cp)
-    ref_out, ref_lse = _reference(
-        query, cache, block_table, local_t, totals, causal, cp
-    )
+    ref_out, ref_lse = _reference(query, cache, block_table, local_t, totals, causal, cp)
     _check(out, lse, ref_out, ref_lse)
 
 
@@ -275,12 +253,8 @@ def test_kv_balanced_plan_replays_in_cuda_graph():
     torch.manual_seed(0)
     device = torch.device("cuda")
     heads, q, capacity = 96, 5, [40000, 9000, 70000]
-    cache, block_table = _paged(
-        [torch.randn(n, LATENT + ROPE, device=device) / 2 for n in capacity], device
-    )
-    query = (torch.randn(len(capacity), q, heads, LATENT + ROPE, device=device) / 2).to(
-        torch.float8_e4m3fn
-    )
+    cache, block_table = _paged([torch.randn(n, LATENT + ROPE, device=device) / 2 for n in capacity], device)
+    query = (torch.randn(len(capacity), q, heads, LATENT + ROPE, device=device) / 2).to(torch.float8_e4m3fn)
     core = KvBalancedMla(heads, q, max_requests=8, causal=True, device=device)
     counts = torch.zeros(core.max_requests, dtype=torch.int32, device=device)
     work = torch.zeros(core.list_len, dtype=torch.int32, device=device)
@@ -322,9 +296,7 @@ def _layer(monkeypatch, lengths, cp, lse):
     heads, q = 96, 5
     world, rank, interleave = cp
     config = SimpleNamespace(
-        parallel_config=SimpleNamespace(
-            decode_context_parallel_size=world, cp_kv_cache_interleave_size=interleave
-        ),
+        parallel_config=SimpleNamespace(decode_context_parallel_size=world, cp_kv_cache_interleave_size=interleave),
         scheduler_config=SimpleNamespace(max_num_seqs=4),
     )
     monkeypatch.setattr(decode, "get_current_sonar_config", lambda: config)
@@ -332,9 +304,7 @@ def _layer(monkeypatch, lengths, cp, lse):
     monkeypatch.setattr(decode, "_SHAPES", {})
     monkeypatch.setattr(decode, "_PLANNED", {})
     local = [_shard_len(n, cp) for n in lengths]
-    cache, block_table = _paged(
-        [torch.randn(n, LATENT + ROPE, device=device) / 2 for n in local], device
-    )
+    cache, block_table = _paged([torch.randn(n, LATENT + ROPE, device=device) / 2 for n in local], device)
     as_tensor = lambda x: torch.tensor(x, dtype=torch.int32, device=device)  # noqa: E731
     impl = SimpleNamespace(
         scale=SCALE,
@@ -353,9 +323,7 @@ def _layer(monkeypatch, lengths, cp, lse):
         num_decode_tokens=len(lengths) * q,
         causal=True,
     )
-    query = (torch.randn(len(lengths) * q, heads, LATENT + ROPE, device=device) / 2).to(
-        torch.float8_e4m3fn
-    )
+    query = (torch.randn(len(lengths) * q, heads, LATENT + ROPE, device=device) / 2).to(torch.float8_e4m3fn)
     kv_balanced = decode.KvBalancedDecode(heads // world)
 
     def mqa(query, metadata):
@@ -378,18 +346,14 @@ def _layer(monkeypatch, lengths, cp, lse):
 
 
 @requires_sm100
-def test_kv_balanced_mqa_plans_once_per_forward_and_rejects_unsupported(
-    monkeypatch, workspace_init
-):
+def test_kv_balanced_mqa_plans_once_per_forward_and_rejects_unsupported(monkeypatch, workspace_init):
     """The per-layer dispatch: the first layer of a forward plans and later layers
     reuse it; a step the kernel can't run raises."""
     from sonar.models.kimi_k3.nvidia.kv_balanced_mla import core, decode
 
     torch.manual_seed(0)
     q = 5
-    mqa, metadata, query, reference = _layer(
-        monkeypatch, [3000, 21000], (1, 0, 1), lse=False
-    )
+    mqa, metadata, query, reference = _layer(monkeypatch, [3000, 21000], (1, 0, 1), lse=False)
     context = [object()]
     monkeypatch.setattr(decode, "get_forward_context", lambda: context[0])
     plans = []
@@ -414,9 +378,7 @@ def test_kv_balanced_mqa_plans_once_per_forward_and_rejects_unsupported(
     requests = metadata.num_decodes
     with pytest.raises(ValueError, match="FP8 query"):
         mqa(query.to(torch.bfloat16), metadata)
-    many = SimpleNamespace(
-        **{**vars(metadata), "num_decodes": 5, "num_decode_tokens": 5 * q}
-    )
+    many = SimpleNamespace(**{**vars(metadata), "num_decodes": 5, "num_decode_tokens": 5 * q})
     with pytest.raises(ValueError, match="5 requests"):
         mqa(_cat([query] * 3)[: 5 * q], many)
     longer = SimpleNamespace(
@@ -438,9 +400,7 @@ def test_kv_balanced_mqa_dcp_shard(monkeypatch, workspace_init):
 
     torch.manual_seed(0)
     monkeypatch.setattr(decode, "get_forward_context", lambda: object())
-    mqa, metadata, query, reference = _layer(
-        monkeypatch, [3000, 21000, 700], (4, 2, 64), lse=True
-    )
+    mqa, metadata, query, reference = _layer(monkeypatch, [3000, 21000, 700], (4, 2, 64), lse=True)
     out, lse = mqa(query, metadata)
     ref_out, ref_lse = reference()
     _check(out.view_as(ref_out).float(), lse.view_as(ref_lse), ref_out, ref_lse)
@@ -511,12 +471,8 @@ def test_specialized_balanced_core_matches_reference(lengths, heads, q, cp):
         pytest.skip("this GPU runs the shape on M64 tiles, without the balanced core")
     dcp = cp[0] > 1
     local = [_shard_len(n, cp) for n in lengths]
-    cache, block_table = _paged(
-        [torch.randn(n, LATENT + ROPE, device=device) / 2 for n in local], device
-    )
-    query = (torch.randn(len(lengths), q, heads, LATENT + ROPE, device=device) / 2).to(
-        torch.float8_e4m3fn
-    )
+    cache, block_table = _paged([torch.randn(n, LATENT + ROPE, device=device) / 2 for n in local], device)
+    query = (torch.randn(len(lengths), q, heads, LATENT + ROPE, device=device) / 2).to(torch.float8_e4m3fn)
     as_tensor = lambda x: torch.tensor(x, dtype=torch.int32, device=device)  # noqa: E731
     local_t, totals = as_tensor(local), as_tensor(lengths)
     balanced = BalancedMla(heads, device, dcp)
@@ -528,9 +484,7 @@ def test_specialized_balanced_core_matches_reference(lengths, heads, q, cp):
 
     def step():
         balanced.plan(q, local_t)
-        balanced.decode(
-            query, cache, block_table, local_t, (SCALE, 1.0), out, lse=lse, **extra
-        )
+        balanced.decode(query, cache, block_table, local_t, (SCALE, 1.0), out, lse=lse, **extra)
 
     step()  # compile outside the capture
     out.fill_(float("nan"))
@@ -563,17 +517,13 @@ def _stock_split(heads, q, requests, max_seq, device):
 
     fp8 = torch.float8_e4m3fn
     arch = torch.cuda.get_device_capability(device)
-    tiler, _ = md.select_mla_decode_tilers(
-        heads, q, is_fp8=True, compute_capability=arch
-    )
+    tiler, _ = md.select_mla_decode_tilers(heads, q, is_fp8=True, compute_capability=arch)
     fold = md.get_mla_decode_fold_sq_factor(heads, q, tiler[0])
     rows = (q // fold, heads * fold)
     if tiler[0] == 128 and -(-heads * q // 128) < rows[0]:  # packed M128 tiles
         rows = (md.compute_q_tile_layout(heads, q, 128)[1], 128)
     sms = md.get_num_sm(device)
-    split, _ = md._get_split_kv_and_workspace_size(
-        requests, *rows, LATENT, sms, max_seq, fp8, tiler, 1
-    )
+    split, _ = md._get_split_kv_and_workspace_size(requests, *rows, LATENT, sms, max_seq, fp8, tiler, 1)
     return split
 
 
@@ -619,13 +569,9 @@ def test_specialized_balanced_core_bitwise_matches_tokenspeed(lengths, heads, q,
     world, rank, interleave = cp
     dcp = world > 1
     local = [_shard_len(n, cp) for n in lengths]
-    cache, block_table = _paged(
-        [torch.randn(n, LATENT + ROPE, device=device) / 2 for n in local], device
-    )
+    cache, block_table = _paged([torch.randn(n, LATENT + ROPE, device=device) / 2 for n in local], device)
     requests = len(lengths)
-    query = (torch.randn(requests, q, heads, LATENT + ROPE, device=device) / 2).to(
-        torch.float8_e4m3fn
-    )
+    query = (torch.randn(requests, q, heads, LATENT + ROPE, device=device) / 2).to(torch.float8_e4m3fn)
     as_tensor = lambda x: torch.tensor(x, dtype=torch.int32, device=device)  # noqa: E731
     local_t, totals = as_tensor(local), as_tensor(lengths)
     softmax, output_scale = SCALE * 0.75, 1.25
@@ -674,9 +620,7 @@ def test_specialized_balanced_core_bitwise_matches_tokenspeed(lengths, heads, q,
     )
     counts = as_tensor(planned)
     work = torch.full((core.list_len,), -1, dtype=torch.int32, device=device)
-    balanced_workspace = torch.empty(
-        core.workspace_bytes, dtype=torch.int8, device=device
-    )
+    balanced_workspace = torch.empty(core.workspace_bytes, dtype=torch.int8, device=device)
     assert max(planned) <= core.capacity, (planned, core.capacity)
     entries = [
         ((tile * requests + b) << 8) | s

@@ -14,7 +14,6 @@ import torch.nn.functional as F
 from torch import nn
 
 from sonar import envs
-
 from sonar.compilation.breakable_cudagraph import eager_break_during_capture
 from sonar.forward_context import get_forward_context
 from sonar.model_executor.layers.attention import Attention

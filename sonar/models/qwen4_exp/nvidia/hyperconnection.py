@@ -17,9 +17,7 @@ Typical usage inside a transformer decoder layer::
 
     hidden_states, block_input, injection = self.attn_hc.mix(hidden_states)
     attention_output = attention(block_input)
-    hidden_states, block_input, injection = self.mlp_hc.combine_and_mix(
-        hidden_states, attention_output, injection
-    )
+    hidden_states, block_input, injection = self.mlp_hc.combine_and_mix(hidden_states, attention_output, injection)
 """
 
 import torch

@@ -9,7 +9,7 @@ be raised to match) must lower the target's max_model_len.
 
 import pytest
 
-from sonar.config import ModelConfig, ParallelConfig, SpeculativeConfig, SonarConfig
+from sonar.config import ModelConfig, ParallelConfig, SonarConfig, SpeculativeConfig
 from sonar.engine.arg_utils import EngineArgs
 
 # All repos are public; only config/tokenizer-config files are fetched.

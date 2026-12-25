@@ -131,9 +131,7 @@ def render_message(
     if thinking_mode not in ["chat", "thinking"]:
         raise ValueError(f"Invalid thinking_mode `{thinking_mode}`")
 
-    last_user_idx = (
-        find_last_user_index(messages) if last_user_idx is None else last_user_idx
-    )
+    last_user_idx = find_last_user_index(messages) if last_user_idx is None else last_user_idx
 
     prompt = ""
     msg = messages[index]
@@ -247,12 +245,7 @@ def render_message(
                     f"ThinkingMode: {thinking_mode}, invalid message without reasoning/tool_calls `{msg}` after last user message"
                 )
             thinking_part = thinking_template.format(reasoning=reasoning or "")
-            if not (
-                continue_final_message
-                and index == len(messages) - 1
-                and not summary_content
-                and not tool_calls
-            ):
+            if not (continue_final_message and index == len(messages) - 1 and not summary_content and not tool_calls):
                 thinking_part += thinking_end_token
 
         if not tool_calls and is_prefix:
@@ -271,20 +264,14 @@ def render_message(
             )
         if add_generation_prompt and index == len(messages) - 1:
             prompt += "<｜Assistant｜>"
-            prompt += (
-                thinking_start_token
-                if thinking_mode == "thinking"
-                else thinking_end_token
-            )
+            prompt += thinking_start_token if thinking_mode == "thinking" else thinking_end_token
     else:
         raise ValueError(f"Invalid role: {role}")
 
     return prompt
 
 
-def drop_thinking_messages(
-    messages: list[dict[str, Any]], last_user_idx: int
-) -> list[dict[str, Any]]:
+def drop_thinking_messages(messages: list[dict[str, Any]], last_user_idx: int) -> list[dict[str, Any]]:
     messages_wo_thinking: list[dict[str, Any]] = []
     for idx, msg in enumerate(messages):
         role = msg.get("role")
@@ -313,8 +300,7 @@ def encode_messages(
         add_generation_prompt = False
         if not messages or messages[-1].get("role") != "assistant":
             raise ValueError(
-                "Cannot set `continue_final_message` to True when the "
-                "last message is not from the assistant."
+                "Cannot set `continue_final_message` to True when the last message is not from the assistant."
             )
 
     context = context if context else []
@@ -339,12 +325,8 @@ def encode_messages(
             thinking_mode=thinking_mode,
             last_user_idx=last_user_idx,
             last_assistant_idx=last_assistant_idx,
-            add_generation_prompt=(
-                message_idx + 1 < len(full_messages) or add_generation_prompt
-            ),
-            continue_final_message=(
-                continue_final_message and message_idx + 1 == len(full_messages)
-            ),
+            add_generation_prompt=(message_idx + 1 < len(full_messages) or add_generation_prompt),
+            continue_final_message=(continue_final_message and message_idx + 1 == len(full_messages)),
         )
 
     return prompt

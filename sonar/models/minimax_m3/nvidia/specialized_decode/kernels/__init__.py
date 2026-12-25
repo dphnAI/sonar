@@ -106,11 +106,7 @@ class KernelImpl:
     def supports(self, arch: str, tp: int, rows: int) -> bool:
         if self.pow2_rows and rows & (rows - 1):
             return False
-        return (
-            arch in self.archs
-            and tp in self.tps
-            and self.min_rows <= rows <= self.max_rows
-        )
+        return arch in self.archs and tp in self.tps and self.min_rows <= rows <= self.max_rows
 
     def load(self):
         mod, attr = self.target.split(":")
@@ -228,9 +224,7 @@ REGISTRY: dict[str, tuple[KernelImpl, ...]] = {
 }
 
 
-def select(
-    stage: str, arch: str, tp: int, rows: int, variant: str | None = None
-) -> KernelImpl | None:
+def select(stage: str, arch: str, tp: int, rows: int, variant: str | None = None) -> KernelImpl | None:
     """The implementation serving `stage` for this envelope (of
     `variant`, when given), or None (run the stock path)."""
     if stage not in STAGES:
@@ -262,9 +256,7 @@ def supported_envelope(
 
 def max_rows(stage: str, variant: str = "") -> int:
     """The largest rows any `variant` implementation of `stage` runs."""
-    return max(
-        (i.max_rows for i in REGISTRY.get(stage, ()) if i.variant == variant), default=0
-    )
+    return max((i.max_rows for i in REGISTRY.get(stage, ()) if i.variant == variant), default=0)
 
 
 __all__ = [

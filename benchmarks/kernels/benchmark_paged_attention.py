@@ -10,9 +10,9 @@ from sonar.logger import init_logger
 from sonar.platforms import current_platform
 from sonar.utils.argparse_utils import FlexibleArgumentParser
 from sonar.utils.torch_utils import (
-    set_random_seed,
     STR_DTYPE_TO_TORCH_DTYPE,
     create_kv_caches_with_random,
+    set_random_seed,
 )
 
 logger = init_logger(__name__)

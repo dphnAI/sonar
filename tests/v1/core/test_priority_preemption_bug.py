@@ -4,7 +4,6 @@
 import pytest
 import torch
 
-from tests.v1.core.utils import create_scheduler, new_kv_cache_group
 from sonar import EngineArgs, LLMEngine
 from sonar.config import (
     CacheConfig,
@@ -32,6 +31,7 @@ from sonar.v1.metrics.reader import Counter
 from sonar.v1.outputs import ModelRunnerOutput
 from sonar.v1.request import Request, RequestStatus
 from sonar.v1.structured_output import StructuredOutputManager
+from tests.v1.core.utils import create_scheduler, new_kv_cache_group
 
 BLOCK_SIZE = 16
 NUM_BLOCKS = 6

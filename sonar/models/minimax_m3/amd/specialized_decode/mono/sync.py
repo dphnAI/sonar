@@ -55,17 +55,13 @@ def _ptr(addr, i, bits=64):
     """The global pointer to element i (of `bits`) of address `addr`."""
     at = addr + fx.Int64(i) * (bits // 8)
     return fx.inttoptr(
-        fx.PointerType.get(
-            T.i64 if bits == 64 else T.i32, fx.AddressSpace.Global, bits // 8
-        ),
+        fx.PointerType.get(T.i64 if bits == 64 else T.i32, fx.AddressSpace.Global, bits // 8),
         at,
     )
 
 
 def store64(addr, i, word, scope):
-    fx.generic_store(
-        _ptr(addr, i), word, memory_order=fx.AtomicOrdering.Monotonic, syncscope=scope
-    )
+    fx.generic_store(_ptr(addr, i), word, memory_order=fx.AtomicOrdering.Monotonic, syncscope=scope)
 
 
 def load64(addr, i, scope):
@@ -107,17 +103,13 @@ def store16(addr, i, v, scope):
 
 def load128(addr, i, scope):
     """Dwords i .. i + 3 (i a multiple of 4): one load-visible at `scope`."""
-    ptr = _llvm.IntToPtrOp(
-        ir.Type.parse("!llvm.ptr<1>"), as_ir_value(addr + fx.Int64(i) * 4)
-    ).result
+    ptr = _llvm.IntToPtrOp(ir.Type.parse("!llvm.ptr<1>"), as_ir_value(addr + fx.Int64(i) * 4)).result
     md = _llvm.MetadataAsValueOp(
         ir.Attribute.parse(f'#llvm.md_node<#llvm.md_string<"{scope}">>'),
         results=[ir.Type.parse("!llvm.metadata")],
     ).result
     return fx.Vector(
-        _llvm.CallIntrinsicOp(
-            T.vec(4, T.i32), "llvm.amdgcn.av.load.b128.p1", [ptr, md], [], []
-        ).results[0]
+        _llvm.CallIntrinsicOp(T.vec(4, T.i32), "llvm.amdgcn.av.load.b128.p1", [ptr, md], [], []).results[0]
     )
 
 
@@ -145,9 +137,7 @@ def _sync_fence(ordering, scope):
     """A fence that synchronizes without making anything available or
     visible."""
     fence = _llvm.FenceOp(ordering, syncscope=scope)
-    fence.attributes["llvm.mmra"] = ir.Attribute.parse(
-        '#llvm.mmra_tag<"amdgcn-av":"none">'
-    )
+    fence.attributes["llvm.mmra"] = ir.Attribute.parse('#llvm.mmra_tag<"amdgcn-av":"none">')
 
 
 def sync_release(scope):
@@ -304,9 +294,7 @@ class Mailbox:
 
     def fail(self, site):
         lo = (fx.Int64(fx.Int32(self.rank)) << 32) | fx.Int64(1)
-        hi = (fx.Int64(fx.Int32(site)) << 32) | fx.Int64(
-            fx.Uint32(fx.Int32(self.epoch))
-        )
+        hi = (fx.Int64(fx.Int32(site)) << 32) | fx.Int64(fx.Uint32(fx.Int32(self.epoch)))
         for base in self.peer_bases:
             store64(base, 1, hi, None)
             store64(base, 0, lo, None)
@@ -326,9 +314,7 @@ class Mailbox:
         if const_expr(len(specs) == 0):
             return []
         if const_expr(len(specs) > batch):
-            return self.poll(specs[:batch], batch, site, triples) + self.poll(
-                specs[batch:], batch, site, triples
-            )
+            return self.poll(specs[:batch], batch, site, triples) + self.poll(specs[batch:], batch, site, triples)
         spaces = {a.space for a, _, _ in specs}
         assert len(spaces) == 1, f"one poll batch spans {spaces}"
         scope = _SCOPE[spaces.pop()]

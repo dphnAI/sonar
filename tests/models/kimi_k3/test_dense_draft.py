@@ -10,7 +10,6 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tests.v1.core.utils import full_layer, mamba_layer, sliding_window_layer
 from sonar.model_executor.layers.mamba.mamba_utils import MambaStateShapeCalculator
 from sonar.model_executor.models.config import KimiK3ForConditionalGenerationConfig
 from sonar.models.kimi_k3.common import dsa_cache
@@ -28,6 +27,7 @@ from sonar.v1.kv_cache_interface import (
     SparseCacheRole,
 )
 from sonar.v1.kv_cache_layout import KVCacheLayout
+from tests.v1.core.utils import full_layer, mamba_layer, sliding_window_layer
 
 # Kimi-K3.1's text config: DSA with 128-dim indexer keys, on a KDA hybrid.
 K31_TEXT_CONFIG = SimpleNamespace(dsa_config=SimpleNamespace(index_head_dim=128), linear_attn_config={})

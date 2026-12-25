@@ -303,9 +303,7 @@ def _normalize_expert_scale(scale: torch.Tensor) -> torch.Tensor:
 _CSF_SCALE_SCRATCH: dict[tuple[Any, ...], tuple[torch.Tensor, torch.Tensor]] = {}
 
 
-def _csf_scale_scratch(
-    w1_scale: torch.Tensor, w2_scale: torch.Tensor
-) -> tuple[torch.Tensor, torch.Tensor]:
+def _csf_scale_scratch(w1_scale: torch.Tensor, w2_scale: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     key = (w1_scale.device, w1_scale.dtype, w1_scale.shape, w2_scale.shape)
     if key not in _CSF_SCALE_SCRATCH:
         _CSF_SCALE_SCRATCH[key] = (
@@ -321,9 +319,7 @@ def _csf_scale_planes(swizzled: torch.Tensor) -> Any:
 
     experts, rows, cols = swizzled.shape
     logical = (
-        swizzled.view(experts, rows // 128, cols // 4, 32, 4, 4)
-        .permute(0, 1, 4, 3, 2, 5)
-        .reshape(experts, rows, cols)
+        swizzled.view(experts, rows // 128, cols // 4, 32, 4, 4).permute(0, 1, 4, 3, 2, 5).reshape(experts, rows, cols)
     )
     csf = encode_csf_scales(logical)
     bounds = csf.exc_offsets[:: rows // 16].tolist()
@@ -385,9 +381,7 @@ class B12xExperts(mk.FusedMoEExpertsModular):
         try:
             self._activation_mode, self._source_format, self._w13_layout = _B12X_MOE_MODES[scheme]
         except KeyError as exc:
-            raise ValueError(
-                f"unsupported b12x MoE quantization scheme {scheme}"
-            ) from exc
+            raise ValueError(f"unsupported b12x MoE quantization scheme {scheme}") from exc
         self._csf_scales = csf_scales
         self._prepared_experts: Any | None = None
         self._source_parameters_released = False
@@ -600,9 +594,7 @@ class B12xExperts(mk.FusedMoEExpertsModular):
             self.quant_config._a1.alpha_or_gscale = 1.0 / layer.w13_input_scale
             self.quant_config._a2.alpha_or_gscale = 1.0 / layer.w2_input_scale
 
-    def _release_source_parameters(
-        self, layer: torch.nn.Module, weights: bool = True
-    ) -> None:
+    def _release_source_parameters(self, layer: torch.nn.Module, weights: bool = True) -> None:
         if self._source_parameters_released:
             return
         w1_scale = _replace_parameter_with_empty(layer, "w13_weight_scale")
@@ -636,9 +628,7 @@ class B12xExperts(mk.FusedMoEExpertsModular):
             raise ValueError("b12x MoE supports apply_router_weight_on_input only with W4A16")
         if self._csf_scales and hasattr(layer, "_b12x_prepared_experts"):
             # Captured graphs read the compressed storage of the first load.
-            raise NotImplementedError(
-                "b12x MoE with compressed CSF scales does not support weight reloading"
-            )
+            raise NotImplementedError("b12x MoE with compressed CSF scales does not support weight reloading")
         self._source_parameters_released = False
         self._refresh_quant_config(layer)
         prepared = self._prepare_experts(

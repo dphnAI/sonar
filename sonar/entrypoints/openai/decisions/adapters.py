@@ -33,9 +33,7 @@ def make_read_question(
 ) -> Question:
     if isinstance(question, PredicateQuestion):
         # The same read as a /v1/systemone noul question: yes, then no.
-        return build_question(
-            str(index), "noul", question.instructions, None, max_options
-        )
+        return build_question(str(index), "noul", question.instructions, None, max_options)
     if isinstance(question, ChoiceQuestion):
         options = [Option(json.dumps(c.value, ensure_ascii=False), c.description) for c in question.choices]
     else:
@@ -44,9 +42,7 @@ def make_read_question(
     limit = min(max_options, len(qtype.label_set)) if labeled else max_options
     if len(options) > limit:
         kind = "choices" if isinstance(question, ChoiceQuestion) else "score levels"
-        raise StructuredDecisionError(
-            f"This model supports at most {limit} {kind} per question"
-        )
+        raise StructuredDecisionError(f"This model supports at most {limit} {kind} per question")
     return Question(
         id=str(index),
         type=qtype,

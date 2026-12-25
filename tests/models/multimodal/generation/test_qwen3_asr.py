@@ -20,19 +20,14 @@ from ...utils import check_logprobs_close
         "TRITON_ATTN",
         pytest.param(
             "FLASHINFER",
-            marks=pytest.mark.skipif(
-                not current_platform.is_cuda(), reason="FlashInfer requires CUDA"
-            ),
+            marks=pytest.mark.skipif(not current_platform.is_cuda(), reason="FlashInfer requires CUDA"),
         ),
     ],
 )
 def test_qwen3_asr_encoder_backends(sonar_runner: type[SonarRunner], backend: str):
     audio, sample_rate = AudioAsset("mary_had_lamb").audio_and_sample_rate
     audios = [(audio, sample_rate), (audio[: int(3 * sample_rate)], sample_rate)]
-    prompt = (
-        "<|im_start|>user\n<|audio_start|><|audio_pad|><|audio_end|>\n"
-        "<|im_end|>\n<|im_start|>assistant\n"
-    )
+    prompt = "<|im_start|>user\n<|audio_start|><|audio_pad|><|audio_end|>\n<|im_end|>\n<|im_start|>assistant\n"
     outputs = []
     for encoder_backend in ("TORCH_SDPA", backend):
         with sonar_runner(
@@ -57,11 +52,7 @@ def test_qwen3_asr_encoder_backends(sonar_runner: type[SonarRunner], backend: st
         assert len(result) == len(audios)
         for tokens, text, logprobs in result:
             assert tokens and text and logprobs
-            assert all(
-                math.isfinite(value.logprob)
-                for position in logprobs
-                for value in position.values()
-            )
+            assert all(math.isfinite(value.logprob) for position in logprobs for value in position.values())
         outputs.append(result)
     check_logprobs_close(
         outputs_0_lst=outputs[0],

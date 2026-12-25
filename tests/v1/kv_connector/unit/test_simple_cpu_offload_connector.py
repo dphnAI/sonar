@@ -6,18 +6,6 @@ from __future__ import annotations
 
 import pytest
 
-from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
-from tests.v1.kv_connector.unit.test_multi_connector import _lookahead_connector_config
-from tests.v1.kv_connector.unit.utils import as_single_stage, create_sonar_config
-from tests.v1.simple_kv_offload.test_scheduler import (
-    _BYTES_PER_BLOCK,
-    BLOCK_SIZE,
-    DTYPE,
-    HEAD_SIZE,
-    NUM_KV_HEADS,
-    _make_lookahead_config,
-    _make_sonar_config,
-)
 from sonar.config import KVTransferConfig
 from sonar.distributed.kv_transfer.kv_connector.factory import KVConnectorFactory
 from sonar.distributed.kv_transfer.kv_connector.utils import (
@@ -34,6 +22,18 @@ from sonar.v1.kv_cache_interface import (
     AttentionSpec,
     KVCacheConfig,
     KVCacheTensor,
+)
+from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
+from tests.v1.kv_connector.unit.test_multi_connector import _lookahead_connector_config
+from tests.v1.kv_connector.unit.utils import as_single_stage, create_sonar_config
+from tests.v1.simple_kv_offload.test_scheduler import (
+    _BYTES_PER_BLOCK,
+    BLOCK_SIZE,
+    DTYPE,
+    HEAD_SIZE,
+    NUM_KV_HEADS,
+    _make_lookahead_config,
+    _make_sonar_config,
 )
 
 

@@ -280,9 +280,7 @@ def _launcher(
             qrow = seq * ql + col_tok(n)
             qhead = h * GQA + n % GQA
             for ks in range_constexpr(2):
-                qf.append(
-                    _raw(load_vec(q_v, qrow * q_s0 + qhead * HD + g * 16 + ks * 8, 8))
-                )
+                qf.append(_raw(load_vec(q_v, qrow * q_s0 + qhead * HD + g * 16 + ks * 8, 8)))
         c_pair = _v2(c_scale)
         inv_c = arith.divf(_f32(1.0), c_scale)
 
@@ -330,9 +328,7 @@ def _launcher(
                 pid = p0 if mt == 0 else p1
                 row = (16 * mt % page) * s1w  # second half of a 32-token page
                 if fx.const_expr(addr64):
-                    loads.append(
-                        _global_load16(k_lane + fx.Int64(pid) * kv_s0 + row * 4)
-                    )
+                    loads.append(_global_load16(k_lane + fx.Int64(pid) * kv_s0 + row * 4))
                 else:
                     loads.append(_raw(load_vec(k_v, pid * s0w + k_off + row, 4)))
             for u in range_constexpr(2):
@@ -358,13 +354,7 @@ def _launcher(
                     keep = key < kvlen
                     if fx.const_expr(window):
                         keep = keep & (key >= low)
-                    vraw_new.append(
-                        _raw(
-                            keep.select(
-                                fx.Vector(vraw[u], shape=4, dtype=fx.Int32), zero
-                            )
-                        )
-                    )
+                    vraw_new.append(_raw(keep.select(fx.Vector(vraw[u], shape=4, dtype=fx.Int32), zero)))
                 vraw = vraw_new
             vbase = lds_base + stage * (CHUNK * HD)
             for u in range_constexpr(2):
@@ -444,16 +434,10 @@ def _launcher(
                     alpha = fx.rocdl.exp2(T.f32, arith.subf(m_old, mn))
                     negm_new.append(_raw(_v2(arith.subf(_f32(0.0), mn))))
                     thr_new.append(arith.mulf(arith.addf(mn, _f32(RESCALE)), inv_c))
-                    l_new.append(
-                        _raw(
-                            fx.Vector(l_run[nt], shape=2, dtype=fx.Float32)
-                            * fx.Float32(alpha)
-                        )
-                    )
+                    l_new.append(_raw(fx.Vector(l_run[nt], shape=2, dtype=fx.Float32) * fx.Float32(alpha)))
                     for mt in range_constexpr(4):
                         o_new[mt * NT + nt] = _raw(
-                            fx.Vector(o_acc[mt * NT + nt], shape=4, dtype=fx.Float32)
-                            * fx.Float32(alpha)
+                            fx.Vector(o_acc[mt * NT + nt], shape=4, dtype=fx.Float32) * fx.Float32(alpha)
                         )
                 negm = negm_new
                 thr = thr_new
@@ -477,19 +461,9 @@ def _launcher(
                             shape=2,
                             dtype=fx.Float32,
                         )
-                        ps.extend(
-                            fx.Float32(fx.rocdl.exp2(T.f32, _raw(z[j])))
-                            for j in range(2)
-                        )
-                t = fx.Vector.from_elements(
-                    ps[:4], fx.Float32
-                ) + fx.Vector.from_elements(ps[4:], fx.Float32)
-                l_out.append(
-                    _raw(
-                        fx.Vector(l_run[nt], shape=2, dtype=fx.Float32)
-                        + (_half(t, False) + _half(t, True))
-                    )
-                )
+                        ps.extend(fx.Float32(fx.rocdl.exp2(T.f32, _raw(z[j]))) for j in range(2))
+                t = fx.Vector.from_elements(ps[:4], fx.Float32) + fx.Vector.from_elements(ps[4:], fx.Float32)
+                l_out.append(_raw(fx.Vector(l_run[nt], shape=2, dtype=fx.Float32) + (_half(t, False) + _half(t, True))))
                 pf.append(_raw(fx.Vector.from_elements(ps, fx.Float32).to(fx.BFloat16)))
             # O^T += V^T P^T, V^T fragments read transposed from LDS just in time
             out = [_raw(x) for x in o_acc]
@@ -498,9 +472,7 @@ def _launcher(
             for mt in range_constexpr(4):
                 phys = fx.Int32(arith.xori(_raw(fx.Int32(mt)), _raw(swz)))
                 addr = vbase + kp * HD + phys * 16 + (li % 2) * 8
-                raw = _rocdl.ds_read_tr8_b64(
-                    T.vec(2, T.i32), fx.to_llvm_ptr(vptr + fx.Int64(addr))
-                ).result
+                raw = _rocdl.ds_read_tr8_b64(T.vec(2, T.i32), fx.to_llvm_ptr(vptr + fx.Int64(addr))).result
                 pair = fx.Vector(raw, shape=2, dtype=fx.Int32)
                 vf = _cvt8(pair[0], pair[1])
                 for nt in range_constexpr(NT):
@@ -525,9 +497,7 @@ def _launcher(
                 nxt.extend(page_ids(clamp(c0 + 2 * NS + j)))
             refill = []
             for j in range_constexpr(NS):
-                ka, vb = prepare(
-                    c0 + j, list(st[L_END + 4 * j : L_END + 4 + 4 * j]), j % 2, masked
-                )
+                ka, vb = prepare(c0 + j, list(st[L_END + 4 * j : L_END + 4 + 4 * j]), j % 2, masked)
                 refill.extend(issue((pids[2 * j], pids[2 * j + 1])))
                 _fence()
                 o_a, n_a, t_a, l_a = finish(c0 + j, ka, vb, o_a, n_a, t_a, l_a, masked)
@@ -582,9 +552,7 @@ def _launcher(
                 state = ((seq * ql + t) * heads + h * GQA + qh) * splits + split
             l2 = fx.Vector(l_run[nt], shape=2, dtype=fx.Float32)
             l_tot = _allreduce_groups(arith.addf(_raw(l2[0]), _raw(l2[1])), False)
-            m_fin = arith.subf(
-                _f32(0.0), _raw(fx.Vector(n_run[nt], shape=2, dtype=fx.Float32)[0])
-            )
+            m_fin = arith.subf(_f32(0.0), _raw(fx.Vector(n_run[nt], shape=2, dtype=fx.Float32)[0]))
             m_v[state] = fx.Float32(m_fin)
             d_v[state] = fx.Float32(l_tot)
             for mt in range_constexpr(4):
@@ -828,9 +796,7 @@ def _balance_map(
     # T = ceil(total / (G - n)) always fits (sum ceil(u / T) <= total / T + n <= G), so
     # the bisection range is ~total * n / G^2 wide: a handful of iterations. Float
     # quotients are exact here (units < 2^22).
-    hi = tl.maximum(
-        tl.minimum((total + (G - n - 1)) // (G - n), tl.max(units, axis=0)), lo
-    )
+    hi = tl.maximum(tl.minimum((total + (G - n - 1)) // (G - n), tl.max(units, axis=0)), lo)
     uf = units.to(tl.float32)
     while lo < hi:
         mid = (lo + hi) // 2
@@ -896,9 +862,7 @@ def _reduce_balanced(
         m_new = tl.maximum(m_run, tl.max(tl.where(valid, maximum, -1.0e30), axis=0))
         alpha = tl.exp2(m_run - m_new)
         weights = tl.where(valid, tl.exp2(maximum - m_new), 0.0)
-        partial = tl.load(
-            PARTIAL + index[:, None] * 64 + d[None, :], mask=sm[:, None], other=0.0
-        )
+        partial = tl.load(PARTIAL + index[:, None] * 64 + d[None, :], mask=sm[:, None], other=0.0)
         accum = accum * alpha + tl.sum(partial * weights[:, None], axis=0)
         total = total * alpha + tl.sum(denom * weights, axis=0)
         m_run = m_new
@@ -913,9 +877,7 @@ TWO_WG_PER_CU_MIN_REQUESTS = 24
 TWO_WG_PER_CU_MIN_REQUESTS_FEW_HEADS = 3
 
 
-def pick_balanced(
-    num_seqs: int, kv_heads: int, num_cus: int
-) -> tuple[int, int, int] | None:
+def pick_balanced(num_seqs: int, kv_heads: int, num_cus: int) -> tuple[int, int, int] | None:
     """(groups, wg_per_cu, waves_per_eu) of the balanced grid for a batch, or None
     when the batch has too many requests for it (each needs its own workgroup).
 

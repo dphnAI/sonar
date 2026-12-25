@@ -107,9 +107,7 @@ def run_multi_audio_test(
         dtype=dtype,
         enforce_eager=True,
         trust_remote_code=True,
-        limit_mm_per_prompt={
-            "audio": max((len(audio) for _, audio in prompts_and_audios))
-        },
+        limit_mm_per_prompt={"audio": max((len(audio) for _, audio in prompts_and_audios))},
         **kwargs,
     ) as sonar_model:
         sonar_outputs = sonar_model.generate_greedy_logprobs(

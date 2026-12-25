@@ -132,17 +132,11 @@ class LogprobsProcessor:
         `[n]` ranks of their sampled tokens."""
         width = token_ids.shape[1] if num_logprobs == -1 else num_logprobs + 1
         token_ids, logprobs = token_ids[:, :width], logprobs[:, :width]
-        decoded = (
-            self._decode_rows(token_ids, container)
-            if detokenize and self.tokenizer is not None
-            else None
-        )
+        decoded = self._decode_rows(token_ids, container) if detokenize and self.tokenizer is not None else None
         if isinstance(container, FlatLogprobs):
             container.append_rows(token_ids, logprobs, ranks, decoded)
             return
-        for i, (row_ids, row_logprobs, rank) in enumerate(
-            zip(token_ids.tolist(), logprobs.tolist(), ranks.tolist())
-        ):
+        for i, (row_ids, row_logprobs, rank) in enumerate(zip(token_ids.tolist(), logprobs.tolist(), ranks.tolist())):
             append_logprobs_for_next_position(
                 container,
                 row_ids,
@@ -164,14 +158,9 @@ class LogprobsProcessor:
         assert self.tokenizer is not None
         width = token_ids.shape[1]
         decoded = convert_ids_list_to_tokens(self.tokenizer, token_ids.ravel().tolist())
-        for row in sorted(
-            {i // width for i, t in enumerate(decoded) if t.endswith("�")}
-        ):
+        for row in sorted({i // width for i, t in enumerate(decoded) if t.endswith("�")}):
             in_batch = token_ids[max(0, row - 4) : row, 0].tolist()
-            context = (
-                self._get_sampled_context_ids(logprobs_source, 4 - len(in_batch))
-                + in_batch
-            )
+            context = self._get_sampled_context_ids(logprobs_source, 4 - len(in_batch)) + in_batch
             begin, end = row * width, (row + 1) * width
             decoded[begin:end] = self._verify_tokens(
                 decoded_tokens_list=decoded[begin:end],

@@ -1259,13 +1259,13 @@ def test_scheduler_builds_moriio_transport_from_extra_config(fake_mori, monkeypa
     import uuid
 
     import sonar.distributed.ec_transfer.ec_connector.cpu.scheduler as sched_mod
-    from tests.v1.ec_connector.unit.utils import create_ec_sonar_config
     from sonar.distributed.ec_transfer.ec_connector.cpu.ec_shared_region import (
         ECSharedRegion,
     )
     from sonar.distributed.ec_transfer.ec_connector.cpu.scheduler import (
         ECCPUScheduler,
     )
+    from tests.v1.ec_connector.unit.utils import create_ec_sonar_config
 
     region = ECSharedRegion(engine_id="eng-" + str(uuid.uuid4()), num_blocks=_N, block_size_bytes=_BS)
     monkeypatch.setattr(sched_mod, "create_ec_shared_region", lambda cfg: region)
@@ -1286,10 +1286,10 @@ def test_scheduler_builds_moriio_transport_from_extra_config(fake_mori, monkeypa
 
 def _moriio_scheduler(monkeypatch, region):
     import sonar.distributed.ec_transfer.ec_connector.cpu.scheduler as sched_mod
-    from tests.v1.ec_connector.unit.utils import create_ec_sonar_config
     from sonar.distributed.ec_transfer.ec_connector.cpu.scheduler import (
         ECCPUScheduler,
     )
+    from tests.v1.ec_connector.unit.utils import create_ec_sonar_config
 
     monkeypatch.setattr(sched_mod, "create_ec_shared_region", lambda cfg: region)
     monkeypatch.setenv("SONAR_EC_SIDE_CHANNEL_HOST", "127.0.0.1")

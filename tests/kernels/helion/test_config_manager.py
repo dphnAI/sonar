@@ -242,9 +242,7 @@ class TestConfigManager:
     @pytest.mark.parametrize("platform", ["nvidia_h100", "nvidia_h200"])
     def test_packaged_silu_mul_fp8_configs(self, platform):
         config_set = ConfigManager().load_config_set("silu_mul_fp8")
-        config = config_set.get_config(
-            platform, CaseKey({"intermediate": 2048, "numtokens": 256})
-        )
+        config = config_set.get_config(platform, CaseKey({"intermediate": 2048, "numtokens": 256}))
         assert isinstance(config, helion.Config)
         assert config.block_sizes == [64, 32]
         assert config.num_warps == 8

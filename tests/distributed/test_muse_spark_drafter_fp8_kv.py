@@ -48,6 +48,14 @@ def drafter_fp8_kv_matches_the_stock_layers(env: dict[str, str], world_size: int
     set_env_vars_and_device(env)
     os.environ["SONAR_ROCM_USE_AITER"] = "1"
     os.environ["SONAR_KV_CACHE_LAYOUT"] = "LBHNC"
+    from sonar._aiter_ops import rocm_aiter_ops
+    from sonar.config import set_current_sonar_config
+    from sonar.distributed import get_tp_group
+    from sonar.distributed.parallel_state import ensure_model_parallel_initialized
+    from sonar.models.muse_spark.amd.mono.drafter import DSparkDrafter, draft_dims
+    from sonar.models.muse_spark.amd.mono.kernels import attn_frag, draft
+    from sonar.v1.kv_cache_interface import AttentionSpec
+    from sonar.v1.worker.workspace import init_workspace_manager
     from tests.models.test_muse_spark_rocm_drafter import (
         DSPARK_CHECKPOINT,
         QUERY_ROWS,
@@ -60,14 +68,6 @@ def drafter_fp8_kv_matches_the_stock_layers(env: dict[str, str], world_size: int
         _checkpoint_config,
         _sonar_config,
     )
-    from sonar._aiter_ops import rocm_aiter_ops
-    from sonar.config import set_current_sonar_config
-    from sonar.distributed import get_tp_group
-    from sonar.distributed.parallel_state import ensure_model_parallel_initialized
-    from sonar.models.muse_spark.amd.mono.drafter import DSparkDrafter, draft_dims
-    from sonar.models.muse_spark.amd.mono.kernels import attn_frag, draft
-    from sonar.v1.kv_cache_interface import AttentionSpec
-    from sonar.v1.worker.workspace import init_workspace_manager
 
     rocm_aiter_ops.refresh_env_variables()
     rank = int(env["RANK"])

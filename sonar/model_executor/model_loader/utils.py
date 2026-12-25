@@ -31,8 +31,8 @@ from sonar.model_executor.model_loader.weight_utils import finalize_model_weight
 from sonar.model_executor.models.interfaces import SupportsQuant
 from sonar.model_executor.utils import (
     is_weights_pre_processed,
-    weight_cache_model_construction,
     runtime_scratch_device,
+    weight_cache_model_construction,
     weights_already_processed,
 )
 from sonar.platforms import current_platform

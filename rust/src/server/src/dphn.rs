@@ -20,7 +20,9 @@ use serde_json::{Value, json};
 use sonar_chat::ChatEvent;
 use sonar_text::{DecodedTextEvent, TextOutputStreamExt as _};
 
-use crate::error::{ApiError, chat_request_error, invalid_request, server_error, text_request_error};
+use crate::error::{
+    ApiError, chat_request_error, invalid_request, server_error, text_request_error,
+};
 use crate::routes::openai::chat_completions::{self as chat, ChatCompletionRequest};
 use crate::routes::openai::completions::{self as text, CompletionRequest};
 use crate::routes::openai::utils::validate_max_output_tokens;
@@ -164,7 +166,12 @@ fn reject_greedy_choices(
 }
 
 /// Expand only the opt-in routes; legacy handlers and their output remain untouched.
-fn expand(mut body: Value, chat: bool, max_n: i64, max_prompts: i64) -> Result<Vec<Value>, ApiError> {
+fn expand(
+    mut body: Value,
+    chat: bool,
+    max_n: i64,
+    max_prompts: i64,
+) -> Result<Vec<Value>, ApiError> {
     let object = body
         .as_object_mut()
         .ok_or_else(|| invalid_request!("request must be an object"))?;
@@ -333,11 +340,16 @@ async fn respond(
 ) -> Result<Response, ApiError> {
     // Validate every choice, and the nonce, before submitting any engine work.
     let nonce = nonce(&headers)?;
-    let request_context =
-        resolve_request_context(&headers, if is_chat { "chatcmpl-" } else { "cmpl-" }, body.get("request_id").and_then(Value::as_str))?;
+    let request_context = resolve_request_context(
+        &headers,
+        if is_chat { "chatcmpl-" } else { "cmpl-" },
+        body.get("request_id").and_then(Value::as_str),
+    )?;
     let n = body.get("n").and_then(Value::as_u64).unwrap_or(1) as usize;
     if body.get("use_beam_search") == Some(&Value::Bool(true)) {
-        return Err(invalid_request!("dphn-network does not support beam search"));
+        return Err(invalid_request!(
+            "dphn-network does not support beam search"
+        ));
     }
     let requests = expand(
         body,
@@ -401,7 +413,9 @@ async fn respond(
             )?;
             if !state.chat.text().has_tokenizer()
                 && prepared.options.requested_logprobs.is_some()
-                && !prepared.options.return_tokens_as_token_ids
+                && !prepared
+                    .options
+                    .return_tokens_as_token_ids
                     .unwrap_or(state.api_server_options.default_return_tokens_as_token_ids)
             {
                 return Err(text_request_error(
@@ -419,7 +433,8 @@ async fn respond(
                 prepared.prompts[0].text_request.sampling_params.max_tokens,
                 state.llm().info().max_model_len,
             )?;
-            prepared.prompts[0].text_request.request_id = format!("{}/choice/{index}", prepared.request_id);
+            prepared.prompts[0].text_request.request_id =
+                format!("{}/choice/{index}", prepared.request_id);
             include_usage =
                 prepared.options.include_usage || state.api_server_options.force_include_usage;
             prepared.options.include_usage = false;
@@ -812,7 +827,8 @@ mod tests {
     #[test]
     fn expansion_preserves_token_prompts_and_choice_order() {
         assert!(expand(json!({"prompt": ["a", "b"]}), false, 1, 1).is_err());
-        let expanded = expand(json!({"prompt": [[1, 2], [3]], "n": 2}), false, 16384, 1024).unwrap();
+        let expanded =
+            expand(json!({"prompt": [[1, 2], [3]], "n": 2}), false, 16384, 1024).unwrap();
         assert_eq!(expanded.len(), 4);
         assert_eq!(expanded[0]["prompt"], json!([1, 2]));
         assert_eq!(expanded[1]["prompt"], json!([1, 2]));
@@ -840,7 +856,8 @@ mod tests {
                 json!(1.5),
             ] {
                 let body = json!({"prompt": "a", "messages": [], "n": n});
-                let error = expand(body, chat, 16384, 1024).expect_err("oversized n must be rejected");
+                let error =
+                    expand(body, chat, 16384, 1024).expect_err("oversized n must be rejected");
                 assert_eq!(error.into_response().status(), StatusCode::BAD_REQUEST);
             }
         }

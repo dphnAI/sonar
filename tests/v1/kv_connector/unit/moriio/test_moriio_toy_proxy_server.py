@@ -17,11 +17,7 @@ if not current_platform.is_rocm():
 pytest.importorskip("quart")
 
 _PROXY_SERVER = (
-    Path(__file__).parents[5]
-    / "examples"
-    / "disaggregated"
-    / "disaggregated_serving"
-    / "moriio_toy_proxy_server.py"
+    Path(__file__).parents[5] / "examples" / "disaggregated" / "disaggregated_serving" / "moriio_toy_proxy_server.py"
 )
 
 

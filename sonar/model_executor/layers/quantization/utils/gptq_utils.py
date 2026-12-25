@@ -85,9 +85,7 @@ def get_dynamic_override(
     key: str | None = None,
     default_value: int | bool | None = None,
 ) -> dict | int | bool | None:
-    return match_dynamic_override(
-        config.dynamic, layer_name, key=key, default_value=default_value
-    )
+    return match_dynamic_override(config.dynamic, layer_name, key=key, default_value=default_value)
 
 
 def match_dynamic_override(

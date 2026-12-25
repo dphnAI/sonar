@@ -45,9 +45,7 @@ class AiterMoe:
     swiglu_limit: float | None = 7.0
     dispatch_policy: int = 0
     _md: dict = field(default_factory=dict, repr=False)
-    _tokens: dict = field(
-        default_factory=dict, repr=False
-    )  # q_dtype_a -> token counts with a tuned row
+    _tokens: dict = field(default_factory=dict, repr=False)  # q_dtype_a -> token counts with a tuned row
 
     def __post_init__(self) -> None:
         from aiter import ActivationType, QuantType
@@ -55,18 +53,10 @@ class AiterMoe:
         from aiter.ops.flydsl.moe_common import GateMode
 
         a = self.activation
-        self.activation = (
-            ActivationType.Swiglu
-            if a is None
-            else ActivationType(getattr(a, "value", a))
-        )
-        self.gate_mode = GateMode(
-            getattr(self.gate_mode, "value", self.gate_mode) or GateMode.SEPARATED.value
-        )
+        self.activation = ActivationType.Swiglu if a is None else ActivationType(getattr(a, "value", a))
+        self.gate_mode = GateMode(getattr(self.gate_mode, "value", self.gate_mode) or GateMode.SEPARATED.value)
         self.quant_type = quant_remap.get(QuantType.per_1x32, QuantType.per_1x32)
-        self.E, self.model_dim, self.inter_dim = get_inter_dim(
-            self.w1.shape, self.w2.shape
-        )
+        self.E, self.model_dim, self.inter_dim = get_inter_dim(self.w1.shape, self.w2.shape)
         self.is_g1u1 = self.inter_dim != self.w1.shape[1]
         s1, s2 = (
             getattr(self.w1, "is_shuffled", False),
@@ -95,33 +85,23 @@ class AiterMoe:
         routed = moe.experts.routed_experts
         kernel = getattr(routed.quant_method, "moe_kernel", None)
         fe = getattr(kernel, "fused_experts", None)
-        if (
-            not isinstance(fe, AiterExperts)
-            or fe._AITER_QUANT_TYPE != AiterQuantType.BLOCK_1X32
-        ):
+        if not isinstance(fe, AiterExperts) or fe._AITER_QUANT_TYPE != AiterQuantType.BLOCK_1X32:
             raise ValueError(f"routed experts run {type(fe).__name__}, not AITER MXFP4")
         if fe._extra_fused_moe_kwargs():
             raise ValueError("AITER MXFP4 w4a16 / DSv4 overrides are not supported")
         if routed.expert_map is not None or routed.apply_router_weight_on_input:
-            raise ValueError(
-                "expert parallelism / router weight on input are not supported"
-            )
+            raise ValueError("expert parallelism / router weight on input are not supported")
         mc, qc = fe.moe_config, fe.quant_config
         if qc.w1_bias is not None or qc.w2_bias is not None:
             raise ValueError("MoE biases are not supported")
         if routed.activation == MoEActivation.SITU:
             raise ValueError("SiTU activation is not supported")
         act, interleave = _resolve_aiter_activation(routed.activation)
-        gate_mode = (
-            None
-            if interleave is None
-            else (GateMode.INTERLEAVE if interleave else GateMode.SEPARATED)
-        )
+        gate_mode = None if interleave is None else (GateMode.INTERLEAVE if interleave else GateMode.SEPARATED)
         w1, w2 = routed.w13_weight, routed.w2_weight
         hidden_pad = w2.shape[1] - mc.hidden_dim_unpadded
         inter_pad = (
-            mc.intermediate_size_per_partition
-            - (mc.intermediate_size_per_partition_unpadded or 0)
+            mc.intermediate_size_per_partition - (mc.intermediate_size_per_partition_unpadded or 0)
             if mc.intermediate_pad is None
             else mc.intermediate_pad
         )
@@ -174,11 +154,7 @@ class AiterMoe:
                 "cu_num": str(get_cu_num()),
             }
             with open(AITER_CONFIGS.AITER_CONFIG_FMOE_FILE) as f:
-                toks = {
-                    int(r["token"])
-                    for r in csv.DictReader(f)
-                    if all(r.get(k) == v for k, v in want.items())
-                }
+                toks = {int(r["token"]) for r in csv.DictReader(f) if all(r.get(k) == v for k, v in want.items())}
             self._tokens[key] = frozenset(toks)
         return self._tokens[key]
 
@@ -208,9 +184,7 @@ class AiterMoe:
         tok = m if exact and m in self.tuned_tokens(q_dtype_a) else get_padded_M(m)
         key = (tok, q_dtype_a)
         if key not in self._md:
-            beta, linear_beta, _ = _normalize_mxfp4_activation_params(
-                self.activation, None, None, self.swiglu_limit
-            )
+            beta, linear_beta, _ = _normalize_mxfp4_activation_params(self.activation, None, None, self.swiglu_limit)
             md = get_2stage_cfgs(
                 key[0],
                 self.model_dim,
@@ -285,10 +259,7 @@ class AiterMoe:
         fw = getattr(fm, "_mxfp4_a4w4_stage2_fw", None)
         if wrap is None or fw is None:
             return False
-        if any(
-            "scatter_intermediate" not in inspect.signature(f).parameters
-            for f in (wrap, fw)
-        ):
+        if any("scatter_intermediate" not in inspect.signature(f).parameters for f in (wrap, fw)):
             return False  # stock AITER: no deferral kwarg
         if getattr(fm, "_mxfp4_intermediate_enabled", lambda: False)():
             # fp4 scatter intermediate (AITER_MXFP4_INTERMEDIATE=1): reduced inside
@@ -315,19 +286,11 @@ class AiterMoe:
         md, q = self.metadata(m)
         if q != torch.bfloat16:
             return f"activation dtype {q} (A16W4 expected)"
-        if (
-            md.run_1stage
-            or md.full_impl is not None
-            or int(md.flat) != 0
-            or md.output_aux
-        ):
+        if md.run_1stage or md.full_impl is not None or int(md.flat) != 0 or md.output_aux:
             return "not a plain two-stage row"
         if int(md.block_m) != 16:
             return f"block_m {md.block_m}"
-        if (
-            _func(md.stage1) is not _flydsl_stage1_wrapper
-            or _func(md.stage2) is not _flydsl_stage2_wrapper
-        ):
+        if _func(md.stage1) is not _flydsl_stage1_wrapper or _func(md.stage2) is not _flydsl_stage2_wrapper:
             return "not the FlyDSL A16W4 stages"
         if self._reduces(md, m):
             return "reduce epilogue"
@@ -358,9 +321,7 @@ class AiterMoe:
                 return "GEMM1 quantizes bf16 rows inline"
             return None
         if s1 is _flydsl_stage1_wrapper and not md.output_aux and md.prequant:
-            params = _get_flydsl_moe_kernels().get_flydsl_kernel_params(
-                k1.get("kernelName", "")
-            )
+            params = _get_flydsl_moe_kernels().get_flydsl_kernel_params(k1.get("kernelName", ""))
             if params and params.get("a_dtype") == "fp4":
                 return None
         return f"stage1 {getattr(s1, '__name__', s1)}"
@@ -378,9 +339,7 @@ class AiterMoe:
         bm = int(md.block_m)
         if md.output_aux:
             k2 = _kw(md.stage2)
-            atomic = parse_g2_kname_any(
-                k2.get("kernelName2") or k2.get("kernelName", "")
-            )["atomic"]
+            atomic = parse_g2_kname_any(k2.get("kernelName2") or k2.get("kernelName", ""))["atomic"]
             ret = moe_sorting(
                 ids,
                 w,
@@ -489,9 +448,7 @@ class AiterMoe:
             _stage2_extra_args=extra2,
         )
 
-    def run_prequant(
-        self, fp4: torch.Tensor, scale: torch.Tensor, ids, w, scatter=None
-    ) -> torch.Tensor:
+    def run_prequant(self, fp4: torch.Tensor, scale: torch.Tensor, ids, w, scatter=None) -> torch.Tensor:
         """SP: the stock row for M = len(ids) on prequantized rows. `fp4`: [M, model_dim
         / 2] packed codes; `scale`: their per-row E8M0 [M, model_dim / 32]. `scatter`:
         see `run_sorted` (pass it only when `scatter_deferrable(M)`)."""
@@ -509,6 +466,4 @@ class AiterMoe:
             cols=self.model_dim,
         )
         a1 = fp4.view(dtypes.fp4x2)
-        return self.run_sorted(
-            md, q, a1, sorted7, ids, w, a1=a1, a1_scale=a1_scale, scatter=scatter
-        )
+        return self.run_sorted(md, q, a1, sorted7, ids, w, a1=a1, a1_scale=a1_scale, scatter=scatter)

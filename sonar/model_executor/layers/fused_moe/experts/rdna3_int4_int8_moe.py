@@ -55,12 +55,7 @@ def moe_w4a8_workspace_bytes(M: int, K: int, N: int, top_k: int) -> int:
     [M, K] and the activation output [M * top_k, N] (N = intermediate size).
     Mirrors `workspace_bytes` in csrc/rocm/moe_w4a8_decode_rdna3.cu."""
     rows = M * top_k
-    return (
-        _align16(M * K)
-        + 2 * _align16(M * (K // 32) * 4)
-        + _align16(rows * N)
-        + 2 * _align16(rows * (N // 32) * 4)
-    )
+    return _align16(M * K) + 2 * _align16(M * (K // 32) * 4) + _align16(rows * N) + 2 * _align16(rows * (N // 32) * 4)
 
 
 def rdna3_int4_int8_moe_kernel_available() -> bool:
@@ -70,11 +65,7 @@ def rdna3_int4_int8_moe_kernel_available() -> bool:
 
     from sonar.platforms.rocm import on_gfx11
 
-    return (
-        on_gfx11()
-        and hasattr(torch.ops, "_rocm_C")
-        and hasattr(torch.ops._rocm_C, "moe_w4a8_decode_rdna3")
-    )
+    return on_gfx11() and hasattr(torch.ops, "_rocm_C") and hasattr(torch.ops._rocm_C, "moe_w4a8_decode_rdna3")
 
 
 class Rdna3Int4Int8Experts(TritonWNA16Experts):
@@ -197,9 +188,7 @@ class Rdna3Int4Int8Experts(TritonWNA16Experts):
         expert_tokens_meta: mk.ExpertTokensMetadata | None,
         apply_router_weight_on_input: bool,
     ):
-        if not self._use_decode_kernel(
-            output, hidden_states, w1, w2, activation, apply_router_weight_on_input
-        ):
+        if not self._use_decode_kernel(output, hidden_states, w1, w2, activation, apply_router_weight_on_input):
             super().apply(
                 output,
                 hidden_states,

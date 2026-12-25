@@ -49,10 +49,10 @@ pub use request::{
     ChatRequest, ChatRole, ChatTool, ChatToolChoice, GenerationPromptMode, OperatorRole,
     OperatorText, ResolvedToolContext, SamplingParams,
 };
-pub use stream::{ChatEventStream, ChatEventStreamTrait, CollectedAssistantMessage};
 pub use sonar_engine_core_client::protocol::multimodal::MmFeatures;
 pub use sonar_llm::FinishReason;
 pub use sonar_text::GenerationConfigMode;
+pub use stream::{ChatEventStream, ChatEventStreamTrait, CollectedAssistantMessage};
 
 mod backend;
 mod beam_search;
@@ -71,8 +71,6 @@ use std::collections::HashMap;
 use std::num::{NonZeroU32, NonZeroUsize};
 use std::time::Instant;
 
-use tokio::sync::{Semaphore, SemaphorePermit};
-use tracing::warn;
 use sonar_engine_core_client::protocol::dtype::ModelDtype;
 use sonar_engine_core_client::protocol::multimodal::MmFeatureSpec;
 use sonar_engine_core_client::protocol::request::ReasoningParserKwargs;
@@ -81,6 +79,8 @@ use sonar_llm::Llm;
 use sonar_metrics::{METRICS, RenderRequestType};
 use sonar_text::tokenizer::DynTokenizer;
 use sonar_text::{Prompt, TextLlm, TextRequest, TextRequestProcessor};
+use tokio::sync::{Semaphore, SemaphorePermit};
+use tracing::warn;
 
 /// Chat request preparation shared by inference and render-only frontends.
 pub struct ChatRequestProcessor {
@@ -693,9 +693,9 @@ impl ChatLlm {
 mod tests {
     use std::num::NonZeroU32;
 
-    use thiserror_ext::AsReport;
     use sonar_engine_core_client::protocol::dtype::ModelDtype;
     use sonar_text::TextRequestProcessor;
+    use thiserror_ext::AsReport;
 
     use super::{
         ChatContentPart, ChatMessage, ChatRequest, ChatRequestProcessor, ParserSelection,

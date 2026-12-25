@@ -4,9 +4,9 @@
 import numpy as np
 import pytest
 
+from sonar import SamplingParams
 from sonar.assets.audio import AudioAsset
 from tests.models.registry import HF_EXAMPLE_MODELS
-from sonar import SamplingParams
 
 MODELS = {
     "Gemma3nForConditionalGeneration": "google/gemma-3n-E2B-it",
@@ -118,9 +118,7 @@ def test_single_frame_audio_keeps_engine_usable(sonar_runner) -> None:
         tokenize=False,
         add_generation_prompt=True,
     )
-    clips = [
-        (np.zeros(samples, dtype=np.float32), 16000) for samples in (161, 320, 321)
-    ]
+    clips = [(np.zeros(samples, dtype=np.float32), 16000) for samples in (161, 320, 321)]
     clips.append(AudioAsset("mary_had_lamb").audio_and_sample_rate)
 
     with sonar_runner(

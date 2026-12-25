@@ -116,6 +116,7 @@ from sonar.distributed.device_communicators.flashinfer_all_reduce import (
 from sonar.logger import configure_logging, init_logger
 from sonar.model_executor.model_loader import get_model_loader
 from sonar.model_executor.model_loader.utils import process_weights_after_loading
+from sonar.model_executor.utils import weight_cache_model_construction
 from sonar.model_executor.warmup.flashinfer_autotune_cache import (
     is_flashinfer_autotune_enabled,
 )
@@ -148,7 +149,6 @@ from sonar.preload.utils import (
     is_draft_model_cacheable,
     warmup_runner,
 )
-from sonar.model_executor.utils import weight_cache_model_construction
 from sonar.preload.weight_seed.seed import WEIGHT_COPY_LEASE_TIMEOUT_S
 from sonar.preload.weight_seed.utils import build_manifest
 from sonar.utils.mem_utils import format_gib

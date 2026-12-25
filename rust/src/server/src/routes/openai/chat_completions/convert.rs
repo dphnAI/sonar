@@ -17,8 +17,8 @@ use crate::error::{ApiError, bail_invalid_request, chat_request_error, text_requ
 use crate::lora::LoraModelResolution;
 use crate::routes::openai::utils::structured_outputs::convert_from_response_format;
 use crate::routes::openai::utils::types::{
-    ChatMessage, ContentPart, MessageContent, Tool, ToolChoice, ToolChoiceObject, ToolChoiceValue,
-    SonarXargs,
+    ChatMessage, ContentPart, MessageContent, SonarXargs, Tool, ToolChoice, ToolChoiceObject,
+    ToolChoiceValue,
 };
 use crate::routes::openai::utils::{
     resolve_beam_search, resolve_generation_prompt_truncation, resolve_n,
@@ -546,7 +546,6 @@ mod tests {
     use axum::http::{HeaderMap, StatusCode};
     use expect_test::expect;
     use serde_json::{Value, json};
-    use thiserror_ext::AsReport as _;
     use sonar_chat::{
         AllowedToolsMode, AssistantContentBlock, AssistantToolCall, ChatContentPart,
         ChatMessage as SonarChatMessage, ChatRenderer, ChatTool as SonarChatTool, ChatToolChoice,
@@ -557,6 +556,7 @@ mod tests {
         Prompt, PromptTruncation, PromptTruncationLimit, TruncationSide, output::TextDecodeOptions,
     };
     use sonar_tokenizer::{Tokenizer, test_utils::TestTokenizer};
+    use thiserror_ext::AsReport as _;
 
     use super::prepare_chat_request;
     use crate::lora::LoraModelResolution;

@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use expect_test::{ExpectFile, expect, expect_file};
 use serde::Deserialize;
-use thiserror_ext::AsReport as _;
 use sonar_text::backend::hf::{ResolvedModelFiles, TokenizerSource};
 use sonar_text::tokenizer::DynTokenizer;
 use sonar_tokenizer::test_utils::TestTokenizer;
 use sonar_tokenizer::{HuggingFaceTokenizer, Tokenizer as _};
+use thiserror_ext::AsReport as _;
 
 use super::HarmonyChatRenderer;
 use crate::ChatRenderer;

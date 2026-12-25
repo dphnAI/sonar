@@ -6,7 +6,6 @@ import dataclasses
 
 import pytest
 
-from tests.v1.kv_offload.conftest import make_offloading_config
 from sonar.config.kv_transfer import KVCacheAccess, KVTransferConfig
 from sonar.v1.kv_offload.base import (
     CompletedTransfer,
@@ -21,6 +20,7 @@ from sonar.v1.kv_offload.base import (
 from sonar.v1.kv_offload.config import OffloadAccessMode
 from sonar.v1.kv_offload.factory import OffloadingSpecFactory
 from sonar.v1.kv_offload.fs.spec import FSOffloadingSpec
+from tests.v1.kv_offload.conftest import make_offloading_config
 
 
 def _make_spec(root_dir, **extra_config) -> FSOffloadingSpec:

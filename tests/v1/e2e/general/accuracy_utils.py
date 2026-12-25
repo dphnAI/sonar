@@ -13,13 +13,13 @@ import torch
 import xgrammar as xgr
 from tokenizers.decoders import DecodeStream
 
-from tests.conftest import HfRunner
 from sonar import SamplingParams
 from sonar.logprobs import Logprob
 from sonar.outputs import RequestOutput
 from sonar.tokenizers.detokenizer_utils import convert_ids_list_to_tokens
 from sonar.v1.engine.logprobs import LogprobsProcessor
 from sonar.v1.structured_output.utils import allocate_token_bitmask
+from tests.conftest import HfRunner
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,14 +152,10 @@ def check_logprobs(
     assert not torch.isnan(reference).any(), context
     assert all(s.rank is not None and s.rank >= 1 for s in scores.values()), context
     ids = torch.tensor(list(scores), device=reference.device)
-    actual = torch.tensor(
-        [score.logprob for score in scores.values()], device=reference.device
-    )
+    actual = torch.tensor([score.logprob for score in scores.values()], device=reference.device)
     expected = reference[ids]
     finite = torch.isfinite(expected)
-    assert torch.equal(torch.isfinite(actual), finite), (
-        f"{context}: finite/masked logprobs differ: {scores}"
-    )
+    assert torch.equal(torch.isfinite(actual), finite), f"{context}: finite/masked logprobs differ: {scores}"
     assert torch.equal(actual[~finite], expected[~finite]), context
     assert (actual[finite] <= 0).all(), f"{context}: positive log probability"
     errors = (actual[finite] - expected[finite]).abs()
@@ -184,22 +180,15 @@ def check_logprobs(
         lower = 1 + int((reference > value + 2 * delta).sum())
         upper = max(1, int((reference >= value - 2 * delta).sum()))
         assert score.rank is not None and lower <= score.rank <= upper, (
-            f"{context}: token={token_id}, rank={score.rank}, "
-            f"reference rank interval=[{lower}, {upper}]"
+            f"{context}: token={token_id}, rank={score.rank}, reference rank interval=[{lower}, {upper}]"
         )
 
     if requested:
         # The sampled token can be outside top-k even when it ties the kth
         # score. Its strict-greater rank can therefore duplicate a top-k rank.
-        top_ids = (
-            list(scores)
-            if len(scores) == requested
-            else [t for t in scores if t != token]
-        )
+        top_ids = list(scores) if len(scores) == requested else [t for t in scores if t != token]
         assert len(top_ids) == requested, f"{context}: incomplete top-k"
-        assert {scores[t].rank for t in top_ids} == set(range(1, requested + 1)), (
-            context
-        )
+        assert {scores[t].rank for t in top_ids} == set(range(1, requested + 1)), context
 
         def rank_of(token_id: int) -> int:
             rank = scores[token_id].rank
@@ -207,16 +196,14 @@ def check_logprobs(
             return rank
 
         ordered = sorted(top_ids, key=rank_of)
-        assert all(
-            scores[a].logprob >= scores[b].logprob for a, b in zip(ordered, ordered[1:])
-        ), f"{context}: top-k scores disagree with their reported ranks"
+        assert all(scores[a].logprob >= scores[b].logprob for a, b in zip(ordered, ordered[1:])), (
+            f"{context}: top-k scores disagree with their reported ranks"
+        )
         boundary = reference.topk(requested).values[-1]
         if torch.isfinite(boundary):
             delta = tolerance.logprob_error(boundary)
             required = (reference > boundary + 2 * delta).nonzero().flatten()
-            assert set(required.tolist()) <= scores.keys(), (
-                f"{context}: missing an unambiguously top-{requested} token"
-            )
+            assert set(required.tolist()) <= scores.keys(), f"{context}: missing an unambiguously top-{requested} token"
             assert (reference[top_ids] >= boundary - 2 * delta).all(), (
                 f"{context}: returned token below the top-{requested} boundary"
             )
@@ -237,9 +224,7 @@ def check_greedy_token(
     reference's own rounding can put a near-tie on the wrong side of it.
     """
     assert not torch.isnan(logits).any(), context
-    assert torch.isfinite(logits[token]), (
-        f"{context}: selected token {token} is forbidden by the sampling parameters"
-    )
+    assert torch.isfinite(logits[token]), f"{context}: selected token {token} is forbidden by the sampling parameters"
     best = int(logits.argmax())
     gap = float(logits[best] - logits[token])
     distance = gap
@@ -315,9 +300,7 @@ def _check_request_accuracy(
     prompt = request.prompt_token_ids
     assert prompt is not None and len(prompt) > 0, context
     tokens = list(completion.token_ids)
-    assert params.max_tokens is not None and 0 < len(tokens) <= params.max_tokens, (
-        context
-    )
+    assert params.max_tokens is not None and 0 < len(tokens) <= params.max_tokens, context
     # Incremental decoding buffers incomplete UTF-8; decoding the final token
     # list in one call can incorrectly append a replacement character.
     stream = DecodeStream(skip_special_tokens=params.skip_special_tokens)
@@ -328,9 +311,7 @@ def _check_request_accuracy(
     if completion.finish_reason == "stop" and not params.include_stop_str_in_output:
         visible = tokens[:-1]
     expected_text = "".join(stream.step(tokenizer, token) or "" for token in visible)
-    assert completion.text == expected_text, (
-        f"{context}: decoded text does not match generated token IDs"
-    )
+    assert completion.text == expected_text, f"{context}: decoded text does not match generated token IDs"
     inputs = torch.tensor([prompt + tokens], device=hf.device)
     logits = hf.model(input_ids=inputs, use_cache=False).logits[0].float()
     witnesses = None
@@ -385,20 +366,12 @@ def _check_request_accuracy(
     errors = []
     gaps = []
     for i, token in enumerate(tokens):
-        raw, processed = reference.distributions(
-            logits[len(prompt) + i - 1], tokens[:i]
-        )
+        raw, processed = reference.distributions(logits[len(prompt) + i - 1], tokens[:i])
         position = f"{context}, generated position={i}"
         raw_witnesses = processed_witnesses = None
         if witnesses is not None:
-            raw_witnesses, processed_witnesses = reference.distributions(
-                witnesses[:, len(prompt) + i - 1], tokens[:i]
-            )
-        gaps.append(
-            check_greedy_token(
-                processed, token, tolerance, position, processed_witnesses
-            )
-        )
+            raw_witnesses, processed_witnesses = reference.distributions(witnesses[:, len(prompt) + i - 1], tokens[:i])
+        gaps.append(check_greedy_token(processed, token, tolerance, position, processed_witnesses))
         if completion.logprobs is not None:
             _check_decoded_tokens(decoder, completion.logprobs[i], tokens[:i], position)
             errors.append(
@@ -496,12 +469,8 @@ class SamplingReference:
             assert schema is not None, "Only the original JSON schema is supported"
             # Preserve dictionary order: xgrammar's default grammar orders fields.
             schema = schema if isinstance(schema, str) else json.dumps(schema)
-            compiled = _compiler(tokenizer, vocab_size).compile_json_schema(
-                schema, any_whitespace=True
-            )
-            self.matcher = xgr.GrammarMatcher(
-                compiled, override_stop_tokens=sorted(self.stop_ids) or None
-            )
+            compiled = _compiler(tokenizer, vocab_size).compile_json_schema(schema, any_whitespace=True)
+            self.matcher = xgr.GrammarMatcher(compiled, override_stop_tokens=sorted(self.stop_ids) or None)
             self.bitmask = allocate_token_bitmask(1, vocab_size)
 
     def accept_history(self, generated_ids: list[int]) -> bool:
@@ -524,9 +493,7 @@ class SamplingReference:
             self.history = generated_ids.copy()
             return False
 
-    def distributions(
-        self, raw_logits: torch.Tensor, generated_ids: list[int]
-    ) -> tuple[torch.Tensor, torch.Tensor]:
+    def distributions(self, raw_logits: torch.Tensor, generated_ids: list[int]) -> tuple[torch.Tensor, torch.Tensor]:
         """Return FP32 logits before and after non-grammar sampling transforms.
 
         `raw_logits` scores the next token after the prompt and
@@ -536,9 +503,7 @@ class SamplingReference:
         the second supplies the greedy decision reference.
         """
         assert raw_logits.shape[-1] == self.vocab_size
-        assert not self.accept_history(generated_ids), (
-            "Cannot generate a distribution after grammar EOS"
-        )
+        assert not self.accept_history(generated_ids), "Cannot generate a distribution after grammar EOS"
 
         grammar_logits = raw_logits.float().clone()
         if self.matcher is not None:

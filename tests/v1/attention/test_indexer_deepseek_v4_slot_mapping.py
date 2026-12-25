@@ -6,8 +6,6 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tests.v1.attention.utils import create_sonar_config
-from tests.v1.core.utils import new_kv_cache_group
 from sonar.config import SpeculativeConfig
 from sonar.model_executor.layers.attention.sparse_mla_attention import (
     SparseMLACommonMetadataBuilder,
@@ -42,6 +40,8 @@ from sonar.v1.kv_cache_interface import (
     get_block_table_width,
 )
 from sonar.v1.worker.utils import select_common_block_size
+from tests.v1.attention.utils import create_sonar_config
+from tests.v1.core.utils import new_kv_cache_group
 
 DEVICE_TYPE = current_platform.device_type
 

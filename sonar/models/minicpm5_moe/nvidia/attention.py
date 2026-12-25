@@ -28,10 +28,7 @@ def _attention_gate_kernel(
     index = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
     token, col = index // WIDTH, index % WIDTH
     gate = tl.load(
-        GATE
-        + token * GATE_STRIDE_0
-        + (col // HEAD_DIM) * GATE_STRIDE_1
-        + (col % HEAD_DIM) * GATE_STRIDE_2,
+        GATE + token * GATE_STRIDE_0 + (col // HEAD_DIM) * GATE_STRIDE_1 + (col % HEAD_DIM) * GATE_STRIDE_2,
         index < N,
         other=0,
     )
@@ -78,11 +75,7 @@ def apply_interleaved_rope(
     rotary_emb: RotaryEmbedding,
 ) -> tuple[torch.Tensor, torch.Tensor]:
     """Rotate strided Q directly into contiguous output, avoiding a Q copy."""
-    if (
-        current_platform.is_cuda()
-        and type(rotary_emb) is RotaryEmbedding
-        and not rotary_emb.use_flashinfer
-    ):
+    if current_platform.is_cuda() and type(rotary_emb) is RotaryEmbedding and not rotary_emb.use_flashinfer:
         cache = rotary_emb._match_cos_sin_cache_dtype(query)
         query, key = ir.ops.rotary_embedding(
             positions,

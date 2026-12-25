@@ -20,8 +20,6 @@ use std::time::Instant;
 use futures::future::{self, Either, try_join_all};
 use futures::stream;
 use parking_lot::Mutex;
-use tokio_util::sync::CancellationToken;
-use uuid::Uuid;
 use sonar_engine_core_client::protocol::output::StopReason;
 use sonar_engine_core_client::protocol::sampling::SonarSamplingParams;
 use sonar_llm::{
@@ -29,6 +27,8 @@ use sonar_llm::{
     GeneratePromptInfo, GenerateRequest, Logprobs, PositionLogprobs, TokenLogprob,
 };
 use sonar_metrics::{METRICS, RenderRequestType};
+use tokio_util::sync::CancellationToken;
+use uuid::Uuid;
 
 use crate::error::{Error, Result};
 use crate::lower::{EffectiveSampling, PreparedTextRequest, resolve_max_tokens};
@@ -472,7 +472,10 @@ pub fn validate_beam_search_request(
             "sonar_xargs",
             sonar_xargs.as_ref().is_some_and(|args| !args.is_empty()),
         ),
-        ("sonar_sampling", sonar_sampling != &SonarSamplingParams::default()),
+        (
+            "sonar_sampling",
+            sonar_sampling != &SonarSamplingParams::default(),
+        ),
         (
             "stop",
             (decode_options.stop_strings.as_ref()).is_some_and(|stops| !stops.is_empty()),
@@ -1101,7 +1104,9 @@ mod tests {
         request.sampling_params.sonar_sampling.xtc_probability = 0.2;
         assert!(matches!(
             validate_beam_search_request(&request.sampling_params, &request.decode_options),
-            Err(Error::UnsupportedWithBeamSearch { param: "sonar_sampling" })
+            Err(Error::UnsupportedWithBeamSearch {
+                param: "sonar_sampling"
+            })
         ));
 
         let mut request = TextRequest::for_test();

@@ -26,9 +26,7 @@ def _collect_group_backends(worker) -> list[tuple[str, str]]:
     for kv_group in worker.model_runner.attn_groups:
         for attn_group in kv_group:
             group = kv_cache_groups[attn_group.kv_cache_group_id]
-            kind = get_kv_cache_kind(
-                group.manager_config, group.kv_cache_specs.values()
-            )
+            kind = get_kv_cache_kind(group.manager_config, group.kv_cache_specs.values())
             out.append((kind.value, attn_group.backend.get_name()))
     return out
 

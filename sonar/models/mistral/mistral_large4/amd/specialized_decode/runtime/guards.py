@@ -83,7 +83,5 @@ def cache_refusals(model, max_model_len: int) -> list[str]:
             or tuple(icache.shape[1:]) != (page, INDEX_ROW)
             or not icache.is_contiguous()
         ):
-            reasons.append(
-                f"layer {i}: index cache {icache.dtype} {tuple(icache.shape)}"
-            )
+            reasons.append(f"layer {i}: index cache {icache.dtype} {tuple(icache.shape)}")
     return reasons

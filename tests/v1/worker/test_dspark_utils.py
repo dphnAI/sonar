@@ -7,8 +7,6 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tests.v1.core.utils import full_layer
-from tests.v1.spec_decode.utils import fake_speculative_config
 from sonar.config import EPLBConfig, ParallelConfig, SpeculativeConfig
 from sonar.platforms import current_platform
 from sonar.v1.kv_cache_interface import AttentionSpec
@@ -22,6 +20,8 @@ from sonar.v1.worker.gpu.spec_decode.speculator import DraftModelSpeculator
 from sonar.v1.worker.gpu.spec_decode.speculator_config import (
     DraftModelSpeculatorConfig,
 )
+from tests.v1.core.utils import full_layer
+from tests.v1.spec_decode.utils import fake_speculative_config
 
 
 class _FakeSpecConfig(SpeculativeConfig):

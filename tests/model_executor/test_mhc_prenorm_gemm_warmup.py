@@ -21,9 +21,7 @@ def raw_splits(monkeypatch):
 
 
 def _keys(num_splits, max_tokens=512, k=16384):
-    return mhc_warmup.HCPrenormGemmKernel().get_warmup_keys(
-        max_tokens=max_tokens, n=24, k=k, num_splits=num_splits
-    )
+    return mhc_warmup.HCPrenormGemmKernel().get_warmup_keys(max_tokens=max_tokens, n=24, k=k, num_splits=num_splits)
 
 
 def test_v4_warms_every_raw_split(raw_splits) -> None:
@@ -57,9 +55,7 @@ def test_compile_matches_runtime_layout_once(monkeypatch) -> None:
         "sonar.utils.deep_gemm.tf32_hc_prenorm_gemm",
         lambda x, fn, out, sqr_sum, splits: calls.append((x, fn, out, sqr_sum, splits)),
     )
-    monkeypatch.setattr(
-        mhc_warmup, "current_platform", SimpleNamespace(device_type="cpu")
-    )
+    monkeypatch.setattr(mhc_warmup, "current_platform", SimpleNamespace(device_type="cpu"))
     kernel = mhc_warmup.HCPrenormGemmKernel()
     key = kernel.CompileKey(n=24, k=16384, n_splits=3)
 

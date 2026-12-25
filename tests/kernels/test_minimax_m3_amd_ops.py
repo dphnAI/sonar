@@ -32,8 +32,8 @@ Run:  pytest tests/kernels/test_minimax_m3_amd_ops.py -v
 import pytest
 import torch
 
-from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar.platforms import current_platform
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 if not current_platform.is_rocm():
     pytest.skip("MiniMax-M3 AMD fused ops require ROCm.", allow_module_level=True)

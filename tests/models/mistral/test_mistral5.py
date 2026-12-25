@@ -1013,12 +1013,12 @@ def test_prepare_mistral5_weights_pairs_weights_with_scales():
     [((9, 0), "HUMMING"), ((10, 3), "FLASHINFER_CUTEDSL_MXFP4_MXFP8")],
 )
 def test_mistral5_mxfp4_experts_backend(monkeypatch: pytest.MonkeyPatch, capability: tuple[int, int], backend: str):
-    from tests.kernels.moe.utils import make_dummy_moe_config
     from sonar.model_executor.layers.fused_moe.activation import MoEActivation
     from sonar.model_executor.layers.fused_moe.oracle.mxfp4 import (
         select_deepseek_v4_mxfp4_moe_backend,
     )
     from sonar.platforms.interface import DeviceCapability
+    from tests.kernels.moe.utils import make_dummy_moe_config
 
     monkeypatch.setattr(
         type(current_platform),

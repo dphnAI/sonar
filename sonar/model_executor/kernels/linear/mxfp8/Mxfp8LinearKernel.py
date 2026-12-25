@@ -42,9 +42,7 @@ class Mxfp8LinearKernel(LinearKernel[Mxfp8LinearLayerConfig]):
     weights exported by the weight cache daemon can be used as-is."""
 
     @classmethod
-    def _supports_quant_scheme(
-        cls, weight_key: QuantKey | None, activation_key: QuantKey | None
-    ) -> bool:
+    def _supports_quant_scheme(cls, weight_key: QuantKey | None, activation_key: QuantKey | None) -> bool:
         """Self-quantizing kernels require explicit MXFP8 activations.
 
         This is separate from input_quant_key(), which describes support for

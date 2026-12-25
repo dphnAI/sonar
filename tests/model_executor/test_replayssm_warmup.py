@@ -7,7 +7,6 @@ from unittest.mock import Mock, patch
 import pytest
 import torch
 
-from tests.v1.core.utils import new_kv_cache_group
 from sonar.config import CacheConfig
 from sonar.config.mamba import MambaBackendEnum
 from sonar.model_executor.layers.mamba.mamba_mixer2 import MambaMixer2
@@ -15,6 +14,7 @@ from sonar.model_executor.warmup import replayssm_warmup as warmup
 from sonar.v1.core.kv_cache_planning import get_kv_cache_config_from_groups
 from sonar.v1.kv_cache_interface import KVCacheLayout, MambaSpec
 from sonar.v1.worker.utils import allocate_kv_cache
+from tests.v1.core.utils import new_kv_cache_group
 
 PREFILL_KWARGS = {
     "num_tokens": 128,

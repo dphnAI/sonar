@@ -76,9 +76,7 @@ def try_get_class_from_dynamic_module(
         return None
 
 
-def get_transformers_model_class(
-    architecture: str, model_config: "ModelConfig"
-) -> type["PreTrainedModel"] | None:
+def get_transformers_model_class(architecture: str, model_config: "ModelConfig") -> type["PreTrainedModel"] | None:
     """The Transformers class for `architecture`, from Transformers itself or from
     the model's remote code. As with `AutoModel`, trusted remote code takes precedence.
     """

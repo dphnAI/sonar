@@ -65,9 +65,7 @@ from .layout import (
 __all__ = ["Ml4MonoKernel"]
 
 
-def prepare_ml4_weights(
-    W: LayerWeights, attention_weight: AttentionWeight | str
-) -> dict[str, torch.Tensor]:
+def prepare_ml4_weights(W: LayerWeights, attention_weight: AttentionWeight | str) -> dict[str, torch.Tensor]:
     """Pack one layer once for every graph bucket using it."""
     t = W.t
     expert_mxfp4 = t["w_ug"].dtype is torch.uint8
@@ -89,12 +87,9 @@ def prepare_ml4_weights(
         and W.mxfp4_scale_layout is Mxfp4ScaleLayout.ATOM
     )
     if (
-        W.mxfp4_weight_layout is Mxfp4WeightLayout.ATOM
-        or W.mxfp4_scale_layout is Mxfp4ScaleLayout.ATOM
+        W.mxfp4_weight_layout is Mxfp4WeightLayout.ATOM or W.mxfp4_scale_layout is Mxfp4ScaleLayout.ATOM
     ) and not atom_experts:
-        raise ValueError(
-            "ATOM expert storage requires MXFP4 values and scales together"
-        )
+        raise ValueError("ATOM expert storage requires MXFP4 values and scales together")
     if atom_experts:
         packed = attention
         packed["w_r"] = pack_bf16(t["w_r"])
@@ -144,11 +139,7 @@ FAULT_WORD_BYTES = 64
 
 def fault_word_offset(sym_layout: dict[str, int]) -> int:
     """Byte offset of the fail-stop word: after the symmetric layout, 64-byte aligned."""
-    return (
-        (sym_layout["_bytes"] + FAULT_WORD_BYTES - 1)
-        // FAULT_WORD_BYTES
-        * FAULT_WORD_BYTES
-    )
+    return (sym_layout["_bytes"] + FAULT_WORD_BYTES - 1) // FAULT_WORD_BYTES * FAULT_WORD_BYTES
 
 
 INDEX_PARAM_NAMES = (
@@ -163,16 +154,10 @@ INDEX_PARAM_NAMES = (
 SHARED_EXPERT_NAMES = ("w_ug_sh", "s_ug_sh", "w_dn_sh", "s_dn_sh")
 
 
-def param_table(
-    tensors: dict[str, torch.Tensor], with_indexer: bool, separate_shared: bool
-) -> list[int]:
+def param_table(tensors: dict[str, torch.Tensor], with_indexer: bool, separate_shared: bool) -> list[int]:
     """The int64 pointer table a launch takes in its timeline argument (layout.PARAM_TABLE_SLOTS)."""
-    table = [
-        tensors[n].data_ptr() if with_indexer else 0 for n in INDEX_PARAM_NAMES
-    ] + [0]
-    table += [
-        tensors[n].data_ptr() if separate_shared else 0 for n in SHARED_EXPERT_NAMES
-    ]
+    table = [tensors[n].data_ptr() if with_indexer else 0 for n in INDEX_PARAM_NAMES] + [0]
+    table += [tensors[n].data_ptr() if separate_shared else 0 for n in SHARED_EXPERT_NAMES]
     assert len(table) == PARAM_TABLE_SLOTS
     return table
 
@@ -256,43 +241,31 @@ class Ml4MonoKernel:
         if with_indexer and (index_max_seq <= 0 or index_max_seq % 64):
             raise ValueError("index_max_seq must be a positive multiple of 64")
         if not 1 <= launches_per_step <= 128:
-            raise ValueError(
-                f"launches_per_step must be in [1, 128], got {launches_per_step}"
-            )
+            raise ValueError(f"launches_per_step must be in [1, 128], got {launches_per_step}")
         self.W, self.S, self.rank, self.npes, self.topk = W, samples, rank, npes, topk
         self.shared_indices = shared_indices
         self.separate_shared = separate_shared
         self.launches_per_step = launches_per_step
         self.with_indexer = with_indexer
         self.index_max_seq = index_max_seq
-        self.index_request_width = (
-            samples if index_request_width is None else index_request_width
-        )
+        self.index_request_width = samples if index_request_width is None else index_request_width
         self.index_page_size = index_page_size
         if index_cache_dtype not in ("bf16", "fp8"):
             raise ValueError(f"unsupported index cache dtype {index_cache_dtype!r}")
         self.index_cache_dtype = index_cache_dtype
         if with_indexer and (self.index_request_width <= 0 or index_page_size <= 0):
-            raise ValueError(
-                "fused indexer requires positive request width and page size"
-            )
+            raise ValueError("fused indexer requires positive request width and page size")
         if with_indexer and index_cache_dtype == "fp8" and index_page_size % INDEX_TILE:
-            raise ValueError(
-                f"the FP8 index plane preshuffles in {INDEX_TILE}-row tiles, got page {index_page_size}"
-            )
+            raise ValueError(f"the FP8 index plane preshuffles in {INDEX_TILE}-row tiles, got page {index_page_size}")
         self.index_block_table_stride = (
-            index_max_seq // index_page_size
-            if index_block_table_stride is None
-            else index_block_table_stride
+            index_max_seq // index_page_size if index_block_table_stride is None else index_block_table_stride
         )
         if with_indexer and (
             samples % self.index_request_width != 0
             or index_max_seq % index_page_size != 0
             or self.index_block_table_stride < index_max_seq // index_page_size
         ):
-            raise ValueError(
-                "fused indexer requires whole requests and a page-aligned index_max_seq"
-            )
+            raise ValueError("fused indexer requires whole requests and a page-aligned index_max_seq")
         self.attention_weight = AttentionWeight(attention_weight)
         self.kv_cache_layout = as_kv_cache_layout(kv_cache_layout)
         if kv_cache_dtype not in ("bf16", "fp8"):
@@ -323,9 +296,7 @@ class Ml4MonoKernel:
             raise ValueError("native FP4 MFMA requires ATOM MXFP4 expert storage")
         self.native_fp4_mfma = native_fp4_mfma
         self.packed = dict(
-            prepare_ml4_weights(W, self.attention_weight)
-            if prepared_weights is None
-            else prepared_weights
+            prepare_ml4_weights(W, self.attention_weight) if prepared_weights is None else prepared_weights
         )
         if with_indexer:
             required = (
@@ -339,9 +310,7 @@ class Ml4MonoKernel:
             )
             missing = [name for name in required if name not in t]
             if missing:
-                raise ValueError(
-                    f"with_indexer=True requires weights: {', '.join(missing)}"
-                )
+                raise ValueError(f"with_indexer=True requires weights: {', '.join(missing)}")
             self.packed["w_index_k"] = pack_fp8(t["w_index_k"])
             self.packed["w_index_q"] = pack_fp8(t["w_index_q"])
             self.packed["w_index_w"] = pack_bf16(t["w_index_w"])
@@ -360,9 +329,7 @@ class Ml4MonoKernel:
         )
         dev = torch.device("cuda", torch.accelerator.current_device_index())
         self.identity_block_tables = (
-            torch.arange(
-                self.index_block_table_stride, dtype=torch.int32, device=dev
-            ).unsqueeze(0)
+            torch.arange(self.index_block_table_stride, dtype=torch.int32, device=dev).unsqueeze(0)
             if with_indexer
             and self.kv_cache_layout is KvCacheLayout.ATOM
             and samples == self.index_request_width
@@ -405,9 +372,7 @@ class Ml4MonoKernel:
             # nobody is left holding a buffer the others do not have.
             local_error = None
             try:
-                self.scratch = torch.zeros(
-                    self.scr_layout["_bytes"], dtype=torch.uint8, device=dev
-                )
+                self.scratch = torch.zeros(self.scr_layout["_bytes"], dtype=torch.uint8, device=dev)
                 self.step = torch.zeros(1, dtype=torch.int32, device=dev)
             except Exception as error:
                 self.scratch = None
@@ -420,9 +385,7 @@ class Ml4MonoKernel:
                 dist.all_gather_object(reports, local_error, group=group)
             else:
                 reports = [local_error]  # type: ignore[list-item]
-            failed = [
-                (peer, why) for peer, why in enumerate(reports) if why is not None
-            ]
+            failed = [(peer, why) for peer, why in enumerate(reports) if why is not None]
             if failed:
                 self.scratch = None
                 self.step = None
@@ -433,25 +396,13 @@ class Ml4MonoKernel:
                 # the verdict is already agreed -- every rank sees the same
                 # `failed` list and raises together.
                 raise MonoUnsupported(
-                    "mono scratch/step allocation failed: "
-                    + "; ".join(f"rank {peer}: {why}" for peer, why in failed)
+                    "mono scratch/step allocation failed: " + "; ".join(f"rank {peer}: {why}" for peer, why in failed)
                 )
-            self.fault_offset = (
-                fault_word_offset(self.sym_layout) if fail_stop else None
-            )
-            sym_bytes = (
-                self.sym_layout["_bytes"]
-                if self.fault_offset is None
-                else self.fault_offset + FAULT_WORD_BYTES
-            )
-            self.peer_buffer = SymmetricPeerBuffer(
-                sym_bytes, rank=rank, npes=npes, group=group
-            )
+            self.fault_offset = fault_word_offset(self.sym_layout) if fail_stop else None
+            sym_bytes = self.sym_layout["_bytes"] if self.fault_offset is None else self.fault_offset + FAULT_WORD_BYTES
+            self.peer_buffer = SymmetricPeerBuffer(sym_bytes, rank=rank, npes=npes, group=group)
         else:
-            if (
-                runtime.scr_layout != self.scr_layout
-                or runtime.sym_layout != self.sym_layout
-            ):
+            if runtime.scr_layout != self.scr_layout or runtime.sym_layout != self.sym_layout:
                 raise ValueError("shared mono runtime geometry mismatch")
             self.scratch = runtime.scratch
             self.fault_offset = runtime.fault_offset
@@ -484,8 +435,7 @@ class Ml4MonoKernel:
             rope_dtype=rope_dtype,
             uv_scale_rows=(
                 128
-                if self.attention_weight
-                in (AttentionWeight.BF16, AttentionWeight.FP8_PTPC)
+                if self.attention_weight in (AttentionWeight.BF16, AttentionWeight.FP8_PTPC)
                 else W.t["w_uv"].shape[0] // W.t["s_uv"].shape[0]
             ),
             indexer_cp=indexer_cp,
@@ -499,13 +449,9 @@ class Ml4MonoKernel:
         """The sticky fail-stop word (int32[1]) of this rank, None without fail-stop."""
         if self.fault_offset is None:
             return None
-        return self.peer_buffer.storage[self.fault_offset : self.fault_offset + 4].view(
-            torch.int32
-        )
+        return self.peer_buffer.storage[self.fault_offset : self.fault_offset + 4].view(torch.int32)
 
-    def debug(
-        self, name: str, shape, dtype=torch.float32, pairs=True, bf2=False
-    ) -> torch.Tensor:
+    def debug(self, name: str, shape, dtype=torch.float32, pairs=True, bf2=False) -> torch.Tensor:
         """Values of a scratch mailbox (`(value, tag)` pairs unless `pairs=False`;
         `bf2`: each pair's value word packs two bf16 elements)."""
         off = self.scr_layout[name]
@@ -517,9 +463,7 @@ class Ml4MonoKernel:
             stride = self.sym_layout["index_cp_q_stride"]
             storage = self.sym_storage
             first_tag = storage[off + 4 : off + 8].view(torch.int32).item()
-            second_tag = (
-                storage[off + stride + 4 : off + stride + 8].view(torch.int32).item()
-            )
+            second_tag = storage[off + stride + 4 : off + stride + 8].view(torch.int32).item()
             off += stride if second_tag > first_tag else 0
         n = 1
         for d in shape:
@@ -527,16 +471,9 @@ class Ml4MonoKernel:
         if not pairs:
             return storage[off : off + n * 4].view(dtype).view(shape)
         if bf2:
-            words = (
-                storage[off : off + n * 4]
-                .view(torch.int32)
-                .view(n // 2, 2)[:, 0]
-                .contiguous()
-            )
+            words = storage[off : off + n * 4].view(torch.int32).view(n // 2, 2)[:, 0].contiguous()
             return words.view(torch.bfloat16).float().view(shape)
-        words = (
-            storage[off : off + n * 8].view(torch.int32).view(n, 2)[:, 0].contiguous()
-        )
+        words = storage[off : off + n * 8].view(torch.int32).view(n, 2)[:, 0].contiguous()
         return words.view(dtype).view(shape)
 
     def forward(
@@ -564,36 +501,22 @@ class Ml4MonoKernel:
         For the fused path, `block_tables` is contiguous int32 with one row
         per request and physical page IDs shared by both caches."""
         if not 0 <= layer < self.launches_per_step:
-            raise ValueError(
-                f"layer must be in [0, {self.launches_per_step}), got {layer}"
-            )
+            raise ValueError(f"layer must be in [0, {self.launches_per_step}), got {layer}")
         if h.ndim != 2 or h.shape[1] != HIDDEN:
             raise ValueError(f"hidden must have {HIDDEN} columns")
         if cur_pos.shape != (1,) or cur_pos.dtype is not torch.int32:
             raise ValueError("cur_pos must be int32[1]")
-        expected_rope_dtype = (
-            torch.bfloat16 if self.rope_dtype == "bf16" else torch.float32
-        )
+        expected_rope_dtype = torch.bfloat16 if self.rope_dtype == "bf16" else torch.float32
         if cos.dtype is not expected_rope_dtype or sin.dtype is not expected_rope_dtype:
             raise ValueError(f"RoPE tables must be {expected_rope_dtype}")
         if self.kv_cache_layout is KvCacheLayout.SPLIT:
-            if (
-                kv_cache.ndim != 2
-                or kv_cache.shape[1] != KV_LORA
-                or pe_cache.shape != (kv_cache.shape[0], PE_DIM)
-            ):
-                raise ValueError(
-                    "split cache must be [capacity,512] KV and [capacity,64] PE"
-                )
+            if kv_cache.ndim != 2 or kv_cache.shape[1] != KV_LORA or pe_cache.shape != (kv_cache.shape[0], PE_DIM):
+                raise ValueError("split cache must be [capacity,512] KV and [capacity,64] PE")
             if self.with_indexer and self.index_request_width != self.S:
-                raise ValueError(
-                    "split index cache supports one consecutive request per launch"
-                )
+                raise ValueError("split index cache supports one consecutive request per launch")
         total_samples = h.shape[0]
         if total_samples % self.S:
-            raise ValueError(
-                f"input rows {total_samples} must be divisible by kernel chunk {self.S}"
-            )
+            raise ValueError(f"input rows {total_samples} must be divisible by kernel chunk {self.S}")
         chunks = total_samples // self.S
         if self.with_indexer and chunks != 1:
             raise ValueError("fused indexer does not support chunked launches")
@@ -631,10 +554,7 @@ class Ml4MonoKernel:
                 index_cache.ndim not in (2, 3)
                 or cache_rows < self.index_max_seq
                 or index_cache.shape[-1] != index_width
-                or (
-                    index_cache.ndim == 3
-                    and index_cache.shape[1] != self.index_page_size
-                )
+                or (index_cache.ndim == 3 and index_cache.shape[1] != self.index_page_size)
                 or index_cache.dtype not in index_dtypes
                 or not index_cache.is_contiguous()
             ):
@@ -644,9 +564,7 @@ class Ml4MonoKernel:
                     f"{tuple(index_cache.shape)} {index_cache.dtype}"
                 )
             if self.kv_cache_layout is KvCacheLayout.ATOM:
-                block_tables = (
-                    self.identity_block_tables if block_tables is None else block_tables
-                )
+                block_tables = self.identity_block_tables if block_tables is None else block_tables
                 expected_blocks = (
                     self.S // self.index_request_width,
                     self.index_block_table_stride,
@@ -659,9 +577,7 @@ class Ml4MonoKernel:
                     or block_tables.dtype is not torch.int32
                     or not block_tables.is_contiguous()
                 ):
-                    raise ValueError(
-                        f"block_tables must be contiguous int32 {expected_blocks} for fused indexer"
-                    )
+                    raise ValueError(f"block_tables must be contiguous int32 {expected_blocks} for fused indexer")
         if self.kv_cache_layout is KvCacheLayout.ATOM:
             cache_width = ML4_CONFIG.kv_lora + ML4_CONFIG.pe_dim
             fp8_dtypes = {
@@ -673,46 +589,27 @@ class Ml4MonoKernel:
                 if dtype is not None
             }
             expected_dtype = (
-                kv_cache.dtype in fp8_dtypes
-                if self.kv_cache_dtype == "fp8"
-                else kv_cache.dtype is torch.bfloat16
+                kv_cache.dtype in fp8_dtypes if self.kv_cache_dtype == "fp8" else kv_cache.dtype is torch.bfloat16
             )
             if not expected_dtype or not kv_cache.is_contiguous():
-                raise ValueError(
-                    f"ATOM KV cache must be contiguous {self.kv_cache_dtype}"
-                )
+                raise ValueError(f"ATOM KV cache must be contiguous {self.kv_cache_dtype}")
             if kv_cache.shape[-1] != cache_width:
-                raise ValueError(
-                    f"ATOM KV cache last dimension must be {cache_width}, got {tuple(kv_cache.shape)}"
-                )
+                raise ValueError(f"ATOM KV cache last dimension must be {cache_width}, got {tuple(kv_cache.shape)}")
             if kv_cache.data_ptr() != pe_cache.data_ptr():
-                raise ValueError(
-                    "ATOM KV cache layout requires the same fused tensor for kv_cache and pe_cache"
-                )
+                raise ValueError("ATOM KV cache layout requires the same fused tensor for kv_cache and pe_cache")
             for name, value, dtype, size in (
                 ("positions", positions, torch.int64, total_samples),
                 ("slot_mapping", slot_mapping, torch.int64, total_samples),
                 ("sparse_kv_indptr", sparse_kv_indptr, torch.int32, total_samples + 1),
             ):
-                if (
-                    value is None
-                    or value.dtype is not dtype
-                    or value.numel() < size
-                    or not value.is_contiguous()
-                ):
+                if value is None or value.dtype is not dtype or value.numel() < size or not value.is_contiguous():
                     got = None if value is None else (tuple(value.shape), value.dtype)
-                    raise ValueError(
-                        f"{name} must be contiguous {dtype} with at least {size} values, got {got}"
-                    )
+                    raise ValueError(f"{name} must be contiguous {dtype} with at least {size} values, got {got}")
         t = dict(self.W.t, **self.packed)
         if x_out is None:
-            x_out = torch.empty(
-                total_samples, HIDDEN, dtype=torch.bfloat16, device=h.device
-            )
+            x_out = torch.empty(total_samples, HIDDEN, dtype=torch.bfloat16, device=h.device)
         elif x_out.shape != (total_samples, HIDDEN):
-            raise ValueError(
-                f"x_out must have shape {(total_samples, HIDDEN)}, got {tuple(x_out.shape)}"
-            )
+            raise ValueError(f"x_out must have shape {(total_samples, HIDDEN)}, got {tuple(x_out.shape)}")
         p = lambda x: x.data_ptr()  # noqa: E731
         for chunk in range(chunks):
             row = chunk * self.S
@@ -720,13 +617,10 @@ class Ml4MonoKernel:
                 p(h) + row * HIDDEN * h.element_size(),
                 p(x_out) + row * HIDDEN * x_out.element_size(),
                 p(block_tables)
-                if (self.with_indexer or self.shared_indices)
-                and self.kv_cache_layout is KvCacheLayout.ATOM
+                if (self.with_indexer or self.shared_indices) and self.kv_cache_layout is KvCacheLayout.ATOM
                 else p(cur_pos),
-                p(cur_pos if positions is None else positions)
-                + (0 if positions is None else row * 8),
-                p(cur_pos if slot_mapping is None else slot_mapping)
-                + (0 if slot_mapping is None else row * 8),
+                p(cur_pos if positions is None else positions) + (0 if positions is None else row * 8),
+                p(cur_pos if slot_mapping is None else slot_mapping) + (0 if slot_mapping is None else row * 8),
                 p(cur_pos if sparse_kv_indptr is None else sparse_kv_indptr)
                 + (0 if sparse_kv_indptr is None else row * 4),
                 p(kv_cache),
@@ -801,9 +695,5 @@ class Ml4MonoKernel:
             result["index_q"] = self.debug("index_q", (S, 32, INDEX_DIM), bf2=True)
             result["index_w"] = self.debug("index_w", (S, 32))
             off = self.scr_layout["indices"]
-            result["indices"] = (
-                self.scratch[off : off + S * self.topk * 4]
-                .view(torch.int32)
-                .view(S, self.topk)
-            )
+            result["indices"] = self.scratch[off : off + S * self.topk * 4].view(torch.int32).view(S, self.topk)
         return result

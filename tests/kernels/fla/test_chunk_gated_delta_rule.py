@@ -42,9 +42,7 @@ def _run(inputs, seq_lens, **kwargs):
 
 
 @pytest.mark.parametrize("state_dtype", [torch.float32, torch.bfloat16])
-def test_checkpoints_are_states_at_their_offsets(
-    state_dtype: torch.dtype, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_checkpoints_are_states_at_their_offsets(state_dtype: torch.dtype, monkeypatch: pytest.MonkeyPatch) -> None:
     """Row n of the buffer is sequence n's final state cut at its offset.
 
     Only offsets on the 64-token chunk grid strictly inside a sequence are
@@ -58,12 +56,7 @@ def test_checkpoints_are_states_at_their_offsets(
     offsets = [128, 0, 256, 128, 100, 64]
     stored = [0, 2, 5]
     num_tokens = sum(seq_lens)
-    q, k = (
-        F.normalize(
-            torch.randn(1, num_tokens, NUM_K_HEADS, HEAD_DIM), dim=-1
-        ).bfloat16()
-        for _ in range(2)
-    )
+    q, k = (F.normalize(torch.randn(1, num_tokens, NUM_K_HEADS, HEAD_DIM), dim=-1).bfloat16() for _ in range(2))
     v = torch.randn(1, num_tokens, NUM_V_HEADS, HEAD_DIM).bfloat16()
     g = F.logsigmoid(torch.randn(1, num_tokens, NUM_V_HEADS))
     beta = torch.sigmoid(torch.randn(1, num_tokens, NUM_V_HEADS))
@@ -97,9 +90,7 @@ def test_checkpoints_are_states_at_their_offsets(
             [offset],
             initial_state=initial_state[i : i + 1],
         )
-        torch.testing.assert_close(
-            snapshots[i], expected[0].to(state_dtype), atol=0, rtol=0
-        )
+        torch.testing.assert_close(snapshots[i], expected[0].to(state_dtype), atol=0, rtol=0)
 
 
 def test_checkpoints_reject_a_noncontiguous_output_buffer():
@@ -131,9 +122,7 @@ def test_offset_checkpoint_metadata_reuses_warmed_kernel(monkeypatch):
     snapshots = torch.empty(1, NUM_V_HEADS, HEAD_DIM, HEAD_DIM)
 
     def run():
-        return chunk_gated_delta_rule(
-            q, q, v, g, g, checkpoint_state=snapshots, **metadata
-        )
+        return chunk_gated_delta_rule(q, q, v, g, g, checkpoint_state=snapshots, **metadata)
 
     expected, _ = run()
     expected_snapshot = snapshots.clone()

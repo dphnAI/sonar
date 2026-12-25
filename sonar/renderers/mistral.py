@@ -82,9 +82,7 @@ class MistralRenderer(BaseHfRenderer[MistralTokenizer]):
         tokenizer = self.get_tokenizer()
         if not tokenizer.is_tekken and "prompt_special_tokens_mask" in prompt:
             # SentencePiece KEEP returns pieces; decode text prompts natively.
-            prompt["prompt"] = tokenizer.tokenizer.decode(
-                _get_detokenization_tokens(prompt), SpecialTokenPolicy.IGNORE
-            )
+            prompt["prompt"] = tokenizer.tokenizer.decode(_get_detokenization_tokens(prompt), SpecialTokenPolicy.IGNORE)
             return prompt
         return detokenize_prompt(tokenizer, prompt)
 
@@ -92,9 +90,7 @@ class MistralRenderer(BaseHfRenderer[MistralTokenizer]):
         tokenizer = self.get_tokenizer()
         if not tokenizer.is_tekken and "prompt_special_tokens_mask" in prompt:
             decode = make_async(tokenizer.tokenizer.decode, executor=self._executor)
-            prompt["prompt"] = await decode(
-                _get_detokenization_tokens(prompt), SpecialTokenPolicy.IGNORE
-            )
+            prompt["prompt"] = await decode(_get_detokenization_tokens(prompt), SpecialTokenPolicy.IGNORE)
             return prompt
         return await detokenize_prompt_async(self._async_tokenizer_decode, prompt)
 

@@ -9,13 +9,13 @@ import pytest
 import torch
 import torch.nn.functional as F
 
+from sonar.platforms import current_platform
+from sonar.utils.torch_utils import set_default_torch_dtype, set_random_seed
 from tests.kernels.test_hy_v4_flash_kernels import (
     _ROPE,
     _fwht_quantize_reference,
     _rotate_reference,
 )
-from sonar.platforms import current_platform
-from sonar.utils.torch_utils import set_default_torch_dtype, set_random_seed
 
 DEVICE = "cuda"
 

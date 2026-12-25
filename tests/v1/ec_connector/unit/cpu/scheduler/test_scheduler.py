@@ -7,7 +7,6 @@ from unittest.mock import MagicMock
 import pytest
 
 import sonar.distributed.ec_transfer.ec_connector.cpu.scheduler as sched_mod
-from tests.v1.ec_connector.unit.utils import create_ec_sonar_config
 from sonar.config.ec_events import ECEventsConfig
 from sonar.config.ec_transfer import ECRole
 from sonar.distributed.ec_transfer.ec_connector.base import ECConnectorRole
@@ -22,6 +21,7 @@ from sonar.distributed.ec_transfer.ec_connector.cpu.protocol import XferReq, Xfe
 from sonar.distributed.ec_transfer.ec_connector.cpu.scheduler import ECCPUScheduler
 from sonar.distributed.ec_transfer.ec_connector.cpu.session import ProducerSession
 from sonar.distributed.ec_transfer.ec_events import ECRemoved, ECStored
+from tests.v1.ec_connector.unit.utils import create_ec_sonar_config
 
 _N = 16
 _BS = 64

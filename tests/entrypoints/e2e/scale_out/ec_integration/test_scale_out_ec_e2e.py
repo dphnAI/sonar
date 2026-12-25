@@ -221,10 +221,7 @@ def _render_metadata_features(args, request: dict, rendered: dict) -> dict:
     assert metadata_rendered["token_ids"] == rendered["token_ids"]
     metadata_features = metadata_rendered["features"]
     assert metadata_features["kwargs_data"] is None
-    prefill_features = {
-        key: metadata_features[key]
-        for key in ("mm_hashes", "mm_placeholders", "mm_metadata")
-    }
+    prefill_features = {key: metadata_features[key] for key in ("mm_hashes", "mm_placeholders", "mm_metadata")}
     for key, value in prefill_features.items():
         assert value == rendered["features"][key], key
     return prefill_features

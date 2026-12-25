@@ -20,13 +20,6 @@ from typing import Any
 import pytest
 import torch
 
-from tests.models.test_muse_spark_rocm_mono import (
-    TINY_TEXT,
-    _checkpoint_config,
-    _device_view,
-    _sonar_config,
-    requires_gfx950,
-)
 from sonar.config import CUDAGraphMode, set_current_sonar_config
 from sonar.model_executor.layers.attention.attention import get_attention_context
 from sonar.models.muse_spark.amd.mono.drafter import (
@@ -37,6 +30,13 @@ from sonar.models.muse_spark.amd.mono.drafter import (
     effective_norm_weight_fp32,
 )
 from sonar.transformers_utils.configs.muse_spark import MuseSparkDSparkConfig
+from tests.models.test_muse_spark_rocm_mono import (
+    TINY_TEXT,
+    _checkpoint_config,
+    _device_view,
+    _sonar_config,
+    requires_gfx950,
+)
 
 pytestmark = pytest.mark.skip_global_cleanup
 
@@ -270,13 +270,13 @@ class DraftStep:
     caches with random context keys, and the query rows of DSpark (7 a request)."""
 
     def __init__(self, tiny: TinyDraft, query_lens: list[int], seed: int, groups: int = 1) -> None:
+        from sonar.v1.attention.backends.rocm_aiter_fa import AiterFlashAttentionBackend
+        from sonar.v1.kv_cache_layout import KVCacheLayout
         from tests.v1.attention.utils import (
             BatchSpec,
             create_common_attn_metadata,
             dense_kv_cache_views,
         )
-        from sonar.v1.attention.backends.rocm_aiter_fa import AiterFlashAttentionBackend
-        from sonar.v1.kv_cache_layout import KVCacheLayout
 
         device = torch.device("cuda", torch.accelerator.current_device_index())
         generator = torch.Generator().manual_seed(seed)

@@ -41,9 +41,7 @@ def get_benchmark(head_size, rotary_dim, is_neox_style, device):
         cos_sin_cache = rope.cos_sin_cache.to(dtype=torch.float, device=device)
 
         positions = torch.randint(0, max_position, (batch_size, seq_len), device=device)
-        query = torch.randn(
-            (batch_size, seq_len, num_heads * head_size), dtype=dtype, device=device
-        )
+        query = torch.randn((batch_size, seq_len, num_heads * head_size), dtype=dtype, device=device)
         key = torch.randn_like(query)
 
         quantiles = [0.5, 0.2, 0.8]
@@ -78,9 +76,7 @@ def get_benchmark(head_size, rotary_dim, is_neox_style, device):
 
 
 if __name__ == "__main__":
-    parser = FlexibleArgumentParser(
-        description="Benchmark the rotary embedding kernels."
-    )
+    parser = FlexibleArgumentParser(description="Benchmark the rotary embedding kernels.")
     parser.add_argument("--is-neox-style", type=bool, default=True)
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--seq-len", type=int, default=512)
@@ -92,19 +88,13 @@ if __name__ == "__main__":
         default=128,
     )
     parser.add_argument("--rotary-dim", type=int, choices=[16, 32], default=32)
-    parser.add_argument(
-        "--dtype", type=str, choices=["bfloat16", "float"], default="float"
-    )
+    parser.add_argument("--dtype", type=str, choices=["bfloat16", "float"], default="float")
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument(
-        "--device", type=str, choices=["cuda:0", "cuda:1"], default="cuda:0"
-    )
+    parser.add_argument("--device", type=str, choices=["cuda:0", "cuda:1"], default="cuda:0")
     parser.add_argument("--save-path", type=str, default="./configs/rope/")
     args = parser.parse_args()
 
     # Get the benchmark function
-    benchmark = get_benchmark(
-        args.head_size, args.rotary_dim, args.is_neox_style, args.device
-    )
+    benchmark = get_benchmark(args.head_size, args.rotary_dim, args.is_neox_style, args.device)
     # Run performance benchmark
     benchmark.run(print_data=True, save_path=args.save_path)

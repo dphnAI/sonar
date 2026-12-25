@@ -11,7 +11,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 
-from tests.v1.kv_connector.unit.utils import transfer_kv
 from sonar.distributed import parallel_state
 from sonar.model_executor.layers.mamba import mamba_utils
 from sonar.model_executor.layers.mamba.abstract import MambaBase
@@ -20,6 +19,7 @@ from sonar.models.nemotron_shortcut.nvidia.gdp import (
     gdp_state_shape,
 )
 from sonar.v1.kv_cache_interface import MambaSpec
+from tests.v1.kv_connector.unit.utils import transfer_kv
 
 pytestmark = pytest.mark.cpu_test
 

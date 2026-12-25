@@ -140,9 +140,7 @@ class _Hsa:
 
     def signal(self) -> _Signal:
         s = _Signal()
-        if self.lib.hsa_amd_signal_create(
-            1, 0, None, _HSA_AMD_SIGNAL_AMD_GPU_ONLY, ctypes.byref(s)
-        ):
+        if self.lib.hsa_amd_signal_create(1, 0, None, _HSA_AMD_SIGNAL_AMD_GPU_ONLY, ctypes.byref(s)):
             raise RuntimeError("hsa_amd_signal_create failed")
         return s
 
@@ -158,10 +156,7 @@ class _Hsa:
 
     def wait_zero(self, signal: _Signal) -> None:
         while (
-            self.lib.hsa_signal_wait_scacquire(
-                signal, _HSA_SIGNAL_CONDITION_LT, 1, 1 << 40, _HSA_WAIT_STATE_ACTIVE
-            )
-            > 0
+            self.lib.hsa_signal_wait_scacquire(signal, _HSA_SIGNAL_CONDITION_LT, 1, 1 << 40, _HSA_WAIT_STATE_ACTIVE) > 0
         ):
             pass
 
@@ -245,9 +240,7 @@ class SdmaCopyEngines:
     def wait_flag(stream: torch.cuda.Stream, addr: int, at_least: int) -> None:
         mask = 0xFFFF_FFFF_FFFF_FFFF
         gte = _HIP_STREAM_WAIT_VALUE_GTE
-        if err := _hip().hipStreamWaitValue64(
-            stream.cuda_stream, addr, at_least, gte, mask
-        ):
+        if err := _hip().hipStreamWaitValue64(stream.cuda_stream, addr, at_least, gte, mask):
             raise RuntimeError(f"hipStreamWaitValue64 failed: {err}")
 
     @staticmethod
@@ -268,12 +261,8 @@ class SdmaCopyEngines:
         the step-number sources; `peer_pci`: the next stage's PCI address.
         The peer must be on this node (`cross_node` false)."""
         assert not cross_node, "PP SDMA copies need one node"
-        props = torch.cuda.get_device_properties(
-            torch.accelerator.current_device_index()
-        )
-        self.agent = _agent(
-            (props.pci_domain_id, props.pci_bus_id, props.pci_device_id)
-        )
+        props = torch.cuda.get_device_properties(torch.accelerator.current_device_index())
+        self.agent = _agent((props.pci_domain_id, props.pci_bus_id, props.pci_device_id))
         self.peer_agent = _agent(peer_pci)
         hsa = _hsa()
         free = hsa.free_engines(self.peer_agent, self.agent)
@@ -296,9 +285,7 @@ class SdmaCopyEngines:
             for _ in range(_RING)
         ]
 
-    def copy(
-        self, stream: torch.cuda.Stream, layout: dict, rows: dict, seq: int
-    ) -> None:
+    def copy(self, stream: torch.cuda.Stream, layout: dict, rows: dict, seq: int) -> None:
         """Queue, behind `stream`'s work, the copy of each key's first `rows`
         rows into the peer's receive region and the publish of `full = seq`,
         and make `stream` wait for them."""
@@ -347,9 +334,7 @@ class SdmaCopyEngines:
             (self.peer_full, self.peer_agent, sig.full),
             (self.sent, self.agent, sig.sent),
         ):
-            hsa.copy(
-                dst, agent, seq_source, self.agent, 8, after_data, done, _ENGINES[0]
-            )
+            hsa.copy(dst, agent, seq_source, self.agent, 8, after_data, done, _ENGINES[0])
 
         self.write_flag(stream, seq_source, seq)
         self.write_flag(stream, hsa.value_pointer(sig.dep), 0)

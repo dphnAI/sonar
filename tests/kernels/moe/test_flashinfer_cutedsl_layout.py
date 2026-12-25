@@ -47,9 +47,7 @@ def test_interleave_w13_up_gate_for_flashinfer_cutedsl_sm90():
     inter = 64
     gate = torch.arange(inter).reshape(1, inter, 1)
     up = gate + 100
-    out = interleave_w13_up_gate_for_flashinfer_cutedsl_sm90(
-        torch.cat([gate, up], dim=1)
-    )
+    out = interleave_w13_up_gate_for_flashinfer_cutedsl_sm90(torch.cat([gate, up], dim=1))
     expected = torch.cat([up[:, :32], gate[:, :32], up[:, 32:], gate[:, 32:]], dim=1)
     torch.testing.assert_close(out, expected)
     with pytest.raises(ValueError, match="multiple of 32"):

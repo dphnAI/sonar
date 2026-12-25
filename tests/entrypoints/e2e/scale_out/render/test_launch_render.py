@@ -14,8 +14,8 @@ from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from transformers import LlamaConfig, TokenizersBackend
 
-from tests.utils import RemoteLaunchRenderServer
 from sonar.multimodal.utils import encode_audio_url, encode_video_url
+from tests.utils import RemoteLaunchRenderServer
 
 pytestmark = pytest.mark.skip_rust_frontend("`sonar launch render` does not start the Rust frontend yet")
 

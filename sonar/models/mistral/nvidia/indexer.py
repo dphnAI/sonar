@@ -47,9 +47,7 @@ from sonar.v1.kv_cache_interface import (
 class MistralIndexerCache(nn.Module, AttentionLayerBase):
     """FP8 key cache of the DSA indexer (fp8 values + fp32 per-block scales)."""
 
-    def __init__(
-        self, head_dim: int, dtype: torch.dtype, prefix: str, cache_config: CacheConfig
-    ) -> None:
+    def __init__(self, head_dim: int, dtype: torch.dtype, prefix: str, cache_config: CacheConfig) -> None:
         super().__init__()
         self.kv_cache = torch.tensor([])
         self.head_dim = head_dim
@@ -124,11 +122,7 @@ class MistralIndexer(nn.Module):
             prefix=f"{prefix}.wk_weights_proj",
         )
         self.k_norm = LayerNorm(self.head_dim, eps=eps, dtype=torch.float32)
-        self.ssmax = (
-            SSMaxScaling(self.n_head, tp_sharded=False)
-            if config.indexer_ssmax_scaling
-            else None
-        )
+        self.ssmax = SSMaxScaling(self.n_head, tp_sharded=False) if config.indexer_ssmax_scaling else None
         self.fuse_q = self.ssmax is not None and fusion_enabled("indexer_q")
         self.fuse_k = fusion_enabled("indexer_k")
         self.fuse_q_norm = fusion_enabled("indexer_q_norm")
@@ -232,17 +226,13 @@ class MistralIndexer(nn.Module):
             if rotary_emb is not None:
                 k_pe = k[:, None, : self.rope_dim]
                 _, k_pe = rotary_emb(positions, torch.empty_like(k_pe), k_pe)
-                k = torch.cat(
-                    [k_pe.reshape(-1, self.rope_dim), k[:, self.rope_dim :]], -1
-                )
+                k = torch.cat([k_pe.reshape(-1, self.rope_dim), k[:, self.rope_dim :]], -1)
 
         if self.fuse_q:
             assert self.ssmax is not None
             # Same scale factors (and fp32 rounding) as the unfused paths.
             softmax_scale, head_scale = (
-                (self.weights_scale, 1.0)
-                if rotary_emb is None
-                else (self.head_dim**-0.5, self.n_head**-0.5)
+                (self.weights_scale, 1.0) if rotary_emb is None else (self.head_dim**-0.5, self.n_head**-0.5)
             )
             q_fp8, weights = fused_indexer_q_ssmax_rope_quant(
                 positions,

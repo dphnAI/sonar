@@ -1010,9 +1010,7 @@ class QuarkLinearMethod(LinearMethodBase, InputHadamardFusable):
 
     def fuse_input_hadamard(self, layer: torch.nn.Module, size: int) -> bool:
         scheme = layer.scheme
-        return isinstance(scheme, InputHadamardFusable) and (
-            scheme.fuse_input_hadamard(layer, size)
-        )
+        return isinstance(scheme, InputHadamardFusable) and (scheme.fuse_input_hadamard(layer, size))
 
 
 class QuarkKVCacheMethod(BaseKVCacheMethod):

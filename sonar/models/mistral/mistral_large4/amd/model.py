@@ -99,9 +99,7 @@ class MistralLarge4DecoderLayer(nn.Module):
             sliding_window=sliding_window,
             reduce_results=not self.defer_allreduce,
         )
-        self.post_attention_layernorm = RMSNorm(
-            config.hidden_size, eps=config.rms_norm_eps
-        )
+        self.post_attention_layernorm = RMSNorm(config.hidden_size, eps=config.rms_norm_eps)
         self.mlp: nn.Module
         if spec.is_moe:
             self.mlp = MistralMoE(
@@ -146,12 +144,8 @@ class MistralLarge4DecoderLayer(nn.Module):
         rotary_emb: MistralRotaryEmbedding,
     ) -> tuple[torch.Tensor, torch.Tensor]:
         """Run the layer on the outputs of `input_norm`."""
-        hidden_states = self.self_attn(
-            positions, hidden_states, log_positions, rotary_emb
-        )
-        hidden_states, residual = self.residual_norm(
-            self.post_attention_layernorm, hidden_states, residual
-        )
+        hidden_states = self.self_attn(positions, hidden_states, log_positions, rotary_emb)
+        hidden_states, residual = self.residual_norm(self.post_attention_layernorm, hidden_states, residual)
         return self.mlp(hidden_states), residual
 
 
@@ -160,16 +154,12 @@ class MistralLarge4Model(nn.Module, EagleModelMixin):
         super().__init__()
         # before any module allocates weights: an unsupported deployment that
         # asked for the specialized decode fails here, listing every reason
-        self.specialized_decode_config: DecodeConfig | None = specialized_decode_config(
-            sonar_config
-        )
+        self.specialized_decode_config: DecodeConfig | None = specialized_decode_config(sonar_config)
         self.specialized_decode: SpecializedDecode | None = None
         config = sonar_config.model_config.hf_config
         self.config = config
         self.layer_specs = get_layer_specs(config)
-        assert sonar_config.parallel_config.pipeline_parallel_size == 1, (
-            "Pipeline parallelism is not supported"
-        )
+        assert sonar_config.parallel_config.pipeline_parallel_size == 1, "Pipeline parallelism is not supported"
 
         self.embed_tokens = VocabParallelEmbedding(
             config.vocab_size, config.hidden_size, prefix=f"{prefix}.embed_tokens"
@@ -181,9 +171,7 @@ class MistralLarge4Model(nn.Module, EagleModelMixin):
         topk_indices_buffer = None
         index_group_builder = None
         if getattr(config, "index_topk", None) is not None:
-            topk_indices_buffer = torch.empty(
-                max_num_tokens, config.index_topk, dtype=torch.int32
-            )
+            topk_indices_buffer = torch.empty(max_num_tokens, config.index_topk, dtype=torch.int32)
             index_group_builder = SparseMLAIndexGroupBuilder(
                 topk_indices_buffer,
                 get_sparse_mla_index_group_max_rows(sonar_config),
@@ -216,9 +204,7 @@ class MistralLarge4Model(nn.Module, EagleModelMixin):
         )
 
         assert self.specialized_decode_config is not None
-        self.specialized_decode = SpecializedDecode.build(
-            self, self.specialized_decode_config, sonar_config
-        )
+        self.specialized_decode = SpecializedDecode.build(self, self.specialized_decode_config, sonar_config)
 
     def embed_input_ids(self, input_ids: torch.Tensor) -> torch.Tensor:
         return self.embed_tokens(input_ids)
@@ -262,12 +248,8 @@ class MistralLarge4Model(nn.Module, EagleModelMixin):
             if idx in self.aux_hidden_state_layers:
                 # Later residual norms may update the stream in place.
                 aux_hidden_states.append(residual.clone())
-            hidden_states, residual = layer(
-                positions, hidden_states, residual, log_positions, self.rotary_emb
-            )
-        hidden_states, residual = self.layers[-1].residual_norm(
-            self.norm, hidden_states, residual
-        )
+            hidden_states, residual = layer(positions, hidden_states, residual, log_positions, self.rotary_emb)
+        hidden_states, residual = self.layers[-1].residual_norm(self.norm, hidden_states, residual)
         if len(self.layers) in self.aux_hidden_state_layers:
             aux_hidden_states.append(residual.clone())
         if aux_hidden_states:
@@ -364,9 +346,7 @@ def _to_sonar_weight_name(name: str) -> str:
 def _map_quant_config_layers(quant_config: QuantizationConfig, prefix: str) -> None:
     quant_config.apply_sonar_mapper(
         WeightsMapper(
-            orig_to_new_regex={
-                re.compile(pattern): repl for pattern, repl in _QUANT_CONFIG_NAME_MAP
-            },
+            orig_to_new_regex={re.compile(pattern): repl for pattern, repl in _QUANT_CONFIG_NAME_MAP},
             orig_to_new_prefix={
                 "model.": f"{maybe_prefix(prefix, 'model')}.",
                 "lm_head": maybe_prefix(prefix, "lm_head"),
@@ -472,9 +452,7 @@ class MistralLarge4ForCausalLM(nn.Module, SupportsEagle3):
         self.config = config
         if sonar_config.quant_config is not None:
             _map_quant_config_layers(sonar_config.quant_config, prefix)
-        self.model = MistralLarge4Model(
-            sonar_config=sonar_config, prefix=maybe_prefix(prefix, "model")
-        )
+        self.model = MistralLarge4Model(sonar_config=sonar_config, prefix=maybe_prefix(prefix, "model"))
         self.lm_head = ParallelLMHead(
             config.vocab_size,
             config.hidden_size,

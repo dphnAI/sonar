@@ -15,11 +15,6 @@ from unittest.mock import patch
 import pytest
 import torch
 
-from tests.v1.attention.utils import (
-    BatchSpec,
-    create_common_attn_metadata,
-    create_sonar_config,
-)
 from sonar.config import set_current_sonar_config
 from sonar.forward_context import set_forward_context
 from sonar.model_executor.layers.mamba.gdn.olmo_gdn_linear_attn import (
@@ -39,6 +34,11 @@ from sonar.utils.torch_utils import set_default_torch_dtype
 from sonar.v1.attention.backends.gdn_attn import GDNAttentionMetadataBuilder
 from sonar.v1.attention.backends.utils import NULL_BLOCK_ID
 from sonar.v1.kv_cache_interface import MambaSpec
+from tests.v1.attention.utils import (
+    BatchSpec,
+    create_common_attn_metadata,
+    create_sonar_config,
+)
 
 pytestmark = pytest.mark.skipif(not current_platform.is_cuda(), reason="GDN layer kernels require CUDA")
 

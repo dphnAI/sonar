@@ -64,12 +64,7 @@ def _metadata(capacity, live, query_len, device="cpu"):
 def test_prims_ts_routes_by_cache_dtype_and_padded_batch_size(
     capacity, live, query_len, spec_tokens, kv_cache_dtype, expected
 ):
-    assert (
-        uses_prims_ts_attention(
-            _metadata(capacity, live, query_len), spec_tokens, kv_cache_dtype
-        )
-        == expected
-    )
+    assert uses_prims_ts_attention(_metadata(capacity, live, query_len), spec_tokens, kv_cache_dtype) == expected
 
 
 def _require_cuda():
@@ -85,9 +80,7 @@ def _reference(query, cache, table, owners, positions, *, ids):
     groups, page_size = cache.shape[1:3]
     heads = query.shape[1] // groups
     offsets = torch.arange(8, device=query.device)
-    for row, (owner, position) in enumerate(
-        zip(owners.cpu().tolist(), positions.cpu().tolist())
-    ):
+    for row, (owner, position) in enumerate(zip(owners.cpu().tolist(), positions.cpu().tolist())):
         if position < 0:
             continue
         for group in range(groups):
@@ -97,12 +90,8 @@ def _reference(query, cache, table, owners, positions, *, ids):
             pages = table[owner, tokens // page_size].long()
             content = cache[pages, group, tokens % page_size].float()
             q = query[row, group * heads : (group + 1) * heads].float()
-            probabilities = torch.softmax(
-                q @ content[:, :192].T * (1.25 / 192**0.5), -1
-            )
-            output[row, group * heads : (group + 1) * heads] = (
-                probabilities @ content[:, 192:] * 0.75
-            )
+            probabilities = torch.softmax(q @ content[:, :192].T * (1.25 / 192**0.5), -1)
+            output[row, group * heads : (group + 1) * heads] = probabilities @ content[:, 192:] * 0.75
     return output.to(torch.bfloat16)
 
 
@@ -112,9 +101,7 @@ def _inputs(dtype, context, query_lengths, kv_lengths):
     pages = len(query_lengths) * pages_per_request
     query = torch.randn((sum(query_lengths), heads, dim), device="cuda").to(dtype)
     cache = torch.randn((pages, groups, page_size, 2 * dim), device="cuda").to(dtype)
-    table = torch.randperm(pages, device="cuda", dtype=torch.int32).view(
-        len(query_lengths), pages_per_request
-    )
+    table = torch.randperm(pages, device="cuda", dtype=torch.int32).view(len(query_lengths), pages_per_request)
     owner_values: list[int] = []
     position_values: list[int] = []
     starts = [0]
@@ -130,9 +117,7 @@ def _inputs(dtype, context, query_lengths, kv_lengths):
 def _selected_reference(scores, positions, topk):
     current = positions // 8
     regions = torch.arange(scores.shape[-1], device=scores.device)
-    masked = scores.masked_fill(
-        regions[None, None] >= current[:, None, None], -torch.inf
-    )
+    masked = scores.masked_fill(regions[None, None] >= current[:, None, None], -torch.inf)
     ids = masked.topk(min(topk, scores.shape[-1]), dim=-1).indices
     return torch.where(ids < current[:, None, None], ids, -1)
 
@@ -165,9 +150,7 @@ def test_prims_ts_packed_prefill_matches_reference(dtype, context, topk):
         query_lengths = (1025, 1029)
     else:
         query_lengths = (257, 263)
-    query, cache, table, owners, positions, starts = _inputs(
-        dtype, context, query_lengths, (context, context - 13)
-    )
+    query, cache, table, owners, positions, starts = _inputs(dtype, context, query_lengths, (context, context - 13))
     regions = (context + 7) // 8
     adapter = Step5PrimsTSSparse(query.device, context, topk)
     plan = adapter.prepare_prefill_attention(
@@ -181,9 +164,7 @@ def test_prims_ts_packed_prefill_matches_reference(dtype, context, topk):
         request_offsets=starts,
         num_kv_groups=2,
     )
-    metadata = adapter.prefill_metadata(
-        owners, positions, regions, topk, out=plan.ids, history_only=True
-    )
+    metadata = adapter.prefill_metadata(owners, positions, regions, topk, out=plan.ids, history_only=True)
     output = torch.empty_like(query, dtype=torch.bfloat16)
     plan.bind(
         query,
@@ -232,9 +213,7 @@ def test_prims_ts_long_decode_and_mtp_replay(dtype, batch, query_len):
     context, topk, groups = 163840, 512, 2
     kv_lengths = [context - request * 13 for request in range(batch)]
     kv_lengths[-1] = 0
-    query, cache, table, owners, positions, _ = _inputs(
-        dtype, context, [query_len] * batch, kv_lengths
-    )
+    query, cache, table, owners, positions, _ = _inputs(dtype, context, [query_len] * batch, kv_lengths)
     tokens, heads, dim = query.shape
     scores = torch.randn(tokens, groups, context // 8, device="cuda")
     seq_lens = torch.tensor(kv_lengths, device="cuda", dtype=torch.int32)
@@ -297,9 +276,7 @@ def _swa_reference(query, cache, table, seq_lens, query_len, window):
     heads = query.shape[1] // groups
     for request, length in enumerate(seq_lens.tolist()):
         tokens = torch.arange(length, device=query.device)
-        content = cache[
-            table[request, tokens // page_size].long(), :, tokens % page_size
-        ]
+        content = cache[table[request, tokens // page_size].long(), :, tokens % page_size]
         for offset in range(query_len if length else 0):
             position = length - query_len + offset
             visible = (tokens <= position) & (tokens > position - window)
@@ -309,9 +286,7 @@ def _swa_reference(query, cache, table, seq_lens, query_len, window):
                 kv = content[:, group].float()
                 logits = q @ kv[:, :192].T * (1.25 / 192**0.5)
                 probabilities = torch.softmax(logits.masked_fill(~visible, -1e30), -1)
-                output[row, group * heads : (group + 1) * heads] = (
-                    probabilities @ kv[:, 192:] * 0.75
-                )
+                output[row, group * heads : (group + 1) * heads] = probabilities @ kv[:, 192:] * 0.75
     return output
 
 
@@ -322,9 +297,7 @@ def test_prims_ts_swa_verify_beyond_four_tokens_uses_decode_plan(dtype):
     _require_cuda()
     torch.manual_seed(31)
     capacity, live, query_len, context, window = 8, 7, 5, 2048, 512
-    query, cache, table, *_ = _inputs(
-        dtype, context, [query_len] * capacity, [context] * capacity
-    )
+    query, cache, table, *_ = _inputs(dtype, context, [query_len] * capacity, [context] * capacity)
     metadata = _metadata(capacity, live, query_len, device="cuda")
     metadata.block_table = table
     metadata.seq_lens = torch.tensor(
@@ -342,9 +315,7 @@ def test_prims_ts_swa_verify_beyond_four_tokens_uses_decode_plan(dtype):
     def check():
         # Padded requests stay unwritten; the headwise gate zeroes them.
         rows = live * query_len
-        expected = _swa_reference(
-            query, cache, table, metadata.seq_lens, query_len, window
-        )
+        expected = _swa_reference(query, cache, table, metadata.seq_lens, query_len, window)
         _assert_accuracy(output[:rows], expected[:rows], dtype)
 
     run()

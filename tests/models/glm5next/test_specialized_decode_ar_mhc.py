@@ -356,8 +356,8 @@ def _specialized_decode_stages(worker):
 @pytest.mark.parametrize("mtp", [False, True], ids=["decode", "mtp5-long"])
 def test_hopper_default_preserves_generation(sonar_runner, hopper_model_config, enable_pickle, mtp):
     """Exercise Hopper dispatch and graph replay through LLM.generate."""
-    from tests.models.utils import check_logprobs_close
     from sonar import SamplingParams
+    from tests.models.utils import check_logprobs_close
 
     sampling = SamplingParams(temperature=0, max_tokens=8, ignore_eos=True, logprobs=5, detokenize=False)
     # Exercise kpool remap beyond the point where it can select every pool.

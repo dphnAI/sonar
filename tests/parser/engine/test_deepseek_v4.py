@@ -324,14 +324,10 @@ class TestNonStringArgValueConversions:
         )
 
     @pytest.mark.parametrize("attr", [' string="false"', ""], ids=["false", "absent"])
-    def test_non_streaming_converts_few_times(
-        self, mock_tokenizer, mock_request, count_arg_conversions, attr
-    ):
+    def test_non_streaming_converts_few_times(self, mock_tokenizer, mock_request, count_arg_conversions, attr):
         text = self._html_call(attr)
 
-        _, _, tool_calls = DeepSeekV4Parser(mock_tokenizer).parse(
-            text, mock_request, enable_auto_tools=True
-        )
+        _, _, tool_calls = DeepSeekV4Parser(mock_tokenizer).parse(text, mock_request, enable_auto_tools=True)
 
         assert tool_calls is not None
         assert json.loads(tool_calls[0].arguments) == {
@@ -341,9 +337,7 @@ class TestNonStringArgValueConversions:
         assert len(count_arg_conversions) <= 5
 
     @pytest.mark.parametrize("attr", [' string="false"', ""], ids=["false", "absent"])
-    def test_streaming_matches_final_arguments(
-        self, mock_tokenizer, mock_request, count_arg_conversions, attr
-    ):
+    def test_streaming_matches_final_arguments(self, mock_tokenizer, mock_request, count_arg_conversions, attr):
         text = self._html_call(attr)
         chunks = [text[i : i + 16] for i in range(0, len(text), 16)]
 
@@ -356,31 +350,23 @@ class TestNonStringArgValueConversions:
         assert len(count_arg_conversions) <= 5
 
     @pytest.mark.parametrize("attr", [' string="false"', ""], ids=["false", "absent"])
-    def test_markup_only_parameter_non_streaming(
-        self, mock_tokenizer, mock_request, count_arg_conversions, attr
-    ):
+    def test_markup_only_parameter_non_streaming(self, mock_tokenizer, mock_request, count_arg_conversions, attr):
         text = self._html_call(attr, path_first=False)
 
-        _, _, tool_calls = DeepSeekV4Parser(mock_tokenizer).parse(
-            text, mock_request, enable_auto_tools=True
-        )
+        _, _, tool_calls = DeepSeekV4Parser(mock_tokenizer).parse(text, mock_request, enable_auto_tools=True)
 
         assert tool_calls is not None
         assert json.loads(tool_calls[0].arguments) == {"content": self._HTML_LINE * 200}
         assert len(count_arg_conversions) <= 5
 
     @pytest.mark.parametrize("attr", [' string="false"', ""], ids=["false", "absent"])
-    def test_markup_only_parameter_streaming(
-        self, mock_tokenizer, mock_request, count_arg_conversions, attr
-    ):
+    def test_markup_only_parameter_streaming(self, mock_tokenizer, mock_request, count_arg_conversions, attr):
         text = self._html_call(attr, path_first=False)
         chunks = [text[i : i + 16] for i in range(0, len(text), 16)]
 
         results = simulate_tool_streaming(DeepSeekV4Parser(mock_tokenizer), mock_request, chunks)
 
-        assert json.loads(collect_tool_arguments(results)) == {
-            "content": self._HTML_LINE * 200
-        }
+        assert json.loads(collect_tool_arguments(results)) == {"content": self._HTML_LINE * 200}
         assert len(count_arg_conversions) <= 5
 
 

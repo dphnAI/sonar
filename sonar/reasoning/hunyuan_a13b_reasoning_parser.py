@@ -93,15 +93,10 @@ class HunyuanA13BReasoningParser(ReasoningParser):
                 return False
         return False
 
-    def is_reasoning_end_streaming(
-        self, input_ids: Sequence[int], delta_ids: Iterable[int]
-    ) -> bool:
+    def is_reasoning_end_streaming(self, input_ids: Sequence[int], delta_ids: Iterable[int]) -> bool:
         end_ids = self.response_start_ids_fast
         tail = list(input_ids[-(len(list(delta_ids)) + len(end_ids) - 1) :])
-        return any(
-            tail[i : i + len(end_ids)] == end_ids
-            for i in range(len(tail) - len(end_ids) + 1)
-        )
+        return any(tail[i : i + len(end_ids)] == end_ids for i in range(len(tail) - len(end_ids) + 1))
 
     def extract_content_ids(self, input_ids: list[int]) -> list[int]:
         # for hunyuan streaming reason parsing, the stream parse

@@ -161,12 +161,8 @@ def test_copying_reshape_not_bypassed():
 
     x = torch.randn(4, 8)
     gm = make_fx(f, tracing_mode="fake", pre_dispatch=True)(x)
-    (reshape,) = gm.graph.find_nodes(
-        op="call_function", target=torch.ops.aten.reshape.default
-    )
-    (view,) = gm.graph.find_nodes(
-        op="call_function", target=torch.ops.aten.view.default
-    )
+    (reshape,) = gm.graph.find_nodes(op="call_function", target=torch.ops.aten.reshape.default)
+    (view,) = gm.graph.find_nodes(op="call_function", target=torch.ops.aten.view.default)
     # As in lowered graphs, read the mutated tensor via its producer node.
     view.update_arg(0, reshape)
     gm.recompile()

@@ -8,7 +8,6 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tests.v1.core.utils import full_layer, new_kv_cache_group
 from sonar.config import ModelConfig, SonarConfig
 from sonar.device_allocator.alloc_conf import expandable_segments_enabled
 from sonar.platforms import current_platform
@@ -29,6 +28,7 @@ from sonar.v1.worker.extensible_kv_cache import (
     pad_kv_cache_segments,
 )
 from sonar.v1.worker.utils import allocate_kv_cache
+from tests.v1.core.utils import full_layer, new_kv_cache_group
 
 DEVICE = torch.device(current_platform.device_type)
 requires_vmm_device = pytest.mark.skipif(

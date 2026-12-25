@@ -19,7 +19,6 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tests.v1.core.utils import new_kv_cache_group
 from sonar.platforms import current_platform
 from sonar.platforms.interface import DeviceCapability
 from sonar.v1.attention.backends.mla.flashmla_sparse import (
@@ -38,6 +37,7 @@ from sonar.v1.worker.utils import (
     allocate_kv_cache,
     prepare_kernel_block_sizes,
 )
+from tests.v1.core.utils import new_kv_cache_group
 
 SM90 = DeviceCapability(major=9, minor=0)
 SM100 = DeviceCapability(major=10, minor=0)

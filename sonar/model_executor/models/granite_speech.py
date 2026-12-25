@@ -33,7 +33,7 @@ import torch.nn.functional as F
 from torch import nn
 from transformers import BatchFeature, PreTrainedConfig
 
-from sonar.config import CacheConfig, ModelConfig, SpeechToTextConfig, SonarConfig
+from sonar.config import CacheConfig, ModelConfig, SonarConfig, SpeechToTextConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.inputs import MultiModalDataDict, PromptType, TokensPrompt

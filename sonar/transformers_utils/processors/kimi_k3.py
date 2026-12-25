@@ -27,9 +27,7 @@ def encode_k3_text_prompt(
         if i > 0:
             token_ids += placeholder_ids
         if segment:
-            token_ids += tokenizer.encode(
-                segment, add_special_tokens=add_special_tokens
-            )
+            token_ids += tokenizer.encode(segment, add_special_tokens=add_special_tokens)
     return token_ids
 
 
@@ -69,9 +67,7 @@ class KimiK3Processor(ProcessorMixin):
         if images is not None:
             if not isinstance(images, list):
                 images = [images]
-            medias: list[dict[str, Any]] = [
-                {"type": "image", "image": image} for image in images
-            ]
+            medias: list[dict[str, Any]] = [{"type": "image", "image": image} for image in images]
             mm_inputs = self.image_processor.preprocess(
                 medias,
                 return_tensors=return_tensors,

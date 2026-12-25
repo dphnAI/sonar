@@ -12,10 +12,6 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
-use tokio::net::UnixStream;
-use tokio::sync::watch;
-use tokio_util::sync::CancellationToken;
 use sonar_chat::{ChatTemplateContentFormatOption, ParserSelection, RendererSelection};
 use sonar_engine_core_client::protocol::structured_outputs::StructuredOutputBackend;
 use sonar_engine_core_client::test_utils::{IpcNamespace, spawn_mock_engine_task};
@@ -25,6 +21,10 @@ use sonar_llm::{
 };
 use sonar_metrics::METRICS;
 use sonar_mm_cache::{MmCacheConfig, MmProcessorShmCache};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::UnixStream;
+use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 use crate::config::{
     AccessLogConfig, ApiServerOptions, CoordinatorMode, CorsConfig, EngineCoreConfig,

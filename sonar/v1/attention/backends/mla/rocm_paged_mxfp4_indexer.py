@@ -437,12 +437,8 @@ class RocmMxfp4IndexerMetadataBuilder(DeepseekV32IndexerMetadataBuilder):
             request_offset,
         )
 
-    def should_build_custom_decode_rows(
-        self, common_attn_metadata: CommonAttentionMetadata
-    ) -> bool:
-        return (
-            not self.supports_varlen and common_attn_metadata.dcp_local_seq_lens is None
-        )
+    def should_build_custom_decode_rows(self, common_attn_metadata: CommonAttentionMetadata) -> bool:
+        return not self.supports_varlen and common_attn_metadata.dcp_local_seq_lens is None
 
     def _build_decode_rows(
         self,
@@ -487,9 +483,7 @@ class RocmMxfp4IndexerMetadataBuilder(DeepseekV32IndexerMetadataBuilder):
         fused = base.decode is not None and self.should_build_custom_decode_rows(cm)
         context_lens = self.context_lens_buffer[: cm.num_reqs]
         if not fused:
-            torch.floor_divide(
-                cm.seq_lens[: cm.num_reqs], self.compress_ratio, out=context_lens
-            )
+            torch.floor_divide(cm.seq_lens[: cm.num_reqs], self.compress_ratio, out=context_lens)
         if base.decode is not None:
             lengths = base.decode.seq_lens.view(-1)
             metadata.decode_step_row_lens = lengths

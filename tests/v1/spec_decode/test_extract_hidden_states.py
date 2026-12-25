@@ -83,9 +83,7 @@ def test_extract_hidden_states_config_preserves_vlm_text_config():
     assert json_str["text_config"]["num_attention_heads"] == (text_config.num_attention_heads)
 
 
-@pytest.mark.parametrize(
-    "text_config_key", ["text_config", "decoder", "generator", "text_encoder"]
-)
+@pytest.mark.parametrize("text_config_key", ["text_config", "decoder", "generator", "text_encoder"])
 def test_extract_hidden_states_speculative_config_vlm(text_config_key):
     """Build the extraction draft with the target's original nested config."""
     nested_text_config = LlamaConfig(
@@ -123,9 +121,7 @@ def test_extract_hidden_states_speculative_config_vlm(text_config_key):
     assert draft is not None
     assert draft.hf_text_config is target_model_config.hf_config.get_text_config()
     serialized = draft.hf_config.to_dict()
-    assert serialized[text_config_key]["num_attention_heads"] == (
-        nested_text_config.num_attention_heads
-    )
+    assert serialized[text_config_key]["num_attention_heads"] == (nested_text_config.num_attention_heads)
     if text_config_key != "text_config":
         assert "text_config" not in serialized
 

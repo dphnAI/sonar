@@ -119,16 +119,11 @@ def _kpool_softmax_rotate_write_cache_kernel(
     max_score = tl.full((BLOCK_D,), -float("inf"), tl.float32)
     for slot in tl.static_range(0, POOL_SIZE):
         score = tl.load(
-            slot_score_ptr
-            + row * slot_score_stride_0
-            + slot * slot_score_stride_1
-            + offs,
+            slot_score_ptr + row * slot_score_stride_0 + slot * slot_score_stride_1 + offs,
             mask=mask,
             other=0.0,
         ).to(tl.float32)
-        score += tl.load(ape_ptr + slot * ape_stride_0 + offs, mask=mask, other=0.0).to(
-            tl.float32
-        )
+        score += tl.load(ape_ptr + slot * ape_stride_0 + offs, mask=mask, other=0.0).to(tl.float32)
         max_score = tl.maximum(max_score, score)
 
     # --- Pass 2: softmax-weighted sum of K ---
@@ -136,16 +131,11 @@ def _kpool_softmax_rotate_write_cache_kernel(
     denom = tl.full((BLOCK_D,), 0.0, tl.float32)
     for slot in tl.static_range(0, POOL_SIZE):
         score = tl.load(
-            slot_score_ptr
-            + row * slot_score_stride_0
-            + slot * slot_score_stride_1
-            + offs,
+            slot_score_ptr + row * slot_score_stride_0 + slot * slot_score_stride_1 + offs,
             mask=mask,
             other=0.0,
         ).to(tl.float32)
-        score += tl.load(ape_ptr + slot * ape_stride_0 + offs, mask=mask, other=0.0).to(
-            tl.float32
-        )
+        score += tl.load(ape_ptr + slot * ape_stride_0 + offs, mask=mask, other=0.0).to(tl.float32)
         prob = tl.exp(score - max_score)
         denom += prob
         k = tl.load(
@@ -183,9 +173,7 @@ def _kpool_softmax_rotate_write_cache_kernel(
             PRESHUFFLE,
         )
         out_s_offset = (
-            loc_page_index * BUF_NUMEL_PER_PAGE // 4
-            + S_OFFSET_NBYTES_IN_PAGE // 4
-            + loc_token_offset_in_page
+            loc_page_index * BUF_NUMEL_PER_PAGE // 4 + S_OFFSET_NBYTES_IN_PAGE // 4 + loc_token_offset_in_page
         )
         tl.store(buf_fp8_ptr + out_k_offsets, quantized, mask=mask)
         tl.store(buf_fp32_ptr + out_s_offset, scale, mask=do_write)
@@ -199,9 +187,7 @@ def _kpool_softmax_rotate_write_cache_kernel(
         tl.store(compressed_scale_ptr + row, scale)
 
 
-def _kpool_compress_warmup_inputs(
-    *, k_cache, pool_size: int, head_dim: int, round_scale: bool
-) -> dict[str, Any]:
+def _kpool_compress_warmup_inputs(*, k_cache, pool_size: int, head_dim: int, round_scale: bool) -> dict[str, Any]:
     kv_cache = k_cache.kv_cache
     page_size = kv_cache.shape[1]
     buf_numel_per_page = kv_cache.stride(0)
@@ -213,9 +199,7 @@ def _kpool_compress_warmup_inputs(
         buf_fp8_ptr=buf_fp8,
         buf_fp32_ptr=buf_fp32,
         slot_k_ptr=TritonWarmupTensor(torch.bfloat16, shape=(1, pool_size, head_dim)),
-        slot_score_ptr=TritonWarmupTensor(
-            torch.bfloat16, shape=(1, pool_size, head_dim)
-        ),
+        slot_score_ptr=TritonWarmupTensor(torch.bfloat16, shape=(1, pool_size, head_dim)),
         ape_ptr=TritonWarmupTensor(torch.float32, shape=(pool_size, head_dim)),
         loc_ptr=TritonWarmupTensor(torch.int64),
         write_mask_ptr=TritonWarmupTensor(torch.bool),
@@ -351,9 +335,7 @@ def kpool_compress_and_write_cache(
             dtype=FP8_DTYPE,
             device=slot_k.device,
         )
-        compressed_scale = torch.empty(
-            (slot_k.shape[0],), dtype=torch.float32, device=slot_k.device
-        )
+        compressed_scale = torch.empty((slot_k.shape[0],), dtype=torch.float32, device=slot_k.device)
     else:
         compressed_k = buf_fp8
         compressed_scale = buf_fp32
@@ -421,9 +403,7 @@ def _kpool_tail_seed_kernel(
     # Never store outside the tail cache, whatever the slot mapping holds.
     if blk >= num_tail_blocks:
         return
-    ahead = tl.load(tslot_ptr + i + KPOOL, mask=i + KPOOL < n_tokens, other=-1).to(
-        tl.int64
-    )
+    ahead = tl.load(tslot_ptr + i + KPOOL, mask=i + KPOOL < n_tokens, other=-1).to(tl.int64)
     # Match the torch semantics exactly: a negative ahead slot floors to a
     # block id that differs from every real block -> token is in the tail.
     # Only divide non-negative slots (Triton int div truncates, torch floors).
@@ -436,14 +416,10 @@ def _kpool_tail_seed_kernel(
     k = tl.load(key_ptr + i * HEAD_DIM + offs, mask=m)
     s = tl.load(score_ptr + i * HEAD_DIM + offs, mask=m)
     tl.store(tail_ptr + base + offs, k, mask=m)
-    tl.store(
-        tail_ptr + block_base + KPOOL_HEAD + (t % RING) * HEAD_DIM + offs, s, mask=m
-    )
+    tl.store(tail_ptr + block_base + KPOOL_HEAD + (t % RING) * HEAD_DIM + offs, s, mask=m)
 
 
-def _kpool_tail_seed_warmup_inputs(
-    *, tail_cache, kpool: int, head_dim: int
-) -> dict[str, Any]:
+def _kpool_tail_seed_warmup_inputs(*, tail_cache, kpool: int, head_dim: int) -> dict[str, Any]:
     tail_kv_cache = tail_cache.kv_cache
     tail_block_elems = tail_kv_cache.stride(0)
     kpool_head = tail_kv_cache.stride(1)
@@ -453,9 +429,7 @@ def _kpool_tail_seed_warmup_inputs(
         key_ptr=TritonWarmupTensor(torch.bfloat16),
         score_ptr=TritonWarmupTensor(torch.bfloat16),
         tslot_ptr=TritonWarmupTensor(torch.int64),
-        tail_ptr=TritonWarmupTensor(
-            torch.bfloat16, ptr_range_bytes=tail_ptr_range_bytes
-        ),
+        tail_ptr=TritonWarmupTensor(torch.bfloat16, ptr_range_bytes=tail_ptr_range_bytes),
         n_tokens=1,
         num_tail_blocks=tail_kv_cache.shape[0],
         tail_block_elems=tail_block_elems,
@@ -678,9 +652,7 @@ def _kpool_decode_update_batched_kernel(
                 PRESHUFFLE,
             )
             out_s_offset = (
-                loc_page_index * BUF_NUMEL_PER_PAGE // 4
-                + S_OFFSET_NBYTES_IN_PAGE // 4
-                + loc_token_offset_in_page
+                loc_page_index * BUF_NUMEL_PER_PAGE // 4 + S_OFFSET_NBYTES_IN_PAGE // 4 + loc_token_offset_in_page
             )
             tl.store(buf_fp8_ptr + out_k_offsets, quantized, mask=dim_mask)
             tl.store(buf_fp32_ptr + out_s_offset, scale)
@@ -838,11 +810,7 @@ def expand_pools_to_tokens(
     offsets = torch.arange(pool_size, device=device, dtype=torch.int64)
     token_ids = group_ids.to(torch.int64).unsqueeze(-1) * pool_size + offsets
     token_ids = token_ids.reshape(group_ids.shape[0], topk)
-    valid = (
-        group_valid.unsqueeze(-1)
-        .expand(-1, -1, pool_size)
-        .reshape(group_ids.shape[0], topk)
-    )
+    valid = group_valid.unsqueeze(-1).expand(-1, -1, pool_size).reshape(group_ids.shape[0], topk)
 
     if page_table is not None:
         assert page_table.ndim == 2
@@ -882,9 +850,7 @@ def append_tail_to_topk(
 
     rows, n_cols = topk_result.shape
     out_cols = n_cols + tail_pool
-    out = torch.empty(
-        (rows, out_cols), dtype=topk_result.dtype, device=topk_result.device
-    )
+    out = torch.empty((rows, out_cols), dtype=topk_result.dtype, device=topk_result.device)
 
     # tail tokens: [pool_len*pool_size, seq_len) for each row.
     pool_len = pool_lens.to(torch.int32)
@@ -904,9 +870,7 @@ def append_tail_to_topk(
     # query inherit row 0's history (empty for the first token) and lose all its
     # selected tokens — only the per-row tail would survive. This only manifests
     # for multi-row sparse PREFILL (decode has 1 row, so it reads its own row 0).
-    safe_hist = torch.minimum(cols, torch.full_like(cols, n_cols - 1)).expand(
-        rows, out_cols
-    )
+    safe_hist = torch.minimum(cols, torch.full_like(cols, n_cols - 1)).expand(rows, out_cols)
     history_val = torch.gather(topk_result, 1, safe_hist)
 
     tail_raw = tail_start[:, None] + tail_off
@@ -915,9 +879,7 @@ def append_tail_to_topk(
         safe_tail = tail_raw.clamp(min=0, max=page_table.shape[1] - 1)
         tail_val = torch.gather(page_table, 1, safe_tail).to(torch.int32)
     elif topk_offsets is not None:
-        tail_val = (tail_raw + topk_offsets.to(torch.int64).unsqueeze(1)).to(
-            torch.int32
-        )
+        tail_val = (tail_raw + topk_offsets.to(torch.int64).unsqueeze(1)).to(torch.int32)
 
     out = torch.where(is_history, history_val, -1)
     out = torch.where(is_tail, tail_val, out)

@@ -85,9 +85,7 @@ DEFAULT_MOSS_TRANSCRIBE_DIARIZE_PROMPT = (
 # Appended to the prompt to bias decoding, per the model card's hotword recipe.
 MOSS_HOTWORDS_HINT = "热词提示："
 
-_MOSS_DIARIZED_TOKEN_RE = re.compile(
-    r"\[(?:(?P<timestamp>[0-9.]{1,32})|(?P<speaker>S[0-9]{1,15}))\]"
-)
+_MOSS_DIARIZED_TOKEN_RE = re.compile(r"\[(?:(?P<timestamp>[0-9.]{1,32})|(?P<speaker>S[0-9]{1,15}))\]")
 _MOSS_DIARIZED_WHITESPACE_RE = re.compile(r"\s*")
 _MOSS_DIARIZED_END_RE = re.compile(r"\[(?P<end>[0-9.]{1,32})\]\s*\Z")
 
@@ -96,9 +94,7 @@ class MossStreamingDiarizedParser(StreamingDiarizedTranscriptParser):
     """Parses `[start][Sxx]text[end]` output, sending each segment once the
     next segment's header has arrived."""
 
-    def __init__(
-        self, model_cls: type[SupportsTranscription], model_config: ModelConfig
-    ) -> None:
+    def __init__(self, model_cls: type[SupportsTranscription], model_config: ModelConfig) -> None:
         super().__init__(model_cls, model_config)
         self._tail = ""
         self._header: tuple[float, str] | None = None
@@ -136,14 +132,10 @@ class MossStreamingDiarizedParser(StreamingDiarizedTranscriptParser):
             raise ValueError("Model output did not contain a valid diarized transcript")
         if segment_text := body[: end_match.start()].strip():
             self._emitted_segment = True
-            return DiarizedTranscriptionSegment(
-                start=start, end=end, speaker=speaker, text=segment_text
-            )
+            return DiarizedTranscriptionSegment(start=start, end=end, speaker=speaker, text=segment_text)
         return None
 
-    def process_delta(
-        self, text_delta: str, finished: bool
-    ) -> Iterator[DiarizedTranscriptionSegment]:
+    def process_delta(self, text_delta: str, finished: bool) -> Iterator[DiarizedTranscriptionSegment]:
         text = self._tail + text_delta
         self._tail = ""
         pos = 0
@@ -185,9 +177,7 @@ class MossStreamingDiarizedParser(StreamingDiarizedTranscriptParser):
             if segment is not None:
                 yield segment
             if not self._emitted_segment:
-                raise ValueError(
-                    "Model output did not contain a valid diarized transcript"
-                )
+                raise ValueError("Model output did not contain a valid diarized transcript")
 
 
 class MossTranscribeDiarizeAudioInputs(TensorSchema):
@@ -440,9 +430,7 @@ def _mtd_field_config(
                 keep_on_cpu=True,
             ),
             audio_chunk_counts=MultiModalFieldConfig.batched("audio", keep_on_cpu=True),
-            audio_token_lengths=MultiModalFieldConfig.batched(
-                "audio", keep_on_cpu=True
-            ),
+            audio_token_lengths=MultiModalFieldConfig.batched("audio", keep_on_cpu=True),
         )
     return fields
 

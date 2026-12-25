@@ -696,9 +696,9 @@ def test_flashinfer_nvfp4_kv_cache_update(default_sonar_config, layout):
 def test_nvfp4_spec_tp_slicing(p_tp, d_tp, p_hnd, d_hnd):
     """NVFP4 blocks store each side's data before its scales, so a
     heterogeneous-TP transfer must move four ranges per KV head."""
-    from tests.v1.kv_connector.unit.utils import transfer_kv
     from sonar.v1.attention.backends.flashinfer import FlashInferBackend
     from sonar.v1.kv_cache_interface import AttentionSpec, KVQuantMode
+    from tests.v1.kv_connector.unit.utils import transfer_kv
 
     # Head size 32 packs into 16 data bytes + 2 scale bytes per token.
     num_heads, num_blocks, block_size, data, scale = 2, 3, 4, 16, 2

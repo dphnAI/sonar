@@ -301,7 +301,7 @@ def b12x_warmup_token_counts(
     return tuple(sorted(counts))
 
 
-def b12x_plan_capacity(sonar_config: "SonarConfig") -> tuple[int, tuple[int, ...]]:
+def b12x_plan_capacity(sonar_config: SonarConfig) -> tuple[int, tuple[int, ...]]:
     """Return the largest row count the scheduler can send to a linear and the
     CUDA graph capture sizes below it. Planning these at load time keeps b12x
     from preparing an undeclared row count on first use after CUDA graph
@@ -319,7 +319,7 @@ def b12x_plan_capacity(sonar_config: "SonarConfig") -> tuple[int, tuple[int, ...
 
 def plan_b12x_blockscaled(
     api: ModuleType,
-    sonar_config: "SonarConfig",
+    sonar_config: SonarConfig,
     query_fields: dict[str, Any],
     **plan_kwargs: Any,
 ) -> tuple[Any, Any]:

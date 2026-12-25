@@ -43,9 +43,7 @@ class Qwen2RewardBaseModel(nn.Module, SupportsLoRA, SupportsPP):
         self.config = config
 
         self.quant_config = quant_config
-        self.model = Qwen3Model(
-            sonar_config=sonar_config, prefix=maybe_prefix(prefix, "model")
-        )
+        self.model = Qwen3Model(sonar_config=sonar_config, prefix=maybe_prefix(prefix, "model"))
         self.head_dtype = sonar_config.model_config.head_dtype
 
         self.score = nn.Sequential(

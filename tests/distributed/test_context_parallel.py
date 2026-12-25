@@ -23,14 +23,6 @@ import pytest
 import torch
 
 import sonar.envs as envs
-from tests.models.utils import TokensTextLogprobs, check_logprobs_close
-from tests.utils import (
-    RemoteOpenAIServer,
-    create_new_process_for_each_test,
-    large_gpu_mark,
-    multi_gpu_marks,
-    multi_gpu_test,
-)
 from sonar import SamplingParams, TextPrompt, TokensPrompt
 from sonar.config import ECTransferConfig, KVTransferConfig
 from sonar.config.model import RunnerOption
@@ -40,6 +32,14 @@ from sonar.platforms import current_platform
 from sonar.utils.flashinfer import has_flashinfer_dcp_a2a_lse_reduce
 from sonar.v1.metrics.reader import Counter, Gauge
 from sonar.v1.simple_kv_offload.metrics import MetricName
+from tests.models.utils import TokensTextLogprobs, check_logprobs_close
+from tests.utils import (
+    RemoteOpenAIServer,
+    create_new_process_for_each_test,
+    large_gpu_mark,
+    multi_gpu_marks,
+    multi_gpu_test,
+)
 
 from ..models.registry import HF_EXAMPLE_MODELS
 

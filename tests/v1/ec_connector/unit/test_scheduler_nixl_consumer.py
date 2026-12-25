@@ -8,8 +8,6 @@ import pytest
 import torch
 
 import sonar.distributed.ec_transfer.ec_connector.cpu.scheduler as sched_mod
-from tests.v1.core.utils import create_requests, create_scheduler, mock_kv
-from tests.v1.ec_connector.unit.utils import create_ec_sonar_config
 from sonar.config import LoRAConfig, MultiModalConfig
 from sonar.config.ec_transfer import ECTransferConfig
 from sonar.distributed.ec_transfer.ec_connector.cpu.common import (
@@ -34,6 +32,8 @@ from sonar.multimodal.inputs import (
 from sonar.v1.core.encoder_cache_manager import EncoderCacheManager
 from sonar.v1.outputs import ECConnectorOutput
 from sonar.v1.request import RequestStatus
+from tests.v1.core.utils import create_requests, create_scheduler, mock_kv
+from tests.v1.ec_connector.unit.utils import create_ec_sonar_config
 
 
 def _create_ec_scheduler(monkeypatch, session, **kwargs):

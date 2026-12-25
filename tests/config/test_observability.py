@@ -74,8 +74,6 @@ def test_otlp_traces_endpoint_requires_opentelemetry():
         "from sonar.config.observability import ObservabilityConfig\n"
         "ObservabilityConfig(otlp_traces_endpoint='http://localhost:4317')\n"
     )
-    result = subprocess.run(
-        [sys.executable, "-c", code], capture_output=True, text=True, timeout=120
-    )
+    result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, timeout=120)
     assert result.returncode != 0, result.stdout + result.stderr
     assert "OpenTelemetry is not available" in result.stderr, result.stderr

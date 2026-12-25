@@ -20,7 +20,6 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tests.v1.ec_connector.unit.utils import create_ec_sonar_config
 from sonar import SamplingParams
 from sonar.distributed.ec_transfer.ec_connector.mooncake import (
     config as config_mod,
@@ -44,6 +43,7 @@ from sonar.utils.network_utils import get_open_port
 from sonar.v1.core.sched.output import SchedulerOutput
 from sonar.v1.outputs import ECConnectorOutput
 from sonar.v1.request import Request
+from tests.v1.ec_connector.unit.utils import create_ec_sonar_config
 
 pytestmark = pytest.mark.cpu_test
 

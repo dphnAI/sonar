@@ -93,9 +93,7 @@ def _load_dense_weights(linear: nn.Linear, folder: str, model_config: "ModelConf
     from sonar.model_executor.model_loader.weight_utils import default_weight_loader
 
     for filename in ["model.safetensors", "pytorch_model.bin"]:
-        file_path = get_sentence_transformers_module_file(
-            model_config.model, folder, filename
-        )
+        file_path = get_sentence_transformers_module_file(model_config.model, folder, filename)
 
         try:
             file_bytes = get_hf_file_bytes(file_path, model_config.model, model_config.revision)

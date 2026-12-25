@@ -7,12 +7,12 @@ from typing import Any
 
 import torch
 
-from tests.v1.spec_decode.utils import fake_speculative_config
 from sonar.config import CompilationConfig, CompilationMode
 from sonar.model_executor.warmup.jit_warmup import JitWarmupRegistry
 from sonar.v1.outputs import EMPTY_MODEL_RUNNER_OUTPUT
 from sonar.v1.worker.gpu import eplb_utils as eplb
 from sonar.v1.worker.gpu import model_runner as mrv2
+from tests.v1.spec_decode.utils import fake_speculative_config
 
 
 class FakeMemoryProfiler:

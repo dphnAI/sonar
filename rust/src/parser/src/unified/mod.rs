@@ -28,9 +28,9 @@ pub use inkling::InklingUnifiedParser;
 pub use kimi_k3::KimiK3UnifiedParser;
 pub use muse::MuseUnifiedParser;
 use serde::{Deserialize, Serialize};
+use sonar_tokenizer::{DecodedText, DynTokenizer};
 use thiserror::Error;
 use thiserror_ext::Macro;
-use sonar_tokenizer::{DecodedText, DynTokenizer};
 
 use crate::output_grammar::{self, BuiltOutputGrammar, OutputGrammarContext, ToolStrictLevel};
 use crate::reasoning::ReasoningError;

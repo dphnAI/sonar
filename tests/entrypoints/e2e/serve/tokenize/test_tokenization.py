@@ -6,8 +6,8 @@ import pytest_asyncio
 import requests
 
 import sonar.envs as envs
-from tests.utils import RemoteOpenAIServer
 from sonar.tokenizers import get_tokenizer
+from tests.utils import RemoteOpenAIServer
 
 # any model with a chat template should work here
 MODEL_NAME = "HuggingFaceTB/SmolLM2-135M-Instruct"

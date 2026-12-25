@@ -11,12 +11,6 @@ import numpy as np
 import pytest
 from prometheus_client import REGISTRY, Counter, Gauge, Histogram
 
-from tests.v1.kv_connector.unit.test_mooncake_connector import (
-    FakeMooncakeWrapper,
-    _attach_test_worker_config,
-    _make_test_kv_cache_config,
-    mooncake_register_worker,
-)
 from sonar.config import KVTransferConfig
 from sonar.distributed.kv_transfer.kv_connector.v1.metrics import KVConnectorProm
 from sonar.distributed.kv_transfer.kv_connector.v1.mooncake.mooncake_connector import (
@@ -29,6 +23,12 @@ from sonar.distributed.kv_transfer.kv_connector.v1.mooncake.stats import (
     MooncakePromMetrics,
 )
 from sonar.v1.metrics.prometheus import unregister_sonar_metrics
+from tests.v1.kv_connector.unit.test_mooncake_connector import (
+    FakeMooncakeWrapper,
+    _attach_test_worker_config,
+    _make_test_kv_cache_config,
+    mooncake_register_worker,
+)
 
 
 def test_is_empty_on_fresh_stats():

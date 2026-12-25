@@ -4,7 +4,6 @@
 import pytest
 import torch
 
-from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar.config import ModelConfig, SonarConfig, set_current_sonar_config
 from sonar.model_executor.layers.quantization.modelopt import (
     ModelOptMixedPrecisionConfig,
@@ -18,6 +17,7 @@ from sonar.model_executor.layers.vocab_parallel_embedding import (
 )
 from sonar.model_executor.utils import weights_already_processed
 from sonar.utils.torch_utils import set_default_torch_dtype
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 
 def _mixed_precision_config() -> ModelOptMixedPrecisionConfig:

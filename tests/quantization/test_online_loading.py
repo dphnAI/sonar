@@ -22,9 +22,7 @@ class _Experts(torch.nn.Module):
         self.loaded: dict[tuple[str, str, int], torch.Tensor] = {}
         for p in ("w13_", "w2_"):
             for n in ("weight", "weight_scale", "weight_scale_2"):
-                param = torch.nn.Parameter(
-                    torch.empty(0, device=current_platform.device_type), False
-                )
+                param = torch.nn.Parameter(torch.empty(0, device=current_platform.device_type), False)
                 param.weight_loader = self._load
                 self.register_parameter(p + n, param)
         self.method = SimpleNamespace(process_weights_after_loading=lambda _: None)
@@ -111,7 +109,6 @@ def test_fp8_per_channel_checkpoint_method_uses_channel_key(
     default_sonar_config,
 ) -> None:
     """Direct reload of fp8_per_channel must pass kFp8StaticChannelSym to ModelOpt."""
-    from tests.single_rank_group import SingleRankGroup, override_parallel_groups
     from sonar.config import ModelConfig
     from sonar.config.quantization import QuantSpec
     from sonar.model_executor.layers.linear import ReplicatedLinear
@@ -122,6 +119,7 @@ def test_fp8_per_channel_checkpoint_method_uses_channel_key(
     )
     from sonar.platforms import current_platform
     from sonar.utils.torch_utils import set_default_torch_dtype
+    from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
     default_sonar_config.model_config = ModelConfig(dtype="bfloat16")
     spec = QuantSpec(weight=kFp8StaticChannelSym, activation=kFp8DynamicTokenSym)

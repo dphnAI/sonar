@@ -10,14 +10,6 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 
-from tests.models.qwen4_exp.test_ple import (
-    _ConvBatchCase,
-    _make_conv_case,
-    _make_conv_metadata,
-    _ngram_hash_params,
-    _reference_ngram_ids,
-    _short_conv_dilated_dispatch_pytorch,
-)
 from sonar import _cpu_ops as cpu_ops
 from sonar.model_executor.layers.mamba.checkpoint import (
     MambaPrefillCheckpointMetadata,
@@ -51,6 +43,14 @@ from sonar.triton_utils import HAS_TRITON
 from sonar.v1.attention.backend import CommonAttentionMetadata
 from sonar.v1.attention.backends.gdn_attn import GDNAttentionMetadata
 from sonar.v1.attention.backends.utils import NULL_BLOCK_ID
+from tests.models.qwen4_exp.test_ple import (
+    _ConvBatchCase,
+    _make_conv_case,
+    _make_conv_metadata,
+    _ngram_hash_params,
+    _reference_ngram_ids,
+    _short_conv_dilated_dispatch_pytorch,
+)
 
 if current_platform.is_cpu() and torch.cpu._is_amx_tile_supported():
     torch.cpu._init_amx()

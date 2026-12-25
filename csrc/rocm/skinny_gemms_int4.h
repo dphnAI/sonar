@@ -21,7 +21,7 @@
 #include <cstdint>
 #include <optional>
 
-#define SONAR_SKINNY_INT4_SIG                                            \
+#define SONAR_SKINNY_INT4_SIG                                           \
   const torch::stable::Tensor &in_a, const torch::stable::Tensor &in_b, \
       const torch::stable::Tensor &in_scale,                            \
       const std::optional<torch::stable::Tensor>&in_zero_points,        \
@@ -29,7 +29,7 @@
       const int64_t CuCount, const int64_t group_size
 
 // The fused MoE variant; its N is block_size_m.
-#define SONAR_MOE_SKINNY_INT4_SIG                                     \
+#define SONAR_MOE_SKINNY_INT4_SIG                                    \
   const torch::stable::Tensor &a, const torch::stable::Tensor &w,    \
       const torch::stable::Tensor &scales, torch::stable::Tensor &c, \
       const torch::stable::Tensor &expert_ids,                       \
@@ -39,16 +39,17 @@
 // One instantiation per supported N_in and kernel family; EXT is `extern` to
 // name an instantiation that another unit provides, and empty in the unit that
 // provides it.
-#define SONAR_SKINNY_INT4_DENSE_DECLARE(EXT, N)                \
+#define SONAR_SKINNY_INT4_DENSE_DECLARE(EXT, N)               \
   EXT template torch::stable::Tensor wvSplitK_int4_g_impl<N>( \
       SONAR_SKINNY_INT4_SIG)
 
-#define SONAR_SKINNY_INT4_MOE_DECLARE(EXT, N)              \
+#define SONAR_SKINNY_INT4_MOE_DECLARE(EXT, N)             \
   EXT template void fused_moe_wvSplitK_int4_gemm_impl<N>( \
       SONAR_MOE_SKINNY_INT4_SIG)
 
 #define SONAR_SKINNY_INT4_EXTERN(N) SONAR_SKINNY_INT4_DENSE_DECLARE(extern, N);
-#define SONAR_SKINNY_INT4_MOE_EXTERN(N) SONAR_SKINNY_INT4_MOE_DECLARE(extern, N);
+#define SONAR_SKINNY_INT4_MOE_EXTERN(N) \
+  SONAR_SKINNY_INT4_MOE_DECLARE(extern, N);
 #define SONAR_SKINNY_INT4_INSTANTIATE(N) SONAR_SKINNY_INT4_DENSE_DECLARE(, N);
 #define SONAR_SKINNY_INT4_MOE_INSTANTIATE(N) SONAR_SKINNY_INT4_MOE_DECLARE(, N);
 

@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
 from sonar.distributed.kv_transfer.kv_connector.v1.example_hidden_states_connector import (  # noqa: E501
     ExampleHiddenStatesConnector,
 )
@@ -25,12 +24,11 @@ from sonar.v1.kv_cache_interface import (
     MambaSpec,
     MLAAttentionSpec,
 )
+from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
 
 
 def _full(block_size: int) -> AttentionSpec:
-    return AttentionSpec(
-        block_size=block_size, num_kv_heads=8, head_size=128, dtype=torch.bfloat16
-    )
+    return AttentionSpec(block_size=block_size, num_kv_heads=8, head_size=128, dtype=torch.bfloat16)
 
 
 def _hidden(block_size: int) -> HiddenStateCacheSpec:
@@ -38,18 +36,12 @@ def _hidden(block_size: int) -> HiddenStateCacheSpec:
 
 
 def _has_hidden_state_layer(group: KVCacheGroup) -> bool:
-    return any(
-        isinstance(spec, HiddenStateCacheSpec) for spec in group.kv_cache_specs.values()
-    )
+    return any(isinstance(spec, HiddenStateCacheSpec) for spec in group.kv_cache_specs.values())
 
 
 def _config(*specs):
     """Minimal stand-in exposing only `kv_cache_groups` (all the helpers read)."""
-    return SimpleNamespace(
-        kv_cache_groups=[
-            make_kv_cache_group([f"layer.{i}"], spec) for i, spec in enumerate(specs)
-        ]
-    )
+    return SimpleNamespace(kv_cache_groups=[make_kv_cache_group([f"layer.{i}"], spec) for i, spec in enumerate(specs)])
 
 
 # ---- _find_cache_kv_group_id ------------------------------------------------
@@ -124,9 +116,7 @@ def test_hidden_state_group_isolated_from_packed_mla_groups():
         speculative_config=None,
     )
     groups = get_kv_cache_groups(sonar_config, spec)
-    hidden_group_ids = [
-        i for i, group in enumerate(groups) if _has_hidden_state_layer(group)
-    ]
+    hidden_group_ids = [i for i, group in enumerate(groups) if _has_hidden_state_layer(group)]
     assert len(hidden_group_ids) == 1
     cfg = SimpleNamespace(kv_cache_groups=groups)
     assert ExampleHiddenStatesConnector._find_cache_kv_group_id(cfg) == hidden_group_ids[0]
@@ -151,13 +141,9 @@ def test_hidden_state_group_isolated_from_packed_mixed_page_groups():
     groups = get_kv_cache_groups(sonar_config, spec)
     page_sizes = {g.page_size_bytes for g in groups}
     assert len(page_sizes) > 1, "spec must exercise the packed grouping path"
-    hidden_group_ids = [
-        i for i, group in enumerate(groups) if _has_hidden_state_layer(group)
-    ]
+    hidden_group_ids = [i for i, group in enumerate(groups) if _has_hidden_state_layer(group)]
     assert len(hidden_group_ids) == 1
-    assert groups[hidden_group_ids[0]].kv_cache_specs == {
-        "cache_only_layers.61": hidden
-    }
+    assert groups[hidden_group_ids[0]].kv_cache_specs == {"cache_only_layers.61": hidden}
     cfg = SimpleNamespace(kv_cache_groups=groups)
     assert ExampleHiddenStatesConnector._find_cache_kv_group_id(cfg) == hidden_group_ids[0]
 

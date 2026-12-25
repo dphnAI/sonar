@@ -45,7 +45,10 @@ impl MmCacheConfig {
     /// names to 31 bytes including the leading slash.
     pub fn unique_shm_name() -> String {
         let uuid = uuid::Uuid::new_v4();
-        format!("sonar_mm_{}", BASE64_URL_SAFE_NO_PAD.encode(uuid.as_bytes()))
+        format!(
+            "sonar_mm_{}",
+            BASE64_URL_SAFE_NO_PAD.encode(uuid.as_bytes())
+        )
     }
 }
 

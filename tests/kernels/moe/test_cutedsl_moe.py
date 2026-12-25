@@ -19,7 +19,6 @@ from flashinfer import fp4_quantize
 from torch.nn import functional as F
 
 import sonar.model_executor.layers.fused_moe.modular_kernel as mk
-from tests.kernels.moe.utils import make_dummy_moe_config
 from sonar.model_executor.layers.activation import SiluAndMul
 from sonar.model_executor.layers.fused_moe.config import (
     FusedMoEParallelConfig,
@@ -45,6 +44,7 @@ from sonar.utils.flashinfer import (
 from sonar.utils.flashinfer import (
     scaled_fp4_grouped_quantize,
 )
+from tests.kernels.moe.utils import make_dummy_moe_config
 
 kE2M1ToFloat = torch.tensor([0.0, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0], dtype=torch.float32)
 

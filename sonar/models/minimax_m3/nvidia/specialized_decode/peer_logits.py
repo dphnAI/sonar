@@ -81,9 +81,7 @@ class PeerShards:
     """`[max_rows, shard]` of this rank's LM head output in a peer-mapped
     buffer, every rank's address (`table`), and the flag barrier."""
 
-    def __init__(
-        self, weight: torch.Tensor, max_rows: int, name: str, extra_bytes: int = 0
-    ) -> None:
+    def __init__(self, weight: torch.Tensor, max_rows: int, name: str, extra_bytes: int = 0) -> None:
         from sonar.distributed import get_tp_group
 
         from .kernels._comm import make_transport
@@ -107,15 +105,11 @@ class PeerShards:
         self.local = logits.local.view(self.dtype).view(max_rows, self.shard)
         device = weight.device
         self.table = torch.tensor(logits.peer_ptrs, dtype=torch.int64, device=device)
-        self.flag_table = torch.tensor(
-            flags.peer_ptrs, dtype=torch.int64, device=device
-        )
+        self.flag_table = torch.tensor(flags.peer_ptrs, dtype=torch.int64, device=device)
         self.epoch = torch.zeros(1, dtype=torch.int64, device=device)
 
     def barrier(self) -> None:
-        _peer_barrier_kernel[(1,)](
-            self.epoch, self.flag_table, self.rank, WORLD=self.world, num_warps=1
-        )
+        _peer_barrier_kernel[(1,)](self.epoch, self.flag_table, self.rank, WORLD=self.world, num_warps=1)
 
 
 _HEAD_DTYPES = (torch.bfloat16, torch.float16)
@@ -177,9 +171,7 @@ class PeerPushedLogits:
         tr = self._shards._transport
         full = tr.alloc(self._name + "_full", nbytes)
         self._full = full.local.view(weight.dtype).view(self.max_rows, self.vocab_size)
-        self._table = torch.tensor(
-            full.peer_ptrs, dtype=torch.int64, device=weight.device
-        )
+        self._table = torch.tensor(full.peer_ptrs, dtype=torch.int64, device=weight.device)
         self._fence = torch.zeros(1, dtype=torch.int32, device=weight.device)
         self._shards.local[:1].zero_()
         self._push(1)

@@ -14,9 +14,7 @@ try:
         mxfp4_swizzled_scale_offsets,
     )
 
-    if not {"SCALING_MODE", "USE_ASM"} <= set(
-        getattr(_mxfp4_quant_op, "arg_names", ())
-    ):
+    if not {"SCALING_MODE", "USE_ASM"} <= set(getattr(_mxfp4_quant_op, "arg_names", ())):
         raise ImportError
 except ImportError:
     _mxfp4_quant_op = mxfp4_swizzled_scale_offsets = None
@@ -73,9 +71,7 @@ def _decode_moe_prep_kernel(
         # router logits: the split-K partials, summed in split order
         gating_scores = tl.load(part_ptr + offs, mask=row_mask[:, None], other=0.0)
         for s in tl.static_range(1, SPLITS):
-            gating_scores += tl.load(
-                part_ptr + s * M * N + offs, mask=row_mask[:, None], other=0.0
-            )
+            gating_scores += tl.load(part_ptr + s * M * N + offs, mask=row_mask[:, None], other=0.0)
         # sigmoid scores; the expert bias steers the selection only
         if HAS_MULTIPLIER:
             gating_scores = gating_scores * router_output_multiplier
@@ -92,9 +88,7 @@ def _decode_moe_prep_kernel(
             masked_scores = tl.where(selected_mask, -float("inf"), scores_for_topk)
             max_idx = tl.argmax(masked_scores, axis=1)
             is_selected = expert_offs[None, :] == max_idx[:, None]
-            selected_score = tl.sum(
-                tl.where(is_selected, normalized_scores, 0.0), axis=1
-            )
+            selected_score = tl.sum(tl.where(is_selected, normalized_scores, 0.0), axis=1)
             selected_mask = selected_mask | is_selected
             slot = (slots == k)[None, :]
             ids = tl.where(slot, max_idx.to(tl.int32)[:, None], ids)
@@ -247,9 +241,7 @@ def _sort_quant_kernel(
     pos = my_start + rank
     tl.store(sorted_ids_ptr + pos, t | (k << 24), mask=mine & (c == 0))
     # RoundUp e8m0 scale (2^ceil(log2(amax / 6))), round-half-even E2M1
-    packed, sc = _mxfp4_quant_op(
-        tl.reshape(x, [1, DC]), DC, 1, 32, SCALING_MODE=1, USE_ASM=True
-    )
+    packed, sc = _mxfp4_quant_op(tl.reshape(x, [1, DC]), DC, 1, 32, SCALING_MODE=1, USE_ASM=True)
     tl.store(
         a1_ptr + t * (D // 2) + c * (DC // 2) + tl.arange(0, DC // 2),
         tl.reshape(packed, [DC // 2]),

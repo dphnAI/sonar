@@ -160,19 +160,11 @@ class OfflineInputsContext:
         self,
         params: PoolingParams | None,
     ) -> dict[str, Any]:
-        prompt_extras: dict[str, Any] = dict(
-            params.extra_kwargs if params and params.extra_kwargs else {}
-        )
-        merged = {
-            k: v
-            for k in ("cache_salt", "mm_processor_kwargs")
-            if (v := prompt_extras.get(k)) is not None
-        }
+        prompt_extras: dict[str, Any] = dict(params.extra_kwargs if params and params.extra_kwargs else {})
+        merged = {k: v for k in ("cache_salt", "mm_processor_kwargs") if (v := prompt_extras.get(k)) is not None}
 
         req_media_io_kwargs = (
-            self.media_io_kwargs
-            if self.media_io_kwargs is not None
-            else prompt_extras.get("media_io_kwargs")
+            self.media_io_kwargs if self.media_io_kwargs is not None else prompt_extras.get("media_io_kwargs")
         )
 
         if self.cache_salt is not None:

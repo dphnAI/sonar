@@ -8,8 +8,6 @@ use std::time::Instant;
 
 use anyhow::{Context as _, Result, bail};
 use serde_json::Value;
-use tokio_util::sync::CancellationToken;
-use tracing::info;
 use sonar_chat::multimodal::{MediaAccess, MmLimitPerPrompt};
 use sonar_chat::{
     ChatRequestProcessor, ChatTemplateContentFormatOption, LoadModelBackendsOptions, ModelRegistry,
@@ -19,6 +17,8 @@ use sonar_engine_core_client::protocol::dtype::ModelDtype;
 use sonar_metrics::{METRICS, RenderRequestType};
 use sonar_text::TextRequestProcessor;
 use sonar_text::backend::hf::{HfOverrides, HfToken, ModelSource};
+use tokio_util::sync::CancellationToken;
+use tracing::info;
 
 use crate::lora::{LoraModelResolution, check_lora_module};
 use crate::model_names::ServedModelNames;

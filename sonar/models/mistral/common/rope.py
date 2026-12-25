@@ -31,9 +31,7 @@ class MistralRotaryEmbedding(DeepseekScalingRotaryEmbedding):
             head_size=rotary_dim,
             rotary_dim=rotary_dim,
             max_position_embeddings=(
-                rope_parameters["original_max_position_embeddings"]
-                if is_yarn
-                else config.max_position_embeddings
+                rope_parameters["original_max_position_embeddings"] if is_yarn else config.max_position_embeddings
             ),
             base=rope_parameters["rope_theta"],
             is_neox_style=False,
@@ -48,9 +46,7 @@ class MistralRotaryEmbedding(DeepseekScalingRotaryEmbedding):
         assert not is_yarn or self.mscale == 1.0
 
     def _compute_inv_freq(self, scaling_factor: float) -> torch.Tensor:
-        pos_freqs = self.base ** (
-            torch.arange(0, self.rotary_dim, 2, dtype=torch.float) / self.rotary_dim
-        )
+        pos_freqs = self.base ** (torch.arange(0, self.rotary_dim, 2, dtype=torch.float) / self.rotary_dim)
         inv_freq_extrapolation = 1.0 / pos_freqs
         inv_freq_interpolation = 1.0 / (scaling_factor * pos_freqs)
         if self.lerope_alpha is not None:
@@ -65,13 +61,8 @@ class MistralRotaryEmbedding(DeepseekScalingRotaryEmbedding):
             self.base,
             self.max_position_embeddings,
         )
-        extrapolation_mask = 1 - yarn_linear_ramp_mask(
-            low, high, self.rotary_dim // 2, dtype=torch.float
-        )
-        return (
-            inv_freq_interpolation * (1 - extrapolation_mask)
-            + inv_freq_extrapolation * extrapolation_mask
-        )
+        extrapolation_mask = 1 - yarn_linear_ramp_mask(low, high, self.rotary_dim // 2, dtype=torch.float)
+        return inv_freq_interpolation * (1 - extrapolation_mask) + inv_freq_extrapolation * extrapolation_mask
 
     @torch.no_grad()
     def set_lerope_alpha(self, lerope_alpha: torch.Tensor) -> None:

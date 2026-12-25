@@ -12,8 +12,8 @@ import torch
 
 from sonar.model_executor.warmup.jit_warmup import WarmupIntRange, zip_inputs
 from sonar.model_executor.warmup.jit_warmup_tilelang_helper import (
-    TileLangLaunchSpec,
     SonarTileLangJitKernel,
+    TileLangLaunchSpec,
     kernel_launcher,
     make_tilelang_warmup_tensor,
 )

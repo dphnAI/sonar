@@ -143,12 +143,8 @@ def test_dynamic_shapes_compilation(
     test_case,
 ):
     """Test representative dynamic-shapes configurations end to end."""
-    monkeypatch.setenv(
-        "SONAR_USE_AOT_COMPILE", "1" if test_case.use_aot_compile else "0"
-    )
-    monkeypatch.setenv(
-        "SONAR_USE_BYTECODE_HOOK", "1" if test_case.use_bytecode_hook else "0"
-    )
+    monkeypatch.setenv("SONAR_USE_AOT_COMPILE", "1" if test_case.use_aot_compile else "0")
+    monkeypatch.setenv("SONAR_USE_BYTECODE_HOOK", "1" if test_case.use_bytecode_hook else "0")
 
     print(f"Testing {test_case.shapes_type.name} dynamic shapes...")
 

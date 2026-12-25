@@ -70,20 +70,14 @@ def wait_landed(ready, table):
             count = tl.load(used + group, mask=peer < world, other=0)
             at = flags + group[:, None] * qps + q
             waiting = 1
-            while (
-                (waiting > 0)
-                & (tl.extra.cuda.globaltimer() < deadline)
-                & (tl.load(failed, volatile=True) == 0)
-            ):
+            while (waiting > 0) & (tl.extra.cuda.globaltimer() < deadline) & (tl.load(failed, volatile=True) == 0):
                 flag = tl.load(at, mask=q < count[:, None], other=seq, volatile=True)
                 waiting = tl.sum(tl.sum((flag != seq).to(tl.int32), 1))
         if waiting == 0:
             tl.atomic_xchg(landed, seq, sem="release")
     if waiting > 0:
         tl.device_print("Engram pool RDMA fetch failed (see log) or timed out", seq)
-        tl.inline_asm_elementwise(
-            "trap;", "=r", [], dtype=tl.int32, is_pure=False, pack=1
-        )
+        tl.inline_asm_elementwise("trap;", "=r", [], dtype=tl.int32, is_pure=False, pack=1)
 
 
 @triton.jit

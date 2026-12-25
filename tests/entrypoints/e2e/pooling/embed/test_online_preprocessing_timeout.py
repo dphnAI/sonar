@@ -3,8 +3,8 @@
 
 import requests
 
-from tests.utils import RemoteOpenAIServer
 from sonar.platforms import current_platform
+from tests.utils import RemoteOpenAIServer
 
 MODEL_NAME = "vllm/multilingual-e5-small"
 

@@ -132,9 +132,7 @@ def make_prompt_lora_mapping(
     while len(prompt_lora_mapping) < num_prompts:
         prompt_lora_mapping.extend([lora_id] * part_size)
         lora_id = lora_id + 1 if lora_id + 1 < num_active_loras else lora_id
-    return torch.tensor(
-        prompt_lora_mapping[:num_prompts], dtype=torch.long, device=device
-    )
+    return torch.tensor(prompt_lora_mapping[:num_prompts], dtype=torch.long, device=device)
 
 
 def make_token_lora_mapping(
@@ -266,9 +264,7 @@ class OpType(Enum):
             return [1]
         return [1, 2, 3]
 
-    def mkn(
-        self, batch_size: int, seq_length: int, hidden_size: int, lora_rank: int
-    ) -> tuple[int, int, int]:
+    def mkn(self, batch_size: int, seq_length: int, hidden_size: int, lora_rank: int) -> tuple[int, int, int]:
         num_tokens = batch_size * seq_length
         if self.is_shrink_fn() or self.is_fused_moe_lora_fn():
             m = num_tokens
@@ -280,9 +276,7 @@ class OpType(Enum):
             n = hidden_size
         return m, k, n
 
-    def matmul_dtypes(
-        self, op_dtype: torch.dtype
-    ) -> tuple[torch.dtype, torch.dtype, torch.dtype]:
+    def matmul_dtypes(self, op_dtype: torch.dtype) -> tuple[torch.dtype, torch.dtype, torch.dtype]:
         """Return a type, b type and c type for A x B = C."""
         if self.is_shrink_fn():
             return op_dtype, op_dtype, torch.float32
@@ -303,11 +297,7 @@ class OpType(Enum):
         num_experts: int,
     ) -> tuple[tuple[int], tuple[int], tuple[int], tuple[int]]:
         if self.is_fused_moe_lora_shrink_fn():
-            input_shape = (
-                (m * top_k_num, n)
-                if self in [OpType.FUSED_MOE_LORA_DOWN_SHRINK]
-                else (m, n)
-            )
+            input_shape = (m * top_k_num, n) if self in [OpType.FUSED_MOE_LORA_DOWN_SHRINK] else (m, n)
             output_shape = (num_slices, m, top_k_num, k)
             weight_shape = (num_loras, num_experts, k, n)
         else:
@@ -436,9 +426,7 @@ class BenchmarkContext:
         return f"lora-{self.dtype}"
 
     def bench_sublabel(self, op_type: OpType) -> str:
-        m, k, n = op_type.mkn(
-            self.batch_size, self.seq_length, self.hidden_size, self.lora_rank
-        )
+        m, k, n = op_type.mkn(self.batch_size, self.seq_length, self.hidden_size, self.lora_rank)
         desc = {
             "bs": self.batch_size,
             "sl": self.seq_length,
@@ -474,14 +462,10 @@ class BenchmarkTensors:
         )
 
     def get_num_tokens(self, size: int, top_k_num: int, op_type: OpType):
-        return (
-            size * top_k_num if op_type in [OpType.FUSED_MOE_LORA_DOWN_SHRINK] else size
-        )
+        return size * top_k_num if op_type in [OpType.FUSED_MOE_LORA_DOWN_SHRINK] else size
 
     @staticmethod
-    def make(
-        ctx: BenchmarkContext, op_type: OpType, device: str = "cuda"
-    ) -> "BenchmarkTensors":
+    def make(ctx: BenchmarkContext, op_type: OpType, device: str = "cuda") -> "BenchmarkTensors":
         # Make input / output matmul tensors.
         a_shape, b_shape, c_shape = op_type.matmul_shapes(
             ctx.batch_size,
@@ -506,9 +490,7 @@ class BenchmarkTensors:
 
         # Make metadata tensors involved in correctness testing.
         # Prepare seq lens tensor
-        seq_len_tensor = torch.randint(
-            ctx.seq_length, ctx.seq_length + 1, (ctx.batch_size,)
-        )
+        seq_len_tensor = torch.randint(ctx.seq_length, ctx.seq_length + 1, (ctx.batch_size,))
         assert total_tokens == seq_len_tensor.sum()
         # Prepare prompt lora indices tensor
         prompt_lora_indices_tensor = make_prompt_lora_mapping(
@@ -541,23 +523,17 @@ class BenchmarkTensors:
 
     def sanity_check(self, ctx: BenchmarkContext, op_type: OpType) -> None:
         """Fails asserts when non-conformality is detected."""
-        num_tokens = (
-            self.input.shape[1]
-            if op_type.is_fused_moe_lora_expand_fn()
-            else self.input.shape[-2]
-        )
+        num_tokens = self.input.shape[1] if op_type.is_fused_moe_lora_expand_fn() else self.input.shape[-2]
         # check metadata tensors
         ## In down shrink case, each token is repeated top_k_num times
-        assert num_tokens == self.get_num_tokens(
-            torch.sum(self.seq_lens), ctx.top_k_num, op_type
-        ), f"Expected {num_tokens} tokens, but got {torch.sum(self.seq_lens)}"
+        assert num_tokens == self.get_num_tokens(torch.sum(self.seq_lens), ctx.top_k_num, op_type), (
+            f"Expected {num_tokens} tokens, but got {torch.sum(self.seq_lens)}"
+        )
         num_seqs = self.seq_lens.shape[0]
         # assert self.seq_start_loc.shape[0] == num_seqs
         ## In down shrink case, each prompt corresponds to top_k_num sequences
         assert self.prompt_lora_mapping.shape[0] == num_seqs
-        assert self.get_num_tokens(
-            self.lora_kernel_meta.token_lora_mapping.shape[0], ctx.top_k_num, op_type
-        )
+        assert self.get_num_tokens(self.lora_kernel_meta.token_lora_mapping.shape[0], ctx.top_k_num, op_type)
 
     def to_device(self, device: str):
         """Transfer tensors to device if the tensors aren't already on the device."""
@@ -587,9 +563,7 @@ class BenchmarkTensors:
     def metadata(self, ctx: BenchmarkContext, op_type: OpType) -> tuple[int, int, int]:
         """Return num_seqs, num_tokens and max_seq_len."""
         num_seqs = self.seq_lens.shape[0]
-        num_tokens = self.get_num_tokens(
-            self.lora_kernel_meta.token_lora_mapping.shape[0], ctx.top_k_num, op_type
-        )
+        num_tokens = self.get_num_tokens(self.lora_kernel_meta.token_lora_mapping.shape[0], ctx.top_k_num, op_type)
         max_seq_len = torch.max(self.seq_lens).item()
         num_slices = len(self.lora_weights_lst)
         return num_seqs, num_tokens, max_seq_len, num_slices
@@ -627,9 +601,7 @@ class BenchmarkTensors:
                 dtype=torch.int32,
                 device=topk_ids.device,
             )
-            num_tokens_post_pad = torch.empty(
-                (max_loras), dtype=torch.int32, device=topk_ids.device
-            )
+            num_tokens_post_pad = torch.empty((max_loras), dtype=torch.int32, device=topk_ids.device)
 
             ops.moe_lora_align_block_size(
                 topk_ids,
@@ -664,14 +636,12 @@ class BenchmarkTensors:
             dtype=torch.int32,
         )
 
-        (sorted_token_ids_lora, expert_ids_lora, num_tokens_post_padded_lora) = (
-            moe_lora_align_block_size(
-                topk_ids=curr_topk_ids,
-                token_lora_mapping=token_lora_mapping,
-                block_size=block_size,
-                num_experts=ctx.num_experts,
-                max_loras=ctx.num_loras,
-            )
+        (sorted_token_ids_lora, expert_ids_lora, num_tokens_post_padded_lora) = moe_lora_align_block_size(
+            topk_ids=curr_topk_ids,
+            token_lora_mapping=token_lora_mapping,
+            block_size=block_size,
+            num_experts=ctx.num_experts,
+            max_loras=ctx.num_loras,
         )
 
         sorted_token_ids = sorted_token_ids_lora.view(ctx.num_loras, -1)
@@ -679,9 +649,7 @@ class BenchmarkTensors:
         num_tokens_post_padded = num_tokens_post_padded_lora
         return (topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded)
 
-    def as_lora_shrink_kwargs(
-        self, ctx: BenchmarkContext, op_type: OpType
-    ) -> dict[str, Any]:
+    def as_lora_shrink_kwargs(self, ctx: BenchmarkContext, op_type: OpType) -> dict[str, Any]:
         self.sanity_check(ctx, op_type)
         self.to_device(self.input.device)
 
@@ -710,9 +678,7 @@ class BenchmarkTensors:
             "lora_a_weights": self.lora_weights_lst,
             "output_tensor": self.output,
             "token_lora_mapping": self.lora_kernel_meta.token_lora_mapping,
-            "token_indices_sorted_by_lora_ids": (
-                self.lora_kernel_meta.token_indices_sorted_by_lora_ids
-            ),
+            "token_indices_sorted_by_lora_ids": (self.lora_kernel_meta.token_indices_sorted_by_lora_ids),
             "num_tokens_per_lora": self.lora_kernel_meta.num_tokens_per_lora,
             "lora_token_start_loc": self.lora_kernel_meta.lora_token_start_loc,
             "lora_ids": self.lora_kernel_meta.active_lora_ids,
@@ -720,9 +686,7 @@ class BenchmarkTensors:
             "no_lora_flag_cpu": self.lora_kernel_meta.no_lora_flag_cpu,
         }
 
-    def as_lora_expand_kwargs(
-        self, ctx: BenchmarkContext, op_type: OpType, add_inputs: bool
-    ) -> dict[str, Any]:
+    def as_lora_expand_kwargs(self, ctx: BenchmarkContext, op_type: OpType, add_inputs: bool) -> dict[str, Any]:
         self.sanity_check(ctx, op_type)
         self.to_device(self.input.device)
 
@@ -752,9 +716,7 @@ class BenchmarkTensors:
             "lora_b_weights": self.lora_weights_lst,
             "output_tensor": self.output,
             "token_lora_mapping": self.lora_kernel_meta.token_lora_mapping,
-            "token_indices_sorted_by_lora_ids": (
-                self.lora_kernel_meta.token_indices_sorted_by_lora_ids
-            ),
+            "token_indices_sorted_by_lora_ids": (self.lora_kernel_meta.token_indices_sorted_by_lora_ids),
             "num_tokens_per_lora": self.lora_kernel_meta.num_tokens_per_lora,
             "lora_token_start_loc": self.lora_kernel_meta.lora_token_start_loc,
             "lora_ids": self.lora_kernel_meta.active_lora_ids,
@@ -763,9 +725,7 @@ class BenchmarkTensors:
             "no_lora_flag_cpu": self.lora_kernel_meta.no_lora_flag_cpu,
         }
 
-    def as_fused_moe_lora_shrink_kwargs(
-        self, ctx: BenchmarkContext, op_type: OpType
-    ) -> dict[str, Any]:
+    def as_fused_moe_lora_shrink_kwargs(self, ctx: BenchmarkContext, op_type: OpType) -> dict[str, Any]:
         self.sanity_check(ctx, op_type)
         self.to_device(self.input.device)
 
@@ -789,8 +749,7 @@ class BenchmarkTensors:
         # Expected output shape : [num_slices, num_tokens, top_k_num, lora_rank]
         assert len(o_shape) == 4
         assert (
-            o_shape
-            == (num_slices, num_tokens // ctx.top_k_num, ctx.top_k_num, lora_rank)
+            o_shape == (num_slices, num_tokens // ctx.top_k_num, ctx.top_k_num, lora_rank)
             if op_type in [OpType.FUSED_MOE_LORA_DOWN_SHRINK]
             else o_shape == (num_slices, num_tokens, ctx.top_k_num, lora_rank)
         )
@@ -804,12 +763,10 @@ class BenchmarkTensors:
             add_inputs=False,
         )
 
-        (topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded) = (
-            self.fused_moe_lora_data_prepare(
-                block_size=kernel_config["BLOCK_SIZE_M"],
-                token_lora_mapping=self.lora_kernel_meta.token_lora_mapping,
-                ctx=ctx,
-            )
+        (topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded) = self.fused_moe_lora_data_prepare(
+            block_size=kernel_config["BLOCK_SIZE_M"],
+            token_lora_mapping=self.lora_kernel_meta.token_lora_mapping,
+            ctx=ctx,
         )
 
         return {
@@ -840,9 +797,7 @@ class BenchmarkTensors:
             "mul_routed_weight": op_type.is_fused_moe_lora_down_fn(),
         }
 
-    def as_fused_moe_lora_expand_kwargs(
-        self, ctx: BenchmarkContext, op_type: OpType
-    ) -> dict[str, Any]:
+    def as_fused_moe_lora_expand_kwargs(self, ctx: BenchmarkContext, op_type: OpType) -> dict[str, Any]:
         self.sanity_check(ctx, op_type)
         self.to_device(self.input.device)
 
@@ -878,12 +833,10 @@ class BenchmarkTensors:
             add_inputs=False,
         )
 
-        (topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded) = (
-            self.fused_moe_lora_data_prepare(
-                block_size=kernel_config["BLOCK_SIZE_M"],
-                token_lora_mapping=self.lora_kernel_meta.token_lora_mapping,
-                ctx=ctx,
-            )
+        (topk_weights, sorted_token_ids, expert_ids, num_tokens_post_padded) = self.fused_moe_lora_data_prepare(
+            block_size=kernel_config["BLOCK_SIZE_M"],
+            token_lora_mapping=self.lora_kernel_meta.token_lora_mapping,
+            ctx=ctx,
         )
 
         return {
@@ -916,9 +869,7 @@ class BenchmarkTensors:
             "mul_routed_weight": op_type.is_fused_moe_lora_down_fn(),
         }
 
-    def bench_fn_kwargs(
-        self, ctx: BenchmarkContext, op_type: OpType, add_inputs: bool | None = None
-    ) -> dict[str, Any]:
+    def bench_fn_kwargs(self, ctx: BenchmarkContext, op_type: OpType, add_inputs: bool | None = None) -> dict[str, Any]:
         if op_type.is_shrink_fn() or op_type.is_fused_moe_lora_fn():
             assert add_inputs is None
         else:
@@ -934,9 +885,7 @@ class BenchmarkTensors:
             return self.as_fused_moe_lora_expand_kwargs(ctx, op_type)
         raise ValueError(f"Unrecognized optype {self}")
 
-    def test_correctness(
-        self, op_type: OpType, expand_fn_add_inputs: bool | None
-    ) -> bool:
+    def test_correctness(self, op_type: OpType, expand_fn_add_inputs: bool | None) -> bool:
         """Test correctness of op_type implementation against a grouped gemm
         reference implementation.
         """
@@ -981,9 +930,7 @@ def bench_optype(
         assert expand_fn_add_inputs is not None
 
     # BenchmarkContext -> BenchmarkTensors
-    bench_tensors: list[BenchmarkTensors] = [
-        BenchmarkTensors.make(ctx, op_type) for _ in range(arg_pool_size)
-    ]
+    bench_tensors: list[BenchmarkTensors] = [BenchmarkTensors.make(ctx, op_type) for _ in range(arg_pool_size)]
     for bt in bench_tensors:
         bt.sanity_check(ctx, op_type)
 
@@ -992,18 +939,10 @@ def bench_optype(
         assert op_type in [OpType.LORA_SHRINK, OpType.LORA_EXPAND], (
             f"Correctness testing is not supported for {op_type.name}."
         )
-        assert all(
-            [
-                bt.test_correctness(ctx, op_type, expand_fn_add_inputs)
-                for bt in bench_tensors
-            ]
-        )
+        assert all([bt.test_correctness(ctx, op_type, expand_fn_add_inputs) for bt in bench_tensors])
 
     # BenchmarkTensors -> dict (kwargs)
-    kwargs_list = [
-        bt.bench_fn_kwargs(ctx, op_type, add_inputs=expand_fn_add_inputs)
-        for bt in bench_tensors
-    ]
+    kwargs_list = [bt.bench_fn_kwargs(ctx, op_type, add_inputs=expand_fn_add_inputs) for bt in bench_tensors]
 
     # Clear LoRA optimization hash-maps.
     _LORA_A_PTR_DICT.clear()
@@ -1020,9 +959,7 @@ def bench_optype(
         for k, v in _kwargs.items():
             kwargs[k].values.append(v)
 
-    describe_args = (
-        f"add_inputs={expand_fn_add_inputs}" if expand_fn_add_inputs is not None else ""
-    )
+    describe_args = f"add_inputs={expand_fn_add_inputs}" if expand_fn_add_inputs is not None else ""
     description = f"{op_type.name}({describe_args}) ({bench_tensors[0].io_types()})"
 
     cuda_graph_params = None
@@ -1077,9 +1014,7 @@ def bench_torch_mm(
     mm_kwargs = {"input": ArgPool(As), "mat2": ArgPool(Bs), "out": ArgPool(Cs)}
 
     description = (
-        f"single-lora roofline using torch.mm ({dtype_to_str(dtype)}"
-        f"x{dtype_to_str(dtype)}"
-        f"=>{dtype_to_str(dtype)})"
+        f"single-lora roofline using torch.mm ({dtype_to_str(dtype)}x{dtype_to_str(dtype)}=>{dtype_to_str(dtype)})"
     )
     cuda_graph_params = None
     if cuda_graph_nops:
@@ -1144,15 +1079,9 @@ def run(args: argparse.Namespace, bench_ctxs: list[BenchmarkContext]):
             seq_len_timers = []
             for bench_op in bench_ops:
                 for num_slices in bench_op.num_slices():
-                    _ctx = bench_ctx.with_seq_length(seq_len).with_num_slices(
-                        num_slices
-                    )
+                    _ctx = bench_ctx.with_seq_length(seq_len).with_num_slices(num_slices)
                     # Benchmark torch.mm as a roofline
-                    seq_len_timers.append(
-                        bench_torch_mm(
-                            _ctx, args.arg_pool_size, bench_op, args.cuda_graph_nops
-                        )
-                    )
+                    seq_len_timers.append(bench_torch_mm(_ctx, args.arg_pool_size, bench_op, args.cuda_graph_nops))
 
                     # Benchmark bench_op
                     expand_fn_add_inputs = (
@@ -1219,9 +1148,7 @@ def as_benchmark_contexts(
                 hidden_size=hidden_size,
                 lora_rank=lora_rank,
                 num_loras=num_loras,
-                num_active_loras=args.num_active_loras
-                if args.num_active_loras
-                else num_loras,
+                num_active_loras=args.num_active_loras if args.num_active_loras else num_loras,
                 # To be filled based on the OpType to benchmark
                 seq_length=None,
                 sort_by_lora_id=sort_by_lora_id,
@@ -1239,11 +1166,7 @@ def as_benchmark_contexts(
 def run_list_bench(args: argparse.Namespace):
     print(args)
 
-    print(
-        "List bench :\n"
-        f"  Hidden Sizes {args.hidden_sizes}"
-        f"  LoRA Ranks {args.lora_ranks}"
-    )
+    print(f"List bench :\n  Hidden Sizes {args.hidden_sizes}  LoRA Ranks {args.lora_ranks}")
 
     # Get all benchmarking contexts
     bench_contexts: list[BenchmarkContext] = as_benchmark_contexts(
@@ -1263,9 +1186,7 @@ def run_range_bench(args: argparse.Namespace):
             args.hidden_sizes_increment,
         )
     )
-    lora_ranks = list(
-        range(args.lora_ranks_start, args.lora_ranks_end + 1, args.lora_ranks_increment)
-    )
+    lora_ranks = list(range(args.lora_ranks_start, args.lora_ranks_end + 1, args.lora_ranks_increment))
 
     print(f"Range bench :\n Hidden Sizes {hidden_sizes} LoRA Ranks {lora_ranks}")
 
@@ -1355,15 +1276,9 @@ if __name__ == "__main__":
             type=get_bool,
             default=DEFAULT_SORT_BY_LORA_IDS,
         )
-        p.add_argument(
-            "--op-types", nargs="+", type=OpType.from_str, default=list(OpType)
-        )
-        p.add_argument(
-            "--seq-lengths", nargs="+", type=int, default=DEFAULT_SEQ_LENGTHS
-        )
-        p.add_argument(
-            "--batch-sizes", nargs="+", type=int, default=DEFAULT_BATCH_SIZES
-        )
+        p.add_argument("--op-types", nargs="+", type=OpType.from_str, default=list(OpType))
+        p.add_argument("--seq-lengths", nargs="+", type=int, default=DEFAULT_SEQ_LENGTHS)
+        p.add_argument("--batch-sizes", nargs="+", type=int, default=DEFAULT_BATCH_SIZES)
         p.add_argument(
             "--expand-fn-add-inputs",
             nargs="+",
@@ -1374,19 +1289,13 @@ if __name__ == "__main__":
             "-o",
             "--output-directory",
             type=str,
-            help=(
-                "Output directory to store a the list of benchmarking"
-                "TMeasurement objects as a pickle file"
-            ),
+            help=("Output directory to store a the list of benchmarkingTMeasurement objects as a pickle file"),
         )
 
         p.add_argument(
             "--test-correctness",
             action="store_true",
-            help=(
-                "When enabled, the benchmarking functions are tested"
-                "for correctness before the actual benchmarking"
-            ),
+            help=("When enabled, the benchmarking functions are testedfor correctness before the actual benchmarking"),
         )
 
         p.add_argument(
@@ -1425,12 +1334,8 @@ Benchmark LoRA kernels:
     subparsers = parser.add_subparsers(dest="cmd", required=True)
 
     list_parser = subparsers.add_parser("list_bench")
-    list_parser.add_argument(
-        "--hidden-sizes", nargs="+", type=int, default=DEFAULT_HIDDEN_SIZES
-    )
-    list_parser.add_argument(
-        "--lora-ranks", nargs="+", type=int, default=DEFAULT_LORA_RANKS
-    )
+    list_parser.add_argument("--hidden-sizes", nargs="+", type=int, default=DEFAULT_HIDDEN_SIZES)
+    list_parser.add_argument("--lora-ranks", nargs="+", type=int, default=DEFAULT_LORA_RANKS)
     add_common_command_args(list_parser)
     list_parser.set_defaults(func=run_list_bench)
 
@@ -1452,12 +1357,8 @@ Benchmark LoRA kernels:
         default=DEFAULT_MODELS,
         choices=WEIGHT_SHAPES.keys(),
     )
-    model_parser.add_argument(
-        "--tp-sizes", nargs="+", type=int, default=DEFAULT_TP_SIZES
-    )
-    model_parser.add_argument(
-        "--lora-ranks", nargs="+", type=int, default=DEFAULT_LORA_RANKS
-    )
+    model_parser.add_argument("--tp-sizes", nargs="+", type=int, default=DEFAULT_TP_SIZES)
+    model_parser.add_argument("--lora-ranks", nargs="+", type=int, default=DEFAULT_LORA_RANKS)
     add_common_command_args(model_parser)
     model_parser.set_defaults(func=run_model_bench)
 

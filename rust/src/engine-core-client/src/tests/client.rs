@@ -4472,8 +4472,9 @@ fn python_msgpack_fixtures_match_rust_encoding_and_record_nixl_metrics() {
         "sonar:hf3fs_save_duration_seconds_count{model_name=\"test-model\",engine=\"0\"} 2"
     ));
     assert!(
-        rendered_metrics
-            .contains("sonar:hf3fs_num_failed_load_total{model_name=\"test-model\",engine=\"0\"} 2")
+        rendered_metrics.contains(
+            "sonar:hf3fs_num_failed_load_total{model_name=\"test-model\",engine=\"0\"} 2"
+        )
     );
 
     let simple_cpu_offload_stats: KvConnectorStats =

@@ -26,9 +26,7 @@ def _make_impl(
     shuffle: bool = False,
     kv_cache_dtype: str = "auto",
 ) -> AiterFlashAttentionImpl:
-    monkeypatch.setattr(
-        rocm_aiter_fa.rocm_aiter_ops, "is_shuffle_kv_cache_enabled", lambda: shuffle
-    )
+    monkeypatch.setattr(rocm_aiter_fa.rocm_aiter_ops, "is_shuffle_kv_cache_enabled", lambda: shuffle)
     return AiterFlashAttentionImpl(
         num_heads=NUM_KV_HEADS,
         head_size=HEAD_SIZE,
@@ -40,9 +38,7 @@ def _make_impl(
     )
 
 
-def _make_kv_cache(
-    shuffle: bool = False, dtype: torch.dtype = torch.float32
-) -> torch.Tensor:
+def _make_kv_cache(shuffle: bool = False, dtype: torch.dtype = torch.float32) -> torch.Tensor:
     if shuffle:
         shape = (NUM_BLOCKS, 2, BLOCK_SIZE, NUM_KV_HEADS * HEAD_SIZE)
     else:
@@ -75,9 +71,7 @@ def test_views_alias_cache_and_are_reused(monkeypatch, shuffle):
     ("kv_cache_dtype", "storage_dtype"),
     [("auto", torch.bfloat16), ("fp8", torch.uint8)],
 )
-def test_fp8_views_are_cached_next_to_raw_views(
-    monkeypatch, shuffle, kv_cache_dtype, storage_dtype
-):
+def test_fp8_views_are_cached_next_to_raw_views(monkeypatch, shuffle, kv_cache_dtype, storage_dtype):
     impl = _make_impl(monkeypatch, shuffle, kv_cache_dtype)
     kv_cache = _make_kv_cache(shuffle, storage_dtype)
     fp8 = kv_cache_dtype == "fp8"
@@ -86,9 +80,7 @@ def test_fp8_views_are_cached_next_to_raw_views(
     typed = impl._split_kv_cache(kv_cache, use_typed=True)
     for raw_view, typed_view in zip(raw, typed, strict=True):
         assert raw_view.dtype == storage_dtype
-        assert typed_view.dtype == (
-            current_platform.fp8_dtype() if fp8 else storage_dtype
-        )
+        assert typed_view.dtype == (current_platform.fp8_dtype() if fp8 else storage_dtype)
         assert (typed_view.data_ptr(), typed_view.shape, typed_view.stride()) == (
             raw_view.data_ptr(),
             raw_view.shape,

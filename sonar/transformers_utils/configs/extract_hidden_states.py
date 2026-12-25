@@ -60,9 +60,7 @@ class ExtractHiddenStatesConfig(PreTrainedConfig):
         return super().to_json_string(use_diff=False)
 
 
-def _find_text_config_key(
-    model: PreTrainedConfig, text_config: PreTrainedConfig
-) -> str:
+def _find_text_config_key(model: PreTrainedConfig, text_config: PreTrainedConfig) -> str:
     for key in ("text_config", "decoder", "generator", "text_encoder"):
         if getattr(model, key, None) is text_config:
             return key

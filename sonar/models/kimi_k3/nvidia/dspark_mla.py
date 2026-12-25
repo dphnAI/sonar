@@ -62,9 +62,7 @@ class K3DSparkAttention(MultiHeadLatentAttention):
     def get_kv_cache_config(self, sonar_config: SonarConfig) -> KVCacheLayerConfig:
         # DFlash derives the slots of every draft KV write from the block table.
         layer_config = super().get_kv_cache_config(sonar_config)
-        return replace(
-            layer_config, spec=SelfAddressedMLASpec.from_spec(layer_config.spec)
-        )
+        return replace(layer_config, spec=SelfAddressedMLASpec.from_spec(layer_config.spec))
 
 
 class K3DSparkDecoderLayer(nn.Module):

@@ -304,9 +304,9 @@ fn arguments_event(
 mod tests {
     use std::sync::Arc;
 
-    use thiserror_ext::AsReport;
     use sonar_tokenizer::Tokenizer as _;
     use sonar_tokenizer::test_utils::TestTokenizer;
+    use thiserror_ext::AsReport;
 
     use super::{ARGS, CALL_ID, MistralToolParser, TOOL_CALLS};
     use crate::tool::test_utils::{

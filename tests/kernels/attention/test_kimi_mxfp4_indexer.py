@@ -340,11 +340,6 @@ def test_prefill_shardq_rows_match_replicated(monkeypatch):
     more keys than the top-k and depend on their own query."""
     from types import SimpleNamespace
 
-    from tests.v1.attention.utils import (
-        BatchSpec,
-        create_common_attn_metadata,
-        create_sonar_config,
-    )
     from sonar.forward_context import set_forward_context
     from sonar.models.kimi_k3.amd import dsa  # noqa: F401
     from sonar.models.kimi_k3.amd.ops.fp4_indexer_prefill import prepare_prefill_metadata
@@ -353,6 +348,11 @@ def test_prefill_shardq_rows_match_replicated(monkeypatch):
     )
     from sonar.v1.attention.ops import shardq
     from sonar.v1.kv_cache_interface import MLAAttentionSpec
+    from tests.v1.attention.utils import (
+        BatchSpec,
+        create_common_attn_metadata,
+        create_sonar_config,
+    )
 
     torch.manual_seed(7)
     length, heads, topk = 4096, 32, 2048

@@ -133,11 +133,7 @@ def _rel_attention_kernel(
         page = tl.load(table + keys // PAGE, key_valid, other=0).to(tl.int64)
         slot = keys % PAGE
         k = tl.load(
-            K
-            + page[:, None] * stride_kb
-            + slot[:, None] * stride_kp
-            + kv_head * stride_kh
-            + d[None, :],
+            K + page[:, None] * stride_kb + slot[:, None] * stride_kp + kv_head * stride_kh + d[None, :],
             key_valid[:, None],
             other=0.0,
         )
@@ -160,11 +156,7 @@ def _rel_attention_kernel(
         p = tl.math.exp2(s - m_ref[:, None])
         l_i = l_i * alpha + tl.sum(p, 1)
         v = tl.load(
-            V
-            + page[:, None] * stride_vb
-            + slot[:, None] * stride_vp
-            + kv_head * stride_vh
-            + d[None, :],
+            V + page[:, None] * stride_vb + slot[:, None] * stride_vp + kv_head * stride_vh + d[None, :],
             key_valid[:, None],
             other=0.0,
         )
@@ -530,9 +522,7 @@ def _split_combine_kernel(
     for first in range(0, num_splits, BLOCK_S):
         splits = first + tl.arange(0, BLOCK_S)
         part = splits * num_tokens + row
-        lse = tl.load(
-            LsePart + head * stride_lh + part, splits < num_splits, other=float("-inf")
-        )
+        lse = tl.load(LsePart + head * stride_lh + part, splits < num_splits, other=float("-inf"))
         m_new = tl.maximum(m_i, tl.max(lse, 0))
         # Splits without keys have LSE -inf and weight 0: no -inf - -inf.
         m_ref = tl.where(m_new == float("-inf"), 0.0, m_new)
@@ -552,9 +542,7 @@ def _split_combine_kernel(
     if GATED:
         gate = tl.load(Gate + row * stride_gate + head * D + offs_d).to(tl.float32)
         sink = tl.load(Sink + row * stride_sink + head).to(tl.float32)
-        lse_e = tl.where(
-            has_keys, (m_i + tl.math.log2(l_i)) * 0.6931471805599453, float("-inf")
-        )
+        lse_e = tl.where(has_keys, (m_i + tl.math.log2(l_i)) * 0.6931471805599453, float("-inf"))
         y = y * _sigmoid(gate)
         y = y * _sigmoid(lse_e - sink)
     tl.store(y_ptrs, y.to(Y.dtype.element_ty))
@@ -704,13 +692,9 @@ def _log_scaling_tau_kernel(
     tl.store(Out + i, tau, i < n)
 
 
-def compute_log_scaling_tau(
-    positions: torch.Tensor, n_floor: int, alpha: float
-) -> torch.Tensor:
+def compute_log_scaling_tau(positions: torch.Tensor, n_floor: int, alpha: float) -> torch.Tensor:
     """Return fp32 `1 + alpha * log(max((positions + 1) / n_floor, 1))`."""
     output = torch.empty(positions.shape, device=positions.device, dtype=torch.float32)
     n = positions.numel()
-    _log_scaling_tau_kernel[(triton.cdiv(n, 256),)](
-        positions, output, n, n_floor, alpha, 256, enable_fp_fusion=False
-    )
+    _log_scaling_tau_kernel[(triton.cdiv(n, 256),)](positions, output, n, n_floor, alpha, 256, enable_fp_fusion=False)
     return output

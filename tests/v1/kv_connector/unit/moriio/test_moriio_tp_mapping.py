@@ -143,9 +143,7 @@ def _view(buffer: torch.Tensor, spec, num_blocks, layout) -> torch.Tensor:
 
 
 def _spec(num_kv_heads: int) -> AttentionSpec:
-    return AttentionSpec(
-        block_size=4, num_kv_heads=num_kv_heads, head_size=2, dtype=torch.bfloat16
-    )
+    return AttentionSpec(block_size=4, num_kv_heads=num_kv_heads, head_size=2, dtype=torch.bfloat16)
 
 
 def _apply(offsets, src: torch.Tensor, dst: torch.Tensor) -> None:
@@ -337,15 +335,11 @@ def test_consumer_write_failure_waits_for_every_writer(monkeypatch, first):
     wrapper = _consumer_wrapper()
     second = "write_failed" if first == "write_done" else "write_done"
 
-    wrapper._handle_structured_message(
-        {"type": first, "transfer_id": "t", "num_writers": 2}
-    )
+    wrapper._handle_structured_message({"type": first, "transfer_id": "t", "num_writers": 2})
     assert wrapper.pop_failed_write_req_ids() == set()
     assert wrapper.pop_finished_write_req_ids() == set()
 
-    wrapper._handle_structured_message(
-        {"type": second, "transfer_id": "t", "num_writers": 2}
-    )
+    wrapper._handle_structured_message({"type": second, "transfer_id": "t", "num_writers": 2})
     assert wrapper.pop_failed_write_req_ids() == {"t"}
     assert wrapper.pop_finished_write_req_ids() == set()
     assert wrapper._write_done_senders == {}

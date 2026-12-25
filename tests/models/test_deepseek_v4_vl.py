@@ -12,8 +12,6 @@ from PIL import Image
 from torch import nn
 
 import sonar.utils.gpu_sync_debug as gpu_sync_debug
-from tests.models.registry import HF_EXAMPLE_MODELS
-from tests.models.utils import dummy_hf_overrides
 from sonar import SamplingParams
 from sonar.model_executor.model_loader.weight_utils import finalize_model_weights
 from sonar.model_executor.models.utils import WeightsMapper
@@ -37,6 +35,8 @@ from sonar.models.deepseek_v41.common.vl_cudagraph import (
     DeepseekV4VLEncoderCudaGraphMixin,
 )
 from sonar.platforms import current_platform
+from tests.models.registry import HF_EXAMPLE_MODELS
+from tests.models.utils import dummy_hf_overrides
 
 
 class _FakeLanguageModel(nn.Module):
@@ -155,11 +155,7 @@ def test_vision_spatial_merge_preserves_channel_order_and_padding(dtype, grids):
     for item, (h, w) in zip(x.split(sizes), grids, strict=True):
         item = item.view(h, w, dim).permute(2, 0, 1)
         item = torch.nn.functional.pad(item, (0, -w % ratio, 0, -h % ratio))
-        expected.append(
-            torch.nn.functional.unfold(item.unsqueeze(0), ratio, stride=ratio)
-            .squeeze(0)
-            .T
-        )
+        expected.append(torch.nn.functional.unfold(item.unsqueeze(0), ratio, stride=ratio).squeeze(0).T)
     actual = vision_spatial_merge(x, metadata["merge_idx"], metadata["merge_mask"])
     torch.testing.assert_close(actual, torch.cat(expected), atol=0, rtol=0)
 
@@ -173,9 +169,7 @@ class _SpanHost(DeepseekV4VLEncoderCudaGraphMixin, nn.Module):
         self.image_end = nn.Parameter(torch.randn(hidden_size, dtype=torch.float32))
 
 
-@pytest.mark.skipif(
-    not current_platform.is_cuda_alike(), reason="Requires CUDA or ROCm"
-)
+@pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="Requires CUDA or ROCm")
 @pytest.mark.parametrize("dtype", [torch.bfloat16, torch.float16])
 @torch.inference_mode()
 def test_deepseek_v41_build_image_span_no_gpu_sync(monkeypatch, dtype) -> None:
@@ -194,9 +188,7 @@ def test_deepseek_v41_build_image_span_no_gpu_sync(monkeypatch, dtype) -> None:
 
     rows_0 = torch.randn(2, dim, device=device, dtype=dtype)
     rows_1 = torch.randn(2, dim, device=device, dtype=dtype)
-    padded_aligner_out = torch.cat(
-        [rows_0, rows_1, torch.full((3, dim), float("nan"), device=device, dtype=dtype)]
-    )
+    padded_aligner_out = torch.cat([rows_0, rows_1, torch.full((3, dim), float("nan"), device=device, dtype=dtype)])
 
     start = host.image_start.to(dtype)
     newline = host.image_newline.to(dtype)
@@ -240,10 +232,7 @@ def test_deepseek_v41_build_image_span_no_gpu_sync(monkeypatch, dtype) -> None:
 
 
 @pytest.mark.skipif(
-    not (
-        current_platform.is_rocm()
-        or (current_platform.is_cuda() and current_platform.has_device_capability(90))
-    ),
+    not (current_platform.is_rocm() or (current_platform.is_cuda() and current_platform.has_device_capability(90))),
     reason="Requires ROCm or CUDA capability >= 9.0",
 )
 def test_deepseek_v41_eager_image_no_gpu_sync(monkeypatch, sonar_runner) -> None:
@@ -256,10 +245,7 @@ def test_deepseek_v41_eager_image_no_gpu_sync(monkeypatch, sonar_runner) -> None
     model_info.check_available_online(on_fail="skip")
     model_info.check_transformers_version(on_fail="skip")
 
-    prompt = (
-        "<｜begin▁of▁sentence｜><｜User｜><｜deepseek_image｜>\n\n"
-        "What is in this image?<｜Assistant｜></think>"
-    )
+    prompt = "<｜begin▁of▁sentence｜><｜User｜><｜deepseek_image｜>\n\nWhat is in this image?<｜Assistant｜></think>"
     images = [
         Image.new("RGB", (224, 224), color=(128, 64, 32)),
         Image.new("RGB", (336, 224), color=(32, 128, 64)),
@@ -273,11 +259,7 @@ def test_deepseek_v41_eager_image_no_gpu_sync(monkeypatch, sonar_runner) -> None
         enforce_eager=True,
         limit_mm_per_prompt={"image": 1},
         load_format="dummy",
-        attention_backend=(
-            "ROCM_FLASHMLA_SPARSE_DSV41"
-            if current_platform.is_rocm()
-            else "FLASHMLA_SPARSE_DSV41"
-        ),
+        attention_backend=("ROCM_FLASHMLA_SPARSE_DSV41" if current_platform.is_rocm() else "FLASHMLA_SPARSE_DSV41"),
         hf_overrides=partial(
             dummy_hf_overrides,
             model_arch=arch,

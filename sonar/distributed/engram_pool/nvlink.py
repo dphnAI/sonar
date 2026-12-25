@@ -33,13 +33,9 @@ def _gather_kernel(
     shards = tl.load(table + SHARD_BASES, mask=live, other=0)
     base = tl.load(shards.to(tl.pointer_type(tl.int64)) + owner, mask=live, other=0)
     column = word - item * WORDS
-    data = tl.load(
-        base.to(tl.pointer_type(tl.uint64)) + local * WORDS + column, mask=live, other=0
-    )
+    data = tl.load(base.to(tl.pointer_type(tl.uint64)) + local * WORDS + column, mask=live, other=0)
     place = index * (num_items // TABLES) + item // (TABLES * K) * K + item % K
-    tl.store(
-        out.to(tl.pointer_type(tl.uint64)) + place * WORDS + column, data, mask=valid
-    )
+    tl.store(out.to(tl.pointer_type(tl.uint64)) + place * WORDS + column, data, mask=valid)
 
 
 class NvlinkTransport:

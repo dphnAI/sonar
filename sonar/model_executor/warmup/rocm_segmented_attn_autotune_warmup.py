@@ -166,9 +166,7 @@ def _candidate_configs(
             bases.append(legacy)
     launches: list[SegmentedAttentionConfig] = []
     for seed in bases:
-        launches.extend(
-            _launch_candidate_configs(seed, batch, query_len, heads, dim, seq_len)
-        )
+        launches.extend(_launch_candidate_configs(seed, batch, query_len, heads, dim, seq_len))
         if native_fp8:
             if dim == 512 and query_len > 2:
                 for bn in (32, 64):
@@ -205,11 +203,7 @@ def _candidate_configs(
     return [
         {**config, "kv_upcast": mode}
         for config in launches
-        for mode in (
-            dict.fromkeys((config["kv_upcast"], *KV_UPCAST_MODES))
-            if native_fp8
-            else normal_modes
-        )
+        for mode in (dict.fromkeys((config["kv_upcast"], *KV_UPCAST_MODES)) if native_fp8 else normal_modes)
     ]
 
 
@@ -245,14 +239,8 @@ def _upcast_expansion_configs(
     measured = {_geometry_key(r["config"]) for r in anchors}
     geometries = {_geometry_key(c) for c in configs} - measured
     geometries.add(_geometry_key(configs[0]))
-    geometries.update(
-        _geometry_key(r["config"]) for r in anchors[:_UPCAST_GEOMETRY_SHORTLIST]
-    )
-    return [
-        c
-        for c in configs
-        if _geometry_key(c) in geometries and _config_key(c) not in attempted
-    ]
+    geometries.update(_geometry_key(r["config"]) for r in anchors[:_UPCAST_GEOMETRY_SHORTLIST])
+    return [c for c in configs if _geometry_key(c) in geometries and _config_key(c) not in attempted]
 
 
 def _launch_candidate_configs(
@@ -276,11 +264,7 @@ def _launch_candidate_configs(
 
     def add(**updates: Unpack[SegmentedConfigOverrides]) -> None:
         config: SegmentedAttentionConfig = {**base, **updates}
-        if (
-            config["splits"] > max_splits
-            or dim % config["bk"]
-            or config["reduce_d"] > dim
-        ):
+        if config["splits"] > max_splits or dim % config["bk"] or config["reduce_d"] > dim:
             return
         identity = tuple(sorted(config.items()))
         if identity not in seen:
@@ -490,9 +474,7 @@ def _identity(
         "hip": torch.version.hip,
         "compiler_env": get_cache_invalidating_env_vars(),
         "kernel_sha256": hashlib.sha256(kernel.read_bytes()).hexdigest(),
-        "selector_sha256": hashlib.sha256(
-            Path(segmented_attention_config.__file__).read_bytes()
-        ).hexdigest(),
+        "selector_sha256": hashlib.sha256(Path(segmented_attention_config.__file__).read_bytes()).hexdigest(),
         "tuner_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
         "dtype": str(dtype),
         "kv_dtype": str(kv_dtype),
@@ -519,9 +501,7 @@ def _identity(
         "final_rounds": _FINAL_ROUNDS,
         "min_promotion_speedup": _MIN_PROMOTION_SPEEDUP,
         "warm_cache_guard": True,
-        "kv_upcast_modes": list(KV_UPCAST_MODES)
-        if supports_segmented_native_fp8(dtype, kv_dtype)
-        else ["normal"],
+        "kv_upcast_modes": list(KV_UPCAST_MODES) if supports_segmented_native_fp8(dtype, kv_dtype) else ["normal"],
         "kv_upcast_search": "native4_geometry_shortlist",
         "kv_upcast_geometry_shortlist": _UPCAST_GEOMETRY_SHORTLIST,
         "promotion_objective": "warm_cold_geomean",
@@ -565,9 +545,7 @@ def _scratch_bytes(
     blocks = batch * math.ceil(scratch_seq_len / page)
     cache = 2 * blocks * page * kv_heads * dim * kv_dtype.itemsize
     tensors = tokens * dim * (4 * heads + 2 * kv_heads) * dtype.itemsize
-    default = select_segmented_config(
-        batch, query_len, seq_len, heads, kv_heads, dim, kv_dtype.itemsize == 1
-    )
+    default = select_segmented_config(batch, query_len, seq_len, heads, kv_heads, dim, kv_dtype.itemsize == 1)
     candidates = _candidate_configs(
         default,
         batch,
@@ -795,30 +773,23 @@ def _select_tuned_winner(
         if warm_samples is not None:
             warm_speedup = statistics.median(
                 baseline / candidate
-                for baseline, candidate in zip(
-                    warm_samples[default_key], warm_samples[key], strict=True
-                )
+                for baseline, candidate in zip(warm_samples[default_key], warm_samples[key], strict=True)
             )
             comparisons[-1].update(
                 {
                     "paired_warm_speedup_vs_default": warm_speedup,
                     "rejected_warm_regression": warm_speedup < 1 / _MAX_WARM_SLOWDOWN,
                     "rejected_cold_regression": paired_speedup < 1 / _MAX_WARM_SLOWDOWN,
-                    "paired_balanced_speedup_vs_default": math.sqrt(
-                        paired_speedup * warm_speedup
-                    ),
+                    "paired_balanced_speedup_vs_default": math.sqrt(paired_speedup * warm_speedup),
                 }
             )
     challenger = max(
         (
             row
             for row in comparisons
-            if not row.get("rejected_warm_regression", False)
-            and not row.get("rejected_cold_regression", False)
+            if not row.get("rejected_warm_regression", False) and not row.get("rejected_cold_regression", False)
         ),
-        key=lambda result: result.get(
-            "paired_balanced_speedup_vs_default", result["paired_speedup_vs_default"]
-        ),
+        key=lambda result: result.get("paired_balanced_speedup_vs_default", result["paired_speedup_vs_default"]),
     )
     if (
         challenger.get(
@@ -930,11 +901,7 @@ def _tune_workload(
             batch, query_len, seq_len, heads, kv_heads, dim, kv_dtype.itemsize == 1
         ),
     )
-    sinks = (
-        torch.linspace(-1, 1, heads, dtype=torch.float32, device=device)
-        if has_sinks
-        else None
-    )
+    sinks = torch.linspace(-1, 1, heads, dtype=torch.float32, device=device) if has_sinks else None
     qcap = segmented_query_capacity(query_len)
     shapes = segmented_workspace_shapes(batch, qcap, heads, kv_heads, dim, max(c["splits"] for c in configs))
     workspace = (
@@ -1005,13 +972,9 @@ def _tune_workload(
                 run(config)
                 torch.accelerator.synchronize(device)
                 torch.testing.assert_close(output, reference, atol=0.01, rtol=0.01)
-                relative_l2 = (
-                    (output.float() - reference.float()).norm() / reference_norm
-                ).item()
+                relative_l2 = ((output.float() - reference.float()).norm() / reference_norm).item()
                 if relative_l2 > 0.005:
-                    raise AssertionError(
-                        f"Relative L2 error {relative_l2} exceeds 0.5%"
-                    )
+                    raise AssertionError(f"Relative L2 error {relative_l2} exceeds 0.5%")
                 results.append({"config": config, "relative_l2": relative_l2})
                 valid.append(config)
             except (
@@ -1021,9 +984,7 @@ def _tune_workload(
                 AssertionError,
                 RuntimeError,
             ) as error:
-                logger.warning(
-                    "Rejected segmented attention config %s: %s", config, error
-                )
+                logger.warning("Rejected segmented attention config %s: %s", config, error)
         return valid
 
     valid_configs = validate(initial_configs)
@@ -1037,26 +998,17 @@ def _tune_workload(
         candidates: list[SegmentedAttentionConfig], stage: int, warm_calls: int = 0
     ) -> tuple[list[_ConfigComparison], int]:
         _condition_configs(candidates, run, device)
-        cold = _measure_configs(
-            candidates, run, device, eviction, _SCREEN_ROUNDS, graph_calls
-        )
+        cold = _measure_configs(candidates, run, device, eviction, _SCREEN_ROUNDS, graph_calls)
         if not warm_calls:
             warm_calls = min(
                 _MAX_WARM_GRAPH_CALLS,
                 max(
                     _WARM_GRAPH_CALLS,
-                    math.ceil(
-                        _WARM_TARGET_US
-                        / statistics.median(cold[_config_key(incumbent)])
-                    ),
+                    math.ceil(_WARM_TARGET_US / statistics.median(cold[_config_key(incumbent)])),
                 ),
             )
-        warm = _measure_configs(
-            candidates, run, device, eviction, _SCREEN_ROUNDS, warm_calls
-        )
-        _, comparisons = _select_tuned_winner(
-            incumbent, candidates, cold, warm_samples=warm
-        )
+        warm = _measure_configs(candidates, run, device, eviction, _SCREEN_ROUNDS, warm_calls)
+        _, comparisons = _select_tuned_winner(incumbent, candidates, cold, warm_samples=warm)
         screen_baselines.append(
             dict(
                 stage=stage,
@@ -1077,9 +1029,7 @@ def _tune_workload(
                 warm_screen_samples_us=warm[key],
                 screen_paired_cold_speedup=row["paired_speedup_vs_default"],
                 screen_paired_warm_speedup=row["paired_warm_speedup_vs_default"],
-                screen_paired_balanced_speedup=row[
-                    "paired_balanced_speedup_vs_default"
-                ],
+                screen_paired_balanced_speedup=row["paired_balanced_speedup_vs_default"],
             )
         return comparisons, warm_calls
 
@@ -1089,47 +1039,28 @@ def _tune_workload(
         precompile(expanded_configs)
         expanded_valid = validate(expanded_configs)
         if expanded_valid:
-            expanded_comparisons, _ = screen(
-                [incumbent, *expanded_valid], 1, warm_calls
-            )
-            screen_comparisons.extend(
-                row for row in expanded_comparisons if row["config"] != incumbent
-            )
+            expanded_comparisons, _ = screen([incumbent, *expanded_valid], 1, warm_calls)
+            screen_comparisons.extend(row for row in expanded_comparisons if row["config"] != incumbent)
             valid_configs.extend(expanded_valid)
 
     by_key = {_config_key(result["config"]): result for result in results}
     warm_eligible = {
         _config_key(row["config"])
         for row in screen_comparisons
-        if not row.get("rejected_warm_regression", False)
-        and not row.get("rejected_cold_regression", False)
+        if not row.get("rejected_warm_regression", False) and not row.get("rejected_cold_regression", False)
     }
     challengers = sorted(
-        (
-            config
-            for config in valid_configs
-            if config != incumbent and _config_key(config) in warm_eligible
-        ),
+        (config for config in valid_configs if config != incumbent and _config_key(config) in warm_eligible),
         key=lambda config: next(
-            row["paired_balanced_speedup_vs_default"]
-            for row in screen_comparisons
-            if row["config"] == config
+            row["paired_balanced_speedup_vs_default"] for row in screen_comparisons if row["config"] == config
         ),
         reverse=True,
     )
     finalists = [incumbent, *challengers[: _FINALIST_COUNT - 1]]
     _condition_configs(finalists, run, device)
-    final_samples = _measure_configs(
-        finalists, run, device, eviction, _FINAL_ROUNDS, graph_calls
-    )
-    warm_final = _measure_configs(
-        finalists, run, device, eviction, _FINAL_ROUNDS, warm_calls
-    )
-    min_promotion_speedup = (
-        1.10
-        if dim == 64 and has_sinks and sliding_window >= 0
-        else _MIN_PROMOTION_SPEEDUP
-    )
+    final_samples = _measure_configs(finalists, run, device, eviction, _FINAL_ROUNDS, graph_calls)
+    warm_final = _measure_configs(finalists, run, device, eviction, _FINAL_ROUNDS, warm_calls)
+    min_promotion_speedup = 1.10 if dim == 64 and has_sinks and sliding_window >= 0 else _MIN_PROMOTION_SPEEDUP
     winner, comparisons = _select_tuned_winner(
         incumbent,
         finalists,
@@ -1147,14 +1078,10 @@ def _tune_workload(
             result.update(
                 warm_final_us=statistics.median(warm_final[key]),
                 warm_final_samples_us=warm_final[key],
-                paired_warm_speedup_vs_default=comparison[
-                    "paired_warm_speedup_vs_default"
-                ],
+                paired_warm_speedup_vs_default=comparison["paired_warm_speedup_vs_default"],
                 rejected_warm_regression=comparison["rejected_warm_regression"],
                 rejected_cold_regression=comparison["rejected_cold_regression"],
-                paired_balanced_speedup_vs_default=comparison[
-                    "paired_balanced_speedup_vs_default"
-                ],
+                paired_balanced_speedup_vs_default=comparison["paired_balanced_speedup_vs_default"],
             )
     winner_result = by_key[_config_key(winner["config"])]
     logger.info(
@@ -1188,13 +1115,9 @@ def _tune_workload(
             "paired_speedup_vs_default": winner["paired_speedup_vs_default"],
             **(
                 {
-                    "paired_warm_speedup_vs_default": winner[
-                        "paired_warm_speedup_vs_default"
-                    ],
+                    "paired_warm_speedup_vs_default": winner["paired_warm_speedup_vs_default"],
                     "max_warm_slowdown": _MAX_WARM_SLOWDOWN,
-                    "paired_balanced_speedup_vs_default": winner[
-                        "paired_balanced_speedup_vs_default"
-                    ],
+                    "paired_balanced_speedup_vs_default": winner["paired_balanced_speedup_vs_default"],
                 }
                 if warm_final is not None
                 else {}
@@ -1275,9 +1198,7 @@ def _gather_tp(group, value):
 def _workload_weight(workload, max_tokens, heads, kv_heads, dim, fp8):
     """Estimate compile plus execution cost for TP workload balancing."""
     batch, query_len, seq_len = workload
-    default = select_segmented_config(
-        batch, query_len, seq_len, heads, kv_heads, dim, fp8
-    )
+    default = select_segmented_config(batch, query_len, seq_len, heads, kv_heads, dim, fp8)
     candidates = len(
         _candidate_configs(
             default,
@@ -1313,9 +1234,7 @@ def _shard_workloads(workloads, world_size, max_tokens, heads, kv_heads, dim, fp
     return [[workload for _, workload in sorted(assignment)] for assignment in assignments]
 
 
-def _valid_record(
-    record, heads, kv_heads, dim, fp8, *, native_fp8=False, sliding_window=-1
-):
+def _valid_record(record, heads, kv_heads, dim, fp8, *, native_fp8=False, sliding_window=-1):
     workload = record["workload"]
     if len(workload) != 3 or any(type(value) is not int or value < 1 for value in workload):
         return False
@@ -1653,9 +1572,7 @@ def _runtime_config(
     warm_groups = warm_batch * cdiv(warm_query * gqa, config["bm"])
     groups = batch * cdiv(query_len * gqa, config["bm"])
     if groups < warm_groups:
-        default = select_segmented_config(
-            batch, query_len, seq_len, heads, kv_heads, dim, fp8, native_fp8=False
-        )
+        default = select_segmented_config(batch, query_len, seq_len, heads, kv_heads, dim, fp8, native_fp8=False)
         cap = max(config["splits"], default["splits"])
         factor = next_power_of_2(cdiv(warm_groups, groups))
         config["splits"] = min(cap, config["splits"] * factor)

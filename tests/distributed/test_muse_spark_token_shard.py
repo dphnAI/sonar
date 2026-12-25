@@ -15,9 +15,7 @@ from sonar.platforms import current_platform
 from ..utils import multi_gpu_test
 from .eplb_utils import distributed_run, set_env_vars_and_device
 
-pytestmark = pytest.mark.skipif(
-    not current_platform.is_rocm(), reason="Muse Spark ROCm model path"
-)
+pytestmark = pytest.mark.skipif(not current_platform.is_rocm(), reason="Muse Spark ROCm model path")
 
 
 def token_shard_round_trip(env: dict[str, str], world_size: int, num_tokens: int):

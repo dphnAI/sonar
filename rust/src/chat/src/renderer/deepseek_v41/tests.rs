@@ -6,10 +6,10 @@ use std::sync::Arc;
 
 use expect_test::{expect, expect_file};
 use serde_json::{Value, json};
-use thiserror_ext::AsReport as _;
 use sonar_text::Prompt;
 use sonar_tokenizer::Tokenizer as _;
 use sonar_tokenizer::test_utils::TestTokenizer;
+use thiserror_ext::AsReport as _;
 
 use super::DeepSeekV41ChatRenderer;
 use crate::ChatRenderer;

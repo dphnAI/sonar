@@ -7,10 +7,10 @@ import json
 
 import pytest
 
-from tests.models.utils import check_embeddings_close, check_logprobs_close
-from tests.utils import multi_gpu_marks, multi_gpu_test
 from sonar.platforms import current_platform
 from sonar.utils.flashinfer import has_flashinfer
+from tests.models.utils import check_embeddings_close, check_logprobs_close
+from tests.utils import multi_gpu_marks, multi_gpu_test
 
 pytestmark = pytest.mark.skipif(
     not (current_platform.is_cuda() and current_platform.has_device_capability(100) and has_flashinfer()),

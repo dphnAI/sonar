@@ -116,10 +116,7 @@ def _call(name: str, *args) -> None:
 
 
 def _chunk_ranges(padded_bytes: int) -> list[tuple[int, int]]:
-    return [
-        (offset, min(CHUNK_BYTES, padded_bytes - offset))
-        for offset in range(0, padded_bytes, CHUNK_BYTES)
-    ]
+    return [(offset, min(CHUNK_BYTES, padded_bytes - offset)) for offset in range(0, padded_bytes, CHUNK_BYTES)]
 
 
 def _gpu_numa_node() -> int:
@@ -190,8 +187,7 @@ def host_memory_supported() -> bool:
             _try_call("hipMemRelease", handle)
     except Exception as exc:
         logger.info_once(
-            "HIP VMM host memory is unavailable (%s); Engram DP replicas share "
-            "tables through /dev/shm.",
+            "HIP VMM host memory is unavailable (%s); Engram DP replicas share tables through /dev/shm.",
             exc,
         )
         return False
@@ -302,9 +298,7 @@ def _map_table(
                 )
                 handles.append(handle)
         address = ctypes.c_void_p()
-        _call(
-            "hipMemAddressReserve", ctypes.byref(address), size, _page_bytes(), None, 0
-        )
+        _call("hipMemAddressReserve", ctypes.byref(address), size, _page_bytes(), None, 0)
         gpu_address = address.value
         assert gpu_address is not None
         for (offset, length), handle in zip(ranges, handles):
@@ -313,9 +307,7 @@ def _map_table(
         access = _AccessDesc(_Location(_LOCATION_DEVICE, device), _PROT_READWRITE)
         _call("hipMemSetAccess", gpu_address, size, ctypes.byref(access), 1)
 
-        host_address = libc.mmap(
-            None, size, _PROT_NONE, mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS, -1, 0
-        )
+        host_address = libc.mmap(None, size, _PROT_NONE, mmap.MAP_PRIVATE | mmap.MAP_ANONYMOUS, -1, 0)
         if host_address == ctypes.c_void_p(-1).value:
             host_address = None
             raise OSError(ctypes.get_errno(), "mmap failed")
@@ -337,9 +329,7 @@ def _map_table(
 
     assert host_address is not None and gpu_address is not None
     host_buffer = (ctypes.c_uint8 * num_bytes).from_address(host_address)
-    finalizer = weakref.finalize(
-        host_buffer, _unmap, host_address, gpu_address, size, mapped
-    )
+    finalizer = weakref.finalize(host_buffer, _unmap, host_address, gpu_address, size, mapped)
     finalizer.atexit = False  # type: ignore[misc]
     # Torch retains this object, so the GPU view keeps the buffer alive too.
     # Name the device: an index-less "cuda" makes torch copy the table.
@@ -358,9 +348,7 @@ def _map_table(
     return torch.frombuffer(host_buffer, dtype=torch.uint8), gpu_view
 
 
-def share_host_table(
-    num_bytes: int, group: GroupCoordinator
-) -> tuple[torch.Tensor, torch.Tensor] | None:
+def share_host_table(num_bytes: int, group: GroupCoordinator) -> tuple[torch.Tensor, torch.Tensor] | None:
     """Map one table on every rank of a node-local group, or None on all of them.
 
     Rank 0 creates the table and sends its FDs to the others over a unix socket
@@ -370,11 +358,7 @@ def share_host_table(
     fds: list[int] = []
     table = error = server = directory = None
     # Rank 0 decides, so every rank agrees whatever its own environment.
-    if (
-        group.rank_in_group == 0
-        and envs.SONAR_ROCM_ENGRAM_HIP_VMM
-        and host_memory_supported()
-    ):
+    if group.rank_in_group == 0 and envs.SONAR_ROCM_ENGRAM_HIP_VMM and host_memory_supported():
         try:
             handles, fds, padded_bytes = _create_table(num_bytes)
             # The /dev/shm fallback needs SHM_PATH shared too, so both reach
@@ -414,8 +398,7 @@ def share_host_table(
         return views
     if error and group.rank_in_group == 0:
         logger.warning(
-            "Engram host table cannot use HIP VMM host memory (%s); falling back "
-            "to /dev/shm.",
+            "Engram host table cannot use HIP VMM host memory (%s); falling back to /dev/shm.",
             error,
         )
     return None

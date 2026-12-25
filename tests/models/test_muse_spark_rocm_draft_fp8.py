@@ -18,8 +18,8 @@ from sonar.config import (
     CacheConfig,
     ModelConfig,
     ParallelConfig,
-    SpeculativeConfig,
     SonarConfig,
+    SpeculativeConfig,
     set_current_sonar_config,
 )
 from sonar.model_executor.layers.linear import LinearBase

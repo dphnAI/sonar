@@ -13,7 +13,6 @@ Note: tests generated with Claude.
 import pytest
 import torch
 
-from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar.config import SonarConfig, set_current_sonar_config
 from sonar.forward_context import get_forward_context, set_forward_context
 from sonar.model_executor.layers.fused_moe.layer import FusedMoEFactory
@@ -21,6 +20,7 @@ from sonar.model_executor.layers.fused_moe.router.zero_expert_router import (
     ZeroExpertRouter,
 )
 from sonar.v1.worker.workspace import init_workspace_manager
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 
 @pytest.fixture

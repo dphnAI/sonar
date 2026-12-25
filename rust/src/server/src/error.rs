@@ -8,8 +8,8 @@ use axum::extract::rejection::{BytesRejection, FailedToBufferBody, JsonRejection
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use regex::Regex;
-use thiserror_ext::{AsReport as _, Construct, Macro};
 use sonar_engine_core_client::protocol::output::RequestError;
+use thiserror_ext::{AsReport as _, Construct, Macro};
 
 use crate::routes::openai::utils::types::{ErrorDetail, ErrorResponse};
 use crate::utils::Json;
@@ -725,7 +725,9 @@ mod tests {
             ),
             chat_request_error(
                 "failed to submit chat request",
-                sonar_chat::Error::Text(sonar_text::Error::Llm(sonar_llm::Error::PrefillBacklogFull)),
+                sonar_chat::Error::Text(sonar_text::Error::Llm(
+                    sonar_llm::Error::PrefillBacklogFull,
+                )),
             ),
         ];
         let rendered = errors

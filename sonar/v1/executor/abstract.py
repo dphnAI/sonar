@@ -138,9 +138,7 @@ class Executor(ABC):
             self.sonar_config.compilation_config.encoder_compilation_time = max(t.encoder for t in compilation_times)
         return compilation_times
 
-    def extensible_kv_cache_unsupported_reason(
-        self, layer_configs: list[dict[str, KVCacheLayerConfig]]
-    ) -> str | None:
+    def extensible_kv_cache_unsupported_reason(self, layer_configs: list[dict[str, KVCacheLayerConfig]]) -> str | None:
         """Why the extensible KV cache cannot be used on some worker, if so."""
         if not any(layer_configs):
             return "the model has no KV cache"

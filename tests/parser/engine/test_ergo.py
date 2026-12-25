@@ -7,8 +7,7 @@ import json
 
 import pytest
 
-from tests.tokenizers_.test_ergo import ctrl, make_ergo_tokenizer
-from sonar.config import StructuredOutputsConfig, SonarConfig
+from sonar.config import SonarConfig, StructuredOutputsConfig
 from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
 from sonar.parser.ergo import ErgoParser
 from sonar.parser.parser_manager import ParserManager
@@ -18,6 +17,7 @@ from sonar.v1.structured_output.backend_xgrammar import (
     XgrammarBackend,
     validate_xgrammar_grammar,
 )
+from tests.tokenizers_.test_ergo import ctrl, make_ergo_tokenizer
 
 TOOLS = [
     {

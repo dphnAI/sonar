@@ -13,7 +13,6 @@ from tokenizers import Tokenizer
 from tokenizers.models import WordLevel
 from transformers import TokenizersBackend, WhisperFeatureExtractor
 
-from tests.utils import RemoteLaunchRenderServer
 from sonar import envs
 from sonar.config import ModelConfig
 from sonar.exceptions import SonarValidationError
@@ -26,6 +25,7 @@ from sonar.multimodal.processing import InputProcessingContext
 from sonar.multimodal.processing.context import profiling_media
 from sonar.multimodal.utils import encode_audio_url
 from sonar.transformers_utils.configs.funaudiochat import FunAudioChatConfig
+from tests.utils import RemoteLaunchRenderServer
 
 
 class RecordingFeatureExtractor:
@@ -149,9 +149,7 @@ def local_funaudiochat_model(tmp_path):
     ).save_pretrained(tmp_path)
     WhisperFeatureExtractor(chunk_length=1).save_pretrained(tmp_path)
     audio_tokens = ["<|audio_bos|>", "<|AUDIO|>", "<|audio_eos|>"]
-    vocab = {
-        token: i for i, token in enumerate(["[UNK]", "<|audio_pad|>", *audio_tokens])
-    }
+    vocab = {token: i for i, token in enumerate(["[UNK]", "<|audio_pad|>", *audio_tokens])}
     tokenizer = TokenizersBackend(
         tokenizer_object=Tokenizer(WordLevel(vocab, unk_token="[UNK]")),
         unk_token="[UNK]",
@@ -165,17 +163,13 @@ def local_funaudiochat_model(tmp_path):
 
 
 @pytest.mark.parametrize("validate", [True, False], ids=["admission", "processor"])
-def test_audio_items_fit_the_preprocessing_budget(
-    local_funaudiochat_model, monkeypatch, validate
-):
+def test_audio_items_fit_the_preprocessing_budget(local_funaudiochat_model, monkeypatch, validate):
     monkeypatch.setattr(envs, "SONAR_MAX_MEDIA_REQUEST_DECODE_BYTES", 0)
     monkeypatch.setattr(envs, "SONAR_MAX_MEDIA_PREPROCESSING_BYTES", 800_000)
     model, tokenizer = local_funaudiochat_model
     model_config = ModelConfig(model=model, dtype="float32", max_model_len=128)
     info = FunAudioChatProcessingInfo(InputProcessingContext(model_config, tokenizer))
-    processor = FunAudioChatMultiModalProcessor(
-        info, FunAudioChatDummyInputsBuilder(info)
-    )
+    processor = FunAudioChatMultiModalProcessor(info, FunAudioChatDummyInputsBuilder(info))
     audio = np.zeros(1600, dtype=np.float32)
     accepted = info.parse_mm_data({"audio": [audio]}, validate=validate)
     assert processor._apply_hf_processor_main(accepted, {})["input_features"].shape == (
@@ -207,9 +201,7 @@ def test_audio_items_fit_the_preprocessing_budget(
         processor._apply_hf_processor_main(items, {})
 
 
-def test_precomputed_audio_embeds_ignore_waveform_budget(
-    local_funaudiochat_model, monkeypatch
-):
+def test_precomputed_audio_embeds_ignore_waveform_budget(local_funaudiochat_model, monkeypatch):
     monkeypatch.setattr(envs, "SONAR_MAX_MEDIA_PREPROCESSING_BYTES", 800_000)
     model, tokenizer = local_funaudiochat_model
     model_config = ModelConfig(
@@ -220,9 +212,7 @@ def test_precomputed_audio_embeds_ignore_waveform_budget(
         enable_mm_embeds=True,
     )
     info = FunAudioChatProcessingInfo(InputProcessingContext(model_config, tokenizer))
-    processor = FunAudioChatMultiModalProcessor(
-        info, FunAudioChatDummyInputsBuilder(info)
-    )
+    processor = FunAudioChatMultiModalProcessor(info, FunAudioChatDummyInputsBuilder(info))
     embeds = torch.zeros((2, 1, model_config.get_inputs_embeds_size()))
     prompt = processor.dummy_inputs.get_dummy_text({"audio": 2})
 
@@ -238,17 +228,10 @@ def test_precomputed_audio_embeds_ignore_waveform_budget(
 
     audio = np.zeros(1600, dtype=np.float32)
     with pytest.raises(SonarValidationError, match="At most 1 audio"):
-        processor._apply_hf_processor_main(
-            info.parse_mm_data({"audio": [audio, audio]}), {}
-        )
+        processor._apply_hf_processor_main(info.parse_mm_data({"audio": [audio, audio]}), {})
     with profiling_media():
         profiled_items = info.parse_mm_data({"audio": [audio, audio]})
-        assert (
-            processor._apply_hf_processor_main(profiled_items, {})[
-                "input_features"
-            ].shape[0]
-            == 2
-        )
+        assert processor._apply_hf_processor_main(profiled_items, {})["input_features"].shape[0] == 2
 
 
 @pytest.mark.parametrize(
@@ -291,11 +274,7 @@ def test_render_respects_the_audio_preprocessing_budget(
             content = [
                 {
                     "type": "audio_url",
-                    "audio_url": {
-                        "url": encode_audio_url(
-                            np.zeros(samples, dtype=np.float32), 16000
-                        )
-                    },
+                    "audio_url": {"url": encode_audio_url(np.zeros(samples, dtype=np.float32), 16000)},
                 }
                 for samples in lengths
             ]

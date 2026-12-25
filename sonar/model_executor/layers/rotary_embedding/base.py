@@ -6,7 +6,6 @@ import torch
 
 import sonar.kernels  # noqa: F401
 from sonar import ir
-
 from sonar._aiter_ops import rocm_aiter_ops
 from sonar.model_executor.custom_op import CustomOp
 
@@ -129,6 +128,7 @@ class RotaryEmbeddingBase(CustomOp):
 class RotaryEmbedding(RotaryEmbeddingBase):
     # A vLLM IR op: under torch.compile it returns new tensors.
     rope_is_inplace = False
+
     def __init__(
         self,
         head_size: int,

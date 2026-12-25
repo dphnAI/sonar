@@ -15,11 +15,11 @@
 
 use std::collections::HashMap;
 
+use sonar_engine_core_client::protocol::output::RequestError;
+use sonar_llm::{Error, FinishReason};
 use thiserror_ext::AsReport as _;
 use tonic::{Code, Status};
 use tonic_types::{ErrorDetails, StatusExt as _};
-use sonar_engine_core_client::protocol::output::RequestError;
-use sonar_llm::{Error, FinishReason};
 
 use crate::remote_error;
 

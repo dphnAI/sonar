@@ -301,9 +301,9 @@ mod tests {
     async fn audio_pipeline_attributes_stage_timings_to_request() {
         use std::sync::LazyLock;
 
+        use sonar_tracing::timing::RequestTimingStats;
         use tracing::Instrument as _;
         use tracing_subscriber::layer::SubscriberExt as _;
-        use sonar_tracing::timing::RequestTimingStats;
 
         use crate::{mm_request_span, mm_timing_layer};
 

@@ -37,11 +37,7 @@ REL_TOL = 0.05
 ABS_TOL = 0.01
 
 # ROCm: disable prefix caching and cap batch size to tame test flakiness.
-ROCM_EXTRA_ARGS = (
-    ["--no-enable-prefix-caching", "--max-num-seqs", "1"]
-    if current_platform.is_rocm()
-    else []
-)
+ROCM_EXTRA_ARGS = ["--no-enable-prefix-caching", "--max-num-seqs", "1"] if current_platform.is_rocm() else []
 
 if current_platform.is_rocm():
     TEXT_VS_TEXT = 0.105243
@@ -54,10 +50,7 @@ else:
 
 QUERY = "A cat standing in the snow."
 DOCUMENT = "This product was excellent and exceeded my expectations."
-IMAGE_URL = (
-    "https://vllm-public-assets.s3.us-west-2.amazonaws.com/"
-    "multimodal_asset/cat_snow.jpg"
-)
+IMAGE_URL = "https://vllm-public-assets.s3.us-west-2.amazonaws.com/multimodal_asset/cat_snow.jpg"
 INSTRUCTION = (
     "Given a multimodal retrieval query, retrieve candidates that "
     "visually or textually match the requested scene, object, or action."
@@ -187,15 +180,9 @@ def _assert_close(actual: float, expected: float, backend: str, label: str) -> N
 # Server fixtures
 # =============================================================================
 
-_SERVER_PARAMS = [
-    pytest.param((backend, None, None), id=backend) for backend in ATTN_BACKENDS
-]
-_STRUCTURED_SERVER_PARAM = pytest.param(
-    ("auto", "openai", _EXPLICIT_STRUCTURED_CONTENT), id="structured"
-)
-_DEFAULT_SERVER_PARAM = pytest.param(
-    ("auto", None, _STRUCTURED_CONTENT), id="structured-default"
-)
+_SERVER_PARAMS = [pytest.param((backend, None, None), id=backend) for backend in ATTN_BACKENDS]
+_STRUCTURED_SERVER_PARAM = pytest.param(("auto", "openai", _EXPLICIT_STRUCTURED_CONTENT), id="structured")
+_DEFAULT_SERVER_PARAM = pytest.param(("auto", None, _STRUCTURED_CONTENT), id="structured-default")
 
 
 @pytest.fixture(scope="module")
@@ -296,9 +283,7 @@ class TestScoreApiImage:
         b64_score = _call_score(
             remote_server,
             queries=QUERY,
-            documents=_make_content_document(
-                _make_image_url_document(encode_image_url(fetch_image(IMAGE_URL)))
-            ),
+            documents=_make_content_document(_make_image_url_document(encode_image_url(fetch_image(IMAGE_URL)))),
         )
 
         assert b64_score.data is not None and len(b64_score.data) == 1
@@ -322,9 +307,7 @@ class TestScoreApiImage:
 # =============================================================================
 
 
-@pytest.mark.parametrize(
-    "server", _SERVER_PARAMS + [_DEFAULT_SERVER_PARAM], indirect=True
-)
+@pytest.mark.parametrize("server", _SERVER_PARAMS + [_DEFAULT_SERVER_PARAM], indirect=True)
 @pytest.mark.asyncio
 class TestScoreApiMixedDocument:
     """Contract: a document may carry text + image parts in one envelope."""
@@ -379,15 +362,9 @@ class TestScoreApiBatch:
 
         assert score.data is not None and len(score.data) == 4
         assert score.usage.prompt_tokens == 367
-        _assert_close(
-            score.data[0].score, TEXT_VS_TEXT, backend, "list[0]_text_vs_text"
-        )
-        _assert_close(
-            score.data[1].score, TEXT_VS_TEXT, backend, "list[1]_text_vs_text"
-        )
-        _assert_close(
-            score.data[2].score, TEXT_VS_IMAGE, backend, "list[2]_text_vs_image"
-        )
+        _assert_close(score.data[0].score, TEXT_VS_TEXT, backend, "list[0]_text_vs_text")
+        _assert_close(score.data[1].score, TEXT_VS_TEXT, backend, "list[1]_text_vs_text")
+        _assert_close(score.data[2].score, TEXT_VS_IMAGE, backend, "list[2]_text_vs_image")
         _assert_close(
             score.data[3].score,
             TEXT_VS_TEXT_PLUS_IMAGE,
@@ -413,15 +390,9 @@ class TestScoreApiBatch:
 
         assert score.data is not None and len(score.data) == 4
         assert score.usage.prompt_tokens == 367
-        _assert_close(
-            score.data[0].score, TEXT_VS_TEXT, backend, "paired[0]_text_vs_text"
-        )
-        _assert_close(
-            score.data[1].score, TEXT_VS_TEXT, backend, "paired[1]_text_vs_text"
-        )
-        _assert_close(
-            score.data[2].score, TEXT_VS_IMAGE, backend, "paired[2]_text_vs_image"
-        )
+        _assert_close(score.data[0].score, TEXT_VS_TEXT, backend, "paired[0]_text_vs_text")
+        _assert_close(score.data[1].score, TEXT_VS_TEXT, backend, "paired[1]_text_vs_text")
+        _assert_close(score.data[2].score, TEXT_VS_IMAGE, backend, "paired[2]_text_vs_image")
         _assert_close(
             score.data[3].score,
             TEXT_VS_TEXT_PLUS_IMAGE,
@@ -517,9 +488,7 @@ class TestRerankApiInstruction:
             ),
         ]
         default = _call_rerank(remote_server, query=QUERY, documents=docs)
-        instructed = _call_rerank(
-            remote_server, query=QUERY, documents=docs, instruction=INSTRUCTION
-        )
+        instructed = _call_rerank(remote_server, query=QUERY, documents=docs, instruction=INSTRUCTION)
 
         assert instructed.id is not None
         assert instructed.model is not None
@@ -538,9 +507,7 @@ class TestRerankApiInstruction:
                 _make_image_url_document(IMAGE_URL),
             ),
         ]
-        field = _call_rerank(
-            remote_server, query=QUERY, documents=docs, instruction=INSTRUCTION
-        )
+        field = _call_rerank(remote_server, query=QUERY, documents=docs, instruction=INSTRUCTION)
         kwargs = _call_rerank(
             remote_server,
             query=QUERY,
@@ -549,9 +516,7 @@ class TestRerankApiInstruction:
         )
 
         assert kwargs.usage.prompt_tokens == field.usage.prompt_tokens
-        assert _sorted_rerank_scores(kwargs) == pytest.approx(
-            _sorted_rerank_scores(field), rel=REL_TOL, abs=ABS_TOL
-        )
+        assert _sorted_rerank_scores(kwargs) == pytest.approx(_sorted_rerank_scores(field), rel=REL_TOL, abs=ABS_TOL)
 
 
 # =============================================================================
@@ -631,9 +596,7 @@ class TestScoreApiCacheSalt:
             backend,
             "salted_vs_unsalted_image",
         )
-        _assert_close(
-            salted.data[0].score, TEXT_VS_IMAGE, backend, "text_vs_image_salted"
-        )
+        _assert_close(salted.data[0].score, TEXT_VS_IMAGE, backend, "text_vs_image_salted")
 
     async def test_salt_with_empty_media_and_processor_kwargs(self, server):
         """Integration: salt + empty kwargs together must be a no-op."""
@@ -650,9 +613,7 @@ class TestScoreApiCacheSalt:
         assert score.id is not None
         assert score.data is not None and len(score.data) == 1
         assert score.usage.prompt_tokens == 98
-        _assert_close(
-            score.data[0].score, TEXT_VS_IMAGE, backend, "mm_and_cache_kwargs"
-        )
+        _assert_close(score.data[0].score, TEXT_VS_IMAGE, backend, "mm_and_cache_kwargs")
 
     @pytest.mark.parametrize("invalid_salt", ["", "bad/salt"])
     async def test_invalid_salt_rejected(self, server, invalid_salt):
@@ -681,9 +642,7 @@ class TestScoreApiMediaIoKwargs:
         remote_server, backend = server
         doc = _make_content_document(_make_image_url_document(IMAGE_URL))
         implicit = _call_score(remote_server, queries=QUERY, documents=doc)
-        explicit_empty = _call_score(
-            remote_server, queries=QUERY, documents=doc, media_io_kwargs={}
-        )
+        explicit_empty = _call_score(remote_server, queries=QUERY, documents=doc, media_io_kwargs={})
 
         assert explicit_empty.usage.prompt_tokens == 98
         _assert_close(
@@ -704,9 +663,7 @@ class TestScoreApiMediaIoKwargs:
         override = _call_score(
             remote_server,
             queries=QUERY,
-            documents=_make_content_document(
-                _make_image_url_document(_make_transparent_png_data_url())
-            ),
+            documents=_make_content_document(_make_image_url_document(_make_transparent_png_data_url())),
             media_io_kwargs={
                 "image": {"rgba_background_color": [0, 0, 0]},
             },
@@ -714,9 +671,7 @@ class TestScoreApiMediaIoKwargs:
         precomposited = _call_score(
             remote_server,
             queries=QUERY,
-            documents=_make_content_document(
-                _make_image_url_document(_make_precomposited_black_png_data_url())
-            ),
+            documents=_make_content_document(_make_image_url_document(_make_precomposited_black_png_data_url())),
         )
 
         assert override.data is not None and len(override.data) == 1

@@ -13,12 +13,12 @@ the buffer entirely).
 import pytest
 import torch
 
-from tests.v1.core.utils import new_kv_cache_group
 from sonar.platforms import current_platform
 from sonar.v1.attention.backends.utils import PAD_SLOT_ID
 from sonar.v1.core.single_type_kv_cache_manager import CircularBufferManager
 from sonar.v1.kv_cache_interface import AttentionSpec, get_block_table_width
 from sonar.v1.worker.gpu.block_table import BlockTables
+from tests.v1.core.utils import new_kv_cache_group
 
 pytestmark = pytest.mark.skipif(
     not (current_platform.is_cuda_alike() or current_platform.is_xpu()),

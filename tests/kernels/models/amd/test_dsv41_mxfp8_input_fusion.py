@@ -30,9 +30,7 @@ pytestmark = pytest.mark.skipif(not _on_cdna4(), reason="MXFP8 on CDNA4")
 
 
 def _assert_same_mxfp8(values, scales, ref_values, ref_scales):
-    torch.testing.assert_close(
-        values.view(torch.uint8), ref_values.view(torch.uint8), rtol=0, atol=0
-    )
+    torch.testing.assert_close(values.view(torch.uint8), ref_values.view(torch.uint8), rtol=0, atol=0)
     torch.testing.assert_close(scales, ref_scales.view(torch.uint8), rtol=0, atol=0)
 
 
@@ -45,9 +43,7 @@ def test_silu_and_mul_mxfp8_matches_act_then_quant(num_tokens, d, swiglu_limit):
     set_random_seed(0)
     x = (torch.randn(num_tokens, 2 * d, device="cuda") * 4).to(torch.bfloat16)
     with set_current_sonar_config(SonarConfig()):
-        act = (
-            SiluAndMul() if swiglu_limit is None else SiluAndMulWithClamp(swiglu_limit)
-        )
+        act = SiluAndMul() if swiglu_limit is None else SiluAndMulWithClamp(swiglu_limit)
     ref_values, ref_scales = mxfp8_e4m3_quantize(act(x))
     values, scales = silu_and_mul_mxfp8(x, swiglu_limit)
     assert scales.shape == (num_tokens, d // 32)
@@ -72,9 +68,7 @@ def test_mhc_pre_delayed_mxfp8_matches_mega_mhc_seam(num_tokens, with_post):
     set_random_seed(0)
     hidden, hc_mult = 5120, 4
     mix = (2 + hc_mult) * hc_mult
-    residual = torch.randn(
-        num_tokens, hc_mult, hidden, dtype=torch.bfloat16, device="cuda"
-    )
+    residual = torch.randn(num_tokens, hc_mult, hidden, dtype=torch.bfloat16, device="cuda")
     fn = torch.randn(mix, hc_mult * hidden, device="cuda") * 0.01
     args = (
         residual,
@@ -95,9 +89,7 @@ def test_mhc_pre_delayed_mxfp8_matches_mega_mhc_seam(num_tokens, with_post):
     )
     if with_post:
         kwargs.update(
-            sublayer_out=torch.randn(
-                num_tokens, hidden, dtype=torch.bfloat16, device="cuda"
-            ),
+            sublayer_out=torch.randn(num_tokens, hidden, dtype=torch.bfloat16, device="cuda"),
             post_layer_mix=torch.rand(num_tokens, hc_mult, 1, device="cuda"),
             comb_res_mix=torch.rand(num_tokens, hc_mult, hc_mult, device="cuda"),
         )

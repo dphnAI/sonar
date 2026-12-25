@@ -19,7 +19,7 @@
 #include <cstdint>
 #include <optional>
 
-#define SONAR_SKINNY_INT8_SIG                                            \
+#define SONAR_SKINNY_INT8_SIG                                           \
   const torch::stable::Tensor &in_a, const torch::stable::Tensor &in_b, \
       const torch::stable::Tensor &in_scale,                            \
       const std::optional<torch::stable::Tensor>&in_bias,               \
@@ -28,8 +28,9 @@
 // One instantiation per supported N_in; EXT is `extern` to name an
 // instantiation that another unit provides, and empty in the unit that
 // provides it.
-#define SONAR_SKINNY_INT8_DECLARE(EXT, N) \
-  EXT template torch::stable::Tensor wvSplitK_int8_impl<N>(SONAR_SKINNY_INT8_SIG)
+#define SONAR_SKINNY_INT8_DECLARE(EXT, N)                   \
+  EXT template torch::stable::Tensor wvSplitK_int8_impl<N>( \
+      SONAR_SKINNY_INT8_SIG)
 
 #define SONAR_SKINNY_INT8_EXTERN(N) SONAR_SKINNY_INT8_DECLARE(extern, N);
 #define SONAR_SKINNY_INT8_INSTANTIATE(N) SONAR_SKINNY_INT8_DECLARE(, N);

@@ -92,9 +92,7 @@ class VisionRotaryEmbedding(nn.Module):
             )
 
     def _compute_freqs(self, seqlen: int) -> torch.Tensor:
-        seq = torch.arange(
-            seqlen, device=self.inv_freq.device, dtype=self.inv_freq.dtype
-        )
+        seq = torch.arange(seqlen, device=self.inv_freq.device, dtype=self.inv_freq.dtype)
         return torch.outer(seq, self.inv_freq)
 
     def forward(self, seqlen: int) -> torch.Tensor:
@@ -181,12 +179,7 @@ class _VisionAttentionBase(nn.Module):
         rotary_pos_emb: torch.Tensor | VisionRotaryPositionEmbedding | None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         seq_length = hidden_states.shape[0]
-        q, k, v = (
-            self.qkv(hidden_states)
-            .reshape(seq_length, 3, self.num_heads, -1)
-            .permute(1, 0, 2, 3)
-            .unbind(0)
-        )
+        q, k, v = self.qkv(hidden_states).reshape(seq_length, 3, self.num_heads, -1).permute(1, 0, 2, 3).unbind(0)
         if self.use_qk_norm:
             q = self.q_norm(q)
             k = self.k_norm(k)
@@ -212,9 +205,7 @@ class VisionAttention(_VisionAttentionBase):
         q, k, v = self._qkv_with_rope(hidden_states, rotary_pos_emb)
 
         seg_ids = self._segment_ids(cu_seqlens, seq_length)
-        attention_mask = torch.zeros(
-            [1, seq_length, seq_length], device=q.device, dtype=q.dtype
-        ).masked_fill_(
+        attention_mask = torch.zeros([1, seq_length, seq_length], device=q.device, dtype=q.dtype).masked_fill_(
             (seg_ids[:, None] != seg_ids[None, :]).unsqueeze(0),
             torch.finfo(q.dtype).min,
         )
@@ -353,16 +344,14 @@ class VisionSdpaAttention(_VisionAttentionBase):
         v = v.transpose(0, 1).unsqueeze(0)
 
         if attention_mask.stride(-1) != 1:
-            attention_mask = torch.empty_like(
-                attention_mask, memory_format=torch.contiguous_format
-            ).copy_(attention_mask)
+            attention_mask = torch.empty_like(attention_mask, memory_format=torch.contiguous_format).copy_(
+                attention_mask
+            )
 
         from torch.nn.attention import SDPBackend, sdpa_kernel
 
         with sdpa_kernel(SDPBackend.EFFICIENT_ATTENTION):
-            attn_output = F.scaled_dot_product_attention(
-                q, k, v, attention_mask, dropout_p=0.0
-            )
+            attn_output = F.scaled_dot_product_attention(q, k, v, attention_mask, dropout_p=0.0)
 
         attn_output = attn_output.squeeze(0).transpose(0, 1).reshape(seq_length, -1)
         return self.proj(attn_output)
@@ -389,9 +378,7 @@ def resolve_attn_implementation(
     uses full-mask `eager`.
     """
     if attn_implementation == "flash_attention_3" and not _flash_attn3_available:
-        logger.warning_once(
-            "flash attention 3 not available! fallback to flash attention 2 implementation"
-        )
+        logger.warning_once("flash attention 3 not available! fallback to flash attention 2 implementation")
         attn_implementation = "flash_attention_2"
     if attn_implementation == "flash_attention_2" and not _flash_attn_available:
         logger.warning_once(
@@ -412,9 +399,7 @@ def build_vision_attention(
     eager_fallback: str = "eager",
 ) -> nn.Module:
     """Instantiate a vision attention module from `attn_implementation` and config."""
-    attn_implementation = resolve_attn_implementation(
-        attn_implementation, eager_fallback=eager_fallback
-    )
+    attn_implementation = resolve_attn_implementation(attn_implementation, eager_fallback=eager_fallback)
     if attn_implementation not in DOTS_VISION_ATTENTION_CLASSES:
         raise ValueError(
             f"Unknown attn_implementation {attn_implementation!r}; "
@@ -425,9 +410,7 @@ def build_vision_attention(
     else:
         params = VisionAttentionParams(
             dim=dim,
-            num_heads=num_heads
-            if num_heads is not None
-            else config.num_attention_heads,
+            num_heads=num_heads if num_heads is not None else config.num_attention_heads,
             bias=bias if bias is not None else getattr(config, "use_bias", True),
             is_causal=config.is_causal,
             rms_norm_eps=config.rms_norm_eps,

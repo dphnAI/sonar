@@ -18,7 +18,7 @@ from mistral_common.protocol.transcription.request import TranscriptionRequest
 from mistral_common.tokens.tokenizers.audio import Audio
 from transformers import WhisperConfig
 
-from sonar.config import ModelConfig, SpeechToTextConfig, SonarConfig
+from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.inputs import MultiModalDataDict, PromptType, TokensPrompt

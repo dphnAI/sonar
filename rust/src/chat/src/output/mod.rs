@@ -5,8 +5,6 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use futures::Stream;
-use trait_set::trait_set;
-use uuid::Uuid;
 use sonar_engine_core_client::protocol::output::RequestSpecDecodeMetrics;
 use sonar_engine_core_client::protocol::tensor::WireNdArray;
 use sonar_llm::{PromptCacheUsage, RequestTimestamps, WeightVersionSpan};
@@ -14,6 +12,8 @@ use sonar_parser::output_grammar::BuiltOutputGrammar;
 use sonar_text::output::{
     DecodedLogprobs, DecodedPositionLogprobs, DecodedPromptLogprobs, DecodedTextEvent,
 };
+use trait_set::trait_set;
+use uuid::Uuid;
 
 use crate::FinishReason;
 use crate::error::Result;

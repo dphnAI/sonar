@@ -1964,7 +1964,9 @@ class DeepseekV32IndexerMetadataBuilder(AttentionMetadataBuilder):
 
         if self.use_sm89_dsa:
             ops.sm89_paged_mqa_logits_metadata(decode.seq_lens, decode.schedule_metadata, 1)
-        elif current_platform.is_cuda() and has_deep_gemm() and not use_sm120_dsa_indexer(self.kv_cache_spec.num_states):
+        elif (
+            current_platform.is_cuda() and has_deep_gemm() and not use_sm120_dsa_indexer(self.kv_cache_spec.num_states)
+        ):
             # One slot per SM: drafts decode one token, so no KV multicast.
             schedule_metadata = get_paged_mqa_logits_metadata(
                 decode.seq_lens,

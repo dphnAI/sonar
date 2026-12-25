@@ -4,15 +4,15 @@
 use std::fmt::Write;
 use std::time::Duration;
 
-use tokio::time::Instant;
-use tokio_util::task::AbortOnDropHandle;
-use tracing::{debug, info};
 use sonar_engine_core_client::protocol::stats::KvFetchReqsByStage;
 use sonar_metrics::{
     CachingMetrics, EngineLabels, F64Gauge, KvFetchStageLabels, METRICS, PromptTokenSourceLabels,
     SchedulerLogStatsAccumulator, SchedulerLogStatsInterval, U64Counter, U64Gauge,
     WaitingReasonLabels,
 };
+use tokio::time::Instant;
+use tokio_util::task::AbortOnDropHandle;
+use tracing::{debug, info};
 
 use crate::request_metrics::RequestSuccessCounters;
 

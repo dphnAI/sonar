@@ -71,9 +71,7 @@ class TransferBackend(ABC):
         """
 
     @abstractmethod
-    def transfer(
-        self, peer: str, op: TransferOp, ranges: Sequence[RangeRequest]
-    ) -> list[TransferEvent]:
+    def transfer(self, peer: str, op: TransferOp, ranges: Sequence[RangeRequest]) -> list[TransferEvent]:
         """Moves every range and returns one terminal event for each.
 
         The result lines up with `ranges` by position, and an empty request

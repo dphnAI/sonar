@@ -6,18 +6,6 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tests.entrypoints.unit_tests.openai.chat_completion.test_serving_chat import (
-    BASE_MODEL_PATHS,
-    CHAT_TEMPLATE,
-    MockHFConfig,
-    MockModelConfig,
-    MockParallelConfig,
-    MockSonarConfig,
-    _build_renderer,
-)
-from tests.entrypoints.unit_tests.openai.chat_completion.test_serving_chat import (
-    MODEL_NAME as MOCK_MODEL_NAME,
-)
 from sonar.entrypoints.generate.base.protocol import RequestResponseMetadata
 from sonar.entrypoints.openai.chat_completion.batch_serving import (
     OpenAIServingChatBatch,
@@ -37,6 +25,18 @@ from sonar.renderers.hf import HfRenderer
 from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.renderers.types import ChatTemplateConfig
 from sonar.v1.engine.async_llm import AsyncLLM
+from tests.entrypoints.unit_tests.openai.chat_completion.test_serving_chat import (
+    BASE_MODEL_PATHS,
+    CHAT_TEMPLATE,
+    MockHFConfig,
+    MockModelConfig,
+    MockParallelConfig,
+    MockSonarConfig,
+    _build_renderer,
+)
+from tests.entrypoints.unit_tests.openai.chat_completion.test_serving_chat import (
+    MODEL_NAME as MOCK_MODEL_NAME,
+)
 
 
 def _make_request_output(

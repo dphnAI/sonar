@@ -14,6 +14,12 @@ use std::time::Duration;
 use asynk_strim_attr::{TryYielder, try_stream};
 use futures::{Stream, StreamExt, TryStreamExt};
 use serde_json::Value;
+use sonar_engine_core_client::protocol::output::StopReason;
+use sonar_llm::{
+    BoxGenerateOutputStream, Error, FinishReason, GenerateOutput, GeneratePromptInfo,
+    GenerateRequest, GenerationTask, Llm, LlmInfo, NotReady, PromptCacheUsage, Result,
+    WeightVersions,
+};
 use thiserror_ext::AsReport as _;
 use tokio::sync::watch;
 use tokio::time::sleep;
@@ -24,12 +30,6 @@ use tonic_health::ServingStatus;
 use tonic_health::pb::HealthCheckRequest;
 use tonic_health::pb::health_client::HealthClient;
 use uuid::Uuid;
-use sonar_engine_core_client::protocol::output::StopReason;
-use sonar_llm::{
-    BoxGenerateOutputStream, Error, FinishReason, GenerateOutput, GeneratePromptInfo,
-    GenerateRequest, GenerationTask, Llm, LlmInfo, NotReady, PromptCacheUsage, Result,
-    WeightVersions,
-};
 
 use sonar_proto as pb;
 
@@ -425,8 +425,8 @@ fn tokenizer_from_model_info(
 
 #[cfg(test)]
 mod tests {
-    use tonic_health::server::HealthReporter;
     use sonar_llm::GenerateOutputStreamExt as _;
+    use tonic_health::server::HealthReporter;
 
     use super::*;
 

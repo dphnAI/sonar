@@ -10,14 +10,6 @@ import numpy as np
 import pytest
 import torch
 
-from tests.models.test_gemma4_slot import make_sonar_config, tiny_gemma4_config
-from tests.models.test_qwen3_5_slot import OVERRIDES
-from tests.v1.core.utils import (
-    full_layer,
-    new_kv_cache_group,
-    new_kv_cache_spec,
-    new_sliding_window_layer,
-)
 from sonar.config.compilation import CUDAGraphMode
 from sonar.model_executor.models.gemma4_slot import Gemma4SlotDecisionModelState
 from sonar.multimodal.inputs import MultiModalFeatureSpec, PlaceholderRange
@@ -31,6 +23,14 @@ from sonar.v1.kv_cache_interface import KVCacheConfig
 from sonar.v1.worker.gpu.block_table import BlockTables
 from sonar.v1.worker.gpu.input_batch import InputBatch, InputBuffers
 from sonar.v1.worker.utils import AttentionGroup
+from tests.models.test_gemma4_slot import make_sonar_config, tiny_gemma4_config
+from tests.models.test_qwen3_5_slot import OVERRIDES
+from tests.v1.core.utils import (
+    full_layer,
+    new_kv_cache_group,
+    new_kv_cache_spec,
+    new_sliding_window_layer,
+)
 
 BASE = os.environ.get("BLOCK_ATTN_BASE", "baselabs/elephant-1")
 # bison-1 and groundhog-1 share the Gemma 4 processor.

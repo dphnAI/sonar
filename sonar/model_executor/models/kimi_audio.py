@@ -12,7 +12,7 @@ import torch.nn as nn
 from transformers import BatchFeature
 from transformers import WhisperConfig as HFWhisperConfig
 
-from sonar.config import ModelConfig, SpeechToTextConfig, SonarConfig
+from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.inputs import PromptType, TokensPrompt

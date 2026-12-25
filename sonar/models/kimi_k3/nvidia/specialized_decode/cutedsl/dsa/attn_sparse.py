@@ -439,12 +439,8 @@ class SparseDcpDecode:
                         push_float(dst, values, inbound, owner)
                 if (warp == 0) & (quarter == 0):
                     for peer in cutlass.range_constexpr(SPLIT):
-                        push_float(
-                            at(stats, split, 0, row), m_run[2 * t + r], inbound, peer
-                        )
-                        push_float(
-                            at(stats, split, 1, row), l_run[2 * t + r], inbound, peer
-                        )
+                        push_float(at(stats, split, 0, row), m_run[2 * t + r], inbound, peer)
+                        push_float(at(stats, split, 1, row), l_run[2 * t + r], inbound, peer)
         wait(inbound, 0)  # every source's partial of these columns landed
         if cutlass.const_expr(self.bulk):
             cute.arch.sync_threads()  # this CTA's own columns (plain stores)
@@ -499,10 +495,7 @@ class SparseDcpDecode:
         col = split * COLS + 4 * lane
         maxima = [stats[c, 0, head] for c in range(SPLIT)]
         sums = [stats[c, 1, head] for c in range(SPLIT)]
-        rows = [
-            load_words(at(inbox, c, head, 4 * lane), count=4, shared=True)
-            for c in range(SPLIT)
-        ]
+        rows = [load_words(at(inbox, c, head, 4 * lane), count=4, shared=True) for c in range(SPLIT)]
         rows = [tuple(bits_float(w) for w in words) for words in rows]
         top = maxima[0]
         for c in cutlass.range_constexpr(1, SPLIT):
@@ -824,9 +817,7 @@ class SparseDcpDecodePx(SparseDcpDecode):
                             key = 32 * ks + 16 * hf + 4 * quarter + i
                             word = Uint32(0)
                             if slot == 0:  # warp-uniform: this split's full rows
-                                mine_v = (
-                                    kvs.iterator + key * PITCH + COLS * split + vcol
-                                )
+                                mine_v = kvs.iterator + key * PITCH + COLS * split + vcol
                                 word = load_words(mine_v, count=1, shared=True)[0]
                             else:
                                 theirs = at(vcols, slot - 1, key, vcol)
@@ -929,9 +920,7 @@ def tcs_desc(
     layout: cutlass.Constexpr[int],
 ):
     """tcgen05 shared-memory matrix descriptor of the operand at `address`."""
-    fixed: cutlass.Constexpr = (
-        (lbo >> 4) << 16 | (sbo >> 4) << 32 | 1 << 46 | layout << 61
-    )
+    fixed: cutlass.Constexpr = (lbo >> 4) << 16 | (sbo >> 4) << 32 | 1 << 46 | layout << 61
     return Uint64((Uint32(address) & 262143) >> 4) | Uint64(fixed)
 
 
@@ -1007,9 +996,7 @@ class TcsDecode:
     mailbox and the q mailbox rows read re-armed; else the latent [B, padded, 512]
     and natural-log LSE [B, padded]."""
 
-    def __init__(
-        self, batch, heads, padded, width, push=None, groups=TCS_GROUP, carry=False
-    ):
+    def __init__(self, batch, heads, padded, width, push=None, groups=TCS_GROUP, carry=False):
         assert heads == TCS_OWN and heads <= padded and groups == TCS_GROUP
         assert push is None or push[1] <= 16
         self.batch, self.heads, self.padded, self.width = batch, heads, padded, width
@@ -1159,9 +1146,7 @@ class TcsDecode:
                     a = tcs_desc(p_at, 16, 1024, TCS_SW128)
                     bd = tcs_desc(v_at + kk * 4096, TCS_REGION, 1024, TCS_SW128)
                     if leader:
-                        tcs_mma_ss(
-                            tmem + TCS_COLS * j, a, bd, Uint32(pv), Int32(kk > 0)
-                        )
+                        tcs_mma_ss(tmem + TCS_COLS * j, a, bd, Uint32(pv), Int32(kk > 0))
             if leader:
                 tcs_commit(bar + 7)
 
@@ -1202,15 +1187,11 @@ class TcsDecode:
             cute.arch.mbarrier_arrive(bar)
             if p == 0:
                 cute.arch.cluster_wait()  # every peer's barriers are armed
-            top, total = self.softmax(
-                args, ba, bar, lane_tmem, p, passes, cnt, g, m_run
-            )
+            top, total = self.softmax(args, ba, bar, lane_tmem, p, passes, cnt, g, m_run)
             wait(bar + 7, p % 2, scope="cta")  # PV of this pass done
             cute.arch.sync_warp()
             fence_tmem()
-            m_run, l_run = self.fold(
-                ba, lane_tmem, out, cnt, g, top, total, m_run, l_run
-            )
+            m_run, l_run = self.fold(ba, lane_tmem, out, cnt, g, top, total, m_run, l_run)
         self.epilogue(args, ba, out, m_run, l_run, passes, g, b, tid)
 
     @cute.jit
@@ -1316,9 +1297,7 @@ class TcsDecode:
                         words.append(pack_fp8(tuple(probs)))
                     chunk = 2 * c + hf
                     if live:
-                        store_shared_words(
-                            row_at + (chunk ^ (h % 8)) * 16, tuple(words)
-                        )
+                        store_shared_words(row_at + (chunk ^ (h % 8)) * 16, tuple(words))
         store_shared_words(tmp + 1024 + 512 * half, (float_bits(total),))
         cute.arch.fence_proxy("async.shared", space="cta")
         tcs_bar_sync(3 + quarter, 64)  # warps w and w + 4: this quarter's P rows
@@ -1334,9 +1313,7 @@ class TcsDecode:
             if lane == 0:  # these 32 heads' P rows (4 KB) to the other CTAs
                 block = ba + TCS_P + g * TCS_REGION + 4096 * quarter
                 for d in cutlass.range_constexpr(1, TCS_GROUP):
-                    copy_s2cluster(
-                        block, block, inbound, (g + d) % TCS_GROUP, size=4096
-                    )
+                    copy_s2cluster(block, block, inbound, (g + d) % TCS_GROUP, size=4096)
         cute.arch.mbarrier_arrive(bar + 2)  # this CTA's P is written (fenced above)
         for d in cutlass.range_constexpr(1, TCS_GROUP):
             wait(bar + 3 + (g + d) % TCS_GROUP, p % 2)
@@ -1369,9 +1346,7 @@ class TcsDecode:
             if j != g:
                 at_j = ba + TCS_X + 4 * (j * 128 + h)
                 mj = bits_float(load_words(at_j, count=1, shared=True)[0])
-                lj = bits_float(
-                    load_words(at_j + TCS_GROUP * 512, count=1, shared=True)[0]
-                )
+                lj = bits_float(load_words(at_j + TCS_GROUP * 512, count=1, shared=True)[0])
             maxima.append(mj)
             sums.append(lj)
         m_new = m_run
@@ -1384,9 +1359,7 @@ class TcsDecode:
             if tcs_owned(cnt, j) > 0:
                 l_new += weights[j] * sums[j]
         if 32 * quarter < self.heads:
-            if (
-                tcs_owned(cnt, TCS_GROUP - 1) > 0
-            ):  # every CTA owns keys (CTA G - 1 fewest)
+            if tcs_owned(cnt, TCS_GROUP - 1) > 0:  # every CTA owns keys (CTA G - 1 fewest)
                 for e in cutlass.range_constexpr(TCS_COLS // 2):
                     out[e] = out[e] * alpha
                 for j in cutlass.range_constexpr(TCS_GROUP):
@@ -1421,12 +1394,7 @@ class TcsDecode:
         if (passes > 0) & (32 * (warp % 4) < self.heads):
             inverse = out_scale / l_run
             for q in cutlass.range_constexpr(TCS_COLS // 16):
-                words = tuple(
-                    bf16x2(
-                        out[8 * q + 2 * e] * inverse, out[8 * q + 2 * e + 1] * inverse
-                    )
-                    for e in range(4)
-                )
+                words = tuple(bf16x2(out[8 * q + 2 * e] * inverse, out[8 * q + 2 * e + 1] * inverse) for e in range(4))
                 if cutlass.const_expr(self.push is not None):
                     words = tuple(no_neg_zero(w) for w in words)
                 at_byte = h * pitch + 2 * (TCS_COLS // 2 * half + 8 * q)
@@ -1439,9 +1407,7 @@ class TcsDecode:
                 hh, c = i // chunks, i % chunks
                 words = (Uint32(0),) * 4
                 if passes > 0:
-                    words = load_words(
-                        stage + hh * pitch + 16 * c, count=4, shared=True
-                    )
+                    words = load_words(stage + hh * pitch + 16 * c, count=4, shared=True)
                 store_words(at(latent, b, hh, g * TCS_COLS + 8 * c), words)
             if (g == 0) & (tid < self.heads):
                 value = Float32(-math.inf)
@@ -1455,9 +1421,7 @@ class TcsDecode:
                 for i in cutlass.range_constexpr(self.heads * chunks // 256):
                     hh = (tid + 256 * i) // chunks
                     c = (tid + 256 * i) % chunks
-                    words = load_words(
-                        stage + hh * pitch + 16 * c, count=4, shared=True
-                    )
+                    words = load_words(stage + hh * pitch + 16 * c, count=4, shared=True)
                     slot = ((parity * D + rank) * cap + b) * H + hh % H
                     pw = load_words(ba + TCS_PP + 8 * (hh // H), count=2, shared=True)
                     owner = Int64(pw[0]) | (Int64(pw[1]) << 32)
@@ -1471,9 +1435,7 @@ class TcsDecode:
                     if bad | (value >= Float32(-EMPTY_LSE)):
                         value = Float32(EMPTY_LSE)
                 slot = ((parity * D + rank) * cap + b) * H + tid % H
-                lw = load_words(
-                    ba + TCS_PP + 128 + 8 * (tid // H), count=2, shared=True
-                )
+                lw = load_words(ba + TCS_PP + 128 + 8 * (tid // H), count=2, shared=True)
                 laddr = Int64(lw[0]) | (Int64(lw[1]) << 32)
                 store_relaxed(laddr + Int64(slot) * 4, (float_bits(value),))
 
@@ -1702,9 +1664,7 @@ class TcsDecodePair:
                 # The pass's first MMA overwrites the accumulator (pass 0) or adds.
                 mine = pair_owned(cnt, g)
                 for kk in cutlass.range(steps, unroll=1):
-                    a = tcs_desc(
-                        ba + self.off_pt + j * PAIR_TAIL, 128, 256, TCS_INTERLEAVE
-                    )
+                    a = tcs_desc(ba + self.off_pt + j * PAIR_TAIL, 128, 256, TCS_INTERLEAVE)
                     if kk < 4:
                         a = tcs_desc(
                             ba + self.off_p + j * TCS_REGION + kk * 32,
@@ -1759,9 +1719,7 @@ class TcsDecodePair:
             cute.arch.mbarrier_arrive(bar)
             if p == 0:
                 cute.arch.cluster_wait()
-            m_run, l_run = self.softmax(
-                args, ba, bar, lane_tmem, p, passes, cnt, g, m_run, l_run
-            )
+            m_run, l_run = self.softmax(args, ba, bar, lane_tmem, p, passes, cnt, g, m_run, l_run)
             wait(bar + 5, p % 2, scope="cta")  # PV of this pass done
             cute.arch.sync_warp()
             fence_tmem()
@@ -1787,9 +1745,7 @@ class TcsDecodePair:
         for j in cutlass.range(self.own // 8, unroll=4):
             i = warp + 8 * j
             if i < own:
-                row = load_words(
-                    ba + self.off_rw + 4 * (first + i), count=1, shared=True
-                )[0]
+                row = load_words(ba + self.off_rw + 4 * (first + i), count=1, shared=True)[0]
                 src = kv_base + Int64(row) * ROW
                 copy_g2s(
                     pair_key_address(ba + self.off_k, i, lane, self.kreg),
@@ -1815,9 +1771,7 @@ class TcsDecodePair:
             dst = ba + self.off_v + block * self.kreg + i // 8 * 1024 + i % 8 * 128
             dst = dst + (sub ^ (i % 8)) * 16
             if i < nj:
-                row = load_words(ba + self.off_rw + 4 * (fj + i), count=1, shared=True)[
-                    0
-                ]
+                row = load_words(ba + self.off_rw + 4 * (fj + i), count=1, shared=True)[0]
                 src = kv_base + Int64(row) * ROW + g * PAIR_COLS + chunk * 16
                 copy_g2s(dst, src)
             elif i < (nj + 31) // 32 * 32:
@@ -1849,9 +1803,7 @@ class TcsDecodePair:
                 for hf in cutlass.range_constexpr(2):
                     s = load_tmem(lane_tmem + PAIR_S + 32 * c + 16 * hf, 16)
                     for e in cutlass.range_constexpr(16):
-                        top = max(
-                            top, tcs_scaled(s[e], scale_log2, 32 * c + 16 * hf + e, own)
-                        )
+                        top = max(top, tcs_scaled(s[e], scale_log2, 32 * c + 16 * hf + e, own))
         tmp = ba + self.off_t + 4 * h
         store_shared_words(tmp + 512 * half, (float_bits(top),))
         named_barrier(1, 256)
@@ -1862,9 +1814,7 @@ class TcsDecodePair:
         if live & (half == 0):
             push_float(ba + self.off_x + 4 * (g * 128 + h), top, bar + 4, peer)
         wait(bar + 4, p % 2)
-        other = bits_float(
-            load_words(ba + self.off_x + 4 * (peer * 128 + h), count=1, shared=True)[0]
-        )
+        other = bits_float(load_words(ba + self.off_x + 4 * (peer * 128 + h), count=1, shared=True)[0])
         anchor = max(max(top, other), m_run)  # m_run: -inf before the first pass
         alpha = Float32(1)
         if p > 0:
@@ -1895,9 +1845,7 @@ class TcsDecodePair:
                         words.append(pack_fp8(tuple(probs)))
                     chunk = 2 * c + hf
                     if live & (c < 4):
-                        store_shared_words(
-                            row_at + (chunk ^ (h % 8)) * 16, tuple(words)
-                        )
+                        store_shared_words(row_at + (chunk ^ (h % 8)) * 16, tuple(words))
                     if live & (c >= 4):
                         store_shared_words(tail_at + hf * 128, tuple(words))
         store_shared_words(tmp + 1024 + 512 * half, (float_bits(total),))
@@ -1955,12 +1903,7 @@ class TcsDecodePair:
             for c0 in cutlass.range_constexpr(0, PAIR_COLS // 2, 16):
                 o = load_tmem(lane_tmem + PAIR_COLS // 2 * half + c0, 16)
                 for q in cutlass.range_constexpr(2):
-                    words = tuple(
-                        bf16x2(
-                            o[8 * q + 2 * e] * inverse, o[8 * q + 2 * e + 1] * inverse
-                        )
-                        for e in range(4)
-                    )
+                    words = tuple(bf16x2(o[8 * q + 2 * e] * inverse, o[8 * q + 2 * e + 1] * inverse) for e in range(4))
                     if cutlass.const_expr(self.push is not None):
                         words = tuple(no_neg_zero(w) for w in words)
                     at_byte = h * pitch + 2 * (PAIR_COLS // 2 * half + c0 + 8 * q)
@@ -1973,9 +1916,7 @@ class TcsDecodePair:
                 hh, c = i // chunks, i % chunks
                 words = (Uint32(0),) * 4
                 if passes > 0:
-                    words = load_words(
-                        stage + hh * pitch + 16 * c, count=4, shared=True
-                    )
+                    words = load_words(stage + hh * pitch + 16 * c, count=4, shared=True)
                 store_words(at(latent, b, hh, g * PAIR_COLS + 8 * c), words)
             if (g == 0) & (tid < self.heads):
                 value = Float32(-math.inf)
@@ -1989,13 +1930,9 @@ class TcsDecodePair:
                 for i in cutlass.range_constexpr(self.heads * chunks // 256):
                     hh = (tid + 256 * i) // chunks
                     c = (tid + 256 * i) % chunks
-                    words = load_words(
-                        stage + hh * pitch + 16 * c, count=4, shared=True
-                    )
+                    words = load_words(stage + hh * pitch + 16 * c, count=4, shared=True)
                     slot = ((parity * D + rank) * cap + b) * H + hh % H
-                    pw = load_words(
-                        ba + self.off_pp + 8 * (hh // H), count=2, shared=True
-                    )
+                    pw = load_words(ba + self.off_pp + 8 * (hh // H), count=2, shared=True)
                     owner = Int64(pw[0]) | (Int64(pw[1]) << 32)
                     address = owner + (Int64(slot) * LATENT + g * PAIR_COLS + 8 * c) * 2
                     store_relaxed(address, words)
@@ -2007,9 +1944,7 @@ class TcsDecodePair:
                     if bad | (value >= Float32(-EMPTY_LSE)):
                         value = Float32(EMPTY_LSE)
                 slot = ((parity * D + rank) * cap + b) * H + tid % H
-                lw = load_words(
-                    ba + self.off_pp + 128 + 8 * (tid // H), count=2, shared=True
-                )
+                lw = load_words(ba + self.off_pp + 128 + 8 * (tid // H), count=2, shared=True)
                 laddr = Int64(lw[0]) | (Int64(lw[1]) << 32)
                 store_relaxed(laddr + Int64(slot) * 4, (float_bits(value),))
 
@@ -2025,17 +1960,13 @@ def tcs_groups(batch, dcp):
 def tcs_pair_own(batch, dcp):
     """Keys per CTA per pass of TcsDecodePair at `batch` rows under DCP `dcp`
     (TCS_PAIR_OWN, else PAIR_OWN)."""
-    return (
-        batch_table(TCS_PAIR_OWN.get(dcp, "")).get(batch, PAIR_OWN) if dcp else PAIR_OWN
-    )
+    return batch_table(TCS_PAIR_OWN.get(dcp, "")).get(batch, PAIR_OWN) if dcp else PAIR_OWN
 
 
 def tcs_carry(batch, dcp):
     """Whether TcsDecode of `batch` rows under DCP `dcp` anchors P at the running
     maximum from its second pass on (the TCS_WIDE_ROWS batches)."""
-    return bool(
-        TCS_ON and dcp and batch_table(TCS_WIDE_ROWS.get(dcp, "")).get(batch, 0)
-    )
+    return bool(TCS_ON and dcp and batch_table(TCS_WIDE_ROWS.get(dcp, "")).get(batch, 0))
 
 
 def _dcp_world():
@@ -2111,9 +2042,7 @@ def compile_sparse(
         carry = tcs_carry(batch, push[1]) if push is not None else False
         if groups == PAIR_GROUP:
             own = tcs_pair_own(batch, push[1]) if push is not None else PAIR_OWN
-            tcs: TcsDecode | TcsDecodePair = TcsDecodePair(
-                batch, heads, padded, width, owners, own
-            )
+            tcs: TcsDecode | TcsDecodePair = TcsDecodePair(batch, heads, padded, width, owners, own)
         else:
             tcs = TcsDecode(batch, heads, padded, width, owners, groups, carry)
         tcs_args: tuple = (query, kv, rows, valid, latent, lse)

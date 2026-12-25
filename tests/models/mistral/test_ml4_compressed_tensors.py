@@ -140,14 +140,10 @@ def _checkpoint_tensors() -> dict[str, torch.Tensor]:
     tensors: dict[str, torch.Tensor] = {}
 
     def dense(name: str, out_features: int, in_features: int) -> None:
-        tensors[f"{name}.weight"] = (
-            torch.randn(out_features, in_features, generator=gen) * 0.02
-        ).bfloat16()
+        tensors[f"{name}.weight"] = (torch.randn(out_features, in_features, generator=gen) * 0.02).bfloat16()
 
     def fp8(name: str, out_features: int, in_features: int) -> None:
-        tensors[f"{name}.weight"] = torch.randn(
-            out_features, in_features, generator=gen
-        ).to(torch.float8_e4m3fn)
+        tensors[f"{name}.weight"] = torch.randn(out_features, in_features, generator=gen).to(torch.float8_e4m3fn)
         tensors[f"{name}.weight_scale"] = torch.full(
             (-(-out_features // _FP8_BLOCK), -(-in_features // _FP8_BLOCK)),
             0.02,
@@ -209,17 +205,13 @@ def _checkpoint_tensors() -> dict[str, torch.Tensor]:
     mlp(f"{draft}.layers.0.feed_forward", _DENSE_HIDDEN)
     norm(f"{draft}.final_norm", _DIM)
     norm(f"{draft}.target_norm", _DIM)
-    tensors[f"{draft}.mask_embedding"] = (
-        torch.randn(2, _DIM, generator=gen) * 0.02
-    ).bfloat16()
+    tensors[f"{draft}.mask_embedding"] = (torch.randn(2, _DIM, generator=gen) * 0.02).bfloat16()
     fp8(f"{draft}.target_projection", _DIM, 2 * _DIM)
     head = "mtp_dspark.autoregressive_head"
     dense(f"{head}.embedding", _VOCAB, _MARKOV_RANK)
     dense(f"{head}.output", _VOCAB, _MARKOV_RANK)
     fp8(f"{head}.joint_proj", 3 * _MARKOV_RANK, _DIM + 2 * _MARKOV_RANK)
-    tensors[f"{head}.joint_proj.bias"] = torch.zeros(
-        3 * _MARKOV_RANK, dtype=torch.bfloat16
-    )
+    tensors[f"{head}.joint_proj.bias"] = torch.zeros(3 * _MARKOV_RANK, dtype=torch.bfloat16)
     return tensors
 
 
@@ -231,9 +223,7 @@ def ml4_compressed_tensors_checkpoint(tmp_path_factory) -> Path:
     return path
 
 
-def test_compressed_tensors_without_kv_cache_scheme_loads(
-    sonar_runner, ml4_compressed_tensors_checkpoint
-):
+def test_compressed_tensors_without_kv_cache_scheme_loads(sonar_runner, ml4_compressed_tensors_checkpoint):
     """compressed-tensors puts a KV-cache method on every attention layer; its
     scales are absent from a checkpoint without a KV-cache scheme and must not
     fail the strict Mistral Large 4 loader."""
@@ -248,8 +238,6 @@ def test_compressed_tensors_without_kv_cache_scheme_loads(
     ) as llm:
         outputs = llm.llm.generate(
             [{"prompt_token_ids": list(range(1, 65))}],
-            SamplingParams(
-                temperature=0, max_tokens=4, ignore_eos=True, detokenize=False
-            ),
+            SamplingParams(temperature=0, max_tokens=4, ignore_eos=True, detokenize=False),
         )
     assert len(outputs[0].outputs[0].token_ids) == 4

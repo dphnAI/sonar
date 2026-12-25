@@ -36,15 +36,11 @@ from .weights import FC2_SCALE_Q, MoeWeights, prep_mode_q
 
 logger = logging.getLogger(__name__)
 
-ROUTE_REPL = (
-    16  # route-line replicas the post writes (engine CTA bx polls replica bx % 16)
-)
+ROUTE_REPL = 16  # route-line replicas the post writes (engine CTA bx polls replica bx % 16)
 ROUTE_LINE_U64 = 16
 RCTR_STRIDE = 32
 SEED_WEIGHT_BF16 = 0x3E80  # bf16(0.25): weight of the seed routes of the compile call
-VALID_N_SHARED = (
-    geometry.MOE_VALID_N_SHARED
-)  # shared-expert CTA counts the kernel's shared tiling admits at I = 768
+VALID_N_SHARED = geometry.MOE_VALID_N_SHARED  # shared-expert CTA counts the kernel's shared tiling admits at I = 768
 
 
 def default_n_shared(rows: int, sm_count: int) -> int:
@@ -58,16 +54,10 @@ def default_n_shared(rows: int, sm_count: int) -> int:
 class FusedMoeConfig:
     rows: int  # tokens per call, 1..8 (= the post's MoeHandoff.rows)
     n_shared: int | None = None  # None: default_n_shared(rows, live SM count)
-    ext_route: int = (
-        1  # 1: the post's route lines (production); 2: a static route table (tests)
-    )
-    fc1_per_token: bool = (
-        True  # mode Q (post's per-token s_t); False = static FC1 scale (tests only)
-    )
+    ext_route: int = 1  # 1: the post's route lines (production); 2: a static route table (tests)
+    fc1_per_token: bool = True  # mode Q (post's per-token s_t); False = static FC1 scale (tests only)
     push: bool = True  # build the boundary push (the call still decides per launch)
-    extra: tuple = field(
-        default_factory=tuple
-    )  # ((key, value), ...) engine-config overrides (experiments)
+    extra: tuple = field(default_factory=tuple)  # ((key, value), ...) engine-config overrides (experiments)
 
     def __post_init__(self):
         if not 1 <= self.rows <= 8:
@@ -88,9 +78,7 @@ def engine_config(cfg: FusedMoeConfig) -> dict:
         # (more builder warps)
     ):
         c["sf2_w6"] = 1
-    c.update(
-        early_trig=1, sfa_bulk=1, sh_nst=4, sh_pf=0, roll_fc2=1, b2img=1, sh_trig=1
-    )
+    c.update(early_trig=1, sfa_bulk=1, sh_nst=4, sh_pf=0, roll_fc2=1, b2img=1, sh_trig=1)
     c.update(ext_route=cfg.ext_route, xstage=0, pad_x=1, b1_x4=1)
     if cfg.ext_route == 1:
         c.update(route_repl=ROUTE_REPL, route_poll_ns=64, route_maxt=t)
@@ -124,9 +112,7 @@ class FusedMoeStage:
         row 16 = fp32 s_t) instead."""
         self.cfg = cfg
         dev = torch.device(device) if device is not None else torch.device("cuda")
-        if (
-            dev.index is None
-        ):  # "cuda" -> "cuda:<current>": the operand checks compare devices exactly
+        if dev.index is None:  # "cuda" -> "cuda:<current>": the operand checks compare devices exactly
             dev = torch.device("cuda", torch.accelerator.current_device_index())
         self.device = dev
         self.spec = _arch.device_spec(dev.index)
@@ -136,11 +122,7 @@ class FusedMoeStage:
                 raise ValueError("moe: mode Q needs the FC2 scale-16 weight prep")
         weights.validate()
         self.weights = weights
-        nsh = (
-            cfg.n_shared
-            if cfg.n_shared is not None
-            else default_n_shared(cfg.rows, self.spec.sm_count)
-        )
+        nsh = cfg.n_shared if cfg.n_shared is not None else default_n_shared(cfg.rows, self.spec.sm_count)
         self.n_shared = nsh
         self.num_ctas = self.spec.sm_count - nsh
         if self.num_ctas < H.MIN_CTAS:
@@ -169,9 +151,7 @@ class FusedMoeStage:
             if handoff is None:
                 raise ValueError("moe: ext_route=1 needs the post's MoeHandoff")
             if handoff.rows != cfg.rows:
-                raise ValueError(
-                    f"moe: handoff rows {handoff.rows} != config rows {cfg.rows}"
-                )
+                raise ValueError(f"moe: handoff rows {handoff.rows} != config rows {cfg.rows}")
             route_lines, rctr = handoff.route, handoff.rctr
         elif rt_tab is None:
             raise ValueError("moe: ext_route=2 needs rt_tab")
@@ -181,10 +161,7 @@ class FusedMoeStage:
                 (handoff.x4_sf_full if cfg.fc1_per_token else handoff.x4_sf),
             )
         if x4 is None or x4sf is None:
-            raise ValueError(
-                "moe: the engine reads the post's NVFP4 FC1 input: pass handoff or x4 "
-                "/ x4sf"
-            )
+            raise ValueError("moe: the engine reads the post's NVFP4 FC1 input: pass handoff or x4 / x4sf")
         self._rt_tab = rt_tab
         w = weights
         self.layer = self.state.layer(  # type: ignore[misc]
@@ -223,9 +200,7 @@ class FusedMoeStage:
         if st.grid_ctas != spec.sm_count:
             # one persistent CTA per SM: more would deadlock, fewer leaves SMs to a
             # co-running kernel's CTAs
-            raise _arch.ResidencyError(
-                f"moe: grid {st.grid_ctas} != {spec.sm_count} SMs (one CTA per SM)"
-            )
+            raise _arch.ResidencyError(f"moe: grid {st.grid_ctas} != {spec.sm_count} SMs (one CTA per SM)")
         # The CuTe DSL build exposes no function handle for
         # cudaOccupancyMaxActiveBlocksPerMultiprocessor, so the occupancy is the
         # resource bound (smem, threads, all 512 TMEM columns, the maxnreg register
@@ -258,10 +233,7 @@ class FusedMoeStage:
         st, hd = self.state, self.handoff
         ep = st.epochs[: st.num_ctas].cpu()
         if ep.numel() == 0 or not bool((ep == ep[0]).all()):
-            raise RuntimeError(
-                "moe: engine epochs not uniform before the compile call "
-                f"{ep.unique().tolist()}"
-            )
+            raise RuntimeError(f"moe: engine epochs not uniform before the compile call {ep.unique().tolist()}")
         tag = int(ep[0]) + 1
         t = self.cfg.rows
         ids = torch.arange(4, dtype=torch.int64, device=self.device)
@@ -282,13 +254,9 @@ class FusedMoeStage:
         hidden = (
             self.handoff.normed
             if self.handoff is not None
-            else torch.zeros(
-                self.cfg.rows, H.HIDDEN, dtype=torch.bfloat16, device=self.device
-            )
+            else torch.zeros(self.cfg.rows, H.HIDDEN, dtype=torch.bfloat16, device=self.device)
         )
-        out = torch.empty(
-            self.cfg.rows, H.HIDDEN, dtype=torch.bfloat16, device=self.device
-        )
+        out = torch.empty(self.cfg.rows, H.HIDDEN, dtype=torch.bfloat16, device=self.device)
         self.layer(hidden, out=out)
         torch.accelerator.synchronize(self.device)
         if tag is not None:
@@ -302,10 +270,7 @@ class FusedMoeStage:
                 )
             rd = st.route_dbg[: self.cfg.rows].cpu()
             if not bool(rd[:, 4:8].any(dim=1).all()):
-                raise RuntimeError(
-                    "moe: the compile call fell back to the give-up route (no publish "
-                    "seen)"
-                )
+                raise RuntimeError("moe: the compile call fell back to the give-up route (no publish seen)")
         self._warm = True
 
     def __call__(
@@ -326,12 +291,8 @@ class FusedMoeStage:
         if hidden is None:
             hidden = self.handoff.normed
         if push and self.arp is None:
-            raise ValueError(
-                "moe: push requested but the stage was built without a push workspace"
-            )
-        return self.layer(
-            hidden, out=out, arp=self.arp if push else None, rt_tab=rt_tab
-        )
+            raise ValueError("moe: push requested but the stage was built without a push workspace")
+        return self.layer(hidden, out=out, arp=self.arp if push else None, rt_tab=rt_tab)
 
 
 __all__ = ["FusedMoeConfig", "FusedMoeStage", "default_n_shared", "engine_config"]

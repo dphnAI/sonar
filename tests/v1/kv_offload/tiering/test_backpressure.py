@@ -15,7 +15,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 
-from tests.v1.kv_offload.conftest import positions_for
 from sonar.v1.kv_offload.base import (
     Locality,
     LookupResult,
@@ -45,6 +44,7 @@ from sonar.v1.kv_offload.tiering.manager import (
     JobKind,
     TieringOffloadingManager,
 )
+from tests.v1.kv_offload.conftest import positions_for
 
 _BP_EMA_ALPHA = EMABackpressureDetector.DEFAULT_ALPHA
 _BP_WARMUP = EMABackpressureDetector.DEFAULT_WARMUP_COMPLETIONS

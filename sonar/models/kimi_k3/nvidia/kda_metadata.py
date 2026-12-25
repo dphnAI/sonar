@@ -282,9 +282,7 @@ class KimiK3KDAMetadataBuilder(GDNAttentionMetadataBuilder):
         #   indices = (start[:, None] + offsets).to(torch.int64)
         #   block_table_tensor = torch.gather(block_table, 1, indices)
         if self.sonar_config.cache_config.enable_prefix_caching:
-            assert self.mamba_aligned_state_indices is not None, (
-                "Aligned Mamba state indices must be precomputed"
-            )
+            assert self.mamba_aligned_state_indices is not None, "Aligned Mamba state indices must be precomputed"
             block_table_tensor = self.mamba_aligned_state_indices[: m.num_reqs]
         else:
             block_table_tensor = m.block_table_tensor

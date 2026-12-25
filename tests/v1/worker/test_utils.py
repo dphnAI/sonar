@@ -15,7 +15,6 @@ import torch
 
 import sonar.v1.attention.backends.mla.index_group as index_group_module
 import sonar.v1.hisparse.runtime as hisparse_runtime_module
-from tests.v1.core.utils import new_kv_cache_group
 from sonar.config import CacheConfig, CUDAGraphMode
 from sonar.config.mamba import MambaBackendEnum, MambaConfig
 from sonar.distributed.kv_transfer.kv_connector.v1.hisparse import (
@@ -56,6 +55,7 @@ from sonar.v1.worker.utils import (
     copy_kv_cache_blocks_inplace,
     request_memory,
 )
+from tests.v1.core.utils import new_kv_cache_group
 
 
 @pytest.mark.parametrize("packed_bytes", [False, True])

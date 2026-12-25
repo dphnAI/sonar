@@ -10,13 +10,6 @@ from unittest.mock import MagicMock, call
 import pytest
 import torch
 
-from tests.v1.kv_offload.cpu.helpers import (
-    PAGE_SIZE,
-    _cleanup_file,
-    _nhd_mapping,
-    _ref,
-    _region,
-)
 from sonar.v1.kv_offload.base import (
     CanonicalKVCaches,
     CanonicalKVCacheTensor,
@@ -32,6 +25,13 @@ from sonar.v1.kv_offload.cpu.endpoints.local import (
 )
 from sonar.v1.kv_offload.cpu.platforms.base import DeviceRuntime
 from sonar.v1.kv_offload.cpu.shared_offload_region import SharedOffloadRegion
+from tests.v1.kv_offload.cpu.helpers import (
+    PAGE_SIZE,
+    _cleanup_file,
+    _nhd_mapping,
+    _ref,
+    _region,
+)
 
 
 @pytest.fixture

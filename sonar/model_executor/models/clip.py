@@ -807,9 +807,7 @@ class CLIPEmbeddingModel(nn.Module, SupportsMultiModal, SupportsQuant):
             )
 
         with self._mark_tower_model(sonar_config, "image"):
-            self.input_norm = build_mm_input_norm(
-                sonar_config.model_config, layout="bchw"
-            )
+            self.input_norm = build_mm_input_norm(sonar_config.model_config, layout="bchw")
             self.vision_model = CLIPVisionTransformer(
                 vision_config,
                 quant_config=quant_config,

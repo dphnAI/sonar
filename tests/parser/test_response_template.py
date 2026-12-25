@@ -1375,9 +1375,7 @@ QWEN3_6_RESPONSE_TEMPLATE: dict[str, Any] = {
 def test_reasoning_content_template_with_joined_content_is_served(chunk_size):
     """Checkpoints name the reasoning field `reasoning_content`, as chat
     templates read it, and may join repeated content."""
-    tokenizer = FakeTokenizer(
-        QWEN3_6_RESPONSE_TEMPLATE, prefix="<|im_start|>assistant\n<think>\n"
-    )
+    tokenizer = FakeTokenizer(QWEN3_6_RESPONSE_TEMPLATE, prefix="<|im_start|>assistant\n<think>\n")
     parser_cls = ParserManager.get_parser(
         tool_parser_name="hf",
         reasoning_parser_name="hf",
@@ -1395,10 +1393,7 @@ def test_reasoning_content_template_with_joined_content_is_served(chunk_size):
     parser.set_prompt_token_ids(PROMPT_TOKEN_IDS)
     reasoning, content, calls = parser.parse(text, request(), enable_auto_tools=True)
     assert (reasoning, content, normalize_calls(calls)) == expected
-    assert (
-        collect_stream(parser_cls(tokenizer, TOOLS), text, request(), chunk_size)
-        == expected
-    )
+    assert collect_stream(parser_cls(tokenizer, TOOLS), text, request(), chunk_size) == expected
 
 
 @pytest.mark.parametrize(

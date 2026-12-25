@@ -19,9 +19,7 @@ def clear_topology_cache():
 
 
 def test_nvml_uses_current_visible_device(monkeypatch) -> None:
-    monkeypatch.setattr(
-        nvlink_fabric.torch.accelerator, "current_device_index", lambda: 2
-    )
+    monkeypatch.setattr(nvlink_fabric.torch.accelerator, "current_device_index", lambda: 2)
     physical_id = MagicMock(return_value=5)
     monkeypatch.setattr(
         nvlink_fabric.current_platform,
@@ -98,9 +96,7 @@ def test_get_local_nvlink_fabric_key_rejects_unusable_info(monkeypatch, fabric) 
 def test_get_local_nvlink_fabric_key_fails_closed(monkeypatch) -> None:
     fabric = _fabric_info()
     _mock_nvml(monkeypatch, fabric)
-    nvlink_fabric.pynvml.nvmlDeviceGetGpuFabricInfoV.side_effect = RuntimeError(
-        "NVML failure"
-    )
+    nvlink_fabric.pynvml.nvmlDeviceGetGpuFabricInfoV.side_effect = RuntimeError("NVML failure")
 
     assert nvlink_fabric._get_local_nvlink_fabric_key() is None
     nvlink_fabric.pynvml.nvmlShutdown.assert_called_once_with()
@@ -179,9 +175,7 @@ def test_symmetric_memory_topology(
 
 
 @pytest.mark.parametrize("use_direct", [None, True])
-def test_multinode_without_nvlink_disables_direct_cp(
-    monkeypatch, use_direct: bool | None
-) -> None:
+def test_multinode_without_nvlink_disables_direct_cp(monkeypatch, use_direct: bool | None) -> None:
     group = MagicMock(cpu_group=object())
     symmetric_memory = MagicMock()
 

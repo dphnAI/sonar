@@ -73,9 +73,7 @@ class Qwen2VLEncoderCudaGraphMixin(SupportsEncoderCudaGraph):
         grid_thw = self._get_grid_thw_by_modality(mm_kwargs)
         pixel_values = self._get_pixel_values_by_modality(mm_kwargs)
         modality = self.get_input_modality(mm_kwargs)
-        pixel_values_key = (
-            "pixel_values" if modality == "image" else "pixel_values_videos"
-        )
+        pixel_values_key = "pixel_values" if modality == "image" else "pixel_values_videos"
         grid_thw_key = f"{modality}_grid_thw"
 
         if len(indices) == 0:
@@ -85,9 +83,7 @@ class Qwen2VLEncoderCudaGraphMixin(SupportsEncoderCudaGraph):
         for t, h, w in grid_thw:
             cum_patches.append(cum_patches[-1] + t * h * w)
 
-        selected_pv = torch.cat(
-            [pixel_values[cum_patches[i] : cum_patches[i + 1]] for i in indices]
-        )
+        selected_pv = torch.cat([pixel_values[cum_patches[i] : cum_patches[i + 1]] for i in indices])
         return {
             pixel_values_key: selected_pv,
             grid_thw_key: [grid_thw[i] for i in indices],
@@ -111,13 +107,8 @@ class Qwen2VLEncoderCudaGraphMixin(SupportsEncoderCudaGraph):
             # Video layout (T > 1) so cu_seqlens, with one entry per frame, is
             # sized for video replays. Ceil keeps frames_per_item *
             # tokens_per_frame >= per_item_output.
-            tokens_per_frame = (
-                per_item_output + frames_per_item - 1
-            ) // frames_per_item
-            grid_config = [
-                [frames_per_item, m, tokens_per_frame * m]
-                for _ in range(max_batch_size)
-            ]
+            tokens_per_frame = (per_item_output + frames_per_item - 1) // frames_per_item
+            grid_config = [[frames_per_item, m, tokens_per_frame * m] for _ in range(max_batch_size)]
         else:
             grid_config = [[1, m, per_item_output * m] for _ in range(max_batch_size)]
 
@@ -143,9 +134,7 @@ class Qwen2VLEncoderCudaGraphMixin(SupportsEncoderCudaGraph):
         )
         # Image and video pixel_values share the [num_patches, C*T*P*P] layout,
         # so one capture buffer serves both modalities.
-        return EncoderCudaGraphCaptureInputs(
-            values=metadata | {"pixel_values": dummy_pixel_values}
-        )
+        return EncoderCudaGraphCaptureInputs(values=metadata | {"pixel_values": dummy_pixel_values})
 
     def prepare_encoder_cudagraph_replay_buffers(
         self,
@@ -166,8 +155,7 @@ class Qwen2VLEncoderCudaGraphMixin(SupportsEncoderCudaGraph):
                 max_frames_per_batch=max_frames_per_batch,
             )
         return EncoderCudaGraphReplayBuffers(
-            values=metadata
-            | {"pixel_values": self._get_pixel_values_by_modality(mm_kwargs)}
+            values=metadata | {"pixel_values": self._get_pixel_values_by_modality(mm_kwargs)}
         )
 
     def encoder_cudagraph_forward(

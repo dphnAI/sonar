@@ -6,6 +6,7 @@ import random
 
 import torch
 
+from sonar import SamplingParams
 from tests.conftest import SonarRunner
 from tests.models.nemotron_shortcut.utils import (
     make_config,
@@ -13,7 +14,6 @@ from tests.models.nemotron_shortcut.utils import (
     save_checkpoint_config,
 )
 from tests.utils import multi_gpu_marks
-from sonar import SamplingParams
 
 pytestmark = multi_gpu_marks(num_gpus=2)
 

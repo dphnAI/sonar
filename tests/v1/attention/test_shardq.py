@@ -9,11 +9,6 @@ import pytest
 import torch
 import torch.multiprocessing as mp
 
-from tests.v1.attention.utils import (
-    BatchSpec,
-    create_common_attn_metadata,
-    create_sonar_config,
-)
 from sonar.config import (
     CompilationConfig,
     CUDAGraphMode,
@@ -40,6 +35,11 @@ from sonar.v1.attention.ops.shardq import (
     shard_q,
     unshard_out,
     zigzag_split,
+)
+from tests.v1.attention.utils import (
+    BatchSpec,
+    create_common_attn_metadata,
+    create_sonar_config,
 )
 
 

@@ -65,8 +65,4 @@ def key_tuple(key, sources: str) -> tuple:
 def symbol_params(key) -> dict:
     """The fields that name the kernel symbol (`metadata={"sym": short name}`),
     short name -> value, in field order."""
-    return {
-        f.metadata["sym"]: getattr(key, f.name)
-        for f in fields(key)
-        if "sym" in f.metadata
-    }
+    return {f.metadata["sym"]: getattr(key, f.name) for f in fields(key) if "sym" in f.metadata}

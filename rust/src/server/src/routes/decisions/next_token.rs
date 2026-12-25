@@ -12,11 +12,11 @@ use std::num::NonZeroU32;
 
 use futures::future;
 use serde_json::Value;
-use thiserror_ext::AsReport as _;
 use sonar_chat::{ChatLlm, ChatMessage, ChatOptions, ChatRequest, ChatRole, ResolvedToolContext};
 use sonar_engine_core_client::protocol::lora::LoraRequest;
 use sonar_text::tokenizer::Tokenizer;
 use sonar_text::{FinishReason, Prompt, TextDecodeOptions, TextOutputStreamExt as _};
+use thiserror_ext::AsReport as _;
 
 use super::questions::{Question, QuestionType, label_softmax};
 use crate::error::{

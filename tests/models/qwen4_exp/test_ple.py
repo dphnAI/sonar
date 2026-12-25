@@ -23,12 +23,11 @@ import sonar.model_executor.parameter as parameter_module
 import sonar.models.qwen4_exp.common.ngram_embedding as ngram_embedding_module
 import sonar.models.qwen4_exp.nvidia.ngram_embedding as nvidia_ngram_embedding_module
 import sonar.utils.gpu_sync_debug as gpu_sync_debug
-from tests.v1.attention.utils import BatchSpec, create_common_attn_metadata
 from sonar.config import (
     EngramConfig,
     ModelConfig,
-    SpeculativeConfig,
     SonarConfig,
+    SpeculativeConfig,
     set_current_sonar_config,
 )
 from sonar.config.compilation import CUDAGraphMode
@@ -90,6 +89,7 @@ from sonar.v1.attention.backends.short_conv_attn import (
 )
 from sonar.v1.attention.backends.utils import NULL_BLOCK_ID
 from sonar.v1.kv_cache_interface import MambaSpec
+from tests.v1.attention.utils import BatchSpec, create_common_attn_metadata
 
 
 @pytest.mark.parametrize("device", ["cpu", "cuda"])

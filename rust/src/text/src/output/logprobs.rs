@@ -170,9 +170,9 @@ pub(super) fn decode_prompt_logprobs<T: Tokenizer + ?Sized>(
 #[cfg(test)]
 mod tests {
     use serde_json::json;
-    use tempfile::tempdir;
     use sonar_llm::{Logprobs, PositionLogprobs, TokenLogprob};
     use sonar_tokenizer::{HuggingFaceTokenizer, test_utils::TestTokenizer};
+    use tempfile::tempdir;
 
     use super::*;
 

@@ -20,21 +20,13 @@ class ECFileLookup(AsyncLookupManager):
 
     @staticmethod
     def key(cache_key: str, file_size_bytes: int) -> OffloadKey:
-        return OffloadKey(
-            cache_key.encode("ascii") + file_size_bytes.to_bytes(8, "big")
-        )
+        return OffloadKey(cache_key.encode("ascii") + file_size_bytes.to_bytes(8, "big"))
 
-    def batch_lookup(
-        self, keys: list[OffloadKey], req_context: ReqContext
-    ) -> Iterable[bool]:
+    def batch_lookup(self, keys: list[OffloadKey], req_context: ReqContext) -> Iterable[bool]:
         for key in keys:
-            path = get_ec_entry_path(
-                self._root_dir, self._namespace_digest, key[:-8].decode("ascii")
-            )
+            path = get_ec_entry_path(self._root_dir, self._namespace_digest, key[:-8].decode("ascii"))
             try:
                 info = path.lstat()
-                yield S_ISREG(info.st_mode) and info.st_size == int.from_bytes(
-                    key[-8:], "big"
-                )
+                yield S_ISREG(info.st_mode) and info.st_size == int.from_bytes(key[-8:], "big")
             except OSError:
                 yield False

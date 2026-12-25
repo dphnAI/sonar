@@ -9,7 +9,7 @@ import pytest
 import torch
 from transformers import AutoTokenizer
 
-from sonar.config import ModelConfig, SpeechToTextConfig, SonarConfig
+from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.model_executor.models.whisper import (
     WhisperForConditionalGeneration,
@@ -92,9 +92,7 @@ def _with_audio(decoder_prompt: object | None = None) -> dict:
     ("decoder_prompt", "expected_decoder_text"),
     [
         pytest.param(None, "<|startoftranscript|>", id="implicit-empty"),
-        pytest.param(
-            {"prompt_token_ids": []}, "<|startoftranscript|>", id="explicit-empty"
-        ),
+        pytest.param({"prompt_token_ids": []}, "<|startoftranscript|>", id="explicit-empty"),
         pytest.param(
             "<|en|><|transcribe|><|notimestamps|>",
             SOT_SEQUENCE,
@@ -111,9 +109,7 @@ def test_decoder_start_token(
 ) -> None:
     """A decoder prompt that is not prompted with `<|startofprev|>` gets
     `<|startoftranscript|>` prepended when it lacks it."""
-    decoder_prompt_token_ids = _render_decoder_prompt_token_ids(
-        model_id, _with_audio(decoder_prompt), use_async
-    )
+    decoder_prompt_token_ids = _render_decoder_prompt_token_ids(model_id, _with_audio(decoder_prompt), use_async)
 
     tokenizer = AutoTokenizer.from_pretrained(model_id)
     expected = tokenizer.encode(expected_decoder_text, add_special_tokens=False)
@@ -137,9 +133,7 @@ def test_generation_prompt_decoder_layout(model_id: str, use_async: bool) -> Non
         )
     )
 
-    decoder_prompt_token_ids = _render_decoder_prompt_token_ids(
-        model_id, prompt, use_async
-    )
+    decoder_prompt_token_ids = _render_decoder_prompt_token_ids(model_id, prompt, use_async)
 
     tokenizer = AutoTokenizer.from_pretrained(model_id)
     expected = tokenizer.get_prompt_ids(request_prompt).tolist() + tokenizer.encode(

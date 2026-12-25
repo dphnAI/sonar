@@ -1151,9 +1151,7 @@ def test_kimi_k3_property_tree_ref_compiles_and_constrains(value: str, accepted:
                             "type": "object",
                             "properties": {
                                 "limit": {"$anchor": "limit", "type": "integer"},
-                                "same": {
-                                    "$ref": "#/properties/config/properties/limit"
-                                },
+                                "same": {"$ref": "#/properties/config/properties/limit"},
                                 "tag": {"$ref": "#/$defs/tag"},
                                 "alias": {"$ref": "#limit"},
                                 "root": {"$ref": "#"},
@@ -1168,9 +1166,7 @@ def test_kimi_k3_property_tree_ref_compiles_and_constrains(value: str, accepted:
     ]
     grammar = _k3_grammar("required", tools=tools)
 
-    body = _k3_response() + _k3_tools(
-        _k3_call("make_config", _k3_arg("config", "object", value))
-    )
+    body = _k3_response() + _k3_tools(_k3_call("make_config", _k3_arg("config", "object", value)))
     assert _is_grammar_accept_string(grammar, body) is accepted
 
 

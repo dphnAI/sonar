@@ -45,12 +45,8 @@ def test_profiling(model_id: str, max_model_len: int):
     num_tiles = aspect_ratios[0][0] * aspect_ratios[0][1]  # x-y separator tokens
     total_tokens = total_num_patches.item() + num_tiles.item() + 3  # image start, image, image end
 
-    assert total_num_patches == sum(
-        item.get_num_embeds() for item in mm_inputs["mm_placeholders"]["image"]
-    )
-    assert total_tokens == sum(
-        placeholder.length for placeholder in mm_inputs["mm_placeholders"]["image"]
-    )
+    assert total_num_patches == sum(item.get_num_embeds() for item in mm_inputs["mm_placeholders"]["image"])
+    assert total_tokens == sum(placeholder.length for placeholder in mm_inputs["mm_placeholders"]["image"])
 
 
 @pytest.mark.parametrize("model_id", ["meta-llama/Llama-Guard-4-12B"])

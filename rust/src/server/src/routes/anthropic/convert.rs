@@ -2,13 +2,13 @@
 // SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 use serde_json::{Value, json};
-use thiserror_ext::AsReport as _;
 use sonar_chat::{
     AssistantContentBlock, AssistantMessageExt as _, AssistantToolCall, ChatContent,
     ChatContentPart, ChatMessage, ChatOptions, ChatRequest, ChatTool, ChatToolChoice, EffortValue,
     GenerationPromptMode, ResolvedToolContext, SamplingParams,
 };
 use sonar_engine_core_client::protocol::structured_outputs::StructuredOutputsParams;
+use thiserror_ext::AsReport as _;
 
 use super::types::{
     AddedTool, AssistantContent, AssistantInputBlock, ClientTool, ImageSource, InputMessage,

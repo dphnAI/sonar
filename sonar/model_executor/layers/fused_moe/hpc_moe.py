@@ -66,9 +66,7 @@ class HPCExperts(mk.FusedMoEExpertsModular):
     ) -> tuple[bool, str | None]:
         if moe_config.swiglu_limit is not None:
             return False, "kernel does not support SwiGLU clamp"
-        return mk.FusedMoEExperts.is_supported_config(
-            cls, moe_config, weight_key, activation_key, activation_format
-        )
+        return mk.FusedMoEExperts.is_supported_config(cls, moe_config, weight_key, activation_key, activation_format)
 
     @staticmethod
     def _supports_current_device() -> bool:

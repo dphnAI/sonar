@@ -538,9 +538,7 @@ def test_audio_repl_token_count_matches_hf_processor(model_id: str, residue: int
     )
     num_repl_tokens = repl.full.count(hf_processor.audio_token_id)
 
-    hf_features = hf_processor.feature_extractor(
-        [np.zeros(audio_len, dtype=np.float32)]
-    )
+    hf_features = hf_processor.feature_extractor([np.zeros(audio_len, dtype=np.float32)])
     num_hf_tokens = int(hf_features["input_features_mask"][0].sum())
 
     assert num_hf_tokens == math.ceil(audio_len / 640)

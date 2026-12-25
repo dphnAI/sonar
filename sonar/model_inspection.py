@@ -226,9 +226,7 @@ def collect_layer_backends(model: nn.Module) -> list[LayerBackend]:
     kinds = ("attention", "linear", "moe")
     return [
         LayerBackend(*described, modules=tuple(names))
-        for described, names in sorted(
-            modules.items(), key=lambda item: kinds.index(item[0][0])
-        )
+        for described, names in sorted(modules.items(), key=lambda item: kinds.index(item[0][0]))
     ]
 
 
@@ -286,7 +284,6 @@ def format_layer_backends(backends: list[LayerBackend]) -> str:
         )
     widths = [max(len(row[col]) for row in rows) for col in range(3)]
     return "\n".join(
-        f"  {kind:<{widths[0]}} | {count:>{widths[1]}} | "
-        f"{backend:<{widths[2]}} | {names}"
+        f"  {kind:<{widths[0]}} | {count:>{widths[1]}} | {backend:<{widths[2]}} | {names}"
         for kind, count, backend, names in rows
     )

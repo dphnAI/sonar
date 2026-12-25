@@ -36,9 +36,7 @@ def _custom_mm2_functional(x: Tensor, w: Tensor) -> Tensor:
     return x @ w + 3
 
 
-@_custom_mm2.register_impl(
-    "inplace_with_functional", inplace=True, functional_impl=_custom_mm2_functional
-)
+@_custom_mm2.register_impl("inplace_with_functional", inplace=True, functional_impl=_custom_mm2_functional)
 def _custom_mm2_inplace_with_functional(x: Tensor, w: Tensor) -> Tensor:
     x.copy_(x @ w + 3)
     return x
@@ -119,13 +117,13 @@ class TestInplaceOp:
             return x
 
         with pytest.raises(ValueError, match="functional_impl"):
-            _custom_mm2.register_impl(
-                "bad_schema", inplace=True, functional_impl=bad_schema
-            )(_custom_mm2_inplace.impl_fn)
+            _custom_mm2.register_impl("bad_schema", inplace=True, functional_impl=bad_schema)(
+                _custom_mm2_inplace.impl_fn
+            )
         with pytest.raises(AssertionError, match="only valid for inplace"):
-            _custom_mm2.register_impl(
-                "not_inplace", functional_impl=_custom_mm2_functional
-            )(_custom_mm2_regular.impl_fn)
+            _custom_mm2.register_impl("not_inplace", functional_impl=_custom_mm2_functional)(
+                _custom_mm2_regular.impl_fn
+            )
         assert "bad_schema" not in _custom_mm2.impls
         assert "not_inplace" not in _custom_mm2.impls
 

@@ -64,9 +64,7 @@ class FlashKDAPrefillCheckpointExporter(MambaPrefillCheckpointExporter):
     """Store KDA (FlashKDA, FlashInfer, or Triton) checkpoint states."""
 
 
-class FlashInferKDAPrefillKernel(
-    SonarJitKernel["FlashInferKDAPrefillKernel.CompileKey"]
-):
+class FlashInferKDAPrefillKernel(SonarJitKernel["FlashInferKDAPrefillKernel.CompileKey"]):
     """Pre-compile FlashInfer CuTe DSL KDA prefill variants at startup."""
 
     @dataclass(frozen=True, slots=True)

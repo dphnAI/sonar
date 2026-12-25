@@ -14,7 +14,6 @@ from transformers import DiffusionGemmaConfig, PreTrainedConfig
 from transformers.models.auto.modeling_auto import MODEL_FOR_CAUSAL_LM_MAPPING_NAMES
 from transformers.models.gemma4.configuration_gemma4 import Gemma4TextConfig
 
-from tests.config_utils import create_test_model_config
 from sonar.config import ModelConfig, ParallelConfig, SpeculativeConfig
 from sonar.config.model_arch import ModelArchitectureConfig
 from sonar.transformers_utils.model_arch_config_convertor import (
@@ -22,6 +21,7 @@ from sonar.transformers_utils.model_arch_config_convertor import (
     Gemma4ModelArchConfigConvertor,
     ModelArchConfigConvertorBase,
 )
+from tests.config_utils import create_test_model_config
 
 BASE_TRUST_REMOTE_CODE_MODELS = {
     "nvidia/Llama-3_3-Nemotron-Super-49B-v1",

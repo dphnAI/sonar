@@ -18,9 +18,7 @@ from sonar.v1.metrics.stats import RequestSpecDecodeMetrics
 def _metrics(pairs, num_spec_tokens=3, detailed=False):
     s = RequestSpecDecodeMetrics.new(num_spec_tokens)
     for k, j in pairs:
-        s.observe(
-            num_draft_tokens=k, num_accepted=j, num_verified_tokens=k, detailed=detailed
-        )
+        s.observe(num_draft_tokens=k, num_accepted=j, num_verified_tokens=k, detailed=detailed)
     return s
 
 

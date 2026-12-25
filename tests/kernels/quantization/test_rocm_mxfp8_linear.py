@@ -246,9 +246,7 @@ _WIDE_PREFILL_TILE = (256, 256, 128, 4, 2)
         (8192, 4992, 6144, 304, False),
     ],
 )
-def test_rocm_mxfp8_linear_wide_prefill_tile_follows_cu_waves(
-    monkeypatch, num_tokens, n, k, num_cus, wide
-):
+def test_rocm_mxfp8_linear_wide_prefill_tile_follows_cu_waves(monkeypatch, num_tokens, n, k, num_cus, wide):
     """The 256x256x128 tile is taken exactly when the 128x128 grid needs at
     least 10/3 as many CU waves as the 256x256 one."""
     from sonar.model_executor.kernels.linear.mxfp8 import rocm_native
@@ -292,8 +290,7 @@ def test_rocm_mxfp8_linear_wide_prefill_tile_matches_dequant_reference(name, n, 
     assert torch.isfinite(out).all(), f"{name}: non-finite output"
     x_q, x_scale = mxfp8_e4m3_quantize(x)
     expected = (
-        dequant_mxfp8_to_bf16(x_q, x_scale).float()
-        @ dequant_mxfp8_to_bf16(layer.weight, layer.weight_scale).float().T
+        dequant_mxfp8_to_bf16(x_q, x_scale).float() @ dequant_mxfp8_to_bf16(layer.weight, layer.weight_scale).float().T
     )
     rel = (out.float() - expected).norm() / expected.norm()
     assert rel < 5e-3, f"{name}: relative error {rel:.4f}"
@@ -401,8 +398,7 @@ def test_aiter_mxfp8_linear_forced_untuned_shape(monkeypatch, n, k, num_tokens):
 
     x_q, x_scale = mxfp8_e4m3_quantize(x)
     expected = (
-        dequant_mxfp8_to_bf16(x_q, x_scale).float()
-        @ dequant_mxfp8_to_bf16(layer.weight, layer.weight_scale).float().T
+        dequant_mxfp8_to_bf16(x_q, x_scale).float() @ dequant_mxfp8_to_bf16(layer.weight, layer.weight_scale).float().T
     )
     assert torch.isfinite(out).all()
     assert _rel_err(out, expected) < 5e-3
@@ -972,17 +968,13 @@ def _require_tuned(n: int, k: int, batch: int | None = None) -> None:
 
 
 def _load(layer: torch.nn.Module, flydsl: bool) -> RocmDotScaledMxfp8LinearKernel:
-    kernel = RocmDotScaledMxfp8LinearKernel(
-        Mxfp8LinearLayerConfig(weight_shape=tuple(layer.weight.shape))
-    )
+    kernel = RocmDotScaledMxfp8LinearKernel(Mxfp8LinearLayerConfig(weight_shape=tuple(layer.weight.shape)))
     kernel.flydsl_enabled &= flydsl
     kernel.process_weights_after_loading(layer)
     return kernel
 
 
-@pytest.mark.parametrize(
-    "n,k", [(32768, 1280), (5120, 8192), (1792, 5120)], ids=["wq_b", "wo_b", "wqa"]
-)
+@pytest.mark.parametrize("n,k", [(32768, 1280), (5120, 8192), (1792, 5120)], ids=["wq_b", "wo_b", "wqa"])
 @pytest.mark.parametrize("m", [1, 48, 704, 4096])
 @torch.inference_mode()
 def test_rocm_mxfp8_linear_flydsl_matches_triton(flydsl, n, k, m):
@@ -1015,9 +1007,7 @@ def test_rocm_mxfp8_wo_a_flydsl_matches_triton(flydsl, m):
     ref_wo_a = copy.deepcopy(wo_a)
     _load(wo_a, True), _load(ref_wo_a, False)
     assert wo_a.weight_preshuffled is not None
-    a, a_scale = mxfp8_e4m3_quantize(
-        torch.randn(m, n_groups * group_dim, device="cuda", dtype=torch.bfloat16)
-    )
+    a, a_scale = mxfp8_e4m3_quantize(torch.randn(m, n_groups * group_dim, device="cuda", dtype=torch.bfloat16))
     out = rocm_mxfp8_wo_a_bmm(a, a_scale, wo_a, n_groups, rank)
     expected = rocm_mxfp8_wo_a_bmm(a, a_scale, ref_wo_a, n_groups, rank).float()
     assert _rel_err(out, expected) < 1e-3

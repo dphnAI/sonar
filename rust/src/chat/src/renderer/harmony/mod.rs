@@ -18,10 +18,10 @@ use std::sync::Arc;
 
 use itertools::Itertools as _;
 use serde_json::Value;
-use time::macros::format_description;
 use sonar_text::Prompt;
 use sonar_text::tokenizer::DynTokenizer;
 use sonar_tokenizer::Tokenizer;
+use time::macros::format_description;
 
 use self::format::{DEFAULT_MODEL_IDENTITY, developer_text, system_text};
 use super::{ChatRenderer, DynChatRenderer, RenderedPrompt, RendererContext};

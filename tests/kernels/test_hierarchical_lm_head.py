@@ -19,17 +19,13 @@ def test_dynamic_routing_matches_selected_dense_logits(device, dtype):
         head.token_ordering.copy_(torch.tensor([7, 2, 5, 0, 6, 1, 4, 3], device=device))
     weight = torch.arange(32, dtype=dtype, device=device).reshape(8, 4)
     for batch in (1, 3, 7):
-        hidden = torch.tensor(
-            [[1.0, 4.0, 2.0, 3.0]], device=device, dtype=dtype
-        ).repeat(batch, 1)
+        hidden = torch.tensor([[1.0, 4.0, 2.0, 3.0]], device=device, dtype=dtype).repeat(batch, 1)
         logits = head(hidden, weight)
         selected = torch.tensor([5, 0, 4, 3], device=device)
         reference = torch.full_like(logits, torch.finfo(logits.dtype).min)
         reference[:, selected] = (hidden @ weight.T)[:, selected]
         torch.testing.assert_close(logits, reference, rtol=0, atol=0)
-        torch.testing.assert_close(
-            head.get_top_tokens(hidden, weight), reference.argmax(-1)
-        )
+        torch.testing.assert_close(head.get_top_tokens(hidden, weight), reference.argmax(-1))
         if device == "cuda":
             torch.accelerator.synchronize()
             graph = torch.cuda.CUDAGraph()
@@ -116,7 +112,4 @@ def test_invalid_checkpoint_routing_config(num_centroids, top_k, error):
 def test_checkpoint_without_router_keeps_dense_head():
     from transformers import PreTrainedConfig
 
-    assert (
-        HierarchicalLMHead.from_config(PreTrainedConfig(), hidden_size=4, vocab_size=8)
-        is None
-    )
+    assert HierarchicalLMHead.from_config(PreTrainedConfig(), hidden_size=4, vocab_size=8) is None

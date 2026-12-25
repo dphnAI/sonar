@@ -132,10 +132,7 @@ class MediaIO(ABC, Generic[_T]):
 
     def __init__(self, *, max_filesize_mb: int | float | None = None) -> None:
         if max_filesize_mb is not None and not is_non_negative_number(max_filesize_mb):
-            raise ValueError(
-                "max_filesize_mb must be a non-negative number, "
-                f"got {max_filesize_mb!r}"
-            )
+            raise ValueError(f"max_filesize_mb must be a non-negative number, got {max_filesize_mb!r}")
         self.max_filesize_mb = max_filesize_mb
 
     @classmethod
@@ -165,8 +162,7 @@ class MediaIO(ABC, Generic[_T]):
         max_bytes = self.get_max_bytes()
         if max_bytes is not None and size > max_bytes:
             raise SonarValidationError(
-                "Maximum file size exceeded: "
-                f"max_filesize_mb={max_bytes / MiB_bytes:g}",
+                f"Maximum file size exceeded: max_filesize_mb={max_bytes / MiB_bytes:g}",
                 parameter="max_filesize_mb",
                 value=size / MiB_bytes,
             )

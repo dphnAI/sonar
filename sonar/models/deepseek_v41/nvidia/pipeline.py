@@ -35,15 +35,10 @@ class PipelineBoundary:
 
     @property
     def needs_relay(self) -> bool:
-        return any(
-            source is not None
-            for source in (self.kv_source, self.index_source, self.candidate_source)
-        )
+        return any(source is not None for source in (self.kv_source, self.index_source, self.candidate_source))
 
 
-def get_pipeline_boundaries(
-    config: Any, stage_ranges: list[tuple[int, int]]
-) -> tuple[PipelineBoundary, ...]:
+def get_pipeline_boundaries(config: Any, stage_ranges: list[tuple[int, int]]) -> tuple[PipelineBoundary, ...]:
     """Resolve cache, top-k and candidate lifetimes at every stage cut."""
     num_layers = config.num_hidden_layers
     if (
@@ -82,20 +77,14 @@ def get_pipeline_boundaries(
                 raise ValueError(f"Layer {layer} has no preceding {kind} source")
             source = preceding[-1]
             if ratios[source] != ratios[layer]:
-                raise ValueError(
-                    f"Layer {layer} and its {kind} source disagree on ratio"
-                )
+                raise ValueError(f"Layer {layer} and its {kind} source disagree on ratio")
             dependencies[kind].append((source, layer))
     kv_source_of = {layer: source for source, layer in dependencies["kv"]}
     dependencies["indexer_k"] = [
-        (kv_source_of[layer], layer)
-        for layer in sources["index"]
-        if layer not in sources["kv"]
+        (kv_source_of[layer], layer) for layer in sources["index"] if layer not in sources["kv"]
     ]
     candidate = getattr(config, "candidate_source_layer_id", -1)
-    candidate_enabled = (
-        candidate >= 0 and getattr(config, "candidate_topk_blocks", 0) > 0
-    )
+    candidate_enabled = candidate >= 0 and getattr(config, "candidate_topk_blocks", 0) > 0
     if candidate_enabled and candidate not in sources["index"]:
         raise ValueError("Candidate source must be an index source")
     boundaries = []
@@ -111,9 +100,7 @@ def get_pipeline_boundaries(
                 index_source=live["index"],
                 candidate_source=(
                     candidate
-                    if candidate_enabled
-                    and candidate < cut
-                    and any(s >= cut for s in sources["index"])
+                    if candidate_enabled and candidate < cut and any(s >= cut for s in sources["index"])
                     else None
                 ),
                 indexer_k_source=live["indexer_k"],
@@ -174,13 +161,9 @@ class PipelineRelay(nn.Module):
         self.main_cache: PipelineCache | None = None
         self.index_cache: DeepseekV4IndexerCache | None = None
         self.main_row_bytes = 0
-        self.index_row_bytes = _indexer_k_cache_head_dim(
-            self.config.index_head_dim, dsa_indexer_uses_fp4(sonar_config)
-        )
+        self.index_row_bytes = _indexer_k_cache_head_dim(self.config.index_head_dim, dsa_indexer_uses_fp4(sonar_config))
         if incoming.kv_source is not None:
-            self.main_cache = PipelineCache(
-                sonar_config, f"{prefix}.layers.{incoming.kv_source}.attn"
-            )
+            self.main_cache = PipelineCache(sonar_config, f"{prefix}.layers.{incoming.kv_source}.attn")
         if incoming.indexer_k_source is not None:
             source = incoming.indexer_k_source
             self.index_cache = DeepseekV4IndexerCache(

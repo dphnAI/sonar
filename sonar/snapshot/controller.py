@@ -43,9 +43,7 @@ def _child_engine_argv(args: argparse.Namespace, engine_argv: tuple[str, ...] | 
     for item in iterator:
         option, separator, _ = item.partition("=")
         option = option.replace("_", "-")
-        if len(option) > 2 and (
-            "--snapshot-dir".startswith(option) or "--work-dir".startswith(option)
-        ):
+        if len(option) > 2 and ("--snapshot-dir".startswith(option) or "--work-dir".startswith(option)):
             if not separator:
                 next(iterator, None)
         elif option == "--portable":

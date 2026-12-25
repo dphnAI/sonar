@@ -20,6 +20,14 @@ import pytest
 import ray
 import torch
 
+from sonar.config import (
+    CompilationConfig,
+    KernelConfig,
+    ModelConfig,
+    ParallelConfig,
+    SonarConfig,
+)
+from sonar.platforms import current_platform
 from tests.models.common.specialized_decode.reference import (
     bf16_rne,
     dequant_mxfp4,
@@ -30,14 +38,6 @@ from tests.utils import (
     init_test_distributed_environment,
     multi_process_parallel,
 )
-from sonar.config import (
-    CompilationConfig,
-    KernelConfig,
-    ModelConfig,
-    ParallelConfig,
-    SonarConfig,
-)
-from sonar.platforms import current_platform
 
 # ---------------------------------------- refusals on real SonarConfigs (ROCm)
 

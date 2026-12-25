@@ -35,15 +35,11 @@ def _rank_routed_experts_kernel(
     num_used = tl.sum(present.to(tl.int32), axis=0)
     tl.store(used_ptr + rank, experts, mask=present)
     tl.store(used_ptr + experts, -1, mask=(experts >= num_used) & (experts < num_slots))
-    tl.store(
-        rank_ptr + experts, tl.where(present, rank, -1), mask=experts < num_experts
-    )
+    tl.store(rank_ptr + experts, tl.where(present, rank, -1), mask=experts < num_experts)
 
 
 @triton.jit(do_not_specialize=["num_ids"])
-def _renumber_routed_experts_kernel(
-    ids_ptr, rank_ptr, local_ids_ptr, num_ids, num_experts, BLOCK: tl.constexpr
-):
+def _renumber_routed_experts_kernel(ids_ptr, rank_ptr, local_ids_ptr, num_ids, num_experts, BLOCK: tl.constexpr):
     offs = tl.program_id(0) * BLOCK + tl.arange(0, BLOCK)
     mask = offs < num_ids
     ids = tl.load(ids_ptr + offs, mask=mask, other=-1)
@@ -52,9 +48,7 @@ def _renumber_routed_experts_kernel(
     tl.store(local_ids_ptr + offs, local, mask=mask)
 
 
-def dedup_routed_experts(
-    topk_ids: torch.Tensor, num_experts: int
-) -> tuple[torch.Tensor, torch.Tensor]:
+def dedup_routed_experts(topk_ids: torch.Tensor, num_experts: int) -> tuple[torch.Tensor, torch.Tensor]:
     """Distinct routed experts in min(topk_ids.numel(), num_experts) slots.
 
     Returns:
@@ -125,9 +119,7 @@ def _dequant_routed_mxfp4_kernel(
             mask=row_mask,
         ).to(tl.int32)
         # 2**(scale - 127) in fp32: 0 is 2**-127 (subnormal), 255 is inf.
-        scale_f = tl.where(scale == 0, 0x00400000, scale << 23).to(
-            tl.float32, bitcast=True
-        )[:, None]
+        scale_f = tl.where(scale == 0, 0x00400000, scale << 23).to(tl.float32, bitcast=True)[:, None]
         packed = tl.load(
             w_ptr + expert.to(tl.int64) * w_expert_stride + w_offs,
             mask=row_mask[:, None],
@@ -155,9 +147,7 @@ def can_dequant_routed_mxfp4(w: torch.Tensor, scale: torch.Tensor) -> bool:
     )
 
 
-def dequant_routed_mxfp4(
-    w: torch.Tensor, scale: torch.Tensor, used: torch.Tensor
-) -> torch.Tensor:
+def dequant_routed_mxfp4(w: torch.Tensor, scale: torch.Tensor, used: torch.Tensor) -> torch.Tensor:
     """Dequantize the MXFP4 experts `used` selects into a slot-indexed buffer.
 
     Matches quark's default (HIP) `dq_mxfp4` bit for bit apart from NaN

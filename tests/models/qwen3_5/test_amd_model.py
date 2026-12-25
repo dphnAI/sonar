@@ -7,12 +7,10 @@ path with the AITER all-reduce fused into the norms."""
 import pytest
 from transformers import AutoModelForImageTextToText
 
-from tests.models.utils import check_logprobs_close
 from sonar.platforms import current_platform
+from tests.models.utils import check_logprobs_close
 
-pytestmark = pytest.mark.skipif(
-    not current_platform.is_rocm(), reason="AMD Qwen3.5 path requires ROCm"
-)
+pytestmark = pytest.mark.skipif(not current_platform.is_rocm(), reason="AMD Qwen3.5 path requires ROCm")
 
 MODEL = "Qwen/Qwen3.5-0.8B"
 
@@ -32,9 +30,7 @@ def test_models(
     max_tokens, num_logprobs = 32, 5
 
     with hf_runner(MODEL, auto_cls=AutoModelForImageTextToText) as hf_model:
-        hf_outputs = hf_model.generate_greedy_logprobs_limit(
-            example_prompts, max_tokens, num_logprobs
-        )
+        hf_outputs = hf_model.generate_greedy_logprobs_limit(example_prompts, max_tokens, num_logprobs)
 
     with sonar_runner(
         MODEL,
@@ -47,9 +43,7 @@ def test_models(
     ) as sonar_model:
         config = sonar_model.llm.llm_engine.sonar_config.compilation_config
         assert config.use_breakable_cudagraph
-        sonar_outputs = sonar_model.generate_greedy_logprobs(
-            example_prompts, max_tokens, num_logprobs
-        )
+        sonar_outputs = sonar_model.generate_greedy_logprobs(example_prompts, max_tokens, num_logprobs)
 
     check_logprobs_close(
         outputs_0_lst=hf_outputs,

@@ -232,9 +232,7 @@ class UnquantizedLinearMethod(LinearMethodBase):
         return self._gemm_impl(layer, x, layer.weight, bias)
 
 
-def apply_flattened(
-    fn: Callable[[Any], torch.Tensor], x: torch.Tensor | QuantizedActivation
-) -> torch.Tensor:
+def apply_flattened(fn: Callable[[Any], torch.Tensor], x: torch.Tensor | QuantizedActivation) -> torch.Tensor:
     """Call `fn` on `x` flattened to 2D, if that can be done without a copy.
 
     Linear methods and kernels may assume 2D activations, but callers such as
@@ -792,9 +790,7 @@ class MergedColumnParallelLinear(StackedColumnParallelLinear):
                 if param is None:
                     continue
                 self._zero_output_padding(param)
-                set_weight_attrs(
-                    param, {"weight_loader_numel": param[:-padding_size].numel()}
-                )
+                set_weight_attrs(param, {"weight_loader_numel": param[:-padding_size].numel()})
                 # The loader zeroes the padding too, but a load plan skips loader
                 # fills: direct reload zero-fills it at begin instead.
                 param.fill_on_reload = True

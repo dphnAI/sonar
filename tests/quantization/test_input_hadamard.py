@@ -6,7 +6,6 @@ rotation of linear-layer inputs."""
 import pytest
 import torch
 
-from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar._aiter_ops import rocm_aiter_ops
 from sonar.config.model import ModelConfig
 from sonar.model_executor.kernels.linear.mxfp4.aiter import AiterMxfp4LinearKernel
@@ -34,6 +33,7 @@ from sonar.model_executor.model_loader.weight_utils import default_weight_loader
 from sonar.model_executor.utils import replace_parameter, set_weight_attrs
 from sonar.platforms import current_platform
 from sonar.utils.torch_utils import set_random_seed
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 
 @pytest.mark.parametrize("size", [16, 32, 64])

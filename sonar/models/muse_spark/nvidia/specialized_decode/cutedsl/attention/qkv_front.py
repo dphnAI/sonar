@@ -115,9 +115,7 @@ def k_split(n: int) -> int:
 
 def ring_stages(n: int, split: int) -> int:
     """The ring depth at K split `split`; it does not change the result."""
-    return (
-        DEEP_STAGES if (n // HEAD_DIM) * split <= SPLIT_SMS and split == 4 else STAGES
-    )
+    return DEEP_STAGES if (n // HEAD_DIM) * split <= SPLIT_SMS and split == 4 else STAGES
 
 
 def token_tiles(m: int) -> int:
@@ -132,9 +130,7 @@ def fixed_rows(m: int) -> int:
 
 def _k_tile(i: int, rank: Int32, splits: int) -> Int32:
     """First k of the i-th k-tile cluster rank `rank` reduces."""
-    return (
-        Int32((i // KSTRIPE) * splits * KSTRIPE + i % KSTRIPE) + rank * KSTRIPE
-    ) * KT
+    return (Int32((i // KSTRIPE) * splits * KSTRIPE + i % KSTRIPE) + rank * KSTRIPE) * KT
 
 
 def _swizzled(row, chunk: int):
@@ -286,13 +282,9 @@ class QkvFrontKernel:
         ring = smem.allocate(stages * self.stage_bytes + 1024, byte_alignment=16)
         bars = smem.allocate_array(Int64, 2 * stages + 1, byte_alignment=8)
         # The cos|sin row of each token this CTA finishes.
-        s_cs = smem.allocate_array(
-            Float32, self.max_owned * HEAD_DIM, byte_alignment=16
-        )
+        s_cs = smem.allocate_array(Float32, self.max_owned * HEAD_DIM, byte_alignment=16)
         # [source rank][local token][row] split-K partials.
-        s_recv = smem.allocate_array(
-            Float32, self.max_recv * HEAD_DIM, byte_alignment=16
-        )
+        s_recv = smem.allocate_array(Float32, self.max_recv * HEAD_DIM, byte_alignment=16)
         s_slot = smem.allocate_array(Int64, self.max_owned, byte_alignment=8)
         sbase = (Int32(ring.toint()) + 1023) & Int32(-1024)
         fb = Int32(bars.toint())  # full barriers, then empty barriers, then receive
@@ -436,9 +428,7 @@ class QkvFrontKernel:
         if lane < ntok:
             slot = load_global_s64_address(slots + Int64(token) * 8, ordered=True)
             cute.arch.store((s_slot + lane).llvm_ptr, slot)
-            prefetch_global_l2(
-                y + (Int64(token) * Int64(n) + Int64(head * HEAD_DIM)) * 2
-            )
+            prefetch_global_l2(y + (Int64(token) * Int64(n) + Int64(head * HEAD_DIM)) * 2)
             if slot >= 0 and head >= group_k and head < group_g:
                 eb = self.elem_bytes
                 if head < group_v:
@@ -469,9 +459,7 @@ class QkvFrontKernel:
         if rope != 0 and head < group_v:
             position = Int64(0)
             if lane < ntok:
-                position = load_global_s64_address(
-                    positions + Int64(token) * 8, ordered=True
-                )
+                position = load_global_s64_address(positions + Int64(token) * 8, ordered=True)
             for u in cutlass.range(ntok):
                 p = cute.arch.shuffle_sync(position, u)
                 row = cos_sin + p * (HEAD_DIM * 4)
@@ -503,9 +491,7 @@ class QkvFrontKernel:
                         row0,
                         bar,
                     )
-            for i in cutlass.range_constexpr(
-                self.npre, min(self.nk, self.npre + stages)
-            ):
+            for i in cutlass.range_constexpr(self.npre, min(self.nk, self.npre + stages)):
                 k0 = _k_tile(i, rank, splits)
                 for j in cutlass.range_constexpr(NBOX):
                     tma_prefetch_2d_l2(w_map, k0 + j * BOXK, row0)
@@ -558,12 +544,7 @@ class QkvFrontKernel:
                     box * W_BOX_BYTES + _swizzled(16 * warp + g + 8, c),
                 ]
             )
-            x_off.append(
-                [
-                    self.w_bytes + box * self.x_box_bytes + _swizzled(8 * nt + g, c)
-                    for nt in range(self.tiles)
-                ]
-            )
+            x_off.append([self.w_bytes + box * self.x_box_bytes + _swizzled(8 * nt + g, c) for nt in range(self.tiles)])
         # The epilogue stores of this warp come after the wait; the ring is
         # gated by the full barriers.
         cute.arch.griddepcontrol_wait()
@@ -573,10 +554,7 @@ class QkvFrontKernel:
             sw = sbase + st * self.stage_bytes
             for b in cutlass.range_constexpr(4):
                 # Rows >= M of the x boxes are zero-filled.
-                bx = [
-                    load_shared_u32x4_address(sw + x_off[b][nt])
-                    for nt in range(self.tiles)
-                ]
+                bx = [load_shared_u32x4_address(sw + x_off[b][nt]) for nt in range(self.tiles)]
                 a0 = load_shared_u32x4_address(sw + a_off[b][0])
                 a1 = load_shared_u32x4_address(sw + a_off[b][1])
                 for nt in cutlass.range_constexpr(self.tiles):
@@ -704,25 +682,17 @@ class QkvFrontKernel:
                 o1 = r1
             out = pack_bf16x2_rn(o0, o1)
             if head >= group_k and slot >= 0:
-                row = _cache_row(
-                    kv_cache, kv_page_stride, slot, hkv, head - group_k, eb, self.slots
-                )
+                row = _cache_row(kv_cache, kv_page_stride, slot, hkv, head - group_k, eb, self.slots)
                 if cutlass.const_expr(self.kind == "fp8"):
                     k0, k1 = bf16x2_to_f32x2(out)
-                    store_global_u16_bits(
-                        row + Int64(lane) * 2, quant_e4m3x2(k0, k1, inv_k_scale)
-                    )
+                    store_global_u16_bits(row + Int64(lane) * 2, quant_e4m3x2(k0, k1, inv_k_scale))
                 else:
                     store_global_u32_address(row + Int64(lane) * 4, out)
         elif head < group_g and slot >= 0:
-            row = _cache_row(
-                kv_cache, kv_page_stride, slot, hkv, head - group_v, eb, self.slots
-            )
+            row = _cache_row(kv_cache, kv_page_stride, slot, hkv, head - group_v, eb, self.slots)
             if cutlass.const_expr(self.kind == "fp8"):
                 v0, v1 = bf16x2_to_f32x2(raw)
-                store_global_u16_bits(
-                    row + Int64(HEAD_DIM + lane * 2), quant_e4m3x2(v0, v1, inv_v_scale)
-                )
+                store_global_u16_bits(row + Int64(HEAD_DIM + lane * 2), quant_e4m3x2(v0, v1, inv_v_scale))
             else:
                 store_global_u32_address(row + Int64(HEAD_DIM * 2 + lane * 4), raw)
         store_global_u32_address(y_row + Int64(lane) * 4, out)
@@ -758,11 +728,7 @@ def variant(n: int, m: int) -> tuple[int, int, int, int]:
 
 def supports_shape(n: int, num_kv_heads: int) -> bool:
     """Whether a variant computes an N-wide projection with these KV heads."""
-    return (
-        n % (2 * HEAD_DIM) == 0
-        and 0 < num_kv_heads < n // (2 * HEAD_DIM)
-        and k_split(n) in SPLITS
-    )
+    return n % (2 * HEAD_DIM) == 0 and 0 < num_kv_heads < n // (2 * HEAD_DIM) and k_split(n) in SPLITS
 
 
 @cache
@@ -823,9 +789,7 @@ def hidden_rows_ok(t: torch.Tensor) -> bool:
 
 
 def _vector_ok(t: torch.Tensor, m: int) -> bool:
-    return (
-        t.dtype == torch.int64 and t.dim() == 1 and t.shape[0] >= m and t.stride(0) == 1
-    )
+    return t.dtype == torch.int64 and t.dim() == 1 and t.shape[0] >= m and t.stride(0) == 1
 
 
 def unsupported(
@@ -870,18 +834,10 @@ def unsupported(
         and cos_sin_cache.is_contiguous()
         and cos_sin_cache.device == device
     ):
-        return (
-            f"cos_sin_cache must be a contiguous fp32 [P, {HEAD_DIM}] tensor on "
-            "x's device"
-        )
+        return f"cos_sin_cache must be a contiguous fp32 [P, {HEAD_DIM}] tensor on x's device"
     if not kvf.layout_ok(kv_cache, hkv, fmt):
-        return (
-            f"kv_cache must be a 16-byte aligned {fmt} cache of {hkv} KV heads "
-            "with dense pages (kv_format)"
-        )
-    if kv_quant is not None and not all(
-        math.isfinite(x) and x > 0 for x in (kv_quant.k_scale, kv_quant.v_scale)
-    ):
+        return f"kv_cache must be a 16-byte aligned {fmt} cache of {hkv} KV heads with dense pages (kv_format)"
+    if kv_quant is not None and not all(math.isfinite(x) and x > 0 for x in (kv_quant.k_scale, kv_quant.v_scale)):
         return f"{kv_quant} must have finite, positive scales"
     tensors = [weight, positions, slot_mapping, kv_cache]
     if out is not None:
@@ -956,9 +912,7 @@ def inverse_scales(kv_quant: kvf.KvQuant | None) -> tuple[float, float]:
 def _compile_and_call(device: int, n: int, m: int, fmt: kvf.KvLayout, *args) -> None:
     """The (N, M) variant called on the current stream of `device`, which is
     current: a first compile targets the inputs' device too."""
-    compile_qkv_front(*variant(n, m), fmt)(
-        *args, torch._C._cuda_getCurrentRawStream(device)
-    )
+    compile_qkv_front(*variant(n, m), fmt)(*args, torch._C._cuda_getCurrentRawStream(device))
 
 
 def qkv_front(
@@ -980,11 +934,7 @@ def qkv_front(
     heads. Launched with PDL on the current stream of x's device;
     raises ValueError for a call outside the kernel (`unsupported`).
     Graph-capturable once `prepare` has compiled the variant."""
-    reason = unsupported(
-        x, weight, positions, cos_sin_cache, slot_mapping, kv_cache, out, kv_quant
-    )
+    reason = unsupported(x, weight, positions, cos_sin_cache, slot_mapping, kv_cache, out, kv_quant)
     if reason is not None:
         raise ValueError(reason)
-    launch(
-        x, weight, positions, cos_sin_cache, slot_mapping, kv_cache, out, eps, kv_quant
-    )
+    launch(x, weight, positions, cos_sin_cache, slot_mapping, kv_cache, out, eps, kv_quant)

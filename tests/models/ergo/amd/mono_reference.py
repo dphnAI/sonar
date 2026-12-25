@@ -25,6 +25,7 @@ from typing import Any
 
 import torch
 
+from sonar.platforms import current_platform
 from tests.models.common.specialized_decode.reference import (
     ceil_code,
     dequant_fp8,
@@ -32,7 +33,6 @@ from tests.models.common.specialized_decode.reference import (
     f32_rne,
     to_e4m3_rne,
 )
-from sonar.platforms import current_platform
 
 BF16 = torch.bfloat16
 F32 = torch.float32
@@ -454,12 +454,12 @@ def same_on_every_rank(t: torch.Tensor) -> bool:
 def init_worker(monkeypatch, tp: int, pp: int, rank: int, port) -> torch.device:
     """A Ray worker's rank of a TP group, AITER's MoE on (the recipe's
     `--moe-backend aiter`)."""
+    from sonar._aiter_ops import rocm_aiter_ops
+    from sonar.v1.worker.workspace import init_workspace_manager
     from tests.utils import (
         ensure_model_parallel_initialized,
         init_test_distributed_environment,
     )
-    from sonar._aiter_ops import rocm_aiter_ops
-    from sonar.v1.worker.workspace import init_workspace_manager
 
     monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
     monkeypatch.setenv("SONAR_ROCM_USE_AITER", "1")

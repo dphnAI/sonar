@@ -15,8 +15,8 @@ from sonar.model_executor.warmup.jit_warmup import (
 )
 from sonar.model_executor.warmup.jit_warmup_triton_helper import (
     LaunchSpec,
-    TritonWarmupTensor,
     SonarTritonJitKernel,
+    TritonWarmupTensor,
 )
 from sonar.platforms import current_platform
 from sonar.transformers_utils.deepseek_v4_utils import get_compress_ratios

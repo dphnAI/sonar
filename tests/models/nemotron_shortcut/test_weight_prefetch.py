@@ -8,10 +8,10 @@ import random
 
 import torch
 
-from tests.conftest import SonarRunner
-from tests.models.nemotron_shortcut.utils import make_config, save_checkpoint_config
 from sonar import SamplingParams
 from sonar.model_executor.model_loader import dummy_loader, weight_utils
+from tests.conftest import SonarRunner
+from tests.models.nemotron_shortcut.utils import make_config, save_checkpoint_config
 
 VOCAB = 32
 # The last token id is the image token, so the prompt does not use it.

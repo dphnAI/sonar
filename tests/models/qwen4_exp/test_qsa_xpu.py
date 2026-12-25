@@ -10,15 +10,15 @@ import math
 import pytest
 import torch
 
-from tests.models.qwen4_exp.test_qsa_reference import (
-    _expand_qsa_indices_reference,
-    _qsa_sparse_paged_attention_reference,
-)
 from sonar.models.qwen4_exp.xpu.ops import qsa as qsa_ops
 from sonar.models.qwen4_exp.xpu.ops.qsa_nvfp4 import qsa_store_nvfp4_cache
 from sonar.platforms import current_platform
 from sonar.triton_utils import HAS_TRITON
 from sonar.utils.torch_utils import nvfp4_kv_cache_full_dim
+from tests.models.qwen4_exp.test_qsa_reference import (
+    _expand_qsa_indices_reference,
+    _qsa_sparse_paged_attention_reference,
+)
 
 pytestmark = pytest.mark.skipif(
     not current_platform.is_xpu() or not HAS_TRITON,

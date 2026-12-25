@@ -38,17 +38,11 @@ class MiniMaxM3SpecializedDecodeModelState(DefaultModelState):
         device: torch.device,
     ):
         super().__init__(sonar_config, model, encoder_cache, device)
-        language_model = (
-            model.get_language_model()
-            if hasattr(model, "get_language_model")
-            else model
-        )
+        language_model = model.get_language_model() if hasattr(model, "get_language_model") else model
         self.decode = language_model.build_specialized_decode()
         warm_up(self.decode, sonar_config)
         self._peer_logits = None
-        reason = peer_logits_unsupported(
-            language_model.lm_head, language_model.logits_processor
-        )
+        reason = peer_logits_unsupported(language_model.lm_head, language_model.logits_processor)
         if reason:
             logger.info("Target logits stay gathered: %s.", reason)
         else:

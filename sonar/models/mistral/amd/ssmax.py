@@ -40,8 +40,5 @@ class SSMaxScaling(nn.Module):
             return fused_ssmax_scaling(q, log_positions, self.s, self.b, out_head_dim)
         if out_head_dim is not None:
             q = F.pad(q, (0, out_head_dim - q.shape[-1]))
-        scale = (
-            log_positions.to(q.dtype)[:, None, None] * self.s.to(q.dtype)[:, None]
-            + self.b.to(q.dtype)[:, None]
-        )
+        scale = log_positions.to(q.dtype)[:, None, None] * self.s.to(q.dtype)[:, None] + self.b.to(q.dtype)[:, None]
         return q * scale

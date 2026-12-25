@@ -82,10 +82,7 @@ def _mm_embed(shape: tuple[int, ...], value: float, modality: str) -> torch.Tens
 def test_may_interleave_audio_video(modalities, expected):
     """Only batches with both audio and video embeddings need the host-side
     input_ids check for audio-in-video, so others must skip it."""
-    embeds = [
-        torch.zeros(2, 4) if m is None else _mm_embed((2, 4), 0.0, m)
-        for m in modalities
-    ]
+    embeds = [torch.zeros(2, 4) if m is None else _mm_embed((2, 4), 0.0, m) for m in modalities]
     assert may_interleave_audio_video(embeds) is expected
 
 
@@ -105,12 +102,8 @@ def _placed_omni_embeds() -> tuple[torch.Tensor, torch.Tensor, list[torch.Tensor
     is_multimodal[1:3] = True
     span = input_ids[4:]
     image = set_mm_embedding_modality(torch.zeros(2, 4), "image", (1, 3, None))
-    video = set_mm_embedding_modality(
-        torch.zeros(3, 4), "video", (4, 10, span == VIDEO_TOKEN_ID)
-    )
-    audio = set_mm_embedding_modality(
-        torch.zeros(3, 4), "audio", (4, 10, span == AUDIO_TOKEN_ID)
-    )
+    video = set_mm_embedding_modality(torch.zeros(3, 4), "video", (4, 10, span == VIDEO_TOKEN_ID))
+    audio = set_mm_embedding_modality(torch.zeros(3, 4), "audio", (4, 10, span == AUDIO_TOKEN_ID))
     return input_ids, is_multimodal, [image, video, audio]
 
 

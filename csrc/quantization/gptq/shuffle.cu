@@ -41,6 +41,6 @@ void gptq_shuffle(torch::stable::Tensor q_weight, int64_t bit) {
   const int size_n = q_weight.size(1);
   constexpr int threads = 32;
   sonar::gptq::shuffle_4bit_kernel<<<(size_n + threads - 1) / threads, threads,
-                                    0, get_current_cuda_stream()>>>(
+                                     0, get_current_cuda_stream()>>>(
       (uint32_t*)q_weight.data_ptr(), rows, size_n);
 }

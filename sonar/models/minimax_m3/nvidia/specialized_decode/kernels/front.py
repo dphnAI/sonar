@@ -69,9 +69,7 @@ def _ext(fmt: _dtypes.CacheFormat = _dtypes.CacheFormat.FP8_E4M3, world: int = 4
     `world` is a compile-time
     parameter of each launch, accepted here for the registry's build phase."""
     if fmt is not _dtypes.CacheFormat.FP8_E4M3:
-        raise _dtypes.CacheDtypeError(
-            f"front: no device code for the {fmt.value} cache format"
-        )
+        raise _dtypes.CacheDtypeError(f"front: no device code for the {fmt.value} cache format")
     if not 1 <= world <= MAX_WORLD:
         raise ValueError(f"front: world {world} outside 1..{MAX_WORLD}")
     try:
@@ -80,9 +78,7 @@ def _ext(fmt: _dtypes.CacheFormat = _dtypes.CacheFormat.FP8_E4M3, world: int = 4
 
         from . import front_kernel
     except ImportError as e:
-        raise CuteDslUnavailable(
-            f"front: needs the CuTe DSL (nvidia-cutlass-dsl): {e}"
-        ) from e
+        raise CuteDslUnavailable(f"front: needs the CuTe DSL (nvidia-cutlass-dsl): {e}") from e
     return front_kernel
 
 
@@ -168,8 +164,7 @@ class QkvFrontStage:
         if self.kv_fmt != self.ix_fmt:
             # One build define covers both caches today.
             raise _dtypes.CacheDtypeError(
-                f"front: KV ({self.kv_fmt.value}) and indexer ({self.ix_fmt.value}) "
-                "cache formats must match"
+                f"front: KV ({self.kv_fmt.value}) and indexer ({self.ix_fmt.value}) cache formats must match"
             )
         if not 1 <= max_rows <= MAX_ROWS:
             raise ValueError(f"front: max_rows {max_rows} outside 1..{MAX_ROWS}")
@@ -194,26 +189,16 @@ class QkvFrontStage:
             # Head cluster c runs boundary row c (the step-metadata cluster runs none):
             # a row without a cluster is never pushed and the GEMV clusters would wait
             # for it forever.
-            raise ValueError(
-                f"front: {max_rows} rows > {self.heads} head clusters (one boundary "
-                "row each)"
-            )
+            raise ValueError(f"front: {max_rows} rows > {self.heads} head clusters (one boundary row each)")
         if self.grid > k.CTR_LEN:
-            raise ValueError(
-                f"front: grid {self.grid} exceeds the kernel's counter table "
-                f"{k.CTR_LEN}"
-            )
+            raise ValueError(f"front: grid {self.grid} exceeds the kernel's counter table {k.CTR_LEN}")
         if self.heads * CLUSTER * THREADS < k.XQ_BUF // 16:
-            raise ValueError(
-                "front: too few head clusters to re-arm a hand-off parity in one pass"
-            )
+            raise ValueError("front: too few head clusters to re-arm a hand-off parity in one pass")
         self._check_residency()
 
         maxt = self.maxt
         if workspace is None:
-            workspace = _exchange.push_workspace(
-                transport, maxt, "g3" if self.prepushed else "front"
-            )
+            workspace = _exchange.push_workspace(transport, maxt, "g3" if self.prepushed else "front")
         if workspace.maxt != maxt:
             raise ValueError(f"front: workspace bucket {workspace.maxt} != {maxt}")
         self.ws_py = workspace
@@ -231,21 +216,11 @@ class QkvFrontStage:
         multicast = int(ex.mc_ptr) if workspace.multicast and ndst == 1 else 0
         rank, world, peers = int(ex.rank), int(ex.world), [int(p) for p in ex.peer_ptrs]
         if not (1 <= world <= MAX_WORLD and maxt in (8, 16)):
-            raise ValueError(
-                f"front: world 1..{MAX_WORLD}, bucket 8 or 16 (got {world}, {maxt})"
-            )
-        if (
-            not 0 <= rank < world
-            or len(peers) != world
-            or peers[rank] != int(ex.local.data_ptr())
-        ):
-            raise ValueError(
-                "front: one peer pointer per rank, peers[rank] the local exchange"
-            )
+            raise ValueError(f"front: world 1..{MAX_WORLD}, bucket 8 or 16 (got {world}, {maxt})")
+        if not 0 <= rank < world or len(peers) != world or peers[rank] != int(ex.local.data_ptr()):
+            raise ValueError("front: one peer pointer per rank, peers[rank] the local exchange")
         if not 1 <= ndst <= world or (multicast and ndst != 1):
-            raise ValueError(
-                "front: ndst in 1..world; a multicast push has one destination"
-            )
+            raise ValueError("front: ndst in 1..world; a multicast push has one destination")
         table = [peers[r] if r < world else 0 for r in range(MAX_WORLD)]
         if multicast:
             table[0] = multicast  # one store reaches every rank
@@ -303,19 +278,12 @@ class QkvFrontStage:
         fn = _compiled.get(key)
         if fn is None:
             if torch.cuda.is_current_stream_capturing():
-                raise RuntimeError(
-                    "front: each specialisation must run once outside CUDA-graph "
-                    "capture first"
-                )
+                raise RuntimeError("front: each specialisation must run once outside CUDA-graph capture first")
             with _lock:
                 fn = _compiled.get(key)
                 if fn is None:
-                    stream = cuda_driver.CUstream(
-                        torch.cuda.current_stream().cuda_stream
-                    )
-                    fn = _compiled[key] = cute.compile(
-                        self.kmod.front_launch, *args, stream, *key[:-1], key[-1]
-                    )
+                    stream = cuda_driver.CUstream(torch.cuda.current_stream().cuda_stream)
+                    fn = _compiled[key] = cute.compile(self.kmod.front_launch, *args, stream, *key[:-1], key[-1])
         self._check_clusters(fn)
         return fn
 
@@ -389,31 +357,15 @@ class QkvFrontStage:
         elif x is None and finalize is None:
             raise ValueError("front: the partial x (or a finalize input) is required")
         if (step_meta is not None) != self.with_step_meta:
-            raise ValueError(
-                "front: step_meta must match with_step_meta (the grid size is fixed at "
-                "build)"
-            )
+            raise ValueError("front: step_meta must match with_step_meta (the grid size is fixed at build)")
         _dtypes.check_cache_tensor("KV", kv_cache, self.kv_fmt)
         _dtypes.check_cache_tensor("indexer K", index_cache, self.ix_fmt)
         if not (self.rot > 0 and self.rot <= HEAD_DIM and self.rot % 8 == 0):
             raise ValueError("front: rotary dim")
-        if (
-            tuple(w.shape) != (self.heads * HEAD_DIM, HIDDEN)
-            or not w.is_contiguous()
-            or w.element_size() != 1
-        ):
-            raise ValueError(
-                f"front: weight {tuple(w.shape)} must be [{self.heads * HEAD_DIM}, "
-                f"{HIDDEN}] E4M3"
-            )
-        if (
-            kv_cache.dim() != 4
-            or kv_cache.stride(3) != 1
-            or kv_cache.element_size() != 1
-        ):
-            raise ValueError(
-                "front: fp8 KV cache [blocks, heads, block_size, 2*D] expected"
-            )
+        if tuple(w.shape) != (self.heads * HEAD_DIM, HIDDEN) or not w.is_contiguous() or w.element_size() != 1:
+            raise ValueError(f"front: weight {tuple(w.shape)} must be [{self.heads * HEAD_DIM}, {HIDDEN}] E4M3")
+        if kv_cache.dim() != 4 or kv_cache.stride(3) != 1 or kv_cache.element_size() != 1:
+            raise ValueError("front: fp8 KV cache [blocks, heads, block_size, 2*D] expected")
         if index_cache.element_size() != 1 or not index_cache.is_contiguous():
             raise ValueError("front: fp8 index cache expected")
         for name, t in (

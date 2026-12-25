@@ -30,9 +30,7 @@ def capture_outside_cumem_pool() -> Generator[None]:
 
 
 @contextmanager
-def capture_pool(
-    pool: tuple[int, int] | None, sonar_config: SonarConfig
-) -> Generator[tuple[int, int] | None]:
+def capture_pool(pool: tuple[int, int] | None, sonar_config: SonarConfig) -> Generator[tuple[int, int] | None]:
     """Yield the pool to capture into, the cuMem graph pool when sleep offloads
     graph memory, and point NCCL's graph allocator at it."""
     if sonar_config.use_cumem_cudagraph_pool and not _outside_cumem.get():

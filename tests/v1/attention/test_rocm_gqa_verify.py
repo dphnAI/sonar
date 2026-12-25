@@ -35,17 +35,13 @@ def _on_gfx950_with_flydsl() -> bool:
     return on_gfx950()
 
 
-requires_gfx950 = pytest.mark.skipif(
-    not _on_gfx950_with_flydsl(), reason="needs gfx950 and FlyDSL"
-)
+requires_gfx950 = pytest.mark.skipif(not _on_gfx950_with_flydsl(), reason="needs gfx950 and FlyDSL")
 
 
 def _cache(num_pages: int, kv_heads: int, device: str, page: int = PAGES[0]):
     """K and V views of a `[pages, page, kv_heads, 64]` FP8 pool, K | V interleaved
     per head like the backend's cache."""
-    pool = torch.zeros(
-        (num_pages, kv_heads, page, 2 * HD), dtype=torch.float8_e4m3fn, device=device
-    )
+    pool = torch.zeros((num_pages, kv_heads, page, 2 * HD), dtype=torch.float8_e4m3fn, device=device)
     k = pool[..., :HD].permute(0, 2, 1, 3)
     v = pool[..., HD:].permute(0, 2, 1, 3)
     return pool, k, v
@@ -70,9 +66,7 @@ def test_layout_supported_requires_16_or_32_token_fp8_pages():
     assert not rocm_gqa_verify.layout_supported(q, k, v, q.clone(), sl.long(), bt)
 
 
-@pytest.mark.skipif(
-    importlib.util.find_spec("flydsl") is not None, reason="FlyDSL is installed"
-)
+@pytest.mark.skipif(importlib.util.find_spec("flydsl") is not None, reason="FlyDSL is installed")
 def test_supports_layer_falls_back_without_flydsl():
     assert not rocm_gqa_verify.supports_layer(32, 4, HD, None, None, 0.0)
 
@@ -100,9 +94,7 @@ def test_fast_verify_declines_unsupported_query_lengths(query_lens):
         block_table=torch.zeros((n, 4), dtype=torch.int32),
     )
     layer = _Layer(torch.tensor(K_SCALE), torch.tensor(V_SCALE))
-    ran = rocm_gqa_verify.fast_verify(
-        q, k, v, out, meta, n, tokens, max(query_lens), HD**-0.5, 0, layer
-    )
+    ran = rocm_gqa_verify.fast_verify(q, k, v, out, meta, n, tokens, max(query_lens), HD**-0.5, 0, layer)
     assert not ran
     assert (out == 7.0).all()
 
@@ -137,9 +129,7 @@ def _reference(q, k, v, lens, table, heads, kv_heads, window, scale, ql):
         if window > 0:
             hidden |= qpos[None, :, None] - pos[None, None, :] >= window
         p = torch.softmax(s.masked_fill(hidden, float("-inf")), dim=-1)
-        out[i * ql : (i + 1) * ql] = torch.einsum(
-            "htl,lhd->thd", p, vv.repeat_interleave(group, dim=1)
-        )
+        out[i * ql : (i + 1) * ql] = torch.einsum("htl,lhd->thd", p, vv.repeat_interleave(group, dim=1))
     return out * V_SCALE
 
 
@@ -220,18 +210,13 @@ def _make_case(
             last = table[i, n // page].long()
             k[last, n % page :] = float("nan")
             v[last, n % page :] = float("nan")
-    q = (torch.randn((len(lens) * ql, heads, HD), device=device, generator=gen) * 2).to(
-        torch.bfloat16
-    )
+    q = (torch.randn((len(lens) * ql, heads, HD), device=device, generator=gen) * 2).to(torch.bfloat16)
     meta = _Meta(
-        query_start_loc=torch.arange(len(lens) + 1, device=device, dtype=torch.int32)
-        * ql,
+        query_start_loc=torch.arange(len(lens) + 1, device=device, dtype=torch.int32) * ql,
         seq_lens=torch.tensor(lens, dtype=torch.int32, device=device),
         block_table=table,
     )
-    layer = _Layer(
-        torch.tensor(K_SCALE, device=device), torch.tensor(V_SCALE, device=device)
-    )
+    layer = _Layer(torch.tensor(K_SCALE, device=device), torch.tensor(V_SCALE, device=device))
     out = torch.full(q.shape, float("nan"), dtype=torch.bfloat16, device=device)
     return _Case(q, k, v, out, meta, layer, heads, kv_heads, window, ql)
 
@@ -300,9 +285,7 @@ def test_fast_verify_with_a_pool_beyond_32_bit_offsets(page, ql, window):
     kv_heads = 4
     pages = 2**31 // (page * kv_heads * 2 * HD) + 4096
     lens = [40000, 9000, 70]
-    case = _make_case(
-        lens, 32, kv_heads, window, ql, num_pages=pages, page=page, pin_last_page=True
-    )
+    case = _make_case(lens, 32, kv_heads, window, ql, num_pages=pages, page=page, pin_last_page=True)
     assert case.run()
     torch.accelerator.synchronize()
     _check(case.out, case.reference(lens), lens, ql)
@@ -342,9 +325,7 @@ def test_fast_verify_cudagraph_replay_follows_new_lengths(page, ql, n, window):
 
 @requires_gfx950
 @pytest.mark.parametrize("window", [0, 2048], ids=["full", "swa"])
-@pytest.mark.parametrize(
-    "lens", [[70000, 2049, 5000, 9], [3000] * 24], ids=["four", "uniform-24"]
-)
+@pytest.mark.parametrize("lens", [[70000, 2049, 5000, 9], [3000] * 24], ids=["four", "uniform-24"])
 @pytest.mark.parametrize("kv_heads", [1, 8, rocm_gqa_verify.MAX_KV_HEADS])
 @pytest.mark.parametrize("ql", [1, 3, QL])
 def test_fast_verify_other_kv_heads_per_rank(ql, kv_heads, lens, window):
@@ -362,18 +343,18 @@ def test_backend_runs_uniform_decode_batches_on_the_kernels(monkeypatch, ql, win
     """Through the AITER FA backend: a head-64, GQA-8 layer with an FP8 cache takes
     the kernels for a uniform decode batch, plain (no speculative config) or verify
     (builder map, forward hook), and matches the float32 reference."""
-    from tests.v1.attention.utils import (
-        BatchSpec,
-        create_common_attn_metadata,
-        create_standard_kv_cache_spec,
-        create_sonar_config,
-    )
     from sonar.config import SpeculativeConfig, set_current_sonar_config
     from sonar.model_executor.layers.attention import Attention
     from sonar.v1.attention.backends.rocm_aiter_fa import (
         AiterFlashAttentionBackend,
         AiterFlashAttentionImpl,
         AiterFlashAttentionMetadataBuilder,
+    )
+    from tests.v1.attention.utils import (
+        BatchSpec,
+        create_common_attn_metadata,
+        create_sonar_config,
+        create_standard_kv_cache_spec,
     )
 
     page, num_blocks = PAGES[-1], 512
@@ -385,9 +366,7 @@ def test_backend_runs_uniform_decode_batches_on_the_kernels(monkeypatch, ql, win
     )
     config.cache_config.cache_dtype = "fp8"
     if ql > 1:
-        config.speculative_config = SpeculativeConfig(
-            method="ngram", num_speculative_tokens=ql - 1
-        )
+        config.speculative_config = SpeculativeConfig(method="ngram", num_speculative_tokens=ql - 1)
     heads = config.model_config.get_num_attention_heads(config.parallel_config)
     kv_heads = config.model_config.get_num_kv_heads(config.parallel_config)
     head_size = config.model_config.get_head_size()
@@ -414,9 +393,7 @@ def test_backend_runs_uniform_decode_batches_on_the_kernels(monkeypatch, ql, win
     layer._v_scale.fill_(V_SCALE)
     lens = [2000, 70, 1100, 9]
     batch = BatchSpec(seq_lens=lens, query_lens=[ql] * len(lens))
-    common = create_common_attn_metadata(
-        batch, page, torch.device("cuda"), max_block_idx=num_blocks
-    )
+    common = create_common_attn_metadata(batch, page, torch.device("cuda"), max_block_idx=num_blocks)
     metadata = builder.build(0, common)
     decode = metadata.decode_metadata
     assert metadata.num_decodes == len(lens) and decode is not None
@@ -426,9 +403,7 @@ def test_backend_runs_uniform_decode_batches_on_the_kernels(monkeypatch, ql, win
     kv_cache, k, v = _cache(num_blocks, kv_heads, "cuda", page)
     gen = torch.Generator("cuda").manual_seed(0)
     _fill(kv_cache, torch.arange(num_blocks, device="cuda"), gen)
-    query = torch.randn(
-        (len(lens) * ql, heads, head_size), device="cuda", generator=gen
-    ).to(torch.bfloat16)
+    query = torch.randn((len(lens) * ql, heads, head_size), device="cuda", generator=gen).to(torch.bfloat16)
 
     ran = []
     fast_verify = rocm_gqa_verify.fast_verify

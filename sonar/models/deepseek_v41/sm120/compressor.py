@@ -120,9 +120,7 @@ class CompressorStateCache(nn.Module, AttentionLayerBase):
             dcp_sharded=False,
             max_tp_shards=1,
         )
-        return CircularBufferManager.layer_config(
-            spec, resume_catchup="decode", compression_ratio=2
-        )
+        return CircularBufferManager.layer_config(spec, resume_catchup="decode", compression_ratio=2)
 
     def get_attn_backend(self):
         return CompressorBackend

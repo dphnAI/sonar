@@ -5,9 +5,9 @@
 
 use std::sync::Arc;
 
-use tracing::info;
 use sonar_parser::unified::{CombinedParser, UnifiedParser};
 use sonar_text::tokenizer::DynTokenizer;
+use tracing::info;
 
 use crate::parser::reasoning::{self, ReasoningParserCreator};
 use crate::parser::tool::{self, ToolParser, ToolParserCreator};

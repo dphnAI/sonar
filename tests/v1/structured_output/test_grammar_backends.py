@@ -54,14 +54,8 @@ def test_vocab_size_is_respected(tokenizer, backend: str, vocab_size_delta: int)
 
     if vocab_size_delta < 0:
         xfail_reason = {
-            "guidance": (
-                "llguidance requires the model vocabulary size to be at least "
-                "the tokenizer vocabulary size"
-            ),
-            "outlines": (
-                "outlines requires a token mask at least as wide as the "
-                "tokenizer vocabulary"
-            ),
+            "guidance": ("llguidance requires the model vocabulary size to be at least the tokenizer vocabulary size"),
+            "outlines": ("outlines requires a token mask at least as wide as the tokenizer vocabulary"),
         }.get(backend)
         if xfail_reason is not None:
             pytest.xfail(xfail_reason)
@@ -80,9 +74,7 @@ def test_vocab_size_is_respected(tokenizer, backend: str, vocab_size_delta: int)
     assert bitmask.device.type == "cpu"
     assert bitmask.is_contiguous()
 
-    grammar = structured_output_backend.compile_grammar(
-        StructuredOutputOptions.REGEX, REGEX
-    )
+    grammar = structured_output_backend.compile_grammar(StructuredOutputOptions.REGEX, REGEX)
     grammar.fill_bitmask(bitmask, 0)
 
     first = _single_token(tokenizer, "1")
@@ -120,4 +112,3 @@ def test_accept_tokens_rejection_is_atomic(tokenizer, backend: str):
 
     assert not grammar.accept_tokens("request", [first, invalid])
     assert grammar.accept_tokens("request", [first])
-

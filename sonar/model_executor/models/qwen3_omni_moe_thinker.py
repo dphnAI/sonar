@@ -45,7 +45,7 @@ from transformers.models.whisper import WhisperFeatureExtractor
 from typing_extensions import TypeVar
 
 from sonar.compilation.decorators import support_torch_compile
-from sonar.config import ModelConfig, SpeechToTextConfig, SonarConfig
+from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.distributed import get_pp_group, get_tensor_model_parallel_world_size
 from sonar.inputs import PromptType, TextPrompt

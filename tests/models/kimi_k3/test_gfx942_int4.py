@@ -6,7 +6,6 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.kernels.moe.utils import make_dummy_moe_config
 from sonar.config.quantization import QuantizationConfigArgs
 from sonar.model_executor.layers.fused_moe import RoutedExperts
 from sonar.model_executor.layers.fused_moe.activation import MoEActivation
@@ -22,6 +21,7 @@ from sonar.model_executor.layers.quantization.online.int4 import (
 from sonar.model_executor.layers.quantization.online.requantization import (
     skip_checkpoint_backend_selection,
 )
+from tests.kernels.moe.utils import make_dummy_moe_config
 
 pytestmark = pytest.mark.cpu_test
 

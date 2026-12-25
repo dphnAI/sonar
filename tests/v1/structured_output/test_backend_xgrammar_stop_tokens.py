@@ -116,9 +116,7 @@ def qwen_backend(qwen_tokenizer) -> XgrammarBackend:
 def test_special_tokens_masked_until_grammar_ends(
     qwen_backend: XgrammarBackend, qwen_tokenizer, request_type, grammar_spec
 ):
-    grammar = qwen_backend.compile_grammar(
-        request_type, grammar_spec, stop_token_ids={IM_END, ENDOFTEXT}
-    )
+    grammar = qwen_backend.compile_grammar(request_type, grammar_spec, stop_token_ids={IM_END, ENDOFTEXT})
     bitmask = allocate_token_bitmask(1, QWEN_VOCAB_SIZE)
 
     text = qwen_tokenizer.encode('"The company is', add_special_tokens=False)

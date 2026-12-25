@@ -141,10 +141,7 @@ class WorkspaceManager:
     def _get_workspace_id(self) -> int:
         lane = _workspace_lane.get()
         if lane >= self._num_lanes:
-            raise RuntimeError(
-                f"Workspace lane {lane} is not configured; manager has "
-                f"{self._num_lanes} lane(s)."
-            )
+            raise RuntimeError(f"Workspace lane {lane} is not configured; manager has {self._num_lanes} lane(s).")
         # One set of workspaces shared by every microbatch (TP-only DBO) or one
         # per microbatch.
         ubatch = dbo_current_ubatch_id() if self._num_ubatches > 1 else 0
@@ -325,9 +322,7 @@ class WorkspaceManager:
         view = current_workspace[start : start + num_bytes].view(dtype).reshape(shape)
         return view, intact
 
-    def _ensure_workspace_size(
-        self, required_bytes: int, workspace_id: int | None = None
-    ) -> torch.Tensor:
+    def _ensure_workspace_size(self, required_bytes: int, workspace_id: int | None = None) -> torch.Tensor:
         """Ensure workspace is allocated and large enough, return current workspace.
 
         Args:

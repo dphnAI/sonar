@@ -40,11 +40,7 @@ def test_processor_override(
     assert isinstance(processor.info, Lfm2VLProcessingInfo)
     hf_processor_mm_kwargs = {} if kwargs_on_init else mm_processor_kwargs
 
-    prompt = (
-        "<|startoftext|><|im_start|>user\n"
-        + "<image>" * num_imgs
-        + "Describe.<|im_end|>\n<|im_start|>assistant\n"
-    )
+    prompt = "<|startoftext|><|im_start|>user\n" + "<image>" * num_imgs + "Describe.<|im_end|>\n<|im_start|>assistant\n"
     image = image_assets[0].pil_image.resize((1024, 768))
     mm_data = {"image": [image] * num_imgs}
 

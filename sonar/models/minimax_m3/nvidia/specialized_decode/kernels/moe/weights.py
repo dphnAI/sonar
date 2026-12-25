@@ -65,9 +65,7 @@ from .._mxfp8 import Mxfp8LayoutError, mxfp8_linear_nk
 from .host import HIDDEN, INTER, NUM_EXPERTS
 
 FC2_SCALE_Q = 16.0  # mode Q fixed FC2 input global (encode) scale; exact power of two
-FC1_QAT_MAX = (
-    6.0 * 448.0
-)  # s_t = bf16(amax / 2688): NVFP4 e2m1 max x e4m3 block-scale max
+FC1_QAT_MAX = 6.0 * 448.0  # s_t = bf16(amax / 2688): NVFP4 e2m1 max x e4m3 block-scale max
 
 
 class MoeWeightError(ValueError):
@@ -134,9 +132,7 @@ class MoeWeights:
                 )
         for name in ("w13", "w13_scale", "w2", "w2_scale"):
             if getattr(self, name).element_size() != 1:
-                raise MoeWeightError(
-                    f"MoE operand {name} must be 1-byte (NVFP4 codes / e4m3 scales)"
-                )
+                raise MoeWeightError(f"MoE operand {name} must be 1-byte (NVFP4 codes / e4m3 scales)")
         for name in (
             "g1_alphas",
             "g1_scale_c",
@@ -148,25 +144,13 @@ class MoeWeights:
         ):
             t = getattr(self, name)
             if t.dtype != torch.float32 or t.numel() != e:
-                raise MoeWeightError(
-                    f"MoE scalar {name}: {t.dtype} x {t.numel()}, expected float32 x "
-                    f"{e}"
-                )
+                raise MoeWeightError(f"MoE scalar {name}: {t.dtype} x {t.numel()}, expected float32 x {e}")
         if self.a1_gscale.dtype != torch.float32 or self.a1_gscale.numel() != 1:
             raise MoeWeightError("MoE a1_gscale must be float32 [1]")
-        if (
-            self.shared_gu_w.dtype != torch.float8_e4m3fn
-            or self.shared_dn_w.dtype != torch.float8_e4m3fn
-        ):
+        if self.shared_gu_w.dtype != torch.float8_e4m3fn or self.shared_dn_w.dtype != torch.float8_e4m3fn:
             raise MoeWeightError("shared expert weights must be float8_e4m3fn (MXFP8)")
-        if (
-            self.shared_gu_s.numel() != 2 * i * h // 32
-            or self.shared_dn_s.numel() != h * i // 32
-        ):
-            raise MoeWeightError(
-                "shared expert scales must be the 128x4-swizzled UE8M0 [N, K / 32] "
-                "buffers"
-            )
+        if self.shared_gu_s.numel() != 2 * i * h // 32 or self.shared_dn_s.numel() != h * i // 32:
+            raise MoeWeightError("shared expert scales must be the 128x4-swizzled UE8M0 [N, K / 32] buffers")
 
 
 def _pow2_scalar(t: torch.Tensor, what: str) -> float:
@@ -186,14 +170,9 @@ def prep_mode_q(w: MoeWeights) -> MoeWeights:
         return w
     a1 = w.a1_gscale.float().reshape(-1)
     if not bool((a1 == 1.0).all()):
-        raise MoeWeightError(
-            "mode Q assumes the M3.1 1.0 placeholder FC1 input scale, got "
-            f"{a1.tolist()[:4]}"
-        )
+        raise MoeWeightError(f"mode Q assumes the M3.1 1.0 placeholder FC1 input scale, got {a1.tolist()[:4]}")
     if not torch.equal(w.g1_scale_c.float(), (w.g1_alphas.float() * w.fc2_enc).float()):
-        raise MoeWeightError(
-            "g1_scale_c != g1_alphas x fc2_enc: unknown FC2 scale fold"
-        )
+        raise MoeWeightError("g1_scale_c != g1_alphas x fc2_enc: unknown FC2 scale fold")
     base_g2 = w.g2_alphas.float() * w.fc2_enc  # exact: fc2_enc is a power of two
     return replace(
         w,
@@ -229,15 +208,9 @@ def from_sonar_moe(moe) -> MoeWeights:
             "serve with the FLASHINFER_TRTLLM NvFP4 MoE backend"
         )
     qc = fe.quant_config
-    w13, w13s, w2, w2s = (
-        getattr(ex, n)
-        for n in ("w13_weight", "w13_weight_scale", "w2_weight", "w2_weight_scale")
-    )
+    w13, w13s, w2, w2s = (getattr(ex, n) for n in ("w13_weight", "w13_weight_scale", "w2_weight", "w2_weight_scale"))
     if any(t.untyped_storage().nbytes() == 0 for t in (w13, w13s, w2, w2s)):
-        raise MoeWeightError(
-            "routed expert storage released (localized / freed weights are not "
-            "supported)"
-        )
+        raise MoeWeightError("routed expert storage released (localized / freed weights are not supported)")
     a1 = qc.a1_gscale.float().reshape(-1)
     if a1.numel() > 1 and not bool((a1 == a1[0]).all()):
         raise MoeWeightError("per-expert routed FC1 input scales differ")
@@ -245,20 +218,12 @@ def from_sonar_moe(moe) -> MoeWeights:
     g1a = qc.g1_alphas.float().contiguous()
     g1c = fe.g1_scale_c.float()
     if not torch.equal(g1c, (g1a * a2g).float()):
-        raise MoeWeightError(
-            "g1_scale_c != g1_alphas x a2_gscale; unknown FC2 scale fold"
-        )
+        raise MoeWeightError("g1_scale_c != g1_alphas x a2_gscale; unknown FC2 scale fold")
     beta = fe.gemm1_beta if fe.gemm1_beta is not None else torch.zeros_like(g1a)
     if fe.gemm1_alpha is None or fe.gemm1_clamp_limit is None:
-        raise MoeWeightError(
-            "SwiGLU-OAI alpha / clamp limit missing (not a swigluoai MoE?)"
-        )
-    gu_w, gu_s = _linear_mxfp8(
-        moe.shared_experts.gate_up_proj, "shared gate_up_proj", (2 * INTER, HIDDEN)
-    )
-    dn_w, dn_s = _linear_mxfp8(
-        moe.shared_experts.down_proj, "shared down_proj", (HIDDEN, INTER)
-    )
+        raise MoeWeightError("SwiGLU-OAI alpha / clamp limit missing (not a swigluoai MoE?)")
+    gu_w, gu_s = _linear_mxfp8(moe.shared_experts.gate_up_proj, "shared gate_up_proj", (2 * INTER, HIDDEN))
+    dn_w, dn_s = _linear_mxfp8(moe.shared_experts.down_proj, "shared down_proj", (HIDDEN, INTER))
     w = MoeWeights(
         w13=w13.view(torch.uint8),
         w13_scale=w13s.view(torch.float8_e4m3fn),

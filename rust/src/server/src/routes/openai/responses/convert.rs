@@ -15,8 +15,6 @@ use std::collections::{HashSet, VecDeque};
 
 use itertools::Itertools as _;
 use serde_json::Value;
-use tracing::warn;
-use uuid::Uuid;
 use sonar_chat::{
     AssistantContentBlock, AssistantToolCall, ChatContent, ChatContentPart, ChatMessage,
     ChatOptions, ChatRequest, ChatTool, ChatToolChoice, GenerationPromptMode, Phase,
@@ -24,6 +22,8 @@ use sonar_chat::{
 };
 use sonar_text::output::TextDecodeOptions;
 use sonar_text::{EffectiveSampling, SamplingParams};
+use tracing::warn;
+use uuid::Uuid;
 
 use super::tools::{
     ResponsesToolNames, TOOL_SEARCH_NAME, ToolIdentity, hoist_additional_tools,
@@ -45,7 +45,7 @@ use crate::routes::openai::utils::structured_outputs::{
     JsonSchemaFormat, ResponseFormat, convert_from_response_format,
 };
 use crate::routes::openai::utils::types::{
-    FunctionChoice, ToolChoiceValue, ToolReference, SonarXargs,
+    FunctionChoice, SonarXargs, ToolChoiceValue, ToolReference,
 };
 use crate::utils::{
     ResolvedRequestContext, convert_logit_bias, merge_ec_transfer_params, merge_kv_transfer_params,

@@ -20,9 +20,7 @@ class HYV4Renderer(HfRenderer):
     """
 
     @override
-    def _resolve_content_format(
-        self, params: "ChatParams"
-    ) -> "ChatTemplateContentFormat":
+    def _resolve_content_format(self, params: "ChatParams") -> "ChatTemplateContentFormat":
         if params.chat_template is None:
             given_format = params.chat_template_content_format
             return "string" if given_format == "auto" else given_format

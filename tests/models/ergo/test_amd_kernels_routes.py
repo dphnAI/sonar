@@ -9,11 +9,11 @@ import json
 import pytest
 import torch
 
-from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar.config import ModelConfig
 from sonar.models.ergo.amd import akr_attention
 from sonar.models.ergo.amd.ops import moe as ops_moe
 from sonar.platforms import current_platform
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 
 def _relu2_mlp_ready() -> bool:
@@ -31,7 +31,6 @@ def _relu2_mlp_ready() -> bool:
 def _shared_expert(targets: dict[str, str] | None):
     """One rank's shared expert (8192 -> 1024 -> 8192) with random BF16
     weights, quantized as `targets` sets and post-processed by its linears."""
-    from tests.quantization.utils import quant_config_args
     from sonar.model_executor.layers.linear import (
         ColumnParallelLinear,
         RowParallelLinear,
@@ -39,6 +38,7 @@ def _shared_expert(targets: dict[str, str] | None):
     from sonar.model_executor.layers.quantization.online.base import (
         OnlineQuantizationConfig,
     )
+    from tests.quantization.utils import quant_config_args
 
     quant_config = None if targets is None else OnlineQuantizationConfig(quant_config_args(targets=targets))
     gen = torch.Generator().manual_seed(0)
@@ -187,9 +187,6 @@ def test_routed_experts_follow_the_moe_activation(default_sonar_config, monkeypa
     float64 on the same BF16 inputs: an unset `moe.activation` runs the
     declared MXFP8 default, an explicit `null` BF16 activations, whose error
     against float64 is an order of magnitude smaller."""
-    from tests.models.common.specialized_decode.reference import dequant_mxfp4
-    from tests.models.ergo.amd import mono_reference as M
-    from tests.quantization.utils import quant_config_args
     from sonar._aiter_ops import rocm_aiter_ops
     from sonar.forward_context import set_forward_context
     from sonar.model_executor.layers.quantization.mxfp4 import Mxfp4Config
@@ -197,6 +194,9 @@ def test_routed_experts_follow_the_moe_activation(default_sonar_config, monkeypa
     from sonar.models.ergo.amd.moe import ErgoMoE
     from sonar.utils.torch_utils import set_default_torch_dtype
     from sonar.v1.worker.workspace import init_workspace_manager
+    from tests.models.common.specialized_decode.reference import dequant_mxfp4
+    from tests.models.ergo.amd import mono_reference as M
+    from tests.quantization.utils import quant_config_args
 
     monkeypatch.setenv("SONAR_ROCM_USE_AITER", "1")
     monkeypatch.setenv("SONAR_ROCM_USE_AITER_MOE", "1")

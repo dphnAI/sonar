@@ -160,7 +160,6 @@ def test_naive_dp_modular_prepare_defers_quant_for_fp8_triton_lora():
     defer input quant until after dispatch while DP=1 and non-LoRA do not."""
     from dataclasses import replace
 
-    from tests.kernels.moe.utils import make_dummy_moe_config
     from sonar.model_executor.layers.fused_moe.all2all_utils import (
         maybe_make_prepare_finalize,
     )
@@ -174,6 +173,7 @@ def test_naive_dp_modular_prepare_defers_quant_for_fp8_triton_lora():
         FusedMoEKernelModularImpl,
     )
     from sonar.platforms import current_platform
+    from tests.kernels.moe.utils import make_dummy_moe_config
 
     quant_config = FusedMoEQuantConfig.make(current_platform.fp8_dtype(), per_act_token_quant=True)
     dp_par = replace(FusedMoEParallelConfig.make_no_parallel(), tp_size=2, dp_size=2, use_ep=False)

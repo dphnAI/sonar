@@ -10,7 +10,7 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from sonar.config import SpeculativeConfig, SonarConfig
+from sonar.config import SonarConfig, SpeculativeConfig
 from sonar.model_executor.layers.layernorm import GemmaRMSNorm
 from sonar.models.qwen4_exp.common import qsa_indexer as qsa_common
 from sonar.models.qwen4_exp.common.qsa_indexer import (

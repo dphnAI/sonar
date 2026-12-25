@@ -16,9 +16,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde_json::{Map, Value, json};
-use thiserror_ext::AsReport as _;
 use sonar_text::Prompt;
 use sonar_text::tokenizer::{AddedTokens, DynTokenizer, Tokenizer};
+use thiserror_ext::AsReport as _;
 
 use super::{
     ChatRenderer, DynChatRenderer, RenderedPrompt, RendererContext, tool_call_arguments_or_empty,

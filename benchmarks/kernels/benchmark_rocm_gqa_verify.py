@@ -85,15 +85,11 @@ def graph_replay_time_us(fns, iters: int = 20) -> float:
 
 
 def make_pool(num_pages: int, kv_heads: int, page: int):
-    pool = torch.empty(
-        (num_pages, kv_heads, page, 2 * HD), dtype=torch.float8_e4m3fn, device="cuda"
-    )
+    pool = torch.empty((num_pages, kv_heads, page, 2 * HD), dtype=torch.float8_e4m3fn, device="cuda")
     # Finite FP8 values (uninitialized memory can hold NaN encodings).
     for start in range(0, num_pages, 16384):
         stop = min(num_pages, start + 16384)
-        pool[start:stop] = (
-            torch.randn_like(pool[start:stop], dtype=torch.float16) * 0.5
-        ).to(torch.float8_e4m3fn)
+        pool[start:stop] = (torch.randn_like(pool[start:stop], dtype=torch.float16) * 0.5).to(torch.float8_e4m3fn)
     return pool[..., :HD].permute(0, 2, 1, 3), pool[..., HD:].permute(0, 2, 1, 3)
 
 
@@ -122,10 +118,7 @@ def bench_batch(name, lens, ql, args, k, v, layer) -> None:
     tables = make_tables(lens, args.num_pages, args.page)
     seq_lens = torch.tensor(lens, dtype=torch.int32, device="cuda")
     cu = torch.arange(n + 1, dtype=torch.int32, device="cuda") * ql
-    qs = [
-        torch.randn((n * ql, args.heads, HD), device="cuda").to(torch.bfloat16)
-        for _ in range(ROTATIONS)
-    ]
+    qs = [torch.randn((n * ql, args.heads, HD), device="cuda").to(torch.bfloat16) for _ in range(ROTATIONS)]
     out_ref = torch.empty_like(qs[0])
     out_new = torch.empty_like(qs[0])
     window = (args.window - 1, 0) if args.window > 0 else (-1, -1)
@@ -154,9 +147,7 @@ def bench_batch(name, lens, ql, args, k, v, layer) -> None:
         )
 
     # Built once per step by the backend and shared by the full-attention layers.
-    maps = (
-        None if args.window > 0 else rocm_gqa_verify.verify_map(seq_lens, args.kv_heads)
-    )
+    maps = None if args.window > 0 else rocm_gqa_verify.verify_map(seq_lens, args.kv_heads)
 
     def candidate(i):
         meta = Meta(cu, seq_lens, tables[i])
@@ -171,9 +162,7 @@ def bench_batch(name, lens, ql, args, k, v, layer) -> None:
     t_ref = graph_replay_time_us([baseline(i) for i in range(ROTATIONS)])
     t_new = graph_replay_time_us([candidate(i) for i in range(ROTATIONS)])
     speedup = t_ref / t_new
-    print(
-        f"{ql:5d} {name:14s} {t_ref:11.1f} {t_new:10.1f} {speedup:7.2f}x {diff:10.3f}"
-    )
+    print(f"{ql:5d} {name:14s} {t_ref:11.1f} {t_new:10.1f} {speedup:7.2f}x {diff:10.3f}")
 
 
 def run(args) -> None:
@@ -184,10 +173,7 @@ def run(args) -> None:
         f"heads={args.heads} kv_heads={args.kv_heads} window={args.window} "
         f"pool={args.num_pages} pages of {args.page}; {torch.cuda.get_device_name()}"
     )
-    print(
-        f"{'q_len':>5s} {'batch':14s} {'unified us':>11s} {'verify us':>10s} "
-        f"{'speedup':>8s} {'max|diff|':>10s}"
-    )
+    print(f"{'q_len':>5s} {'batch':14s} {'unified us':>11s} {'verify us':>10s} {'speedup':>8s} {'max|diff|':>10s}")
     for ql in args.query_len:
         for name, lens in BATCHES.items():
             bench_batch(name, lens, ql, args, k, v, layer)
@@ -197,12 +183,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--heads", type=int, default=32)
     parser.add_argument("--kv-heads", type=int, default=4)
-    parser.add_argument(
-        "--window", type=int, default=0, help="sliding window in tokens, 0 = full"
-    )
-    parser.add_argument(
-        "--page", type=int, default=16, choices=rocm_gqa_verify.BLOCK_SIZES
-    )
+    parser.add_argument("--window", type=int, default=0, help="sliding window in tokens, 0 = full")
+    parser.add_argument("--page", type=int, default=16, choices=rocm_gqa_verify.BLOCK_SIZES)
     parser.add_argument("--num-pages", type=int, default=None)
     parser.add_argument(
         "--query-len",

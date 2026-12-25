@@ -12,7 +12,6 @@ import torch
 
 from sonar.config import CompilationConfig, SonarConfig, set_current_sonar_config
 from sonar.config.compilation import CompilationMode
-
 from sonar.platforms import current_platform
 from sonar.third_party.flash_linear_attention.ops.fused_norm_gate import (
     FusedRMSNormGated,
@@ -149,11 +148,7 @@ def test_enforce_enable_with_custom_ops_off(enforce_enable: bool, num_tokens: in
     """enforce_enable keeps the fused kernel when Inductor disables custom ops."""
     set_random_seed(0)
     device = torch.device(DEVICE)
-    config = SonarConfig(
-        compilation_config=CompilationConfig(
-            mode=CompilationMode.SONAR_COMPILE, custom_ops=["none"]
-        )
-    )
+    config = SonarConfig(compilation_config=CompilationConfig(mode=CompilationMode.SONAR_COMPILE, custom_ops=["none"]))
     with set_current_sonar_config(config):
         module = FusedRMSNormGated(
             128,

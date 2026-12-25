@@ -5,7 +5,6 @@ import pytest
 import requests
 from transformers import ShieldGemma2Config
 
-from tests.utils import RemoteOpenAIServer, large_gpu_test
 from sonar.assets.base import SONAR_S3_BUCKET_URL
 from sonar.config import ModelConfig
 from sonar.entrypoints.pooling.classify.protocol import ClassificationResponse
@@ -17,6 +16,7 @@ from sonar.transformers_utils.model_arch_config_convertor import (
     ModelArchConfigConvertorBase,
 )
 from sonar.transformers_utils.repo_utils import get_hf_file_to_dict
+from tests.utils import RemoteOpenAIServer, large_gpu_test
 
 MODEL_NAME = "google/shieldgemma-2-4b-it"
 MODEL_TYPE = "shieldgemma2"
@@ -61,16 +61,10 @@ def test_template_is_hub_template_plus_one_bos():
 def test_weight_names_map_to_gemma3_layout():
     mapper = ShieldGemma2ForImageClassification.hf_to_sonar_mapper
     cases = {
-        "model.language_model.model.layers.0.mlp.up_proj.weight": (
-            "language_model.model.layers.0.mlp.up_proj.weight"
-        ),
+        "model.language_model.model.layers.0.mlp.up_proj.weight": ("language_model.model.layers.0.mlp.up_proj.weight"),
         "model.language_model.lm_head.weight": "language_model.lm_head.weight",
-        "model.vision_tower.vision_model.post_layernorm.weight": (
-            "vision_tower.vision_model.post_layernorm.weight"
-        ),
-        "model.multi_modal_projector.mm_input_projection_weight": (
-            "multi_modal_projector.mm_input_projection_weight"
-        ),
+        "model.vision_tower.vision_model.post_layernorm.weight": ("vision_tower.vision_model.post_layernorm.weight"),
+        "model.multi_modal_projector.mm_input_projection_weight": ("multi_modal_projector.mm_input_projection_weight"),
     }
     for original, expected in cases.items():
         assert mapper.map_name(original) == expected

@@ -172,8 +172,7 @@ class EngramPool:
         rank = self.group.rank_in_group
         if differ := [r for r, theirs in enumerate(everyone) if theirs != mine]:
             raise RuntimeError(
-                f"Engram pool GPUs {differ} disagree with GPU {rank}: "
-                f"{[everyone[r] for r in differ]} vs {identity}"
+                f"Engram pool GPUs {differ} disagree with GPU {rank}: {[everyone[r] for r in differ]} vs {identity}"
             )
 
     def table(self, num_rows: int, row_bytes: int, name: str = "") -> EngramTable:
@@ -200,9 +199,7 @@ class EngramPool:
             num_bytes / 2**30,
             self._where,
         )
-        return EngramTable(
-            num_rows, row_bytes, row_stride, row_start, shard[:, :row_bytes], meta, keep
-        )
+        return EngramTable(num_rows, row_bytes, row_stride, row_start, shard[:, :row_bytes], meta, keep)
 
     def ready(self, table: EngramTable) -> None:
         """Serve `table` once every GPU has loaded its shard. Peers read it at
@@ -236,9 +233,7 @@ class EngramPool:
         """Start fetching `ids` (`[..., L, K]`: rows of table l at `[..., l, :]`)
         on the current stream; ids < 0 or past a table give zero rows."""
         if ids.shape[-2] != len(tables):
-            raise ValueError(
-                f"ids {tuple(ids.shape)} do not match {len(tables)} tables"
-            )
+            raise ValueError(f"ids {tuple(ids.shape)} do not match {len(tables)} tables")
         if len(tables) > self.max_tables or ids.numel() > self.max_items * len(tables):
             raise ValueError(f"Fetching {tuple(ids.shape)} exceeds the pool's capacity")
         meta = self._meta(tables)

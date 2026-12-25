@@ -11,9 +11,6 @@ import msgspec
 import pytest
 import torch
 
-from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
-from tests.v1.kv_connector.unit.utils import as_single_stage, create_sonar_config
-from tests.v1.kv_offload.conftest import make_offloading_config
 from sonar import SamplingParams
 from sonar.config import KVEventsConfig, KVTransferConfig
 from sonar.distributed.kv_events import (
@@ -61,6 +58,9 @@ from sonar.v1.kv_offload.cpu.manager import CPUOffloadingManager
 from sonar.v1.kv_offload.fs.spec import FSOffloadingSpec
 from sonar.v1.kv_offload.tiering.spec import TieringOffloadingSpec
 from sonar.v1.request import Request
+from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
+from tests.v1.kv_connector.unit.utils import as_single_stage, create_sonar_config
+from tests.v1.kv_offload.conftest import make_offloading_config
 
 _CPU_MEDIUM = Medium.CPU
 _FULL_ATTENTION_EVENT_SPEC = OffloadingEventGroupSpec(

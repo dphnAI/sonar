@@ -16,7 +16,6 @@ from torch import nn
 from transformers import MiniMaxM3VLTextConfig, Qwen3_5MoeTextConfig
 
 import sonar.config as sonar_config_module
-from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar.config import ParallelConfig, SonarConfig, set_current_sonar_config
 from sonar.config.quantization import QuantizationConfigArgs, QuantSpec
 from sonar.logger import _print_warning_once
@@ -46,6 +45,7 @@ from sonar.model_executor.models.utils import (
 from sonar.models.deepseek_v4 import quant_config as deepseek_v4_quant_config
 from sonar.models.minimax_m3.amd import model as minimax_m3_model
 from sonar.platforms import current_platform
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 pytestmark = pytest.mark.skipif(
     current_platform.is_xpu(),
@@ -1476,9 +1476,7 @@ def test_models_fse_init(
                 assert moe.experts.moe_config.is_fused_shared_expert_requested is aiter_fse_enabled
                 router = moe.experts.router
                 if isinstance(router, AiterSharedRoutedFusedMoERouter):
-                    assert router.has_shared_expert_gate is (
-                        shared_name == "shared_expert"
-                    )
+                    assert router.has_shared_expert_gate is (shared_name == "shared_expert")
                 if not fused and not exclude and model_type != "deepseek_v4":
                     scheme = getattr(moe, shared_name).gate_up_proj.scheme
                     expected_dtype = "mxfp8_e4m3" if idx == 1 and shared_expert_precision == "mixed" else "mxfp4"

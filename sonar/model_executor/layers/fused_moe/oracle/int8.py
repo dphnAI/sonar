@@ -267,9 +267,7 @@ def make_int8_moe_kernel(
     input_dtype: torch.dtype | None = None,
     activation_key: QuantKey | None = None,
 ) -> mk.FusedMoEKernel:
-    prepare_finalize_kwargs = (
-        {"input_dtype": input_dtype} if input_dtype is not None else None
-    )
+    prepare_finalize_kwargs = {"input_dtype": input_dtype} if input_dtype is not None else None
     return make_moe_kernel(
         moe_quant_config,
         moe_config,

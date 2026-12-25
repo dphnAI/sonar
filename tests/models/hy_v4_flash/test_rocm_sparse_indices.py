@@ -33,9 +33,7 @@ def _logical_positions() -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
     query_lens = torch.tensor([q for _, q in REQUESTS], dtype=torch.int32)
     query_start_loc = torch.zeros(len(REQUESTS) + 1, dtype=torch.int32)
     torch.cumsum(query_lens, 0, out=query_start_loc[1:])
-    positions = torch.cat(
-        [torch.arange(s - q, s, dtype=torch.int64) for s, q in REQUESTS]
-    )
+    positions = torch.cat([torch.arange(s - q, s, dtype=torch.int64) for s, q in REQUESTS])
     return (
         seq_lens.to(DEVICE),
         query_start_loc.to(DEVICE),
@@ -184,9 +182,7 @@ def test_window_indexer_matches_reference(window):
 def test_window_indexer_cuda_graph_replay():
     """A captured window indexer follows new metadata contents on replay."""
     window, rows = 200, 8
-    indexer = swa.FlashWindowIndexer(
-        window, torch.empty(rows, 256, dtype=torch.int32, device=DEVICE), "layer.attn"
-    )
+    indexer = swa.FlashWindowIndexer(window, torch.empty(rows, 256, dtype=torch.int32, device=DEVICE), "layer.attn")
     # Graph capture keeps one padded token count; the live boundary comes from
     # query_start_loc on the device.
     metadata, _ = _window_metadata([5, 6, 7, 8], [1, 1, 1, 1], rows)
@@ -203,7 +199,5 @@ def test_window_indexer_cuda_graph_replay():
         metadata.seq_lens.copy_(new.seq_lens)
         metadata.query_start_loc.copy_(new.query_start_loc)
         graph.replay()
-        expected = _window_rows_reference(
-            seq_lens, starts, rows, rows, window, out.shape[1]
-        )
+        expected = _window_rows_reference(seq_lens, starts, rows, rows, window, out.shape[1])
         torch.testing.assert_close(out.cpu(), expected, rtol=0, atol=0)

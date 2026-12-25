@@ -14,7 +14,7 @@ from mistral_common.protocol.transcription.request import (
 from mistral_common.tokens.tokenizers.audio import Audio, AudioConfig
 
 from sonar.compilation.decorators import support_torch_compile
-from sonar.config import ModelConfig, SpeechToTextConfig, SonarConfig
+from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.inputs import PromptType, TokensPrompt
 from sonar.logger import init_logger

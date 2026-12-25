@@ -341,14 +341,7 @@ class MuseToolParser(ToolParser):
         if not registered or emitted in registered:
             return emitted
         head, sep, tail = emitted.partition(".")
-        if (
-            sep
-            and head in registered
-            and (
-                head == tail
-                or not any(name.startswith(f"{head}.") for name in registered)
-            )
-        ):
+        if sep and head in registered and (head == tail or not any(name.startswith(f"{head}.") for name in registered)):
             logger.debug("Muse: mapped emitted tool name %r to %r.", emitted, head)
             return head
         logger.warning(

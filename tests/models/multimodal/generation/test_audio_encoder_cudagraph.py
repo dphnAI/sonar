@@ -10,20 +10,14 @@ from sonar.platforms import current_platform
 from ...utils import check_logprobs_close
 
 MODEL = "Qwen/Qwen3-ASR-0.6B"
-PROMPT = (
-    "<|im_start|>user\n<|audio_start|><|audio_pad|><|audio_end|><|im_end|>\n"
-    "<|im_start|>assistant\n"
-)
+PROMPT = "<|im_start|>user\n<|audio_start|><|audio_pad|><|audio_end|><|im_end|>\n<|im_start|>assistant\n"
 
 
 @pytest.mark.core_model
 @pytest.mark.skipif(not current_platform.is_cuda(), reason="Requires CUDA graphs")
 @pytest.mark.parametrize("mm_encoder_attn_backend", ["FLASH_ATTN", "TRITON_ATTN"])
 def test_qwen3_asr_audio_encoder_cudagraph(sonar_runner, mm_encoder_attn_backend):
-    audios = [
-        [AudioAsset(name).audio_and_sample_rate]
-        for name in ("mary_had_lamb", "winning_call")
-    ]
+    audios = [[AudioAsset(name).audio_and_sample_rate] for name in ("mary_had_lamb", "winning_call")]
     prompts = [PROMPT] * len(audios)
     outputs = {}
     for cudagraph_mm_encoder in (False, True):

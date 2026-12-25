@@ -5,14 +5,14 @@
 import torch
 from PIL import Image
 
-from tests.v1.ec_connector.unit.test_mooncake_unscheduled_loads import (
-    mock_mooncake_transfer,
-)
 from sonar import SamplingParams
 from sonar.config import ECTransferConfig
 from sonar.multimodal.utils import encode_image_url
 from sonar.utils.network_utils import get_open_port
 from sonar.utils.serial_utils import tensor2base64
+from tests.v1.ec_connector.unit.test_mooncake_unscheduled_loads import (
+    mock_mooncake_transfer,
+)
 
 
 def test_mixed_prompt_embeds_on_image_cache_hit(sonar_runner, monkeypatch):

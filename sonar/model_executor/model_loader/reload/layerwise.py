@@ -297,9 +297,7 @@ def finalize_layerwise_processing(model: torch.nn.Module, model_config: ModelCon
     LOADING_LAYERS.clear()
 
 
-def _check_requantization_source_fully_loaded(
-    layer: torch.nn.Module, info: LayerReloadingInfo
-) -> None:
+def _check_requantization_source_fully_loaded(layer: torch.nn.Module, info: LayerReloadingInfo) -> None:
     """Raise if a requantization source layer was only partially loaded.
 
     Serialized weights are created at their exact size, so unlike padded

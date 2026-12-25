@@ -117,7 +117,6 @@ Using readiness for a liveness probe can restart a deliberately paused engine.
 The gRPC interface is for trusted callers. Its `media_io_kwargs` supports
 `video.fps` without the HTTP per-request override flag; frame limits still apply.
 
-
 ### Raw gRPC rendering
 
 `sonar-rs render MODEL --grpc-port 50051` enables `sonar.Render` alongside

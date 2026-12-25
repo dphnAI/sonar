@@ -9,9 +9,10 @@ import openai  # use the official client for correctness check
 import pytest
 import pytest_asyncio
 
+from sonar.platforms import current_platform
+
 # downloading lora to test lora requests
 from tests.utils import ROCM_EXTRA_ARGS, RemoteOpenAIServer
-from sonar.platforms import current_platform
 
 # any model with a chat template should work here
 MODEL_NAME = "Qwen/Qwen3-0.6B"
@@ -336,9 +337,7 @@ async def test_no_args_tool_call(client: openai.AsyncOpenAI, model_name: str, ar
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("model_name", [MODEL_NAME])
-async def test_strict_tool_without_parameters(
-    client: openai.AsyncOpenAI, model_name: str
-):
+async def test_strict_tool_without_parameters(client: openai.AsyncOpenAI, model_name: str):
     # `parameters` is optional; a strict tool without it takes no arguments.
     response = await client.chat.completions.create(
         model=model_name,

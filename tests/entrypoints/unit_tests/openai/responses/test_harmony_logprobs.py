@@ -12,9 +12,6 @@ from openai.types.responses.response_output_text import Logprob as ResponseLogpr
 from openai_harmony import Message, Role
 from transformers import AutoTokenizer
 
-from tests.entrypoints.unit_tests.openai.responses.test_serving_responses import (
-    _make_serving_instance,
-)
 from sonar.entrypoints.openai.parser.harmony_utils import get_encoding
 from sonar.entrypoints.openai.responses.context import HarmonyContext
 from sonar.entrypoints.openai.responses.harmony import harmony_to_response_output
@@ -26,6 +23,9 @@ from sonar.entrypoints.openai.responses.streaming_events import (
 from sonar.logprobs import Logprob
 from sonar.outputs import CompletionOutput, RequestOutput
 from sonar.parser.harmony import HarmonyParser, Segment
+from tests.entrypoints.unit_tests.openai.responses.test_serving_responses import (
+    _make_serving_instance,
+)
 
 MODEL_NAME = "openai/gpt-oss-20b"
 

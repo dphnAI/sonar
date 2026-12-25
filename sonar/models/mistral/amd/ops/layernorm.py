@@ -33,9 +33,7 @@ def _layer_norm_kernel(
     tl.store(out_ptr + row * out_stride + offs, out.to(tl.bfloat16), mask=mask)
 
 
-def layer_norm(
-    x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor, eps: float
-) -> torch.Tensor:
+def layer_norm(x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor, eps: float) -> torch.Tensor:
     """LayerNorm over the last dim of a bf16 `[T, H]` tensor."""
     assert x.ndim == 2 and x.stride(-1) == 1 and x.dtype == torch.bfloat16
     num_tokens, hidden_size = x.shape

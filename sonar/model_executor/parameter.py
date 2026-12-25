@@ -26,6 +26,7 @@ __all__ = [
     "RowSonarParameter",
 ]
 
+
 class BaseSonarParameter(Parameter):
     """Base parameter for Sonar linear layers. Extends the torch.nn.parameter
     by taking in a linear weight loader. Will copy the loaded weight

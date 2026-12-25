@@ -7,11 +7,6 @@ from typing import cast
 
 import pytest
 
-from tests.entrypoints.unit_tests.openai.chat_completion.test_serving_chat import (
-    MockModelConfig,
-    MockParallelConfig,
-    MockSonarConfig,
-)
 from sonar import PoolingParams
 from sonar.entrypoints.pooling.base.io_processor import PoolingIOProcessor
 from sonar.entrypoints.pooling.base.protocol import ChatRequestOptionsMixin
@@ -25,6 +20,11 @@ from sonar.exceptions import SonarValidationError
 from sonar.renderers import TokenizeParams
 from sonar.renderers.hf import HfRenderer
 from sonar.renderers.types import ChatTemplateConfig
+from tests.entrypoints.unit_tests.openai.chat_completion.test_serving_chat import (
+    MockModelConfig,
+    MockParallelConfig,
+    MockSonarConfig,
+)
 
 
 @pytest.fixture

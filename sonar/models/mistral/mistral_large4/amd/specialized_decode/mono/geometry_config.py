@@ -52,9 +52,7 @@ ML4_CONFIG = register_layer_config(
         q_lora=0,  # ML4 has no q-LoRA: q = wq(RMSNorm(x)); qkv_a carries only the kv latent + rope key
         kv_lora=512,
         pe_dim=64,
-        nope_dim=128
-        if NOPE_LAYER
-        else 64,  # NoPE layers spend the rope dims on nope (q_proj gives 128/head)
+        nope_dim=128 if NOPE_LAYER else 64,  # NoPE layers spend the rope dims on nope (q_proj gives 128/head)
         v_dim=128,
         n_experts=128,
         top_k=4,
@@ -90,9 +88,7 @@ ML4_GLOBAL_INTER = ML4_CONFIG.inter * ML4_REFERENCE_TP
 def ml4_tp_config(tp_size: int) -> LayerConfig:
     """Return the one ML4 shard geometry for `tp_size`."""
     if tp_size not in ML4_TP_SIZES:
-        raise ValueError(
-            f"ML4 tensor parallel size must be one of {ML4_TP_SIZES}, got {tp_size}"
-        )
+        raise ValueError(f"ML4 tensor parallel size must be one of {ML4_TP_SIZES}, got {tp_size}")
     return replace(
         ML4_CONFIG,
         local_heads=ML4_GLOBAL_HEADS // tp_size,
@@ -102,24 +98,18 @@ def ml4_tp_config(tp_size: int) -> LayerConfig:
 
 def ml4_attention_heads(tp_size: int, dcp_size: int = 1) -> int:
     if dcp_size not in (1, 4) or tp_size % dcp_size:
-        raise ValueError(
-            f"unsupported ML4 TP/DCP geometry: tp={tp_size}, dcp={dcp_size}"
-        )
+        raise ValueError(f"unsupported ML4 TP/DCP geometry: tp={tp_size}, dcp={dcp_size}")
     return ML4_GLOBAL_HEADS // (tp_size // dcp_size)
 
 
 def ml4_kernel_samples(samples: int, query_length: int) -> int:
     """Choose an LDS-safe request-aligned launch width."""
     if query_length not in ML4_QUERY_LENGTHS or samples % query_length:
-        raise ValueError(
-            f"unsupported ML4 decode shape samples={samples}, query_length={query_length}"
-        )
+        raise ValueError(f"unsupported ML4 decode shape samples={samples}, query_length={query_length}")
     for chunk in reversed(ML4_KERNEL_SAMPLES):
         if chunk % query_length == 0 and samples % chunk == 0:
             return chunk
-    raise ValueError(
-        f"no ML4 kernel chunk for samples={samples}, query_length={query_length}"
-    )
+    raise ValueError(f"no ML4 kernel chunk for samples={samples}, query_length={query_length}")
 
 
 HIDDEN = ML4_CONFIG.hidden
@@ -189,18 +179,13 @@ def validate_shard(
         raise ValueError(f"samples must be one of {supported_samples}, got {samples}")
     expected_heads = config.local_heads if expected_heads is None else expected_heads
     if heads != expected_heads:
-        raise ValueError(
-            f"{config.name} requires {expected_heads} local heads, got {heads}"
-        )
+        raise ValueError(f"{config.name} requires {expected_heads} local heads, got {heads}")
     if npes not in SUPPORTED_PEERS:
         raise ValueError(f"npes must be one of {SUPPORTED_PEERS}, got {npes}")
     if not 0 <= rank < npes:
         raise ValueError(f"rank must be in [0, {npes}), got {rank}")
     if sparse_attention_topk <= 0 or sparse_attention_topk % 64:
-        raise ValueError(
-            "sparse_attention_topk must be a positive multiple of 64, "
-            f"got {sparse_attention_topk}"
-        )
+        raise ValueError(f"sparse_attention_topk must be a positive multiple of 64, got {sparse_attention_topk}")
 
 
 # ML4 fp32 parameter table, passed through the kernel's ``g_q`` pointer (the q-LoRA norm ML4 does not have):

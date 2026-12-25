@@ -333,13 +333,9 @@ class BertIntermediate(nn.Module):
         )
         self.intermediate_act_fn = get_act_fn(hidden_act)
 
-    def forward(
-        self, hidden_states: torch.Tensor, next_linear: LinearBase
-    ) -> torch.Tensor | QuantizedActivation:
+    def forward(self, hidden_states: torch.Tensor, next_linear: LinearBase) -> torch.Tensor | QuantizedActivation:
         hidden_states, _ = self.dense(hidden_states)
-        return maybe_fused_act_quant(
-            self.intermediate_act_fn, hidden_states, next_linear
-        )
+        return maybe_fused_act_quant(self.intermediate_act_fn, hidden_states, next_linear)
 
 
 class BertOutput(nn.Module):

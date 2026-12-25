@@ -241,17 +241,12 @@ def test_pixtral_hf_processor_size_override(
 
     image = Image.new("RGB", (1024, 768), color=(127, 127, 127))
     merged_mm_kwargs = processor.info.ctx.get_merged_mm_kwargs(hf_processor_mm_kwargs)
-    pixel_values, hf_placeholder_tokens = _process_images_with_hf(
-        hf_processor, [image], merged_mm_kwargs
-    )
+    pixel_values, hf_placeholder_tokens = _process_images_with_hf(hf_processor, [image], merged_mm_kwargs)
     prompt_update_tokens = _placeholder_tokens_from_prompt_updates(
         processor, [image], pixel_values, hf_processor_mm_kwargs
     )
 
-    assert (
-        _expected_placeholder_tokens_per_image(hf_processor, pixel_values[0])
-        == expected_toks_per_img
-    )
+    assert _expected_placeholder_tokens_per_image(hf_processor, pixel_values[0]) == expected_toks_per_img
     assert prompt_update_tokens == hf_placeholder_tokens
 
 

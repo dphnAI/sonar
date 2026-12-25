@@ -15,7 +15,6 @@ from unittest.mock import Mock
 import pytest
 import torch
 
-from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar.config import SonarConfig, set_current_sonar_config
 from sonar.distributed import (
     init_distributed_environment,
@@ -30,6 +29,7 @@ from sonar.model_executor.layers.fused_moe.router.routing_simulator_router impor
     RoutingSimulator,
     RoutingSimulatorRouter,
 )
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 
 @pytest.fixture

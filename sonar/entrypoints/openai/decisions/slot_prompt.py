@@ -46,10 +46,7 @@ def render_suffix(type_name: str, instructions: Any, criteria: Any) -> str:
     if type_name == "noul":
         criteria = criteria or {}
         names = ["yes", "no"]
-        descriptions = [
-            d if criteria.get(k) is None else criteria[k]
-            for k, d in NOUL_DEFAULTS.items()
-        ]
+        descriptions = [d if criteria.get(k) is None else criteria[k] for k, d in NOUL_DEFAULTS.items()]
     elif type_name == "choice":
         names, descriptions = list(criteria), list(criteria.values())
     else:
@@ -62,7 +59,4 @@ def render_suffix(type_name: str, instructions: Any, criteria: Any) -> str:
     question = render_state(instructions, strip=True) or DEFAULT_INSTRUCTIONS[type_name]
     kind = "letter" if len(names) <= len(LABELS) else "label"
     options, labels = "\n".join(lines), ", ".join(SLOT_LABELS[: len(names)])
-    return (
-        f"{header} {question}\n\nOptions:\n{options}\n\n"
-        f"Answer with one {kind}: {labels}."
-    )
+    return f"{header} {question}\n\nOptions:\n{options}\n\nAnswer with one {kind}: {labels}."

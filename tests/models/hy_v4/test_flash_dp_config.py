@@ -37,7 +37,5 @@ def test_flash_dp_allows_supported_all2all_backends(backend: str):
 @pytest.mark.parametrize("backend", ["deepep_low_latency", "pplx"])
 def test_flash_dp_rejects_unsupported_all2all_backends(backend: str):
     config = HYV4FlashConfig(n_routed_experts=16)
-    with pytest.raises(
-        ValueError, match="Flash DP requires allgather_reducescatter or passthrough"
-    ):
+    with pytest.raises(ValueError, match="Flash DP requires allgather_reducescatter or passthrough"):
         config.verify_parallel_config(_make_parallel(backend))

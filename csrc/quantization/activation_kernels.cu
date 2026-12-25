@@ -663,10 +663,10 @@ void persistent_masked_m_silu_mul_quant(
     dim3 grid(sms), block(THREAD_COUNT);                                      \
     const torch::stable::accelerator::DeviceGuard device_guard(               \
         input.get_device_index());                                            \
-    SONAR_STABLE_DISPATCH_BOOL(clamp_limit.has_value(), USE_CLAMP, [&] {       \
-      SONAR_STABLE_DISPATCH_FP8_TYPES(                                         \
+    SONAR_STABLE_DISPATCH_BOOL(clamp_limit.has_value(), USE_CLAMP, [&] {      \
+      SONAR_STABLE_DISPATCH_FP8_TYPES(                                        \
           y_q.scalar_type(), "silu_mul_fp8_quant_deep_gemm_kernel", [&] {     \
-            sonar::silu_mul_fp8_quant_deep_gemm_kernel<                        \
+            sonar::silu_mul_fp8_quant_deep_gemm_kernel<                       \
                 BLOCK_COUNT, max_shared_mem_bytes, fp8_t, scale_t,            \
                 THREAD_COUNT, Idx_t, CEIL_UE8M0, USE_CLAMP, GROUP_SIZE,       \
                 STAGES><<<grid, block, max_shared_mem_bytes + (E + 1) * 16,   \

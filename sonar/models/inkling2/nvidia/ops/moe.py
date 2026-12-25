@@ -126,9 +126,7 @@ def _select_experts(
     rows = tokens[:, None]
     offs = tl.arange(0, E_POW2)[None, :]
     if SORT:
-        logits, keys, top = _top_keys(
-            Partials, bias, tokens, T, E, E_POW2, GROUPS, TOPK
-        )
+        logits, keys, top = _top_keys(Partials, bias, tokens, T, E, E_POW2, GROUPS, TOPK)
         ids = E - (top & 0xFFFF).to(tl.int32)
         selected = _key_values(logits, keys, top)
     else:
@@ -210,13 +208,9 @@ def _place_experts(
     tl.debug_barrier()
     expert = tl.load(Tiles + ctas, ctas < num_tiles, cache_modifier=".cg")
     expert = tl.associative_scan(expert, 0, _maximum)
-    end = tl.load(
-        Starts + 2 * LOCAL_POW2 + expert, ctas < num_tiles, cache_modifier=".cg"
-    )
+    end = tl.load(Starts + 2 * LOCAL_POW2 + expert, ctas < num_tiles, cache_modifier=".cg")
     tl.store(Tiles + ctas, expert, ctas < num_tiles)
-    tl.store(
-        Tiles + MAX_CTAS + ctas, tl.minimum((ctas + 1) * TILE, end), ctas < num_tiles
-    )
+    tl.store(Tiles + MAX_CTAS + ctas, tl.minimum((ctas + 1) * TILE, end), ctas < num_tiles)
 
 
 @triton.jit
@@ -328,14 +322,10 @@ def _quantize_x(
         encoder_scale = tl.minimum(tl.div_rn(1536.0, amax), FP32_MAX)
         decoder_scale = tl.div_rn(1.0, encoder_scale)
         outer_scale = amax * (1.0 / 1536.0)
-        head_values, head_scales = _quantize_block(
-            head, encoder_scale, decoder_scale, outer_scale, HEAD
-        )
+        head_values, head_scales = _quantize_block(head, encoder_scale, decoder_scale, outer_scale, HEAD)
         tail_values, tail_scales = head_values, head_scales
         if TAIL > 0:
-            tail_values, tail_scales = _quantize_block(
-                tail, encoder_scale, decoder_scale, outer_scale, TAIL
-            )
+            tail_values, tail_scales = _quantize_block(tail, encoder_scale, decoder_scale, outer_scale, TAIL)
     else:
         head_values, head_scales = _mxfp8_block(tl.reshape(head, (HEAD // 32, 32)))
         tail_values, tail_scales = head_values, head_scales
@@ -650,9 +640,7 @@ def _fused_route_kernel(
             padding = tl.load(Padding + tokens)
         quantized = _quantize_x(X, token.to(tl.int64), H, NVFP4, HEAD, TAIL)
         _spin_until(Counters + _ROUTERS_DONE, ROUTERS)
-        logits, keys, top = _top_keys(
-            Partials, bias, tokens, T, E, E_POW2, GROUPS, TOPK
-        )
+        logits, keys, top = _top_keys(Partials, bias, tokens, T, E, E_POW2, GROUPS, TOPK)
         ids = E - (top & 0xFFFF).to(tl.int32)
         local = tl.reshape(_local_experts(ids, lo, hi, padding), (TOPK,))
         experts = tl.arange(0, LOCAL_POW2)
@@ -661,14 +649,10 @@ def _fused_route_kernel(
             tl.debug_barrier()
             tl.atomic_add(Counters + _TOKENS_DONE, 1, sem="release")
         # The routing weights, while the other tokens are marked.
-        weights = _routing_weights(
-            _log_sigmoid(_key_values(logits, keys, top)), route_scale, TOPK
-        )
+        weights = _routing_weights(_log_sigmoid(_key_values(logits, keys, top)), route_scale, TOPK)
         if T > 1:
             _spin_until(Counters + _TOKENS_DONE, T)
-            masks = tl.load(
-                Masks + experts, experts < NUM_LOCAL, other=0, cache_modifier=".cg"
-            )
+            masks = tl.load(Masks + experts, experts < NUM_LOCAL, other=0, cache_modifier=".cg")
             mine = tl.load(Masks + local, local >= 0, other=0, cache_modifier=".cg")
         else:
             masks = tl.max((experts[:, None] == local[None, :]).to(tl.int32), 1)
@@ -754,9 +738,7 @@ def _route_tokens_kernel(
     padding = None
     if Padding is not None:
         padding = tl.load(Padding + token)
-    ids, weights = _select_experts(
-        Partials, bias, token, T, route_scale, E, E_POW2, GROUPS, TOPK, SORT
-    )
+    ids, weights = _select_experts(Partials, bias, token, T, route_scale, E, E_POW2, GROUPS, TOPK, SORT)
     local = _local_experts(ids, lo, hi, padding)
     slots = token[:, None] * TOPK + tl.arange(0, TOPK)[None, :]
     rank = tl.atomic_add(Counts + local, 1, mask=local >= 0, sem="relaxed")
@@ -800,9 +782,7 @@ def _scatter_kernel(
     tl.extra.cuda.gdc_wait()
     if LAUNCH_DEPENDENTS:
         tl.extra.cuda.gdc_launch_dependents()
-    dst, local = _place_rows(
-        Starts, Ids, Ranks, Weights, Src2Dst, Gammas, Rows, token, TOPK, LOCAL_POW2
-    )
+    dst, local = _place_rows(Starts, Ids, Ranks, Weights, Src2Dst, Gammas, Rows, token, TOPK, LOCAL_POW2)
     _store_x(
         QValues,
         QScales,
@@ -845,9 +825,7 @@ def _scatter_nvfp4_kernel(
     # The tokens are complete before the routing kernel starts.
     amax = _row_amax(x, H)
     tl.extra.cuda.gdc_wait()
-    dst, local = _place_rows(
-        Starts, Ids, Ranks, Weights, Src2Dst, Gammas, Rows, token, TOPK, LOCAL_POW2
-    )
+    dst, local = _place_rows(Starts, Ids, Ranks, Weights, Src2Dst, Gammas, Rows, token, TOPK, LOCAL_POW2)
     row_scales = _row_scales(amax, WAmax, WDenominator, local, True)
     tl.store(QRowScales + dst, row_scales, dst >= 0)
     tl.static_assert(TOPK == 8)
@@ -896,9 +874,7 @@ def route(
     `src2dst` is -1, so they combine to 0.
     """
     tokens, hidden = x.shape
-    assert is_padding is None or (
-        is_padding.shape == (tokens,) and is_padding.dtype == torch.bool
-    )
+    assert is_padding is None or (is_padding.shape == (tokens,) and is_padding.dtype == torch.bool)
     experts = gate_weight.shape[0]
     assert x.is_contiguous() and gate_weight.is_contiguous()
     nvfp4 = weight_amax is not None
@@ -934,9 +910,7 @@ def route(
         assert plan.tile >= tokens
         groups = triton.cdiv(hidden, 1024)
         block_n = 32
-        partials = torch.empty(
-            (groups, tokens, experts), dtype=torch.float32, device=device
-        )
+        partials = torch.empty((groups, tokens, experts), dtype=torch.float32, device=device)
         routers = triton.cdiv(experts, block_n) * groups
         # Token programs wait for the router programs: launch all co-resident.
         _fused_route_kernel[(routers + tokens,)](
@@ -1108,9 +1082,7 @@ def combine(
     return out
 
 
-def combine_push(
-    down: torch.Tensor, src2dst: torch.Tensor, topk: int, sp: SeqParallel
-) -> None:
+def combine_push(down: torch.Tensor, src2dst: torch.Tensor, topk: int, sp: SeqParallel) -> None:
     """`combine` into this rank's slots of the token shard owners
     (`SeqParallel.pushed`), in bf16."""
     tokens = src2dst.numel() // topk

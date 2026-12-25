@@ -49,9 +49,7 @@ class S3MMReader(ObjectStorageMMReader):
             s3_client = boto3.session.Session().client(
                 "s3",
                 endpoint_url=envs.S3_ENDPOINT_URL,
-                config=botocore.config.Config(
-                    max_pool_connections=max(10, config.max_concurrent_reads)
-                ),
+                config=botocore.config.Config(max_pool_connections=max(10, config.max_concurrent_reads)),
             )
         self._s3_client = s3_client
 
@@ -68,13 +66,9 @@ class S3MMReader(ObjectStorageMMReader):
             status = e.response.get("ResponseMetadata", {}).get("HTTPStatusCode")
             if status is not None and status < 500 and status not in (408, 429):
                 raise unavailable(f"HTTP {status}") from e
-            raise RetryableRequestError(
-                f"Could not load multimodal tensor object {reference.uri!r}"
-            ) from e
+            raise RetryableRequestError(f"Could not load multimodal tensor object {reference.uri!r}") from e
         except botocore.exceptions.BotoCoreError as e:
-            raise RetryableRequestError(
-                f"Could not load multimodal tensor object {reference.uri!r}"
-            ) from e
+            raise RetryableRequestError(f"Could not load multimodal tensor object {reference.uri!r}") from e
 
         body = response.get("Body")
         if body is None:
@@ -84,12 +78,7 @@ class S3MMReader(ObjectStorageMMReader):
             with contextlib.closing(body):
                 content_length = response.get("ContentLength")
                 if content_length != reference.nbytes:
-                    raise unavailable(
-                        f"object has {content_length} bytes, "
-                        f"reference declares {reference.nbytes}"
-                    )
+                    raise unavailable(f"object has {content_length} bytes, reference declares {reference.nbytes}")
                 return body.read(reference.nbytes + 1)
         except (botocore.exceptions.BotoCoreError, OSError) as e:
-            raise RetryableRequestError(
-                f"Could not read multimodal tensor object {reference.uri!r}"
-            ) from e
+            raise RetryableRequestError(f"Could not read multimodal tensor object {reference.uri!r}") from e

@@ -51,8 +51,6 @@ def test_free_slot_admission(pp_admission, num_tokens, should_schedule, waits):
     assert EngineCore.step_with_batch_queue(core) == (None, num_tokens > 0)
     assert len(core.batch_queue) == 1
     if waits:
-        core._handle_inputs_while_waiting.assert_called_once_with(
-            core.batch_queue[-1][0], stop_on_add=True
-        )
+        core._handle_inputs_while_waiting.assert_called_once_with(core.batch_queue[-1][0], stop_on_add=True)
     else:
         core._handle_inputs_while_waiting.assert_not_called()

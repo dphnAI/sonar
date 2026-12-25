@@ -77,9 +77,7 @@ class MistralMLAAttention(nn.Module):
         self.qk_rope_head_dim = config.qk_rope_head_dim
         # Query/key head dim is fixed; NoPE layers spend the rope dims on nope.
         self.qk_head_dim = config.qk_nope_head_dim + config.qk_rope_head_dim
-        self.qk_nope_head_dim = (
-            config.qk_nope_head_dim if spec.use_rope else self.qk_head_dim
-        )
+        self.qk_nope_head_dim = config.qk_nope_head_dim if spec.use_rope else self.qk_head_dim
         self.v_head_dim = config.v_head_dim
         self.zero_kv_c, self.zero_k_pe = zero_kv_inputs
 
@@ -116,15 +114,9 @@ class MistralMLAAttention(nn.Module):
             prefix=f"{prefix}.o_proj",
         )
         self.ssmax = (
-            SSMaxScaling(self.num_local_heads, tp_sharded=True)
-            if getattr(config, "ssmax_scaling", False)
-            else None
+            SSMaxScaling(self.num_local_heads, tp_sharded=True) if getattr(config, "ssmax_scaling", False) else None
         )
-        self.fuse_rope_ssmax = (
-            self.ssmax is not None
-            and spec.use_rope
-            and fusion_enabled("mla_rope_ssmax")
-        )
+        self.fuse_rope_ssmax = self.ssmax is not None and spec.use_rope and fusion_enabled("mla_rope_ssmax")
         self.indexer = (
             MistralIndexer(
                 sonar_config,
@@ -137,16 +129,12 @@ class MistralMLAAttention(nn.Module):
             else None
         )
         self.indexer_stream = aux_stream() if spec.has_indexer else None
-        self.indexer_events = (
-            [torch.cuda.Event(), torch.cuda.Event()] if spec.has_indexer else []
-        )
+        self.indexer_events = [torch.cuda.Event(), torch.cuda.Event()] if spec.has_indexer else []
 
         kv_sharing_target_layer_name = None
         if spec.shares_kv:
             layers_prefix = prefix.rsplit(".", 2)[0]
-            kv_sharing_target_layer_name = (
-                f"{layers_prefix}.{spec.kv_source_layer}.self_attn.attn"
-            )
+            kv_sharing_target_layer_name = f"{layers_prefix}.{spec.kv_source_layer}.self_attn.attn"
         self.attn = _MistralMLA(
             num_heads=self.num_local_heads,
             scale=self.qk_head_dim**-0.5,
@@ -176,9 +164,7 @@ class MistralMLAAttention(nn.Module):
         rotary_emb: MistralRotaryEmbedding,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         num_tokens = hidden_states.shape[0]
-        q = self.q_proj(hidden_states)[0].view(
-            -1, self.num_local_heads, self.qk_head_dim
-        )
+        q = self.q_proj(hidden_states)[0].view(-1, self.num_local_heads, self.qk_head_dim)
 
         if self.spec.shares_kv:
             kv_c_normed = self.zero_kv_c[:num_tokens]
@@ -205,16 +191,12 @@ class MistralMLAAttention(nn.Module):
                 rotary_emb.is_neox_style,
             )
         elif self.spec.use_rope:
-            q[..., self.qk_nope_head_dim :], k_pe = rotary_emb(
-                positions, q[..., self.qk_nope_head_dim :], k_pe
-            )
+            q[..., self.qk_nope_head_dim :], k_pe = rotary_emb(positions, q[..., self.qk_nope_head_dim :], k_pe)
             if self.ssmax is not None:
                 q = self.ssmax(q, log_positions)
         elif self.ssmax is not None:
             # NoPE: the zero rope dims are padded inside SSMax.
-            q = self.ssmax(
-                q, log_positions, out_head_dim=self.qk_head_dim + self.qk_rope_head_dim
-            )
+            q = self.ssmax(q, log_positions, out_head_dim=self.qk_head_dim + self.qk_rope_head_dim)
         else:
             q = F.pad(q, (0, self.qk_rope_head_dim))
         return q, kv_c_normed, k_pe
@@ -230,28 +212,19 @@ class MistralMLAAttention(nn.Module):
         indexer = self.indexer
         mqa_q_prepared = None
         if indexer is None:
-            q, kv_c_normed, k_pe = self._project_qkv(
-                positions, hidden_states, log_positions, rotary_emb
-            )
+            q, kv_c_normed, k_pe = self._project_qkv(positions, hidden_states, log_positions, rotary_emb)
         else:
             # A fork/join must not straddle the eager break of a piecewise
             # capture; FULL graphs are captured outside of it.
             overlap = (
-                num_tokens <= envs.SONAR_MULTI_STREAM_GEMM_TOKEN_THRESHOLD
-                and not BreakableCUDAGraphCapture.is_active()
+                num_tokens <= envs.SONAR_MULTI_STREAM_GEMM_TOKEN_THRESHOLD and not BreakableCUDAGraphCapture.is_active()
             )
 
             def project_qkv():
                 indexer.project_k(hidden_states)
-                q, kv_c_normed, k_pe = self._project_qkv(
-                    positions, hidden_states, log_positions, rotary_emb
-                )
+                q, kv_c_normed, k_pe = self._project_qkv(positions, hidden_states, log_positions, rotary_emb)
                 # Write the KV cache and prepare the query while the indexer runs.
-                prepared = (
-                    self.attn.prepare_mqa_query(q, kv_c_normed, k_pe)
-                    if overlap
-                    else None
-                )
+                prepared = self.attn.prepare_mqa_query(q, kv_c_normed, k_pe) if overlap else None
                 return q, kv_c_normed, k_pe, prepared
 
             (q, kv_c_normed, k_pe, mqa_q_prepared), _ = execute_in_parallel(

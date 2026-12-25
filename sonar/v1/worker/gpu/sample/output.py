@@ -97,9 +97,7 @@ def _compact_sampling_mask_triton(
     num_output_rows = num_reqs * rows_per_request
     device = logits.device
 
-    token_ids = torch.empty(
-        (num_output_rows, max_num_kept), dtype=torch.int32, device=device
-    )
+    token_ids = torch.empty((num_output_rows, max_num_kept), dtype=torch.int32, device=device)
     packed_mask = torch.empty(
         (num_output_rows, (vocab_size + 7) // 8),
         dtype=torch.uint8,

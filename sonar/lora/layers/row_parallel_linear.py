@@ -62,19 +62,11 @@ class RowParallelLinearWithLoRA(BaseLinearLayerWithLoRA):
 
         reduce_results = self.base_layer.reduce_results and self.tp_size > 1
         deferred_bias = None
-        if (
-            reduce_results
-            and not self.base_layer.skip_bias_add
-            and current_platform.defer_lora_linear_bias()
-        ):
+        if reduce_results and not self.base_layer.skip_bias_add and current_platform.defer_lora_linear_bias():
             deferred_bias = self.base_layer.bias
         bias_ = (
             None
-            if (
-                deferred_bias is not None
-                or self.tp_rank > 0
-                or self.base_layer.skip_bias_add
-            )
+            if (deferred_bias is not None or self.tp_rank > 0 or self.base_layer.skip_bias_add)
             else self.base_layer.bias
         )
         output_parallel = self.apply(input_parallel, bias_)

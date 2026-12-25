@@ -155,9 +155,7 @@ class MatcherRotaryEmbedding(MatcherCustomOp):
         key: torch.Tensor,
         cos_sin_cache: torch.Tensor,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        return ir.ops.rotary_embedding(
-            positions, query, key, self.head_size, cos_sin_cache, self.is_neox
-        )
+        return ir.ops.rotary_embedding(positions, query, key, self.head_size, cos_sin_cache, self.is_neox)
 
 
 class MatcherMRotaryEmbedding(MatcherCustomOp):

@@ -14,8 +14,6 @@ use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use futures::{StreamExt as _, future};
 use serde_json::Value;
-use thiserror_ext::AsReport as _;
-use tracing::{Instrument as _, debug, error, info};
 use sonar_chat::{
     AssistantBlockKind, AssistantMessageExt as _, ChatEvent, ChatEventStream, ChatEventStreamTrait,
     ChatRequest, CollectedAssistantMessage, FinishReason,
@@ -23,6 +21,8 @@ use sonar_chat::{
 use sonar_engine_core_client::protocol::output::StopReason;
 use sonar_llm::WeightVersionSpan;
 use sonar_text::DecodedLogprobs;
+use thiserror_ext::AsReport as _;
+use tracing::{Instrument as _, debug, error, info};
 
 use self::convert::{ResponseOptions, prepare_chat_request};
 pub(crate) use self::types::ChatCompletionRequest;

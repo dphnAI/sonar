@@ -70,12 +70,8 @@ class ReqMeta:
         mm_hashes: list[str],
         num_hash_lookahead_tokens: int,
     ) -> "ReqMeta":
-        valid_num_tokens = num_cached_tokens(
-            len(token_ids), block_size, num_hash_lookahead_tokens, is_store
-        )
-        token_ids_tensor = torch.tensor(token_ids)[
-            : valid_num_tokens + num_hash_lookahead_tokens
-        ]
+        valid_num_tokens = num_cached_tokens(len(token_ids), block_size, num_hash_lookahead_tokens, is_store)
+        token_ids_tensor = torch.tensor(token_ids)[: valid_num_tokens + num_hash_lookahead_tokens]
         block_ids_tensor = torch.tensor(block_ids)
         num_blocks = block_ids_tensor.shape[0]
         block_offsets = torch.arange(0, block_size)

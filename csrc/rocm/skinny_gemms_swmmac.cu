@@ -98,42 +98,42 @@ torch::stable::Tensor swmmacGEMM(
       in_a.get_device_index());
   const cudaStream_t stream = get_current_cuda_stream(in_a.get_device_index());
 
-#define SONAR_LAUNCH_SWMMAC_REGULAR(_N, _HAS_BIAS, _ALIGNED)                    \
+#define SONAR_LAUNCH_SWMMAC_REGULAR(_N, _HAS_BIAS, _ALIGNED)                   \
   swmmacGemmRegular<fptype, _N, _HAS_BIAS, load_group, _ALIGNED, tile_columns, \
                     m_tiles_per_wave, k_per_instruction,                       \
                     regular_waves_per_block, threads_per_wave>                 \
       <<<grid, block, 0, stream>>>(K, A_stride, M, Bx, By, A, B, BIAS, C)
 
 #define SONAR_DISPATCH_SWMMAC_REGULAR(_N, _HAS_BIAS)     \
-  do {                                                  \
-    if (aligned_regular) {                              \
+  do {                                                   \
+    if (aligned_regular) {                               \
       SONAR_LAUNCH_SWMMAC_REGULAR(_N, _HAS_BIAS, true);  \
-    } else {                                            \
+    } else {                                             \
       SONAR_LAUNCH_SWMMAC_REGULAR(_N, _HAS_BIAS, false); \
-    }                                                   \
+    }                                                    \
   } while (0)
 
-#define SONAR_DISPATCH_SWMMAC_REGULAR_BY_N(_HAS_BIAS)  \
+#define SONAR_DISPATCH_SWMMAC_REGULAR_BY_N(_HAS_BIAS) \
   do {                                                \
     switch (N) {                                      \
       case 5:                                         \
-        SONAR_DISPATCH_SWMMAC_REGULAR(5, _HAS_BIAS);   \
+        SONAR_DISPATCH_SWMMAC_REGULAR(5, _HAS_BIAS);  \
         break;                                        \
       case 6:                                         \
-        SONAR_DISPATCH_SWMMAC_REGULAR(6, _HAS_BIAS);   \
+        SONAR_DISPATCH_SWMMAC_REGULAR(6, _HAS_BIAS);  \
         break;                                        \
       case 7:                                         \
-        SONAR_DISPATCH_SWMMAC_REGULAR(7, _HAS_BIAS);   \
+        SONAR_DISPATCH_SWMMAC_REGULAR(7, _HAS_BIAS);  \
         break;                                        \
       case 8:                                         \
-        SONAR_DISPATCH_SWMMAC_REGULAR(8, _HAS_BIAS);   \
+        SONAR_DISPATCH_SWMMAC_REGULAR(8, _HAS_BIAS);  \
         break;                                        \
       default:                                        \
         STD_TORCH_CHECK(false, "unsupported N: ", N); \
     }                                                 \
   } while (0)
 
-#define SONAR_LAUNCH_SWMMAC_SPLITK(_N, _HAS_BIAS, _ALIGNED)                     \
+#define SONAR_LAUNCH_SWMMAC_SPLITK(_N, _HAS_BIAS, _ALIGNED)                    \
   swmmacGemmSplitK<fptype, _N, _HAS_BIAS, split_k, load_group, _ALIGNED,       \
                    tile_columns, m_tiles_per_wave, k_per_instruction, split_k, \
                    threads_per_wave>                                           \
@@ -141,28 +141,28 @@ torch::stable::Tensor swmmacGEMM(
           K, A_stride, M, Bx, By, A, B, BIAS, C)
 
 #define SONAR_DISPATCH_SWMMAC_SPLITK(_N, _HAS_BIAS)     \
-  do {                                                 \
-    if (aligned_splitk) {                              \
+  do {                                                  \
+    if (aligned_splitk) {                               \
       SONAR_LAUNCH_SWMMAC_SPLITK(_N, _HAS_BIAS, true);  \
-    } else {                                           \
+    } else {                                            \
       SONAR_LAUNCH_SWMMAC_SPLITK(_N, _HAS_BIAS, false); \
-    }                                                  \
+    }                                                   \
   } while (0)
 
-#define SONAR_DISPATCH_SWMMAC_SPLITK_BY_N(_HAS_BIAS)   \
+#define SONAR_DISPATCH_SWMMAC_SPLITK_BY_N(_HAS_BIAS)  \
   do {                                                \
     switch (N) {                                      \
       case 5:                                         \
-        SONAR_DISPATCH_SWMMAC_SPLITK(5, _HAS_BIAS);    \
+        SONAR_DISPATCH_SWMMAC_SPLITK(5, _HAS_BIAS);   \
         break;                                        \
       case 6:                                         \
-        SONAR_DISPATCH_SWMMAC_SPLITK(6, _HAS_BIAS);    \
+        SONAR_DISPATCH_SWMMAC_SPLITK(6, _HAS_BIAS);   \
         break;                                        \
       case 7:                                         \
-        SONAR_DISPATCH_SWMMAC_SPLITK(7, _HAS_BIAS);    \
+        SONAR_DISPATCH_SWMMAC_SPLITK(7, _HAS_BIAS);   \
         break;                                        \
       case 8:                                         \
-        SONAR_DISPATCH_SWMMAC_SPLITK(8, _HAS_BIAS);    \
+        SONAR_DISPATCH_SWMMAC_SPLITK(8, _HAS_BIAS);   \
         break;                                        \
       default:                                        \
         STD_TORCH_CHECK(false, "unsupported N: ", N); \

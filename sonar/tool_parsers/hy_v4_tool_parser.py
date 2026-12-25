@@ -262,9 +262,7 @@ def _resolve_ref_type(
     if not isinstance(ref, str):
         return {}
     if ref in seen_refs:
-        logger.warning_once(
-            "Cyclic JSON Schema $ref '%s'; treating it as untyped.", ref
-        )
+        logger.warning_once("Cyclic JSON Schema $ref '%s'; treating it as untyped.", ref)
         return {}
     if ref_hops >= _MAX_REF_HOPS:
         logger.warning_once(
@@ -282,16 +280,9 @@ def _resolve_ref_type(
         )
         return {}
 
-    type_schema = {
-        key: copy.deepcopy(target[key]) for key in _SCHEMA_TYPE_KEYS if target.get(key)
-    }
+    type_schema = {key: copy.deepcopy(target[key]) for key in _SCHEMA_TYPE_KEYS if target.get(key)}
     if type_schema:
-        return (
-            _resolve_union_ref_types(
-                type_schema, root_schema, seen_refs | {ref}, ref_hops + 1
-            )
-            or type_schema
-        )
+        return _resolve_union_ref_types(type_schema, root_schema, seen_refs | {ref}, ref_hops + 1) or type_schema
     if _is_ref_type(target):
         return _resolve_ref_type(target, root_schema, seen_refs | {ref}, ref_hops + 1)
     return {}
@@ -316,9 +307,7 @@ def _resolve_union_ref_types(
         for index, branch in enumerate(resolved_schema[union_key]):
             if not _is_ref_type(branch):
                 continue
-            resolved_branch = _resolve_ref_type(
-                branch, root_schema, seen_refs, ref_hops
-            )
+            resolved_branch = _resolve_ref_type(branch, root_schema, seen_refs, ref_hops)
             if resolved_branch:
                 resolved_schema[union_key][index] = resolved_branch
     return resolved_schema
@@ -350,8 +339,7 @@ def _get_arg_schema(
             return _resolve_union_ref_types(arg_schema, parameters) or arg_schema
         except Exception as exc:
             logger.warning_once(
-                "Failed to resolve the schema type for argument '%s' (%s: %s); "
-                "treating it as untyped.",
+                "Failed to resolve the schema type for argument '%s' (%s: %s); treating it as untyped.",
                 arg_key,
                 type(exc).__name__,
                 exc,
@@ -382,11 +370,7 @@ def _get_schema_options(arg_schema: dict[str, Any]) -> list[dict[str, Any]]:
     for union_key in ("anyOf", "oneOf"):
         if union_key in arg_schema:
             # A resolved reference may itself expose a union or type array.
-            return [
-                option
-                for branch in arg_schema[union_key]
-                for option in _get_schema_options(branch)
-            ]
+            return [option for branch in arg_schema[union_key] for option in _get_schema_options(branch)]
 
     return [{"type": "string"}]
 
@@ -399,10 +383,7 @@ def _get_types(arg_schema: dict[str, Any]) -> set[str]:
 
 def _allows_null(arg_schema: dict[str, Any]) -> bool:
     """Return whether the property schema admits a null value."""
-    return any(
-        _normalize_type(schema.get("type", "string")) == "null"
-        for schema in _get_schema_options(arg_schema)
-    )
+    return any(_normalize_type(schema.get("type", "string")) == "null" for schema in _get_schema_options(arg_schema))
 
 
 def _is_only_string_type(
@@ -729,10 +710,7 @@ class HYV4ToolExtractor:
                 tool_calls=tool_calls,
             )
         except Exception:
-            logger.warning(
-                "HYV4ToolExtractor detected malformed tool output; "
-                "falling back to raw content."
-            )
+            logger.warning("HYV4ToolExtractor detected malformed tool output; falling back to raw content.")
             return ExtractResult(
                 tools_called=False,
                 content=model_output,
@@ -794,9 +772,7 @@ class HYV4ToolExtractor:
             marker = self.tool_calls_start_token
             marker_pos = current_text.find(marker)
             bare_pos = current_text.find(self.tool_call_start_token)
-            bare_tool_call = bare_pos != -1 and (
-                marker_pos == -1 or bare_pos < marker_pos
-            )
+            bare_tool_call = bare_pos != -1 and (marker_pos == -1 or bare_pos < marker_pos)
             if bare_tool_call:
                 self._bare_tool_call = True
                 marker = self.tool_call_start_token
@@ -854,9 +830,7 @@ class HYV4ToolExtractor:
 
             if self._bare_tool_call:
                 if self.tool_call_start_token_id not in previous_token_ids:
-                    before, marker, rest = delta_text.partition(
-                        self.tool_call_start_token
-                    )
+                    before, marker, rest = delta_text.partition(self.tool_call_start_token)
                     self._buffer += marker + rest
                     if before:
                         content_delta = before
@@ -873,8 +847,7 @@ class HYV4ToolExtractor:
         # Encountered finish, extract valid arguments
         if (
             not self._bare_tool_call
-            and current_text.find(self.tool_call_end_token + self.tool_calls_end_token)
-            != -1
+            and current_text.find(self.tool_call_end_token + self.tool_calls_end_token) != -1
             and self._buffer.find(self.tool_call_end_token) == -1
         ):
             self._buffer += self.tool_call_end_token + self.tool_calls_end_token
@@ -959,9 +932,7 @@ class HYV4ToolExtractor:
                 if self._bare_tool_call:
                     # Skip separators only after a call, never inside a value.
                     self._buffer = self._buffer.lstrip()
-                    while self._buffer.startswith(
-                        (self.tool_calls_start_token, self.tool_calls_end_token)
-                    ):
+                    while self._buffer.startswith((self.tool_calls_start_token, self.tool_calls_end_token)):
                         end = self._buffer.index(">") + 1
                         self._buffer = self._buffer[end:].lstrip()
                 if self._buffer.startswith(self.tool_call_start_token):
@@ -1018,9 +989,7 @@ class HYV4ToolExtractor:
         arg_pairs = self.func_args_regex.findall(args_text)
         for key, value in arg_pairs[len(self._completed_arg_pairs) :]:
             # Property names are exact schema keys, including whitespace.
-            parsed_value = _parse_value(
-                value, self._streaming_tool_name or "", key, tools
-            )
+            parsed_value = _parse_value(value, self._streaming_tool_name or "", key, tools)
             self._completed_arg_pairs.append((key, parsed_value))
             self._completed_args[key] = parsed_value
 
@@ -1094,8 +1063,7 @@ class HYV4ToolExtractor:
             final_json = (
                 "{"
                 + ", ".join(
-                    f"{json.dumps(k, ensure_ascii=False)}: "
-                    f"{json.dumps(v, ensure_ascii=False)}"
+                    f"{json.dumps(k, ensure_ascii=False)}: {json.dumps(v, ensure_ascii=False)}"
                     for k, v in self._completed_arg_pairs
                 )
                 + "}"

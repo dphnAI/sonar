@@ -33,11 +33,7 @@ from sonar.model_executor.layers.quantization.utils.mxfp8_utils import (
 from sonar.triton_utils import triton
 
 SHAPE_SETS = {
-    "tp4-decode": [
-        (m, n, k)
-        for n, k in [(2560, 6144), (6144, 2048), (1536, 6144), (6144, 768)]
-        for m in [1, 8, 16]
-    ],
+    "tp4-decode": [(m, n, k) for n, k in [(2560, 6144), (6144, 2048), (1536, 6144), (6144, 768)] for m in [1, 8, 16]],
     "prefill": [
         (m, n, k)
         for n, k in [

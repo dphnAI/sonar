@@ -57,9 +57,7 @@ def rms_norm(
     return out
 
 
-def fused_add_rms_norm(
-    x: torch.Tensor, residual: torch.Tensor, weight: torch.Tensor, eps: float
-) -> None:
+def fused_add_rms_norm(x: torch.Tensor, residual: torch.Tensor, weight: torch.Tensor, eps: float) -> None:
     """In place: `residual += x; x = rms_norm(residual)`, normalizing the
     unrounded fp32 sum (as flashinfer's `fused_add_rmsnorm`)."""
     total = x.float() + residual

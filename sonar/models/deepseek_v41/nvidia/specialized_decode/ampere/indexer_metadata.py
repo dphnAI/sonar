@@ -59,9 +59,7 @@ class AmpereIndexerMetadataBuilder(DeepseekV32IndexerMetadataBuilder):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         if self.dcp_world_size > 1 or self.use_pcp:
-            raise NotImplementedError(
-                "The DeepSeek-V4.1 SM80 indexer supports no context parallelism."
-            )
+            raise NotImplementedError("The DeepSeek-V4.1 SM80 indexer supports no context parallelism.")
         self.indexer_uses_fp4 = indexer_uses_fp4(self.sonar_config)
         # The fused MQA+top-k kernel takes no MXFP4 cache.
         self.fused_mqa_topk_eligible = False
@@ -102,10 +100,8 @@ class AmpereIndexerMetadataBuilder(DeepseekV32IndexerMetadataBuilder):
         )
         if num_tokens == 0:
             return metadata
-        num_decodes, num_prefills, num_decode_tokens, num_prefill_tokens = (
-            split_decodes_and_prefills(
-                m, decode_threshold=self.decode_threshold, require_uniform=False
-            )
+        num_decodes, num_prefills, num_decode_tokens, num_prefill_tokens = split_decodes_and_prefills(
+            m, decode_threshold=self.decode_threshold, require_uniform=False
         )
         metadata.num_decodes = num_decodes
         metadata.num_decode_tokens = num_decode_tokens
@@ -127,9 +123,7 @@ class AmpereIndexerMetadataBuilder(DeepseekV32IndexerMetadataBuilder):
         assert m.seq_lens_cpu_upper_bound is not None
         seq_lens_cpu = m.seq_lens_cpu_upper_bound
         compressed_seq_lens_cpu = seq_lens_cpu // self.compress_ratio
-        query_lens_cpu = torch.diff(
-            m.query_start_loc_cpu[num_decodes : num_decodes + num_prefills + 1]
-        )
+        query_lens_cpu = torch.diff(m.query_start_loc_cpu[num_decodes : num_decodes + num_prefills + 1])
         chunk_specs = self._split_indexer_prefill_chunks(
             self._prefill_split_seq_lens(compressed_seq_lens_cpu[num_decodes:]),
             query_lens_cpu,
@@ -159,11 +153,7 @@ class AmpereIndexerMetadataBuilder(DeepseekV32IndexerMetadataBuilder):
         tp_size = self.sonar_config.parallel_config.tensor_parallel_size
         if prefill_row_sharding_supported(self.sonar_config, 1, False, tp_size):
             # In int64: a long chunk over a long context passes 2^31.
-            work = int(
-                (query_lens_cpu.long() * compressed_seq_lens_cpu[num_decodes:])
-                .sum()
-                .item()
-            )
+            work = int((query_lens_cpu.long() * compressed_seq_lens_cpu[num_decodes:]).sum().item())
             if work >= _ROW_SHARD_MIN_WORK:
                 row_shard_sizes = balanced_prefill_row_shard(
                     seq_lens_cpu[num_decodes:],
@@ -227,9 +217,7 @@ class AmpereIndexerMetadataBuilder(DeepseekV32IndexerMetadataBuilder):
             write_max_decode_len=max_decode_len,
         )
 
-    def update_draft_decode_metadata(
-        self, metadata: DeepseekV32IndexerMetadata
-    ) -> None:
+    def update_draft_decode_metadata(self, metadata: DeepseekV32IndexerMetadata) -> None:
         """The stock draft-step update (one token per request), without the
         DeepGEMM schedule."""
         decode = metadata.decode

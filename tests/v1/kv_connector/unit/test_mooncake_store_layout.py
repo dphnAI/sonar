@@ -73,8 +73,8 @@ def _make_state_store_layout(spec, *, local_tp_size: int, tp_rank: int) -> tuple
 
 
 def _make_gdn_store_layout(*, local_tp_size: int, tp_rank: int) -> tuple[MambaStoreLayout, torch.Tensor]:
-    from tests.v1.kv_connector.unit.utils import gdn_spec
     from sonar.v1.attention.backends.registry import MambaAttentionBackendEnum
+    from tests.v1.kv_connector.unit.utils import gdn_spec
 
     local_factor = 4 // local_tp_size
     conv_shape = (6 * local_factor, 3)
@@ -91,8 +91,8 @@ def _make_gdn_store_layout(*, local_tp_size: int, tp_rank: int) -> tuple[MambaSt
 
 
 def _make_mamba2_store_layout(*, local_tp_size: int, tp_rank: int) -> tuple[MambaStoreLayout, torch.Tensor]:
-    from tests.v1.kv_connector.unit.utils import mamba2_spec
     from sonar.v1.attention.backends.registry import MambaAttentionBackendEnum
+    from tests.v1.kv_connector.unit.utils import mamba2_spec
 
     local_heads = 4 // local_tp_size
     effective_groups = local_tp_size

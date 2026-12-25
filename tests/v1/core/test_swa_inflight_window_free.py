@@ -52,9 +52,7 @@ def _create_swa_scheduler(async_scheduling: bool):
         block_size=BLOCK_SIZE,
         async_scheduling=async_scheduling,
         kv_cache_layer_config=SlidingWindowManager.layer_config(
-            AttentionSpec(
-                block_size=BLOCK_SIZE, num_kv_heads=1, head_size=1, dtype=torch.float32
-            ),
+            AttentionSpec(block_size=BLOCK_SIZE, num_kv_heads=1, head_size=1, dtype=torch.float32),
             sliding_window=SLIDING_WINDOW,
         ),
     )
@@ -65,9 +63,7 @@ def _create_chunked_scheduler(async_scheduling: bool):
         block_size=BLOCK_SIZE,
         async_scheduling=async_scheduling,
         kv_cache_layer_config=ChunkedLocalAttentionManager.layer_config(
-            AttentionSpec(
-                block_size=BLOCK_SIZE, num_kv_heads=1, head_size=1, dtype=torch.float32
-            ),
+            AttentionSpec(block_size=BLOCK_SIZE, num_kv_heads=1, head_size=1, dtype=torch.float32),
             attention_chunk_size=CHUNK_SIZE,
         ),
     )
@@ -136,9 +132,7 @@ def test_swa_free_immediate_when_sync():
 
 def test_swa_admission_cap_accounts_for_overlapping_batches():
     config = SlidingWindowManager.config(sliding_window=1024)
-    base = SlidingWindowManager.max_admission_blocks(
-        config, 16, max_in_flight_tokens=1024, max_model_len=16384
-    )
+    base = SlidingWindowManager.max_admission_blocks(config, 16, max_in_flight_tokens=1024, max_model_len=16384)
     # (1024 - 1 + 1024) tokens -> 128 blocks, +1 for window misalignment.
     assert base == 129
     overlapped = SlidingWindowManager.max_admission_blocks(
@@ -174,9 +168,7 @@ def test_chunked_local_free_waits_for_in_flight_step():
 
 def test_chunked_local_admission_cap_accounts_for_overlapping_batches():
     config = ChunkedLocalAttentionManager.config(attention_chunk_size=1024)
-    base = ChunkedLocalAttentionManager.max_admission_blocks(
-        config, 16, max_in_flight_tokens=1024, max_model_len=16384
-    )
+    base = ChunkedLocalAttentionManager.max_admission_blocks(config, 16, max_in_flight_tokens=1024, max_model_len=16384)
     # (1024 + 1024) tokens -> 128 blocks.
     assert base == 128
     overlapped = ChunkedLocalAttentionManager.max_admission_blocks(
@@ -192,9 +184,7 @@ def test_connector_finish_frees_on_settled_basis():
         async_scheduling=True,
         use_kv_connector=mock_kv(matched_tokens=0, is_async=False),
         kv_cache_layer_config=SlidingWindowManager.layer_config(
-            AttentionSpec(
-                block_size=BLOCK_SIZE, num_kv_heads=1, head_size=1, dtype=torch.float32
-            ),
+            AttentionSpec(block_size=BLOCK_SIZE, num_kv_heads=1, head_size=1, dtype=torch.float32),
             sliding_window=SLIDING_WINDOW,
         ),
     )

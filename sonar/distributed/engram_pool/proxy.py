@@ -114,13 +114,9 @@ class Owner:
         depth = min(sq_depth, dev.max_qp_wr)
         # Gathers complete here unseen until a send queue fills, so it holds
         # every send queue's WRs.
-        self.data_cq, _ = dev.create_cq(
-            min(dev.max_cqe, len(self.gatherers) * qps_per_peer * depth)
-        )
+        self.data_cq, _ = dev.create_cq(min(dev.max_cqe, len(self.gatherers) * qps_per_peer * depth))
         # Requests complete receives, which wake this process.
-        self.recv_cq, self.recv_channel = dev.create_cq(
-            len(self.gatherers) * RECV_DEPTH, wakeable=True
-        )
+        self.recv_cq, self.recv_channel = dev.create_cq(len(self.gatherers) * RECV_DEPTH, wakeable=True)
         # Per gatherer (this GPU's too, over loopback) QPs for gathers, and per
         # requester one that its requests arrive on.
         self.qps: dict[int, list[int]] = {}
@@ -129,20 +125,13 @@ class Owner:
         self.receivers: dict[int, tuple[int, int]] = {}
         self.by_qpn: dict[int, int] = {}
         for peer in self.gatherers:
-            made = [
-                dev.create_qp(self.data_cq, self.recv_cq, depth, sge_cap, 64)
-                for _ in range(qps_per_peer)
-            ]
+            made = [dev.create_qp(self.data_cq, self.recv_cq, depth, sge_cap, 64) for _ in range(qps_per_peer)]
             self.qps[peer] = [qp for qp, _ in made]
             self.qpns[peer] = [qpn for _, qpn in made]
             self.by_qpn.update((qpn, qp) for qp, qpn in made)
-            qp, notices[peer] = dev.create_qp(
-                self.data_cq, self.recv_cq, 1, 1, 0, RECV_DEPTH
-            )
+            qp, notices[peer] = dev.create_qp(self.data_cq, self.recv_cq, 1, 1, 0, RECV_DEPTH)
             self.receivers[notices[peer]] = (peer, qp)
-        self.loopback = [
-            dev.create_qp(self.data_cq, self.recv_cq, 1) for _ in range(qps_per_peer)
-        ]
+        self.loopback = [dev.create_qp(self.data_cq, self.recv_cq, 1) for _ in range(qps_per_peer)]
         self.data_wc = (verbs.ibv_wc * 64)()
         # Per data QP: free send queue slots, and its posted chains' WRs. A
         # QP's last chain's READ and flag stay queued until its next completion.
@@ -150,9 +139,7 @@ class Owner:
         self.large = dict.fromkeys(self.room, 0)
         # Large chains in flight on all QPs, at most max_large (0: no limit).
         self.large_total, self.max_large = 0, max_large or 1 << 30
-        self.chains: dict[int, collections.deque] = {
-            qp: collections.deque() for qp in self.room
-        }
+        self.chains: dict[int, collections.deque] = {qp: collections.deque() for qp in self.room}
         gid, lid = dev.address()
         return {
             "address": [gid.hex(), lid],
@@ -170,9 +157,7 @@ class Owner:
         for peer, (gid, lid), theirs in peers:
             for qp, remote in zip(self.qps[peer], theirs):
                 dev.connect(qp, remote, (bytes.fromhex(gid), lid))
-        for qp, qpn, (partner, partner_qpn) in zip(
-            self.qps[self.rank], self.qpns[self.rank], self.loopback
-        ):
+        for qp, qpn, (partner, partner_qpn) in zip(self.qps[self.rank], self.qpns[self.rank], self.loopback):
             dev.connect(qp, partner_qpn, dev.address())
             dev.connect(partner, qpn, dev.address())
         self.recv_wr = verbs.ibv_recv_wr()
@@ -182,9 +167,7 @@ class Owner:
             for _ in range(RECV_DEPTH):
                 dev.post_recv(by_peer[peer], self.recv_wr)
         self.box_sizes = box_sizes
-        self.box_starts = [
-            sum(box_sizes[:peer]) * max_tables for peer in range(self.world)
-        ]
+        self.box_starts = [sum(box_sizes[:peer]) * max_tables for peer in range(self.world)]
         boxes = mmap.mmap(-1, sum(box_sizes) * max_tables)
         self.keep.append(boxes)
         self.boxes = ctypes.addressof(ctypes.c_char.from_buffer(boxes))
@@ -261,9 +244,7 @@ class Owner:
         qp = request.next_qp
         if self.room[qp] < request.next_wrs:
             return False
-        return not request.large or (
-            not self.large[qp] and self.large_total < self.max_large
-        )
+        return not request.large or (not self.large[qp] and self.large_total < self.max_large)
 
     def retire(self) -> None:
         """Reap completed chains, returning their send queue room."""

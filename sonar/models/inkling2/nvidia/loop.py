@@ -49,9 +49,7 @@ class Inkling2MessageController(nn.Module):
     is the per-stream reference.
     """
 
-    def __init__(
-        self, down: torch.Tensor, gain: torch.Tensor, forget: torch.Tensor
-    ) -> None:
+    def __init__(self, down: torch.Tensor, gain: torch.Tensor, forget: torch.Tensor) -> None:
         super().__init__()
         self.down_weight = nn.Parameter(down, requires_grad=False)
         self.gain_weight = nn.Parameter(gain, requires_grad=False)
@@ -79,9 +77,7 @@ class Inkling2LoopDecoderLayer(Inkling2DecoderLayer):
         quant_config: Inkling2QuantConfig | None,
         prefix: str,
     ) -> None:
-        super().__init__(
-            config, layer_id, quant_config, prefix, num_passes=config.num_loop_passes
-        )
+        super().__init__(config, layer_id, quant_config, prefix, num_passes=config.num_loop_passes)
         assert config.loop_config is not None
         rank, width = config.loop_config["gate_rank"], config.hidden_size
         streams = len(LOOP_STREAMS)
@@ -180,13 +176,9 @@ class Inkling2LoopModel(Inkling2Model):
 
     def process_weights_after_loading(self) -> None:
         queries = self.middle_cycle_cross_pass_queries.view(-1, 2, self.hidden_size)
-        kv_queries = self.middle_cycle_cross_pass_kv_queries.view(
-            -1, 2, self.hidden_size
-        )
+        kv_queries = self.middle_cycle_cross_pass_kv_queries.view(-1, 2, self.hidden_size)
         # (attn, k, v, mlp) = (queries[0], kv[0], kv[1], queries[1]).
-        stacked = torch.stack(
-            (queries[:, 0], kv_queries[:, 0], kv_queries[:, 1], queries[:, 1]), 1
-        )
+        stacked = torch.stack((queries[:, 0], kv_queries[:, 0], kv_queries[:, 1], queries[:, 1]), 1)
         self.message_queries.copy_(stacked * self.hidden_size**-0.5)
 
     def _make_layer(
@@ -253,14 +245,10 @@ class Inkling2LoopModel(Inkling2Model):
             if layer.is_local:
                 dests = dests.expand(3, -1, -1)
                 norm_weight = norm_weight.expand(3, -1)
-            attn_inputs = layer.blend(
-                slice(0, 3), dests, messages[:3], norm_weight, norm.eps
-            )
+            attn_inputs = layer.blend(slice(0, 3), dests, messages[:3], norm_weight, norm.eps)
         elif inputs is None:
             assert num_blocks == 0
-            attn_inputs = [
-                layer.attn_norm(partial, j) for j in range(layer.num_attn_inputs)
-            ]
+            attn_inputs = [layer.attn_norm(partial, j) for j in range(layer.num_attn_inputs)]
         else:
             attn_inputs = inputs
         attn_partial = layer.attention(positions, attn_inputs, tau, pass_idx=pass_idx)
@@ -291,9 +279,7 @@ class Inkling2LoopModel(Inkling2Model):
         if messages is not None:
             assert isinstance(layer, Inkling2LoopDecoderLayer)
             norm = layer.mlp_norm
-            mlp_in = layer.blend(
-                slice(3, 4), mlp_in, messages[3:], norm.weight, norm.eps
-            )
+            mlp_in = layer.blend(slice(3, 4), mlp_in, messages[3:], norm.weight, norm.eps)
 
         # The MLP short conv also applies the residual update.
         residual = None if first else partial
@@ -338,17 +324,12 @@ class Inkling2LoopModel(Inkling2Model):
         num_tokens, hidden = inputs_embeds.shape
         core = self.loop_core
         num_passes = self.config.num_loop_passes
-        stack = inputs_embeds.new_empty(
-            (self._max_loop_blocks() + 1, num_tokens, hidden)
-        )
+        stack = inputs_embeds.new_empty((self._max_loop_blocks() + 1, num_tokens, hidden))
         stack[0].copy_(inputs_embeds)
         tau = self._log_scaling_tau(positions)
         workspace = self.allreduce_workspace
         plan = [(False, False)] * 2
-        if (
-            workspace is not None
-            and conv_metadata(self.layers[0].conv_state) is not None
-        ):
+        if workspace is not None and conv_metadata(self.layers[0].conv_state) is not None:
             plan = workspace.plan(num_tokens)
         # (layer, pass) visits; the prelude and coda run as pass 0.
         visits = [(i, 0) for i in range(core.start)]

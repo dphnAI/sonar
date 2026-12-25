@@ -31,9 +31,7 @@ from sonar.triton_utils import tl, triton
 try:
     from aiter.ops.triton._triton_kernels.quant.quant import _mxfp4_quant_op
 
-    if not {"SCALING_MODE", "USE_ASM"} <= set(
-        getattr(_mxfp4_quant_op, "arg_names", ())
-    ):
+    if not {"SCALING_MODE", "USE_ASM"} <= set(getattr(_mxfp4_quant_op, "arg_names", ())):
         raise ImportError
 except ImportError:
     _mxfp4_quant_op = None
@@ -117,10 +115,7 @@ def supports_compact_moe(
         and w2_scale.shape == (e, hidden, inter // 32)
         and getattr(w13, "is_shuffled", False)
         and getattr(w2, "is_shuffled", False)
-        and all(
-            t.element_size() == 1 and t.is_contiguous()
-            for t in (w13, w2, w13_scale, w2_scale)
-        )
+        and all(t.element_size() == 1 and t.is_contiguous() for t in (w13, w2, w13_scale, w2_scale))
     )
 
 
@@ -177,9 +172,7 @@ def _route_quant_kernel(
             base = first * BM
             c = tl.arange(0, PER_E * BM)
             # Padding and routes write disjoint slots of the expert's blocks.
-            tl.store(
-                sorted_ptr + base + c, M * TOPK, mask=(c < blocks * BM) & (c >= count)
-            )
+            tl.store(sorted_ptr + base + c, M * TOPK, mask=(c < blocks * BM) & (c >= count))
             tl.store(sorted_ptr + base + rank, s, mask=hit)
     else:
         chunks: tl.constexpr = D // DC
@@ -224,9 +217,7 @@ def _s_offset(n, c, SC: tl.constexpr):
     2 ((n % 32) // 16)]`."""
     n2, c2 = n[:, None], c[None, :]
     return (
-        ((((n2 // 32) * (SC // 8) + c2 // 8) * 4 + c2 % 4) * 16 + n2 % 16) * 4
-        + ((c2 % 8) // 4) * 2
-        + (n2 % 32) // 16
+        ((((n2 // 32) * (SC // 8) + c2 // 8) * 4 + c2 % 4) * 16 + n2 % 16) * 4 + ((c2 % 8) // 4) * 2 + (n2 % 32) // 16
     )
 
 
@@ -317,18 +308,14 @@ def _expert_kernel(
             w_s = tl.load(ws_e + _s_offset(n, tile * (BK // 32) + ks, K // 32))
             acc = tl.dot_scaled(a, a_s, "e2m1", w, w_s, "e2m1", acc)
             if GATE_UP:
-                wu = _load_w(
-                    w_e, n_tile * BN + N, tile * (BK // 2), K // 2, BN, BK // 2
-                )
+                wu = _load_w(w_e, n_tile * BN + N, tile * (BK // 2), K // 2, BN, BK // 2)
                 wu_s = tl.load(ws_e + _s_offset(n + N, tile * (BK // 32) + ks, K // 32))
                 up = tl.dot_scaled(a, a_s, "e2m1", wu, wu_s, "e2m1", up)
         if GATE_UP:
             q, q_s = _silu_mul_quant(acc, up, BM, BN)
             pn = n_tile * (BN // 2) + tl.arange(0, BN // 2)
             sn = n_tile * (BN // 32) + tl.arange(0, BN // 32)
-            tl.store(
-                out_ptr + slot[:, None] * (N // 2) + pn[None, :], q, mask=valid[:, None]
-            )
+            tl.store(out_ptr + slot[:, None] * (N // 2) + pn[None, :], q, mask=valid[:, None])
             tl.store(
                 os_ptr + slot[:, None] * (N // 32) + sn[None, :],
                 q_s,

@@ -71,9 +71,7 @@ def headwise_sigmoid_gate(
         or out.device != attention.device
         or not out.is_contiguous()
     ):
-        raise ValueError(
-            "Gate output must be contiguous and match attention shape/dtype/device"
-        )
+        raise ValueError("Gate output must be contiguous and match attention shape/dtype/device")
     # Reuse attention's contiguous view to avoid another allocation and copy.
     # Each element is read before its store; other overlapping views are unsupported.
     output = attention.new_empty(attention.shape) if out is None else out

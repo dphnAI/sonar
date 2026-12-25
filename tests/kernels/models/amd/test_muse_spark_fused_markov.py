@@ -29,9 +29,7 @@ import torch
 
 from sonar.platforms import current_platform
 
-pytestmark = pytest.mark.skipif(
-    not current_platform.is_rocm(), reason="the fused launch is for ROCm"
-)
+pytestmark = pytest.mark.skipif(not current_platform.is_rocm(), reason="the fused launch is for ROCm")
 
 VOCAB, RANK, N_SPEC, MAX_REQS = 202048, 512, 7, 16
 NUM_REQS = [1, 2, 3, 4, 5, 8, 16]
@@ -125,14 +123,10 @@ def _speculator(temp, seed, greedy=False, fp64=False, exact=False):
     s.draft_logits = None
     s._d2t_scatter_index = None
     if not greedy:
-        s.draft_logits = DraftLogitsCache(
-            MAX_REQS, N_SPEC, VOCAB, dtype=bf16, fill=0.0, device=dev
-        )
+        s.draft_logits = DraftLogitsCache(MAX_REQS, N_SPEC, VOCAB, dtype=bf16, fill=0.0, device=dev)
         # The server's d2t scatter (d2t = 0) into the cache's dtype.
         s._d2t_scatter_index = torch.arange(VOCAB, device=dev)
-        s._draft_scatter_buf = torch.full(
-            (MAX_REQS, VOCAB), float("-inf"), dtype=bf16, device=dev
-        )
+        s._draft_scatter_buf = torch.full((MAX_REQS, VOCAB), float("-inf"), dtype=bf16, device=dev)
     s.temperature = torch.full((MAX_REQS,), temp, dtype=torch.float32, device=dev)
     s.seeds = torch.randint(0, 2**62, (MAX_REQS,), generator=g, device=dev)
     s._step_cols = torch.arange(N_SPEC, dtype=torch.int32, device=dev)
@@ -144,9 +138,7 @@ def _speculator(temp, seed, greedy=False, fp64=False, exact=False):
     ctx = torch.randint(7, 1 << 18, (MAX_REQS,), generator=g, device=dev)
     steps = torch.arange(N_SPEC, device=dev)
     s.sample_pos = (ctx[:, None] + 1 + steps[None, :]).flatten()
-    s.input_buffers = SimpleNamespace(
-        input_ids=torch.randint(0, VOCAB, (MAX_REQS * N_SPEC,), generator=g, device=dev)
-    )
+    s.input_buffers = SimpleNamespace(input_ids=torch.randint(0, VOCAB, (MAX_REQS * N_SPEC,), generator=g, device=dev))
     s._anchor_idx = torch.arange(MAX_REQS, dtype=torch.int64, device=dev) * N_SPEC
     s.draft_tokens = torch.zeros(MAX_REQS, N_SPEC, dtype=torch.int64, device=dev)
     return s
@@ -192,8 +184,7 @@ def test_fused_markov_matches_sonar_loop(num_reqs, temp, fp64):
     tok_diff = ref_tok[:num_reqs] != got_tok[:num_reqs]
     unexplained = (tok_diff & (step_diff == 0)).nonzero().tolist()
     assert not unexplained, (
-        f"draft tokens differ at (request, round) {unexplained}, "
-        "while every cached logit of that round is equal"
+        f"draft tokens differ at (request, round) {unexplained}, while every cached logit of that round is equal"
     )
 
     # Each fused token must be exactly the token that vLLM's sampler draws
@@ -204,9 +195,7 @@ def test_fused_markov_matches_sonar_loop(num_reqs, temp, fp64):
     idx_map = s.sample_idx_mapping[: num_reqs * N_SPEC].view(num_reqs, N_SPEC)
     pos = s.sample_pos[: num_reqs * N_SPEC].view(num_reqs, N_SPEC)
     for k in range(N_SPEC):
-        drawn = DSparkSpeculator._sample_logits(
-            s, gc[:, k], idx_map[:, k], pos[:, k], k
-        )
+        drawn = DSparkSpeculator._sample_logits(s, gc[:, k], idx_map[:, k], pos[:, k], k)
         fused = got_tok[:num_reqs, k]
         assert torch.equal(drawn, fused), (
             f"round {k}: the fused launch drew {fused.tolist()}, "
@@ -231,8 +220,7 @@ def test_fused_markov_greedy_drafts(num_reqs):
     s = _speculator(0.0, seed=20 + num_reqs, greedy=True)
     ref_tok, got_tok, _, _ = _run_both(s, num_reqs)
     assert torch.equal(ref_tok, got_tok), (
-        f"greedy drafts: vLLM {ref_tok[:num_reqs].tolist()}, "
-        f"fused {got_tok[:num_reqs].tolist()}"
+        f"greedy drafts: vLLM {ref_tok[:num_reqs].tolist()}, fused {got_tok[:num_reqs].tolist()}"
     )
 
 

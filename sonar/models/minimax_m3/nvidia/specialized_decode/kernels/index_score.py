@@ -74,9 +74,7 @@ class StockIndexScoreStage:
         self.max_decode_query_len = int(max_decode_query_len)
         self.max_rows = int(max_rows)
         self._fn: Any = None
-        self._kernels: dict[
-            int, Any
-        ] = {}  # split_k -> compiled kernel (not upstream's 256)
+        self._kernels: dict[int, Any] = {}  # split_k -> compiled kernel (not upstream's 256)
 
     def build(self):
         from sonar.models.minimax_m3.nvidia.ops.index_decode_score import (
@@ -92,9 +90,7 @@ class StockIndexScoreStage:
         )
 
         # Compile every split the row counts use now, not inside a capture.
-        for sk in {split_k_for(r) for r in range(1, self.max_rows + 1)} - {
-            UPSTREAM_SPLIT_K
-        }:
+        for sk in {split_k_for(r) for r in range(1, self.max_rows + 1)} - {UPSTREAM_SPLIT_K}:
             self._kernels[sk] = IndexDecodeScoreKernel.compile(
                 _TORCH_TO_CUTE_DTYPE[torch.float8_e4m3fn],
                 self.num_index_heads,
@@ -126,10 +122,7 @@ class StockIndexScoreStage:
         if index_cache.dtype != torch.float8_e4m3fn:
             index_cache = index_cache.view(torch.float8_e4m3fn)
         if index_cache.dim() != 3 or index_cache.shape[1] != PAGE:
-            raise ValueError(
-                "index_score: index cache [pages, 128, D] expected, got "
-                f"{tuple(index_cache.shape)}"
-            )
+            raise ValueError(f"index_score: index cache [pages, 128, D] expected, got {tuple(index_cache.shape)}")
         kernel = self._kernels.get(split_k_for(idx_q.shape[0]))
         if kernel is not None:
             if idx_q.shape[0] != block_table.shape[0] * int(decode_query_len):

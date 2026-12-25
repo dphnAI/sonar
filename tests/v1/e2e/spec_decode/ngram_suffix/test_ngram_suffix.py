@@ -150,9 +150,7 @@ def test_ngram_verification_applies_logit_bias_and_min_p(
 
         def generate(prompts: list[str], params: SamplingParams):
             def num_accepted() -> float:
-                return get_spec_decode_metric_value(
-                    llm.get_metrics(), "sonar:spec_decode_num_accepted_tokens"
-                )
+                return get_spec_decode_metric_value(llm.get_metrics(), "sonar:spec_decode_num_accepted_tokens")
 
             before = num_accepted()
             outputs = llm.generate(prompts, params)
@@ -162,17 +160,14 @@ def test_ngram_verification_applies_logit_bias_and_min_p(
         greedy = {"temperature": 0, "max_tokens": 64}
         [unbiased], _ = generate([copy_prompt], SamplingParams(**greedy))
         assert fox in unbiased.token_ids, unbiased.text
-        [banned], accepted = generate(
-            [copy_prompt], SamplingParams(**greedy, logit_bias={fox: -100})
-        )
+        [banned], accepted = generate([copy_prompt], SamplingParams(**greedy, logit_bias={fox: -100}))
         assert accepted > 0
         assert fox not in banned.token_ids, banned.text
 
         def num_below_min_p(outputs) -> int:
             # At temperature 1, min_p keeps x iff lp(x) >= max lp + log(min_p).
             return sum(
-                lps[token].logprob
-                < max(lp.logprob for lp in lps.values()) + math.log(min_p) - 1e-3
+                lps[token].logprob < max(lp.logprob for lp in lps.values()) + math.log(min_p) - 1e-3
                 for output in outputs
                 for token, lps in zip(output.token_ids, output.logprobs)
             )
@@ -185,9 +180,7 @@ def test_ngram_verification_applies_logit_bias_and_min_p(
             "seed": 0,
             "logprobs": 1,
         }
-        filtered, accepted = generate(
-            prompts, SamplingParams(**stochastic, min_p=min_p)
-        )
+        filtered, accepted = generate(prompts, SamplingParams(**stochastic, min_p=min_p))
         assert accepted > 0
         num_filtered_below = num_below_min_p(filtered)
         assert num_filtered_below == 0

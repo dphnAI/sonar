@@ -48,9 +48,7 @@ class HipOctave:
             self._geometry_only,
         )
 
-    def window_store(
-        self, key, value, slots, positions, wtab, wtags, wlocks, stab, stags, slocks
-    ):
+    def window_store(self, key, value, slots, positions, wtab, wtags, wlocks, stab, stags, slocks):
         """Keep exact K/V for selected recent and leading QSA positions.
 
         Direct-mapped tables use physical-slot tags. Collisions evict complete

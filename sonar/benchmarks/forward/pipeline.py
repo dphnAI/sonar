@@ -51,9 +51,7 @@ class ForwardPipelineExecutor(ExecutorWithExternalLauncher):
     ) -> list[Any]:
         """Return every worker's result in world-rank order on every process."""
         if non_block or single_value:
-            raise NotImplementedError(
-                "ForwardPipelineExecutor requires synchronous, all-worker RPC results."
-            )
+            raise NotImplementedError("ForwardPipelineExecutor requires synchronous, all-worker RPC results.")
         (local_result,) = super().collective_rpc(method, timeout, args, kwargs)
         world = get_world_group()
         results: list[Any] = [None] * world.world_size

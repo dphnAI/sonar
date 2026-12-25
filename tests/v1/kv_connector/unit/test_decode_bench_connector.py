@@ -9,11 +9,6 @@ with dummy values for decode performance benchmarking.
 import pytest
 import torch
 
-from tests.v1.kv_connector.unit.offloading_connector.utils import (
-    circular_buffer_layer,
-    make_kv_cache_group,
-    sliding_window_layer,
-)
 from sonar import SamplingParams
 from sonar.distributed.kv_transfer.kv_connector.factory import KVConnectorFactory
 from sonar.distributed.kv_transfer.kv_connector.v1 import KVConnectorRole
@@ -45,6 +40,11 @@ from sonar.v1.kv_cache_interface import (
     MambaSpec,
 )
 from sonar.v1.request import Request
+from tests.v1.kv_connector.unit.offloading_connector.utils import (
+    circular_buffer_layer,
+    make_kv_cache_group,
+    sliding_window_layer,
+)
 
 from .utils import (
     EOS_TOKEN_ID,

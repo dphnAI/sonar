@@ -10,8 +10,8 @@ import pytest_asyncio
 import requests
 from PIL import Image
 
-from tests.utils import RemoteOpenAIServer
 from sonar.multimodal.utils import encode_image_base64
+from tests.utils import RemoteOpenAIServer
 
 MODEL_NAME = "Qwen/Qwen2.5-VL-3B-Instruct"
 

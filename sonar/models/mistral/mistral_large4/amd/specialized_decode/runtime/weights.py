@@ -76,9 +76,7 @@ KINDS = {
 
 def moe_kinds(layers) -> list[str]:
     """Kernel variant per MoE layer (1..); raises when the layer mix is unsupported."""
-    if layers[0].self_attn.spec.is_moe or not all(
-        lyr.self_attn.spec.is_moe for lyr in layers[1:]
-    ):
+    if layers[0].self_attn.spec.is_moe or not all(lyr.self_attn.spec.is_moe for lyr in layers[1:]):
         raise MonoUnsupported("layer mix: expected one dense layer, then MoE layers")
     kinds = [layer_kind(lyr.self_attn.spec) for lyr in layers[1:]]
     last_indexer = None
@@ -155,9 +153,7 @@ def _shared_expert_mxfp4(mlp) -> dict[str, torch.Tensor]:
     ug, s_ug = mx(mlp.gate_up_proj)  # rows [gate; up], as w13
     dn, s_dn = mx(mlp.down_proj)
     fp4 = torch.float4_e2m1fn_x2
-    w13, w2 = rocm_aiter_ops.shuffle_weights(
-        ug[None].contiguous().view(fp4), dn[None].contiguous().view(fp4)
-    )
+    w13, w2 = rocm_aiter_ops.shuffle_weights(ug[None].contiguous().view(fp4), dn[None].contiguous().view(fp4))
     out = {
         "w_ug_sh": w13.view(torch.uint8).contiguous(),
         "w_dn_sh": w2.view(torch.uint8).contiguous(),
@@ -218,11 +214,7 @@ def build_moe_layer(layer, variant: KernelVariant, rank: int, npes: int) -> MoeL
     nh, nope, pe, kvl, vd = C.local_heads, C.nope_dim, C.pe_dim, C.kv_lora, C.v_dim
     hidden = C.hidden
     dev = layer.input_layernorm.weight.device
-    if (
-        attn.num_local_heads != nh
-        or attn.qk_nope_head_dim != nope
-        or attn.v_head_dim != vd
-    ):
+    if attn.num_local_heads != nh or attn.qk_nope_head_dim != nope or attn.v_head_dim != vd:
         raise MonoUnsupported(f"layer {spec.layer_idx}: attention geometry")
 
     t: dict[str, torch.Tensor] = {}

@@ -39,9 +39,7 @@ def test_preshuffled_weight_view_restores_n_with_times_16(n, k_half):
     for name in ("w13_weight", "w2_weight"):
         storage = torch.randint(0, 256, (num_experts, n, k_half), dtype=torch.uint8)
         # The oracle hands over [E, K/2, N] views of [E, N, K/2] storage.
-        layer.register_parameter(
-            name, torch.nn.Parameter(storage.transpose(1, 2), requires_grad=False)
-        )
+        layer.register_parameter(name, torch.nn.Parameter(storage.transpose(1, 2), requires_grad=False))
     originals = {name: getattr(layer, name).data.clone() for name in ("w13_weight",)}
 
     experts = AiterW4A4ExpertsMonolithic.__new__(AiterW4A4ExpertsMonolithic)
@@ -62,9 +60,7 @@ def test_preshuffled_weight_view_restores_n_with_times_16(n, k_half):
 
 def test_unshuffled_weights_are_left_alone():
     layer = torch.nn.Module()
-    w = torch.nn.Parameter(
-        torch.zeros(1, 32, 16, dtype=torch.uint8), requires_grad=False
-    )
+    w = torch.nn.Parameter(torch.zeros(1, 32, 16, dtype=torch.uint8), requires_grad=False)
     layer.register_parameter("w13_weight", w)
     experts = AiterW4A4ExpertsMonolithic.__new__(AiterW4A4ExpertsMonolithic)
     experts.preshuffle_weights = False

@@ -1699,9 +1699,7 @@ def test_flashkda_checkpoint_correctness(state_dtype: torch.dtype, tolerance: fl
 
 
 def _kda_gate(raw_g, A_log, g_bias, lower_bound):
-    return lower_bound * torch.sigmoid(
-        A_log.exp()[None, None, :, None] * (raw_g.float() + g_bias[None, None])
-    )
+    return lower_bound * torch.sigmoid(A_log.exp()[None, None, :, None] * (raw_g.float() + g_bias[None, None]))
 
 
 def _fla_chunk_kda(*, raw_g, raw_beta, A_log, g_bias, lower_bound, **kwargs):
@@ -1739,9 +1737,7 @@ def test_triton_kda_checkpoint_correctness(state_dtype: torch.dtype, impl: str):
     cu_seqlens_list = [0, 200, 330, 400, 600]
     offsets = [128, 64, 0, 192]
     T, N = cu_seqlens_list[-1], len(offsets)
-    q, k, v, raw_g = [
-        torch.randn(1, T, H, D, dtype=torch.bfloat16, device=DEVICE) for _ in range(4)
-    ]
+    q, k, v, raw_g = [torch.randn(1, T, H, D, dtype=torch.bfloat16, device=DEVICE) for _ in range(4)]
     raw_beta = torch.randn(1, T, H, dtype=torch.bfloat16, device=DEVICE)
     A_log = torch.randn(H, dtype=torch.float32, device=DEVICE) * 0.5
     dt_bias = torch.randn(H, D, dtype=torch.float32, device=DEVICE) * 0.1
@@ -1766,9 +1762,7 @@ def test_triton_kda_checkpoint_correctness(state_dtype: torch.dtype, impl: str):
         )
 
     out, final_state = run()
-    checkpoint_state = torch.full(
-        (N, H, D, D), float("nan"), dtype=state_dtype, device=DEVICE
-    )
+    checkpoint_state = torch.full((N, H, D, D), float("nan"), dtype=state_dtype, device=DEVICE)
     checkpoint_out, checkpoint_final_state = run(
         checkpoint_state=checkpoint_state,
         checkpoint_offsets=torch.tensor(offsets, dtype=torch.int32, device=DEVICE),
@@ -1815,9 +1809,7 @@ def test_flashinfer_kda_checkpoint_correctness():
     offsets = [0, 96, 0, 128]
     cu_seqlens_list = [0, 1, 201, 251, 511]
     T, N = cu_seqlens_list[-1], len(offsets)
-    q, k, v, raw_g = [
-        torch.randn(1, T, H, D, dtype=torch.bfloat16, device=DEVICE) for _ in range(4)
-    ]
+    q, k, v, raw_g = [torch.randn(1, T, H, D, dtype=torch.bfloat16, device=DEVICE) for _ in range(4)]
     raw_beta = torch.randn(1, T, H, dtype=torch.bfloat16, device=DEVICE)
     A_log = torch.randn(H, dtype=torch.float32, device=DEVICE) * 0.5
     dt_bias = torch.randn(H, D, dtype=torch.float32, device=DEVICE) * 0.1
@@ -1844,9 +1836,7 @@ def test_flashinfer_kda_checkpoint_correctness():
         )
 
     out, final_state = run()
-    state_indices = torch.tensor(
-        [NULL_BLOCK_ID, 1, NULL_BLOCK_ID, 2], dtype=torch.int32, device=DEVICE
-    )
+    state_indices = torch.tensor([NULL_BLOCK_ID, 1, NULL_BLOCK_ID, 2], dtype=torch.int32, device=DEVICE)
     checkpoint = MambaPrefillCheckpointMetadata(
         torch.tensor(offsets, dtype=torch.int32, device=DEVICE),
         state_indices,
@@ -1854,9 +1844,7 @@ def test_flashinfer_kda_checkpoint_correctness():
         query_lens=query_lens,
     )
     plan = build_flashinfer_kda_checkpoint_plan(checkpoint, torch.device(DEVICE))
-    state_checkpoints = torch.full(
-        (plan.num_checkpoints, H, D, D), float("nan"), dtype=state_dtype, device=DEVICE
-    )
+    state_checkpoints = torch.full((plan.num_checkpoints, H, D, D), float("nan"), dtype=state_dtype, device=DEVICE)
     ckpt_out, ckpt_final_state = run(
         state_checkpoints=state_checkpoints,
         checkpoint_cu_starts=plan.cu_starts,
@@ -1891,9 +1879,7 @@ def test_flashinfer_kda_checkpoint_correctness():
             continue
         start = cu_seqlens_list[i]
         slot = int(state_indices[i])
-        torch.testing.assert_close(
-            conv_state[slot], q[0, start + offset - 3 : start + offset].flatten(1).T
-        )
+        torch.testing.assert_close(conv_state[slot], q[0, start + offset - 3 : start + offset].flatten(1).T)
         tokens = slice(start, start + offset)
         _, expected = naive_recurrent_kda(
             q_norm[:, tokens],

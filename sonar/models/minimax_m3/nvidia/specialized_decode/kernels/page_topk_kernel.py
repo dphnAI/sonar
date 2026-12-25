@@ -172,9 +172,7 @@ def shfl_up(v, off, *, loc=None, ip=None):
 
 @dsl_user_op
 def popc(v, *, loc=None, ip=None):
-    return cutlass.Int32(
-        _asm(_i32(), [cutlass.Int32(v)], "popc.b32 $0, $1;", "=r,r", False, loc, ip)
-    )
+    return cutlass.Int32(_asm(_i32(), [cutlass.Int32(v)], "popc.b32 $0, $1;", "=r,r", False, loc, ip))
 
 
 @dsl_user_op
@@ -186,9 +184,7 @@ def ctz(v, *, loc=None, ip=None):
 
 @dsl_user_op
 def lanemask_lt(*, loc=None, ip=None):
-    return cutlass.Int32(
-        _asm(_i32(), [], "mov.u32 $0, %lanemask_lt;", "=r", False, loc, ip)
-    )
+    return cutlass.Int32(_asm(_i32(), [], "mov.u32 $0, %lanemask_lt;", "=r", False, loc, ip))
 
 
 @dsl_user_op
@@ -207,17 +203,13 @@ def pack64(hi, lo, *, loc=None, ip=None):
 
 @dsl_user_op
 def lo32(v, *, loc=None, ip=None):
-    return cutlass.Int32(
-        _asm(_i32(), [cutlass.Int64(v)], "cvt.u32.u64 $0, $1;", "=r,l", False, loc, ip)
-    )
+    return cutlass.Int32(_asm(_i32(), [cutlass.Int64(v)], "cvt.u32.u64 $0, $1;", "=r,l", False, loc, ip))
 
 
 @dsl_user_op
 def smem_addr(arr, idx, *, loc=None, ip=None):
     """shared::cta address of int32 element `idx` of `arr`."""
-    return cutlass.Int32(arr.data_ptr().toint(loc=loc, ip=ip)) + cutlass.Int32(
-        idx
-    ) * cutlass.Int32(4)
+    return cutlass.Int32(arr.data_ptr().toint(loc=loc, ip=ip)) + cutlass.Int32(idx) * cutlass.Int32(4)
 
 
 # ------------------------------------------------------------------------------------------------ helpers
@@ -247,9 +239,7 @@ def _gt_u64(a, b):
 
 def okey(raw):
     """Order-preserving uint32 key of the fp32 bits."""
-    return cutlass.select_(
-        raw < cutlass.Int32(0), ~raw, raw | cutlass.Int32(-2147483648)
-    )
+    return cutlass.select_(raw < cutlass.Int32(0), ~raw, raw | cutlass.Int32(-2147483648))
 
 
 def _ld(arr, idx):
@@ -270,23 +260,13 @@ class Smem:
 
     def __init__(self):
         sp = cutlass.AddressSpace.smem
-        self.spid = cutlass.Array(
-            cutlass.Int32, MAX_CAP, space=sp, alignment=16
-        )  # main-KV page rows (single rows)
-        self.pk = cutlass.Array(
-            cutlass.Int64, MAX_PART, space=sp, alignment=16
-        )  # pool / merge: key << 32 | ~page
-        self.hist = cutlass.Array(
-            cutlass.Int32, 256 + 4, space=sp, alignment=16
-        )  # radix; [256..259] ctl
+        self.spid = cutlass.Array(cutlass.Int32, MAX_CAP, space=sp, alignment=16)  # main-KV page rows (single rows)
+        self.pk = cutlass.Array(cutlass.Int64, MAX_PART, space=sp, alignment=16)  # pool / merge: key << 32 | ~page
+        self.hist = cutlass.Array(cutlass.Int32, 256 + 4, space=sp, alignment=16)  # radix; [256..259] ctl
         self.ckey = cutlass.Array(cutlass.Int32, 32, space=sp, alignment=16)
         self.cpg = cutlass.Array(cutlass.Int32, 32, space=sp, alignment=16)
-        self.ws = cutlass.Array(
-            cutlass.Int32, 32, space=sp, alignment=16
-        )  # per-warp witness
-        self.wsel = cutlass.Array(
-            cutlass.Int32, TOPK, space=sp, alignment=16
-        )  # winners' pages (any order)
+        self.ws = cutlass.Array(cutlass.Int32, 32, space=sp, alignment=16)  # per-warp witness
+        self.wsel = cutlass.Array(cutlass.Int32, TOPK, space=sp, alignment=16)  # winners' pages (any order)
         self.cnt = cutlass.Array(cutlass.Int32, 4, space=sp, alignment=16)
 
 
@@ -294,9 +274,7 @@ class Smem:
 def _diag(diag: cutlass.Int64, has_diag: cutlass.Constexpr, slot, pred):
     if cutlass.const_expr(has_diag):
         if pred:
-            red_add_global(
-                diag + cutlass.Int64(slot) * cutlass.Int64(4), cutlass.Int32(1)
-            )
+            red_add_global(diag + cutlass.Int64(slot) * cutlass.Int64(4), cutlass.Int32(1))
 
 
 @cute.jit
@@ -332,9 +310,7 @@ def _store_partial(s, need, srw: cutlass.Int64, c0, part: cutlass.Int64, lane):
     e = cutlass.Int64(0)
     if lane < need:
         pg = _ld(s.wsel, _min(lane, cutlass.Int32(TOPK - 1)))
-        key = okey(
-            ldcg_u32(srw + cutlass.Int64(pg) * cutlass.Int64(4), cutlass.Int32(1))
-        )
+        key = okey(ldcg_u32(srw + cutlass.Int64(pg) * cutlass.Int64(4), cutlass.Int32(1)))
         e = pack64(key, ~(c0 + pg))
     if lane < TOPK:
         st_u64(part + cutlass.Int64(lane) * cutlass.Int64(8), e)
@@ -359,19 +335,14 @@ def _radix_select(k, incm, need, s, tid, kpt: cutlass.Constexpr):
         cute.arch.sync_threads()
         first = npass == cutlass.Int32(0)
         for j in cutlass.range_constexpr(kpt):
-            if (_bit(incm, j) != cutlass.Int32(0)) & (
-                first | (shr_u32(k[j], sh + cutlass.Int32(8)) == prefix)
-            ):
+            if (_bit(incm, j) != cutlass.Int32(0)) & (first | (shr_u32(k[j], sh + cutlass.Int32(8)) == prefix)):
                 atom_add_shared(
                     smem_addr(s.hist, shr_u32(k[j], sh) & cutlass.Int32(255)),
                     cutlass.Int32(1),
                 )
         cute.arch.sync_threads()
         if warp == 0:
-            c = [
-                _ld(s.hist, cutlass.Int32(255 - j) - cutlass.Int32(8) * lane)
-                for j in range(8)
-            ]
+            c = [_ld(s.hist, cutlass.Int32(255 - j) - cutlass.Int32(8) * lane) for j in range(8)]
             tot = cutlass.Int32(0)
             for j in cutlass.range_constexpr(8):
                 tot = tot + c[j]
@@ -386,9 +357,7 @@ def _radix_select(k, incm, need, s, tid, kpt: cutlass.Constexpr):
                 inb = cutlass.Int32(0)
                 for j in cutlass.range_constexpr(8):
                     hit = (bin_ < cutlass.Int32(0)) & (a + c[j] >= krem)
-                    bin_ = _sel(
-                        hit, cutlass.Int32(255 - j) - cutlass.Int32(8) * lane, bin_
-                    )
+                    bin_ = _sel(hit, cutlass.Int32(255 - j) - cutlass.Int32(8) * lane, bin_)
                     above = _sel(hit, a, above)
                     inb = _sel(hit, c[j], inb)
                     a = a + c[j]
@@ -507,9 +476,7 @@ def _select_body(
         p = tid + cutlass.Int32(NT * j)
         k[j] = okey(k[j])
         v = (p < cap) & (p >= init) & (p < fend)  # non-forced, selectable
-        incm = incm | _sel(
-            v, cutlass.Int32(-2147483648 if j == 31 else 1 << j), cutlass.Int32(0)
-        )
+        incm = incm | _sel(v, cutlass.Int32(-2147483648 if j == 31 else 1 << j), cutlass.Int32(0))
         lm = _sel(v & _gt_u32(k[j], lm), k[j], lm)
     # per-warp top-R lane maxima (one lane removed per round): S = R-th largest
     cur = lm
@@ -559,9 +526,7 @@ def _select_body(
             r1 = cutlass.Int32(0)
             if n <= cutlass.Int32(32):
                 for t in cutlass.range_constexpr(32):
-                    r0 = r0 + _sel(
-                        _gt_u64(_ld(s.pk, t), e0), cutlass.Int32(1), cutlass.Int32(0)
-                    )
+                    r0 = r0 + _sel(_gt_u64(_ld(s.pk, t), e0), cutlass.Int32(1), cutlass.Int32(0))
             else:
                 for t in cutlass.range_constexpr(POOL):
                     x = _ld(s.pk, t)
@@ -592,9 +557,7 @@ def _select_body(
                 lane == 0,
             )
     else:
-        _radix_select(
-            k, incm, need, s, tid, kpt
-        )  # exact fallback on the register keys (no reload)
+        _radix_select(k, incm, need, s, tid, kpt)  # exact fallback on the register keys (no reload)
         if warp == 0:
             if cutlass.const_expr(part_mode):
                 _store_partial(s, need, srw, c0, part, lane)
@@ -613,9 +576,7 @@ def _stage_rows(s, prw: cutlass.Int64, cap, tid):
         v = [
             ldcg_u32(
                 prw + cutlass.Int64(b + cutlass.Int32(NT * i)) * cutlass.Int64(4),
-                _sel(
-                    b + cutlass.Int32(NT * i) < cap, cutlass.Int32(1), cutlass.Int32(0)
-                ),
+                _sel(b + cutlass.Int32(NT * i) < cap, cutlass.Int32(1), cutlass.Int32(0)),
             )
             for i in range(SPID_BATCH)
         ]
@@ -625,9 +586,7 @@ def _stage_rows(s, prw: cutlass.Int64, cap, tid):
 
 
 @cute.jit
-def _single_tiers(
-    s, srw, orw, cap, init, fend, flo, need, tid, diag, has_diag: cutlass.Constexpr
-):
+def _single_tiers(s, srw, orw, cap, init, fend, flo, need, tid, diag, has_diag: cutlass.Constexpr):
     """The one-CTA select: 6, 16 or 32 keys per thread."""
     if cap <= cutlass.Int32(NT * 6):
         _select_body(
@@ -703,19 +662,13 @@ def select_kernel(
     split = cutlass.Int32(split)
     hh = row % H
     tt = row // H
-    srw = sc + (cutlass.Int64(tt) * sc_st + cutlass.Int64(hh) * sc_sh) * cutlass.Int64(
-        4
-    )
+    srw = sc + (cutlass.Int64(tt) * sc_st + cutlass.Int64(hh) * sc_sh) * cutlass.Int64(4)
     prw = pt + cutlass.Int64(tt) * pt_s0 * cutlass.Int64(4)
-    orw = out + (
-        cutlass.Int64(hh) * out_sh + cutlass.Int64(tt) * out_st
-    ) * cutlass.Int64(4)
+    orw = out + (cutlass.Int64(hh) * out_sh + cutlass.Int64(tt) * out_st) * cutlass.Int64(4)
     warp = tid >> 5
     lane = tid & 31
     # ---- pre-wait: n_valid and page rows are front outputs ----
-    nvv = _min(
-        ldcg_u32(nv + cutlass.Int64(tt) * cutlass.Int64(4), cutlass.Int32(1)), num_cols
-    )
+    nvv = _min(ldcg_u32(nv + cutlass.Int64(tt) * cutlass.Int64(4), cutlass.Int32(1)), num_cols)
     if nvv <= cutlass.Int32(TOPK):
         if split == cutlass.Int32(0):
             if tid < cutlass.Int32(TOPK):
@@ -744,13 +697,9 @@ def select_kernel(
                 cutlass.Int32(1),
                 (cap + chunk - cutlass.Int32(1)) // chunk,
             )
-        if (
-            split < nsplit
-        ):  # else: no work for this chunk slot (exits before the wait; counts as a trigger)
+        if split < nsplit:  # else: no work for this chunk slot (exits before the wait; counts as a trigger)
             if cutlass.const_expr(split_mode):
-                if (nsplit == cutlass.Int32(1)) & (
-                    need > cutlass.Int32(0)
-                ):  # then cap <= single_max
+                if (nsplit == cutlass.Int32(1)) & (need > cutlass.Int32(0)):  # then cap <= single_max
                     _stage_rows(s, prw, cap, tid)
             else:
                 _stage_rows(s, prw, cap, tid)
@@ -778,9 +727,7 @@ def select_kernel(
                                 cutlass.Int32(1),
                             ),
                         )
-                    elif (tid >= cutlass.Int32(TOPK) - fhi) & (
-                        tid < cutlass.Int32(TOPK)
-                    ):
+                    elif (tid >= cutlass.Int32(TOPK) - fhi) & (tid < cutlass.Int32(TOPK)):
                         src = cap - (cutlass.Int32(TOPK) - tid)
                         st_s32(
                             orw + cutlass.Int64(tid) * cutlass.Int64(4),
@@ -792,23 +739,17 @@ def select_kernel(
                 if tid == cutlass.Int32(0):
                     _st(s.cnt, cutlass.Int32(0), idx=0)
                 if tid < cutlass.Int32(POOL):
-                    _st(
-                        s.pk, cutlass.Int64(0), idx=tid
-                    )  # V4 ranks over a fixed, zero-padded pool
+                    _st(s.pk, cutlass.Int64(0), idx=tid)  # V4 ranks over a fixed, zero-padded pool
                 if tid < cutlass.Int32(TOPK):
                     _st(s.wsel, cutlass.Int32(INT_MAX), idx=tid)
                 cute.arch.sync_threads()
                 pdl_wait()
                 pdl_trigger()
                 if cutlass.const_expr(not split_mode):
-                    _single_tiers(
-                        s, srw, orw, cap, init, fend, flo, need, tid, diag, has_diag
-                    )
+                    _single_tiers(s, srw, orw, cap, init, fend, flo, need, tid, diag, has_diag)
                 else:
                     if nsplit == cutlass.Int32(1):
-                        _single_tiers(
-                            s, srw, orw, cap, init, fend, flo, need, tid, diag, has_diag
-                        )
+                        _single_tiers(s, srw, orw, cap, init, fend, flo, need, tid, diag, has_diag)
                     else:
                         # ---- chunk CTA: exact local top-min(need, candidates) of pages [c0, c1) ----
                         c0 = split * chunk
@@ -817,8 +758,7 @@ def select_kernel(
                         hi = _min(_min(fend, cap), c1)
                         avail = _max(cutlass.Int32(0), hi - lo)
                         prt = part + (
-                            cutlass.Int64(row) * cutlass.Int64(nsplit_grid)
-                            + cutlass.Int64(split)
+                            cutlass.Int64(row) * cutlass.Int64(nsplit_grid) + cutlass.Int64(split)
                         ) * cutlass.Int64(TOPK * 8)
                         srw_c = srw + cutlass.Int64(c0) * cutlass.Int64(4)
                         if avail <= need:
@@ -828,17 +768,13 @@ def select_kernel(
                                 if lane < avail:
                                     key = okey(
                                         ldcg_u32(
-                                            srw
-                                            + cutlass.Int64(lo + lane)
-                                            * cutlass.Int64(4),
+                                            srw + cutlass.Int64(lo + lane) * cutlass.Int64(4),
                                             cutlass.Int32(1),
                                         )
                                     )
                                     e = pack64(key, ~(lo + lane))
                                 if lane < cutlass.Int32(TOPK):
-                                    st_u64(
-                                        prt + cutlass.Int64(lane) * cutlass.Int64(8), e
-                                    )
+                                    st_u64(prt + cutlass.Int64(lane) * cutlass.Int64(8), e)
                         elif c1 - c0 <= cutlass.Int32(NT * 6):
                             _select_body(
                                 s,
@@ -891,9 +827,7 @@ def select_kernel(
                         if _ld(s.cnt, 1) == nsplit - cutlass.Int32(1):
                             threadfence()
                             n = nsplit * cutlass.Int32(TOPK)  # <= MAX_PART == NT
-                            rp = part + cutlass.Int64(row) * cutlass.Int64(
-                                nsplit_grid
-                            ) * cutlass.Int64(TOPK * 8)
+                            rp = part + cutlass.Int64(row) * cutlass.Int64(nsplit_grid) * cutlass.Int64(TOPK * 8)
                             e = ldcg_u64(
                                 rp + cutlass.Int64(tid) * cutlass.Int64(8),
                                 _sel(tid < n, cutlass.Int32(1), cutlass.Int32(0)),

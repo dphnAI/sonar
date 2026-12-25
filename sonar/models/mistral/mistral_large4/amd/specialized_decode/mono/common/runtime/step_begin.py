@@ -68,16 +68,12 @@ assert BLOCKS == 4 * 64
 
 def _ld64(buf, i, cm=0):
     """Int64 `i` of buffer resource `buf`."""
-    w = fx.Vector(
-        bo.buffer_load(buf, i * 2, vec_width=2, dtype=T.i32, cache_modifier=cm)
-    )
+    w = fx.Vector(bo.buffer_load(buf, i * 2, vec_width=2, dtype=T.i32, cache_modifier=cm))
     return (fx.Int64(w[1]) << 32) | fx.Int64(fx.Uint32(w[0]))
 
 
 def _words(v):
-    return fx.Vector.from_elements(
-        [fx.Int32(v & 0xFFFFFFFF), fx.Int32(v >> 32)], fx.Int32
-    )
+    return fx.Vector.from_elements([fx.Int32(v & 0xFFFFFFFF), fx.Int32(v >> 32)], fx.Int32)
 
 
 @traced

@@ -247,9 +247,7 @@ class TalliedRequestQueue(RequestQueue):
         return iter(self._queue)
 
 
-def create_request_queue(
-    policy: SchedulingPolicy, tally: QueuedWorkloadTally | None = None
-) -> RequestQueue:
+def create_request_queue(policy: SchedulingPolicy, tally: QueuedWorkloadTally | None = None) -> RequestQueue:
     """Create request queue based on scheduling policy.
 
     With a tally, the queue reports the requests entering and leaving it.

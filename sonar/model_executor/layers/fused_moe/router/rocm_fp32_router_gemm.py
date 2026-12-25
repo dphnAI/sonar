@@ -134,10 +134,7 @@ def _validate_inputs(
         raise ValueError("router_weight and hidden_states hidden sizes differ")
     if get_cdna_version() >= 5:
         # aiter tgemm has no token limit; its Gluon a16w16 path needs BF16.
-        if (
-            hidden_states.dtype != torch.bfloat16
-            or router_weight.dtype != torch.bfloat16
-        ):
+        if hidden_states.dtype != torch.bfloat16 or router_weight.dtype != torch.bfloat16:
             raise ValueError("gfx1250 router GEMM needs BF16 inputs and weights")
         return
     if not 0 <= hidden_states.shape[0] <= _MAX_TOKENS:
@@ -159,9 +156,7 @@ def rocm_fp32_router_gemm(
     _validate_inputs(hidden_states, router_weight)
     if get_cdna_version() >= 5:
         if hidden_states.shape[0] == 0:
-            return hidden_states.new_empty(
-                (0, router_weight.shape[0]), dtype=torch.float32
-            )
+            return hidden_states.new_empty((0, router_weight.shape[0]), dtype=torch.float32)
         # Untuned shapes run aiter's Gluon a16w16 kernel, which beats both
         # hipBLASLt and the native kernel below on gfx1250. Needs aiter
         # v0.1.26 or newer: older releases route gfx12 to a torch fallback

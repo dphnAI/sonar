@@ -57,9 +57,7 @@ class CandidatePagePlanKernel(SonarCuTeDSLJitKernel[tuple[int, int]]):
             physical_blocks: cute.Tensor,
             stream: CUstream,
         ):
-            device_kernel(
-                block_table, sparse_indices, valid_end, row_indices, physical_blocks
-            ).launch(
+            device_kernel(block_table, sparse_indices, valid_end, row_indices, physical_blocks).launch(
                 grid=(
                     cute.ceil_div(sparse_indices.shape[1], 256),
                     sparse_indices.shape[0],
@@ -71,9 +69,7 @@ class CandidatePagePlanKernel(SonarCuTeDSLJitKernel[tuple[int, int]]):
 
         return entry
 
-    def get_warmup_keys(
-        self, *, page_size: int, sparse_block_size: int
-    ) -> list[tuple[int, int]]:
+    def get_warmup_keys(self, *, page_size: int, sparse_block_size: int) -> list[tuple[int, int]]:
         return [(page_size, sparse_block_size)]
 
     def warmup_inputs(self, key: tuple[int, int]) -> tuple[Any, ...]:
@@ -112,9 +108,7 @@ class CandidatePagePlanKernel(SonarCuTeDSLJitKernel[tuple[int, int]]):
         )
 
 
-class CandidatePagedLogitsKernel(
-    SonarCuTeDSLJitKernel["CandidatePagedLogitsKernel.CompileKey"]
-):
+class CandidatePagedLogitsKernel(SonarCuTeDSLJitKernel["CandidatePagedLogitsKernel.CompileKey"]):
     @dataclass(frozen=True)
     class CompileKey:
         page_size: int
@@ -178,9 +172,7 @@ class CandidatePagedLogitsKernel(
                     byte_alignment=1024,
                     swizzle=q_layout.inner,
                 )
-                scales = smem.allocate_tensor(
-                    Float32, cute.make_layout(tile_tokens), byte_alignment=16
-                )
+                scales = smem.allocate_tensor(Float32, cute.make_layout(tile_tokens), byte_alignment=16)
                 if cutlass.const_expr(key.use_tma):
                     assert tma is not None
                     loaded = smem.allocate_array(Int64, 1)
@@ -191,24 +183,15 @@ class CandidatePagedLogitsKernel(
                     if tid // 32 == 0:
                         with cute.arch.elect_one():
                             mbarrier.arrive_expect_tx(loaded, tile_tokens * 128)
-                        src_tiles = cute.zipped_divide(
-                            tma.tma_tensor, (sparse_block_size, 128)
-                        )
+                        src_tiles = cute.zipped_divide(tma.tma_tensor, (sparse_block_size, 128))
                         dst_tiles = cute.zipped_divide(sk, (sparse_block_size, 128))
                         block_page = Int32(0)
                         block_offset = Int32(0)
-                        if (
-                            tid < tile_tokens // sparse_block_size
-                            and start + tid * sparse_block_size < end
-                        ):
+                        if tid < tile_tokens // sparse_block_size and start + tid * sparse_block_size < end:
                             idx = tile * (tile_tokens // sparse_block_size) + tid
                             block_page = physical_blocks[row, idx]
-                            block_offset = sparse_indices[row, idx] % (
-                                page_size // sparse_block_size
-                            )
-                        for block in cutlass.range_constexpr(
-                            tile_tokens // sparse_block_size
-                        ):
+                            block_offset = sparse_indices[row, idx] % (page_size // sparse_block_size)
+                        for block in cutlass.range_constexpr(tile_tokens // sparse_block_size):
                             page = cute.arch.shuffle_sync(block_page, block)
                             offset = cute.arch.shuffle_sync(block_offset, block)
                             simple_tma_copy(
@@ -226,9 +209,7 @@ class CandidatePagedLogitsKernel(
                     cute.recast_ptr(sq.iterator, q_layout.inner, Int32),
                     cute.recast_layout(32, 8, sq.layout),
                 )
-                copy = cute.make_copy_atom(
-                    cpasync.CopyG2SOp(), Int32, num_bits_per_copy=128
-                )
+                copy = cute.make_copy_atom(cpasync.CopyG2SOp(), Int32, num_bits_per_copy=128)
                 q_vectors = cute.logical_divide(q, (None, None, 4))
                 sq_vectors = cute.logical_divide(sq_words, (None, 4))
                 sk_vectors = cute.logical_divide(sk_words, (None, 4))
@@ -250,14 +231,10 @@ class CandidatePagedLogitsKernel(
                                 page = physical_blocks[row, block]
                                 base = Int64(page) * page_stride
                                 offset = (
-                                    sparse_indices[row, block]
-                                    % (page_size // sparse_block_size)
-                                    * sparse_block_size
+                                    sparse_indices[row, block] % (page_size // sparse_block_size) * sparse_block_size
                                     + col % sparse_block_size
                                 )
-                                scale = recast_val(
-                                    cache[base + page_size * 32 + offset], Float32
-                                )
+                                scale = recast_val(cache[base + page_size * 32 + offset], Float32)
                             scales[token] = scale
                 else:
                     for i in cutlass.range_constexpr(tile_tokens // 16):
@@ -272,14 +249,10 @@ class CandidatePagedLogitsKernel(
                             # Interleaved KV pools need 64-bit address arithmetic.
                             base = Int64(page) * page_stride
                             offset = (
-                                sparse_indices[row, block]
-                                % (page_size // sparse_block_size)
-                                * sparse_block_size
+                                sparse_indices[row, block] % (page_size // sparse_block_size) * sparse_block_size
                                 + col % sparse_block_size
                             )
-                            scale = recast_val(
-                                cache[base + page_size * 32 + offset], Float32
-                            )
+                            scale = recast_val(cache[base + page_size * 32 + offset], Float32)
                         if cutlass.const_expr(key.aligned_cache):
                             src_ptr = cache.iterator + base + offset * 32 + tid % 8 * 4
                             src = cute.make_tensor(
@@ -293,9 +266,7 @@ class CandidatePagedLogitsKernel(
                             )
                             pred = cute.make_rmem_tensor((4,), cutlass.Boolean)
                             pred.fill(col < end)
-                            cute.copy(
-                                copy, src, sk_vectors[token, (None, tid % 8)], pred=pred
-                            )
+                            cute.copy(copy, src, sk_vectors[token, (None, tid % 8)], pred=pred)
                         else:
                             for j in cutlass.range_constexpr(4):
                                 value = Int32(0)
@@ -314,9 +285,7 @@ class CandidatePagedLogitsKernel(
                 thread_mma = tiled_mma.get_slice(tid)
                 a = tiled_mma.make_fragment_A(tiled_mma.get_slice(0).partition_A(sk))
                 b = tiled_mma.make_fragment_B(tiled_mma.get_slice(0).partition_B(sq))
-                coords = thread_mma.partition_C(
-                    cute.make_identity_tensor((tile_tokens, 32))
-                )
+                coords = thread_mma.partition_C(cute.make_identity_tensor((tile_tokens, 32)))
                 acc = cute.make_rmem_tensor(coords.shape, Float32)
                 acc.fill(0)
                 warpgroup.fence()
@@ -332,17 +301,11 @@ class CandidatePagedLogitsKernel(
                     partial = cute.make_rmem_tensor((4,), Float32)
                     for j in cutlass.range_constexpr(4):
                         i = m * 16 + j
-                        partial[j] = (
-                            cute.arch.fmax(acc[i], Float32(0))
-                            * weights[row, coords[i][1]]
-                        )
+                        partial[j] = cute.arch.fmax(acc[i], Float32(0)) * weights[row, coords[i][1]]
                     for h in cutlass.range_constexpr(1, 4):
                         for j in cutlass.range_constexpr(4):
                             i = m * 16 + h * 4 + j
-                            partial[j] += (
-                                cute.arch.fmax(acc[i], Float32(0))
-                                * weights[row, coords[i][1]]
-                            )
+                            partial[j] += cute.arch.fmax(acc[i], Float32(0)) * weights[row, coords[i][1]]
                     token0 = coords[m * 16][0]
                     token1 = coords[m * 16 + 2][0]
                     sum0 = (partial[0] + partial[1]) * scales[token0]
@@ -428,9 +391,7 @@ class CandidatePagedLogitsKernel(
 
         return entry
 
-    def get_warmup_keys(
-        self, *, page_size: int, sparse_block_size: int
-    ) -> list[CompileKey]:
+    def get_warmup_keys(self, *, page_size: int, sparse_block_size: int) -> list[CompileKey]:
         return [
             self.CompileKey(
                 page_size,
@@ -463,16 +424,10 @@ class CandidatePagedLogitsKernel(
                 assumed_align=16 if key.aligned_cache else 4,
             ),
             make_fake_tensor(Float32, (rows, 32), (cute.sym_int(), 1), assumed_align=4),
-            make_fake_tensor(
-                Int32, (rows, cute.sym_int()), (cute.sym_int(), 1), assumed_align=4
-            ),
-            make_fake_tensor(
-                Int32, (rows, cute.sym_int()), (cute.sym_int(), 1), assumed_align=4
-            ),
+            make_fake_tensor(Int32, (rows, cute.sym_int()), (cute.sym_int(), 1), assumed_align=4),
+            make_fake_tensor(Int32, (rows, cute.sym_int()), (cute.sym_int(), 1), assumed_align=4),
             make_fake_tensor(Int32, (rows,), (cute.sym_int(),), assumed_align=4),
-            make_fake_tensor(
-                Float32, (rows, width), (cute.sym_int(), 1), assumed_align=4
-            ),
+            make_fake_tensor(Float32, (rows, width), (cute.sym_int(), 1), assumed_align=4),
             Int64(0),
             Int32(0),
         )
@@ -516,11 +471,7 @@ class CandidatePagedLogitsKernel(
         use_tma = aligned and cache.stride(0) < 2**31
         if tile_tokens is None:
             # These dimensions stay fixed during CUDA Graph replay.
-            tile_tokens = (
-                128
-                if use_tma and q.shape[0] >= 24 and logits.shape[1] % 128 == 0
-                else 64
-            )
+            tile_tokens = 128 if use_tma and q.shape[0] >= 24 and logits.shape[1] % 128 == 0 else 64
         assert tile_tokens in (64, 128, 256) and logits.shape[1] % tile_tokens == 0
         cache_bytes = (cache.shape[0] - 1) * cache.stride(0) + page_size * 132
         cache_words = cache.as_strided((cache_bytes,), (1,)).view(torch.int32)

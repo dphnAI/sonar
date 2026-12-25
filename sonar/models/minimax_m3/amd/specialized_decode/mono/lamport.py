@@ -67,16 +67,12 @@ def gptr(addr, ty, align):
 def ld32(addr):
     """32-bit system-scope monotonic load: uncached, never hoisted or merged
     (a poll)."""
-    return fx.generic_load(
-        gptr(addr, T.i32, 4), dtype=fx.Int32, memory_order=fx.AtomicOrdering.Monotonic
-    )
+    return fx.generic_load(gptr(addr, T.i32, 4), dtype=fx.Int32, memory_order=fx.AtomicOrdering.Monotonic)
 
 
 def ld64(addr):
     """64-bit system-scope monotonic load (a poll of two words)."""
-    return fx.generic_load(
-        gptr(addr, T.i64, 8), dtype=fx.Int64, memory_order=fx.AtomicOrdering.Monotonic
-    )
+    return fx.generic_load(gptr(addr, T.i64, 8), dtype=fx.Int64, memory_order=fx.AtomicOrdering.Monotonic)
 
 
 def st16(addr, ws):
@@ -202,9 +198,7 @@ def poll_triples(addrs, tl, lives, err_word, ticks, fail, site):
     v = spin(load_all, pending, err_word, ticks, fail, site)
     out = []
     for i in range_constexpr(len(pa)):
-        w = (fx.Int64(fx.Uint32(fx.Int32(v[2 * i + 1]))) << 32) | fx.Int64(
-            fx.Uint32(fx.Int32(v[2 * i]))
-        )
+        w = (fx.Int64(fx.Uint32(fx.Int32(v[2 * i + 1]))) << 32) | fx.Int64(fx.Uint32(fx.Int32(v[2 * i])))
         w = w >> fx.Int64(16 * (tl & 1))
         out.append((fx.Int32(w), fx.Int32(w >> 32)))
     return out

@@ -12,9 +12,9 @@ use std::time::Duration;
 
 use expect_test::expect;
 use serde_json::json;
+use sonar_tokenizer::{TiktokenOptions, TiktokenTokenizer, Tokenizer};
 use tempfile::tempdir;
 use thiserror_ext::AsReport as _;
-use sonar_tokenizer::{TiktokenOptions, TiktokenTokenizer, Tokenizer};
 
 use super::{HfToken, ModelFileSources, ModelSource, ResolvedModelFiles, TokenizerSource};
 use crate::backend::hf::load_model_config;

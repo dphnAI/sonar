@@ -17,7 +17,6 @@ cold-start addresses."""
 import pytest
 import torch
 
-from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar.model_executor.layers.linear import (
     MergedColumnParallelLinear,
     ReplicatedLinear,
@@ -40,6 +39,7 @@ from sonar.model_executor.model_loader.utils import process_weights_after_loadin
 from sonar.model_executor.utils import get_live_param
 from sonar.utils.math_utils import cdiv
 from sonar.utils.torch_utils import set_default_torch_dtype
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 pytestmark = [
     pytest.mark.skipif(not torch.cuda.is_available(), reason="FP8 linear kernels need a GPU"),

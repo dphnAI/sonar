@@ -14,13 +14,6 @@ greedy end-to-end parity tests never produce that case.
 import numpy as np
 import pytest
 
-from tests.entrypoints.unit_tests.openai.chat_completion.test_serving_chat import (
-    _build_mock_engine,
-    _build_serving_chat,
-)
-from tests.entrypoints.unit_tests.openai.completion.test_completion_error import (
-    _build_serving_completion,
-)
 from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
 from sonar.entrypoints.openai.completion.protocol import CompletionRequest
 from sonar.entrypoints.scale_out.token_in_token_out.protocol import GenerateLogProbs
@@ -36,6 +29,13 @@ from sonar.tokenizers import get_tokenizer
 from sonar.tokenizers.detokenizer_utils import convert_ids_list_to_tokens
 from sonar.v1.engine.logprobs import LogprobsProcessor
 from sonar.v1.outputs import LogprobsLists
+from tests.entrypoints.unit_tests.openai.chat_completion.test_serving_chat import (
+    _build_mock_engine,
+    _build_serving_chat,
+)
+from tests.entrypoints.unit_tests.openai.completion.test_completion_error import (
+    _build_serving_completion,
+)
 
 MODEL_NAME = "vllm/tiny-random-LlamaForCausalLM"
 

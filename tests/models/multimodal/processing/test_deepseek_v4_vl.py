@@ -293,6 +293,4 @@ def test_mm_device_do_normalize(model_id: str, placeholder: str):
     input_norm = vision.patch_embed.input_norm.to(device)
 
     output = input_norm(raw.flatten(1).to(device), normalized.dtype)
-    torch.testing.assert_close(
-        output, normalized.flatten(1).to(device), rtol=1.6e-2, atol=1e-5
-    )
+    torch.testing.assert_close(output, normalized.flatten(1).to(device), rtol=1.6e-2, atol=1e-5)

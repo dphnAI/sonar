@@ -191,9 +191,7 @@ class InklingAttention(nn.Module, AttentionLayerBase):
         )
         if self.is_local:
             assert self.local_extent is not None
-            return SlidingWindowManager.layer_config(
-                spec, sliding_window=self.local_extent
-            )
+            return SlidingWindowManager.layer_config(spec, sliding_window=self.local_extent)
         return FullAttentionManager.layer_config(spec)
 
     def _split_kv_cache(self) -> tuple[torch.Tensor, torch.Tensor]:

@@ -203,9 +203,7 @@ def _mxfp8_e4m3_quantize_triton(
     M, K = x.shape
     x = x.contiguous()
     xq = torch.empty((M, K), dtype=MXFP8_VALUE_DTYPE, device=x.device)
-    scales = torch.empty(
-        (M, K // MXFP8_BLOCK_SIZE), dtype=MXFP8_SCALE_DTYPE, device=x.device
-    )
+    scales = torch.empty((M, K // MXFP8_BLOCK_SIZE), dtype=MXFP8_SCALE_DTYPE, device=x.device)
     BLOCK_M, BLOCK_K = (1 if M == 1 else 4), 512
     grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(K, BLOCK_K))
     _MXFP8_QUANT_KERNEL[grid](
@@ -230,9 +228,7 @@ def _mxfp8_e4m3_quantize_triton(
     return xq, scales
 
 
-def mxfp8_e4m3_quant_dequant(
-    x: torch.Tensor, out: torch.Tensor | None = None
-) -> torch.Tensor:
+def mxfp8_e4m3_quant_dequant(x: torch.Tensor, out: torch.Tensor | None = None) -> torch.Tensor:
     """Round `x` to MXFP8 values in one pass, returned in `x.dtype`.
 
     Same values as `_mxfp8_e4m3_quantize_torch` followed by dequantization.
@@ -344,9 +340,7 @@ def dequant_mxfp8_to_bf16(x: torch.Tensor, scales: torch.Tensor) -> torch.Tensor
     return dequantized.to(torch.bfloat16)
 
 
-def mxfp8_e4m3fn_to_e4m3fnuz(
-    w: torch.Tensor, scale: torch.Tensor
-) -> tuple[torch.Tensor, torch.Tensor]:
+def mxfp8_e4m3fn_to_e4m3fnuz(w: torch.Tensor, scale: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
     """Reinterpret MXFP8 e4m3fn weights as e4m3fnuz without changing values.
 
     The same bits read as fnuz are worth half, so each E8M0 exponent goes up

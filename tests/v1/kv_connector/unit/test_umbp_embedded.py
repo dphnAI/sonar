@@ -11,20 +11,6 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tests.v1.kv_connector.umbp_test_utils import (
-    _kv_cache_config,
-    _sonar_config,
-    handshake,
-    install_memory_runtime,
-    make_kv_caches,
-    mori_has_umbp,
-)
-from tests.v1.kv_connector.unit.utils import (
-    create_model_runner_output,
-    create_request,
-    create_scheduler,
-    create_sonar_config,
-)
 from sonar.distributed.kv_transfer.kv_connector.v1.base import KVConnectorRole
 from sonar.distributed.kv_transfer.kv_connector.v1.umbp.connector import (
     UMBPStoreConnector,
@@ -75,6 +61,20 @@ from sonar.v1.kv_cache_interface import (
 from sonar.v1.kv_cache_layout import KVCacheLayout
 from sonar.v1.request import RequestStatus
 from sonar.v1.worker.utils import allocate_kv_cache
+from tests.v1.kv_connector.umbp_test_utils import (
+    _kv_cache_config,
+    _sonar_config,
+    handshake,
+    install_memory_runtime,
+    make_kv_caches,
+    mori_has_umbp,
+)
+from tests.v1.kv_connector.unit.utils import (
+    create_model_runner_output,
+    create_request,
+    create_scheduler,
+    create_sonar_config,
+)
 
 mori_available = importlib.util.find_spec("mori") is not None
 

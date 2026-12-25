@@ -195,9 +195,7 @@ def _counter(stream: int) -> torch.Tensor:
     return torch.zeros(_MAX_TILES, dtype=torch.int32, device="cuda")
 
 
-def _ll_gemm(
-    x: torch.Tensor, w: torch.Tensor, bias: torch.Tensor | None, out: torch.Tensor
-) -> None:
+def _ll_gemm(x: torch.Tensor, w: torch.Tensor, bias: torch.Tensor | None, out: torch.Tensor) -> None:
     nb, m, k = x.shape
     n = w.shape[1]
     assert 0 < m <= MAX_M and w.shape == (nb, n, k)
@@ -210,9 +208,7 @@ def _ll_gemm(
     partials = counter = None
     if cfg.split > 1:
         assert nb * n_tiles <= _MAX_TILES
-        partials = torch.empty(
-            (cfg.split, nb, _MP, n), dtype=torch.float32, device=x.device
-        )
+        partials = torch.empty((cfg.split, nb, _MP, n), dtype=torch.float32, device=x.device)
         counter = _counter(current_stream().cuda_stream)
     _ll_gemm_kernel[(n_tiles, nb, cfg.split)](
         x,
@@ -241,9 +237,7 @@ def _ll_gemm(
     )
 
 
-def use_qkv_bmm(
-    x_q: torch.Tensor, x_k: torch.Tensor, x_v: torch.Tensor, w: torch.Tensor
-) -> bool:
+def use_qkv_bmm(x_q: torch.Tensor, x_k: torch.Tensor, x_v: torch.Tensor, w: torch.Tensor) -> bool:
     """Whether `qkv_bmm` serves bf16 `x_q`, `x_k`, `x_v` `[M, K]` and `w`."""
     return (
         x_q.is_cuda
@@ -332,9 +326,7 @@ def sm12x_bf16_ll_gemm(
     return out.view(*lead, n)
 
 
-def use_sm12x_bf16_ll_gemm(
-    x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor | None = None
-) -> bool:
+def use_sm12x_bf16_ll_gemm(x: torch.Tensor, weight: torch.Tensor, bias: torch.Tensor | None = None) -> bool:
     """Whether `sm12x_bf16_ll_gemm` serves these operands."""
     if weight.ndim == 2:
         shapes_ok = x.ndim >= 2
@@ -350,13 +342,6 @@ def use_sm12x_bf16_ll_gemm(
         and x.shape[-1] == weight.shape[-1]
         and x.stride(-1) == weight.stride(-1) == 1
         and 0 < m <= MAX_M
-        and (
-            bias is None
-            or (
-                bias.dtype == torch.bfloat16
-                and bias.device == x.device
-                and bias.stride(0) == 1
-            )
-        )
+        and (bias is None or (bias.dtype == torch.bfloat16 and bias.device == x.device and bias.stride(0) == 1))
         and current_platform.is_device_capability_family(120)
     )

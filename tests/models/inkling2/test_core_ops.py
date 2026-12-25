@@ -12,7 +12,6 @@ import torch
 import torch.nn.functional as F
 
 import sonar.models.inkling2.nvidia.ops.sconv as sconv_ops
-from tests.models.inkling2.test_attention import shear_rel_logits
 from sonar.models.inkling2 import (
     attention_prologue,
     attn_res,
@@ -23,6 +22,7 @@ from sonar.models.inkling2 import (
 from sonar.models.inkling2.amd import is_supported_rocm_arch
 from sonar.models.inkling2.nvidia.ops.conv_mix import conv_mix
 from sonar.platforms import current_platform
+from tests.models.inkling2.test_attention import shear_rel_logits
 
 _cuda_sm12x = current_platform.is_cuda() and current_platform.is_device_capability_family(120)
 

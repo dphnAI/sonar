@@ -10,16 +10,16 @@ import pytest
 import torch
 from transformers import Qwen4ExpTextConfig
 
-from tests.utils import (
-    init_test_distributed_environment,
-    spawn_new_process_for_each_test,
-)
 from sonar.config import EngramConfig, SonarConfig, set_current_sonar_config
 from sonar.models.qwen4_exp.xpu.ngram_embedding import Qwen4ExpNGramEmbedding
 from sonar.platforms import current_platform
 from sonar.triton_utils import HAS_TRITON
 from sonar.utils.network_utils import get_open_port
 from sonar.v1.worker.xpu_model_runner import _torch_cuda_wrapper
+from tests.utils import (
+    init_test_distributed_environment,
+    spawn_new_process_for_each_test,
+)
 
 pytestmark = pytest.mark.skipif(
     not current_platform.is_xpu() or not HAS_TRITON,

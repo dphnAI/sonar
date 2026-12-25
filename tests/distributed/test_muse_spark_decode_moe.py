@@ -14,9 +14,7 @@ from ..models.test_muse_spark_rocm_mono import TINY_TEXT, _checkpoint_config
 from ..utils import multi_gpu_test
 from .eplb_utils import distributed_run, set_env_vars_and_device
 
-pytestmark = pytest.mark.skipif(
-    not current_platform.is_rocm(), reason="Muse Spark ROCm model path"
-)
+pytestmark = pytest.mark.skipif(not current_platform.is_rocm(), reason="Muse Spark ROCm model path")
 
 # One MoE layer whose experts take the FlyDSL MXFP4 kernels.
 TEXT = TINY_TEXT | {
@@ -142,9 +140,7 @@ def decode_moe_matches_the_per_route_path(
         for num_tokens in sizes:
             if config_kind is None:
                 assert moe.decode_moe.kernels(moe, num_tokens) is not None
-            x = torch.randn(
-                MAX_TOKENS + 1, TEXT["hidden_size"], device="cuda", generator=generator
-            ).to(torch.bfloat16)
+            x = torch.randn(MAX_TOKENS + 1, TEXT["hidden_size"], device="cuda", generator=generator).to(torch.bfloat16)
             # A call over MAX_TOKENS runs the per-route path; each token's MoE
             # output depends only on its own row.
             expected = run(x)[:num_tokens]

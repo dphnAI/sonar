@@ -4,8 +4,8 @@
 //! Generated-output logging for `--enable-log-outputs`, mirroring Python's
 //! `RequestLogger.log_outputs`.
 
-use tracing::{debug, info};
 use sonar_chat::{AssistantBlockKind, AssistantContentBlock, AssistantMessageExt as _};
+use tracing::{debug, info};
 
 use crate::config::OutputLogConfig;
 

@@ -68,10 +68,7 @@ def _kernel_module(config: dict, path: str):
     mod = _modules.get(key)
     if mod is None:
         name = (
-            f"{__name__}_"
-            + os.path.splitext(os.path.basename(path))[0]
-            + "_"
-            + "_".join(f"{k}{v}" for k, v in key[1:])
+            f"{__name__}_" + os.path.splitext(os.path.basename(path))[0] + "_" + "_".join(f"{k}{v}" for k, v in key[1:])
         )
         spec = importlib.util.spec_from_file_location(name, path)
         mod = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
@@ -168,21 +165,10 @@ def _shared_views(shared_weights, who):
         "down": (dn_w, (HIDDEN, SHARED_INTER)),
     }
     for name, (t, shape) in want.items():
-        if (
-            t.dtype != torch.float8_e4m3fn
-            or tuple(t.shape) != shape
-            or not t.is_contiguous()
-        ):
-            raise ValueError(
-                f"{who} (shared): {name} weight must be contiguous e4m3 {shape}"
-            )
-    if (
-        gu_sf.numel() != 2 * SHARED_INTER * HIDDEN // 32
-        or dn_sf.numel() != HIDDEN * SHARED_INTER // 32
-    ):
-        raise ValueError(
-            f"{who} (shared): the UE8M0 scales must be the swizzled [N, K / 32] buffers"
-        )
+        if t.dtype != torch.float8_e4m3fn or tuple(t.shape) != shape or not t.is_contiguous():
+            raise ValueError(f"{who} (shared): {name} weight must be contiguous e4m3 {shape}")
+    if gu_sf.numel() != 2 * SHARED_INTER * HIDDEN // 32 or dn_sf.numel() != HIDDEN * SHARED_INTER // 32:
+        raise ValueError(f"{who} (shared): the UE8M0 scales must be the swizzled [N, K / 32] buffers")
     return (
         gu_w.view(torch.uint8).view(-1),
         gu_sf.view(torch.uint8).reshape(-1),
@@ -215,21 +201,14 @@ def _pretile_shared(gu8, gusf8, dn8, dnsf8, n_cta: int = 24) -> torch.Tensor:
     gkb, dkb = H_ // 32, I_ // 32
 
     def sf_bytes(sf, n, b, kbn):  # code of (row n, K block b), broadcast
-        return sf[
-            ((n >> 7) * (kbn // 4) + (b >> 2)) * 512
-            + (n & 31) * 16
-            + ((n >> 5) & 3) * 4
-            + (b & 3)
-        ]
+        return sf[((n >> 7) * (kbn // 4) + (b >> 2)) * 512 + (n & 31) * 16 + ((n >> 5) & 3) * 4 + (b & 3)]
 
     r = torch.arange(128, device=dev)
     q = r >> 5
     ri = r & 31
     octant = r // P
     chunk = torch.arange(8, device=dev)
-    swz = chunk[None, :] ^ (
-        r[:, None] & 7
-    )  # source chunk of image chunk j: j ^ (r % 8)
+    swz = chunk[None, :] ^ (r[:, None] & 7)  # source chunk of image chunk j: j ^ (r % 8)
     dt = H_ // n_cta // 128  # down tiles per shared CTA
     out = torch.empty(n_cta, gt + dt * dkt, 16384 + 512, dtype=torch.uint8, device=dev)
     for s in range(n_cta):
@@ -242,18 +221,12 @@ def _pretile_shared(gu8, gusf8, dn8, dnsf8, n_cta: int = 24) -> torch.Tensor:
                 nrow[:, None],
                 (kt[:, None] * 128 + torch.arange(128, device=dev)[None, :]),
             ]  # [128, 128]
-            img = tile.view(128, 8, 16)[
-                r[:, None], swz
-            ]  # image chunk j = tile chunk j ^ (r % 8)
+            img = tile.view(128, 8, 16)[r[:, None], swz]  # image chunk j = tile chunk j ^ (r % 8)
             out[s, g, :16384] = img.reshape(-1)
             kb = torch.arange(4, device=dev)
-            codes = sf_bytes(
-                gusf8, nrow[:, None], kt[:, None] * 4 + kb[None, :], gkb
-            )  # [128, 4]
+            codes = sf_bytes(gusf8, nrow[:, None], kt[:, None] * 4 + kb[None, :], gkb)  # [128, 4]
             atom = torch.empty(512, dtype=torch.uint8, device=dev)
-            atom[(ri[:, None] * 16 + q[:, None] * 4 + kb[None, :]).reshape(-1)] = (
-                codes.reshape(-1)
-            )
+            atom[(ri[:, None] * 16 + q[:, None] * 4 + kb[None, :]).reshape(-1)] = codes.reshape(-1)
             out[s, g, 16384:] = atom
         for gd in range(dt * dkt):
             jt, kt = gd // dkt, gd % dkt
@@ -262,9 +235,7 @@ def _pretile_shared(gu8, gusf8, dn8, dnsf8, n_cta: int = 24) -> torch.Tensor:
             img = tile.reshape(128, 8, 16)[r[:, None], swz]
             out[s, gt + gd, :16384] = img.reshape(-1)
             out[s, gt + gd, 16384:] = dnsf8[
-                ((row0 >> 7) * (dkb // 4) + kt) * 512 : ((row0 >> 7) * (dkb // 4) + kt)
-                * 512
-                + 512
+                ((row0 >> 7) * (dkb // 4) + kt) * 512 : ((row0 >> 7) * (dkb // 4) + kt) * 512 + 512
             ]
     return out.view(-1)
 
@@ -376,10 +347,7 @@ def make_phase_plan(
                     # FC1 stages this phase (an empty range, as small groups use)
                     # instead of the 6-stage floor.
                     if zero_ok:
-                        return [
-                            v if v >= _S1 else 0
-                            for v in ((limit - f) // _ITEM_BYTES for f in fc2)
-                        ]
+                        return [v if v >= _S1 else 0 for v in ((limit - f) // _ITEM_BYTES for f in fc2)]
                     return [max(_S1, (limit - f) // _ITEM_BYTES) for f in fc2]
 
                 lo, hi = 0, max(fc2) + total * _ITEM_BYTES
@@ -411,9 +379,7 @@ def make_phase_plan(
                 sw = sum(wts)
                 items = _fine_ranges([w * total / sw for w in wts], total)
             else:
-                chosen = sorted(
-                    sorted(range(num_ctas), key=lambda c: (fc2[c], c))[: total // _S1]
-                )
+                chosen = sorted(sorted(range(num_ctas), key=lambda c: (fc2[c], c))[: total // _S1])
                 for c in chosen:
                     items[c] = _S1
             i0 = 0
@@ -438,9 +404,7 @@ def build_config(
     pure (no device), so the configurations can be traced and checked without a
     GPU."""
     if num_ctas < 1:
-        raise ValueError(
-            f"m3_moe: num_ctas {num_ctas} (live SMs - shared CTAs) must be >= 1"
-        )
+        raise ValueError(f"m3_moe: num_ctas {num_ctas} (live SMs - shared CTAs) must be >= 1")
     config = {
         "m_max": num_tokens,
         "num_ctas": num_ctas,
@@ -472,9 +436,7 @@ def build_config(
         from .._exchange import CLUSTER
 
         # ar_nd: the push destinations (world unicast, or 1 = the multicast mapping)
-        config.update(
-            {"ar_v3": 1, "ar_cl": CLUSTER, "ar_nd": int(push_world), "ar_pre": 1}
-        )
+        config.update({"ar_v3": 1, "ar_cl": CLUSTER, "ar_nd": int(push_world), "ar_pre": 1})
     config.update(extra_cfg)
     for k in ("ar_g3", "ar_in", "pf_next", "pf_fc2"):
         if config.get(k):
@@ -512,9 +474,7 @@ class M3MoeState:
         push_ws=None,
     ):
         if torch.cuda.is_current_stream_capturing():
-            raise RuntimeError(
-                "M3MoeState allocates and compiles: build it before CUDA-graph capture"
-            )
+            raise RuntimeError("M3MoeState allocates and compiles: build it before CUDA-graph capture")
         if not 1 <= num_tokens <= 8:
             raise ValueError(f"m3_moe takes 1..8 tokens per call, not {num_tokens}")
         self.device = torch.device(device)
@@ -556,27 +516,18 @@ class M3MoeState:
         # ext_route: routes from outside (1 = the post's tagged route lines, 2 = a
         # static table)
         self.ext_route = int(self.config.get("ext_route", 0))
-        if self.ext_route and (
-            int(self.config.get("xstage", 1)) or not int(self.config.get("pad_x", 0))
-        ):
+        if self.ext_route and (int(self.config.get("xstage", 1)) or not int(self.config.get("pad_x", 0))):
             raise ValueError("m3_moe ext_route: needs xstage=0 and pad_x=1")
         # b1_x4: FC1 input from the post's NVFP4 bytes (x4 / x4sf), read after the grid
         # wait
         self.b1_x4 = int(self.config.get("b1_x4", 0))
         if self.b1_x4 and not self.ext_route:
-            raise ValueError(
-                "m3_moe b1_x4: needs ext_route (the post that writes x4 also publishes "
-                "the routes)"
-            )
-        if (
-            self.b1_x4
-        ):  # ptxas otherwise picks 80 registers and spills at M = 4; M = 1 needs 114
+            raise ValueError("m3_moe b1_x4: needs ext_route (the post that writes x4 also publishes the routes)")
+        if self.b1_x4:  # ptxas otherwise picks 80 registers and spills at M = 4; M = 1 needs 114
             self.config.setdefault("maxnreg", 120 if num_tokens == 1 else B1X4_MAXNREG)
         try:
             # maxnreg is a compile option, not a trace-time constant of kernel.py
-            self.mod = mod = _kernel_module(
-                {k: v for k, v in self.config.items() if k != "maxnreg"}, _ENGINE_PATH
-            )
+            self.mod = mod = _kernel_module({k: v for k, v in self.config.items() if k != "maxnreg"}, _ENGINE_PATH)
         except AssertionError as err:
             raise ValueError(
                 f"m3_moe: num_tokens={num_tokens}, num_ctas={self.num_ctas} does not "
@@ -586,24 +537,18 @@ class M3MoeState:
             ) from err
         kw = dict(device=self.device)
         self.plan = plan.to(self.device)
-        self.partials = torch.full(
-            (mod.G_CAP * mod.U1 * num_tokens * 32,), -1, dtype=torch.int32, **kw
-        )
+        self.partials = torch.full((mod.G_CAP * mod.U1 * num_tokens * 32,), -1, dtype=torch.int32, **kw)
         hb_words = mod.G_CAP * num_tokens * mod.U1 * 4
         if mod.HB_REPL > 1:
             hb_words = mod.HB_REPL * mod.HB_STRIDE
         self.hbuf32 = torch.zeros(hb_words, dtype=torch.int32, **kw)
         self.epochs = torch.zeros(self.num_ctas + mod.NSH, dtype=torch.int32, **kw)
         self.route_dbg = torch.zeros(num_tokens, 8, dtype=torch.int32, **kw)
-        self.tdbg = torch.zeros(
-            self.num_ctas + mod.NSH, mod.TD_STRIDE, dtype=torch.int64, **kw
-        )
+        self.tdbg = torch.zeros(self.num_ctas + mod.NSH, mod.TD_STRIDE, dtype=torch.int64, **kw)
         self.lgbuf = torch.zeros(mod.LG_REPL * mod.LG_STRIDE, dtype=torch.int64, **kw)
         self._dummy = torch.zeros(4, dtype=torch.int32, **kw)
         self._ar_off = torch.zeros(8, dtype=torch.int64, **kw)
-        self.img32 = torch.zeros(
-            max(1, mod.NG_CAP * mod.IMG_BYTES // 4), dtype=torch.int32, **kw
-        )
+        self.img32 = torch.zeros(max(1, mod.NG_CAP * mod.IMG_BYTES // 4), dtype=torch.int32, **kw)
         self.cnt = torch.zeros(mod.B2CNT_WORDS, dtype=torch.int32, **kw)
         # shared expert: h and y_sh as (call tag << 16 | bf16), tag 0 = never written
         self.hx = torch.zeros(num_tokens * SHARED_INTER, dtype=torch.int32, **kw)
@@ -706,10 +651,7 @@ class M3MoeState:
         mod = self.mod
         if not self.ext_route:
             if route_lines is not None or rt_tab is not None or rctr is not None:
-                raise ValueError(
-                    "m3_moe: route_lines / rt_tab / rctr need a state built with "
-                    "ext_route=1 / 2"
-                )
+                raise ValueError("m3_moe: route_lines / rt_tab / rctr need a state built with ext_route=1 / 2")
             return self.lgbuf, self._dummy
         if self.ext_route == 1:
             want = (mod.ROUTE_REPL, mod.ROUTE_MAXT, 16)
@@ -720,20 +662,14 @@ class M3MoeState:
                 or route_lines.numel() != want[0] * want[1] * want[2]
                 or route_lines.device != self.device
             ):
-                got = (
-                    None
-                    if route_lines is None
-                    else (route_lines.dtype, tuple(route_lines.shape))
-                )
+                got = None if route_lines is None else (route_lines.dtype, tuple(route_lines.shape))
                 raise ValueError(
                     "m3_moe ext_route=1: route_lines must be contiguous int64 "
                     f"{list(want)} "
                     f"(cfg route_repl / route_maxt) on {self.device}, got {got}"
                 )
             if route_lines.data_ptr() % 16:
-                raise ValueError(
-                    "m3_moe ext_route=1: route_lines must be 16-byte aligned"
-                )
+                raise ValueError("m3_moe ext_route=1: route_lines must be 16-byte aligned")
             if (
                 rctr is None
                 or rctr.dtype != torch.int32
@@ -750,10 +686,7 @@ class M3MoeState:
                 )
             return route_lines.view(-1), rctr.view(-1)[: self.m * 32]
         if rctr is not None:
-            raise ValueError(
-                "m3_moe: rctr is the ext_route=1 post check (no route lines at "
-                "ext_route=2)"
-            )
+            raise ValueError("m3_moe: rctr is the ext_route=1 post check (no route lines at ext_route=2)")
         if (
             rt_tab is None
             or rt_tab.dtype != torch.int32
@@ -763,10 +696,7 @@ class M3MoeState:
             or (rt_tab.dim() == 2 and rt_tab.shape[1] != TOP_K)
             or rt_tab.dim() > 2
         ):
-            raise ValueError(
-                f"m3_moe ext_route=2: rt_tab must be contiguous int32 [>= {self.m}][4] "
-                f"on {self.device}"
-            )
+            raise ValueError(f"m3_moe ext_route=2: rt_tab must be contiguous int32 [>= {self.m}][4] on {self.device}")
         if rt_tab.data_ptr() % 16:
             raise ValueError("m3_moe ext_route=2: rt_tab must be 16-byte aligned")
         return self.lgbuf, rt_tab.view(-1)[: self.m * TOP_K]
@@ -789,9 +719,7 @@ class M3MoeState:
                 or t.device != self.device
                 or t.data_ptr() % 16
             ):
-                got = (
-                    None if t is None else (t.dtype, tuple(t.shape), t.data_ptr() % 16)
-                )
+                got = None if t is None else (t.dtype, tuple(t.shape), t.data_ptr() % 16)
                 raise ValueError(
                     f"m3_moe b1_x4: {nm} must be contiguous 16-byte aligned uint8 [>= "
                     f"{self.m}][{w}] "
@@ -805,9 +733,7 @@ class M3MoeState:
                     f"(row {x4r} = fp32 "
                     f"s_t), got {tuple(x4sf.shape)}"
                 )
-            return x4.view(-1)[: self.m * (HIDDEN // 2)].view(torch.int32), x4sf.view(
-                -1
-            ).view(torch.int32)
+            return x4.view(-1)[: self.m * (HIDDEN // 2)].view(torch.int32), x4sf.view(-1).view(torch.int32)
         return (
             x4.view(-1)[: self.m * (HIDDEN // 2)].view(torch.int32),
             x4sf.view(-1)[: self.m * (HIDDEN // 16)].view(torch.int32),
@@ -832,14 +758,9 @@ class M3MoeState:
             or tuple(hidden.shape) != (m, HIDDEN)
             or not hidden.is_contiguous()
         ):
-            raise ValueError(
-                f"m3_moe (fused router): expects contiguous bf16 hidden states [{m}, "
-                f"{HIDDEN}]"
-            )
+            raise ValueError(f"m3_moe (fused router): expects contiguous bf16 hidden states [{m}, {HIDDEN}]")
         if arp is not None and self.push_ws is None:
-            raise ValueError(
-                "m3_moe: arp given to a state built without a push workspace"
-            )
+            raise ValueError("m3_moe: arp given to a state built without a push workspace")
         lgb, xq = self.lgbuf, self._dummy
         if self.ext_route:
             lgb, xq = self._ext_args(
@@ -855,16 +776,10 @@ class M3MoeState:
             layer.fc31_input_scale.view(-1),
             lgb,
         )
-        lgv, xs = self._x4_args(
-            layer.x4 if x4 is None else x4, layer.x4sf if x4sf is None else x4sf
-        )
+        lgv, xs = self._x4_args(layer.x4 if x4 is None else x4, layer.x4sf if x4sf is None else x4sf)
         if out is None:
             out = torch.empty(m, HIDDEN, dtype=torch.bfloat16, device=self.device)
-        sh = (
-            layer.shared_weights
-            if self.shared
-            else (self._dummy.view(torch.uint8),) * 4
-        )
+        sh = layer.shared_weights if self.shared else (self._dummy.view(torch.uint8),) * 4
         args = (
             layer.w3_w1_weight,
             layer.w3_w1_weight_scale.view(-1),
@@ -887,18 +802,14 @@ class M3MoeState:
             self.hx,
             self.dnx,
             self._ar_off if arp is None else arp,
-            layer.sfa1_img
-            if layer.sfa1_img is not None
-            else layer.w3_w1_weight_scale.reshape(-1).view(torch.int32),
+            layer.sfa1_img if layer.sfa1_img is not None else layer.w3_w1_weight_scale.reshape(-1).view(torch.int32),
             layer.w2_weight_scale.reshape(-1).view(torch.int32),
             self.img32,
             self.cnt,
         )
         if self._fn is None:
             if torch.cuda.is_current_stream_capturing():
-                raise RuntimeError(
-                    "m3_moe compiles on its first call: call it once before capture"
-                )
+                raise RuntimeError("m3_moe compiles on its first call: call it once before capture")
             import cutlass.cute as cute
 
             # 16-byte aligned views except epochs (index 12) and the FC1 input scale
@@ -959,23 +870,14 @@ class M3MoeLayer:
             "w2_weight_scale": (w2_weight_scale, (e, HIDDEN, INTER // 16)),
         }
         for name, (t, shape) in expected.items():
-            if (
-                t.element_size() != 1
-                or tuple(t.shape) != shape
-                or not t.is_contiguous()
-            ):
-                raise ValueError(
-                    f"m3_moe: {name} is {t.dtype} {tuple(t.shape)}, expected "
-                    f"contiguous 1-byte {shape}"
-                )
+            if t.element_size() != 1 or tuple(t.shape) != shape or not t.is_contiguous():
+                raise ValueError(f"m3_moe: {name} is {t.dtype} {tuple(t.shape)}, expected contiguous 1-byte {shape}")
         self.state = state
         self.w3_w1_weight = w3_w1_weight.view(torch.uint8)
         self.w3_w1_weight_scale = w3_w1_weight_scale.view(torch.uint8)
         self.w2_weight = w2_weight.view(torch.uint8)
         self.w2_weight_scale = w2_weight_scale.view(torch.uint8)
-        self.escal = torch.stack(
-            [fc31_alpha, fc31_scale_c, act_alpha, act_beta, act_clamp, fc2_alpha]
-        ).float()
+        self.escal = torch.stack([fc31_alpha, fc31_scale_c, act_alpha, act_beta, act_clamp, fc2_alpha]).float()
         self.escal = self.escal.reshape(6, e).contiguous()
         self.bias = bias.float().contiguous()
         if (
@@ -987,10 +889,7 @@ class M3MoeLayer:
             or fc31_input_scale.dtype != torch.float32
             or fc31_input_scale.numel() != 1
         ):
-            raise ValueError(
-                "m3_moe (fused router): needs router_weight f32 [128, 6144] and "
-                "fc31_input_scale f32 [1]"
-            )
+            raise ValueError("m3_moe (fused router): needs router_weight f32 [128, 6144] and fc31_input_scale f32 [1]")
         self.router_weight = router_weight
         self.fc31_input_scale = fc31_input_scale
         # SFA_BULK: the FC1 scale words pre-spliced into the instruction-atom order, 2
@@ -998,14 +897,8 @@ class M3MoeLayer:
         # unit % 4), so a stage's scales are one bulk copy
         self.sfa1_img = None
         if state.config.get("sfa_bulk"):
-            r = (
-                self.w3_w1_weight_scale.reshape(-1)
-                .view(torch.int32)
-                .view(-1, 4, 4, 32, 4)
-            )  # [g, q, kb, lane, cm]
-            self.sfa1_img = (
-                r.permute(0, 4, 2, 3, 1).contiguous().view(-1)
-            )  # [g, cm, kb, lane, q]
+            r = self.w3_w1_weight_scale.reshape(-1).view(torch.int32).view(-1, 4, 4, 32, 4)  # [g, q, kb, lane, cm]
+            self.sfa1_img = r.permute(0, 4, 2, 3, 1).contiguous().view(-1)  # [g, cm, kb, lane, q]
 
     def __call__(
         self,

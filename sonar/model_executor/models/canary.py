@@ -17,7 +17,7 @@ from transformers import BatchFeature, CanaryConfig, ParakeetFeatureExtractor
 from transformers import ParakeetEncoder as HFParakeetEncoder
 
 from sonar.compilation.decorators import support_torch_compile
-from sonar.config import ModelConfig, SpeechToTextConfig, SonarConfig
+from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
 from sonar.config.multimodal import MultiModalDummyOptions
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.inputs import MultiModalDataDict, PromptType, TokensPrompt

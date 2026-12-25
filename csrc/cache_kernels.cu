@@ -821,7 +821,7 @@ void reshape_and_cache(
 // CACHE_T is the stored data type of kv-cache.
 // KV_DTYPE is the real data type of kv-cache.
 #define CALL_RESHAPE_AND_CACHE_FLASH(KV_T, CACHE_T, KV_DTYPE)                  \
-  sonar::reshape_and_cache_flash_kernel<KV_T, CACHE_T, KV_DTYPE>                \
+  sonar::reshape_and_cache_flash_kernel<KV_T, CACHE_T, KV_DTYPE>               \
       <<<grid, block, 0, stream>>>(                                            \
           reinterpret_cast<KV_T*>(key.data_ptr()),                             \
           reinterpret_cast<KV_T*>(value.data_ptr()),                           \

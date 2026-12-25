@@ -3,13 +3,13 @@
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use futures::{Stream, StreamExt as _, stream};
-use tokio::sync::mpsc;
-use tokio_util::sync::CancellationToken;
-use tracing::warn;
 use sonar_engine_core_client::mock_engine::MockEngineDataSockets;
 use sonar_engine_core_client::protocol::request::{EngineCoreRequest, EngineCoreRequestType};
 use sonar_engine_core_client::protocol::utility::EngineCoreUtilityRequest;
 use sonar_engine_core_client::protocol::{decode_msgpack, msgpack_zero_copy_threshold};
+use tokio::sync::mpsc;
+use tokio_util::sync::CancellationToken;
+use tracing::warn;
 use zeromq::{DealerSocket, PushSocket, SocketRecv as _, SocketSend as _, ZmqMessage};
 
 use crate::engine::{EngineInput, EngineOutput};

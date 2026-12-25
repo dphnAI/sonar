@@ -22,7 +22,7 @@ from collections.abc import AsyncGenerator, Mapping
 import numpy as np
 import torch
 
-from sonar.config import ModelConfig, SpeechToTextConfig, SonarConfig
+from sonar.config import ModelConfig, SonarConfig, SpeechToTextConfig
 from sonar.config.speech_to_text import SpeechToTextParams
 from sonar.inputs import PromptType
 from sonar.multimodal import MULTIMODAL_REGISTRY

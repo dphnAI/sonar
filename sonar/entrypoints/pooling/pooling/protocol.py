@@ -65,9 +65,7 @@ class IOProcessorRequest(PoolingBasicRequestMixin, EncodingRequestMixin, Generic
     data: T
     task: PoolingTask = "plugin"
 
-    def build_tok_params(
-        self, model_config: ModelConfig, default_tok_params: TokenizeParams
-    ) -> TokenizeParams:
+    def build_tok_params(self, model_config: ModelConfig, default_tok_params: TokenizeParams) -> TokenizeParams:
         return self._build_pooling_tok_params(
             model_config,
             default_tok_params,

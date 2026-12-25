@@ -811,9 +811,7 @@ def flash_dash_attention(q, k, v, used, bias, backend, bs, local):
     if backend == "ROCM_AITER_FA":
         from aiter import mha_varlen_fwd
 
-        lengths = torch.cat((torch.zeros_like(used[:1]), used.cumsum(0))).to(
-            torch.int32
-        )
+        lengths = torch.cat((torch.zeros_like(used[:1]), used.cumsum(0))).to(torch.int32)
         # Call CK directly rather than AITER's shape-dependent ASM dispatcher.
         out, lse, _, _ = mha_varlen_fwd(
             q=queries,

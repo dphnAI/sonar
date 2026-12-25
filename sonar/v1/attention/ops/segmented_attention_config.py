@@ -118,11 +118,7 @@ def segmented_kv_upcast_mode(config: Mapping[str, object]) -> KVUpcastMode:
     """Read the conversion mode, including pre-mode experimental configs."""
     mode = config.get("kv_upcast")
     if mode is None:
-        mode = (
-            f"native{config.get('native_fp8_pack', 1)}"
-            if config.get("native_fp8_upcast", False)
-            else "normal"
-        )
+        mode = f"native{config.get('native_fp8_pack', 1)}" if config.get("native_fp8_upcast", False) else "normal"
     if not is_segmented_kv_upcast_mode(mode):
         raise ValueError(f"Unsupported segmented KV upcast mode: {mode}")
     return mode
@@ -142,9 +138,7 @@ def select_segmented_config(
     native_fp8: bool = True,
 ) -> SegmentedAttentionConfig:
     """Select launch geometry and KV conversion for the attention workload."""
-    cfg = _select_segmented_launch_config(
-        batch, max_query_len, max_seq_len, hq, hk, dim, fp8
-    )
+    cfg = _select_segmented_launch_config(batch, max_query_len, max_seq_len, hq, hk, dim, fp8)
     _refine_segmented_launch_config(
         cfg,
         batch,
@@ -158,9 +152,7 @@ def select_segmented_config(
         sliding_window,
     )
     mode: KVUpcastMode = (
-        _select_segmented_kv_upcast(
-            cfg, batch, max_query_len, max_seq_len, hq, hk, dim, sliding_window
-        )
+        _select_segmented_kv_upcast(cfg, batch, max_query_len, max_seq_len, hq, hk, dim, sliding_window)
         if fp8 and native_fp8
         else "normal"
     )
@@ -224,15 +216,8 @@ def _refine_segmented_launch_config(
             }
         )
     elif dim in (128, 256) and 8 < query_len <= 32:
-        cfg.update(
-            {"bm": 32, "bn": 64, "bk": 64, "warps": 4, "stages": 1, "waves_per_eu": 2}
-        )
-    elif (
-        dim == 128
-        and gqa <= 2
-        and query_len >= 256
-        and span >= max(8192, query_len + 256)
-    ):
+        cfg.update({"bm": 32, "bn": 64, "bk": 64, "warps": 4, "stages": 1, "waves_per_eu": 2})
+    elif dim == 128 and gqa <= 2 and query_len >= 256 and span >= max(8192, query_len + 256):
         cfg.update(
             {
                 "bm": 64,
@@ -507,13 +492,7 @@ def _select_segmented_launch_config(
             if max_seq_len < 32768:
                 if qcap <= 8:
                     cfg["qk_unroll"] = 2 if hk == 2 else 4
-                elif (
-                    wide
-                    and (qcap <= 32 or prefix)
-                    or hk == 1
-                    and qcap >= 256
-                    and prefix
-                ):
+                elif wide and (qcap <= 32 or prefix) or hk == 1 and qcap >= 256 and prefix:
                     cfg["qk_unroll"] = 2
             target = 64
     groups = kv_groups * cdiv(qcap * gqa, cfg["bm"])
@@ -570,11 +549,7 @@ def _select_segmented_launch_config(
         and fp8
         and qcap >= 256
         and max_seq_len >= 8192
-        and (
-            hq // hk >= 4
-            or (max_seq_len >= 32768 and (hq // hk >= 2 or qcap >= 512))
-            or max_seq_len >= 131072
-        )
+        and (hq // hk >= 4 or (max_seq_len >= 32768 and (hq // hk >= 2 or qcap >= 512)) or max_seq_len >= 131072)
     ):
         # Shorter prefixes need sufficient grouped-query reuse; at GQA1/Q256
         # the wider tile pays off only once the prefix reaches 131K tokens.
@@ -591,18 +566,12 @@ def _select_segmented_launch_config(
         )
         if qcap >= 512 or max_seq_len >= 32768:
             cfg["qk_pipeline"] = 3
-        cfg["splits"] = _long_extend_splits(
-            cfg["splits"], batch, qcap, max_seq_len, hq, hk, dim, cfg["bm"]
-        )
+        cfg["splits"] = _long_extend_splits(cfg["splits"], batch, qcap, max_seq_len, hq, hk, dim, cfg["bm"])
     elif dim == 256 and fp8 and qcap >= 256 and max_seq_len >= 8192:
         # Wider tiles amortize each FP8 KV load over twice as many queries and
         # keys. Six waves is the best gfx1201 pressure/occupancy tradeoff.
-        cfg.update(
-            {"bm": 64, "bn": 128, "bk": 64, "warps": 8, "stages": 1, "waves_per_eu": 6}
-        )
-        cfg["splits"] = _long_extend_splits(
-            cfg["splits"], batch, qcap, max_seq_len, hq, hk, dim, cfg["bm"]
-        )
+        cfg.update({"bm": 64, "bn": 128, "bk": 64, "warps": 8, "stages": 1, "waves_per_eu": 6})
+        cfg["splits"] = _long_extend_splits(cfg["splits"], batch, qcap, max_seq_len, hq, hk, dim, cfg["bm"])
     elif dim == 256 and not fp8 and qcap >= 1024 and max_seq_len >= 8192:
         # Two half-width PV accumulators avoid spilling this BF16 D256 tile.
         # Keep Q256 on the incumbent: the wider tile loses at that capacity.
@@ -657,17 +626,13 @@ def _select_segmented_launch_config(
                 }
             )
         else:
-            cfg.update(
-                {"bm": 32, "bn": 64, "bk": 64, "splits": 1, "warps": 4, "stages": 2}
-            )
+            cfg.update({"bm": 32, "bn": 64, "bk": 64, "splits": 1, "warps": 4, "stages": 2})
     elif wide_gqa and max_seq_len >= 32768:
         if not fp8:
             cfg.update({"bm": 32, "bn": 64, "bk": 128, "stages": 2, "waves_per_eu": 4})
             cfg.pop("pv_split", None)
             cfg.pop("qk_pipeline", None)
-        cfg["splits"] = _long_extend_splits(
-            cfg["splits"], batch, qcap, max_seq_len, hq, hk, dim, cfg["bm"], fp8=fp8
-        )
+        cfg["splits"] = _long_extend_splits(cfg["splits"], batch, qcap, max_seq_len, hq, hk, dim, cfg["bm"], fp8=fp8)
     if dim == 512 and not wide_gqa:
         cfg.update({"bn": 64 if fp8 and qcap > 32 else 32, "stages": 1})
     return cfg

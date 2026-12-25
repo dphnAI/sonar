@@ -512,9 +512,10 @@ async fn hf_chat_backend(chat_template: &str) -> sonar_chat::DynChatBackend {
         .to_string(),
     )
     .unwrap();
-    let files = sonar_text::backend::hf::ResolvedModelFiles::new(dir.path().to_str().unwrap(), None)
-        .await
-        .unwrap();
+    let files =
+        sonar_text::backend::hf::ResolvedModelFiles::new(dir.path().to_str().unwrap(), None)
+            .await
+            .unwrap();
     Arc::new(
         sonar_chat::HfChatBackend::from_resolved_model_files(
             files,
@@ -21192,7 +21193,10 @@ mod beam_search {
             self.llm.subscribe_readiness()
         }
 
-        async fn check_health_generate(&self, timeout: Duration) -> Result<(), sonar_llm::NotReady> {
+        async fn check_health_generate(
+            &self,
+            timeout: Duration,
+        ) -> Result<(), sonar_llm::NotReady> {
             self.llm.check_health_generate(timeout).await
         }
 

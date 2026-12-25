@@ -15,7 +15,6 @@ import torch
 import zmq.asyncio
 from huggingface_hub.utils import httpx
 
-from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
 from sonar.config import ParallelConfig, set_current_sonar_config
 from sonar.config.compilation import CUDAGraphMode
 from sonar.distributed.kv_transfer.kv_connector.utils import KVOutputAggregator
@@ -41,6 +40,7 @@ from sonar.v1.kv_cache_interface import (
 )
 from sonar.v1.outputs import KVConnectorOutput, ModelRunnerOutput
 from sonar.v1.request import RequestStatus
+from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
 
 from .test_mooncake_connector import (
     _allocate_kv_caches,

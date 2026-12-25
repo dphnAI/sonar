@@ -57,10 +57,7 @@ def _get_local_nvlink_fabric_key() -> _NvlinkFabricKey | None:
         logger.debug("NVML fabric detection failed: %s", error)
         return None
 
-    if (
-        fabric.state != pynvml.NVML_GPU_FABRIC_STATE_COMPLETED
-        or fabric.status != pynvml.NVML_SUCCESS
-    ):
+    if fabric.state != pynvml.NVML_GPU_FABRIC_STATE_COMPLETED or fabric.status != pynvml.NVML_SUCCESS:
         return None
 
     cluster_uuid = _fabric_uuid_bytes(fabric)
@@ -75,11 +72,7 @@ def has_cross_node_nvlink(group: "ProcessGroup") -> bool:
     Detection fails closed when fabric information is unavailable or incomplete.
     The caller is responsible for establishing that the group crosses nodes.
     """
-    if (
-        not current_platform.is_cuda()
-        or not dist.is_available()
-        or not dist.is_initialized()
-    ):
+    if not current_platform.is_cuda() or not dist.is_available() or not dist.is_initialized():
         return False
 
     world_size = dist.get_world_size(group=group)

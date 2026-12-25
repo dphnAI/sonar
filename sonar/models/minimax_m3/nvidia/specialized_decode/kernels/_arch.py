@@ -133,9 +133,7 @@ def ctas_per_sm(
     return max(lim, 0)
 
 
-def check_persistent_grid(
-    name: str, grid_ctas: int, occupancy_per_sm: int, spec: DeviceSpec
-) -> None:
+def check_persistent_grid(name: str, grid_ctas: int, occupancy_per_sm: int, spec: DeviceSpec) -> None:
     """Fail closed unless every CTA of a grid whose CTAs wait on each other
     (or on a co-running grid) can be resident at once."""
     cap = spec.sm_count * occupancy_per_sm
@@ -187,12 +185,7 @@ def check_co_resident(grids: list[GridUse], spec: DeviceSpec) -> None:
         threads += k * g.threads
         tmem += k * g.tmem_columns
         regs += k * _regs_per_cta(g.regs_per_thread, g.threads)
-    if (
-        smem > spec.smem_per_sm
-        or threads > spec.max_threads_per_sm
-        or tmem > TMEM_COLUMNS
-        or regs > spec.regs_per_sm
-    ):
+    if smem > spec.smem_per_sm or threads > spec.max_threads_per_sm or tmem > TMEM_COLUMNS or regs > spec.regs_per_sm:
         names = ", ".join(f"{g.name}({g.ctas})" for g in grids)
         raise ResidencyError(
             f"co-residency of [{names}] not guaranteed on {spec.name} "

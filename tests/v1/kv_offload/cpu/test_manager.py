@@ -7,7 +7,6 @@ from functools import partial
 import numpy as np
 import pytest
 
-from tests.v1.kv_offload.conftest import positions_for
 from sonar.v1.kv_offload.base import (
     CompletedTransfer,
     LoadStoreSpec,
@@ -31,6 +30,7 @@ from sonar.v1.kv_offload.cpu.policies.factory import CachePolicyFactory
 from sonar.v1.kv_offload.cpu.policies.lru import LRUCachePolicy
 from sonar.v1.kv_offload.tiering.manager import CPUPrimaryTierOffloadingManager
 from sonar.v1.metrics.cache_hit_source import CacheHitSource
+from tests.v1.kv_offload.conftest import positions_for
 
 
 def make_req_context(

@@ -333,9 +333,7 @@ class GroupedTopKRouter(BaseRouter):
                 )
             return topk_weights, topk_ids
 
-        is_padding = (
-            get_moe_padding_mask(router_logits.shape[0]) if self.masks_padding else None
-        )
+        is_padding = get_moe_padding_mask(router_logits.shape[0]) if self.masks_padding else None
 
         # Select grouped_topk implementation
         if rocm_aiter_ops.is_fused_moe_enabled():

@@ -889,15 +889,9 @@ class DeepSeekV2FusedQkvAProjLinear(MergedColumnParallelLinear):
             return super().forward(input_)
 
 
-def get_mla_q_proj_cls(
-    parallel_config: ParallelConfig, *, cuda_only: bool = False
-) -> type[ColumnParallelLinear]:
+def get_mla_q_proj_cls(parallel_config: ParallelConfig, *, cuda_only: bool = False) -> type[ColumnParallelLinear]:
     # The env var predates the config field and still wins if set explicitly.
-    qrep = (
-        envs.SONAR_DCP_Q_REPLICATE
-        if envs.is_set("SONAR_DCP_Q_REPLICATE")
-        else parallel_config.dcp_q_replicate
-    )
+    qrep = envs.SONAR_DCP_Q_REPLICATE if envs.is_set("SONAR_DCP_Q_REPLICATE") else parallel_config.dcp_q_replicate
     if (
         qrep
         and parallel_config.decode_context_parallel_size > 1

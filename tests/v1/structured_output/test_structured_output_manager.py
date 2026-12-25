@@ -14,8 +14,8 @@ from sonar.config import (
     DeviceConfig,
     KVTransferConfig,
     SchedulerConfig,
-    StructuredOutputsConfig,
     SonarConfig,
+    StructuredOutputsConfig,
 )
 from sonar.config.model import ModelConfig
 from sonar.config.speculative import SpeculativeConfig

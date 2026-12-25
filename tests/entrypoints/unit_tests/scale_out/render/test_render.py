@@ -12,11 +12,6 @@ import meteorjson
 import pytest
 from fastapi.responses import JSONResponse
 
-from tests.entrypoints.unit_tests.openai.chat_completion.test_serving_chat import (
-    MockModelConfig,
-    MockParallelConfig,
-    MockSonarConfig,
-)
 from sonar.entrypoints.anthropic.protocol import (
     AnthropicCountTokensRequest,
     AnthropicCountTokensResponse,
@@ -42,6 +37,11 @@ from sonar.renderers.hf import HfRenderer
 from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.renderers.types import ChatTemplateConfig
 from sonar.sampling_params import SamplingParams
+from tests.entrypoints.unit_tests.openai.chat_completion.test_serving_chat import (
+    MockModelConfig,
+    MockParallelConfig,
+    MockSonarConfig,
+)
 
 MODEL_NAME = "vllm/tiny-random-LlamaForCausalLM"
 

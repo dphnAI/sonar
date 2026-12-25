@@ -241,9 +241,7 @@ def _fused_save_compress_norm_kernel(
                     peak = tl.maximum(score_prev, score_current)
                     weight_prev = tl.exp(score_prev - peak)
                     weight_current = tl.exp(score_current - peak)
-                    pooled = (kv_prev * weight_prev + kv_current * weight_current) / (
-                        weight_prev + weight_current
-                    )
+                    pooled = (kv_prev * weight_prev + kv_current * weight_current) / (weight_prev + weight_current)
                 row = _store_latent(pooled, start, norm_weight, latent, EPS)
                 if INSERT_CACHE:
                     _insert_latent(
@@ -311,9 +309,7 @@ def _fused_save_compress_norm_kernel(
         )
 
 
-def save_ring_rows(
-    rows: torch.Tensor, slot_mapping: torch.Tensor, state_cache: torch.Tensor
-) -> None:
+def save_ring_rows(rows: torch.Tensor, slot_mapping: torch.Tensor, state_cache: torch.Tensor) -> None:
     """Store FP32 [kv, score] rows to their ring slots, skipping slot -1."""
     assert rows.dtype == torch.float32 and rows.shape[1] == 1024
     assert rows.stride(1) == 1 and state_cache.stride(2) == 1
@@ -347,11 +343,7 @@ def _save_ring_rows_kernel(
     if slot < 0:
         return
     d = tl.arange(0, 1024)
-    dst = (
-        state
-        + (slot // STATE_BLOCK).to(tl.int64) * STATE_STRIDE
-        + (slot % STATE_BLOCK) * STATE_ROW_STRIDE
-    )
+    dst = state + (slot // STATE_BLOCK).to(tl.int64) * STATE_STRIDE + (slot % STATE_BLOCK) * STATE_ROW_STRIDE
     tl.store(dst + d, tl.load(rows + pid.to(tl.int64) * ROW_STRIDE + d))
 
 
@@ -465,10 +457,7 @@ def _copy_pipeline_cache_rows(
     offset = tl.where(
         byte < VALUE_BYTES,
         row * VALUE_BYTES + byte,
-        CACHE_BLOCK * VALUE_BYTES
-        + row * (ROW_BYTES - VALUE_BYTES)
-        + byte
-        - VALUE_BYTES,
+        CACHE_BLOCK * VALUE_BYTES + row * (ROW_BYTES - VALUE_BYTES) + byte - VALUE_BYTES,
     )
     cache_ptr = cache + (slot // CACHE_BLOCK).to(tl.int64) * CACHE_STRIDE + offset
     row_ptr = rows + token.to(tl.int64) * ROW_BYTES + byte
@@ -517,9 +506,7 @@ def rope_quant_insert(
             528: _rope_quant_insert_mxfp8_kernel,
             288: _rope_quant_insert_nvfp4_kernel,
         }.get(kv_cache.shape[-1])
-        assert kernel is not None, (
-            f"unsupported paged KV record width {kv_cache.shape[-1]}"
-        )
+        assert kernel is not None, f"unsupported paged KV record width {kv_cache.shape[-1]}"
         kernel[(num_tokens,)](
             latent,
             positions,
@@ -779,11 +766,7 @@ def _rope_plain_insert_kernel(
     s = tl.load(cs + 32 + tl.maximum(pair, 0), pair >= 0, other=0.0).to(tl.float32)
     row = tl.interleave(even * c - odd * s, odd * c + even * s).to(tl.bfloat16)
 
-    dst = (
-        cache
-        + (slot // CACHE_BLOCK).to(tl.int64) * CACHE_STRIDE
-        + (slot % CACHE_BLOCK) * ROW_STRIDE
-    )
+    dst = cache + (slot // CACHE_BLOCK).to(tl.int64) * CACHE_STRIDE + (slot % CACHE_BLOCK) * ROW_STRIDE
     if STORE_FP8:
         scaled = row.to(tl.float32) * (1.0 / tl.load(fp8_scale))
         tl.store(dst + d, tl.clamp(scaled, -448.0, 448.0).to(tl.float8e4nv))

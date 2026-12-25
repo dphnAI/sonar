@@ -29,8 +29,6 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use serde_with::{DefaultOnNull, OneOrMany, serde_as};
-use thiserror_ext::AsReport as _;
-use uuid::Uuid;
 use sonar_chat::GenerationConfigMode;
 use sonar_chat::ModelRegistry;
 use sonar_chat::ToolStrictLevel;
@@ -54,6 +52,8 @@ use sonar_server::{
 };
 use sonar_text::backend::hf::{HfOverrides, ModelFileSources};
 use sonar_tracing::{LogFormatter, LogLevel};
+use thiserror_ext::AsReport as _;
+use uuid::Uuid;
 
 pub use crate::cli::args_json::ArgsJsonError;
 use crate::cli::args_json::parse_runtime_args_json;
@@ -555,7 +555,10 @@ pub struct SharedRuntimeArgs {
     pub shutdown_timeout: u64,
     /// Maximum idle time (seconds) on a keep-alive HTTP connection before the
     /// server closes it (default 5).
-    #[arg(long = "http-timeout-keep-alive", env = "SONAR_HTTP_TIMEOUT_KEEP_ALIVE")]
+    #[arg(
+        long = "http-timeout-keep-alive",
+        env = "SONAR_HTTP_TIMEOUT_KEEP_ALIVE"
+    )]
     #[serde(default)]
     pub http_timeout_keep_alive: Option<u64>,
 

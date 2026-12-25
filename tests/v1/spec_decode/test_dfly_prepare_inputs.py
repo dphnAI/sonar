@@ -9,9 +9,7 @@ import torch
 from sonar.platforms import current_platform
 from sonar.v1.attention.backends.utils import PAD_SLOT_ID
 
-pytestmark = pytest.mark.skipif(
-    not current_platform.is_cuda_alike(), reason="HY4 DFly requires CUDA or ROCm"
-)
+pytestmark = pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="HY4 DFly requires CUDA or ROCm")
 
 QUERY_WIDTH = 4
 MASK_TOKEN_ID = 99
@@ -22,13 +20,9 @@ BLOCK_SIZE = 4
 def _reference_reuse_indices(snapshot_rows, anchors, local_window, active, width):
     """The torch `build_reuse_indices` the kernel replaced."""
     batch, topk = snapshot_rows.shape
-    rows = torch.full(
-        (batch, QUERY_WIDTH, width), -1, dtype=torch.int32, device=anchors.device
-    )
+    rows = torch.full((batch, QUERY_WIDTH, width), -1, dtype=torch.int32, device=anchors.device)
     starts = anchors[:, None] - local_window
-    history = torch.where(
-        (snapshot_rows >= 0) & (snapshot_rows < starts), snapshot_rows, -1
-    )
+    history = torch.where((snapshot_rows >= 0) & (snapshot_rows < starts), snapshot_rows, -1)
     rows[:, :, :topk] = history[:, None, :]
     window = starts + torch.arange(local_window, device=anchors.device)
     rows[:, :, topk : topk + local_window] = window.clamp(min=-1)[:, None, :]
@@ -51,9 +45,7 @@ def prepared():
     # req0 drafts after one rejection; req1's block would pass max_model_len;
     # req2 is mid-prefill (nothing sampled). Rows 3 and 4 are graph padding.
     target_qsl = torch.tensor([0, 4, 8, 9], dtype=torch.int32, device=device)
-    target_positions = torch.tensor(
-        [10, 11, 12, 13, 100, 101, 102, 103, 50], dtype=torch.int64, device=device
-    )
+    target_positions = torch.tensor([10, 11, 12, 13, 100, 101, 102, 103, 50], dtype=torch.int64, device=device)
     num_rejected = torch.tensor([1, 0, 0], dtype=torch.int32, device=device)
     num_sampled = torch.tensor([2, 4, 0], dtype=torch.int32, device=device)
     idx_mapping = torch.tensor([5, 1, 6], dtype=torch.int32, device=device)
@@ -75,9 +67,7 @@ def prepared():
         active=full((max_reqs,), True, torch.bool),
         source_rows=full((max_reqs,), -7, torch.int64),
         anchors=full((max_reqs,), -7, torch.int64),
-        target_hidden_out=torch.randn(
-            max_reqs, hidden_size, dtype=torch.bfloat16, device=device
-        ),
+        target_hidden_out=torch.randn(max_reqs, hidden_size, dtype=torch.bfloat16, device=device),
         mrope_positions=full((3, max_tokens), -7, torch.int64),
         draft_idx_mapping=full((max_reqs,), -7, torch.int64),
         out_temperature=full((max_reqs,), 0.0, torch.float32),
@@ -145,27 +135,17 @@ def test_prepare_inputs_matches_torch_reference(prepared):
             torch.ones(pad, QUERY_WIDTH, device=device),
         ]
     ).flatten()
-    expect_rope = torch.cat(
-        [rope, torch.zeros(pad, QUERY_WIDTH, device=device)]
-    ).flatten()
+    expect_rope = torch.cat([rope, torch.zeros(pad, QUERY_WIDTH, device=device)]).flatten()
 
     torch.testing.assert_close(out["input_ids"][:count].long(), expect_ids.long())
     torch.testing.assert_close(out["positions"][:count], expect_positions)
     assert out["is_padding"][:count].tolist() == expect_padding.bool().tolist()
     for dim in range(3):
-        torch.testing.assert_close(
-            out["mrope_positions"][dim, :count], expect_rope.long()
-        )
-    assert out["seq_lens"][:padded_batch].tolist() == (
-        (positions[:, -1] + 1).tolist() + [QUERY_WIDTH] * pad
-    )
-    assert out["query_start_loc"][: padded_batch + 1].tolist() == [
-        i * QUERY_WIDTH for i in range(padded_batch + 1)
-    ]
+        torch.testing.assert_close(out["mrope_positions"][dim, :count], expect_rope.long())
+    assert out["seq_lens"][:padded_batch].tolist() == ((positions[:, -1] + 1).tolist() + [QUERY_WIDTH] * pad)
+    assert out["query_start_loc"][: padded_batch + 1].tolist() == [i * QUERY_WIDTH for i in range(padded_batch + 1)]
     assert out["active"][:padded_batch].tolist() == active.tolist() + [False] * pad
-    torch.testing.assert_close(
-        out["target_hidden_out"][:batch], inp["last_hidden"][source_rows]
-    )
+    torch.testing.assert_close(out["target_hidden_out"][:batch], inp["last_hidden"][source_rows])
     assert not out["target_hidden_out"][batch:padded_batch].any()
     assert out["source_rows"][:batch].tolist() == source_rows.tolist()
     assert out["anchors"][:batch].tolist() == anchors.tolist()
@@ -173,9 +153,7 @@ def test_prepare_inputs_matches_torch_reference(prepared):
     # Sampling state: only active rows sample, read from fixed buffers.
     assert out["draft_idx_mapping"][:padded_batch].tolist() == [5, -1, -1, -1, -1]
     states = inp["idx_mapping"].long()
-    torch.testing.assert_close(
-        out["out_temperature"][states], inp["temperature"][states]
-    )
+    torch.testing.assert_close(out["out_temperature"][states], inp["temperature"][states])
     torch.testing.assert_close(out["out_seeds"][states], inp["seeds"][states])
 
 
@@ -200,10 +178,7 @@ def test_query_slots_skip_inactive_and_null_blocks(prepared):
         QUERY_WIDTH,
         padded_batch,
     )
-    req0 = [
-        int(block_table[0, p // BLOCK_SIZE]) * BLOCK_SIZE + p % BLOCK_SIZE
-        for p in (13, 14, 15)
-    ] + [PAD_SLOT_ID]
+    req0 = [int(block_table[0, p // BLOCK_SIZE]) * BLOCK_SIZE + p % BLOCK_SIZE for p in (13, 14, 15)] + [PAD_SLOT_ID]
     expected = req0 + [PAD_SLOT_ID] * (QUERY_WIDTH * (padded_batch - 1))
     assert slots[: padded_batch * QUERY_WIDTH].tolist() == expected
 
@@ -268,9 +243,7 @@ def test_all_padding_batch_without_mrope():
         active=full((max_reqs,), True, torch.bool),
         source_rows=full((max_reqs,), -7, torch.int64),
         anchors=full((max_reqs,), -7, torch.int64),
-        target_hidden_out=torch.randn(
-            max_reqs, hidden_size, dtype=torch.bfloat16, device=device
-        ),
+        target_hidden_out=torch.randn(max_reqs, hidden_size, dtype=torch.bfloat16, device=device),
         mrope_positions=None,
         draft_idx_mapping=full((max_reqs,), -7, torch.int64),
         out_temperature=full((max_reqs,), 0.0, torch.float32),
@@ -300,9 +273,7 @@ def test_all_padding_batch_without_mrope():
     assert out["input_ids"][:count].tolist() == block * padded_batch
     assert out["positions"][:count].tolist() == list(range(QUERY_WIDTH)) * padded_batch
     assert out["is_padding"][:count].all()
-    assert out["query_start_loc"][: padded_batch + 1].tolist() == [
-        i * QUERY_WIDTH for i in range(padded_batch + 1)
-    ]
+    assert out["query_start_loc"][: padded_batch + 1].tolist() == [i * QUERY_WIDTH for i in range(padded_batch + 1)]
     assert out["seq_lens"][:padded_batch].tolist() == [QUERY_WIDTH] * padded_batch
     assert not out["active"][:padded_batch].any()
     assert not out["target_hidden_out"][:padded_batch].any()

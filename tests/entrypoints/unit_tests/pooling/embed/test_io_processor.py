@@ -591,9 +591,7 @@ def _make_embed_serve_context(
     *,
     prompt_extras: dict[str, object] | None = None,
 ) -> PoolingServeContext[EmbeddingCompletionRequest]:
-    request: EmbeddingRequest = TypeAdapter(EmbeddingRequest).validate_python(
-        {"model": "test", "input": [[1, 2, 3]]}
-    )
+    request: EmbeddingRequest = TypeAdapter(EmbeddingRequest).validate_python({"model": "test", "input": [[1, 2, 3]]})
     assert isinstance(request, EmbeddingCompletionRequest)
     pooling_params = PoolingParams()
     return PoolingServeContext(
@@ -635,20 +633,14 @@ class TestEmbedRequestCacheSaltValidation:
     def test_valid_cache_salt_accepted(self, salt: str):
         request = cast(
             EmbeddingRequest,
-            TypeAdapter(EmbeddingRequest).validate_python(
-                {"model": "test", "input": "hello", "cache_salt": salt}
-            ),
+            TypeAdapter(EmbeddingRequest).validate_python({"model": "test", "input": "hello", "cache_salt": salt}),
         )
         assert request.cache_salt == salt
 
-    @pytest.mark.parametrize(
-        "bad_salt", ["", "s" * 129, "a@b", "a/b", "a\\b", "a\x00b"]
-    )
+    @pytest.mark.parametrize("bad_salt", ["", "s" * 129, "a@b", "a/b", "a\\b", "a\x00b"])
     def test_invalid_cache_salt_rejected(self, bad_salt: str):
         with pytest.raises(SonarValidationError):
-            TypeAdapter(EmbeddingRequest).validate_python(
-                {"model": "test", "input": "hello", "cache_salt": bad_salt}
-            )
+            TypeAdapter(EmbeddingRequest).validate_python({"model": "test", "input": "hello", "cache_salt": bad_salt})
 
 
 class TestChatMediaIOOptions:
@@ -671,6 +663,4 @@ class TestChatMediaIOOptions:
             media_io_kwargs={"image": {"image_mode": None}},
         )
 
-        assert request.build_prompt_extras()["media_io_kwargs"] == {
-            "image": {"image_mode": None}
-        }
+        assert request.build_prompt_extras()["media_io_kwargs"] == {"image": {"image_mode": None}}

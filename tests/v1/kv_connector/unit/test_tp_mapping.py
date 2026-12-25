@@ -17,13 +17,6 @@ import numpy as np
 import pytest
 import torch
 
-from tests.v1.kv_connector.unit.utils import (
-    pair_groups,
-    pair_locals,
-    region_pairs_by_index,
-    remote_layer_spec,
-    remote_stage,
-)
 from sonar.distributed.kv_transfer.kv_connector.utils import (
     EngineTransferInfo,
     TransferTopology,
@@ -44,6 +37,13 @@ from sonar.v1.kv_cache_interface import (
     KVCacheSpec,
     MambaSpec,
     MLAAttentionSpec,
+)
+from tests.v1.kv_connector.unit.utils import (
+    pair_groups,
+    pair_locals,
+    region_pairs_by_index,
+    remote_layer_spec,
+    remote_stage,
 )
 
 # ======================================================================

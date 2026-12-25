@@ -89,10 +89,7 @@ class EpRouted:
         """Every rank of the group must run the same `tokens` in a step (Sonar pads
         DP ranks to one batch): the receive rows are addressed by stride(tokens)."""
         if not 0 < tokens <= self.buffers.layout.tokens:
-            raise ValueError(
-                f"EpRouted: {tokens} tokens outside the buffer's "
-                f"1..{self.buffers.layout.tokens}"
-            )
+            raise ValueError(f"EpRouted: {tokens} tokens outside the buffer's 1..{self.buffers.layout.tokens}")
         if tokens not in self.prepared:
             grid = combine_grid(tokens)
             index = self.device.index
@@ -205,9 +202,7 @@ class EpMoeLayer:
     order. `front_gemm`: tile the packed front with `front_gemm_tactic` (hybrid
     decode) instead of `front_tactic`."""
 
-    def __init__(
-        self, weights, act, routed, batches, *, side_stream=None, front_gemm=False
-    ):
+    def __init__(self, weights, act, routed, batches, *, side_stream=None, front_gemm=False):
         from ...gemm.projection import PreparedProjection
 
         self.w, self.act, self.routed = weights, act, routed
@@ -218,9 +213,7 @@ class EpMoeLayer:
         router = {b: front_tactic(b, split=4 if b <= 32 else 2) for b in fronts}
         front = {b: front_gemm_tactic(b) for b in fronts} if front_gemm else pol
         self.front = PreparedProjection(weights["front"], front).prepare()
-        self.router = PreparedProjection(
-            weights["gate"], router, output_dtype=torch.float32
-        ).prepare()
+        self.router = PreparedProjection(weights["gate"], router, output_dtype=torch.float32).prepare()
         self.sdown = PreparedProjection(weights["shared_down"], pol).prepare()
         self.batches = set(fronts)
         self.inter2 = weights["front"].shape[0] - weights["up"].shape[1]
@@ -239,9 +232,7 @@ class EpMoeLayer:
         ev[0].record(main)
         with torch.cuda.stream(self.side):
             self.side.wait_event(ev[0])
-            logits = torch.empty(
-                t, w["gate"].shape[0], device=x.device, dtype=torch.float32
-            )
+            logits = torch.empty(t, w["gate"].shape[0], device=x.device, dtype=torch.float32)
             self.router.run(x, logits)
             topk_w, topk_ids = self.topk(x, logits)
             topk_w.record_stream(main)
@@ -276,9 +267,7 @@ class EpMoeLayer:
 
         w = self.w
         renormalize, scale = w.get("renormalize", True), w.get("scale", 1.0)
-        return fused_grouped_topk(
-            x, logits, 16, renormalize, w["bias"], 1, 1, "sigmoid", scale
-        )
+        return fused_grouped_topk(x, logits, 16, renormalize, w["bias"], 1, 1, "sigmoid", scale)
 
     def stock_order(self, x):
         """Batches the split-K front does not serve: the stock op sequence on one

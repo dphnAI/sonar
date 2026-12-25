@@ -475,12 +475,7 @@ class Llama4Model(LlamaModel):
                 layer_idx = extract_layer_index(name)
                 expert_map = self.layers[layer_idx].feed_forward.experts.expert_map
                 if expert_map is not None:
-                    local_expert_indices = (
-                        (expert_map != -1)
-                        .nonzero()
-                        .flatten()
-                        .to(new_loaded_weight.device)
-                    )
+                    local_expert_indices = (expert_map != -1).nonzero().flatten().to(new_loaded_weight.device)
                     new_loaded_weight = new_loaded_weight[local_expert_indices]
                     expert_id = local_expert_indices[0].item()
             else:

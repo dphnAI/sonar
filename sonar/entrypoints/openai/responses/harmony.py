@@ -481,10 +481,6 @@ def harmony_to_response_output(
 
     # No recipient - handle based on channel for non-tool messages
     else:
-        output_items.extend(
-            _parse_message_no_recipient(
-                message, incomplete=incomplete, logprobs=logprobs
-            )
-        )
+        output_items.extend(_parse_message_no_recipient(message, incomplete=incomplete, logprobs=logprobs))
 
     return output_items

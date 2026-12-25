@@ -67,9 +67,7 @@ class MHCOverlapStream:
         if self._mega_mhc_ready:
             return
         with torch.cuda.stream(self.stream):
-            rocm_aiter_ops.mega_mhc_prepare_stream(
-                MHC_OVERLAP_MAX_TOKENS, hidden_size, device
-            )
+            rocm_aiter_ops.mega_mhc_prepare_stream(MHC_OVERLAP_MAX_TOKENS, hidden_size, device)
         self._mega_mhc_ready = True
 
     def fork(self) -> None:
@@ -251,9 +249,7 @@ def mhc_pre_delayed_mxfp8(
     )
     attach_mxfp8_input(
         layer_input,
-        QuantizedActivation(
-            values, scales, layer_input.dtype, layer_input.shape, kMxfp8Dynamic
-        ),
+        QuantizedActivation(values, scales, layer_input.dtype, layer_input.shape, kMxfp8Dynamic),
     )
     return (
         residual if residual_out is None else residual_out,

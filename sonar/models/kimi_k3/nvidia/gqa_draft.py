@@ -27,9 +27,7 @@ def _fit_draft_page(spec: KVCacheSpec, page_size: int) -> KVCacheSpec:
         fitted = replace(spec, block_size=block_size)
         if spec.block_size % block_size == 0 and fitted.page_size_bytes <= page_size:
             return fitted
-    raise ValueError(
-        f"No draft block size fits the target's {page_size}-byte KV page: {spec}"
-    )
+    raise ValueError(f"No draft block size fits the target's {page_size}-byte KV page: {spec}")
 
 
 class GQADraftKVCacheGrouping(SupportsKVCacheGrouping):
@@ -59,19 +57,15 @@ class GQADraftKVCacheGrouping(SupportsKVCacheGrouping):
         draft = {
             name: config
             for name, config in layer_configs.items()
-            if isinstance(config.spec, AttentionSpec)
-            and not isinstance(config.spec, MLAAttentionSpec)
+            if isinstance(config.spec, AttentionSpec) and not isinstance(config.spec, MLAAttentionSpec)
         }
         target = {n: c for n, c in layer_configs.items() if n not in draft}
         layout = sonar_config.cache_config.get_resolved_kv_cache_layout()
         if not draft or not target or layout.is_block_outermost:
             return get_kv_cache_groups(sonar_config, layer_configs)
         page_size = max(c.spec.page_size_bytes for c in target.values())
-        draft = {
-            n: replace(c, spec=_fit_draft_page(c.spec, page_size))
-            for n, c in draft.items()
-        }
+        draft = {n: replace(c, spec=_fit_draft_page(c.spec, page_size)) for n, c in draft.items()}
         configs = unify_kv_cache_spec_page_size(target | draft)
-        return get_kv_cache_groups(
-            sonar_config, {n: configs[n] for n in target}
-        ) + get_kv_cache_groups(sonar_config, {n: configs[n] for n in draft})
+        return get_kv_cache_groups(sonar_config, {n: configs[n] for n in target}) + get_kv_cache_groups(
+            sonar_config, {n: configs[n] for n in draft}
+        )

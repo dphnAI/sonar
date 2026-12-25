@@ -18,9 +18,7 @@ if current_platform.is_rocm():
 else:
     from sonar.models.glm5next.nvidia.ops.third_party.kda import fused_recurrent_kda
 
-pytestmark = pytest.mark.skipif(
-    not current_platform.is_cuda_alike(), reason="Requires CUDA or ROCm"
-)
+pytestmark = pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="Requires CUDA or ROCm")
 
 H, D = 16, 128
 LOWER_BOUND = -5.0
@@ -62,9 +60,7 @@ def make_inputs(num_seqs: int, query_len: int, device: torch.device):
     """
     T, proj = num_seqs * query_len, H * D
     qkv = torch.randn(T, 3 * proj, dtype=torch.bfloat16, device=device)
-    projected = torch.randn(
-        T, 3 * proj + H + 2 * D, dtype=torch.bfloat16, device=device
-    )
+    projected = torch.randn(T, 3 * proj + H + 2 * D, dtype=torch.bfloat16, device=device)
     q, k, v = (x.view(1, T, H, D) for x in qkv.split(proj, dim=-1))
     beta = projected[:, 3 * proj : 3 * proj + H].unsqueeze(0)
     # (A size-1 token dim gets an arbitrary stride from `view`.)
@@ -86,9 +82,7 @@ def make_inputs(num_seqs: int, query_len: int, device: torch.device):
         inputs["ssm_state_indices"] = slots
     else:
         inputs["ssm_state_indices"] = slots.view(num_seqs, query_len)
-        inputs["num_accepted_tokens"] = torch.randint(
-            1, query_len + 1, (num_seqs,), dtype=torch.int32, device=device
-        )
+        inputs["num_accepted_tokens"] = torch.randint(1, query_len + 1, (num_seqs,), dtype=torch.int32, device=device)
     state = torch.randn(T + 1, H, D, D, dtype=torch.float32, device=device)
     return inputs, state
 
@@ -105,9 +99,7 @@ def run_kernel(inputs: dict, state: torch.Tensor) -> torch.Tensor:
     return out
 
 
-@pytest.mark.parametrize(
-    ("num_seqs", "query_len"), [(1, 1), (7, 1), (3, 3)], ids=["1x1", "7x1", "3x3"]
-)
+@pytest.mark.parametrize(("num_seqs", "query_len"), [(1, 1), (7, 1), (3, 3)], ids=["1x1", "7x1", "3x3"])
 @torch.inference_mode()
 def test_fused_recurrent_kda_matches_reference(num_seqs: int, query_len: int):
     torch.manual_seed(0)
@@ -141,22 +133,15 @@ def test_fused_recurrent_kda_matches_reference(num_seqs: int, query_len: int):
     torch.testing.assert_close(state[used], expected_state[used], rtol=1e-5, atol=1e-5)
 
 
-@pytest.mark.parametrize(
-    ("num_seqs", "query_len"), [(7, 1), (3, 3)], ids=["7x1", "3x3"]
-)
+@pytest.mark.parametrize(("num_seqs", "query_len"), [(7, 1), (3, 3)], ids=["7x1", "3x3"])
 @torch.inference_mode()
-def test_fused_recurrent_kda_strided_inputs_bit_identical_to_contiguous(
-    num_seqs: int, query_len: int
-):
+def test_fused_recurrent_kda_strided_inputs_bit_identical_to_contiguous(num_seqs: int, query_len: int):
     torch.manual_seed(0)
     device = torch.device("cuda")
     inputs, state = make_inputs(num_seqs, query_len, device)
     for name in ("q", "k", "v", "beta"):
         assert not inputs[name].is_contiguous()
-    contiguous = {
-        name: x.contiguous() if name in ("q", "k", "v", "beta") else x
-        for name, x in inputs.items()
-    }
+    contiguous = {name: x.contiguous() if name in ("q", "k", "v", "beta") else x for name, x in inputs.items()}
     state_ref = state.clone()
     out_ref = run_kernel(contiguous, state_ref)
     out = run_kernel(inputs, state)
@@ -182,9 +167,7 @@ def test_fused_recurrent_kda_rejects_unaddressable_layouts():
     base = torch.randn(4, T, 2 * H * D, dtype=torch.bfloat16, device=device)
     bad_q = {
         "batch slice": base[::2, :, : H * D].view(2, T, H, D),
-        "overlapping tokens": base[:1, :, : H * D].as_strided(
-            (1, T, H, D), (0, D, D, 1)
-        ),
+        "overlapping tokens": base[:1, :, : H * D].as_strided((1, T, H, D), (0, D, D, 1)),
         "head-strided": base[:1, :, : H * D].view(1, T, D, H).transpose(2, 3),
     }
     for q in bad_q.values():
@@ -194,9 +177,7 @@ def test_fused_recurrent_kda_rejects_unaddressable_layouts():
             run_kernel(broken, state)
 
 
-@pytest.mark.skipif(
-    not current_platform.is_cuda(), reason="The large-grid fix is NVIDIA-only"
-)
+@pytest.mark.skipif(not current_platform.is_cuda(), reason="The large-grid fix is NVIDIA-only")
 @pytest.mark.parametrize("num_seqs,num_heads", [(1024, 64), (2048, 48)])
 def test_fused_recurrent_kda_more_than_65535_programs(num_seqs: int, num_heads: int):
     """Regression test for the launch grid.
@@ -220,9 +201,7 @@ def test_fused_recurrent_kda_more_than_65535_programs(num_seqs: int, num_heads: 
     v = torch.randn_like(q)
     g = torch.randn_like(q)
     beta = torch.randn(1, num_seqs, num_heads, device=dev, dtype=torch.bfloat16)
-    state = torch.randn(
-        pool, num_heads, head_dim, head_dim, device=dev, dtype=torch.float32
-    )
+    state = torch.randn(pool, num_heads, head_dim, head_dim, device=dev, dtype=torch.float32)
     cu = torch.arange(0, num_seqs + 1, device=dev, dtype=torch.int32)
     # slot 0 is NULL_BLOCK_ID and is skipped by the kernel: use slots 1..
     idx = (torch.randperm(pool - 1, device=dev)[:num_seqs] + 1).to(torch.int32)
@@ -282,9 +261,7 @@ def test_fused_recurrent_kda_more_than_65535_programs(num_seqs: int, num_heads: 
 @pytest.mark.parametrize("dim_first", [False, True])
 @pytest.mark.parametrize("num_spec", [0, 3])
 @torch.inference_mode()
-def test_prefill_checkpoint_resumes_suffix(
-    monkeypatch, dim_first, num_spec, backend, offset
-):
+def test_prefill_checkpoint_resumes_suffix(monkeypatch, dim_first, num_spec, backend, offset):
     """Restoring both cached states must reproduce an uninterrupted prefill."""
     from types import SimpleNamespace
 
@@ -331,9 +308,7 @@ def test_prefill_checkpoint_resumes_suffix(
     layer.kda_decode_backend = "triton"
     layer.kda_prefill_conv = "causal_conv1d"
     layer._conv_state_dim_first = dim_first
-    layer.conv1d = SimpleNamespace(
-        weight=torch.randn(width, 1, 4, device=device) * 0.1, bias=None
-    )
+    layer.conv1d = SimpleNamespace(weight=torch.randn(width, 1, 4, device=device) * 0.1, bias=None)
     layer.A_log = torch.randn(1, 1, heads, 1, device=device) * 0.1
     layer.dt_bias = torch.randn(heads * D, device=device) * 0.1
     state_shape = (2, heads, D, D)
@@ -357,18 +332,12 @@ def test_prefill_checkpoint_resumes_suffix(
     monkeypatch.setattr(kda_checkpoint, "current_workspace_manager", lambda: workspace)
     conv_shape = (width, state_len) if dim_first else (state_len, width)
     num_slots = 5 + (num_spec + 1 if num_spec else 0)
-    conv_storage = torch.zeros(
-        num_slots, width * state_len + 8, device=device, dtype=torch.bfloat16
-    )
+    conv_storage = torch.zeros(num_slots, width * state_len + 8, device=device, dtype=torch.bfloat16)
     conv = conv_storage[:, : width * state_len].view(num_slots, *conv_shape)
-    recurrent_storage = torch.zeros(
-        num_slots, heads * D * D + 8, device=device, dtype=torch.float32
-    )
+    recurrent_storage = torch.zeros(num_slots, heads * D * D + 8, device=device, dtype=torch.float32)
     recurrent = recurrent_storage[:, : heads * D * D].view(num_slots, heads, D, D)
     layer.kv_cache = (conv, recurrent)
-    projected = torch.randn(
-        2 * length, width + heads, device=device, dtype=torch.bfloat16
-    )
+    projected = torch.randn(2 * length, width + heads, device=device, dtype=torch.bfloat16)
     raw_qkv, beta = projected[:, :width], projected[:, width:].unsqueeze(0)
     raw_before = raw_qkv.clone()
     gate = torch.randn(1, 2 * length, heads, D, device=device, dtype=torch.bfloat16)
@@ -376,9 +345,7 @@ def test_prefill_checkpoint_resumes_suffix(
     def run(qkv, g, b, slots, has_initial, checkpoint=None):
         n = qkv.shape[0] // 2
         cu_cpu = torch.tensor([0, n, 2 * n], dtype=torch.int32)
-        nums, batch_ptr, chunk_offsets = compute_causal_conv1d_metadata(
-            cu_cpu, device=device
-        )
+        nums, batch_ptr, chunk_offsets = compute_causal_conv1d_metadata(cu_cpu, device=device)
         metadata = GDNAttentionMetadata(
             num_prefills=2,
             num_prefill_tokens=2 * n,
@@ -389,9 +356,7 @@ def test_prefill_checkpoint_resumes_suffix(
             num_actual_tokens=2 * n,
             has_initial_state=torch.tensor(has_initial, device=device),
             non_spec_query_start_loc=cu_cpu.to(device),
-            non_spec_state_indices_tensor=torch.tensor(
-                slots, dtype=torch.int32, device=device
-            ),
+            non_spec_state_indices_tensor=torch.tensor(slots, dtype=torch.int32, device=device),
             checkpoint=checkpoint,
             flashinfer_checkpoint_plan=(
                 build_flashinfer_kda_checkpoint_plan(checkpoint, device)
@@ -415,25 +380,15 @@ def test_prefill_checkpoint_resumes_suffix(
             metadata.num_spec_decodes = 1
             metadata.num_spec_decode_tokens = spec_tokens
             metadata.num_actual_tokens += spec_tokens
-            metadata.spec_sequence_masks = torch.tensor(
-                [True, False, False], device=device
+            metadata.spec_sequence_masks = torch.tensor([True, False, False], device=device)
+            metadata.spec_query_start_loc = torch.tensor([0, spec_tokens], dtype=torch.int32, device=device)
+            metadata.spec_state_indices_tensor = torch.arange(5, num_slots, dtype=torch.int32, device=device).unsqueeze(
+                0
             )
-            metadata.spec_query_start_loc = torch.tensor(
-                [0, spec_tokens], dtype=torch.int32, device=device
-            )
-            metadata.spec_state_indices_tensor = torch.arange(
-                5, num_slots, dtype=torch.int32, device=device
-            ).unsqueeze(0)
             metadata.spec_token_indx = torch.arange(spec_tokens, device=device)
-            metadata.non_spec_token_indx = torch.arange(
-                spec_tokens, qkv.shape[0], device=device
-            )
-            metadata.num_accepted_tokens = torch.ones(
-                1, dtype=torch.int32, device=device
-            )
-        out = torch.empty(
-            1, qkv.shape[0], heads, D, device=device, dtype=torch.bfloat16
-        )
+            metadata.non_spec_token_indx = torch.arange(spec_tokens, qkv.shape[0], device=device)
+            metadata.num_accepted_tokens = torch.ones(1, dtype=torch.int32, device=device)
+        out = torch.empty(1, qkv.shape[0], heads, D, device=device, dtype=torch.bfloat16)
         layer._forward(qkv, g, b, out, g[0])
         return out[:, spec_tokens:]
 
@@ -468,9 +423,7 @@ def test_prefill_checkpoint_resumes_suffix(
     conv[4].copy_(saved_conv)
     recurrent[4].copy_(saved_recurrent)
     actual = run(qkv, g, b, [3, 4], [True, True])
-    torch.testing.assert_close(
-        actual[:, : length - offset], expected[:, suffix], atol=0.003, rtol=0.03
-    )
+    torch.testing.assert_close(actual[:, : length - offset], expected[:, suffix], atol=0.003, rtol=0.03)
     torch.testing.assert_close(recurrent[3], expected_state, atol=0.003, rtol=0.03)
 
 

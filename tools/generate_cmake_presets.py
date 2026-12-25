@@ -64,9 +64,7 @@ def generate_presets(output_path="CMakeUserPresets.json", force_overwrite=False)
         )
         python_executable = input(python_executable_prompt).strip()
         if not python_executable:
-            raise ValueError(
-                "Could not determine Python executable. Please provide it manually."
-            )
+            raise ValueError("Could not determine Python executable. Please provide it manually.")
 
     print(f"Using Python executable: {python_executable}")
 
@@ -74,10 +72,7 @@ def generate_presets(output_path="CMakeUserPresets.json", force_overwrite=False)
     cpu_cores = get_cpu_cores()
     nvcc_threads = min(4, cpu_cores)
     cmake_jobs = max(1, cpu_cores // nvcc_threads)
-    print(
-        f"Detected {cpu_cores} CPU cores. "
-        f"Setting NVCC_THREADS={nvcc_threads} and CMake jobs={cmake_jobs}."
-    )
+    print(f"Detected {cpu_cores} CPU cores. Setting NVCC_THREADS={nvcc_threads} and CMake jobs={cmake_jobs}.")
 
     # Get vLLM project root (assuming this script is in sonar/tools/)
     project_root = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
@@ -145,11 +140,7 @@ def generate_presets(output_path="CMakeUserPresets.json", force_overwrite=False)
         if force_overwrite:
             print(f"Overwriting existing file '{output_file_path}'")
         else:
-            overwrite = (
-                input(f"'{output_file_path}' already exists. Overwrite? (y/N): ")
-                .strip()
-                .lower()
-            )
+            overwrite = input(f"'{output_file_path}' already exists. Overwrite? (y/N): ").strip().lower()
             if overwrite != "y":
                 print("Generation cancelled.")
                 return

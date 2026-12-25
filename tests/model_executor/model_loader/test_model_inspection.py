@@ -30,14 +30,8 @@ class Proj(nn.Module):
 
 
 def test_layer_names_collapse_indices_and_leaves():
-    names = [
-        f"model.layers.{i}.self_attn.{proj}"
-        for i in range(4)
-        for proj in ("qkv_proj", "o_proj")
-    ]
-    assert _format_layer_names([*names, "lm_head"]) == (
-        "model.layers.[0-3].self_attn.{qkv_proj,o_proj}, lm_head"
-    )
+    names = [f"model.layers.{i}.self_attn.{proj}" for i in range(4) for proj in ("qkv_proj", "o_proj")]
+    assert _format_layer_names([*names, "lm_head"]) == ("model.layers.[0-3].self_attn.{qkv_proj,o_proj}, lm_head")
     # Scattered indices would not fit on a line: show the span and the count.
     scattered = [f"layers.{i}.attn" for i in (3, 7, 11, 15, 19)]
     assert _format_layer_names(scattered) == "layers.[3-19 (5)].attn"
@@ -112,10 +106,6 @@ def test_backends_are_logged_when_loading_fails(monkeypatch):
         FailingLoader(sonar_config.load_config).load_model(sonar_config, model_config)
 
     assert error.value.__context__ is None
-    (logged,) = [
-        call.args
-        for call in logger.info_once.call_args_list
-        if call.args[0].startswith("Backends selected")
-    ]
+    (logged,) = [call.args for call in logger.info_once.call_args_list if call.args[0].startswith("Backends selected")]
     assert logged[1:4] == ("ModuleDict", "org/toy", " before loading failed")
     assert "unquantized [w=float32] | proj" in logged[4]

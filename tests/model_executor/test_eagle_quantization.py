@@ -12,8 +12,8 @@ from sonar.config import (
     LoadConfig,
     ModelConfig,
     ParallelConfig,
-    SpeculativeConfig,
     SonarConfig,
+    SpeculativeConfig,
 )
 from sonar.model_executor.layers.quantization.compressed_tensors.compressed_tensors import (  # noqa: E501
     CompressedTensorsConfig,

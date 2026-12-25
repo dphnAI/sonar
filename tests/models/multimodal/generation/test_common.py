@@ -25,8 +25,8 @@ from ....conftest import (
     AudioTestAssets,
     HfRunner,
     ImageTestAssets,
-    VideoTestAssets,
     SonarRunner,
+    VideoTestAssets,
 )
 from ....utils import create_new_process_for_each_test, large_gpu_mark, multi_gpu_marks
 from .vlm_utils import custom_inputs, model_utils, runners

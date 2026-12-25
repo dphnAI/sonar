@@ -6,7 +6,6 @@ import pytest
 import torch
 from torch.multiprocessing import spawn
 
-from tests.utils import ensure_current_sonar_config, init_test_distributed_environment
 from sonar.distributed import cleanup_dist_env_and_memory
 from sonar.distributed.communication_op import tensor_model_parallel_all_reduce
 from sonar.model_executor.layers.fused_allreduce_gemma_rms_norm import (
@@ -16,6 +15,7 @@ from sonar.model_executor.layers.layernorm import GemmaRMSNorm, RMSNorm
 from sonar.models.common.ops.fused_allreduce_rms_norm import fused_allreduce_rms_norm
 from sonar.platforms import current_platform
 from sonar.utils.network_utils import get_open_port
+from tests.utils import ensure_current_sonar_config, init_test_distributed_environment
 
 
 @ensure_current_sonar_config()

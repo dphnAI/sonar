@@ -23,9 +23,7 @@ def fwht_quantize(vectors: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor]:
         x = torch.stack((left + right, left - right), dim=1).reshape(vectors.shape)
         stride *= 2
     x = x * INDEX_DIM**-0.5
-    scale = torch.exp2(
-        torch.ceil(torch.log2(x.abs().amax(-1).clamp_min(1e-4) / FP8_MAX))
-    )
+    scale = torch.exp2(torch.ceil(torch.log2(x.abs().amax(-1).clamp_min(1e-4) / FP8_MAX)))
     quant = (x / scale[:, None]).clamp(-FP8_MAX, FP8_MAX).to(torch.float8_e4m3fn)
     return quant, scale
 
@@ -40,9 +38,7 @@ def rope_inverse_frequencies(rope_dim, parameters, device=None):
     if parameters.get("rope_type", "default") != "default":
         raise ValueError("Flash IndexPool currently requires default RoPE")
     theta = parameters.get("rope_theta", 10000.0)
-    return theta ** (
-        -torch.arange(0, rope_dim, 2, device=device, dtype=torch.float32) / rope_dim
-    )
+    return theta ** (-torch.arange(0, rope_dim, 2, device=device, dtype=torch.float32) / rope_dim)
 
 
 def rotate_indexer(x, positions, rope_dim, parameters, inverse=None):
@@ -66,16 +62,12 @@ def rotate_indexer(x, positions, rope_dim, parameters, inverse=None):
                 offset += width
             frequency = torch.cat(parts, -1)
     nope, pe = x.split((x.shape[-1] - rope_dim, rope_dim), dim=-1)
-    pe = (
-        pe.reshape(*pe.shape[:-1], rope_dim // 2, 2).transpose(-2, -1).reshape(pe.shape)
-    )
+    pe = pe.reshape(*pe.shape[:-1], rope_dim // 2, 2).transpose(-2, -1).reshape(pe.shape)
     frequency = torch.cat((frequency, frequency), -1)
     if pe.ndim == 3:
         frequency = frequency[:, None]
     left, right = pe.float().chunk(2, dim=-1)
-    rotated = (
-        pe.float() * frequency.cos() + torch.cat((-right, left), -1) * frequency.sin()
-    )
+    rotated = pe.float() * frequency.cos() + torch.cat((-right, left), -1) * frequency.sin()
     return torch.cat((nope, rotated.to(x.dtype)), dim=-1)
 
 

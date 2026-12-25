@@ -290,9 +290,7 @@ def _chunk_scan_fwd_kernel(
         # transpose the tile. A new sequence without initial states has zero
         # prev_states, so skip the dot (acc is already zero) rather than
         # merging a zeros tile into the loaded one, which measured slower on XPU.
-        BLOCK_K_DSTATE: tl.constexpr = (
-            BLOCK_SIZE_DSTATE if BLOCK_SIZE_DSTATE <= 128 else BLOCK_SIZE_K
-        )
+        BLOCK_K_DSTATE: tl.constexpr = BLOCK_SIZE_DSTATE if BLOCK_SIZE_DSTATE <= 128 else BLOCK_SIZE_K
         C_desc = tl.make_tensor_descriptor(
             C_ptr,
             shape=[chunk_size_limit, dstate],
@@ -308,9 +306,7 @@ def _chunk_scan_fwd_kernel(
         if HAS_INITSTATES or (seq_idx == seq_idx_prev):
             for k in range(0, dstate, BLOCK_K_DSTATE):
                 C = C_desc.load([pid_m * BLOCK_SIZE_M, k])
-                prev_states = tl.trans(
-                    prev_states_desc.load([pid_n * BLOCK_SIZE_N, k])
-                ).to(C_ptr.dtype.element_ty)
+                prev_states = tl.trans(prev_states_desc.load([pid_n * BLOCK_SIZE_N, k])).to(C_ptr.dtype.element_ty)
                 acc += tl.dot(C, prev_states)
             acc *= scale_m[:, None]
     elif BLOCK_SIZE_DSTATE <= 128:
@@ -386,8 +382,7 @@ def _chunk_scan_fwd_kernel(
         else:
             cb = tl.load(
                 cb_ptrs,
-                mask=(offs_m[:, None] < chunk_size)
-                & (offs_k[None, :] < chunk_size - k),
+                mask=(offs_m[:, None] < chunk_size) & (offs_k[None, :] < chunk_size - k),
                 other=0.0,
             ).to(tl.float32)
         dA_cs_k = tl.load(dA_cumsum_ptrs, mask=offs_k < chunk_size - k, other=0.0).to(tl.float32)
@@ -405,8 +400,7 @@ def _chunk_scan_fwd_kernel(
         else:
             x = tl.load(
                 x_ptrs,
-                mask=(offs_k[:, None] < chunk_size_limit - k)
-                & (offs_n[None, :] < hdim),
+                mask=(offs_k[:, None] < chunk_size_limit - k) & (offs_n[None, :] < hdim),
                 other=0.0,
             )
         acc += tl.dot(cb, x)
@@ -432,13 +426,10 @@ def _chunk_scan_fwd_kernel(
                 strides=[stride_x_seqlen, 1],
                 block_shape=[BLOCK_SIZE_M, BLOCK_SIZE_N],
             )
-            x_residual = x_residual_desc.load(
-                [pid_m * BLOCK_SIZE_M, pid_n * BLOCK_SIZE_N]
-            ).to(tl.float32)
+            x_residual = x_residual_desc.load([pid_m * BLOCK_SIZE_M, pid_n * BLOCK_SIZE_N]).to(tl.float32)
         else:
             x_residual = tl.load(
-                x_ptr
-                + (offs_m[:, None] * stride_x_seqlen + offs_n[None, :] * stride_x_hdim),
+                x_ptr + (offs_m[:, None] * stride_x_seqlen + offs_n[None, :] * stride_x_hdim),
                 mask=(offs_m[:, None] < chunk_size_limit) & (offs_n[None, :] < hdim),
                 other=0.0,
             ).to(tl.float32)
@@ -455,14 +446,10 @@ def _chunk_scan_fwd_kernel(
             )
             z = z_desc.load([pid_m * BLOCK_SIZE_M, pid_n * BLOCK_SIZE_N]).to(tl.float32)
         else:
-            z_ptrs = z_ptr + (
-                stride_z_seqlen * offs_out_m[:, None]
-                + stride_z_hdim * offs_out_n[None, :]
-            )
+            z_ptrs = z_ptr + (stride_z_seqlen * offs_out_m[:, None] + stride_z_hdim * offs_out_n[None, :])
             z = tl.load(
                 z_ptrs,
-                mask=(offs_out_m[:, None] < chunk_size_limit)
-                & (offs_out_n[None, :] < hdim),
+                mask=(offs_out_m[:, None] < chunk_size_limit) & (offs_out_n[None, :] < hdim),
                 other=0.0,
             ).to(tl.float32)
         acc *= z * tl.sigmoid(z)
@@ -480,15 +467,11 @@ def _chunk_scan_fwd_kernel(
             acc.to(out_ptr.dtype.element_ty),
         )
     else:
-        out_ptrs = out_ptr + (
-            stride_out_seqlen * offs_out_m[:, None]
-            + offs_out_n[None, :] * stride_out_hdim
-        )
+        out_ptrs = out_ptr + (stride_out_seqlen * offs_out_m[:, None] + offs_out_n[None, :] * stride_out_hdim)
         tl.store(
             out_ptrs,
             acc,
-            mask=(offs_out_m[:, None] < chunk_size_limit)
-            & (offs_out_n[None, :] < hdim),
+            mask=(offs_out_m[:, None] < chunk_size_limit) & (offs_out_n[None, :] < hdim),
         )
 
 
@@ -531,9 +514,7 @@ def _chunk_scan_fwd(
 
     # Any operand a descriptor cannot cover sends the whole launch down the
     # pointer path.
-    use_td = use_tensor_descriptor() and tensor_descriptor_compatible(
-        cb, x, C, states, out, z, initial_states
-    )
+    use_td = use_tensor_descriptor() and tensor_descriptor_compatible(cb, x, C, states, out, z, initial_states)
     if use_td:
         # On every launch: Triton's allocator is a per-thread ContextVar, and
         # DBO runs forwards on fresh threads.

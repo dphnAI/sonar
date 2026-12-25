@@ -103,16 +103,12 @@ def _quantize_and_insert_k_mxfp8_kernel(
     # a finite scale.
     amax = tl.maximum(tl.max(tl.abs(tiles), 1), 1e-4)
     exponent = tl.ceil(tl.log2(amax * (1.0 / fp8_max)))
-    scaled = tl.clamp(
-        tiles * tl.reshape(tl.exp2(-exponent), (scale_dim, 1)), -fp8_max, fp8_max
-    )
+    scaled = tl.clamp(tiles * tl.reshape(tl.exp2(-exponent), (scale_dim, 1)), -fp8_max, fp8_max)
     if use_fnuz:  # noqa: SIM108
         fp8 = scaled.to(tl.float8e4b8)
     else:
         fp8 = scaled.to(tl.float8e4nv)
-    tl.store(
-        token_data_ptr + d, tl.reshape(fp8.to(tl.uint8, bitcast=True), (head_dim,))
-    )
+    tl.store(token_data_ptr + d, tl.reshape(fp8.to(tl.uint8, bitcast=True), (head_dim,)))
 
     # UE8M0 encoding: stored_value = exponent + 127 (bias).
     encoded = tl.minimum(tl.maximum(exponent + 127.0, 0.0), 255.0)
@@ -137,9 +133,7 @@ def quantize_and_insert_k_cache(
     platforms whose FP8 format is FNUZ. `use_fnuz=False` selects OCP E4M3,
     which is used by OCP-encoded caches even on gfx942.
     """
-    assert k.dim() == 2 and k.shape[1] == 512, (
-        f"K must be [num_tokens, 512], got {k.shape}"
-    )
+    assert k.dim() == 2 and k.shape[1] == 512, f"K must be [num_tokens, 512], got {k.shape}"
     assert k.dtype == torch.bfloat16, f"K must be bf16, got {k.dtype}"
     assert is_ue8m0, "Only support ue8m0 quantization."
 
@@ -161,9 +155,7 @@ def quantize_and_insert_k_cache(
             quant_block=V41_QUANT_BLOCK,
             cache_block_size=block_size,
             block_stride=block_stride,
-            fp8_max=get_fp8_min_max()[1]
-            if use_fnuz
-            else torch.finfo(torch.float8_e4m3fn).max,
+            fp8_max=get_fp8_min_max()[1] if use_fnuz else torch.finfo(torch.float8_e4m3fn).max,
             use_fnuz=use_fnuz,
         )
         return
@@ -258,11 +250,7 @@ def _dequantize_and_gather_k_kernel(
         token_data_ptr = cache_block_ptr + pos_in_block * token_data_size
 
         # Scale pointer: after all token data
-        token_scale_ptr = (
-            cache_block_ptr
-            + cache_block_size * token_data_size
-            + pos_in_block * scale_dim
-        )
+        token_scale_ptr = cache_block_ptr + cache_block_size * token_data_size + pos_in_block * scale_dim
 
         # Token data layout: [0:448] fp8, [448:576] bf16
         token_fp8_ptr = token_data_ptr
@@ -369,11 +357,7 @@ def _dequantize_and_gather_k_one_pass_kernel(
 
         token_fp8_ptr = cache_block_ptr + pos_in_block * token_data_size
         token_bf16_ptr = token_fp8_ptr + fp8_dim
-        token_scale_ptr = (
-            cache_block_ptr
-            + cache_block_size * token_data_size
-            + pos_in_block * scale_dim
-        )
+        token_scale_ptr = cache_block_ptr + cache_block_size * token_data_size + pos_in_block * scale_dim
         output_row_ptr = out_row_ptr + (offset + i) * out_stride1
 
         # The tile is scale_dim * quant_block = 512 against an fp8 region of
@@ -505,10 +489,7 @@ def _dequantize_and_gather_k_nvfp4_kernel(
     group_bytes: tl.constexpr = quant_block // 2
     # Byte b of a record packs elements 2b (low nibble) and 2b + 1, which share
     # scale b // group_bytes: index the bytes as [scale, byte within group].
-    byte = (
-        tl.arange(0, scale_dim)[:, None] * group_bytes
-        + tl.arange(0, group_bytes)[None, :]
-    )
+    byte = tl.arange(0, scale_dim)[:, None] * group_bytes + tl.arange(0, group_bytes)[None, :]
     t = tl.arange(0, TILE)
     d = tl.arange(0, head_dim)
     block_table_row_ptr = block_table_ptr + batch_idx * max_blocks_per_seq
@@ -517,9 +498,7 @@ def _dequantize_and_gather_k_nvfp4_kernel(
         i = tile_start + t
         valid = i < gather_len
         pos = start_pos + i
-        physical_block_idx = tl.load(
-            block_table_row_ptr + pos // cache_block_size, mask=valid, other=0
-        )
+        physical_block_idx = tl.load(block_table_row_ptr + pos // cache_block_size, mask=valid, other=0)
         page = k_cache_ptr + physical_block_idx.to(tl.int64) * block_stride
         token_ptr = page + (pos % cache_block_size) * (packed_bytes + scale_dim)
 
@@ -544,9 +523,7 @@ def _dequantize_and_gather_k_nvfp4_kernel(
         hi = hi.to(tl.int16).to(tl.float16, bitcast=True).to(tl.float32) * scale
         dequant = tl.reshape(tl.join(lo, hi), (TILE, head_dim))
 
-        out_ptrs = (
-            out_row_ptr + (offset + i).to(tl.int64)[:, None] * out_stride1 + d[None, :]
-        )
+        out_ptrs = out_row_ptr + (offset + i).to(tl.int64)[:, None] * out_stride1 + d[None, :]
         tl.store(out_ptrs, dequant.to(tl.bfloat16), mask=valid[:, None])
 
 
@@ -640,11 +617,7 @@ def dequantize_and_gather_k_cache_triton(
     TOKEN_DATA_SIZE = TOKEN_FP8_DIM + TOKEN_BF16_DIM * 2
 
     gather_workers = gather_num_workers(max_gather_len)
-    kernel = (
-        _dequantize_and_gather_k_one_pass_kernel
-        if current_platform.is_rocm()
-        else _dequantize_and_gather_k_kernel
-    )
+    kernel = _dequantize_and_gather_k_one_pass_kernel if current_platform.is_rocm() else _dequantize_and_gather_k_kernel
     kernel[(num_reqs, gather_workers)](
         out,
         out.stride(0),
@@ -849,9 +822,7 @@ def combine_topk_swa_indices(
             dtype=torch.int32,
             device=topk_indices.device,
         )
-        combined_lens = torch.empty(
-            num_tokens, dtype=torch.int32, device=topk_indices.device
-        )
+        combined_lens = torch.empty(num_tokens, dtype=torch.int32, device=topk_indices.device)
     else:
         combined_indices, combined_lens = out
         combined_indices.fill_(-1)
@@ -900,9 +871,7 @@ def _combine_topk_swa_warmup_inputs(sonar_config: Any) -> _WarmupInputRows:
     )
 
 
-class CombineTopkSwaIndicesKernel(
-    SonarJitKernel["CombineTopkSwaIndicesKernel.CompileKey"]
-):
+class CombineTopkSwaIndicesKernel(SonarJitKernel["CombineTopkSwaIndicesKernel.CompileKey"]):
     @dataclass(frozen=True, slots=True)
     class CompileKey:
         TOP_K: int
@@ -1001,10 +970,7 @@ class CombineTopkSwaIndicesKernel(
             # [N + swa_start - gather_start, N + pos - gather_start]
             swa_offset = tl.arange(0, WINDOW_SIZE)
             tl.store(
-                combined_indices_ptr
-                + token_idx * combined_indices_stride
-                + topk_len
-                + swa_offset,
+                combined_indices_ptr + token_idx * combined_indices_stride + topk_len + swa_offset,
                 M * batch_idx + N + swa_start + swa_offset - gather_start,
                 mask=swa_offset < swa_len,
             )
@@ -1191,9 +1157,7 @@ def build_flashinfer_mixed_sparse_indices(
         dtype=torch.int32,
         device=decode_swa_indices.device,
     )
-    sparse_topk_lens = torch.empty(
-        num_tokens, dtype=torch.int32, device=decode_swa_indices.device
-    )
+    sparse_topk_lens = torch.empty(num_tokens, dtype=torch.int32, device=decode_swa_indices.device)
     if num_tokens == 0:
         return sparse_indices, sparse_topk_lens
 
@@ -1204,11 +1168,7 @@ def build_flashinfer_mixed_sparse_indices(
 
     # block_span = page_stride / token_stride; == block_size (no-op) for unpacked KV.
     swa_span = swa_block_size if swa_block_span is None else swa_block_span
-    compressed_span = (
-        compressed_block_size
-        if compressed_block_span is None
-        else compressed_block_span
-    )
+    compressed_span = compressed_block_size if compressed_block_span is None else compressed_block_span
     _build_flashinfer_mixed_sparse_indices_kernel[(num_tokens,)](
         sparse_indices,
         sparse_indices.stride(0),
@@ -1326,9 +1286,7 @@ def _build_flashinfer_mixed_sparse_indices_kernel(
             offset = i + tl.arange(0, TOPK_BLOCK_SIZE)
             mask = offset < PADDED_TOP_K
             values = tl.load(
-                decode_compressed_indices_ptr
-                + token_idx * decode_compressed_stride
-                + offset,
+                decode_compressed_indices_ptr + token_idx * decode_compressed_stride + offset,
                 mask=offset < DECODE_COMPRESSED_TOPK,
                 other=-1,
             )
@@ -1338,9 +1296,7 @@ def _build_flashinfer_mixed_sparse_indices_kernel(
                 req_idx = tl.load(token_to_req_indices_ptr + token_idx)
                 block_indices = values // compressed_block_size
                 block_numbers = tl.load(
-                    compressed_block_table_ptr
-                    + req_idx * compressed_block_table_stride
-                    + block_indices,
+                    compressed_block_table_ptr + req_idx * compressed_block_table_stride + block_indices,
                     mask=mask & is_valid,
                     other=-1,
                 )
@@ -1348,14 +1304,9 @@ def _build_flashinfer_mixed_sparse_indices_kernel(
                 values = block_numbers * compressed_block_size + block_offsets
                 values = tl.where(is_valid, values, -1)
                 compressed_len += tl.sum((is_valid & token_valid).to(tl.int32), axis=0)
-            values = remap_flashinfer_index(
-                values, compressed_block_size, compressed_block_span
-            )
+            values = remap_flashinfer_index(values, compressed_block_size, compressed_block_span)
             tl.store(
-                sparse_indices_ptr
-                + token_idx * sparse_indices_stride
-                + SWA_INDEX_WIDTH
-                + offset,
+                sparse_indices_ptr + token_idx * sparse_indices_stride + SWA_INDEX_WIDTH + offset,
                 values,
                 mask=mask,
             )
@@ -1421,23 +1372,16 @@ def _build_flashinfer_mixed_sparse_indices_kernel(
         is_valid = local_idx >= 0
         block_indices = local_idx // compressed_block_size
         block_numbers = tl.load(
-            compressed_block_table_ptr
-            + req_idx * compressed_block_table_stride
-            + block_indices,
+            compressed_block_table_ptr + req_idx * compressed_block_table_stride + block_indices,
             mask=mask & is_valid,
             other=-1,
         )
         block_offsets = local_idx % compressed_block_size
         slot_ids = block_numbers * compressed_block_size + block_offsets
         slot_ids = tl.where((offset < topk_len) & is_valid, slot_ids, -1)
-        slot_ids = remap_flashinfer_index(
-            slot_ids, compressed_block_size, compressed_block_span
-        )
+        slot_ids = remap_flashinfer_index(slot_ids, compressed_block_size, compressed_block_span)
         tl.store(
-            sparse_indices_ptr
-            + token_idx * sparse_indices_stride
-            + SWA_INDEX_WIDTH
-            + offset,
+            sparse_indices_ptr + token_idx * sparse_indices_stride + SWA_INDEX_WIDTH + offset,
             slot_ids,
             mask=mask,
         )

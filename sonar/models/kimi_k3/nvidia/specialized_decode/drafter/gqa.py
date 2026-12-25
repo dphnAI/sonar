@@ -47,9 +47,7 @@ class SpecializedQwen3DSparkModel(Qwen3DSparkModel):
         start_layer_id: int = 0,
         prefix: str = "",
     ) -> None:
-        super().__init__(
-            sonar_config=sonar_config, start_layer_id=start_layer_id, prefix=prefix
-        )
+        super().__init__(sonar_config=sonar_config, start_layer_id=start_layer_id, prefix=prefix)
         for layer in self.layers:
             layer.self_attn.o_proj.reduce_results = False
             layer.mlp.down_proj.reduce_results = False
@@ -67,14 +65,8 @@ class SpecializedQwen3DSparkModel(Qwen3DSparkModel):
         head_dim: int,
     ) -> torch.Tensor:
         gemm = self._context_kv_gemm
-        if (
-            gemm is None
-            or gemm.weight is not self._fused_kv_weight
-            or self._fused_kv_bias is not None
-        ):
-            return super()._project_context_kv_token_major(
-                context_states, num_ctx, num_layers, num_kv_heads, head_dim
-            )
+        if gemm is None or gemm.weight is not self._fused_kv_weight or self._fused_kv_bias is not None:
+            return super()._project_context_kv_token_major(context_states, num_ctx, num_layers, num_kv_heads, head_dim)
         normed = self._normalize_context_states(context_states).contiguous()
         out = torch.empty(num_ctx, gemm.n, dtype=normed.dtype, device=normed.device)
         gemm.run(normed, out)
@@ -109,9 +101,7 @@ class SpecializedQwen3DSparkModel(Qwen3DSparkModel):
                 dtype=embed.weight.dtype,
                 device=input_ids.device,
             )
-            embed.kernels[input_ids.dtype](
-                input_ids, embed.weight, partial, embed.start, embed.vocab
-            )
+            embed.kernels[input_ids.dtype](input_ids, embed.weight, partial, embed.start, embed.vocab)
             out = comm.ar_norm(partial, None, first_norm, 0)
             assert out is not None, (tuple(partial.shape), partial.dtype)
             hidden, residual = out
@@ -122,13 +112,9 @@ class SpecializedQwen3DSparkModel(Qwen3DSparkModel):
             hidden = first_norm(input_embeds)
         for index, layer in enumerate(self.layers):
             if index > 0:
-                hidden, residual = fused_allreduce_rms_norm(
-                    hidden, residual, layer.input_layernorm
-                )
+                hidden, residual = fused_allreduce_rms_norm(hidden, residual, layer.input_layernorm)
             hidden = layer.self_attn(positions=positions, hidden_states=hidden)
-            hidden, residual = fused_allreduce_rms_norm(
-                hidden, residual, layer.post_attention_layernorm
-            )
+            hidden, residual = fused_allreduce_rms_norm(hidden, residual, layer.post_attention_layernorm)
             hidden = layer.mlp(hidden)
         hidden, _ = fused_allreduce_rms_norm(hidden, residual, self.norm)
         return hidden

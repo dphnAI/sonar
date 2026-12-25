@@ -51,9 +51,7 @@ def make_config(**overrides) -> Nemotron4TextConfig:
     return Nemotron4TextConfig(**kwargs)
 
 
-def save_checkpoint_config(
-    path: Path, text_config: Nemotron4TextConfig, image_token_id: int
-) -> None:
+def save_checkpoint_config(path: Path, text_config: Nemotron4TextConfig, image_token_id: int) -> None:
     """config.json for a tiny random-weight model, with the stand-in config
     module next to it as remote code, as checkpoints ship theirs."""
     Nemotron4Config.register_for_auto_class()

@@ -240,9 +240,7 @@ def _fwd_kernel(
     ctx_loop_start = 0
     if SLIDING_WINDOW > 0:
         # Oldest key the first query row in this program can see.
-        ctx_loop_start = tl.maximum(
-            0, cur_batch_ctx_len + block_start_loc - SLIDING_WINDOW + 1
-        )
+        ctx_loop_start = tl.maximum(0, cur_batch_ctx_len + block_start_loc - SLIDING_WINDOW + 1)
         ctx_loop_start = tl.minimum(ctx_loop_start, cur_batch_ctx_len)
         # Round down to a tile so no in-window key is dropped.
         ctx_loop_start = (ctx_loop_start // CTX_SKIP_ALIGN) * CTX_SKIP_ALIGN

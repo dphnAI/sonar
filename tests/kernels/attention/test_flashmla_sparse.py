@@ -231,7 +231,6 @@ def test_sparse_flashmla_prefill_on_the_kv_cache_at_allocation(layout_name: str,
     the start of the KV view. Autotuning runs this before warmup commits more than
     the extensible cache's first blocks, which an illegal access would crash."""
     import sonar.v1.attention.ops.flashmla as fm
-    from tests.v1.core.utils import new_kv_cache_group
     from sonar.config import ModelConfig, SonarConfig
     from sonar.utils.extensible_tensor import granule_size
     from sonar.utils.vmm_driver import vmm_unavailable_reason
@@ -244,6 +243,7 @@ def test_sparse_flashmla_prefill_on_the_kv_cache_at_allocation(layout_name: str,
         pad_kv_cache_segments,
     )
     from sonar.v1.worker.utils import allocate_kv_cache
+    from tests.v1.core.utils import new_kv_cache_group
 
     ok, reason = fm.is_flashmla_sparse_supported()
     if not ok:

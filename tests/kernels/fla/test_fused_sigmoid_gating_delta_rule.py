@@ -19,9 +19,7 @@ DEVICE = current_platform.device_type
 @pytest.mark.parametrize("num_reqs", [1, 2, 4])
 @pytest.mark.parametrize("num_k_heads", [16])
 @pytest.mark.parametrize("num_v_heads", [32])
-@pytest.mark.parametrize(
-    "head_k_dim,head_v_dim,beta_scale", [(128, 128, 1.0), (96, 192, 2.0)]
-)
+@pytest.mark.parametrize("head_k_dim,head_v_dim,beta_scale", [(128, 128, 1.0), (96, 192, 2.0)])
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 def test_fused_sigmoid_gating_delta_rule_update_non_spec(
     tp_size: int,
@@ -62,9 +60,7 @@ def test_fused_sigmoid_gating_delta_rule_update_non_spec(
     b = torch.rand(num_tokens, num_v_heads, dtype=dtype)
     # Entry 0 is reserved as NULL_BLOCK_ID (CUDA graph padding), so valid
     # state indices start at 1.
-    ssm_state = torch.rand(
-        total_entries + 1, num_v_heads, head_v_dim, head_k_dim, dtype=dtype
-    )
+    ssm_state = torch.rand(total_entries + 1, num_v_heads, head_v_dim, head_k_dim, dtype=dtype)
     state_indices = (torch.randperm(total_entries, dtype=torch.int32) + 1)[:num_tokens]
     cu_seqlens = torch.arange(0, num_tokens + 1, dtype=torch.int32)
 
@@ -107,9 +103,7 @@ def test_fused_sigmoid_gating_delta_rule_update_non_spec(
 @pytest.mark.parametrize("num_reqs", [1, 2, 4])
 @pytest.mark.parametrize("num_k_heads", [16])
 @pytest.mark.parametrize("num_v_heads", [32])
-@pytest.mark.parametrize(
-    "head_k_dim,head_v_dim,beta_scale", [(128, 128, 1.0), (96, 192, 2.0)]
-)
+@pytest.mark.parametrize("head_k_dim,head_v_dim,beta_scale", [(128, 128, 1.0), (96, 192, 2.0)])
 @pytest.mark.parametrize("num_speculative_tokens", [1, 3])
 @pytest.mark.parametrize("dtype", [torch.float32, torch.bfloat16])
 def test_fused_sigmoid_gating_delta_rule_update_spec(
@@ -151,9 +145,7 @@ def test_fused_sigmoid_gating_delta_rule_update_spec(
     b = torch.rand(num_tokens, num_v_heads, dtype=dtype)
     # Entry 0 is reserved as NULL_BLOCK_ID (CUDA graph padding), so valid
     # state indices start at 1.
-    ssm_state = torch.rand(
-        total_entries + 1, num_v_heads, head_v_dim, head_k_dim, dtype=dtype
-    )
+    ssm_state = torch.rand(total_entries + 1, num_v_heads, head_v_dim, head_k_dim, dtype=dtype)
     state_indices = (torch.randperm(total_entries, dtype=torch.int32) + 1)[:num_tokens].view(
         num_reqs, num_speculative_tokens + 1
     )

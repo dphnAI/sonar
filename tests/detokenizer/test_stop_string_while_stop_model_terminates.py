@@ -170,9 +170,7 @@ def test_stop_string_trims_speculative_overflow(
                 request_id=req.request_id,
                 new_token_ids=token_ids,
                 finish_reason=FinishReason.STOP if stop_terminated else None,
-                new_sampling_mask=SamplingMaskLists(
-                    np.array(token_ids), np.arange(len(token_ids) + 1)
-                ),
+                new_sampling_mask=SamplingMaskLists(np.array(token_ids), np.arange(len(token_ids) + 1)),
                 routed_experts=np.array(token_ids).reshape(-1, 1, 1),
             )
         ],

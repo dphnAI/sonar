@@ -215,16 +215,12 @@ class DcpBox:
         # for FlashMLA sparse, FP8 bytes for FlashInfer.
         self.q_heads = q_heads or size * heads
         q_dtype = torch.bfloat16 if q_bf16 else torch.uint8
-        self.q = symm_mem.empty(
-            (2, cap, self.q_heads, 576), dtype=q_dtype, device=device
-        )
+        self.q = symm_mem.empty((2, cap, self.q_heads, 576), dtype=q_dtype, device=device)
         _, self.q_mc = multicast_rendezvous(self.q, group, "Kimi K3 DCP q mailbox")
         if not self.q_mc:
             raise RuntimeError("Kimi K3 specialized MLA DCP needs multicast memory")
         formats = sorted({partials_for(partials, b) for b in range(1, cap + 1)})
-        self.mailboxes = {
-            fmt: DcpMailbox(group, device, size, cap, heads, fmt) for fmt in formats
-        }
+        self.mailboxes = {fmt: DcpMailbox(group, device, size, cap, heads, fmt) for fmt in formats}
         self.q.zero_()  # padded heads stay zero
         self.q[:, :, : size * heads].view(torch.uint8).fill_(0xFF)
         rows = (cap, 1, size * heads)
@@ -466,10 +462,7 @@ class DcpValue:
         group, quarter = lane // 4, lane % 4
         v = 32 * (warp // 4) + 8 * (warp % 4) + group
         # B fragments: 8 latent values per 32-wide chunk; A uses the same permutation.
-        wb = [
-            load_words(at(w_uv, head, 32 * c + 8 * quarter, v), count=4)
-            for c in range(16)
-        ]
+        wb = [load_words(at(w_uv, head, 32 * c + 8 * quarter, v), count=4) for c in range(16)]
         cute.arch.griddepcontrol_wait()
         if cutlass.const_expr(not self.pushed):
             self.push_rows(args, head, tile, pusher, tid)
@@ -496,10 +489,7 @@ class DcpValue:
         group, quarter = lane // 4, lane % 4
         v = 32 * (warp // 4) + 8 * (warp % 4) + group
         # B fragments: 8 latent values per 32-wide chunk; A uses the same permutation.
-        wb = [
-            load_words(at(w_uv, head, 32 * c + 8 * quarter, v), count=4)
-            for c in range(16)
-        ]
+        wb = [load_words(at(w_uv, head, 32 * c + 8 * quarter, v), count=4) for c in range(16)]
         if cutlass.const_expr(self.early_trigger and self.pushed):
             cute.arch.griddepcontrol_launch_dependents()
         cute.arch.griddepcontrol_wait()
@@ -539,10 +529,7 @@ class DcpValue:
             # Padded rows may hold a NaN gate; keep inactive rows zero.
             lo, hi = Float32(0), Float32(0)
             if totals[(t0 + group) // self.q] > 0:
-                lo, hi = (
-                    Float32(BFloat16(acc[e])) * sigmoid(gates[e], False)
-                    for e in range(2)
-                )
+                lo, hi = (Float32(BFloat16(acc[e])) * sigmoid(gates[e], False) for e in range(2))
             store_words(at(output, t0 + group, col), (bf16x2(lo, hi),))
 
     @cute.jit
@@ -592,9 +579,7 @@ class DcpValue:
                 w = scales[r, s]
                 if w >= Float32(0):
                     self.poll_pair(sources[s], loads[s], w, merged)
-        pairs = tuple(
-            pack_pair(merged[2 * e], merged[2 * e + 1], policy=None) for e in range(2)
-        )
+        pairs = tuple(pack_pair(merged[2 * e], merged[2 * e + 1], policy=None) for e in range(2))
         store_shared_words(latent.iterator + r * 544 + c4, pairs)
 
     @cute.jit
@@ -697,10 +682,7 @@ class DcpValue:
                 self.push_values(args, gh, tid)
             else:
                 v = 32 * (warp // 4) + 8 * (warp % 4) + group
-                wb = [
-                    load_words(at(w_uv, gh, 32 * c + 8 * quarter, v), count=4)
-                    for c in range(16)
-                ]
+                wb = [load_words(at(w_uv, gh, 32 * c + 8 * quarter, v), count=4) for c in range(16)]
                 cute.arch.griddepcontrol_wait()
                 # Software pipeline: step t + 1's latents and LSEs load while
                 # step t projects and pushes.
@@ -738,9 +720,7 @@ class DcpValue:
                 if t < B:
                     lse = self.sent_lse(rows_lse, lens, t, gh)
                     if lse > Float32(EMPTY_LSE):
-                        words = load_words(
-                            at(values, gh, t, 8 * chunk), count=4, mutable=True
-                        )
+                        words = load_words(at(values, gh, t, 8 * chunk), count=4, mutable=True)
                 loads.append((t, lse, words))
             for t, lse, words in loads:
                 if t < B:
@@ -771,9 +751,7 @@ class DcpValue:
             r, k = (tid + 512 * j) // 64, (tid + 512 * j) % 64
             words = (Uint32(0),) * 4
             if t0 + r < self.batch:
-                words = load_words(
-                    at(rows, t0 + r, 0, gh, 8 * k), count=4, mutable=True
-                )
+                words = load_words(at(rows, t0 + r, 0, gh, 8 * k), count=4, mutable=True)
             chunks.append(words)
         return tuple(chunks)
 
@@ -830,9 +808,7 @@ class DcpValue:
                 slot = ((parity * D + rank) * cap + t) * H + gh % H
                 owner = gh // H
                 if lse > Float32(EMPTY_LSE):
-                    sent = load_words(
-                        values.iterator + row * 136 + 8 * chunk, count=4, shared=True
-                    )
+                    sent = load_words(values.iterator + row * 136 + 8 * chunk, count=4, shared=True)
                     target = peers[owner] + (Int64(slot) * 128 + 8 * chunk) * 2
                     store_relaxed(target, sent)
                 if chunk == 0:
@@ -881,10 +857,7 @@ class DcpValue:
             if t < B:
                 merged = zeros(8, Float32)
                 for s0 in cutlass.range_constexpr(0, D, 8):  # 8 polls in flight
-                    sources = [
-                        at(box, s, t, head, 8 * chunk)
-                        for s in range(s0, min(D, s0 + 8))
-                    ]
+                    sources = [at(box, s, t, head, 8 * chunk) for s in range(s0, min(D, s0 + 8))]
                     loads = [load_volatile(source, count=4) for source in sources]
                     for i in cutlass.range_constexpr(len(sources)):
                         w = scales[r, s0 + i]
@@ -898,10 +871,7 @@ class DcpValue:
                     lo, hi = Float32(0), Float32(0)
                     if totals[t // self.q] > 0:
                         g = unpack_bf16(gates[e])
-                        lo, hi = (
-                            Float32(BFloat16(merged[2 * e + k])) * sigmoid(g[k], False)
-                            for k in range(2)
-                        )
+                        lo, hi = (Float32(BFloat16(merged[2 * e + k])) * sigmoid(g[k], False) for k in range(2))
                     words.append(bf16x2(lo, hi))
                 store_words(at(output, t, col), tuple(words))
         cute.arch.sync_threads()  # the next tile rewrites the weights
@@ -931,9 +901,7 @@ class DcpValue:
         for r in cutlass.range_constexpr(2):
             word = Uint32(0)
             if t0 + group + 8 * r < B:
-                word = load_words(
-                    at(gate, t0 + group + 8 * r, col), count=1, mutable=True
-                )[0]
+                word = load_words(at(gate, t0 + group + 8 * r, col), count=1, mutable=True)[0]
             gates.append(unpack_bf16(word))
         if t0 + warp < B:  # warp r: the source weights of request t0 + r
             lse = Float32(EMPTY_LSE)
@@ -968,10 +936,7 @@ class DcpValue:
             merged = zeros(8, Float32)
             if t0 + r < B:
                 for s0 in cutlass.range_constexpr(0, D, 8):  # 8 polls in flight
-                    sources = [
-                        at(box, s, t0 + r, head, 8 * chunk)
-                        for s in range(s0, min(D, s0 + 8))
-                    ]
+                    sources = [at(box, s, t0 + r, head, 8 * chunk) for s in range(s0, min(D, s0 + 8))]
                     loads = [load_volatile(source, count=4) for source in sources]
                     for i in cutlass.range_constexpr(len(sources)):
                         w = scales[r, s0 + i]
@@ -980,10 +945,7 @@ class DcpValue:
                                 self.poll_pair(sources[i], loads[i], w, merged)
                         else:
                             self.poll_pair(sources[i], loads[i], w, merged)
-            pairs = tuple(
-                pack_pair(merged[2 * e], merged[2 * e + 1], policy=None)
-                for e in range(4)
-            )
+            pairs = tuple(pack_pair(merged[2 * e], merged[2 * e + 1], policy=None) for e in range(4))
             store_shared_words(latent.iterator + r * 544 + 8 * chunk, pairs)
         cute.arch.sync_threads()
         parts = zeros((2, 4), Float32)  # two accumulation chains
@@ -1007,16 +969,11 @@ class DcpValue:
                 # Padded rows may hold a NaN gate; keep inactive rows zero.
                 lo, hi = Float32(0), Float32(0)
                 if totals[t // self.q] > 0:
-                    lo, hi = (
-                        Float32(BFloat16(acc[2 * r + e])) * sigmoid(gates[r][e], False)
-                        for e in range(2)
-                    )
+                    lo, hi = (Float32(BFloat16(acc[2 * r + e])) * sigmoid(gates[r][e], False) for e in range(2))
                 store_words(at(output, t, col), (bf16x2(lo, hi),))
 
     @cute.jit
-    def poll_all_sources(
-        self, sources, loads, scales, r: cutlass.Constexpr[int], merged
-    ):
+    def poll_all_sources(self, sources, loads, scales, r: cutlass.Constexpr[int], merged):
         """`poll_all`: the row's sources with a partial (scale >= 0) polled together
         (every pass reloads every source into registers; a published source keeps its
         words until re-armed below), then re-armed and added in source order with
@@ -1030,9 +987,7 @@ class DcpValue:
             want |= Uint32(scales[r, s] >= Float32(0)) << s
             for k in cutlass.range_constexpr(n):
                 values[s, k] = loads[s][k]
-            pending |= (
-                Uint32(reduce(or_, (v == Uint32(PAIR_SENT) for v in loads[s]))) << s
-            )
+            pending |= Uint32(reduce(or_, (v == Uint32(PAIR_SENT) for v in loads[s]))) << s
         pending &= want
         while pending != 0:
             pending = Uint32(0)
@@ -1040,9 +995,7 @@ class DcpValue:
                 words = load_volatile(sources[s], count=n)
                 for k in cutlass.range_constexpr(n):
                     values[s, k] = words[k]
-                pending |= (
-                    Uint32(reduce(or_, (v == Uint32(PAIR_SENT) for v in words))) << s
-                )
+                pending |= Uint32(reduce(or_, (v == Uint32(PAIR_SENT) for v in words))) << s
             pending &= want
         for s in cutlass.range_constexpr(D):
             w = scales[r, s]
@@ -1151,9 +1104,7 @@ def split_plan(batch, q_len, heads, device, max_seq, min_split, pack):
     from tokenspeed_mla import mla_decode as md
 
     arch = torch.cuda.get_device_capability(device)
-    tiler, _ = md.select_mla_decode_tilers(
-        heads, q_len, is_fp8=True, compute_capability=arch
-    )
+    tiler, _ = md.select_mla_decode_tilers(heads, q_len, is_fp8=True, compute_capability=arch)
     pack = pack and tiler[0] == 128
     fold = 1 if pack else md.get_mla_decode_fold_sq_factor(heads, q_len, tiler[0])
     rows = (q_len // fold, heads * fold)
@@ -1182,9 +1133,7 @@ def _workspace(device, heads, sms, size):
     key = device, heads
     if key not in _WORKSPACE or _WORKSPACE[key].numel() < size:
         if torch.cuda.is_current_stream_capturing():
-            raise RuntimeError(
-                "the MLA split-KV workspace must be sized before capture"
-            )
+            raise RuntimeError("the MLA split-KV workspace must be sized before capture")
         bound = max(size, sms * heads * 513 * 4)
         _WORKSPACE[key] = torch.empty(bound, dtype=torch.int8, device=device)
     return _WORKSPACE[key]

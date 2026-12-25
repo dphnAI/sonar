@@ -35,32 +35,22 @@ class FakeEngine:
         self.calls: list[tuple] = []
 
     def initialize(self, local_hostname, metadata_server, protocol, device_name) -> int:
-        self.calls.append(
-            ("initialize", local_hostname, metadata_server, protocol, device_name)
-        )
+        self.calls.append(("initialize", local_hostname, metadata_server, protocol, device_name))
         return 0
 
     def get_rpc_port(self) -> int:
         return 12345
 
     def batch_transfer_sync_write(self, session, src_ptrs, dst_ptrs, lengths) -> int:
-        self.calls.append(
-            ("write", session, list(src_ptrs), list(dst_ptrs), list(lengths))
-        )
+        self.calls.append(("write", session, list(src_ptrs), list(dst_ptrs), list(lengths)))
         return self.write_status
 
-    def batch_transfer_sync_write_arrays(
-        self, session, src_ptrs, dst_ptrs, lengths
-    ) -> int:
-        self.calls.append(
-            ("write", session, src_ptrs.tolist(), dst_ptrs.tolist(), lengths.tolist())
-        )
+    def batch_transfer_sync_write_arrays(self, session, src_ptrs, dst_ptrs, lengths) -> int:
+        self.calls.append(("write", session, src_ptrs.tolist(), dst_ptrs.tolist(), lengths.tolist()))
         return self.write_status
 
     def batch_transfer_sync_read(self, session, src_ptrs, dst_ptrs, lengths) -> int:
-        self.calls.append(
-            ("read", session, list(src_ptrs), list(dst_ptrs), list(lengths))
-        )
+        self.calls.append(("read", session, list(src_ptrs), list(dst_ptrs), list(lengths)))
         return self.read_status
 
     def batch_register_memory(self, base_addrs, lengths) -> int:
@@ -180,9 +170,7 @@ def test_transfer_returns_nothing_for_an_empty_request(use_arrays):
     backend = make_backend(engine)
 
     result = submit(backend, TransferOp.WRITE, [], use_arrays)
-    assert result == (
-        BatchTransferResult(0, TransferState.COMPLETED) if use_arrays else []
-    )
+    assert result == (BatchTransferResult(0, TransferState.COMPLETED) if use_arrays else [])
     assert engine.calls[-1][0] == "initialize"
 
 
@@ -260,9 +248,7 @@ def test_concurrent_transfers_keep_their_own_events(use_arrays):
         thread.join()
 
     expected = (
-        BatchTransferResult(1, TransferState.COMPLETED)
-        if use_arrays
-        else [TransferEvent(TransferState.COMPLETED)]
+        BatchTransferResult(1, TransferState.COMPLETED) if use_arrays else [TransferEvent(TransferState.COMPLETED)]
     )
     assert results == {"first": expected, "second": expected}
     lengths = sorted(call[4][0] for call in engine.calls if call[0] == "write")

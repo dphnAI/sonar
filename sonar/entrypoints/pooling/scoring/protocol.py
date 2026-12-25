@@ -104,9 +104,7 @@ class ScoringRequestMixin(PoolingBasicRequestMixin, ClassifyRequestMixin):
             self.chat_template_kwargs = merged
         return self
 
-    def build_tok_params(
-        self, model_config: ModelConfig, default_tok_params: TokenizeParams
-    ) -> TokenizeParams:
+    def build_tok_params(self, model_config: ModelConfig, default_tok_params: TokenizeParams) -> TokenizeParams:
         return self._build_pooling_tok_params(
             model_config,
             default_tok_params,
@@ -190,9 +188,7 @@ class RerankDocument(BaseModel):
 
 class RerankResult(BaseModel):
     index: int
-    document: RerankDocument | None = Field(
-        default=None, exclude_if=lambda value: value is None
-    )
+    document: RerankDocument | None = Field(default=None, exclude_if=lambda value: value is None)
     relevance_score: float
 
 

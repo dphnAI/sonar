@@ -983,14 +983,10 @@ def qwen2_5_omni_patch_hf_runner(hf_model: HfRunner) -> HfRunner:
 def gemma3n_patch_hf_runner(hf_model: HfRunner) -> HfRunner:
     """Patches and returns an instance of the HfRunner to use for Gemma 3n."""
 
-    def generate_greedy_logprobs_limit(
-        prompts, max_tokens, num_logprobs, images=None, audios=None, videos=None
-    ):
+    def generate_greedy_logprobs_limit(prompts, max_tokens, num_logprobs, images=None, audios=None, videos=None):
         # Gemma 3n keeps one hidden state per altup branch, so the logprobs cannot
         # be rebuilt from them; take the logits the model itself produced.
-        all_inputs = hf_model.get_inputs(
-            prompts, images=images, videos=videos, audios=audios
-        )
+        all_inputs = hf_model.get_inputs(prompts, images=images, videos=videos, audios=audios)
         outputs = []
         for inputs in all_inputs:
             output = hf_model.model.generate(
@@ -1005,9 +1001,7 @@ def gemma3n_patch_hf_runner(hf_model: HfRunner) -> HfRunner:
                 topk = torch.log_softmax(logits[0].float(), dim=-1).topk(num_logprobs)
                 logprobs.append(dict(zip(topk.indices.tolist(), topk.values.tolist())))
             output_ids = output.sequences[0][-len(logprobs) :].tolist()
-            outputs.append(
-                (output_ids, hf_model.tokenizer.decode(output_ids), logprobs)
-            )
+            outputs.append((output_ids, hf_model.tokenizer.decode(output_ids), logprobs))
         return outputs
 
     hf_model.generate_greedy_logprobs_limit = generate_greedy_logprobs_limit  # type: ignore[method-assign]

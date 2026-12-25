@@ -7,7 +7,6 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tests.v1.core.utils import new_kv_cache_group
 from sonar.config import (
     CacheConfig,
     DeviceConfig,
@@ -26,6 +25,7 @@ from sonar.v1.kv_cache_interface import (
     MLAAttentionSpec,
 )
 from sonar.v1.worker.worker_base import WorkerBase
+from tests.v1.core.utils import new_kv_cache_group
 
 pytestmark = pytest.mark.cpu_test
 
@@ -57,13 +57,9 @@ def test_global_layout_finalizes_worker_interleave_before_profiling(interleave, 
         worker.sonar_config = deepcopy(config)
         worker.sonar_config.cache_config.kv_cache_layout = None
         workers.append(worker)
-        spec = AttentionSpec(
-            block_size=block_size, num_kv_heads=1, head_size=64, dtype=torch.float16
-        )
+        spec = AttentionSpec(block_size=block_size, num_kv_heads=1, head_size=64, dtype=torch.float16)
         specs.append({f"layer{i}": FullAttentionManager.layer_config(spec)})
-    parallel_configs = [config.parallel_config] + [
-        worker.sonar_config.parallel_config for worker in workers
-    ]
+    parallel_configs = [config.parallel_config] + [worker.sonar_config.parallel_config for worker in workers]
 
     class ProfilingStarted(Exception):
         pass
@@ -109,9 +105,7 @@ def _make_engine_core_with_dcp_manager() -> tuple[EngineCore, KVCacheManager]:
         kv_cache_tensors=[],
         kv_cache_groups=[
             new_kv_cache_group(["mla"], mla_spec),
-            new_kv_cache_group(
-                ["mamba"], mamba_spec, MambaManager.config(enable_prefix_caching=True)
-            ),
+            new_kv_cache_group(["mamba"], mamba_spec, MambaManager.config(enable_prefix_caching=True)),
         ],
     )
     manager = KVCacheManager(
@@ -137,6 +131,4 @@ def test_kv_cache_group_metadata_uses_effective_dcp_block_sizes() -> None:
     assert [item["kind"] for item in metadata] == ["mla_attention", "mamba"]
 
     managers = manager.coordinator.single_type_managers
-    assert [item["block_size"] for item in metadata] == [
-        manager.block_size for manager in managers
-    ]
+    assert [item["block_size"] for item in metadata] == [manager.block_size for manager in managers]

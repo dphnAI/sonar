@@ -3,7 +3,6 @@
 import torch
 
 from sonar.platforms import current_platform
-
 from sonar.triton_utils import tl, triton
 
 
@@ -138,12 +137,8 @@ def fused_pre_fc_norms_split(
 
     n, h_emb = inputs_embeds.shape
     h_hid = hidden_states.shape[1]
-    emb_out = torch.empty(
-        n, h_emb, dtype=inputs_embeds.dtype, device=inputs_embeds.device
-    )
-    hid_out = torch.empty(
-        n, h_hid, dtype=hidden_states.dtype, device=hidden_states.device
-    )
+    emb_out = torch.empty(n, h_emb, dtype=inputs_embeds.dtype, device=inputs_embeds.device)
+    hid_out = torch.empty(n, h_hid, dtype=hidden_states.dtype, device=hidden_states.device)
     _fused_pre_fc_norms_split_kernel[(n,)](
         inputs_embeds,
         inputs_embeds.stride(0),

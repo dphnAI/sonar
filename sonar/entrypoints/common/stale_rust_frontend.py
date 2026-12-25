@@ -50,9 +50,7 @@ def _run(args: list[str], env: dict[str, str] | None = None) -> str | None:
     return result.stdout.strip()
 
 
-def find_unbuilt_rust_changes(
-    binary_path: str, package_dir: str
-) -> UnbuiltRustChanges | None:
+def find_unbuilt_rust_changes(binary_path: str, package_dir: str) -> UnbuiltRustChanges | None:
     """Return the `rust/` changes the packaged `binary_path` was not built with.
 
     Returns None unless `package_dir` is the `sonar/` directory of a git
@@ -61,10 +59,7 @@ def find_unbuilt_rust_changes(
     """
     package_dir = os.path.realpath(package_dir)
     # A binary chosen through SONAR_RUST_FRONTEND_PATH has its own provenance.
-    if (
-        os.path.basename(binary_path) != "sonar-rs"
-        or os.path.realpath(os.path.dirname(binary_path)) != package_dir
-    ):
+    if os.path.basename(binary_path) != "sonar-rs" or os.path.realpath(os.path.dirname(binary_path)) != package_dir:
         return None
 
     # Stay local: no lazy fetches in partial clones, no index refresh writes.
@@ -84,9 +79,7 @@ def find_unbuilt_rust_changes(
     reported = match.group(1)
 
     git = ["git", "-C", checkout]
-    binary_commit = _run(
-        [*git, "rev-parse", "--verify", "--quiet", f"{reported}^{{commit}}"], git_env
-    )
+    binary_commit = _run([*git, "rev-parse", "--verify", "--quiet", f"{reported}^{{commit}}"], git_env)
     # `rev-parse` prefers a ref with the same name over an abbreviated hash.
     if binary_commit is None or not binary_commit.startswith(reported):
         return None
@@ -94,9 +87,7 @@ def find_unbuilt_rust_changes(
     if changed is None:
         return None
     # Cargo also builds untracked files it discovers, such as a new `build.rs`.
-    untracked = _run(
-        [*git, "ls-files", "--others", "--exclude-standard", "--", "rust/"], git_env
-    )
+    untracked = _run([*git, "ls-files", "--others", "--exclude-standard", "--", "rust/"], git_env)
     paths = changed.splitlines() + (untracked or "").splitlines()
     if not paths:
         return None

@@ -10,8 +10,7 @@ from sonar.engine.arg_utils import EngineArgs
 from sonar.platforms import current_platform
 
 pytestmark = pytest.mark.skipif(
-    not current_platform.is_cuda()
-    or not current_platform.is_device_capability_family(90),
+    not current_platform.is_cuda() or not current_platform.is_device_capability_family(90),
     reason="Requires an SM90 GPU",
 )
 

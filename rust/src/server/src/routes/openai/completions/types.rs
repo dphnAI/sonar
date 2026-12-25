@@ -16,8 +16,8 @@ use sonar_text::{Prompt, TruncationSide};
 
 use crate::routes::openai::utils::metrics::{PerRequestMetrics, StreamPerRequestMetrics};
 use crate::routes::openai::utils::types::{
-    LogProbs, PromptLogprobs, StreamOptions, StreamResponseEnvelope, StringOrArray, Usage,
-    SonarXargs, default_true, deserialize_request_top_k,
+    LogProbs, PromptLogprobs, SonarXargs, StreamOptions, StreamResponseEnvelope, StringOrArray,
+    Usage, default_true, deserialize_request_top_k,
 };
 
 /// The `prompt` of a completions request: one prompt, or a batch of prompts

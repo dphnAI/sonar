@@ -178,9 +178,7 @@ def _dsv4_inputs(s_q, h_q, num_valid, seed=1234):
     kv = torch.randn((s_kv, 1, d_qk), dtype=torch.bfloat16, device=device)
     indices = torch.full((s_q, 1, topk), -1, dtype=torch.int32, device=device)
     for t in range(s_q):
-        indices[t, 0, :num_valid] = torch.randperm(s_kv, device=device)[:num_valid].to(
-            torch.int32
-        )
+        indices[t, 0, :num_valid] = torch.randperm(s_kv, device=device)[:num_valid].to(torch.int32)
     return q, kv, indices, d_qk**-0.5
 
 
@@ -203,12 +201,8 @@ def test_bf16_triton_sparse_mla_attn_sink(h_q, num_valid, sink_mode):
     else:
         attn_sink = math.log(num_valid) + rand * 2 - 1
 
-    out, _, lse = triton_bf16_mla_sparse_interface(
-        q, kv, indices, sm_scale, 512, block_dpe=0, attn_sink=attn_sink
-    )
-    ref_out, _, _, ref_lse = reference_mla_sparse_prefill(
-        q, kv, indices, sm_scale, 512, attn_sink=attn_sink
-    )
+    out, _, lse = triton_bf16_mla_sparse_interface(q, kv, indices, sm_scale, 512, block_dpe=0, attn_sink=attn_sink)
+    ref_out, _, _, ref_lse = reference_mla_sparse_prefill(q, kv, indices, sm_scale, 512, attn_sink=attn_sink)
     assert out.isfinite().all()
     assert _rel_l2(out, ref_out) < 1e-2
     # lse is reported over the selected keys only (sink excluded).
@@ -217,9 +211,7 @@ def test_bf16_triton_sparse_mla_attn_sink(h_q, num_valid, sink_mode):
     # An ignored sink must be detectable in every case, including the small
     # effects of checkpoint-range sinks on long rows: the sink-aware output
     # has to be closer to the sink-aware reference than the sink-free one.
-    out_nosink, _, _ = triton_bf16_mla_sparse_interface(
-        q, kv, indices, sm_scale, 512, block_dpe=0
-    )
+    out_nosink, _, _ = triton_bf16_mla_sparse_interface(q, kv, indices, sm_scale, 512, block_dpe=0)
     assert _rel_l2(out, ref_out) < _rel_l2(out_nosink, ref_out)
 
 
@@ -230,12 +222,8 @@ def test_bf16_triton_sparse_mla_attn_sink_empty_row(h_q):
     q, kv, indices, sm_scale = _dsv4_inputs(4, h_q, 16)
     indices[0] = -1
     attn_sink = torch.rand(h_q, device=q.device) * 4.7 - 2.2
-    out, _, _ = triton_bf16_mla_sparse_interface(
-        q, kv, indices, sm_scale, 512, block_dpe=0, attn_sink=attn_sink
-    )
-    ref_out, _, _, _ = reference_mla_sparse_prefill(
-        q, kv, indices, sm_scale, 512, attn_sink=attn_sink
-    )
+    out, _, _ = triton_bf16_mla_sparse_interface(q, kv, indices, sm_scale, 512, block_dpe=0, attn_sink=attn_sink)
+    ref_out, _, _, _ = reference_mla_sparse_prefill(q, kv, indices, sm_scale, 512, attn_sink=attn_sink)
     assert out.isfinite().all()
     assert torch.equal(out[0], torch.zeros_like(out[0]))
     assert _rel_l2(out[1:], ref_out[1:]) < 1e-2
@@ -248,9 +236,7 @@ def test_bf16_triton_sparse_mla_attn_sink_all_neg_inf_empty_row(h_q):
     q, kv, indices, sm_scale = _dsv4_inputs(4, h_q, 16)
     indices[0] = -1
     sink = torch.full((h_q,), float("-inf"), device=q.device)
-    out, _, _ = triton_bf16_mla_sparse_interface(
-        q, kv, indices, sm_scale, 512, block_dpe=0, attn_sink=sink
-    )
+    out, _, _ = triton_bf16_mla_sparse_interface(q, kv, indices, sm_scale, 512, block_dpe=0, attn_sink=sink)
     assert torch.equal(out[0], torch.zeros_like(out[0]))
     assert out[1:].isfinite().all()
 
@@ -260,9 +246,7 @@ def test_bf16_triton_sparse_mla_attn_sink_longer_than_heads():
     """A sink padded beyond num_heads_q uses its first num_heads_q entries."""
     q, kv, indices, sm_scale = _dsv4_inputs(4, 8, 64, seed=3)
     sink = torch.rand(16, device=q.device) * 4.7 - 2.2
-    full, _, _ = triton_bf16_mla_sparse_interface(
-        q, kv, indices, sm_scale, 512, block_dpe=0, attn_sink=sink
-    )
+    full, _, _ = triton_bf16_mla_sparse_interface(q, kv, indices, sm_scale, 512, block_dpe=0, attn_sink=sink)
     exact, _, _ = triton_bf16_mla_sparse_interface(
         q, kv, indices, sm_scale, 512, block_dpe=0, attn_sink=sink[:8].contiguous()
     )
@@ -299,12 +283,8 @@ def test_bf16_triton_sparse_mla_attn_sink_neg_inf_is_noop():
     """The default sink value (-inf) leaves the output bitwise unchanged."""
     q, kv, indices, sm_scale = _dsv4_inputs(4, 16, 128, seed=7)
     sink = torch.full((16,), float("-inf"), device=q.device)
-    a, _, _ = triton_bf16_mla_sparse_interface(
-        q, kv, indices, sm_scale, 512, block_dpe=0
-    )
-    b, _, _ = triton_bf16_mla_sparse_interface(
-        q, kv, indices, sm_scale, 512, block_dpe=0, attn_sink=sink
-    )
+    a, _, _ = triton_bf16_mla_sparse_interface(q, kv, indices, sm_scale, 512, block_dpe=0)
+    b, _, _ = triton_bf16_mla_sparse_interface(q, kv, indices, sm_scale, 512, block_dpe=0, attn_sink=sink)
     assert torch.equal(a, b)
 
 
@@ -367,9 +347,7 @@ def test_v4_prefill_call_site_passes_attn_sink(monkeypatch):
         block_size=16,
     )
     monkeypatch.setattr(xpu_sparse, "current_workspace_manager", _Workspace)
-    monkeypatch.setattr(
-        xpu_sparse, "dequantize_and_gather_k_cache", lambda *a, **k: None
-    )
+    monkeypatch.setattr(xpu_sparse, "dequantize_and_gather_k_cache", lambda *a, **k: None)
     monkeypatch.setattr(
         xpu_sparse,
         "combine_topk_swa_indices",
@@ -429,9 +407,7 @@ def test_v4_decode_call_sites_pass_attn_sink(monkeypatch):
 
     # DeepseekV4XPUAttention._forward_decode -> xpu_sparse_decode_fp8
     seen_layer = {}
-    monkeypatch.setattr(
-        xpu_sparse, "xpu_sparse_decode_fp8", lambda **kw: seen_layer.update(kw)
-    )
+    monkeypatch.setattr(xpu_sparse, "xpu_sparse_decode_fp8", lambda **kw: seen_layer.update(kw))
     layer = _attn_layer(
         compress_ratio=1,
         scale=0.1,

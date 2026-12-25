@@ -27,7 +27,6 @@ from sonar.platforms import current_platform
 if not current_platform.is_rocm():
     pytest.skip("MoRI MXFP8 dispatch is ROCm only.", allow_module_level=True)
 
-from tests.kernels.moe.utils import make_dummy_moe_config  # noqa: E402
 from sonar._aiter_ops import rocm_aiter_ops  # noqa: E402
 from sonar.model_executor.layers.fused_moe.all2all_utils import (  # noqa: E402
     MXFP8_GROUP_SIZE,
@@ -44,6 +43,7 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (  # noqa
 )
 from sonar.platforms.rocm import on_gfx950  # noqa: E402
 from sonar.utils.import_utils import has_mori  # noqa: E402
+from tests.kernels.moe.utils import make_dummy_moe_config  # noqa: E402
 
 HIDDEN_DIM = 2048
 

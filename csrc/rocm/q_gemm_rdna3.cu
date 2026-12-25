@@ -1046,8 +1046,8 @@ torch::stable::Tensor gptq_gemm_rdna3(torch::stable::Tensor a,
         (const uint32_t*)b_q_weight.const_data_ptr(),
         (const uint32_t*)b_qzeros.const_data_ptr(),
         (const sonar::gptq_rdna3::bf16_t*)b_scales.const_data_ptr(),
-        (sonar::gptq_rdna3::bf16_t*)c.mutable_data_ptr(), size_m, size_n, size_k,
-        groups, use_v2_format, stream);
+        (sonar::gptq_rdna3::bf16_t*)c.mutable_data_ptr(), size_m, size_n,
+        size_k, groups, use_v2_format, stream);
   }
 
   return c;

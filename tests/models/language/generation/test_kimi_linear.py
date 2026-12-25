@@ -7,10 +7,10 @@ from pathlib import Path
 import torch
 from safetensors.torch import save_file
 
-from tests.conftest import SonarRunner
-from tests.utils import create_new_process_for_each_test
 from sonar import SamplingParams, TokensPrompt
 from sonar.transformers_utils.configs.kimi_linear import KimiLinearConfig
+from tests.conftest import SonarRunner
+from tests.utils import create_new_process_for_each_test
 
 
 def _make_tiny_checkpoint(model_dir: Path) -> None:

@@ -34,8 +34,7 @@ from sonar.v1.engine.detokenizer import (
 )
 
 TEXT = (
-    "Hi.  café naïve e\u0301 我很感谢你的热情 🙂🌶️ 👩\u200d💻 𠜎 ပုံပြင် "
-    "the is ok , isn't it ? i do not          know   "
+    "Hi.  café naïve e\u0301 我很感谢你的热情 🙂🌶️ 👩\u200d💻 𠜎 ပုံပြင် the is ok , isn't it ? i do not          know   "
 )
 CONTINUATION = " Sure 🙂 the thing , 我 isn't ."
 EOS = "</s>"
@@ -74,13 +73,9 @@ def _byte_fallback(strip_start: int) -> Tokenizer:
     for piece in [*pieces, "▁i", "▁is"]:
         vocab[piece] = len(vocab)
     merges = [("▁", "t"), ("▁t", "h"), ("▁th", "e"), ("▁", "i"), ("▁i", "s")]
-    tok = Tokenizer(
-        models.BPE(vocab=vocab, merges=merges, byte_fallback=True, unk_token="<unk>")
-    )
+    tok = Tokenizer(models.BPE(vocab=vocab, merges=merges, byte_fallback=True, unk_token="<unk>"))
     tok.add_special_tokens(["<s>", EOS])
-    tok.normalizer = normalizers.Sequence(
-        [normalizers.Prepend("▁"), normalizers.Replace(" ", "▁")]
-    )
+    tok.normalizer = normalizers.Sequence([normalizers.Prepend("▁"), normalizers.Replace(" ", "▁")])
     tok.decoder = decoders.Sequence(
         [
             decoders.Replace("▁", " "),
@@ -98,9 +93,7 @@ def _metaspace(prepend_scheme: str) -> Tokenizer:
     tok.decoder = decoders.Metaspace(prepend_scheme=prepend_scheme)
     return _train(
         tok,
-        trainers.UnigramTrainer(
-            vocab_size=120, special_tokens=["<unk>", EOS], unk_token="<unk>"
-        ),
+        trainers.UnigramTrainer(vocab_size=120, special_tokens=["<unk>", EOS], unk_token="<unk>"),
     )
 
 
@@ -109,9 +102,7 @@ def _wordpiece() -> Tokenizer:
     tok.normalizer = normalizers.BertNormalizer(lowercase=False)
     tok.pre_tokenizer = pre_tokenizers.BertPreTokenizer()
     tok.decoder = decoders.WordPiece(cleanup=True)
-    return _train(
-        tok, trainers.WordPieceTrainer(vocab_size=150, special_tokens=["[UNK]", EOS])
-    )
+    return _train(tok, trainers.WordPieceTrainer(vocab_size=150, special_tokens=["[UNK]", EOS]))
 
 
 def _bpe_suffix() -> Tokenizer:
@@ -120,9 +111,7 @@ def _bpe_suffix() -> Tokenizer:
     tok.decoder = decoders.BPEDecoder(suffix="</w>")
     return _train(
         tok,
-        trainers.BpeTrainer(
-            vocab_size=150, special_tokens=["<unk>", EOS], end_of_word_suffix="</w>"
-        ),
+        trainers.BpeTrainer(vocab_size=150, special_tokens=["<unk>", EOS], end_of_word_suffix="</w>"),
     )
 
 
@@ -166,9 +155,7 @@ HUB_TOKENIZERS = [
 @pytest.fixture(scope="module", params=[*IN_PROCESS_TOKENIZERS, *HUB_TOKENIZERS])
 def hf_tokenizer(request) -> TokenizersBackend:
     if request.param in IN_PROCESS_TOKENIZERS:
-        return TokenizersBackend(
-            tokenizer_object=IN_PROCESS_TOKENIZERS[request.param](), eos_token=EOS
-        )
+        return TokenizersBackend(tokenizer_object=IN_PROCESS_TOKENIZERS[request.param](), eos_token=EOS)
     tokenizer = with_retry(
         lambda: AutoTokenizer.from_pretrained(request.param),
         log_msg=f"Error loading tokenizer {request.param}",
@@ -198,9 +185,7 @@ def _assert_streams_like_full_prompt(
     if not backend.decode(prompt, skip_special_tokens=skip).endswith("\ufffd"):
         seed = get_decode_stream_seed(backend, prompt, skip)
         assert seed is not None
-        seed_tokens_with_text = sum(
-            bool(backend.decode([t], skip_special_tokens=skip)) for t in seed
-        )
+        seed_tokens_with_text = sum(bool(backend.decode([t], skip_special_tokens=skip)) for t in seed)
         assert seed_tokens_with_text <= INITIAL_INCREMENTAL_DETOKENIZATION_OFFSET + 3
     request = _request(prompt, skip)
     tail = FastIncrementalDetokenizer(hf_tokenizer, request)
@@ -212,9 +197,7 @@ def _assert_streams_like_full_prompt(
 
 
 @pytest.mark.parametrize("skip_special_tokens", [True, False])
-def test_prompt_tail_streams_same_text_as_full_prompt(
-    monkeypatch, hf_tokenizer, skip_special_tokens
-):
+def test_prompt_tail_streams_same_text_as_full_prompt(monkeypatch, hf_tokenizer, skip_special_tokens):
     """Every cut of the prompt, followed by runs of special tokens (chat
     end-of-turn markers, padding), streams the text of the full-prompt seed.
     Cuts inside multi-byte characters, combining marks, emoji sequences and
@@ -226,9 +209,7 @@ def test_prompt_tail_streams_same_text_as_full_prompt(
         for num_specials in SPECIAL_RUNS:
             prompt = ids[:cut] + [special] * num_specials
             for cont in (continuation, [prompt[-1], *continuation]):
-                _assert_streams_like_full_prompt(
-                    monkeypatch, hf_tokenizer, prompt, cont, skip_special_tokens
-                )
+                _assert_streams_like_full_prompt(monkeypatch, hf_tokenizer, prompt, cont, skip_special_tokens)
 
 
 def test_random_token_ids_stream_same_text_as_full_prompt(monkeypatch, hf_tokenizer):
@@ -250,9 +231,7 @@ def test_random_token_ids_stream_same_text_as_full_prompt(monkeypatch, hf_tokeni
             # (https://github.com/vllm-project/vllm/issues/48853).
             continue
         continuation = [rng.choice(rng.choice(pools)) for _ in range(6)]
-        _assert_streams_like_full_prompt(
-            monkeypatch, hf_tokenizer, prompt, continuation, skip
-        )
+        _assert_streams_like_full_prompt(monkeypatch, hf_tokenizer, prompt, continuation, skip)
         compared += 1
     assert compared >= 200
 
@@ -285,6 +264,4 @@ def test_prompt_ending_mid_character_keeps_full_prompt_seed():
     ids = hf_tokenizer.encode("the is ok 𠜎", add_special_tokens=False)
     backend = hf_tokenizer.backend_tokenizer
     assert get_decode_stream_seed(backend, ids[:-1], True) == ids[:-1]
-    assert len(get_decode_stream_seed(backend, ids, True)) <= (
-        INITIAL_INCREMENTAL_DETOKENIZATION_OFFSET + 3
-    )
+    assert len(get_decode_stream_seed(backend, ids, True)) <= (INITIAL_INCREMENTAL_DETOKENIZATION_OFFSET + 3)

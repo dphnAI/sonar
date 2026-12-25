@@ -489,12 +489,12 @@ def umbp_lookup_dir():
 
 def test_m31_umbp_restore_keeps_whole_layer_decode(sonar_runner, monkeypatch, umbp_lookup_dir):
     """M3.1 keeps its whole-layer runner after an external prefix restore."""
+    from sonar import SamplingParams
     from tests.models.utils import check_logprobs_close
     from tests.v1.kv_connector.umbp_integration.test_mori_token_e2e import (
         _external_tokens,
         _reset_gpu_prefix_cache,
     )
-    from sonar import SamplingParams
 
     monkeypatch.setenv("SONAR_ROCM_USE_AITER_FUSION_SHARED_EXPERTS", "0")
     with sonar_runner(
@@ -555,13 +555,13 @@ def test_m31_umbp_restore_keeps_whole_layer_decode(sonar_runner, monkeypatch, um
 @pytest.mark.parametrize("graphs", [False, True], ids=["eager", "full_graphs"])
 def test_umbp_restore_keeps_monokernel(sonar_runner, model_dir, umbp_lookup_dir, graphs):
     """Restore attention and indexer KV, then decode through the fused FFN."""
+    from sonar import SamplingParams
+    from sonar.config import KVTransferConfig
     from tests.models.utils import check_logprobs_close
     from tests.v1.kv_connector.umbp_integration.test_mori_token_e2e import (
         _external_tokens,
         _reset_gpu_prefix_cache,
     )
-    from sonar import SamplingParams
-    from sonar.config import KVTransferConfig
 
     with _engine(
         sonar_runner,

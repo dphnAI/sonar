@@ -124,9 +124,7 @@ def test_nvidia_dspark_context_wkv_proj_respects_ignored_layers(
     monkeypatch.setattr(dspark_mod, "DSparkMarkovHead", DummyModule)
     monkeypatch.setattr(dspark_mod, "DSparkConfidenceHead", DummyModule)
     monkeypatch.setattr(dspark_mod, "_use_sequence_parallel", lambda _: False)
-    monkeypatch.setattr(
-        dspark_mod, "get_current_sonar_config", lambda: SimpleNamespace()
-    )
+    monkeypatch.setattr(dspark_mod, "get_current_sonar_config", lambda: SimpleNamespace())
     if hasattr(dspark_mod, "maybe_init_gemm_rs"):
         monkeypatch.setattr(dspark_mod, "maybe_init_gemm_rs", lambda *a, **kw: False)
 
@@ -153,9 +151,7 @@ def test_nvidia_dspark_context_wkv_proj_respects_ignored_layers(
         enable_confidence_head=False,
     )
     sonar_config = SimpleNamespace(
-        speculative_config=SimpleNamespace(
-            draft_model_config=SimpleNamespace(hf_config=hf_config)
-        ),
+        speculative_config=SimpleNamespace(draft_model_config=SimpleNamespace(hf_config=hf_config)),
         kernel_config=SimpleNamespace(moe_backend="auto"),
         scheduler_config=SimpleNamespace(max_num_batched_tokens=16),
         quant_config=quant_config,
@@ -183,9 +179,7 @@ def test_deepseek_v32_quant_config_sees_fused_qkv_a_proj(
     def capture_mapping(*, sonar_config, prefix):
         raise _BackboneBuilt(dict(sonar_config.quant_config.packed_modules_mapping))
 
-    monkeypatch.setattr(
-        DeepseekV32ForCausalLM, "model_cls", staticmethod(capture_mapping)
-    )
+    monkeypatch.setattr(DeepseekV32ForCausalLM, "model_cls", staticmethod(capture_mapping))
     quant_config = Fp8Config(is_checkpoint_fp8_serialized=True)
     configure_quant_config(quant_config, DeepseekV32ForCausalLM)
     hf_config = SimpleNamespace(
@@ -194,9 +188,7 @@ def test_deepseek_v32_quant_config_sees_fused_qkv_a_proj(
         qk_nope_head_dim=128,
         qk_rope_head_dim=64,
     )
-    sonar_config = SimpleNamespace(
-        model_config=SimpleNamespace(hf_config=hf_config), quant_config=quant_config
-    )
+    sonar_config = SimpleNamespace(model_config=SimpleNamespace(hf_config=hf_config), quant_config=quant_config)
 
     with pytest.raises(_BackboneBuilt) as built:
         DeepseekV32ForCausalLM(sonar_config=sonar_config)

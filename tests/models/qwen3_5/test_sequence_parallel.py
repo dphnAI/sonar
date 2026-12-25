@@ -9,14 +9,14 @@ import pytest
 import torch
 import torch.multiprocessing as mp
 
+from sonar.platforms import current_platform
+from sonar.utils.network_utils import get_open_port
 from tests.models.registry import _HfExamplesInfo
 from tests.utils import (
     compare_all_settings,
     init_test_distributed_environment,
     multi_gpu_test,
 )
-from sonar.platforms import current_platform
-from sonar.utils.network_utils import get_open_port
 
 MODEL_ID = "vllm/Qwen3.5-0.8B-text-only"
 MOE_MODEL_ID = "vllm/Qwen3.5-35B-A3B-text-only"

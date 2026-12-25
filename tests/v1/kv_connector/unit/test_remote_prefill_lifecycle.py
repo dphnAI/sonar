@@ -7,7 +7,6 @@ from unittest.mock import patch
 
 import pytest
 
-from tests.v1.core.utils import uniform_spec
 from sonar.v1.kv_cache_interface import KVCacheGroup
 from sonar.v1.metrics.stats import KV_FETCH_STAGES
 from sonar.v1.outputs import (
@@ -16,6 +15,7 @@ from sonar.v1.outputs import (
     ModelRunnerOutput,
 )
 from sonar.v1.request import FinishReason, RequestStatus
+from tests.v1.core.utils import uniform_spec
 
 from .utils import (
     assert_scheduler_empty,

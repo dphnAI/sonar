@@ -316,14 +316,8 @@ def _coalesce_load_layout(
     out_sizes: list[int] = []
     out_offsets: list[int] = []
     last_storage: int | None = None
-    for base, stride, size, offset, storage in zip(
-        bases, strides, sizes, offsets, storage_ptrs, strict=True
-    ):
-        if (
-            storage == last_storage
-            and stride == out_strides[-1]
-            and out_bases[-1] + out_sizes[-1] == base
-        ):
+    for base, stride, size, offset, storage in zip(bases, strides, sizes, offsets, storage_ptrs, strict=True):
+        if storage == last_storage and stride == out_strides[-1] and out_bases[-1] + out_sizes[-1] == base:
             out_sizes[-1] += size
             continue
         out_bases.append(base)
@@ -448,9 +442,7 @@ class _MoriWorkerHandle(UMBPWorkerHandle):
                     num_bytes += length
                 counts.append(cache.shape[0])
             else:
-                bases, strides, sizes, offsets = _coalesce_load_layout(
-                    bases, strides, sizes, offsets, storage_ptrs
-                )
+                bases, strides, sizes, offsets = _coalesce_load_layout(bases, strides, sizes, offsets, storage_ptrs)
                 self._load_layouts[group_id] = _BlockLoadLayout(
                     np.asarray(bases, dtype=np.uint64),
                     np.asarray(strides, dtype=np.uint64),
@@ -804,9 +796,7 @@ def _resolve_embedded_options(config: UMBPRuntimeConfig) -> dict[str, Any]:
     low, high = options.get("dram_low_watermark"), options.get("dram_high_watermark")
     if low is not None and high is not None and low >= high:
         raise ValueError("dram_low_watermark must be below dram_high_watermark")
-    if "dram_numa_node" in options and (
-        type(options["dram_numa_node"]) is not int or options["dram_numa_node"] < -1
-    ):
+    if "dram_numa_node" in options and (type(options["dram_numa_node"]) is not int or options["dram_numa_node"] < -1):
         raise ValueError("dram_numa_node must be an integer >= -1")
     if "dram_shm_name" in options and (not isinstance(options["dram_shm_name"], str) or not options["dram_shm_name"]):
         raise ValueError("dram_shm_name must be a non-empty string")

@@ -80,9 +80,7 @@ def test_id_missing_from_tokenizer_keeps_decoded_string():
 def test_prepend_marker_needs_a_decoder_that_strips_it(decoder, marker, tokens):
     vocab = {"<unk>": 0, "▁": 1, "a": 2, "▁a": 3}
     backend = Tokenizer(models.BPE(vocab=vocab, merges=[("▁", "a")], unk_token="<unk>"))
-    backend.normalizer = normalizers.Sequence(
-        [normalizers.Prepend("▁"), normalizers.Replace(" ", "▁")]
-    )
+    backend.normalizer = normalizers.Sequence([normalizers.Prepend("▁"), normalizers.Replace(" ", "▁")])
     if decoder is not None:
         backend.decoder = decoder
     tokenizer = TokenizersBackend(tokenizer_object=backend, unk_token="<unk>")
@@ -106,8 +104,6 @@ def test_prompt_logprob_tokens_keep_spaces(sonar_runner):
     # The first prompt token has no logprob.
     tokens = [
         logprobs[token_id].decoded_token
-        for logprobs, token_id in zip(
-            output.prompt_logprobs[1:], output.prompt_token_ids[1:]
-        )
+        for logprobs, token_id in zip(output.prompt_logprobs[1:], output.prompt_token_ids[1:])
     ]
     assert tokens == [" answer", " is", " true", ",", " not", " false", "."]

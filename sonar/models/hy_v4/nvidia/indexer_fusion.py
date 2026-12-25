@@ -180,9 +180,7 @@ def _k_norm_rope(
 ):
     rows = tl.program_id(0).to(tl.int64) * 4 + tl.arange(0, 4)
     cols = tl.arange(0, 128)
-    x = tl.load(K + rows[:, None] * KS + cols[None, :], rows[:, None] < M, 0).to(
-        tl.float32
-    )
+    x = tl.load(K + rows[:, None] * KS + cols[None, :], rows[:, None] < M, 0).to(tl.float32)
     w = tl.load(W + cols).to(tl.float32)
     b = tl.load(B + cols).to(tl.float32)
     mean = tl.sum(x, 1) / 128
@@ -198,9 +196,7 @@ def _k_norm_rope(
         partner = cols ^ 1
         pair = (cols - 64) // 2
         negative = cols % 2 == 0
-    other = tl.gather(
-        y, tl.broadcast_to(tl.minimum(partner, 127)[None, :], (4, 128)), 1
-    )
+    other = tl.gather(y, tl.broadcast_to(tl.minimum(partner, 127)[None, :], (4, 128)), 1)
     pos = tl.load(POS + rows, rows < M, 0)
     cos = tl.load(
         CACHE + pos[:, None] * CS + pair[None, :],

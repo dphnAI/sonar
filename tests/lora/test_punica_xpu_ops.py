@@ -3,6 +3,7 @@
 
 import pytest
 import torch
+
 from sonar.lora.ops.xpu_ops import (
     bgmv_expand,
     bgmv_expand_slice,
@@ -298,17 +299,13 @@ def test_bgmv_expand_nslices(
 
 def _uses_gemm(fn) -> bool:
     """Whether `fn` took the dense GEMM path rather than BGMV."""
-    with torch.profiler.profile(
-        activities=[torch.profiler.ProfilerActivity.CPU]
-    ) as prof:
+    with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU]) as prof:
         fn()
     names = {event.name for event in prof.events()}
     return bool(names & {"aten::mm", "aten::addmm"})
 
 
-def _lora_linear_reference(
-    y, x, lora_a, lora_b, indices, output_slices, scaling, add_inputs
-):
+def _lora_linear_reference(y, x, lora_a, lora_b, indices, output_slices, scaling, add_inputs):
     expected = y.float().clone()
     offset = 0
     for a, b, n in zip(lora_a, lora_b, output_slices):
@@ -327,14 +324,8 @@ def _lora_linear_reference(
 
 
 def _make_lora_weights(output_slices, num_loras, rank, hidden_size, dtype, device):
-    lora_a = [
-        torch.randn(num_loras, 1, rank, hidden_size, dtype=dtype, device=device) * 0.1
-        for _ in output_slices
-    ]
-    lora_b = [
-        torch.randn(num_loras, 1, n, rank, dtype=dtype, device=device) * 0.1
-        for n in output_slices
-    ]
+    lora_a = [torch.randn(num_loras, 1, rank, hidden_size, dtype=dtype, device=device) * 0.1 for _ in output_slices]
+    lora_b = [torch.randn(num_loras, 1, n, rank, dtype=dtype, device=device) * 0.1 for n in output_slices]
     return lora_a, lora_b
 
 
@@ -348,9 +339,7 @@ def test_lora_linear(mapping: str, add_inputs: bool, dtype):
     device, rank, hidden_size, scaling = "xpu:0", 16, 512, 0.5
     output_slices = [384, 128, 128]
     num_tokens = 8 if mapping == "small" else 256
-    lora_a, lora_b = _make_lora_weights(
-        output_slices, 3, rank, hidden_size, dtype, device
-    )
+    lora_a, lora_b = _make_lora_weights(output_slices, 3, rank, hidden_size, dtype, device)
     indices = torch.full((num_tokens,), 1, dtype=torch.long)
     if mapping == "mixed":
         indices[num_tokens // 2 :] = 2
@@ -358,9 +347,7 @@ def test_lora_linear(mapping: str, add_inputs: bool, dtype):
         indices[num_tokens // 2 :] = -1
     x = torch.randn(num_tokens, hidden_size, dtype=dtype, device=device)
     y = torch.randn(num_tokens, sum(output_slices), dtype=dtype, device=device)
-    expected = _lora_linear_reference(
-        y, x, lora_a, lora_b, indices, output_slices, scaling, add_inputs
-    )
+    expected = _lora_linear_reference(y, x, lora_a, lora_b, indices, output_slices, scaling, add_inputs)
 
     # The wrapper only reports a single slot when every token uses it.
     slot = 1 if mapping in ("single", "small") else -1
@@ -400,9 +387,7 @@ def test_lora_linear(mapping: str, add_inputs: bool, dtype):
     ],
 )
 @pytest.mark.skipif(not current_platform.is_xpu(), reason="skip for non xpu platform")
-def test_xpu_add_lora_linear_dispatch(
-    cudagraph_mode, max_capture, mapping, num_tokens, expect_gemm
-):
+def test_xpu_add_lora_linear_dispatch(cudagraph_mode, max_capture, mapping, num_tokens, expect_gemm):
     from sonar.config import (
         CUDAGraphMode,
         SonarConfig,
@@ -433,9 +418,7 @@ def test_xpu_add_lora_linear_dispatch(
         token_ids[num_tokens // 2 :] = [2] * (num_tokens - num_tokens // 2)
     elif mapping == "with_base":
         token_ids[num_tokens // 2 :] = [0] * (num_tokens - num_tokens // 2)
-    wrapper.update_metadata(
-        LoRAMapping(tuple(token_ids), tuple(token_ids)), [2, 3], 2, 32000
-    )
+    wrapper.update_metadata(LoRAMapping(tuple(token_ids), tuple(token_ids)), [2, 3], 2, 32000)
     # The slot is only recorded when the batch can take the GEMM path.
     can_gemm = cudagraph_mode is not None and num_tokens > max_capture
     expect_slot = 1 if mapping == "single" and can_gemm else -1
@@ -443,18 +426,10 @@ def test_xpu_add_lora_linear_dispatch(
     slot_of = {0: -1, 2: 0, 3: 1}
     indices = torch.tensor([slot_of[i] for i in token_ids])
 
-    lora_a, lora_b = _make_lora_weights(
-        output_slices, 2, rank, hidden_size, dtype, device
-    )
+    lora_a, lora_b = _make_lora_weights(output_slices, 2, rank, hidden_size, dtype, device)
     x = torch.randn(num_tokens, hidden_size, dtype=dtype, device=device)
     y = torch.randn(num_tokens, sum(output_slices), dtype=dtype, device=device)
-    expected = _lora_linear_reference(
-        y, x, lora_a, lora_b, indices, output_slices, 1.0, True
-    )
-    used_gemm = _uses_gemm(
-        lambda: wrapper.add_lora_linear(
-            y, x, tuple(lora_a), tuple(lora_b), 1.0, output_slices
-        )
-    )
+    expected = _lora_linear_reference(y, x, lora_a, lora_b, indices, output_slices, 1.0, True)
+    used_gemm = _uses_gemm(lambda: wrapper.add_lora_linear(y, x, tuple(lora_a), tuple(lora_b), 1.0, output_slices))
     assert used_gemm == expect_gemm
     assert_close(y, expected)

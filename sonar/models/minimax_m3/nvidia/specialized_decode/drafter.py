@@ -161,13 +161,9 @@ def _markov_step_kernel(
     row_mask_a = rows_a < num_reqs
     # Sampling parameters, as gumbel_block_argmax reads them.
     flat = rows_a * N_SPEC + step
-    req_state_idx = tl.load(idx_mapping_ptr + flat, mask=row_mask_a, other=-1).to(
-        tl.int64
-    )
+    req_state_idx = tl.load(idx_mapping_ptr + flat, mask=row_mask_a, other=-1).to(tl.int64)
     is_valid_req = req_state_idx >= 0
-    temp = tl.load(temp_ptr + req_state_idx, mask=is_valid_req, other=0.0).to(
-        tl.float32
-    )
+    temp = tl.load(temp_ptr + req_state_idx, mask=is_valid_req, other=0.0).to(tl.float32)
     seed = tl.load(seeds_ptr + req_state_idx, mask=is_valid_req, other=0)
     seed = spec_step_seed(seed, step)
     # The draw is keyed by the position before the sampled token.
@@ -207,20 +203,14 @@ def _markov_step_kernel(
         bias = acc.to(BIAS_DTYPE).to(tl.float32)
         mask = row_mask_a[:, None] & vocab_mask[None, :]
         base = tl.load(
-            base_ptr
-            + rows_a[:, None] * base_stride_req
-            + step * base_stride_step
-            + vocab[None, :],
+            base_ptr + rows_a[:, None] * base_stride_req + step * base_stride_step + vocab[None, :],
             mask=mask,
             other=float("-inf"),
         )
         logits = (base.to(tl.float32) + bias).to(LOGITS_DTYPE)
         # The cache keeps the logits before temperature, in their own dtype.
         tl.store(
-            cache_ptr
-            + cache_row[:, None] * cache_stride_0
-            + step * cache_stride_1
-            + vocab[None, :],
+            cache_ptr + cache_row[:, None] * cache_stride_0 + step * cache_stride_1 + vocab[None, :],
             logits,
             mask=mask & (cache_row[:, None] >= 0),
         )
@@ -236,9 +226,7 @@ def _markov_step_kernel(
             )
         tile_max, tile_arg = tl.max(x, axis=1, return_indices=True)
         better = tile_max > best_val
-        best_idx = tl.where(
-            better, (start + t * BLOCK_V + tile_arg).to(tl.int64), best_idx
-        )
+        best_idx = tl.where(better, (start + t * BLOCK_V + tile_arg).to(tl.int64), best_idx)
         best_val = tl.where(better, tile_max, best_val)
 
     tl.atomic_max(
@@ -250,9 +238,7 @@ def _markov_step_kernel(
 
 
 @triton.jit(do_not_specialize=["num_reqs", "step"])
-def _markov_finish_kernel(
-    keys_ptr, out_ptr, out_stride, num_reqs, step, BLOCK_R: tl.constexpr
-):
+def _markov_finish_kernel(keys_ptr, out_ptr, out_stride, num_reqs, step, BLOCK_R: tl.constexpr):
     rows = tl.arange(0, BLOCK_R)
     row_mask = rows < num_reqs
     key = tl.load(keys_ptr + (step % 3) * BLOCK_R + rows)
@@ -271,9 +257,7 @@ def _tl_dtype(dtype: torch.dtype):
 
 def markov_keys(device: torch.device) -> torch.Tensor:
     """The step kernels' reduction buffer ([3, MARKOV_MAX_REQUESTS] int64 keys)."""
-    return torch.full(
-        (3 * MARKOV_MAX_REQUESTS,), -(2**63), dtype=torch.int64, device=device
-    )
+    return torch.full((3 * MARKOV_MAX_REQUESTS,), -(2**63), dtype=torch.int64, device=device)
 
 
 def markov_sample(
@@ -445,9 +429,7 @@ class FusedMarkovSampler:
         bias_dtype = self._bias_dtype(w1.dtype)
         cache = speculator.draft_logits
         logits_dtype = torch.promote_types(base_logits.dtype, bias_dtype)
-        assert cache.values.dtype == logits_dtype, (
-            f"draft logits cache is {cache.values.dtype}, logits {logits_dtype}"
-        )
+        assert cache.values.dtype == logits_dtype, f"draft logits cache is {cache.values.dtype}, logits {logits_dtype}"
         assert cache.values.shape[-1] >= vocab_size and w2.shape[0] >= vocab_size
         device = base_logits.device
         if self._keys is None:
@@ -583,9 +565,7 @@ def _gemma_rmsnorm_kernel(
     rstd = 1.0 / tl.sqrt(tl.sum(xf * xf, axis=0) / n + eps)
     w = tl.load(w_ptr + cols, mask=mask, other=0.0).to(tl.float32)
     y = xf * rstd * (1.0 + w)
-    tl.store(
-        out_ptr + row * out_stride + cols, y.to(out_ptr.dtype.element_ty), mask=mask
-    )
+    tl.store(out_ptr + row * out_stride + cols, y.to(out_ptr.dtype.element_ty), mask=mask)
 
 
 class GemmaRMSNormRows:
@@ -603,12 +583,7 @@ class GemmaRMSNormRows:
     def __call__(self, x: torch.Tensor, residual: torch.Tensor | None = None):
         norm = self._norm
         n = x.shape[-1]
-        if (
-            x.dim() != 2
-            or x.stride(-1) != 1
-            or x.shape[0] == 0
-            or (residual is not None and residual.stride(-1) != 1)
-        ):
+        if x.dim() != 2 or x.stride(-1) != 1 or x.shape[0] == 0 or (residual is not None and residual.stride(-1) != 1):
             return type(norm).forward(norm, x, residual)
         block = triton.next_power_of_2(n)
         if residual is None:
@@ -650,11 +625,7 @@ def _patch_norms(model: nn.Module) -> int:
     count = 0
     for module in model.modules():
         weight = getattr(module, "weight", None)
-        if (
-            type(module).__name__ == "MiniMAXGemmaRMSNorm"
-            and weight is not None
-            and weight.numel() == hidden
-        ):
+        if type(module).__name__ == "MiniMAXGemmaRMSNorm" and weight is not None and weight.numel() == hidden:
             module.forward = GemmaRMSNormRows(module)
             count += 1
     return count
@@ -678,9 +649,7 @@ def attach_drafter(model: nn.Module, sonar_config: Any) -> None:
     model._specialized_decode_drafter = True
     _ATTACHED.append(weakref.ref(sampler))
     model.combine_hidden_states = ShardedContextFc(model, model.combine_hidden_states)
-    logger.info(
-        "DSpark drafter: %d hidden-size norms on the row kernel.", _patch_norms(model)
-    )
+    logger.info("DSpark drafter: %d hidden-size norms on the row kernel.", _patch_norms(model))
     from .draft_norm import attach_fused_norms
 
     # The norms' forward (the row kernel above) on an already reduced input.

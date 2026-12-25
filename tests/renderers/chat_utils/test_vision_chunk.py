@@ -181,9 +181,7 @@ def test_rebuild_vision_chunk_uuids_keeps_missing_uuids(
     mm_uuids = rebuild_mm_uuids_from_mm_data(mm_uuids, mm_data)
 
     _assert_mm_data_is_vision_chunk_input(mm_data, 2)
-    assert_mm_uuids(
-        mm_uuids, 2, expected_uuids=[image_uuid, None], modality="vision_chunk"
-    )
+    assert_mm_uuids(mm_uuids, 2, expected_uuids=[image_uuid, None], modality="vision_chunk")
 
 
 def test_parse_chat_messages_video_vision_chunk_with_uuid(

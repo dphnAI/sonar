@@ -74,9 +74,7 @@ class FlexKVConnectorV1(KVConnectorBase_V1, SupportsHMA):
     """
 
     @classmethod
-    def supports_lookahead_block_hashes(
-        cls, kv_transfer_config: KVTransferConfig
-    ) -> bool:
+    def supports_lookahead_block_hashes(cls, kv_transfer_config: KVTransferConfig) -> bool:
         if (impl := _flexkv_impl_cls()) is None:
             return super().supports_lookahead_block_hashes(kv_transfer_config)
         return impl.supports_lookahead_block_hashes(kv_transfer_config)
@@ -212,9 +210,7 @@ class FlexKVConnectorV1(KVConnectorBase_V1, SupportsHMA):
         """
         return self._flexkv_connector.get_finished(finished_req_ids)
 
-    def get_transfer_results(
-        self, finished_req_ids: set[str]
-    ) -> KVConnectorTransferResults:
+    def get_transfer_results(self, finished_req_ids: set[str]) -> KVConnectorTransferResults:
         """Report the loads FlexKV found failed, as received and failed.
 
         FlexKV sees a load fail on the scheduler side and passes it to the
@@ -275,9 +271,7 @@ class FlexKVConnectorV1(KVConnectorBase_V1, SupportsHMA):
         super().bind_kv_cache_manager(kv_cache_manager)
         self._flexkv_connector.bind_kv_cache_manager(kv_cache_manager)
 
-    def update_state_after_alloc(
-        self, request: "Request", blocks: "KVCacheBlocks", num_external_tokens: int
-    ):
+    def update_state_after_alloc(self, request: "Request", blocks: "KVCacheBlocks", num_external_tokens: int):
         """Update KVConnector state after block allocation."""
         self._flexkv_connector.update_state_after_alloc(request, blocks, num_external_tokens)
 
@@ -285,9 +279,7 @@ class FlexKVConnectorV1(KVConnectorBase_V1, SupportsHMA):
         """Start FlexKV's prefetch of the request while it waits."""
         self._flexkv_connector.on_new_request(request)
 
-    def build_connector_meta(
-        self, scheduler_output: SchedulerOutput
-    ) -> KVConnectorMetadata:
+    def build_connector_meta(self, scheduler_output: SchedulerOutput) -> KVConnectorMetadata:
         """Build the connector metadata for this step.
 
         This function should NOT modify fields in the scheduler_output.
@@ -363,9 +355,7 @@ class FlexKVConnectorV1(KVConnectorBase_V1, SupportsHMA):
         return self._flexkv_connector.get_kv_connector_stats()
 
     @classmethod
-    def build_kv_connector_stats(
-        cls, data: dict[str, Any] | None = None
-    ) -> KVConnectorStats | None:
+    def build_kv_connector_stats(cls, data: dict[str, Any] | None = None) -> KVConnectorStats | None:
         """FlexKV's stats, rebuilt in the process that logs them."""
         if (impl := _flexkv_impl_cls()) is None:
             return super().build_kv_connector_stats(data)
@@ -380,12 +370,8 @@ class FlexKVConnectorV1(KVConnectorBase_V1, SupportsHMA):
         per_engine_labelvalues: dict[int, list[object]],
     ) -> KVConnectorPromMetrics | None:
         if (impl := _flexkv_impl_cls()) is None:
-            return super().build_prom_metrics(
-                sonar_config, metric_types, labelnames, per_engine_labelvalues
-            )
-        return impl.build_prom_metrics(
-            sonar_config, metric_types, labelnames, per_engine_labelvalues
-        )
+            return super().build_prom_metrics(sonar_config, metric_types, labelnames, per_engine_labelvalues)
+        return impl.build_prom_metrics(sonar_config, metric_types, labelnames, per_engine_labelvalues)
 
     def get_block_ids_with_load_errors(self) -> set[int]:
         """Get the block ids that have failed to load."""

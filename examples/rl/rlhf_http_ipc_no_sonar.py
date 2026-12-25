@@ -116,10 +116,7 @@ def send_packed(weights: Weights, names: list[str], cap: int) -> list[torch.Tens
     for n in names:
         total = (total + 15) // 16 * 16 + next(iter(weights.values()))[n].nbytes
     size = min(cap, (total + 15) // 16 * 16)  # smaller when one chunk holds all
-    buffers = {
-        u: torch.empty(size, dtype=torch.uint8, device=w[names[0]].device)
-        for u, w in weights.items()
-    }
+    buffers = {u: torch.empty(size, dtype=torch.uint8, device=w[names[0]].device) for u, w in weights.items()}
     handle = {u: reduce_tensor(b)[1] for u, b in buffers.items()}  # export once
     first = [True]
     started: list[str] = []  # the tensors starting in the current chunk
@@ -138,9 +135,7 @@ def send_packed(weights: Weights, names: list[str], cap: int) -> list[torch.Tens
     for n in names:
         used = (used + 15) // 16 * 16
         started.append(n)
-        flats = {
-            u: w[n].contiguous().view(-1).view(torch.uint8) for u, w in weights.items()
-        }
+        flats = {u: w[n].contiguous().view(-1).view(torch.uint8) for u, w in weights.items()}
         nbytes, start = next(iter(flats.values())).numel(), 0
         while True:
             end = min(nbytes, start + cap - used)

@@ -11,15 +11,15 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail};
-use thiserror_ext::AsReport as _;
-use tokio_util::sync::CancellationToken;
-use tracing::{error, info, warn};
 use sonar_chat::ModelRegistry;
 use sonar_managed_engine::ManagedEngineHandle;
 use sonar_mm_cache::MmProcessorShmCache;
 use sonar_remote_llm::GrpcLlm;
 use sonar_server::{LlmSource, Server};
 use sonar_tracing::LogLevel;
+use thiserror_ext::AsReport as _;
+use tokio_util::sync::CancellationToken;
+use tracing::{error, info, warn};
 
 use crate::cli::{ArgsJsonError, BenchCommand, Cli, Command, frontend_ipc_handshake_address};
 
@@ -254,7 +254,9 @@ async fn async_main(cli: Cli) -> Result<()> {
             let frontend_engine_config =
                 (!args.headless).then(|| args.to_engine_core_config(handshake_address, &topology));
             if let Some(config) = &frontend_engine_config {
-                config.validate(&server_config).context("invalid frontend engine configuration")?;
+                config
+                    .validate(&server_config)
+                    .context("invalid frontend engine configuration")?;
             }
 
             let shutdown = shutdown_signal();
@@ -342,7 +344,8 @@ async fn async_main(cli: Cli) -> Result<()> {
             }
         }
         Command::Render(args) => {
-            sonar_server::serve_render(args.into_config(), model_registry(), shutdown_signal()).await
+            sonar_server::serve_render(args.into_config(), model_registry(), shutdown_signal())
+                .await
         }
     }
 }

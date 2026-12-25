@@ -93,9 +93,7 @@ def _k_group_sum_kernel(Partials, Y, MN, GROUPS: tl.constexpr, BLOCK: tl.constex
     tl.store(Y + offs, total, mask)
 
 
-def k_group_partials(
-    x: torch.Tensor, weight: torch.Tensor, out_dtype: torch.dtype = torch.float32
-) -> torch.Tensor:
+def k_group_partials(x: torch.Tensor, weight: torch.Tensor, out_dtype: torch.dtype = torch.float32) -> torch.Tensor:
     """fp32 partials [G, T, N] of `x @ weight.T` whose in-order sum over G is
     the reference `linear`. G is 1 (already summed, in `out_dtype`) when
     there are enough rows to fill the GPU without splitting K."""
@@ -135,9 +133,7 @@ def k_group_partials(
     return out
 
 
-def linear_k_groups(
-    x: torch.Tensor, weight: torch.Tensor, out_dtype: torch.dtype = torch.float32
-) -> torch.Tensor:
+def linear_k_groups(x: torch.Tensor, weight: torch.Tensor, out_dtype: torch.dtype = torch.float32) -> torch.Tensor:
     """`x @ weight.T` for bf16 `x` [T, K] and `weight` [N, K].
 
     Each 1024-wide K group is accumulated in fp32 and the partials are summed in
@@ -147,7 +143,5 @@ def linear_k_groups(
     if partials.shape[0] == 1:
         return partials[0]
     out = torch.empty(partials.shape[1:], dtype=out_dtype, device=x.device)
-    _k_group_sum_kernel[(triton.cdiv(out.numel(), 1024),)](
-        partials, out, out.numel(), partials.shape[0], 1024
-    )
+    _k_group_sum_kernel[(triton.cdiv(out.numel(), 1024),)](partials, out, out.numel(), partials.shape[0], 1024)
     return out

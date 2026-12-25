@@ -44,9 +44,7 @@ class RowShardedPrefillMetadata(DeepseekV32IndexerPrefillMetadata):
     row_shard_sizes: list[int] | None = None
 
     @classmethod
-    def of(
-        cls, prefill: DeepseekV32IndexerPrefillMetadata, sizes: list[int] | None
-    ) -> "RowShardedPrefillMetadata":
+    def of(cls, prefill: DeepseekV32IndexerPrefillMetadata, sizes: list[int] | None) -> "RowShardedPrefillMetadata":
         """`prefill`, as built by the stock builder, with the shares
         `sizes`."""
         fields = {f.name: getattr(prefill, f.name) for f in dataclasses.fields(prefill)}
@@ -67,9 +65,7 @@ def balanced_prefill_row_shard(
         return None
 
     query_lens = query_lens_cpu.to(torch.int64)
-    first_key = torch.repeat_interleave(
-        seq_lens_cpu.to(torch.int64) - query_lens + 1, query_lens
-    )
+    first_key = torch.repeat_interleave(seq_lens_cpu.to(torch.int64) - query_lens + 1, query_lens)
     row_in_request = torch.arange(num_rows) - torch.repeat_interleave(
         torch.cumsum(query_lens, 0) - query_lens, query_lens
     )
@@ -89,9 +85,7 @@ def balanced_prefill_row_shard(
     return [bounds[i + 1] - bounds[i] for i in range(tp_size)]
 
 
-def prefill_row_sharding_supported(
-    sonar_config: SonarConfig, dcp_world_size: int, use_pcp: bool, tp_size: int
-) -> bool:
+def prefill_row_sharding_supported(sonar_config: SonarConfig, dcp_world_size: int, use_pcp: bool, tp_size: int) -> bool:
     """Whether a step's prefill rows may split over the TP ranks: the exchange
     runs on PyNCCL outside FULL CUDA graphs, without context parallelism."""
     cudagraph_mode = sonar_config.compilation_config.cudagraph_mode or CUDAGraphMode.NONE
@@ -107,16 +101,12 @@ def prefill_row_sharding_supported(
     )
 
 
-def reserve_exchange_memory(
-    topk_indices_buffer: torch.Tensor, device: torch.device
-) -> None:
+def reserve_exchange_memory(topk_indices_buffer: torch.Tensor, device: torch.device) -> None:
     """Allocate the exchange's worst-case transient memory for the memory
     profile: this rank's staged rows and the gathered tensor, each bounded by
     the top-k buffer."""
     cfg = get_current_sonar_config_or_none()
-    if cfg is None or not prefill_row_sharding_supported(
-        cfg, 1, False, get_tp_group().world_size
-    ):
+    if cfg is None or not prefill_row_sharding_supported(cfg, 1, False, get_tp_group().world_size):
         return
     rows, width = topk_indices_buffer.shape[:2]
     _ = torch.empty(
@@ -161,9 +151,7 @@ class PrefillRowShard:
         lo, hi = start - chunk.token_start, end - chunk.token_start
         return start, end, chunk.cu_seqlen_ks[lo:hi], chunk.cu_seqlen_ke[lo:hi]
 
-    def narrow_prefill(
-        self, prefill: DeepseekV32IndexerPrefillMetadata
-    ) -> DeepseekV32IndexerPrefillMetadata:
+    def narrow_prefill(self, prefill: DeepseekV32IndexerPrefillMetadata) -> DeepseekV32IndexerPrefillMetadata:
         """A copy of `prefill` whose chunks hold only this rank's rows. A
         chunk without any keeps an empty row window rather than going away:
         it still gathers its keys, which a continuation chunk reuses."""
@@ -191,6 +179,4 @@ class PrefillRowShard:
         # The local input must outlive the async PyNCCL gather's enqueued copy.
         local = topk_buffer[self.start : self.stop, :width].contiguous()
         end = self.num_decode_tokens + sum(self.sizes)
-        topk_buffer[self.num_decode_tokens : end, :width] = get_tp_group().all_gatherv(
-            local, dim=0, sizes=self.sizes
-        )
+        topk_buffer[self.num_decode_tokens : end, :width] = get_tp_group().all_gatherv(local, dim=0, sizes=self.sizes)

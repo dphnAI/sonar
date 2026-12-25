@@ -32,7 +32,6 @@ import pytest
 import requests
 from PIL import Image
 
-from tests.utils import RemoteOpenAIServer
 from sonar import LLM, SamplingParams
 from sonar.assets.image import ImageAsset
 from sonar.config import ECTransferConfig
@@ -40,6 +39,7 @@ from sonar.multimodal.utils import encode_image_url
 from sonar.outputs import RequestOutput
 from sonar.platforms import current_platform
 from sonar.utils.system_utils import kill_process_tree
+from tests.utils import RemoteOpenAIServer
 
 MODEL = os.environ.get("MODEL", "Qwen/Qwen3-VL-8B-Instruct")
 _ITEM_UUID = "ec-tiering-image"

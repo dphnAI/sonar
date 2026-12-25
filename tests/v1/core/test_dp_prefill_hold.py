@@ -5,13 +5,13 @@ import random
 
 import pytest
 
-from tests.v1.core.utils import create_requests, create_scheduler
-from tests.v1.kv_connector.unit.utils import MockKVConfig
 from sonar.config import ModelConfig
 from sonar.v1.core.sched import dp_prefill_hold as dph
 from sonar.v1.core.sched.dp_prefill_hold import PrefillHoldPolicy, _RankRow
 from sonar.v1.outputs import KVConnectorOutput, ModelRunnerOutput
 from sonar.v1.request import RequestStatus
+from tests.v1.core.utils import create_requests, create_scheduler
+from tests.v1.kv_connector.unit.utils import MockKVConfig
 
 pytestmark = pytest.mark.cpu_test
 

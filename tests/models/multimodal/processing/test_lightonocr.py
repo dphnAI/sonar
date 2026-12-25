@@ -73,15 +73,11 @@ def test_resize_kwargs_match_image_features(longest_edge, prompt_as_tokens):
                 mm_items=processor.info.parse_mm_data({"image": images}),
                 hf_processor_mm_kwargs={} if on_engine else kwargs,
             )
-            for placeholder, item in zip(
-                result["mm_placeholders"]["image"], result["mm_kwargs"]["image"]
-            ):
+            for placeholder, item in zip(result["mm_placeholders"]["image"], result["mm_kwargs"]["image"]):
                 assert item is not None
                 pixels = item["pixel_values"].data
                 assert isinstance(pixels, torch.Tensor)
                 height, width = pixels.shape[-2:]
-                assert placeholder.length == ((height + stride - 1) // stride) * (
-                    (width + stride - 1) // stride
-                )
+                assert placeholder.length == ((height + stride - 1) // stride) * ((width + stride - 1) // stride)
         results.append(result["prompt_token_ids"])
     assert results[0] == results[1]

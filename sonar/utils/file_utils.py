@@ -15,9 +15,7 @@ logger = init_logger(__name__)
 
 
 @contextmanager
-def atomic_writer(
-    filepath: str | Path, mode: str = "w", encoding: str | None = None
-) -> Generator[IO]:
+def atomic_writer(filepath: str | Path, mode: str = "w", encoding: str | None = None) -> Generator[IO]:
     """Context manager that provides an atomic file writing routine.
 
     The context manager writes to a temporary file and, if successful,
@@ -47,9 +45,7 @@ def atomic_writer(
         os.replace(temp_path, filepath)
 
     except Exception:
-        logger.exception(
-            "Error during atomic write. Original file '%s' not modified", filepath
-        )
+        logger.exception("Error during atomic write. Original file '%s' not modified", filepath)
         raise
     finally:
         # Clean up the temporary file if it still exists.

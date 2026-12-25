@@ -52,11 +52,7 @@ def _w2_tile_loads(w2, w2_s, e, tile, inter, lane):
     base = fresh(tile0 + 4 * lane)
     wd = []
     for m in range_constexpr(kc // 4):
-        v = fx.Vector(
-            bo.buffer_load(
-                rsrc(w2), base + 256 * m, vec_width=4, dtype=T.i32, cache_modifier=CM_NT
-            )
-        )
+        v = fx.Vector(bo.buffer_load(rsrc(w2), base + 256 * m, vec_width=4, dtype=T.i32, cache_modifier=CM_NT))
         wd += [fx.Int32(v[i]) for i in range(4)]
     tail = kc % 4
     if tail == 2:
@@ -87,9 +83,7 @@ def _w2_tile_loads(w2, w2_s, e, tile, inter, lane):
     sc = []
     for w0 in range_constexpr(0, kc, 4):
         n = min(4, kc - w0)
-        v = bo.buffer_load(
-            rsrc(w2_s), sw0 + w0, vec_width=n, dtype=T.i32, cache_modifier=CM_NT
-        )
+        v = bo.buffer_load(rsrc(w2_s), sw0 + w0, vec_width=n, dtype=T.i32, cache_modifier=CM_NT)
         if n == 1:
             sc.append(fx.Int32(v))
         else:
@@ -108,11 +102,7 @@ def _h_loads(hq, hqs, pick, inter, lane):
     words = inter // 4
     bx = []
     for b in range_constexpr(kc):
-        v = fx.Vector(
-            bo.buffer_load(
-                rsrc(hq), pick * words + b * 8 + 2 * j, vec_width=2, dtype=T.i32
-            )
-        )
+        v = fx.Vector(bo.buffer_load(rsrc(hq), pick * words + b * 8 + 2 * j, vec_width=2, dtype=T.i32))
         bx.append(pair_i64(v[0], v[1]))
     # codes: kc bytes from byte pick * kc; kc is 9 or 18, so read the dwords
     # that cover them and pick bytes on the host side of the index math.
@@ -159,9 +149,7 @@ def build_moe_down(tp: int, experts: int = EXPERTS, inter: int | None = None):
         for unit in range(bid, n_units, BLOCKS):
             g = unit // CHUNKS
             ch = unit % CHUNKS
-            e = fx.Int32(
-                bo.buffer_load(rsrc(groups), g * GROUP_WORDS, vec_width=1, dtype=T.i32)
-            )
+            e = fx.Int32(bo.buffer_load(rsrc(groups), g * GROUP_WORDS, vec_width=1, dtype=T.i32))
             pick = fx.Int32(
                 bo.buffer_load(
                     rsrc(groups),
@@ -176,9 +164,7 @@ def build_moe_down(tp: int, experts: int = EXPERTS, inter: int | None = None):
             wgt = fx.Float32(bo.buffer_load(rsrc(wts), pr, vec_width=1, dtype=T.f32))
             # Both of the wave's tiles' weights are loaded before either
             # computes, so the second tile's loads overlap the first's MFMAs.
-            tiles = [
-                ch * CHUNK_TILES + wave * TILES_WAVE + tw for tw in range(TILES_WAVE)
-            ]
+            tiles = [ch * CHUNK_TILES + wave * TILES_WAVE + tw for tw in range(TILES_WAVE)]
             wops = [_w2_tile_loads(w2, w2_s, e, tile, inter, lane) for tile in tiles]
             for tw in range_constexpr(TILES_WAVE):
                 tile = tiles[tw]
@@ -186,9 +172,7 @@ def build_moe_down(tp: int, experts: int = EXPERTS, inter: int | None = None):
                 acc = fx.Vector.filled(4, 0.0, fx.Float32)
                 for b in range_constexpr(kc):
                     even, odd = fp4x8_fnuz(wd[b])
-                    d = mfma_fp8(
-                        pair_i64(even, odd), bx[b], fx.Vector.filled(4, 0.0, fx.Float32)
-                    )
+                    d = mfma_fp8(pair_i64(even, odd), bx[b], fx.Vector.filled(4, 0.0, fx.Float32))
                     vals = []
                     for q in range_constexpr(4):
                         # row 4 (lane / 16) + q's code of block b: byte
@@ -209,12 +193,7 @@ def build_moe_down(tp: int, experts: int = EXPERTS, inter: int | None = None):
                 # store (two words), not four 2-byte stores.
                 if pick >= 0:
                     row0 = tile * 16 + 4 * (lane // 16)
-                    words = [
-                        bf16_pair(acc[2 * h] * wgt, acc[2 * h + 1] * wgt).bitcast(
-                            fx.Int32
-                        )
-                        for h in range(2)
-                    ]
+                    words = [bf16_pair(acc[2 * h] * wgt, acc[2 * h + 1] * wgt).bitcast(fx.Int32) for h in range(2)]
                     bo.buffer_store(
                         fx.Vector.from_elements(words, fx.Int32),
                         rsrc(y),
@@ -234,8 +213,6 @@ def build_moe_down(tp: int, experts: int = EXPERTS, inter: int | None = None):
         y: Int64,
         stream: fx.Stream = _STREAM,
     ):
-        kernel(w2, w2_s, hq, hqs, wts, groups, count, y).launch(
-            grid=(BLOCKS,), block=(THREADS,), stream=stream
-        )
+        kernel(w2, w2_s, hq, hqs, wts, groups, count, y).launch(grid=(BLOCKS,), block=(THREADS,), stream=stream)
 
     return launch

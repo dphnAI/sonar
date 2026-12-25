@@ -6,9 +6,6 @@ use std::error::Error as _;
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::sync::oneshot;
-use tokio::time::timeout;
-use uuid::Uuid;
 use sonar_engine_core_client::mock_engine::default_ready_response;
 use sonar_engine_core_client::protocol::handshake::EngineCoreReadyResponse;
 use sonar_engine_core_client::protocol::output::{
@@ -24,6 +21,9 @@ use sonar_engine_core_client::test_utils::{
 use sonar_engine_core_client::{EngineCoreClient, EngineCoreClientConfig, EngineId};
 use sonar_llm::{AdmissionLimits, EncodeRequest, EngineCoreLlm, Error, Llm as _, PoolingParams};
 use sonar_metrics::METRICS;
+use tokio::sync::oneshot;
+use tokio::time::timeout;
+use uuid::Uuid;
 use zeromq::prelude::{SocketRecv, SocketSend};
 use zeromq::{DealerSocket, PushSocket, ZmqMessage};
 

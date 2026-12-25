@@ -30,8 +30,8 @@ from sonar.model_executor.kernels.attention.dsa.candidate_blocks import (
 from sonar.model_executor.warmup.jit_warmup import kernel_launcher
 from sonar.model_executor.warmup.jit_warmup_triton_helper import (
     LaunchSpec,
-    TritonWarmupTensor,
     SonarTritonJitKernel,
+    TritonWarmupTensor,
 )
 from sonar.triton_utils import tl, triton
 from sonar.v1.attention.ops.metadata import _token_request

@@ -90,10 +90,7 @@ class ThreadedWatchDog(WatchDog):
         try:
             os.makedirs(self.dump_dir, exist_ok=True)
             with open(self.dump_file, "a") as f:
-                f.write(
-                    f"\n>>> Call stack dump #{self.dump_seq} at "
-                    f"{time.ctime()} due to {reason}\n\n"
-                )
+                f.write(f"\n>>> Call stack dump #{self.dump_seq} at {time.ctime()} due to {reason}\n\n")
                 frames = sys._current_frames()
                 for tid, frame in reversed(list(frames.items())):
                     name = ""

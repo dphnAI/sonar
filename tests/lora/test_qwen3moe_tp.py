@@ -83,9 +83,7 @@ def test_qwen3moe_lora(sonar_runner, qwen3moe_lora_files):
 @multi_gpu_test(num_gpus=2)
 @pytest.mark.parametrize("ep", [False, True])
 @pytest.mark.parametrize("enable_mixed_moe_lora_format", [False, True])
-def test_qwen3moe_lora_tp2(
-    sonar_runner, ep, qwen3moe_lora_files, enable_mixed_moe_lora_format
-):
+def test_qwen3moe_lora_tp2(sonar_runner, ep, qwen3moe_lora_files, enable_mixed_moe_lora_format):
     with sonar_runner(
         MODEL_PATH,
         max_model_len=1024,
@@ -103,9 +101,7 @@ def test_qwen3moe_lora_tp2(
 @multi_gpu_test(num_gpus=4)
 @pytest.mark.parametrize("ep", [False, True])
 @pytest.mark.parametrize("enable_mixed_moe_lora_format", [False, True])
-def test_qwen3moe_lora_tp4(
-    sonar_runner, ep, qwen3moe_lora_files, enable_mixed_moe_lora_format
-):
+def test_qwen3moe_lora_tp4(sonar_runner, ep, qwen3moe_lora_files, enable_mixed_moe_lora_format):
     with sonar_runner(
         MODEL_PATH,
         max_model_len=1024,

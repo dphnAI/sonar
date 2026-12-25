@@ -100,8 +100,7 @@ class LatentMoERunner(MoERunner):
         if (
             self.enable_k3_latent_moe_tail_fusion
             and use_fused_path
-            and get_symmetric_memory_topology(get_tp_group().cpu_group)
-            is SymmetricMemoryTopology.UNSUPPORTED
+            and get_symmetric_memory_topology(get_tp_group().cpu_group) is SymmetricMemoryTopology.UNSUPPORTED
         ):
             logger.warning_once(
                 "K3 latent-MoE tail fusion requires TP ranks to share a "

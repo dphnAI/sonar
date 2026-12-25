@@ -75,10 +75,7 @@ def use_fused_markov_sampling(sonar_config) -> bool:
     """Whether the draft takes this module's launches: on gfx950, except with
     --monokernel (`ops.fused_markov`) or batch-sharded sampling (its own
     sharded loop)."""
-    if (
-        sonar_config.kernel_config.monokernel
-        or sonar_config.parallel_config.enable_batch_sharded_sampling
-    ):
+    if sonar_config.kernel_config.monokernel or sonar_config.parallel_config.enable_batch_sharded_sampling:
         return False
     from sonar.platforms.rocm import on_gfx950
 
@@ -261,10 +258,7 @@ class MuseSparkFusedMarkov:
         head = model.model.markov_head
         # The kernel writes the draft vocabulary's columns of the cache row.
         cache = spec.draft_logits
-        if (
-            cache is not None
-            and cache.values.shape[-1] != head.markov_w2.org_vocab_size
-        ):
+        if cache is not None and cache.values.shape[-1] != head.markov_w2.org_vocab_size:
             return "the draft logits cache width"
         w1 = head.markov_w1.weight
         if w1.stride(1) != 1 or (w1.shape[1] & (w1.shape[1] - 1)) != 0:
@@ -281,11 +275,7 @@ class MuseSparkFusedMarkov:
             self._reason = self.why_not(spec)
             self._checked = True
             if self._reason is None:
-                mode = (
-                    "greedy drafts"
-                    if not has_cache
-                    else ("fp64 Gumbel" if use_fp64 else "fp32 Gumbel")
-                )
+                mode = "greedy drafts" if not has_cache else ("fp64 Gumbel" if use_fp64 else "fp32 Gumbel")
                 logger.info_once(
                     "DSpark fused Markov sampling: %d steps, block %d, %s.",
                     spec.num_speculative_steps,
@@ -318,10 +308,7 @@ class MuseSparkFusedMarkov:
         mult = float(model.output_multiplier) if has_transform else 1.0
         cap = float(soft_cap) if soft_cap is not None else 1.0
         # torch divides by a CPU scalar as a multiply by its fp32 reciprocal.
-        inv_cap = float(
-            torch.tensor(1.0, dtype=torch.float32)
-            / torch.tensor(cap, dtype=torch.float32)
-        )
+        inv_cap = float(torch.tensor(1.0, dtype=torch.float32) / torch.tensor(cap, dtype=torch.float32))
         if has_cache:
             cache = spec.draft_logits.values
             cache_strides = (cache.stride(0), cache.stride(1))

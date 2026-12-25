@@ -13,7 +13,6 @@ import torch.multiprocessing as mp
 
 import sonar.config.parallel as parallel_config_module
 import sonar.distributed.eplb.eplb_state as eplb_state_module
-from tests.v1.spec_decode.utils import fake_speculative_config
 from sonar.config import ParallelConfig
 from sonar.config.parallel import EPLBConfig
 from sonar.config.utils import hash_config_cached
@@ -36,6 +35,7 @@ from sonar.distributed.parallel_state import GroupCoordinator
 from sonar.platforms import current_platform
 from sonar.utils.network_utils import get_open_port
 from sonar.v1.worker.gpu.eplb_utils import draft_model_supports_eplb
+from tests.v1.spec_decode.utils import fake_speculative_config
 
 
 @pytest.mark.parametrize(

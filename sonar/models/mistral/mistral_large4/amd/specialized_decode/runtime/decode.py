@@ -43,9 +43,7 @@ class Step:
     rows: int
 
 
-def step_refusal(
-    context, layer_name: str, positions: torch.Tensor, widths, q: int = 1
-) -> str | None:
+def step_refusal(context, layer_name: str, positions: torch.Tensor, widths, q: int = 1) -> str | None:
     """Why this forward runs Sonar's layers, or None for the kernels: a decode
     step of whole requests of `q` rows each (a speculative verify block, its
     causality from each row's position; padded rows have slot -1)."""
@@ -101,15 +99,11 @@ class SpecializedDecode:
     def _bind(self, context) -> None:
         """The first planned step: check the caches, build the launchers."""
         if torch.cuda.is_current_stream_capturing():
-            raise RuntimeError(
-                "Mistral Large 4 specialized decode: first bind during graph capture"
-            )
+            raise RuntimeError("Mistral Large 4 specialized decode: first bind during graph capture")
         reasons = cache_refusals(self.model, self.runner.max_model_len)
         slots = context.slot_mapping
         index_slots = slots.get(self.index_name)
-        if index_slots is None or not torch.equal(
-            index_slots[:1], slots[self.layer_name][:1]
-        ):
+        if index_slots is None or not torch.equal(index_slots[:1], slots[self.layer_name][:1]):
             # the kernels insert K/V and the index key through one slot mapping
             reasons.append("the index cache does not share the KV cache's block ids")
         if not tp_agree(not reasons):
@@ -122,26 +116,18 @@ class SpecializedDecode:
         self.runner.bind(page, md.block_table.stride(0))
 
     def plan(self, positions: torch.Tensor, intermediate_tensors) -> Step | None:
-        if (
-            intermediate_tensors is not None
-            or self._closed
-            or not is_forward_context_available()
-        ):
+        if intermediate_tensors is not None or self._closed or not is_forward_context_available():
             self.stock_steps += 1
             return None
         context = get_forward_context()
-        if step_refusal(
-            context, self.layer_name, positions, self.config.widths, self.config.q
-        ):
+        if step_refusal(context, self.layer_name, positions, self.config.widths, self.config.q):
             self.stock_steps += 1
             return None
         if not self.runner.bound:
             self._bind(context)
         stride = context.attn_metadata[self.layer_name].block_table.stride(0)  # type: ignore[union-attr]
         if stride != self.runner.block_table_stride:
-            raise RuntimeError(
-                f"block table width {stride} != bound {self.runner.block_table_stride}"
-            )
+            raise RuntimeError(f"block table width {stride} != bound {self.runner.block_table_stride}")
         self.mono_steps += 1
         return Step(positions.shape[0])
 

@@ -22,17 +22,10 @@ def uses_prims_ts_attention(metadata, num_speculative_tokens, kv_cache_dtype):
         return True
     # Full CUDA graphs select attention using their padded request capacity.
     requests, query_len = metadata.num_actual_reqs, metadata.max_query_len
-    decode = (
-        metadata.num_actual_tokens == requests * query_len
-        and query_len <= num_speculative_tokens + 1
-    )
+    decode = metadata.num_actual_tokens == requests * query_len and query_len <= num_speculative_tokens + 1
     if not decode:
         return True
-    return (
-        num_speculative_tokens == 3
-        and query_len == 4
-        and requests >= MIN_DECODE_BATCH_SIZE
-    )
+    return num_speculative_tokens == 3 and query_len == 4 and requests >= MIN_DECODE_BATCH_SIZE
 
 
 def get_kv_cache_and_scales(query, cache, layer):
@@ -48,8 +41,7 @@ def get_kv_cache_and_scales(query, cache, layer):
         torch.float8_e4m3fn,
     ):
         raise NotImplementedError(
-            "Step5 PrimTS requires matching BF16/E4M3 QKV; "
-            "FP8 Q must be quantized by the Q/KV producer"
+            "Step5 PrimTS requires matching BF16/E4M3 QKV; FP8 Q must be quantized by the Q/KV producer"
         )
     if cache.dtype == torch.bfloat16:
         return cache, 1.0, 1.0
@@ -165,9 +157,7 @@ class Step5PrimsTSDecode:
             self.heads,
             self.head_dim,
         )
-        self.ids = torch.empty(
-            (self.tokens, self.groups, topk), dtype=torch.int32, device=query.device
-        )
+        self.ids = torch.empty((self.tokens, self.groups, topk), dtype=torch.int32, device=query.device)
         self.wrapper = _sparse_wrapper(
             query.view(self.shape),
             cache,
@@ -242,9 +232,7 @@ class Step5PrimsTSPrefill:
         if dtype not in (torch.bfloat16, torch.float8_e4m3fn):
             raise NotImplementedError("Step5 PrimTS prefill requires BF16/E4M3 queries")
         self.head_dim = dim
-        lengths = [
-            int(b - a) for a, b in zip(request_offsets[:-1], request_offsets[1:])
-        ]
+        lengths = [int(b - a) for a, b in zip(request_offsets[:-1], request_offsets[1:])]
         self.groups, self.tokens = groups, tokens
         self.topk = region_count - 1 if max_topk is None else max_topk
         self.scale, self.model_len = scale, model_len
@@ -269,9 +257,7 @@ class Step5PrimsTSPrefill:
             device="cpu",
         )
         self.offsets = cpu_offsets.pin_memory().to(device, non_blocking=True)
-        self.ids = torch.empty(
-            tokens, groups, self.topk, dtype=torch.int32, device=device
-        )
+        self.ids = torch.empty(tokens, groups, self.topk, dtype=torch.int32, device=device)
         self.query_buffer = None
         self.wrapper = None
 
@@ -341,9 +327,7 @@ class Step5PrimsTSSWA:
         self.model_len, self.window = model_len, window
         # The decode plan is several times faster on uniform batches; keep
         # speculative verify batches of every draft length on it.
-        self.max_decode_query_len = max(
-            _MIN_SWA_DECODE_QUERY_LEN, num_speculative_tokens + 1
-        )
+        self.max_decode_query_len = max(_MIN_SWA_DECODE_QUERY_LEN, num_speculative_tokens + 1)
         self.plans = {}
 
     def run(self, query, cache, metadata, output, gate, scale, v_scale=1.0):
@@ -424,9 +408,7 @@ class Step5PrimsTSSWA:
         wrapper = state
         if decode:
             actual_shape = (
-                (requests, qlen, query.shape[1], head_dim)
-                if qlen > 1
-                else (requests, query.shape[1], head_dim)
+                (requests, qlen, query.shape[1], head_dim) if qlen > 1 else (requests, query.shape[1], head_dim)
             )
             fixed_query = query[:n].view(actual_shape)
             fixed_output = output[:n].view(actual_shape)

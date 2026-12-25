@@ -10,10 +10,6 @@ use rand::rngs::StdRng;
 use rand::{Rng as _, SeedableRng as _};
 use rmpv::Value;
 use serde::Serialize;
-use tokio::sync::mpsc;
-use tokio::task::yield_now;
-use tokio_util::sync::CancellationToken;
-use tracing::{debug, info, warn};
 use sonar_engine_core_client::protocol::logprobs::{MaybeWireLogprobs, WireLogprobs};
 use sonar_engine_core_client::protocol::output::{
     EngineCoreFinishReason, EngineCoreOutput, EngineCoreOutputs, RequestBatchOutputs,
@@ -25,6 +21,10 @@ use sonar_engine_core_client::protocol::tensor::WireNdArray;
 use sonar_engine_core_client::protocol::utility::{
     EngineCoreUtilityRequest, UtilityOutput, UtilityResultEnvelope,
 };
+use tokio::sync::mpsc;
+use tokio::task::yield_now;
+use tokio_util::sync::CancellationToken;
+use tracing::{debug, info, warn};
 
 use super::Opt;
 

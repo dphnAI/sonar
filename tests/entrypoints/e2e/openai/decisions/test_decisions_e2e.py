@@ -5,7 +5,6 @@ import json
 import pytest
 import requests
 
-from tests.utils import RemoteOpenAIServer
 from sonar.benchmarks.lib.endpoint_request_func import (
     DECISIONS_QUESTIONS,
     SYSTEMONE_QUESTIONS,
@@ -13,6 +12,7 @@ from sonar.benchmarks.lib.endpoint_request_func import (
 from sonar.benchmarks.serve import add_cli_args
 from sonar.benchmarks.serve import main as benchmark
 from sonar.utils.argparse_utils import FlexibleArgumentParser
+from tests.utils import RemoteOpenAIServer
 
 MODEL_NAME = "Qwen/Qwen3-0.6B"
 

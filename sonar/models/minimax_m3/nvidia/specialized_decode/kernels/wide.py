@@ -61,9 +61,7 @@ class WideOProj:
     CTAs, no push): bf16 partial [rows, 6144] from the kernel sparse decode's
     MXFP8 output."""
 
-    def __init__(
-        self, o_weight: torch.Tensor, o_weight_scale: torch.Tensor, out: torch.Tensor
-    ):
+    def __init__(self, o_weight: torch.Tensor, o_weight_scale: torch.Tensor, out: torch.Tensor):
         from .o_proj import host as gemv
 
         self.gemv = gemv
@@ -77,22 +75,14 @@ class WideOProj:
         """Compile the MMA widths `rows` need (outside capture)."""
         self.gemv.check_cute_dsl()
         for m in rows:
-            if (
-                self.gemv.precompile(self.w, self.ws, m, x_bf16=False, use_pdl=True)
-                is None
-            ):
+            if self.gemv.precompile(self.w, self.ws, m, x_bf16=False, use_pdl=True) is None:
                 raise WideError(f"o_proj GEMV declines {m} rows")
 
     def __call__(self, xq: torch.Tensor, xsf: torch.Tensor) -> torch.Tensor:
         rows = xq.shape[0]
-        y = self.gemv.m3_mx_gemv(
-            xq, xsf, self.w, self.ws, use_pdl=True, out=self.out[:rows]
-        )
+        y = self.gemv.m3_mx_gemv(xq, xsf, self.w, self.ws, use_pdl=True, out=self.out[:rows])
         if y is None:
-            raise WideError(
-                f"o_proj GEMV declined {rows} rows (uncompiled key "
-                f"{self.gemv.last_uncompiled})"
-            )
+            raise WideError(f"o_proj GEMV declined {rows} rows (uncompiled key {self.gemv.last_uncompiled})")
         return y
 
 
@@ -113,11 +103,7 @@ class WideFront:
         from .o_proj import host as gemv
 
         self.gemv = gemv
-        if (
-            qkv_weight.dim() != 2
-            or qkv_weight.shape[1] != H
-            or qkv_weight.dtype != torch.float8_e4m3fn
-        ):
+        if qkv_weight.dim() != 2 or qkv_weight.shape[1] != H or qkv_weight.dtype != torch.float8_e4m3fn:
             raise WideError(f"qkv weight must be e4m3 [N, {H}]")
         self.w = qkv_weight.contiguous()
         self.ws = qkv_weight_scale.contiguous().view(torch.uint8).reshape(-1)
@@ -140,10 +126,7 @@ class WideFront:
             return
         self.gemv.check_cute_dsl()
         for m in rows:
-            if (
-                self.gemv.precompile(self.w, self.ws, m, x_bf16=False, use_pdl=True)
-                is None
-            ):
+            if self.gemv.precompile(self.w, self.ws, m, x_bf16=False, use_pdl=True) is None:
                 raise WideError(f"QKV GEMV declines {m} rows")
 
     def __call__(self, hidden: torch.Tensor) -> torch.Tensor:
@@ -158,12 +141,7 @@ class WideFront:
         192 bytes), as `mxfp8_rows` and the stock fused MoE finalize +
         all-reduce + norm write them."""
         rows = xq.shape[0]
-        y = self.gemv.m3_mx_gemv(
-            xq, xsf, self.w, self.ws, use_pdl=True, out=self.out[:rows]
-        )
+        y = self.gemv.m3_mx_gemv(xq, xsf, self.w, self.ws, use_pdl=True, out=self.out[:rows])
         if y is None:
-            raise WideError(
-                f"QKV GEMV declined {rows} rows (uncompiled key "
-                f"{self.gemv.last_uncompiled})"
-            )
+            raise WideError(f"QKV GEMV declined {rows} rows (uncompiled key {self.gemv.last_uncompiled})")
         return y

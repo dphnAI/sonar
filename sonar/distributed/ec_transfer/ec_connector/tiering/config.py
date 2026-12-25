@@ -37,9 +37,7 @@ _DEFAULT_BACKPRESSURE_CONFIG = EMABackpressureDetector.default_config("fs")
 assert _DEFAULT_BACKPRESSURE_CONFIG is not None
 
 
-def _get_positive_int(
-    config: dict[str, Any], key: str, default: int | None = None
-) -> int:
+def _get_positive_int(config: dict[str, Any], key: str, default: int | None = None) -> int:
     """Read a required or defaulted positive integer field."""
     if key not in config:
         if default is None:
@@ -48,9 +46,7 @@ def _get_positive_int(
 
     value = config[key]
     if isinstance(value, bool) or not isinstance(value, int) or value <= 0:
-        raise ValueError(
-            f"filesystem secondary tier '{key}' must be a positive integer"
-        )
+        raise ValueError(f"filesystem secondary tier '{key}' must be a positive integer")
     return value
 
 
@@ -65,15 +61,8 @@ def _get_bool(config: dict[str, Any], key: str, default: bool) -> bool:
 def _get_positive_float(config: dict[str, Any], key: str, default: float) -> float:
     """Read a finite positive numeric field as a float."""
     value = config.get(key, default)
-    if (
-        isinstance(value, bool)
-        or not isinstance(value, int | float)
-        or value <= 0
-        or not isfinite(value)
-    ):
-        raise ValueError(
-            f"filesystem backpressure '{key}' must be a finite positive number"
-        )
+    if isinstance(value, bool) or not isinstance(value, int | float) or value <= 0 or not isfinite(value):
+        raise ValueError(f"filesystem backpressure '{key}' must be a finite positive number")
     return float(value)
 
 
@@ -94,9 +83,7 @@ def _parse_backpressure(raw_config: object) -> ECFileSystemBackpressureConfig:
     unsupported_keys = sorted(set(raw_config) - _SUPPORTED_BACKPRESSURE_KEYS)
     if unsupported_keys:
         unsupported = ", ".join(unsupported_keys)
-        raise ValueError(
-            f"filesystem backpressure contains unsupported fields: {unsupported}"
-        )
+        raise ValueError(f"filesystem backpressure contains unsupported fields: {unsupported}")
 
     high_water_s = _get_positive_float(
         raw_config,
@@ -109,10 +96,7 @@ def _parse_backpressure(raw_config: object) -> ECFileSystemBackpressureConfig:
         _DEFAULT_BACKPRESSURE_CONFIG["low_water_s"],
     )
     if low_water_s > high_water_s:
-        raise ValueError(
-            "filesystem backpressure 'low_water_s' must be less than or "
-            "equal to 'high_water_s'"
-        )
+        raise ValueError("filesystem backpressure 'low_water_s' must be less than or equal to 'high_water_s'")
     return ECFileSystemBackpressureConfig(
         enabled=_get_bool(raw_config, "enabled", True),
         high_water_s=high_water_s,
@@ -140,33 +124,23 @@ def _parse_filesystem_tier(raw_tier: object) -> ECFileSystemTierConfig:
     unsupported_keys = sorted(set(raw_tier) - _SUPPORTED_FS_KEYS)
     if unsupported_keys:
         unsupported = ", ".join(unsupported_keys)
-        raise ValueError(
-            f"filesystem secondary tier contains unsupported fields: {unsupported}"
-        )
+        raise ValueError(f"filesystem secondary tier contains unsupported fields: {unsupported}")
 
     if raw_tier.get("type") != "fs":
         raise ValueError("secondary tier 'type' must be 'fs'")
 
     root_dir_value = raw_tier.get("root_dir")
     if not isinstance(root_dir_value, str) or not root_dir_value.strip():
-        raise ValueError(
-            "filesystem secondary tier 'root_dir' must be a non-empty string"
-        )
+        raise ValueError("filesystem secondary tier 'root_dir' must be a non-empty string")
     root_dir = Path(root_dir_value).expanduser()
     if not root_dir.is_absolute():
-        raise ValueError(
-            "filesystem secondary tier 'root_dir' must be an absolute path"
-        )
+        raise ValueError("filesystem secondary tier 'root_dir' must be an absolute path")
 
     return ECFileSystemTierConfig(
         root_dir=root_dir,
         capacity_bytes=_get_positive_int(raw_tier, "capacity_bytes"),
-        n_read_threads=_get_positive_int(
-            raw_tier, "n_read_threads", _DEFAULT_READ_THREADS
-        ),
-        n_write_threads=_get_positive_int(
-            raw_tier, "n_write_threads", _DEFAULT_WRITE_THREADS
-        ),
+        n_read_threads=_get_positive_int(raw_tier, "n_read_threads", _DEFAULT_READ_THREADS),
+        n_write_threads=_get_positive_int(raw_tier, "n_write_threads", _DEFAULT_WRITE_THREADS),
         backpressure=_parse_backpressure(raw_tier.get("backpressure", {})),
         fsync=_get_bool(raw_tier, "fsync", False),
     )
@@ -202,8 +176,6 @@ class ECTieringConfig:
         if not secondary_tiers:
             return cls(filesystem_tier=None)
         if len(secondary_tiers) > 1:
-            raise ValueError(
-                "ECTieringConnector currently supports at most one secondary tier"
-            )
+            raise ValueError("ECTieringConnector currently supports at most one secondary tier")
 
         return cls(filesystem_tier=_parse_filesystem_tier(secondary_tiers[0]))

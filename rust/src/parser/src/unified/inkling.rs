@@ -523,8 +523,8 @@ mod tests {
     use super::{CONTENT_TEXT, CONTENT_THINKING, END_MESSAGE, InklingUnifiedParser, MESSAGE_MODEL};
     use crate::tool::Tool;
     use crate::unified::{UnifiedParser, UnifiedParserEvent, UnifiedParserOutput};
-    use thiserror_ext::AsReport;
     use sonar_tokenizer::{AddedTokens, DecodedText, TokenAnchor, TokenAttribution, Tokenizer};
+    use thiserror_ext::AsReport;
 
     /// One token per character; `inkling2` adds Inkling2's native
     /// `<|content_xml|>` spelling.

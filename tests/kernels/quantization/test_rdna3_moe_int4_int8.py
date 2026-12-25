@@ -22,7 +22,6 @@ from sonar.platforms import current_platform
 if not current_platform.is_rocm():
     pytest.skip("RDNA3 int4 x int8 MoE kernel is ROCm-only", allow_module_level=True)
 
-from tests.kernels.moe.utils import make_dummy_moe_config  # noqa: E402
 from sonar import _custom_ops as ops  # noqa: E402
 from sonar.config import SonarConfig, set_current_sonar_config  # noqa: E402
 from sonar.model_executor.layers.fused_moe.activation import (  # noqa: E402
@@ -43,6 +42,7 @@ from sonar.model_executor.layers.fused_moe.experts.triton_moe import (  # noqa: 
 from sonar.model_executor.layers.fused_moe.fused_moe import (  # noqa: E402
     fused_experts,
 )
+from tests.kernels.moe.utils import make_dummy_moe_config  # noqa: E402
 
 pytestmark = pytest.mark.skipif(
     not rdna3_int4_int8_moe_kernel_available(),
@@ -72,13 +72,8 @@ def _pack_rows(zp: torch.Tensor) -> torch.Tensor:
 
 
 def _make_expert_weights(E, rows, cols, group, dtype, with_zp, gen):
-    codes = torch.randint(
-        0, 16, (E, rows, cols), dtype=torch.uint8, device=device, generator=gen
-    )
-    scale = (
-        torch.rand((E, rows, cols // group), device=device, generator=gen) * 0.02
-        + 0.005
-    ).to(dtype)
+    codes = torch.randint(0, 16, (E, rows, cols), dtype=torch.uint8, device=device, generator=gen)
+    scale = (torch.rand((E, rows, cols // group), device=device, generator=gen) * 0.02 + 0.005).to(dtype)
     if with_zp:
         zp = torch.randint(
             0,
@@ -90,9 +85,7 @@ def _make_expert_weights(E, rows, cols, group, dtype, with_zp, gen):
         )
     else:
         zp = torch.full((E, rows, cols // group), 8, dtype=torch.uint8, device=device)
-    deq = (
-        codes.float() - zp.repeat_interleave(group, -1).float()
-    ) * scale.float().repeat_interleave(group, -1)
+    deq = (codes.float() - zp.repeat_interleave(group, -1).float()) * scale.float().repeat_interleave(group, -1)
     packed_zp = _pack_rows(zp) if with_zp else None
     return _pack_k(codes), scale, packed_zp, deq
 
@@ -125,9 +118,7 @@ def _reference(x, topk_ids, topk_w, w13_deq, w2_deq, quant_act=True):
 
 
 def _routing(M, E, top_k, gen):
-    ids = torch.stack(
-        [torch.randperm(E, device=device, generator=gen)[:top_k] for _ in range(M)]
-    ).to(torch.int32)
+    ids = torch.stack([torch.randperm(E, device=device, generator=gen)[:top_k] for _ in range(M)]).to(torch.int32)
     logits = torch.randn(M, top_k, device=device, generator=gen)
     return ids, torch.softmax(logits, dim=-1)
 
@@ -138,9 +129,7 @@ def _rel_err(a: torch.Tensor, b: torch.Tensor) -> float:
 
 def _setup(E, K, N, top_k, group, dtype, with_zp, M, seed=0):
     gen = torch.Generator(device=device).manual_seed(seed)
-    w13, w13_s, w13_zp, w13_deq = _make_expert_weights(
-        E, 2 * N, K, group, dtype, with_zp, gen
-    )
+    w13, w13_s, w13_zp, w13_deq = _make_expert_weights(E, 2 * N, K, group, dtype, with_zp, gen)
     w2, w2_s, w2_zp, w2_deq = _make_expert_weights(E, K, N, group, dtype, with_zp, gen)
     x = torch.randn(M, K, device=device, generator=gen).to(dtype)
     ids, wts = _routing(M, E, top_k, gen)
@@ -355,9 +344,7 @@ def test_apply_fused_shared_expert(sonar_config):
     """A fused shared expert is an extra row of w13/w2 (w1.shape[0] > routed
     experts) that every token selects."""
     E_routed, K, N, top_k, group = 16, 512, 256, 4, 64
-    x, ids, wts, w, _ = _setup(
-        E_routed + 1, K, N, top_k, group, torch.bfloat16, True, 4
-    )
+    x, ids, wts, w, _ = _setup(E_routed + 1, K, N, top_k, group, torch.bfloat16, True, 4)
     ids = ids % E_routed
     ids[:, -1] = E_routed  # the shared expert slot
     E = E_routed + 1

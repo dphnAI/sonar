@@ -162,9 +162,7 @@ def _run(
         pool = torch.randn(num_slots, dim, WIDTH - 1, device=device, dtype=state_dtype)
     else:
         pool = torch.randn(num_slots, WIDTH - 1, dim, device=device, dtype=state_dtype)
-    query_start_loc = torch.tensor(
-        [0, *torch.tensor(lens).cumsum(0).tolist()], dtype=torch.int32, device=device
-    )
+    query_start_loc = torch.tensor([0, *torch.tensor(lens).cumsum(0).tolist()], dtype=torch.int32, device=device)
     # Strided like column 0 of a block table.
     cache_indices = torch.tensor(slots, dtype=torch.int32, device=device)
     cache_indices = torch.stack([cache_indices, cache_indices + 1000], 1)[:, 0]
@@ -217,13 +215,8 @@ def _run(
         # The planar kernel writes those rows as if the sequence had no
         # initial state: the stock kernel's output for the same sequences on
         # scratch slots without state is the reference for them.
-        scratch_slots = [
-            num_slots + s if slot == NULL_BLOCK_ID else slot
-            for s, slot in enumerate(slots)
-        ]
-        scratch_pool = torch.cat(
-            [ref_pool, torch.zeros_like(ref_pool[:1]).expand(len(slots), -1, -1)]
-        )
+        scratch_slots = [num_slots + s if slot == NULL_BLOCK_ID else slot for s, slot in enumerate(slots)]
+        scratch_pool = torch.cat([ref_pool, torch.zeros_like(ref_pool[:1]).expand(len(slots), -1, -1)])
         ref_null = stock(
             scratch_pool,
             torch.tensor(scratch_slots, dtype=torch.int32, device=device),
@@ -252,9 +245,7 @@ def _expected_impl(impl: str, num_heads: int) -> str:
 )
 @pytest.mark.parametrize("dim_first", [True, False], ids=["DS", "SD"])
 @torch.inference_mode()
-def test_planar_conv_matches_causal_conv1d(
-    case: str, num_heads: int, dim_first: bool, impl: str
-):
+def test_planar_conv_matches_causal_conv1d(case: str, num_heads: int, dim_first: bool, impl: str):
     x = _run(case, num_heads, dim_first, model_row_pad(num_heads), impl)
     assert planar_conv_impl(impl, x) == _expected_impl(impl, num_heads)
 
@@ -506,9 +497,7 @@ def _compiled(dispatchers) -> list[int]:
     return [len(c) for c in _kernel_caches(dispatchers)]
 
 
-def _probe_step(
-    dim: int, row: int, dim_first: bool, cache_indices: torch.Tensor, state_len
-):
+def _probe_step(dim: int, row: int, dim_first: bool, cache_indices: torch.Tensor, state_len):
     lens = [1, 1, 300, 40]
     x = torch.randn(sum(lens), row, device="cuda", dtype=torch.bfloat16)[:, :dim]
     weight = torch.randn(dim, 4, device="cuda")
@@ -539,9 +528,7 @@ def _probe_step(
 # the two Triton stride classes of the conv-state pool in the DS layout.
 @pytest.mark.parametrize("state_len", [3, 16])
 @torch.inference_mode()
-def test_planar_conv_warmup_covers_the_runtime_variants(
-    num_heads, dim_first, state_len
-):
+def test_planar_conv_warmup_covers_the_runtime_variants(num_heads, dim_first, state_len):
     dim = 3 * num_heads * D
     row = dim + num_heads + 2 * D  # the fused projection's row
     plan = kda_prefill_conv.planar_conv_warmup_plan(
@@ -562,11 +549,7 @@ def test_planar_conv_warmup_covers_the_runtime_variants(
     strided = dense if num_heads % 8 == 0 else "regs"
 
     def stencil(kind):
-        return (
-            kda_prefill_conv._planar_stencil_tma
-            if kind == "tma"
-            else kda_prefill_conv._planar_stencil_regs
-        )
+        return kda_prefill_conv._planar_stencil_tma if kind == "tma" else kda_prefill_conv._planar_stencil_regs
 
     # One stencil case per row stride, then the fixup and the state update
     # once: three or four compile keys per layer.
@@ -606,17 +589,14 @@ def test_planar_conv_warmup_covers_the_runtime_variants(
         torch.accelerator.synchronize()
         assert out.shape == (3, 342, dim // 3)
         assert _compiled(dispatchers) == before, (
-            f"the call with cache-index stride {width} compiled a variant the "
-            "warmup did not cover"
+            f"the call with cache-index stride {width} compiled a variant the warmup did not cover"
         )
     # The dense rows of a spec-decode step.
     table = torch.arange(1, 5, dtype=torch.int32, device="cuda")
     out = _probe_step(dim, dim, dim_first, table, state_len)
     torch.accelerator.synchronize()
     assert out.shape == (3, 342, dim // 3)
-    assert _compiled(dispatchers) == before, (
-        "the dense-row call compiled a variant the warmup did not cover"
-    )
+    assert _compiled(dispatchers) == before, "the dense-row call compiled a variant the warmup did not cover"
     # Positive control for the probe: int64 cache indices are a new variant
     # of the two per-sequence kernels (the stencil never sees them).
     table = torch.arange(1, 5, dtype=torch.int64, device="cuda")
@@ -660,9 +640,7 @@ def _hand_built_layer(kda, backend: str, dim_first: bool, device, monkeypatch):
     # reaches the conv with every row.
     layer.kda_decode_backend = "triton"
     layer._conv_state_dim_first = dim_first
-    layer.conv1d = SimpleNamespace(
-        weight=torch.randn(width, 1, 4, device=device) * 0.1, bias=None
-    )
+    layer.conv1d = SimpleNamespace(weight=torch.randn(width, 1, 4, device=device) * 0.1, bias=None)
     layer.A_log = torch.randn(1, 1, HEADS, 1, device=device) * 0.1
     layer.dt_bias = torch.randn(HEADS * D, device=device) * 0.1
     layer._flashkda_buffer_specs = None
@@ -670,13 +648,9 @@ def _hand_built_layer(kda, backend: str, dim_first: bool, device, monkeypatch):
     # checkpoint buffer spec for the Triton one. The steps below carry no
     # checkpoint, so _forward reads neither.
     layer._checkpoint_exporter = FlashKDAPrefillCheckpointExporter(state_len=3)
-    layer._triton_checkpoint_spec = (
-        ((NUM_SLOTS, HEADS, D, D), torch.float32) if backend == "triton" else None
-    )
+    layer._triton_checkpoint_spec = ((NUM_SLOTS, HEADS, D, D), torch.float32) if backend == "triton" else None
     if backend == "flashkda":
-        monkeypatch.setattr(
-            kda, "current_workspace_manager", lambda: WorkspaceManager(device)
-        )
+        monkeypatch.setattr(kda, "current_workspace_manager", lambda: WorkspaceManager(device))
     return layer
 
 
@@ -702,9 +676,7 @@ def _metadata(step, device):
 
     lens, has_init, slots = step
     cu_cpu = torch.tensor([0, *torch.tensor(lens).cumsum(0).tolist()]).int()
-    nums, batch_ptr, chunk_offsets = compute_causal_conv1d_metadata(
-        cu_cpu, device=device
-    )
+    nums, batch_ptr, chunk_offsets = compute_causal_conv1d_metadata(cu_cpu, device=device)
     num_decodes = sum(n == 1 for n in lens)
     return GDNAttentionMetadata(
         num_prefills=len(lens) - num_decodes,
@@ -716,9 +688,7 @@ def _metadata(step, device):
         num_actual_tokens=sum(lens),
         has_initial_state=torch.tensor(has_init, device=device),
         non_spec_query_start_loc=cu_cpu.to(device),
-        non_spec_state_indices_tensor=torch.tensor(
-            slots, dtype=torch.int32, device=device
-        ),
+        non_spec_state_indices_tensor=torch.tensor(slots, dtype=torch.int32, device=device),
         nums_dict=nums,
         batch_ptr=batch_ptr,
         token_chunk_offset_ptr=chunk_offsets,
@@ -739,39 +709,27 @@ def _add_spec_sequence(metadata, num_spec: int, num_seqs: int, device):
     metadata.num_prefill_tokens += metadata.num_decode_tokens
     metadata.num_decodes = 0
     metadata.num_decode_tokens = 0
-    metadata.spec_sequence_masks = torch.tensor(
-        [True] + [False] * num_seqs, device=device
-    )
-    metadata.spec_query_start_loc = torch.tensor(
-        [0, spec_tokens], dtype=torch.int32, device=device
-    )
+    metadata.spec_sequence_masks = torch.tensor([True] + [False] * num_seqs, device=device)
+    metadata.spec_query_start_loc = torch.tensor([0, spec_tokens], dtype=torch.int32, device=device)
     metadata.spec_state_indices_tensor = torch.arange(
         NUM_SLOTS, NUM_SLOTS + spec_tokens, dtype=torch.int32, device=device
     ).unsqueeze(0)
     metadata.spec_token_indx = torch.arange(spec_tokens, device=device)
-    metadata.non_spec_token_indx = torch.arange(
-        spec_tokens, metadata.num_actual_tokens, device=device
-    )
+    metadata.non_spec_token_indx = torch.arange(spec_tokens, metadata.num_actual_tokens, device=device)
     metadata.num_accepted_tokens = torch.ones(1, dtype=torch.int32, device=device)
     return spec_tokens
 
 
-def _run_step(
-    kda, layer, step, conv, recurrent, conv_option, monkeypatch, device, num_spec=0
-):
+def _run_step(kda, layer, step, conv, recurrent, conv_option, monkeypatch, device, num_spec=0):
     """One _forward on clones of the caches; returns (out, conv, recurrent)."""
     lens = step[0]
     width = 3 * HEADS * D
     metadata = _metadata(step, device)
-    spec_tokens = (
-        _add_spec_sequence(metadata, num_spec, len(lens), device) if num_spec else 0
-    )
+    spec_tokens = _add_spec_sequence(metadata, num_spec, len(lens), device) if num_spec else 0
     num_tokens = sum(lens) + spec_tokens
     torch.manual_seed(1)
     # q|k|v is the leading, row-strided slice of the fused projection.
-    projected = torch.randn(
-        num_tokens, width + HEADS + 2 * D, device=device, dtype=torch.bfloat16
-    )
+    projected = torch.randn(num_tokens, width + HEADS + 2 * D, device=device, dtype=torch.bfloat16)
     qkv, beta = projected[:, :width], projected[:, width : width + HEADS].unsqueeze(0)
     gate = torch.randn(1, num_tokens, HEADS, D, device=device, dtype=torch.bfloat16)
     # The output gate; _forward reads it only on the FlashInfer decode paths.
@@ -791,16 +749,11 @@ def _run_step(
     return out, conv, recurrent
 
 
-def _check_planar_matches_stock_in_layer(
-    monkeypatch, backend, dim_first, num_spec, conv_dtype
-):
+def _check_planar_matches_stock_in_layer(monkeypatch, backend, dim_first, num_spec, conv_dtype):
     from sonar.models.glm5next.common import kda
 
     if backend == "flashkda":
-        if (
-            kda._resolve_kda_prefill_backend("auto", D, torch.bfloat16, LOWER_BOUND)
-            != "flashkda"
-        ):
+        if kda._resolve_kda_prefill_backend("auto", D, torch.bfloat16, LOWER_BOUND) != "flashkda":
             pytest.skip("requires FlashKDA")
         import sonar._flashkda_C  # noqa: F401
 
@@ -823,13 +776,9 @@ def _check_planar_matches_stock_in_layer(
     monkeypatch.setattr(kda, "causal_conv1d_planar", counting_planar)
 
     args = (kda, layer, LONG_STEP, conv, recurrent)
-    out_stock, conv_stock, rec_stock = _run_step(
-        *args, "causal_conv1d", monkeypatch, device, num_spec
-    )
+    out_stock, conv_stock, rec_stock = _run_step(*args, "causal_conv1d", monkeypatch, device, num_spec)
     assert not planar_calls
-    out_planar, conv_planar, rec_planar = _run_step(
-        *args, "planar", monkeypatch, device, num_spec
-    )
+    out_planar, conv_planar, rec_planar = _run_step(*args, "planar", monkeypatch, device, num_spec)
     assert len(planar_calls) == 1
     # Conv states match bit for bit; the conv outputs may differ from the
     # stock kernel's by one bf16 ulp on a few elements (see the kernel tests),
@@ -841,12 +790,8 @@ def _check_planar_matches_stock_in_layer(
 
     # Short step: the dispatch guard keeps the stock kernel.
     args = (kda, layer, SHORT_STEP, conv, recurrent)
-    out_stock, conv_stock, _ = _run_step(
-        *args, "causal_conv1d", monkeypatch, device, num_spec
-    )
-    out_guarded, conv_guarded, _ = _run_step(
-        *args, "planar", monkeypatch, device, num_spec
-    )
+    out_stock, conv_stock, _ = _run_step(*args, "causal_conv1d", monkeypatch, device, num_spec)
+    out_guarded, conv_guarded, _ = _run_step(*args, "planar", monkeypatch, device, num_spec)
     assert len(planar_calls) == 1
     assert torch.equal(conv_guarded, conv_stock)
     assert torch.equal(out_guarded, out_stock)
@@ -859,12 +804,8 @@ def _check_planar_matches_stock_in_layer(
 # tensor and the conv state has num_spec more positions.
 @pytest.mark.parametrize("num_spec", [0, 3])
 @torch.inference_mode()
-def test_planar_prefill_conv_matches_stock_in_layer(
-    monkeypatch, backend, dim_first, num_spec
-):
-    _check_planar_matches_stock_in_layer(
-        monkeypatch, backend, dim_first, num_spec, torch.bfloat16
-    )
+def test_planar_prefill_conv_matches_stock_in_layer(monkeypatch, backend, dim_first, num_spec):
+    _check_planar_matches_stock_in_layer(monkeypatch, backend, dim_first, num_spec, torch.bfloat16)
 
 
 @pytest.mark.parametrize("dim_first", [False, True], ids=["SD", "DS"])
@@ -875,18 +816,14 @@ def test_planar_prefill_conv_fp32_states_in_layer(monkeypatch, dim_first):
     # within one ulp; the stock
     # kernel then runs on a copy of x widened to fp32), in a speculative step
     # with its wider state.
-    _check_planar_matches_stock_in_layer(
-        monkeypatch, "triton", dim_first, 3, torch.float32
-    )
+    _check_planar_matches_stock_in_layer(monkeypatch, "triton", dim_first, 3, torch.float32)
 
 
 def test_resolve_kda_prefill_conv(monkeypatch):
     from sonar.models.glm5next.common import kda
 
     bf16 = torch.bfloat16
-    assert kda._resolve_kda_prefill_conv("causal_conv1d", 4, bf16, bf16) == (
-        "causal_conv1d"
-    )
+    assert kda._resolve_kda_prefill_conv("causal_conv1d", 4, bf16, bf16) == ("causal_conv1d")
     assert kda._resolve_kda_prefill_conv("planar", 4, bf16, bf16) == "planar"
     with pytest.raises(ValueError, match="causal_conv1d"):
         kda._resolve_kda_prefill_conv("fused", 4, bf16, bf16)
@@ -901,10 +838,7 @@ def test_resolve_kda_prefill_conv(monkeypatch):
         kda._resolve_kda_prefill_conv("planar", 4, bf16, torch.float16)
     with pytest.raises(ValueError, match="bfloat16"):
         kda._resolve_kda_prefill_conv("planar", 4, torch.float16, torch.float16)
-    assert (
-        kda._resolve_kda_prefill_conv("causal_conv1d", 4, torch.bfloat16, torch.float32)
-        == "causal_conv1d"
-    )
+    assert kda._resolve_kda_prefill_conv("causal_conv1d", 4, torch.bfloat16, torch.float32) == "causal_conv1d"
     # The fp32-state pairing relies on fp32 conv weights (the layer's); with
     # bf16 weights it is refused like any other mixed pairing.
     with pytest.raises(ValueError, match="bfloat16"):
@@ -925,12 +859,8 @@ def test_resolve_kda_prefill_conv(monkeypatch):
     set_capability(10, 3)
     assert kda._resolve_kda_prefill_conv("auto", 4, bf16, bf16) == "planar"
     assert kda._resolve_kda_prefill_conv("auto", 4, bf16, torch.float32) == "planar"
-    assert kda._resolve_kda_prefill_conv("auto", 4, bf16, torch.float16) == (
-        "causal_conv1d"
-    )
-    assert kda._resolve_kda_prefill_conv("auto", 4, bf16, torch.float32, bf16) == (
-        "causal_conv1d"
-    )
+    assert kda._resolve_kda_prefill_conv("auto", 4, bf16, torch.float16) == ("causal_conv1d")
+    assert kda._resolve_kda_prefill_conv("auto", 4, bf16, torch.float32, bf16) == ("causal_conv1d")
     assert kda._resolve_kda_prefill_conv("auto", 3, bf16, bf16) == "causal_conv1d"
     for major, minor in ((9, 0), (12, 0)):
         set_capability(major, minor)
@@ -946,9 +876,7 @@ def glm5next_model_dir(tmp_path_factory) -> str:
     from tests.models.glm5next.test_kda_flashinfer import HIDDEN
 
     path = tmp_path_factory.mktemp("glm5next")
-    config = Glm5NextTextConfig(
-        hidden_size=HIDDEN, num_hidden_layers=1, layer_types=["linear_attention"]
-    )
+    config = Glm5NextTextConfig(hidden_size=HIDDEN, num_hidden_layers=1, layer_types=["linear_attention"])
     config.architectures = ["Glm5NextForCausalLM"]
     config.save_pretrained(path)
     return str(path)
@@ -959,15 +887,14 @@ def glm5next_model_dir(tmp_path_factory) -> str:
 @pytest.mark.parametrize("prefill", ["triton", "flashinfer"])
 @pytest.mark.usefixtures("dist_init")
 @torch.inference_mode()
-def test_planar_prefill_conv_with_flashinfer_decode(
-    glm5next_model_dir, workspace_init, monkeypatch, prefill
-):
+def test_planar_prefill_conv_with_flashinfer_decode(glm5next_model_dir, workspace_init, monkeypatch, prefill):
     """A mixed step whose decode rows go through FlashInfer's fused decode
     (conv, recurrence and norm in one launch): `_forward` then hands the conv
     the decode rows as null slots, which neither kernel may touch, and the
     planar kernel must match the stock kernel on the prefill rows, whichever
     prefill backend consumes them. Built with test_kda_flashinfer.py's
     real-layer helpers."""
+    from sonar.models.glm5next.common import kda
     from tests.models.glm5next.test_kda_flashinfer import (
         _forward,
         _hidden,
@@ -976,7 +903,6 @@ def test_planar_prefill_conv_with_flashinfer_decode(
         _require_flashinfer_decode,
         _require_flashinfer_prefill,
     )
-    from sonar.models.glm5next.common import kda
 
     heads = 16
     if prefill == "flashinfer":

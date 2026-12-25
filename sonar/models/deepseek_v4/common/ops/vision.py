@@ -120,9 +120,7 @@ def vision_qk_rotary(
         q, k, _ = (t.view(n, num_heads, head_dim) for t in qkv.chunk(3, -1))
         return apply_rotary(q, cos, sin), apply_rotary(k, cos, sin)
 
-    q, k = torch.empty(
-        (2, n, num_heads, head_dim), dtype=qkv.dtype, device=qkv.device
-    ).unbind()
+    q, k = torch.empty((2, n, num_heads, head_dim), dtype=qkv.dtype, device=qkv.device).unbind()
     _qk_rotary_kernel[(triton.cdiv(n * num_heads * head_dim // 2, 512),)](
         qkv,
         cos,
@@ -161,9 +159,7 @@ def _spatial_merge_kernel(
     tl.store(Out + idx, x * scale, valid)
 
 
-def vision_spatial_merge(
-    x: torch.Tensor, indices: torch.Tensor, mask: torch.Tensor
-) -> torch.Tensor:
+def vision_spatial_merge(x: torch.Tensor, indices: torch.Tensor, mask: torch.Tensor) -> torch.Tensor:
     rows, r2 = indices.shape
     if not (current_platform.is_cuda() and x.is_cuda and x.is_contiguous()):
         gathered = (x[indices] * mask).view(rows, r2, -1)

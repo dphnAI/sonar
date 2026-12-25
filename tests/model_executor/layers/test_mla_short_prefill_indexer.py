@@ -1343,16 +1343,16 @@ def test_candidate_indexer_matches_dense(
     """Unified candidate scoring preserves dense top-k, including fallback rows."""
     from transformers import LlamaConfig
 
-    from tests.v1.attention.utils import (
-        BatchSpec,
-        create_common_attn_metadata,
-        create_sonar_config,
-    )
     from sonar.config import SpeculativeConfig, set_current_sonar_config
     from sonar.forward_context import ForwardContext, override_forward_context
     from sonar.models.deepseek_v41.attention import DeepseekV4IndexerCache
     from sonar.models.deepseek_v41.nvidia.ops.candidate_indexer import (
         CandidateIndexer,
+    )
+    from tests.v1.attention.utils import (
+        BatchSpec,
+        create_common_attn_metadata,
+        create_sonar_config,
     )
 
     torch.manual_seed(43)

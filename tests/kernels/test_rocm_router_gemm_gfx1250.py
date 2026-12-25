@@ -17,9 +17,7 @@ def _on_gfx1250() -> bool:
     return on_gfx1250()
 
 
-pytestmark = pytest.mark.skipif(
-    not _on_gfx1250(), reason="the tgemm router GEMM path is gfx1250-only"
-)
+pytestmark = pytest.mark.skipif(not _on_gfx1250(), reason="the tgemm router GEMM path is gfx1250-only")
 
 
 # DeepSeek-V4 Pro / Flash, DeepSeek-V4.1 Flash, Kimi-K3, GLM-5.
@@ -28,9 +26,7 @@ pytestmark = pytest.mark.skipif(
     [(7168, 384), (4096, 256), (5120, 384), (7168, 896), (6144, 256)],
 )
 @pytest.mark.parametrize("num_tokens", [0, 1, 7, 32, 33, 256, 4096])
-def test_gfx1250_router_gemm_matches_reference(
-    hidden_size: int, num_experts: int, num_tokens: int
-) -> None:
+def test_gfx1250_router_gemm_matches_reference(hidden_size: int, num_experts: int, num_tokens: int) -> None:
     # Importing gate_linear registers the dispatch custom op.
     from sonar.model_executor.layers.fused_moe.router import gate_linear  # noqa: F401
     from sonar.model_executor.layers.fused_moe.router.rocm_fp32_router_gemm import (

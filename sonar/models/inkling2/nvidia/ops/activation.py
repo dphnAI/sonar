@@ -95,9 +95,7 @@ def _quantize_part(
     NVFP4: tl.constexpr,
 ):
     if NVFP4:
-        packed, scales = _quantize_block(
-            y, encoder_scale, decoder_scale, outer_scale, BLOCK
-        )
+        packed, scales = _quantize_block(y, encoder_scale, decoder_scale, outer_scale, BLOCK)
         _store_block(Values, Scales, row, start, packed, scales, N, BLOCK, TILE)
     else:
         values, exponent = _mxfp8_block(tl.reshape(y, (BLOCK // 32, 32)))
@@ -105,9 +103,7 @@ def _quantize_part(
 
 
 @triton.jit
-def _row_inputs(
-    Rows, Gammas, CtaExpert, WAmax, r, num_rows, TILE: tl.constexpr, NVFP4: tl.constexpr
-):
+def _row_inputs(Rows, Gammas, CtaExpert, WAmax, r, num_rows, TILE: tl.constexpr, NVFP4: tl.constexpr):
     """Row, routing weight and (NVFP4) weight amax of routed row `r`."""
     valid = r < num_rows
     row = tl.load(Rows + r, mask=valid, other=0).to(tl.int64)
@@ -148,9 +144,7 @@ def _situ_quantize_kernel(
         tl.extra.cuda.gdc_launch_dependents()
     num_rows = tl.load(NumRows)
     r = tl.program_id(0)
-    row, gamma, w_amax = _row_inputs(
-        Rows, Gammas, CtaExpert, WAmax, r, num_rows, TILE, NVFP4
-    )
+    row, gamma, w_amax = _row_inputs(Rows, Gammas, CtaExpert, WAmax, r, num_rows, TILE, NVFP4)
     denominator = 0.0
     if NVFP4:
         denominator = 1536.0 * tl.load(WDenominator)
@@ -202,9 +196,7 @@ def _situ_quantize_kernel(
                 NVFP4,
             )
         r += tl.num_programs(0)
-        row, gamma, w_amax = _row_inputs(
-            Rows, Gammas, CtaExpert, WAmax, r, num_rows, TILE, NVFP4
-        )
+        row, gamma, w_amax = _row_inputs(Rows, Gammas, CtaExpert, WAmax, r, num_rows, TILE, NVFP4)
 
 
 def swiglu_quantize(

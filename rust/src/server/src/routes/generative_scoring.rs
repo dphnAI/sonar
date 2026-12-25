@@ -18,11 +18,11 @@ use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
 use futures::future;
-use tracing::Instrument as _;
 use sonar_text::{
     CollectedTextOutput, FinishReason, Prompt, PromptTruncation, PromptTruncationLimit,
     SamplingParams, TextDecodeOptions, TextOutputStreamExt as _, TextRequest, TruncationSide,
 };
+use tracing::Instrument as _;
 
 use self::types::{
     GenerativeScoringItemResult, GenerativeScoringRequest, GenerativeScoringResponse,

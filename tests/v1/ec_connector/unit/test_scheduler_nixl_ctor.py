@@ -7,7 +7,6 @@ import pytest
 
 import sonar.distributed.ec_transfer.ec_connector.cpu.scheduler as sched_mod
 import sonar.distributed.nixl_utils as nixl_utils
-from tests.v1.ec_connector.unit.utils import create_ec_sonar_config
 from sonar.config.ec_transfer import ECTransferConfig
 from sonar.distributed.ec_transfer.ec_connector.cpu.ec_shared_region import (
     ECSharedRegion,
@@ -15,6 +14,7 @@ from sonar.distributed.ec_transfer.ec_connector.cpu.ec_shared_region import (
 from sonar.distributed.ec_transfer.ec_connector.cpu.scheduler import ECCPUScheduler
 from sonar.distributed.nixl_utils import NixlWrapper
 from sonar.utils.network_utils import get_open_port
+from tests.v1.ec_connector.unit.utils import create_ec_sonar_config
 
 _N = 16
 _BS = 64

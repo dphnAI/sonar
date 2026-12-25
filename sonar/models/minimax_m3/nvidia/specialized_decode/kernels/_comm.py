@@ -80,10 +80,7 @@ class PeerBuffer:
         """Every rank's address, zero padded to a device peer table of
         `table` entries; raises if the world does not fit."""
         if len(self.peer_ptrs) > table:
-            raise ValueError(
-                f"{self.name}: world {len(self.peer_ptrs)} exceeds the device "
-                f"peer table ({table})"
-            )
+            raise ValueError(f"{self.name}: world {len(self.peer_ptrs)} exceeds the device peer table ({table})")
         return list(self.peer_ptrs) + [0] * (table - len(self.peer_ptrs))
 
 
@@ -129,15 +126,12 @@ class PeerTransport(ABC):
         if name in self._bufs:
             b = self._bufs[name]
             if b.nbytes != nbytes:
-                raise ValueError(
-                    f"{name}: re-requested with {nbytes} B, had {b.nbytes}"
-                )
+                raise ValueError(f"{name}: re-requested with {nbytes} B, had {b.nbytes}")
             return b
         off = _align(self._used, align)
         if off + nbytes > self.capacity:
             raise MemoryError(
-                f"peer arena ({self.kind}) exhausted: {name} needs {nbytes} B at "
-                f"{off}, capacity {self.capacity} B"
+                f"peer arena ({self.kind}) exhausted: {name} needs {nbytes} B at {off}, capacity {self.capacity} B"
             )
         self._used = off + nbytes
         bases = self._base_ptrs()
@@ -238,9 +232,7 @@ class IpcPeerTransport(PeerTransport):
                 bases.append(int(q.value))  # type: ignore[arg-type]
             opened = True
         except Exception:
-            logger.exception(
-                "peer arena: opening the peers failed on rank %d", self.rank
-            )
+            logger.exception("peer arena: opening the peers failed on rank %d", self.rank)
             opened = False
         oks: list = [None] * self.world
         dist.all_gather_object(oks, opened, group=self._group)
@@ -340,8 +332,7 @@ class SymmMemPeerTransport(PeerTransport):
         )
         if not ok:
             logger.error(
-                "symm_mem rendezvous on rank %d: base %#x vs allocation %#x, "
-                "rank %d/%d, expected %d/%d",
+                "symm_mem rendezvous on rank %d: base %#x vs allocation %#x, rank %d/%d, expected %d/%d",
                 self.rank,
                 int(handle.buffer_ptrs[self.rank]),
                 int(buf.data_ptr()),  # type: ignore[union-attr]
@@ -415,9 +406,7 @@ class LoopbackTransport(PeerTransport):
         if self._tensor is None:
             import torch
 
-            self._tensor = torch.zeros(
-                max(self.capacity, 1), dtype=torch.uint8, device="cuda"
-            )
+            self._tensor = torch.zeros(max(self.capacity, 1), dtype=torch.uint8, device="cuda")
 
     def _base_ptrs(self):
         self._ensure()

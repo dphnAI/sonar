@@ -45,9 +45,7 @@ def _step_ref(S, x, dt, A, B, C, D):
 )
 @pytest.mark.parametrize("num_spec,max_window", [(1, 4), (5, 16), (3, 4)])
 @pytest.mark.parametrize("strided_trackers", [False, True])
-def test_replayssm_spec_decode_matches_recurrence(
-    state_dtype, act_dtype, num_spec, max_window, strided_trackers
-):
+def test_replayssm_spec_decode_matches_recurrence(state_dtype, act_dtype, num_spec, max_window, strided_trackers):
     set_random_seed(0)
     device = current_platform.device_type
     T = 1 + num_spec

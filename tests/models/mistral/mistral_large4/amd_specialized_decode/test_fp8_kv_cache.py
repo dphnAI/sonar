@@ -34,9 +34,7 @@ def _on_gfx950() -> bool:
     return on_gfx950()
 
 
-pytestmark = pytest.mark.skipif(
-    not _on_gfx950(), reason="the ML4 mono kernels need gfx950 (MI355X)"
-)
+pytestmark = pytest.mark.skipif(not _on_gfx950(), reason="the ML4 mono kernels need gfx950 (MI355X)")
 
 
 def _randn(*shape, scale=1.0):
@@ -105,9 +103,7 @@ def build_layer(kind: str):
     for w, s, rows, cols in (("w_ug", "s_ug", 2 * C.inter, HIDDEN),
                              ("w_dn", "s_dn", HIDDEN, C.inter)):  # fmt: skip
         values = torch.randint(0, 256, (E, rows, cols // 2), dtype=u8, device="cuda")
-        scales = torch.randint(
-            118, 122, (E * rows, cols // 32), dtype=u8, device="cuda"
-        )
+        scales = torch.randint(118, 122, (E * rows, cols // 32), dtype=u8, device="cuda")
         t[s] = e8m0_shuffle(scales).view(u8)
         t[w] = values
     fp4 = torch.float4_e2m1fn_x2
@@ -118,9 +114,7 @@ def build_layer(kind: str):
     linear = lambda n, k: NS(  # noqa: E731
         **dict(zip(("weight", "weight_scale_inv"), q128(_randn(n, k, scale=k**-0.5))))
     )
-    shared = NS(
-        gate_up_proj=linear(2 * C.inter, HIDDEN), down_proj=linear(HIDDEN, C.inter)
-    )
+    shared = NS(gate_up_proj=linear(2 * C.inter, HIDDEN), down_proj=linear(HIDDEN, C.inter))
     t.update(weights._shared_expert_mxfp4(shared))
     W = LayerWeights(
         NH, t, C, 0, 1,
@@ -238,6 +232,4 @@ def test_fp8_cache_saturates(kind):
     assert (new_bf[:, :KVL].float().abs() > 448).any()
     assert (new_bf[:, KVL:].float().abs() > 448).any() == (kind == "rope")
     assert not torch.isnan(new_f8.float()).any()
-    assert torch.equal(
-        new_f8.view(torch.uint8), sonar_fp8_rows(new_bf).view(torch.uint8)
-    )
+    assert torch.equal(new_f8.view(torch.uint8), sonar_fp8_rows(new_bf).view(torch.uint8))

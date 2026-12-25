@@ -6,16 +6,16 @@ use std::sync::Arc;
 
 use asynk_strim_attr::{TryYielder, try_stream};
 use futures::Stream;
-use thiserror_ext::AsReport as _;
-use tokio::sync::broadcast::{self, error::RecvError};
-use tokio_util::sync::CancellationToken;
-use tonic::{Request, Response, Status};
-use tracing::warn;
 use sonar_engine_core_client::Error as EngineCoreError;
 use sonar_engine_core_client::kv_events::SequencedKvEventBatch;
 use sonar_engine_core_client::protocol::kv_events::{
     BlockRemoved, BlockStored, ExternalBlockHash, ExtraKeyValue, KvCacheEvent, KvEventBatch,
 };
+use thiserror_ext::AsReport as _;
+use tokio::sync::broadcast::{self, error::RecvError};
+use tokio_util::sync::CancellationToken;
+use tonic::{Request, Response, Status};
+use tracing::warn;
 
 use super::{KvEventsServer, pb};
 use crate::state::AppState;

@@ -100,9 +100,7 @@ def permlane_swap(off, x, y):
 
 def lane_gather(v, src_lane):
     """Lane `src_lane`'s value of v, a source lane a lane (ds_bpermute)."""
-    return fx.Int32(
-        rocdl.ds_bpermute(T.i32, fx.Int32(src_lane) * 4, fx.Int32(v).ir_value())
-    )
+    return fx.Int32(rocdl.ds_bpermute(T.i32, fx.Int32(src_lane) * 4, fx.Int32(v).ir_value()))
 
 
 def readlane(v, src_lane):
@@ -150,9 +148,7 @@ def uniform(v):
 
 
 def _hw_f32(name, x):
-    return fx.Float32(
-        llvm.call_intrinsic(T.f32, name, [fx.Float32(x).ir_value()], [], [])
-    )
+    return fx.Float32(llvm.call_intrinsic(T.f32, name, [fx.Float32(x).ir_value()], [], []))
 
 
 def hw_rsq(x):
@@ -303,9 +299,7 @@ def global_load(addr, words=1, nt=False):
     i32 = ir.IntegerType.get_signless(32)
     ty = i32 if words == 1 else ir.VectorType.get([words], i32)
     ptr = llvm.IntToPtrOp(ir.Type.parse("!llvm.ptr<1>"), as_ir_value(fx.Int64(addr)))
-    return llvm.LoadOp(
-        ty, ptr.result, alignment=4 * words, nontemporal=nt or None
-    ).result
+    return llvm.LoadOp(ty, ptr.result, alignment=4 * words, nontemporal=nt or None).result
 
 
 def ld_i32(ptr, i):
@@ -323,9 +317,7 @@ def row_live(batch_ids, k):
 def ld_dev(ptr, i, words=1):
     """`words` i32 (1, 2 or 4) of a buffer from word `i`, at device scope
     (past the per-XCD L2)."""
-    return bo.buffer_load(
-        rsrc(ptr), i, vec_width=words, dtype=T.i32, cache_modifier=CM_DEV
-    )
+    return bo.buffer_load(rsrc(ptr), i, vec_width=words, dtype=T.i32, cache_modifier=CM_DEV)
 
 
 LOAD_BATCH = 4  # rounds of a strided loop whose loads go out together
@@ -390,9 +382,7 @@ def row_sum(red, r, t, waves=None):
 
 def mfma_fp8(a, b, c):
     """16x16x32 fp8 x fp8 MFMA, unscaled: `a` / `b` an i64 of 8 E4M3 each."""
-    return fx.Vector(
-        rocdl.mfma_f32_16x16x32_fp8_fp8(T.vec(4, T.f32), [a, b, c, 0, 0, 0])
-    )
+    return fx.Vector(rocdl.mfma_f32_16x16x32_fp8_fp8(T.vec(4, T.f32), [a, b, c, 0, 0, 0]))
 
 
 def ballot(pred):
@@ -422,9 +412,7 @@ def fp8x8_bf16_pk(words):
     out = []
     for w in words:
         for hi in (False, True):
-            p = rocdl.cvt_scalef32_pk_bf16_fp8(
-                T.bf16x2, as_ir_value(fx.Int32(w)), as_ir_value(fx.Float32(1.0)), hi
-            )
+            p = rocdl.cvt_scalef32_pk_bf16_fp8(T.bf16x2, as_ir_value(fx.Int32(w)), as_ir_value(fx.Float32(1.0)), hi)
             out.append(fx.Vector(p).bitcast(fx.Int32)[0])
     return fx.Vector.from_elements(out, fx.Int32).bitcast(fx.BFloat16)
 
@@ -435,11 +423,7 @@ def bf16_round(a):
 
 def bf16_pair(a, b):
     """Two f32 -> one f32-typed word holding (bf16(a), bf16(b))."""
-    return (
-        fx.Vector.from_elements([a, b], fx.Float32)
-        .to(fx.BFloat16)
-        .bitcast(fx.Float32)[0]
-    )
+    return fx.Vector.from_elements([a, b], fx.Float32).to(fx.BFloat16).bitcast(fx.Float32)[0]
 
 
 def lds_bytes(struct) -> int:
@@ -523,9 +507,7 @@ def mem_realtime():
 
 
 def _hardware_f32(name, value):
-    return fx.Float32(
-        llvm.call_intrinsic(T.f32, name, [fx.Float32(value).ir_value()], [], [])
-    )
+    return fx.Float32(llvm.call_intrinsic(T.f32, name, [fx.Float32(value).ir_value()], [], []))
 
 
 def rsq(value):
@@ -546,9 +528,7 @@ def wave_umax(value):
 
 def wave_umax_dpp(value):
     """Return a wave maximum through the tuned TileRT DPP schedule."""
-    result = llvm.InlineAsmOp(
-        T.i32, [as_ir_value(fx.Int32(value))], _UMAX_DPP_ASM, "=v,0"
-    ).result
+    result = llvm.InlineAsmOp(T.i32, [as_ir_value(fx.Int32(value))], _UMAX_DPP_ASM, "=v,0").result
     return read_lane_i32(result, 63)
 
 
@@ -571,11 +551,7 @@ def fp8_to_bf16x8(word0, word1):
     parts = []
     for word in (word0, word1):
         for half in range_constexpr(2):
-            pair = fx.Vector(
-                rocdl.cvt_scalef32_pk_bf16_fp8(
-                    T.vec(2, T.bf16), as_ir_value(word), one, bool(half)
-                )
-            )
+            pair = fx.Vector(rocdl.cvt_scalef32_pk_bf16_fp8(T.vec(2, T.bf16), as_ir_value(word), one, bool(half)))
             parts += [pair[0], pair[1]]
     return fx.Vector.from_elements(parts, fx.BFloat16)
 
@@ -586,11 +562,7 @@ def mxfp8_to_bf16x8(word0, word1, scale):
     parts = []
     for word in (word0, word1):
         for half in range_constexpr(2):
-            pair = fx.Vector(
-                rocdl.cvt_scalef32_pk_bf16_fp8(
-                    T.vec(2, T.bf16), as_ir_value(word), scale, bool(half)
-                )
-            )
+            pair = fx.Vector(rocdl.cvt_scalef32_pk_bf16_fp8(T.vec(2, T.bf16), as_ir_value(word), scale, bool(half)))
             parts += [pair[0], pair[1]]
     return fx.Vector.from_elements(parts, fx.BFloat16)
 

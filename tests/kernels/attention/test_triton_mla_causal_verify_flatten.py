@@ -226,9 +226,7 @@ def test_decode_lse_is_fp32_for_bf16_query(dcp_world_size):
     dtype, so a bf16 model stored a rounded LSE. Fails pre-fix, where the
     kernel receives a bf16 LSE.
     """
-    captured = _run_forward_mqa(
-        _seq_lens(1), query_len=1, causal=False, dcp_world_size=dcp_world_size
-    )
+    captured = _run_forward_mqa(_seq_lens(1), query_len=1, causal=False, dcp_world_size=dcp_world_size)
 
     assert captured["lse"].dtype == torch.float32, (
         f"decode LSE must be fp32 for a bf16 query, got {captured['lse'].dtype}"
@@ -245,9 +243,7 @@ def test_workspace_reservation_is_sized_by_the_sliding_window():
         model_config=SimpleNamespace(max_model_len=max_model_len),
         scheduler_config=SimpleNamespace(max_num_seqs=8),
     )
-    spec = MLAAttentionSpec(
-        block_size=PAGE_SIZE, num_kv_heads=1, head_size=HEAD_SIZE, dtype=torch.bfloat16
-    )
+    spec = MLAAttentionSpec(block_size=PAGE_SIZE, num_kv_heads=1, head_size=HEAD_SIZE, dtype=torch.bfloat16)
     layers = {"layer0": SimpleNamespace(sliding_window=window)}
 
     def builder_init(self, *args):
@@ -267,9 +263,7 @@ def test_workspace_reservation_is_sized_by_the_sliding_window():
         patch(f"{triton_mla}.is_workspace_manager_initialized", return_value=True),
         patch(f"{triton_mla}.current_workspace_manager", return_value=workspace),
         patch(f"{triton_mla}.max_decode_query_len", return_value=1),
-        patch(
-            f"{triton_mla}.current_platform.num_compute_units", return_value=sm_count
-        ),
+        patch(f"{triton_mla}.current_platform.num_compute_units", return_value=sm_count),
         patch(f"{triton_mla}.get_layers_from_sonar_config", return_value=layers),
         patch.object(MLACommonMetadataBuilder, "__init__", builder_init),
     ):

@@ -114,11 +114,7 @@ class AttnMetadataCudaGraphs:
         set) the device splits the drafts, so the host query lengths are only
         bounds.
         """
-        if (
-            cudagraph_mode != CUDAGraphMode.FULL
-            or input_batch.has_prefill
-            or input_batch.max_query_len is not None
-        ):
+        if cudagraph_mode != CUDAGraphMode.FULL or input_batch.has_prefill or input_batch.max_query_len is not None:
             return None
         query_lens = input_batch.num_scheduled_tokens[: input_batch.num_reqs]
         if not (query_lens == query_lens[0]).all():
@@ -141,9 +137,7 @@ class AttnMetadataCudaGraphs:
         """
         config = self._sonar_config.compilation_config
         query_len = self._decode_query_len
-        max_reqs = self._sonar_config.get_decode_cudagraph_query_lens(query_len).get(
-            query_len, 0
-        )
+        max_reqs = self._sonar_config.get_decode_cudagraph_query_lens(query_len).get(query_len, 0)
         graph_reqs = [
             n
             for n, _ in decode_cudagraph_capture_shapes(
@@ -155,10 +149,7 @@ class AttnMetadataCudaGraphs:
         keys: list[GraphKey] = []
         num_reqs = 1
         for padded in graph_reqs:
-            keys += [
-                (n, padded, n * query_len, padded * query_len)
-                for n in range(num_reqs, padded + 1)
-            ]
+            keys += [(n, padded, n * query_len, padded * query_len) for n in range(num_reqs, padded + 1)]
             num_reqs = padded + 1
         return keys[::-1]
 
@@ -184,9 +175,7 @@ class AttnMetadataCudaGraphs:
         self._forked_build(attn_groups, block_tables, build_fn)
         graph = torch.cuda.CUDAGraph()
         with (
-            capture_pool(
-                current_platform.get_global_graph_pool(), self._sonar_config
-            ) as pool,
+            capture_pool(current_platform.get_global_graph_pool(), self._sonar_config) as pool,
             torch.cuda.graph(graph, pool),
         ):
             attn_metadata = self._forked_build(attn_groups, block_tables, build_fn)
@@ -199,8 +188,7 @@ class AttnMetadataCudaGraphs:
         entry = self._graphs.get(key)
         if entry is None:
             logger.warning_once(
-                "DeepSeek-V4.1: a FULL decode step has no recorded "
-                "attention-metadata build; building it eagerly."
+                "DeepSeek-V4.1: a FULL decode step has no recorded attention-metadata build; building it eagerly."
             )
             return None
         graph, attn_metadata = entry
@@ -250,27 +238,13 @@ class AttnMetadataCudaGraphs:
         main_stream = current_stream()
         built: dict[str, Any] = {}
         for stream, (branch, after) in zip(self._side_streams, branches):
-            stream.wait_stream(
-                main_stream if after is None else self._side_streams[after]
-            )
+            stream.wait_stream(main_stream if after is None else self._side_streams[after])
             with torch.cuda.stream(stream):
-                built.update(
-                    build_fn(
-                        [
-                            [group for j, group in branch if j == i]
-                            for i in range(len(attn_groups))
-                        ]
-                    )
-                )
+                built.update(build_fn([[group for j, group in branch if j == i] for i in range(len(attn_groups))]))
         for stream in self._side_streams[: len(branches)]:
             main_stream.wait_stream(stream)
         # The serial build's layer order.
-        return {
-            name: built[name]
-            for groups in attn_groups
-            for group in groups
-            for name in group.layer_names
-        }
+        return {name: built[name] for groups in attn_groups for group in groups for name in group.layer_names}
 
     def release(self) -> None:
         """Drop the recorded builds."""

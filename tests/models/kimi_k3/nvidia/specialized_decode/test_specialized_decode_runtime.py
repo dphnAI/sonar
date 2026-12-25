@@ -10,8 +10,8 @@ from sonar.config import (
     CUDAGraphMode,
     ModelConfig,
     ParallelConfig,
-    SpeculativeConfig,
     SonarConfig,
+    SpeculativeConfig,
 )
 from sonar.models.kimi_k3.nvidia.specialized_decode.runtime import unsupported
 from sonar.platforms import current_platform

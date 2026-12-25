@@ -191,10 +191,7 @@ class TokenIdsView(Sequence[int]):
                 if stop > split:
                     result.extend(self._suffix[max(0, start - split) : stop - split])
                 return result
-            return [
-                self._tokens[i] if i < split else self._suffix[i - split]
-                for i in range(start, stop, step)
-            ]
+            return [self._tokens[i] if i < split else self._suffix[i - split] for i in range(start, stop, step)]
         if index < 0:
             index += self._len
         if not 0 <= index < self._len:

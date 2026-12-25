@@ -18,9 +18,7 @@ if not current_platform.is_cpu():
 
 @pytest.mark.parametrize("model", ["Qwen/Qwen3-0.6B", "Qwen/Qwen3.5-0.8B"])
 def test_serve_and_bench(model: str, tmp_path):
-    with RemoteOpenAIServer(
-        model, ["--max-model-len", "2048"], max_wait_seconds=600
-    ) as server:
+    with RemoteOpenAIServer(model, ["--max-model-len", "2048"], max_wait_seconds=600) as server:
         subprocess.run(
             [
                 "sonar",

@@ -134,12 +134,7 @@ def _create_random_top_token_test_vector(
     if sampled_token_id in choice_tensor[1:]:
         # Use 1-based rank to match the top-k rank convention used by the
         # consumer (logprobs.py assigns ranks starting from 1).
-        sampled_token_rank = (
-            int(
-                (choice_tensor[1:] == sampled_token_id).nonzero(as_tuple=True)[0].item()
-            )
-            + 1
-        )
+        sampled_token_rank = int((choice_tensor[1:] == sampled_token_id).nonzero(as_tuple=True)[0].item()) + 1
     else:
         # If not found, assign a random int between num_logprobs and 50700
         sampled_token_rank = random.randint(num_logprobs, 50700)
@@ -358,18 +353,16 @@ class MockEngineCore:
         outputs = []
         logprobs_rows: list[LogprobsLists] = []
         logprobs_starts: list[int] = []
-        for req_idx, (token_ids, prompt_token_ids) in enumerate(
-            zip(self.tokens_list, self.prompts_list)
-        ):
+        for req_idx, (token_ids, prompt_token_ids) in enumerate(zip(self.tokens_list, self.prompts_list)):
             if num_active != -1 and req_idx >= num_active:
                 break
             if not self.request_finished[req_idx]:
                 token_idx = self.request_token_idx[req_idx]
                 if do_logprobs:
                     assert self.generated_logprobs_raw is not None
-                    (logprobs_token_ids_, logprobs_, sampled_token_ranks_) = (
-                        self.generated_logprobs_raw[req_idx][token_idx]
-                    )
+                    (logprobs_token_ids_, logprobs_, sampled_token_ranks_) = self.generated_logprobs_raw[req_idx][
+                        token_idx
+                    ]
                     logprobs_starts.append(len(logprobs_rows))
                     logprobs_rows.append(
                         LogprobsLists(

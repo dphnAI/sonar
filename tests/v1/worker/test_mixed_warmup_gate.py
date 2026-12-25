@@ -7,11 +7,11 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tests.v1.core.utils import new_kv_cache_group
 from sonar.v1.core.sched.output import SchedulerOutput
 from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheConfig
 from sonar.v1.worker.gpu import warmup
 from sonar.v1.worker.gpu.warmup import run_mixed_prefill_decode_warmup
+from tests.v1.core.utils import new_kv_cache_group
 
 
 def _kv_cache_group():

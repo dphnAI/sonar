@@ -58,9 +58,7 @@ MLX5DV_OBJ_QP = 1 << 0
 # Memory only this NIC reads (shards, descriptors), peers write in any order
 # (landing), or peers write in order and read back (flags, mailboxes).
 NIC_READ = IBV_ACCESS_RELAXED_ORDERING
-PEER_WRITE = (
-    IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE | IBV_ACCESS_RELAXED_ORDERING
-)
+PEER_WRITE = IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE | IBV_ACCESS_RELAXED_ORDERING
 PEER_ORDERED = IBV_ACCESS_LOCAL_WRITE | IBV_ACCESS_REMOTE_WRITE | IBV_ACCESS_REMOTE_READ
 
 
@@ -105,9 +103,7 @@ class ibv_port_attr(Structure):
 
 
 class ibv_qp_cap(Structure):
-    _fields_ = _fields(
-        c_uint32, "max_send_wr max_recv_wr max_send_sge max_recv_sge max_inline_data"
-    )
+    _fields_ = _fields(c_uint32, "max_send_wr max_recv_wr max_send_sge max_recv_sge max_inline_data")
 
 
 class ibv_qp_init_attr(Structure):
@@ -274,9 +270,7 @@ class mlx5_wqe_data_seg(Structure):
 
 
 _post_send_t = ctypes.CFUNCTYPE(c_int, c_void_p, c_void_p, POINTER(c_void_p))
-_post_recv_t = ctypes.CFUNCTYPE(
-    c_int, c_void_p, POINTER(ibv_recv_wr), POINTER(c_void_p)
-)
+_post_recv_t = ctypes.CFUNCTYPE(c_int, c_void_p, POINTER(ibv_recv_wr), POINTER(c_void_p))
 _poll_cq_t = ctypes.CFUNCTYPE(c_int, c_void_p, c_int, POINTER(ibv_wc))
 _req_notify_cq_t = ctypes.CFUNCTYPE(c_int, c_void_p, c_int)
 
@@ -329,8 +323,7 @@ def active_devices() -> list[str]:
     return sorted(
         name
         for name in os.listdir(root)
-        if os.path.basename(os.path.realpath(f"{root}/{name}/device/driver"))
-        == "mlx5_core"
+        if os.path.basename(os.path.realpath(f"{root}/{name}/device/driver")) == "mlx5_core"
         and _sysfs(name, "ports", "1", "state").endswith("ACTIVE")
     )
 
@@ -372,11 +365,7 @@ class Device:
         count = c_int()
         devices = _check(lib.ibv_get_device_list(ctypes.byref(count)), "list")
         handle = next(
-            (
-                devices[i]
-                for i in range(count.value)
-                if lib.ibv_get_device_name(devices[i]).decode() == name
-            ),
+            (devices[i] for i in range(count.value) if lib.ibv_get_device_name(devices[i]).decode() == name),
             None,
         )
         if handle is None:
@@ -430,9 +419,7 @@ class Device:
         ).contents
         return mr.lkey, mr.rkey
 
-    def reg_dmabuf(
-        self, fd: int, address: int, num_bytes: int, access: int
-    ) -> tuple[int, int]:
+    def reg_dmabuf(self, fd: int, address: int, num_bytes: int, access: int) -> tuple[int, int]:
         mr = _check(
             _lib().ibv_reg_dmabuf_mr(self.pd, 0, num_bytes, address, fd, access),
             f"ibv_reg_dmabuf_mr({num_bytes} B)",
@@ -478,9 +465,7 @@ class Device:
         """An RC QP; it receives only WRITE_WITH_IMM notices. Returns it and
         its number."""
         cap = ibv_qp_cap(max_send_wr, max_recv_wr, max_send_sge, 1, max_inline)
-        attr = ibv_qp_init_attr(
-            send_cq=send_cq, recv_cq=recv_cq, cap=cap, qp_type=IBV_QPT_RC
-        )
+        attr = ibv_qp_init_attr(send_cq=send_cq, recv_cq=recv_cq, cap=cap, qp_type=IBV_QPT_RC)
         qp = _check(_lib().ibv_create_qp(self.pd, attr), "ibv_create_qp").contents
         return ctypes.addressof(qp), qp.qp_num
 
@@ -529,11 +514,7 @@ class Device:
             (
                 "RTS",
                 rts,
-                IBV_QP_TIMEOUT
-                | IBV_QP_RETRY_CNT
-                | IBV_QP_RNR_RETRY
-                | IBV_QP_SQ_PSN
-                | IBV_QP_MAX_QP_RD_ATOMIC,
+                IBV_QP_TIMEOUT | IBV_QP_RETRY_CNT | IBV_QP_RNR_RETRY | IBV_QP_SQ_PSN | IBV_QP_MAX_QP_RD_ATOMIC,
             ),
         ):
             if _lib().ibv_modify_qp(qp, attr, IBV_QP_STATE | mask):

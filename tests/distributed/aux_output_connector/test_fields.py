@@ -10,10 +10,6 @@ import numpy as np
 import pytest
 import torch
 
-from tests.distributed.aux_output_connector.utils import (
-    DictObjectStore,
-    wait_for_writer,
-)
 from sonar.config.aux_output import AuxOutputConfig
 from sonar.distributed.aux_output_connector.connector import (
     AuxOutputConnectorMetadata,
@@ -36,6 +32,10 @@ from sonar.distributed.aux_output_connector.object_store import (
 )
 from sonar.distributed.aux_output_connector.worker import (
     ObjectAuxOutputWorkerConnector,
+)
+from tests.distributed.aux_output_connector.utils import (
+    DictObjectStore,
+    wait_for_writer,
 )
 
 pytestmark = pytest.mark.cpu_test

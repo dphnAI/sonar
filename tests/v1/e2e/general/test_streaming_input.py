@@ -609,9 +609,7 @@ async def test_streaming_input_overflow_chunk_dropped_session_continues(
 
     async def consume() -> None:
         nonlocal finish_count, full_text
-        async for output in engine.generate(
-            input_generator(), sampling_params, request_id
-        ):
+        async for output in engine.generate(input_generator(), sampling_params, request_id):
             outputs.append(output)
             if output.outputs and output.outputs[0].text:
                 full_text += output.outputs[0].text
@@ -626,11 +624,7 @@ async def test_streaming_input_overflow_chunk_dropped_session_continues(
     assert outputs[-1].finished
     assert len(full_text) > 0
     empty_turns = [
-        out
-        for out in outputs
-        if out.outputs
-        and out.outputs[0].finish_reason == "length"
-        and not out.outputs[0].text
+        out for out in outputs if out.outputs and out.outputs[0].finish_reason == "length" and not out.outputs[0].text
     ]
     assert len(empty_turns) == 1, "the dropped chunk must end one empty reply"
     assert not engine.output_processor.has_unfinished_requests()

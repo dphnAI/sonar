@@ -12,10 +12,6 @@ import pytest
 import torch
 import zmq
 
-from tests.v1.kv_connector.unit.offloading_connector.utils import (
-    make_kv_cache_group,
-    sliding_window_layer,
-)
 from sonar.config import (
     CacheConfig,
     DeviceConfig,
@@ -52,6 +48,10 @@ from sonar.v1.kv_cache_interface import (
     KVCacheConfig,
     KVCacheTensor,
     compute_layer_kv_cache_shape_bytes,
+)
+from tests.v1.kv_connector.unit.offloading_connector.utils import (
+    make_kv_cache_group,
+    sliding_window_layer,
 )
 
 from ..utils import create_request, create_scheduler

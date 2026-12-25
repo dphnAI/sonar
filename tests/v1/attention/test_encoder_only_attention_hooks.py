@@ -9,13 +9,6 @@ from dataclasses import dataclass
 import pytest
 import torch
 
-from tests.v1.attention.utils import (
-    BatchSpec,
-    create_common_attn_metadata,
-    create_standard_kv_cache_spec,
-    create_sonar_config,
-    registered_attention_layers,
-)
 from sonar.model_executor.layers.attention import encoder_only_attention
 from sonar.model_executor.models import register_model_config
 from sonar.model_executor.models.config import (
@@ -28,6 +21,13 @@ from sonar.v1.attention.backends.flex_attention import (
     FlexAttentionBackend,
     FlexAttentionMetadata,
     FlexAttentionMetadataBuilder,
+)
+from tests.v1.attention.utils import (
+    BatchSpec,
+    create_common_attn_metadata,
+    create_sonar_config,
+    create_standard_kv_cache_spec,
+    registered_attention_layers,
 )
 
 pytestmark = pytest.mark.cpu_test
@@ -44,15 +44,11 @@ def test_encoder_only_attention_takes_a_backend(monkeypatch):
 
     monkeypatch.setattr(encoder_only_attention, "get_attn_backend", no_selection)
     monkeypatch.setattr(encoder_only_attention.Attention, "__init__", record)
-    encoder_only_attention.EncoderOnlyAttention(
-        num_heads=2, head_size=64, scale=1.0, attn_backend=FlexAttentionBackend
-    )
+    encoder_only_attention.EncoderOnlyAttention(num_heads=2, head_size=64, scale=1.0, attn_backend=FlexAttentionBackend)
     # Wrapped like a selected backend: non-causal metadata, same impl.
     backend = seen["attn_backend"]
     assert issubclass(backend, FlexAttentionBackend)
-    assert backend is encoder_only_attention.create_encoder_only_attention_backend(
-        FlexAttentionBackend
-    )
+    assert backend is encoder_only_attention.create_encoder_only_attention_backend(FlexAttentionBackend)
     assert seen["attn_type"] == AttentionType.ENCODER_ONLY
 
 
@@ -60,12 +56,8 @@ def test_given_backend_logs_a_warning(monkeypatch, caplog_sonar):
     from sonar.config import AttentionConfig, SonarConfig, set_current_sonar_config
     from sonar.v1.attention.backends.registry import AttentionBackendEnum
 
-    monkeypatch.setattr(
-        encoder_only_attention.Attention, "__init__", lambda self, **kwargs: None
-    )
-    sonar_config = SonarConfig(
-        attention_config=AttentionConfig(backend=AttentionBackendEnum.TRITON_ATTN)
-    )
+    monkeypatch.setattr(encoder_only_attention.Attention, "__init__", lambda self, **kwargs: None)
+    sonar_config = SonarConfig(attention_config=AttentionConfig(backend=AttentionBackendEnum.TRITON_ATTN))
     with set_current_sonar_config(sonar_config):
         encoder_only_attention.EncoderOnlyAttention(
             num_heads=2, head_size=64, scale=1.0, attn_backend=FlexAttentionBackend
@@ -85,12 +77,8 @@ _SameNameFlexBackend = type(
 
 
 def test_wrapped_backends_keep_their_identity():
-    stock = encoder_only_attention.create_encoder_only_attention_backend(
-        FlexAttentionBackend
-    )
-    own = encoder_only_attention.create_encoder_only_attention_backend(
-        _SameNameFlexBackend
-    )
+    stock = encoder_only_attention.create_encoder_only_attention_backend(FlexAttentionBackend)
+    own = encoder_only_attention.create_encoder_only_attention_backend(_SameNameFlexBackend)
     # Attention groups are keyed by `full_cls_name()`: the two must not share one.
     assert stock.full_cls_name() == (
         FlexAttentionBackend.__module__,
@@ -115,15 +103,9 @@ def test_bert_layers_receive_the_backend(monkeypatch, dist_init, model_cls):
         seen.append(attn_backend)
 
     monkeypatch.setattr(encoder_only_attention.EncoderOnlyAttention, "__init__", record)
-    sonar_config = SonarConfig(
-        model_config=ModelConfig(
-            "sentence-transformers/all-MiniLM-L6-v2", runner="pooling"
-        )
-    )
+    sonar_config = SonarConfig(model_config=ModelConfig("sentence-transformers/all-MiniLM-L6-v2", runner="pooling"))
     with set_current_sonar_config(sonar_config):
-        getattr(bert, model_cls)(
-            sonar_config=sonar_config, prefix="model", attn_backend=FlexAttentionBackend
-        )
+        getattr(bert, model_cls)(sonar_config=sonar_config, prefix="model", attn_backend=FlexAttentionBackend)
     # Every encoder layer gets the model's backend.
     assert len(seen) == sonar_config.model_config.hf_config.num_hidden_layers
     assert all(backend is FlexAttentionBackend for backend in seen)
@@ -166,15 +148,11 @@ class _LimitBuilder(FlexAttentionMetadataBuilder):
 
 def _build(builder_cls, monkeypatch, configure=None):
     # CPU test: build the block mask eagerly, without torch.compile.
-    monkeypatch.setattr(
-        flex_attention, "create_block_mask_compiled", flex_attention.create_block_mask
-    )
+    monkeypatch.setattr(flex_attention, "create_block_mask_compiled", flex_attention.create_block_mask)
     sonar_config = create_sonar_config(max_model_len=256, block_size=16)
     device = torch.device("cpu")
     layer_names = ["layer.0"]
-    with registered_attention_layers(
-        sonar_config, layer_names, AttentionType.ENCODER_ONLY, None
-    ):
+    with registered_attention_layers(sonar_config, layer_names, AttentionType.ENCODER_ONLY, None):
         builder = builder_cls(
             create_standard_kv_cache_spec(sonar_config),
             layer_names,

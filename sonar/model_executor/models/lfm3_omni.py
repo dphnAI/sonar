@@ -78,13 +78,9 @@ class Lfm3OmniProcessingInfo(Lfm3AudioProcessingInfo, Lfm3VlProcessingInfo):
     def get_supported_mm_limits(self) -> Mapping[str, int | None]:
         return {"image": None, "video": None, "audio": None}
 
-    def get_mm_max_tokens_per_item(
-        self, seq_len: int, mm_counts: Mapping[str, int] | None = None
-    ) -> Mapping[str, int]:
+    def get_mm_max_tokens_per_item(self, seq_len: int, mm_counts: Mapping[str, int] | None = None) -> Mapping[str, int]:
         return {
-            **Lfm3VlProcessingInfo.get_mm_max_tokens_per_item(
-                self, seq_len, mm_counts or {}
-            ),
+            **Lfm3VlProcessingInfo.get_mm_max_tokens_per_item(self, seq_len, mm_counts or {}),
             **super().get_mm_max_tokens_per_item(seq_len, mm_counts),
         }
 
@@ -175,27 +171,18 @@ class Lfm3OmniMultiModalProcessor(Lfm3VlMultiModalProcessor):
         start, end = self._span_token_ids()
         return [start, *tokens, end]
 
-    def _with_soundtrack(
-        self, video: _VideoGroups, num_tokens: int
-    ) -> PromptUpdateDetails:
+    def _with_soundtrack(self, video: _VideoGroups, num_tokens: int) -> PromptUpdateDetails:
         """Splits the soundtrack's encoder tokens at the first frame of each
         group, after the group."""
         processor = self.info.get_hf_processor()
         extractor = processor.feature_extractor
-        seconds_per_token = (
-            extractor.hop_length * extractor.encoder_stride / extractor.sampling_rate
-        )
-        bounds = [0] + [
-            min(num_tokens, round(start / seconds_per_token))
-            for start in video.group_starts[1:]
-        ]
+        seconds_per_token = extractor.hop_length * extractor.encoder_stride / extractor.sampling_rate
+        bounds = [0] + [min(num_tokens, round(start / seconds_per_token)) for start in video.group_starts[1:]]
         bounds = [max(bounds[: i + 1]) for i in range(len(bounds))] + [num_tokens]
         tokens: list[int] = []
         for group, first, last in zip(video.groups, bounds, bounds[1:]):
             tokens += group + [processor.audio_token_id] * (last - first)
-        return PromptUpdateDetails.select_token_id(
-            self._wrap(tokens), processor.video_token_id
-        )
+        return PromptUpdateDetails.select_token_id(self._wrap(tokens), processor.video_token_id)
 
     def _get_prompt_updates(
         self,
@@ -212,16 +199,12 @@ class Lfm3OmniMultiModalProcessor(Lfm3VlMultiModalProcessor):
         use_audio_in_video = bool(hf_processor_mm_kwargs.get("use_audio_in_video"))
 
         def wrapped(token_id: int, count: int) -> PromptUpdateDetails:
-            return PromptUpdateDetails.select_token_id(
-                self._wrap([token_id] * count), token_id
-            )
+            return PromptUpdateDetails.select_token_id(self._wrap([token_id] * count), token_id)
 
         def image_replacement(item_idx: int) -> PromptUpdateDetails:
             grid_thw = out_mm_kwargs["image"][item_idx]["image_grid_thw"].data
             assert isinstance(grid_thw, torch.Tensor)
-            return wrapped(
-                processor.image_token_id, int(grid_thw.prod()) // merge_length
-            )
+            return wrapped(processor.image_token_id, int(grid_thw.prod()) // merge_length)
 
         def audio_replacement(item_idx: int) -> PromptUpdateDetails:
             item = out_mm_kwargs["audio"][item_idx]
@@ -261,24 +244,16 @@ class Lfm3OmniMultiModalProcessor(Lfm3VlMultiModalProcessor):
             # averaged timestamps lose, so take the frame indices the loader
             # sampled; frames resampled by the HF processor change the count.
             videos = mm_items.get("video")
-            video = (
-                videos.get(item_idx)
-                if isinstance(videos, VideoProcessorItems)
-                else None
-            )
+            video = videos.get(item_idx) if isinstance(videos, VideoProcessorItems) else None
             metadata = video[1] if isinstance(video, tuple) else {}
             indices = metadata.get("frames_indices", [])
             if -(-len(indices) // temporal_patch_size) != len(groups):
-                raise ValueError(
-                    "`use_audio_in_video` needs videos sampled by the video loader"
-                )
+                raise ValueError("`use_audio_in_video` needs videos sampled by the video loader")
             return _VideoGroups(
                 full=details.full,
                 is_embed=details.is_embed,
                 groups=groups,
-                group_starts=[
-                    index / metadata["fps"] for index in indices[::temporal_patch_size]
-                ],
+                group_starts=[index / metadata["fps"] for index in indices[::temporal_patch_size]],
             )
 
         return [
@@ -287,9 +262,7 @@ class Lfm3OmniMultiModalProcessor(Lfm3VlMultiModalProcessor):
             PromptReplacement("audio", [processor.audio_token_id], audio_replacement),
         ]
 
-    def _with_soundtrack_placeholders(
-        self, prompt: list[int], num_audios: int
-    ) -> list[int]:
+    def _with_soundtrack_placeholders(self, prompt: list[int], num_audios: int) -> list[int]:
         """The chat parser adds each video's decoded soundtrack as the audio
         item right after it; the openai content format puts no placeholder for
         it in the prompt. When the audio items outnumber the placeholders by
@@ -320,9 +293,7 @@ class Lfm3OmniMultiModalProcessor(Lfm3VlMultiModalProcessor):
                 None,
             )
             if clip_idx is None:
-                raise ValueError(
-                    "`use_audio_in_video` needs an audio clip after each video"
-                )
+                raise ValueError("`use_audio_in_video` needs an audio clip after each video")
             taken.append(clip_idx)
         return dict(enumerate(taken))
 
@@ -341,29 +312,22 @@ class Lfm3OmniMultiModalProcessor(Lfm3VlMultiModalProcessor):
         mm_item_counts = mm_items.get_all_counts()
         self._validate_mm_kwargs(mm_res.kwargs, mm_item_counts)
         self._validate_mm_updates(mm_res.prompt_updates, mm_item_counts)
-        prompt = self._with_soundtrack_placeholders(
-            mm_res.prompt_ids, mm_item_counts.get("audio", 0)
-        )
+        prompt = self._with_soundtrack_placeholders(mm_res.prompt_ids, mm_item_counts.get("audio", 0))
 
         # A soundtrack's own placeholder expands to nothing; its tokens follow
         # its video's frame groups instead.
         soundtracks = self._soundtracks(prompt)
         updates: dict[str, list[list[ResolvedPromptUpdate]]] = {
-            modality: [list(item) for item in items]
-            for modality, items in mm_res.prompt_updates.items()
+            modality: [list(item) for item in items] for modality, items in mm_res.prompt_updates.items()
         }
         audio_token_id = self.info.get_hf_processor().audio_token_id
         for video_idx, audio_idx in soundtracks.items():
             (video,) = updates["video"][video_idx]
             (audio,) = updates["audio"][audio_idx]
             assert isinstance(video.content, _VideoGroups)
-            content = self._with_soundtrack(
-                video.content, audio.content.full.count(audio_token_id)
-            )
+            content = self._with_soundtrack(video.content, audio.content.full.count(audio_token_id))
             updates["video"][video_idx] = [replace(video, content=content)]
-            updates["audio"][audio_idx] = [
-                replace(audio, content=PromptUpdateDetails.from_seq([]))
-            ]
+            updates["audio"][audio_idx] = [replace(audio, content=PromptUpdateDetails.from_seq([]))]
 
         prompt_ids, placeholders = self._apply_prompt_updates(prompt, updates)
         audio_placeholders = list(placeholders.get("audio", []))
@@ -392,8 +356,7 @@ class Lfm3OmniMultiModalProcessor(Lfm3VlMultiModalProcessor):
 )
 class Lfm3OmniForConditionalGeneration(Lfm3VlForConditionalGeneration):
     hf_to_sonar_mapper = (
-        Lfm3VlForConditionalGeneration.hf_to_sonar_mapper
-        | Lfm3AudioForConditionalGeneration.hf_to_sonar_mapper
+        Lfm3VlForConditionalGeneration.hf_to_sonar_mapper | Lfm3AudioForConditionalGeneration.hf_to_sonar_mapper
     )
 
     @classmethod
@@ -407,13 +370,9 @@ class Lfm3OmniForConditionalGeneration(Lfm3VlForConditionalGeneration):
         config: Lfm3OmniConfig = sonar_config.model_config.hf_config
         with self._mark_tower_model(sonar_config, "audio"):
             self.audio_encoder = Lfm3AudioEncoder(config.audio_encoder_config)
-            self.audio_projector = Lfm3AudioProjector(
-                config, prefix=maybe_prefix(prefix, "audio_projector")
-            )
+            self.audio_projector = Lfm3AudioProjector(config, prefix=maybe_prefix(prefix, "audio_projector"))
 
-    _parse_and_validate_audio_input = (
-        Lfm3AudioForConditionalGeneration._parse_and_validate_audio_input
-    )
+    _parse_and_validate_audio_input = Lfm3AudioForConditionalGeneration._parse_and_validate_audio_input
 
     def embed_multimodal(self, **kwargs: object) -> MultiModalEmbeddings:
         audio_input = self._parse_and_validate_audio_input(**kwargs)
@@ -437,11 +396,7 @@ class Lfm3OmniForConditionalGeneration(Lfm3VlForConditionalGeneration):
         *,
         is_multimodal: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        if (
-            multimodal_embeddings
-            and is_multimodal is not None
-            and may_interleave_audio_video(multimodal_embeddings)
-        ):
+        if multimodal_embeddings and is_multimodal is not None and may_interleave_audio_video(multimodal_embeddings):
             masks = get_omni_modality_masks(
                 input_ids,
                 multimodal_embeddings,
@@ -468,6 +423,4 @@ class Lfm3OmniForConditionalGeneration(Lfm3VlForConditionalGeneration):
                     is_audio,
                     is_multimodal,
                 )
-        return super().embed_input_ids(
-            input_ids, multimodal_embeddings, is_multimodal=is_multimodal
-        )
+        return super().embed_input_ids(input_ids, multimodal_embeddings, is_multimodal=is_multimodal)

@@ -15,13 +15,13 @@ many-nats divergence and scrambled top-k sets."""
 import pytest
 import torch
 
-from tests.utils import multi_gpu_test
 from sonar import LLM, SamplingParams
 from sonar.distributed import (
     cleanup_dist_env_and_memory,
     tensor_model_parallel_all_gather,
 )
 from sonar.logprobs import Logprob, LogprobsOnePosition
+from tests.utils import multi_gpu_test
 
 MODEL = "meta-llama/Llama-3.2-1B-Instruct"
 GPT_OSS_MODEL = "trl-internal-testing/tiny-GptOssForCausalLM"
@@ -329,18 +329,13 @@ def test_sharded_sampling_outputs_match(
 
 
 @multi_gpu_test(num_gpus=2)
-def test_inkling2_sharded_sampling_outputs_match(
-    monkeypatch: pytest.MonkeyPatch, tmp_path
-):
+def test_inkling2_sharded_sampling_outputs_match(monkeypatch: pytest.MonkeyPatch, tmp_path):
     """Inkling2 (random weights) samples the same with batch sharding."""
     from tests.models.inkling2.test_model import TINY_CONFIG, _write_model
 
     _configure_test_environment(monkeypatch)
     model_path = _write_model(tmp_path, TINY_CONFIG)
-    prompts = [
-        {"prompt_token_ids": list(range(2 + 100 * i, 10 + 100 * i + i))}
-        for i in range(len(PROMPTS))
-    ]
+    prompts = [{"prompt_token_ids": list(range(2 + 100 * i, 10 + 100 * i + i))} for i in range(len(PROMPTS))]
     sampling_params = _sampling_params(len(prompts))
     ref_outputs, shard_outputs = (
         _generate(
@@ -357,6 +352,4 @@ def test_inkling2_sharded_sampling_outputs_match(
         )
         for disable_sharding in (True, False)
     )
-    _assert_outputs_match(
-        ref_outputs, shard_outputs, sampling_params + sampling_params[::-1]
-    )
+    _assert_outputs_match(ref_outputs, shard_outputs, sampling_params + sampling_params[::-1])

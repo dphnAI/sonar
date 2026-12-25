@@ -20,11 +20,11 @@ from utils import (
 )
 
 import sonar.envs as envs
-from tests.utils import multi_gpu_test
 from sonar import LLM, SamplingParams
 from sonar.inputs import TokensPrompt
 from sonar.platforms import current_platform
 from sonar.transformers_utils.config import get_config
+from tests.utils import multi_gpu_test
 
 
 @skip_unsupported

@@ -13,7 +13,7 @@ namespace vec_op {
 struct fp8_e4m3_tag {};
 struct fp8_e5m2_tag {};
 
-#define SONAR_DISPATCH_CASE_FLOATING_TYPES(...)            \
+#define SONAR_DISPATCH_CASE_FLOATING_TYPES(...)           \
   AT_DISPATCH_CASE(at::ScalarType::Float, __VA_ARGS__)    \
   AT_DISPATCH_CASE(at::ScalarType::BFloat16, __VA_ARGS__) \
   AT_DISPATCH_CASE(at::ScalarType::Half, __VA_ARGS__)

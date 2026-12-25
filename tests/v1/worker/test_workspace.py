@@ -282,9 +282,7 @@ def test_profile_reservation_covers_microbatches_per_lane(monkeypatch):
     """Every slot fits after locking without growing lanes or shrinking peers."""
     active_ubatch = 0
     monkeypatch.setattr(workspace, "dbo_current_ubatch_id", lambda: active_ubatch)
-    manager = workspace.WorkspaceManager(
-        torch.device("cpu"), num_ubatches=2, num_lanes=2
-    )
+    manager = workspace.WorkspaceManager(torch.device("cpu"), num_ubatches=2, num_lanes=2)
     manager.get_simultaneous(((512,), torch.uint8))
     with workspace.use_workspace_lane(1):
         manager.get_simultaneous(((256,), torch.uint8))

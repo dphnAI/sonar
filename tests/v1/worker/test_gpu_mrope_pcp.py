@@ -71,17 +71,13 @@ from sonar.v1.worker.gpu.mm.rope import RopeState
         ),
     ],
 )
-def test_prepare_positions(
-    idx_mapping, query_start_loc, input_positions, prefill_lens, expected
-):
+def test_prepare_positions(idx_mapping, query_start_loc, input_positions, prefill_lens, expected):
     device = torch.device(current_platform.device_type)
     rope = RopeState(3, 2, 8, 8, device)
     for req_idx in range(2):
         for dim in range(3):
             base = 100 * (req_idx + 1) + 10 * (dim + 1)
-            rope.prefill_positions.stage_write(
-                req_idx * 3 + dim, 0, np.arange(base, base + 8, dtype=np.int32)
-            )
+            rope.prefill_positions.stage_write(req_idx * 3 + dim, 0, np.arange(base, base + 8, dtype=np.int32))
     rope.prefill_delta.np[:] = [0, 2]
     rope.apply_staged_writes()
 

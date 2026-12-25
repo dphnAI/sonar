@@ -17,7 +17,6 @@ numerically identical to the unfused model path.
 import torch
 
 import sonar.envs as envs
-
 from sonar.distributed.communication_op import tensor_model_parallel_all_reduce
 from sonar.distributed.parallel_state import (
     get_tensor_model_parallel_rank,
@@ -170,9 +169,7 @@ def fused_allreduce_gemma_rms_norm(
         return norm_out, hidden_states
 
     # all-reduce-overlap: the fused all-reduce bypasses the microbatch hand-off.
-    if not dbo_enabled("all-reduce-overlap") and _can_use_aiter_fused_ar_rms(
-        hidden_states
-    ):
+    if not dbo_enabled("all-reduce-overlap") and _can_use_aiter_fused_ar_rms(hidden_states):
         from sonar._aiter_ops import rocm_aiter_ops
 
         return rocm_aiter_ops.get_fused_allreduce_rmsnorm_op()(

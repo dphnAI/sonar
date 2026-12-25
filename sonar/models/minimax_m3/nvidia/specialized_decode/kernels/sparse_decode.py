@@ -67,9 +67,7 @@ def _kernel():
     try:
         from . import sparse_decode_kernel
     except ImportError as e:  # pragma: no cover - depends on the install
-        raise CuteDslUnavailable(
-            f"sparse_decode needs the CuTe DSL (nvidia-cutlass-dsl): {e}"
-        ) from e
+        raise CuteDslUnavailable(f"sparse_decode needs the CuTe DSL (nvidia-cutlass-dsl): {e}") from e
     return sparse_decode_kernel
 
 
@@ -111,10 +109,7 @@ def _compile(cl: int, hq: int, pre: bool, minb: int, pdl: bool, cap: int = 0):
     import torch
 
     if torch.cuda.is_current_stream_capturing():
-        raise RuntimeError(
-            f"sparse_decode: kernel {key} must be compiled outside CUDA-graph capture "
-            "(build())"
-        )
+        raise RuntimeError(f"sparse_decode: kernel {key} must be compiled outside CUDA-graph capture (build())")
     k = _kernel()
     i64, i32, f32 = cutlass.Int64, cutlass.Int32, cutlass.Float32
     stream = cuda_driver.CUstream(torch.cuda.current_stream().cuda_stream)
@@ -168,9 +163,7 @@ def _kernel_function(key: tuple):
     err, kf = drv.cuKernelGetFunction(kernels[0])
     if err != drv.CUresult.CUDA_SUCCESS:
         raise RuntimeError(f"sparse_decode: cuKernelGetFunction: {err}")
-    err, static = drv.cuFuncGetAttribute(
-        drv.CUfunction_attribute.CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES, kf
-    )
+    err, static = drv.cuFuncGetAttribute(drv.CUfunction_attribute.CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES, kf)
     need = _kernel().smem_alloc(key[5])
     dyn = 0 if (err == drv.CUresult.CUDA_SUCCESS and static >= need) else need
     if dyn:
@@ -218,9 +211,7 @@ def num_regs(cl: int, minb: int = 1, hq: int = HEADS_PER_KV, pre: bool = True) -
     key = (int(cl), int(hq), bool(pre), int(minb), True, 0)
     _compile(*key)
     kf, _, _ = _kernel_function(key)
-    err, n = drv.cuFuncGetAttribute(
-        drv.CUfunction_attribute.CU_FUNC_ATTRIBUTE_NUM_REGS, kf
-    )
+    err, n = drv.cuFuncGetAttribute(drv.CUfunction_attribute.CU_FUNC_ATTRIBUTE_NUM_REGS, kf)
     return int(n) if err == drv.CUresult.CUDA_SUCCESS else -1
 
 
@@ -249,10 +240,7 @@ def split_kv(kv_cache):
     import torch
 
     if kv_cache.dim() != 4 or kv_cache.shape[-1] != 2 * HEAD_DIM:
-        raise ValueError(
-            "sparse_decode: kv cache [pages, Hkv, 128, 256] expected, got "
-            f"{tuple(kv_cache.shape)}"
-        )
+        raise ValueError(f"sparse_decode: kv cache [pages, Hkv, 128, 256] expected, got {tuple(kv_cache.shape)}")
     kv = kv_cache.view(torch.uint8)
     return kv[..., :HEAD_DIM], kv[..., HEAD_DIM:]
 
@@ -301,15 +289,10 @@ class ClusterSparseDecodeStage:
         one_wave_rows: int = ONE_WAVE_ROWS,
         min_blocks: int = MIN_BLOCKS,
     ):
-        self.fmt = _dtypes.kv_cache_format(
-            kv_cache_dtype
-        )  # rejects nvfp4 / unimplemented
+        self.fmt = _dtypes.kv_cache_format(kv_cache_dtype)  # rejects nvfp4 / unimplemented
         self.num_kv_heads = int(num_kv_heads)
         if heads_per_kv not in HEADS_PER_KV_BUILDS:
-            raise ValueError(
-                f"sparse_decode: {heads_per_kv} Q heads per KV head, not one of "
-                f"{HEADS_PER_KV_BUILDS}"
-            )
+            raise ValueError(f"sparse_decode: {heads_per_kv} Q heads per KV head, not one of {HEADS_PER_KV_BUILDS}")
         self.heads_per_kv = int(heads_per_kv)
         self.qk_scale = float(sm_scale) * float(q_scale) * float(k_scale)
         # The kernel's fp32 log2-domain scale, rounded as the CUDA launcher did (double
@@ -317,9 +300,7 @@ class ClusterSparseDecodeStage:
         self.qk_scale_log2 = float(_f32(self.qk_scale * 1.4426950408889634))
         self.v_scale = float(_f32(float(v_scale)))
         if not 1 <= max_rows <= MAX_ROWS:
-            raise ValueError(
-                f"sparse_decode: max_rows {max_rows} outside 1..{MAX_ROWS}"
-            )
+            raise ValueError(f"sparse_decode: max_rows {max_rows} outside 1..{MAX_ROWS}")
         self.max_rows, self.pdl, self.strict = (
             int(max_rows),
             bool(pdl),
@@ -350,24 +331,18 @@ class ClusterSparseDecodeStage:
         smem = smem_bytes()
         if smem > spec.smem_per_block_opt_in:
             raise _arch.ResidencyError(
-                f"sparse_decode: {smem} B smem per CTA > "
-                f"{spec.smem_per_block_opt_in} B on {spec.name}"
+                f"sparse_decode: {smem} B smem per CTA > {spec.smem_per_block_opt_in} B on {spec.name}"
             )
         for cl in geometry.SPARSE_CLUSTER_SIZES:
             n = max_clusters(cl, self.min_blocks, self.heads_per_kv)
             if n < 0:
-                raise RuntimeError(
-                    f"sparse_decode: cudaOccupancyMaxActiveClusters(CL={cl}) failed: "
-                    f"error {-n}"
-                )
+                raise RuntimeError(f"sparse_decode: cudaOccupancyMaxActiveClusters(CL={cl}) failed: error {-n}")
             self.max_active_clusters[cl] = n
         for rows in range(1, self.max_rows + 1):
             need = rows * self.num_kv_heads
             one_wave = self.strict and rows <= self.one_wave_rows
             try:
-                cl = geometry.sparse_cluster_size(
-                    rows, self.num_kv_heads, self.max_active_clusters, one_wave=one_wave
-                )
+                cl = geometry.sparse_cluster_size(rows, self.num_kv_heads, self.max_active_clusters, one_wave=one_wave)
             except ValueError as err:
                 raise _arch.ResidencyError(
                     f"sparse_decode: {rows} rows x {self.num_kv_heads} KV heads "
@@ -379,19 +354,12 @@ class ClusterSparseDecodeStage:
             if self.max_active_clusters[cl] < need:
                 self.multi_wave_rows.append(rows)
         if self.min_blocks == MIN_BLOCKS and ALT_MIN_BLOCKS != MIN_BLOCKS:
-            alt = {
-                c: max_clusters(c, ALT_MIN_BLOCKS, self.heads_per_kv)
-                for c in geometry.SPARSE_CLUSTER_SIZES
-            }
+            alt = {c: max_clusters(c, ALT_MIN_BLOCKS, self.heads_per_kv) for c in geometry.SPARSE_CLUSTER_SIZES}
             self.alt_max_active_clusters = alt
             for rows in list(self.multi_wave_rows):
                 cl = self.cluster_sizes[rows]
-                waves = geometry.sparse_waves(
-                    rows, self.num_kv_heads, cl, self.max_active_clusters
-                )
-                acl = geometry.sparse_cluster_size(
-                    rows, self.num_kv_heads, alt, one_wave=False
-                )
+                waves = geometry.sparse_waves(rows, self.num_kv_heads, cl, self.max_active_clusters)
+                acl = geometry.sparse_cluster_size(rows, self.num_kv_heads, alt, one_wave=False)
                 if geometry.sparse_waves(rows, self.num_kv_heads, acl, alt) < waves:
                     self.cluster_sizes[rows] = acl
                     self.row_min_blocks[rows] = ALT_MIN_BLOCKS
@@ -399,17 +367,12 @@ class ClusterSparseDecodeStage:
                         self.multi_wave_rows.remove(rows)
         if CAP_CTAS:
             capped = {
-                c: max_clusters(c, MIN_BLOCKS, self.heads_per_kv, CAP_CTAS)
-                for c in geometry.SPARSE_CLUSTER_SIZES
+                c: max_clusters(c, MIN_BLOCKS, self.heads_per_kv, CAP_CTAS) for c in geometry.SPARSE_CLUSTER_SIZES
             }
             self.cap_max_active_clusters = capped
             for rows in self.multi_wave_rows:
                 cl, mb = self.cluster_sizes[rows], self.row_min_blocks[rows]
-                have = (
-                    self.alt_max_active_clusters
-                    if mb == ALT_MIN_BLOCKS
-                    else self.max_active_clusters
-                )
+                have = self.alt_max_active_clusters if mb == ALT_MIN_BLOCKS else self.max_active_clusters
                 if (
                     mb == MIN_BLOCKS
                     and 0 < capped[cl] < have[cl]
@@ -529,24 +492,10 @@ def launch(
     t = q_fp8.shape[0]
     if not 1 <= t <= 128:
         raise ValueError("sparse_decode: rows 1..128 (the MXFP8 scale tile)")
-    if (
-        prewait not in (0, 1, 3)
-        or cl not in geometry.SPARSE_CLUSTER_SIZES
-        or min_blocks not in (1, 2, 3)
-    ):
-        raise ValueError(
-            f"sparse_decode: build (cl {cl}, min blocks {min_blocks}, prewait "
-            f"{prewait}) not supported"
-        )
-    if not (
-        q_fp8.dim() == 3
-        and q_fp8.shape[2] == HEAD_DIM
-        and q_fp8.stride(2) == 1
-        and q_fp8.element_size() == 1
-    ):
-        raise ValueError(
-            "sparse_decode: q must be e4m3 [T, Hq, 128] with a contiguous last dim"
-        )
+    if prewait not in (0, 1, 3) or cl not in geometry.SPARSE_CLUSTER_SIZES or min_blocks not in (1, 2, 3):
+        raise ValueError(f"sparse_decode: build (cl {cl}, min blocks {min_blocks}, prewait {prewait}) not supported")
+    if not (q_fp8.dim() == 3 and q_fp8.shape[2] == HEAD_DIM and q_fp8.stride(2) == 1 and q_fp8.element_size() == 1):
+        raise ValueError("sparse_decode: q must be e4m3 [T, Hq, 128] with a contiguous last dim")
     if not (
         k.dim() == 4
         and v.dim() == 4
@@ -557,9 +506,7 @@ def launch(
         and k.element_size() == 1
         and v.element_size() == 1
     ):
-        raise ValueError(
-            "sparse_decode: k/v must be uint8/e4m3 [pages, Hkv, 128, 128] views"
-        )
+        raise ValueError("sparse_decode: k/v must be uint8/e4m3 [pages, Hkv, 128, 128] views")
     hkv = k.shape[1]
     if heads_per_kv not in HEADS_PER_KV_BUILDS or q_fp8.shape[1] != heads_per_kv * hkv:
         raise ValueError(f"sparse_decode: {heads_per_kv} Q heads per KV head")
@@ -570,24 +517,12 @@ def launch(
         and tables.shape[2] >= TOPK
         and tables.stride(2) == 1
     ):
-        raise ValueError(
-            "sparse_decode: tables must be int32 [Hkv, >= T, >= 16] with a contiguous "
-            "last dim"
-        )
-    if not (
-        lens.dtype == torch.int32
-        and lens.shape[0] == hkv
-        and lens.shape[1] >= t
-        and lens.stride(1) == 1
-    ):
-        raise ValueError(
-            "sparse_decode: lens must be int32 [Hkv, >= T] with contiguous rows"
-        )
+        raise ValueError("sparse_decode: tables must be int32 [Hkv, >= T, >= 16] with a contiguous last dim")
+    if not (lens.dtype == torch.int32 and lens.shape[0] == hkv and lens.shape[1] >= t and lens.stride(1) == 1):
+        raise ValueError("sparse_decode: lens must be int32 [Hkv, >= T] with contiguous rows")
     width = q_fp8.shape[1] * HEAD_DIM
     if not (out.dtype == torch.bfloat16 and out.stride(1) == 1):
-        raise ValueError(
-            "sparse_decode: out must be bf16 [T, Hq * 128] with a contiguous last dim"
-        )
+        raise ValueError("sparse_decode: out must be bf16 [T, Hq * 128] with a contiguous last dim")
     if not (
         q8.numel() >= t * width
         and q8.is_contiguous()
@@ -602,9 +537,7 @@ def launch(
         if done_cnt.dtype != torch.int64 or done_cnt.numel() < 1:
             raise ValueError("sparse_decode: done_cnt must be int64 [>= 1]")
         cnt = done_cnt.data_ptr()
-    fn = _compile(
-        cl, heads_per_kv, not (min_blocks == 1 and prewait == 0), min_blocks, pdl, cap
-    )
+    fn = _compile(cl, heads_per_kv, not (min_blocks == 1 and prewait == 0), min_blocks, pdl, cap)
     stream = cuda_driver.CUstream(torch.cuda.current_stream(q_fp8.device).cuda_stream)
     fn(
         q_fp8.data_ptr(),

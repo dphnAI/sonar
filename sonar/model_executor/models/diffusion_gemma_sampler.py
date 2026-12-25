@@ -87,9 +87,7 @@ def _tile_rows(max_tile_rows: int, cols: int, *itemsizes: int) -> list[int]:
 
 
 def _warmup_tensor(dtype: torch.dtype, *shape: int) -> TritonWarmupTensor:
-    return TritonWarmupTensor(
-        dtype, shape=shape, ptr_range_bytes=math.prod(shape) * dtype.itemsize
-    )
+    return TritonWarmupTensor(dtype, shape=shape, ptr_range_bytes=math.prod(shape) * dtype.itemsize)
 
 
 def _empty(like: Any, *shape: int, dtype: torch.dtype) -> Any:
@@ -212,9 +210,7 @@ def _row_stats_warmup_inputs(sonar_config: Any) -> list[dict[str, Any]]:
     return cases
 
 
-@triton_kernel_dispatcher_with_warmup(
-    kernel=_row_stats_kernel, warmup_inputs=_row_stats_warmup_inputs
-)
+@triton_kernel_dispatcher_with_warmup(kernel=_row_stats_kernel, warmup_inputs=_row_stats_warmup_inputs)
 def sample_row_stats(
     logits: torch.Tensor,
     temps: torch.Tensor,
@@ -357,9 +353,7 @@ def _sample_step_kernel(
     emitted = tl.where(is_denoise, argmax, emitted)
     tl.store(argmax_canvas, emitted, mask=in_row & is_denoise)
 
-    converged = ((mismatch == 0) & confident & (new_hist_len >= ST)) | (
-        new_step >= tl.load(max_steps_ptr + slot)
-    )
+    converged = ((mismatch == 0) & confident & (new_hist_len >= ST)) | (new_step >= tl.load(max_steps_ptr + slot))
     read_only = tl.load(read_only_ptr + slot) != 0
     # Commit done: denoise next. Denoise converged: commit next, unless a
     # read-only slot emits now and skips the commit forward.
@@ -390,9 +384,7 @@ def _sample_step_kernel(
     packed = tl.sort((key.to(tl.int64) << 32) | offs.to(tl.int64), 0)
     pos = (packed & 0xFFFFFFFF).to(tl.int32)
     key = (packed >> 32).to(tl.int32)
-    sorted_entropy = tl.where(key >= 0, key, key ^ 0x7FFFFFFF).to(
-        tl.float32, bitcast=True
-    )
+    sorted_entropy = tl.where(key >= 0, key, key ^ 0x7FFFFFFF).to(tl.float32, bitcast=True)
     sorted_entropy = tl.where(in_row, sorted_entropy, 0.0)
     accept = tl.cumsum(sorted_entropy, 0) - sorted_entropy <= entropy_bound
 
@@ -404,9 +396,7 @@ def _sample_step_kernel(
     noise = tl.load(random_tokens_ptr + row + pos, mask=in_row, other=0)
     sorted_argmax = tl.load(argmax_tokens_ptr + row + pos, mask=in_row, other=0)
     pinned = tl.load(pin_mask_ptr + slot * pin_mask_stride + pos, mask=in_row, other=0)
-    seed = tl.load(
-        seed_canvas_ptr + slot * seed_canvas_stride + pos, mask=in_row, other=0
-    )
+    seed = tl.load(seed_canvas_ptr + slot * seed_canvas_stride + pos, mask=in_row, other=0)
     token = tl.where(accept, sample, noise)
     token = tl.where(pinned != 0, seed, token)
     token = tl.where(next_commit, sorted_argmax, token)
@@ -446,9 +436,7 @@ def _sample_step_warmup_inputs(sonar_config: Any) -> dict[str, Any]:
     )
 
 
-@triton_kernel_dispatcher_with_warmup(
-    kernel=_sample_step_kernel, warmup_inputs=_sample_step_warmup_inputs
-)
+@triton_kernel_dispatcher_with_warmup(kernel=_sample_step_kernel, warmup_inputs=_sample_step_warmup_inputs)
 def sample_step(
     *,
     new_tokens: torch.Tensor,
@@ -563,35 +551,25 @@ def sample_step_reference(
 
     # Step update: +1 for denoise, reset to 0 for commit
     cur_step = step[decode_slots]
-    step[decode_slots] = torch.where(
-        is_denoise, cur_step + 1, cur_step.new_zeros(num_decode)
-    )
+    step[decode_slots] = torch.where(is_denoise, cur_step + 1, cur_step.new_zeros(num_decode))
 
     # Renoise draws from the whole vocabulary even for a constrained read.
     # The model was trained on random-vocabulary noise. Noise drawn from the
     # allowed set looks like garbled text, and later steps denoise it into
     # more garbled text.
     denoise_canvas = torch.where(eb_mask, new_tokens, random_tokens)
-    denoise_canvas = torch.where(
-        pin_mask[decode_slots], seed_canvas[decode_slots], denoise_canvas
-    )
-    canvas[decode_slots] = torch.where(
-        is_commit.unsqueeze(1), random_tokens, denoise_canvas
-    )
+    denoise_canvas = torch.where(pin_mask[decode_slots], seed_canvas[decode_slots], denoise_canvas)
+    canvas[decode_slots] = torch.where(is_commit.unsqueeze(1), random_tokens, denoise_canvas)
 
     # History: write argmax_tokens for denoise requests at circular position
     hist_len = history_len[decode_slots]
     write_pos = hist_len % ST
     for i in range(ST):
         write_here = ((write_pos == i) & is_denoise).unsqueeze(1)
-        history[decode_slots, i] = torch.where(
-            write_here, argmax_tokens, history[decode_slots, i]
-        )
+        history[decode_slots, i] = torch.where(write_here, argmax_tokens, history[decode_slots, i])
 
     # Argmax canvas: update for denoise, preserve for commit
-    argmax_canvas[decode_slots] = torch.where(
-        is_denoise.unsqueeze(1), argmax_tokens, argmax_canvas[decode_slots]
-    )
+    argmax_canvas[decode_slots] = torch.where(is_denoise.unsqueeze(1), argmax_tokens, argmax_canvas[decode_slots])
 
     new_hist_len = torch.where(is_denoise, hist_len + 1, hist_len.new_zeros(num_decode))
     history_len[decode_slots] = new_hist_len
@@ -615,9 +593,7 @@ def sample_step_reference(
     num_sampled[decode_idx] = (emit * valid_canvas_len).to(num_sampled.dtype)
 
     # Overwrite canvas with argmax for newly converged denoise requests
-    canvas[decode_slots] = torch.where(
-        next_commit.unsqueeze(1), argmax_canvas[decode_slots], canvas[decode_slots]
-    )
+    canvas[decode_slots] = torch.where(next_commit.unsqueeze(1), argmax_canvas[decode_slots], canvas[decode_slots])
     is_encoder_phase[decode_slots] = next_commit & ~read_only[decode_slots]
     return keep
 
@@ -650,9 +626,7 @@ def _softcap_warmup_inputs(sonar_config: Any) -> list[dict[str, Any]]:
     ]
 
 
-@triton_kernel_dispatcher_with_warmup(
-    kernel=_softcap_kernel, warmup_inputs=_softcap_warmup_inputs
-)
+@triton_kernel_dispatcher_with_warmup(kernel=_softcap_kernel, warmup_inputs=_softcap_warmup_inputs)
 def softcap_logits(logits: torch.Tensor, cap: float) -> DispatchSpec:
     """`tanh(logits / cap) * cap` in fp32, as a new `[rows, vocab]` tensor.
 

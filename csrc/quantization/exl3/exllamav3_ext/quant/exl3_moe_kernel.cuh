@@ -84,8 +84,8 @@ __global__ __launch_bounds__(EXL3_GEMM_BASE_THREADS* MOE_TILESIZE_K /
     for (; start < end; start += max_tokens_per_expert) {
       token_count = MIN(end - start, max_tokens_per_expert);
 
-      // Gather + input hadamard for g, u. Non-gated mode skips the g staging (and
-      // the g GEMM below); the activation synthesizes the gate lane from u
+      // Gather + input hadamard for g, u. Non-gated mode skips the g staging
+      // (and the g GEMM below); the activation synthesizes the gate lane from u
       const bool gated = act_function != MOE_ACT_RELU2_NOGATE;
       auto had_gather_gu_in = [&]() {
         const int warps_per_token = hidden_dim / 128;
@@ -98,9 +98,9 @@ __global__ __launch_bounds__(EXL3_GEMM_BASE_THREADS* MOE_TILESIZE_K /
           const half* in_ptr =
               hidden_state + token_idx * hidden_dim + token_off * 128;
           if (gated)
-            had_hf_r_128_inner<true, false>(in_ptr, temp_state_g + 128 * warp_idx,
-                                            exp_gate_suh + 128 * token_off,
-                                            0.088388347648f);
+            had_hf_r_128_inner<true, false>(
+                in_ptr, temp_state_g + 128 * warp_idx,
+                exp_gate_suh + 128 * token_off, 0.088388347648f);
           had_hf_r_128_inner<true, false>(in_ptr, temp_state_u + 128 * warp_idx,
                                           exp_up_suh + 128 * token_off,
                                           0.088388347648f);
@@ -116,10 +116,10 @@ __global__ __launch_bounds__(EXL3_GEMM_BASE_THREADS* MOE_TILESIZE_K /
         int size_m = token_count;
         while (size_m > 0) {
 #define ARGS                                                                 \
-    in_addr, trellis, out_addr, MIN(size_m, 16), hidden_dim, intermediate_dim, \
-        locks, nullptr
+  in_addr, trellis, out_addr, MIN(size_m, 16), hidden_dim, intermediate_dim, \
+      locks, nullptr
 #define SHAPE_ARGS \
-    MOE_TILESIZE_M, MOE_TILESIZE_K, MOE_TILESIZE_N, MOE_SH_STAGES, MOE_FRAG_STAGES
+  MOE_TILESIZE_M, MOE_TILESIZE_K, MOE_TILESIZE_N, MOE_SH_STAGES, MOE_FRAG_STAGES
           if constexpr (t_bits)
             exl3_gemm_kernel_inner<t_bits, false, cb, SHAPE_ARGS, false>(ARGS);
           else
@@ -175,8 +175,8 @@ __global__ __launch_bounds__(EXL3_GEMM_BASE_THREADS* MOE_TILESIZE_K /
                                   temp_intermediate_g + 128 * warp_idx,
                                   exp_gate_svh + 128 * token_off,
                                   exp_up_svh + 128 * token_off,
-                                  exp_down_suh + 128 * token_off, 0.088388347648f,
-                                  act_limit, act_function);
+                                  exp_down_suh + 128 * token_off,
+                                  0.088388347648f, act_limit, act_function);
         }
         group_barrier(group_idx, group_size, barrier_counters_sense);
       };
@@ -189,10 +189,10 @@ __global__ __launch_bounds__(EXL3_GEMM_BASE_THREADS* MOE_TILESIZE_K /
         int size_m = token_count;
         while (size_m > 0) {
 #define ARGS                                                                 \
-    in_addr, trellis, out_addr, MIN(size_m, 16), intermediate_dim, hidden_dim, \
-        locks, nullptr
+  in_addr, trellis, out_addr, MIN(size_m, 16), intermediate_dim, hidden_dim, \
+      locks, nullptr
 #define SHAPE_ARGS \
-    MOE_TILESIZE_M, MOE_TILESIZE_K, MOE_TILESIZE_N, MOE_SH_STAGES, MOE_FRAG_STAGES
+  MOE_TILESIZE_M, MOE_TILESIZE_K, MOE_TILESIZE_N, MOE_SH_STAGES, MOE_FRAG_STAGES
           if constexpr (t_bits)
             exl3_gemm_kernel_inner<t_bits, false, cb, SHAPE_ARGS, false>(ARGS);
           else

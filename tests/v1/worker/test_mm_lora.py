@@ -79,9 +79,7 @@ def test_set_active_mm_loras_skips_prompt_embeds_passthrough():
     apply tower/connector LoRA to. set_active_mm_loras must skip it instead
     of forwarding it to the model's get_mm_lora_token_counts (which doesn't
     know about it and would raise "Unsupported modality")."""
-    model, lora_manager = _run(
-        [_mm_feature("prompt_embeds", num_embeds=32), _mm_feature("image", 4)]
-    )
+    model, lora_manager = _run([_mm_feature("prompt_embeds", num_embeds=32), _mm_feature("image", 4)])
 
     # Only the real "image" item should ever reach the model.
     assert model.calls == ["image"]
@@ -98,9 +96,7 @@ def test_set_active_mm_loras_skips_items_already_encoded():
     kernels then read and write past their buffers."""
     cached = _mm_feature("image", num_embeds=8, identifier="cached-image")
     fresh = _mm_feature("image", num_embeds=4, identifier="fresh-image")
-    model, lora_manager = _run(
-        [cached, fresh], encoder_outputs={"cached-image": object()}
-    )
+    model, lora_manager = _run([cached, fresh], encoder_outputs={"cached-image": object()})
 
     assert model.calls == ["image"]
     assert len(lora_manager.set_active_adapters_calls) == 1
@@ -111,9 +107,7 @@ def test_set_active_mm_loras_skips_items_already_encoded():
 def test_set_active_mm_loras_skips_items_without_data():
     """prepare_mm_inputs doesn't encode an item whose data is None, so it must
     not be mapped either."""
-    model, lora_manager = _run(
-        [_mm_feature("image", num_embeds=8, data=None), _mm_feature("image", 4)]
-    )
+    model, lora_manager = _run([_mm_feature("image", num_embeds=8, data=None), _mm_feature("image", 4)])
 
     assert model.calls == ["image"]
     _, mapping = lora_manager.set_active_adapters_calls[0]

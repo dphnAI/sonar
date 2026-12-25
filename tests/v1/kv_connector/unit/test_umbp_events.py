@@ -8,16 +8,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from tests.v1.kv_connector.umbp_test_utils import (
-    _kv_cache_config,
-    _SchedulerHandle,
-    _sonar_config,
-    _WorkerHandle,
-    complete_store,
-    make_kv_cache_manager,
-    make_request,
-    make_scheduler_output,
-)
 from sonar.distributed.kv_events import BlockRemoved, BlockStored
 from sonar.distributed.kv_transfer.kv_connector.v1.umbp.connector import (
     UMBPStoreConnector,
@@ -44,6 +34,16 @@ from sonar.distributed.kv_transfer.kv_connector.v1.umbp.worker import (
 from sonar.platforms import current_platform
 from sonar.v1.core.kv_cache_utils import (
     maybe_convert_block_hash,
+)
+from tests.v1.kv_connector.umbp_test_utils import (
+    _kv_cache_config,
+    _SchedulerHandle,
+    _sonar_config,
+    _WorkerHandle,
+    complete_store,
+    make_kv_cache_manager,
+    make_request,
+    make_scheduler_output,
 )
 
 mori_available = importlib.util.find_spec("mori") is not None

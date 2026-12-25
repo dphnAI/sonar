@@ -103,9 +103,7 @@ class DeciLMMLP(nn.Module):
             prefix=f"{prefix}.down_proj",
         )
         if hidden_act != "silu":
-            raise ValueError(
-                f"Unsupported activation: {hidden_act}. Only silu is supported for now."
-            )
+            raise ValueError(f"Unsupported activation: {hidden_act}. Only silu is supported for now.")
         self.act_fn = SiluAndMul()
 
     def forward(self, x: torch.Tensor) -> torch.Tensor:
@@ -183,8 +181,7 @@ class DeciLMAttention(nn.Module):
         sliding_window = None
         if layer_types := getattr(config, "layer_types", None):
             assert layer_idx < len(layer_types), (
-                f"layer_idx: {layer_idx} is out of bounds for "
-                f"layer_types: {layer_types}"
+                f"layer_idx: {layer_idx} is out of bounds for layer_types: {layer_types}"
             )
             if layer_types[layer_idx] == "sliding_attention":
                 sliding_window = config.sliding_window

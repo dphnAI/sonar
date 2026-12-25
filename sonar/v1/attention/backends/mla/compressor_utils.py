@@ -8,8 +8,8 @@ import torch
 from sonar.model_executor.warmup.jit_warmup import kernel_launcher, zip_inputs
 from sonar.model_executor.warmup.jit_warmup_triton_helper import (
     LaunchSpec,
-    TritonWarmupTensor,
     SonarTritonJitKernel,
+    TritonWarmupTensor,
     triton_scalar_specialization_rep,
 )
 from sonar.transformers_utils.deepseek_v4_utils import get_compress_ratios

@@ -35,9 +35,7 @@ from sonar.platforms import current_platform
 from sonar.utils.flashinfer import has_flashinfer_cutedsl_moe_bf16
 from sonar.utils.torch_utils import set_random_seed
 
-if not has_flashinfer_cutedsl_moe_bf16() or not (
-    current_platform.is_device_capability_family(90)
-):
+if not has_flashinfer_cutedsl_moe_bf16() or not (current_platform.is_device_capability_family(90)):
     pytest.skip(
         "Requires FlashInfer CuTe-DSL unquantized MoE on SM90",
         allow_module_level=True,
@@ -69,9 +67,7 @@ _ACT_CASES = [
 
 @pytest.fixture
 def sonar_config():
-    with set_current_sonar_config(
-        SonarConfig(parallel_config=ParallelConfig(pipeline_parallel_size=1))
-    ):
+    with set_current_sonar_config(SonarConfig(parallel_config=ParallelConfig(pipeline_parallel_size=1))):
         yield
 
 
@@ -148,9 +144,7 @@ def _reference(
         if mask.any():
             gemm1 = x[mask].float() @ w13[expert].float().T
             h = gemm1.new_empty(gemm1.shape[0], w2.shape[2])
-            apply_moe_activation(
-                moe_config.activation, h, gemm1, activation_config=activation_config
-            )
+            apply_moe_activation(moe_config.activation, h, gemm1, activation_config=activation_config)
             out[mask] = h.to(a.dtype).float() @ w2[expert].float().T
     return (out.view(m, topk, -1) * topk_weights.view(m, topk, 1).float()).sum(dim=1)
 
@@ -168,15 +162,9 @@ def _run_kernel(
 ) -> torch.Tensor:
     """Convert checkpoint-layout weights and run the oracle-built kernel."""
     backend = UnquantizedMoeBackend.FLASHINFER_CUTEDSL
-    w13, w2 = convert_to_unquantized_kernel_format(
-        backend, moe_config, w13.clone(), w2.clone()
-    )
-    kernel = make_unquantized_moe_kernel(
-        quant_config, moe_config, backend, FlashInferCuteDSLSm90Experts
-    )
-    kernel.fused_experts.process_weights_after_loading(
-        SimpleNamespace(expert_map=expert_map)
-    )
+    w13, w2 = convert_to_unquantized_kernel_format(backend, moe_config, w13.clone(), w2.clone())
+    kernel = make_unquantized_moe_kernel(quant_config, moe_config, backend, FlashInferCuteDSLSm90Experts)
+    kernel.fused_experts.process_weights_after_loading(SimpleNamespace(expert_map=expert_map))
     output = kernel.apply(
         hidden_states=a,
         w1=w13,
@@ -207,9 +195,7 @@ def test_flashinfer_cutedsl_sm90_moe(m, n, k, e, topk, activation, alpha, beta, 
     set_random_seed(7)
     inputs = _random_moe_inputs(m, n, k, e, topk, activation)
     moe_config = _make_moe_config(e, topk, k, n, activation)
-    quant_config = FusedMoEQuantConfig.make(
-        gemm1_alpha=alpha, gemm1_beta=beta, gemm1_clamp_limit=limit
-    )
+    quant_config = FusedMoEQuantConfig.make(gemm1_alpha=alpha, gemm1_beta=beta, gemm1_clamp_limit=limit)
     torch.testing.assert_close(
         _run_kernel(moe_config, quant_config, *inputs),
         _reference(moe_config, quant_config, *inputs),
@@ -225,9 +211,7 @@ def test_flashinfer_cutedsl_sm90_moe_expert_parallel(dtype: torch.dtype):
     from the global top-k ids; the shard outputs sum to the full MoE."""
     set_random_seed(11)
     m, n, k, e, topk, ep_size = 32, 128, 1024, 7, 2, 2
-    a, w13, w2, topk_weights, topk_ids = _random_moe_inputs(
-        m, n, k, e, topk, MoEActivation.SILU, dtype
-    )
+    a, w13, w2, topk_weights, topk_ids = _random_moe_inputs(m, n, k, e, topk, MoEActivation.SILU, dtype)
     quant_config = FusedMoEQuantConfig.make()
     total = torch.zeros(m, k, dtype=torch.float32, device="cuda")
     for ep_rank in range(ep_size):
@@ -257,17 +241,13 @@ def test_flashinfer_cutedsl_sm90_moe_expert_parallel(dtype: torch.dtype):
         )
         torch.testing.assert_close(
             shard,
-            _reference(
-                moe_config, quant_config, a, w13, w2, topk_weights, topk_ids, local
-            ),
+            _reference(moe_config, quant_config, a, w13, w2, topk_weights, topk_ids, local),
             atol=2e-2,
             rtol=2e-2,
         )
         total += shard
     full_config = _make_moe_config(e, topk, k, n, dtype=dtype)
-    reference = _reference(
-        full_config, quant_config, a, w13, w2, topk_weights, topk_ids
-    )
+    reference = _reference(full_config, quant_config, a, w13, w2, topk_weights, topk_ids)
     torch.testing.assert_close(total, reference, atol=3e-2, rtol=2e-2)
 
 
@@ -277,9 +257,7 @@ def test_flashinfer_cutedsl_sm90_moe_padded_intermediate():
     padding holds garbage until the weight conversion zeroes it."""
     set_random_seed(3)
     m, n_unpadded, n, k, e, topk = 24, 88, 96, 512, 4, 2
-    a, w13, w2, topk_weights, topk_ids = _random_moe_inputs(
-        m, n_unpadded, k, e, topk, MoEActivation.SILU
-    )
+    a, w13, w2, topk_weights, topk_ids = _random_moe_inputs(m, n_unpadded, k, e, topk, MoEActivation.SILU)
     w13_padded = w13.new_full((e, 2 * n, k), float("nan"))
     w13_padded[:, :n_unpadded] = w13[:, :n_unpadded]
     w13_padded[:, n : n + n_unpadded] = w13[:, n_unpadded:]
@@ -288,9 +266,7 @@ def test_flashinfer_cutedsl_sm90_moe_padded_intermediate():
     moe_config = _make_moe_config(e, topk, k, n, n_unpadded=n_unpadded)
     quant_config = FusedMoEQuantConfig.make()
     torch.testing.assert_close(
-        _run_kernel(
-            moe_config, quant_config, a, w13_padded, w2_padded, topk_weights, topk_ids
-        ),
+        _run_kernel(moe_config, quant_config, a, w13_padded, w2_padded, topk_weights, topk_ids),
         _reference(moe_config, quant_config, a, w13, w2, topk_weights, topk_ids),
         atol=2e-2,
         rtol=2e-2,
@@ -303,9 +279,7 @@ def test_flashinfer_cutedsl_sm90_moe_router_weight_on_input():
     the kernel combines with unit scales."""
     set_random_seed(5)
     m, n, k, e, topk = 16, 128, 512, 8, 1
-    a, w13, w2, topk_weights, topk_ids = _random_moe_inputs(
-        m, n, k, e, topk, MoEActivation.SILU
-    )
+    a, w13, w2, topk_weights, topk_ids = _random_moe_inputs(m, n, k, e, topk, MoEActivation.SILU)
     moe_config = _make_moe_config(e, topk, k, n)
     quant_config = FusedMoEQuantConfig.make()
     output = _run_kernel(
@@ -320,9 +294,7 @@ def test_flashinfer_cutedsl_sm90_moe_router_weight_on_input():
     )
     weighted_a = (a * topk_weights).to(a.dtype)
     ones = torch.ones_like(topk_weights)
-    reference = _reference(
-        moe_config, quant_config, weighted_a, w13, w2, ones, topk_ids
-    )
+    reference = _reference(moe_config, quant_config, weighted_a, w13, w2, ones, topk_ids)
     torch.testing.assert_close(output, reference, atol=2e-2, rtol=2e-2)
 
 
@@ -332,15 +304,10 @@ def test_flashinfer_cutedsl_sm90_moe_is_deterministic():
     top-k routes are combined in a fixed order."""
     set_random_seed(5)
     m, n, k, e, topk = 512, 256, 1024, 8, 4
-    a, w13, w2, topk_weights, topk_ids = _random_moe_inputs(
-        m, n, k, e, topk, MoEActivation.SILU
-    )
+    a, w13, w2, topk_weights, topk_ids = _random_moe_inputs(m, n, k, e, topk, MoEActivation.SILU)
     moe_config = _make_moe_config(e, topk, k, n)
     quant_config = FusedMoEQuantConfig.make()
-    outputs = [
-        _run_kernel(moe_config, quant_config, a, w13, w2, topk_weights, topk_ids)
-        for _ in range(5)
-    ]
+    outputs = [_run_kernel(moe_config, quant_config, a, w13, w2, topk_weights, topk_ids) for _ in range(5)]
     for output in outputs[1:]:
         assert torch.equal(output, outputs[0])
 
@@ -351,12 +318,8 @@ def test_flashinfer_cutedsl_sm90_requires_linear_expert_placement(strategy: str)
     the expert map; another placement is refused when the weights are
     processed."""
     e, ep_size, ep_rank = 8, 3, 1
-    num_local, expert_map, _ = determine_expert_map(
-        ep_size, ep_rank, e, expert_placement_strategy=strategy
-    )
-    moe_config = _make_moe_config(
-        e, 2, 128, 128, ep_size=ep_size, ep_rank=ep_rank, num_local_experts=num_local
-    )
+    num_local, expert_map, _ = determine_expert_map(ep_size, ep_rank, e, expert_placement_strategy=strategy)
+    moe_config = _make_moe_config(e, 2, 128, 128, ep_size=ep_size, ep_rank=ep_rank, num_local_experts=num_local)
     experts = FlashInferCuteDSLSm90Experts(moe_config, FusedMoEQuantConfig.make())
     layer = SimpleNamespace(expert_map=expert_map)
     if strategy == "linear":

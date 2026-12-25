@@ -261,14 +261,10 @@ class DefaultEplbPolicy(AbstractEplbPolicy):
 
         if num_groups % num_nodes == 0:
             # use hierarchical load-balance policy
-            phy2log_np = self.rebalance_experts_hierarchical(
-                weight_np, num_replicas, num_groups, num_nodes, num_ranks
-            )
+            phy2log_np = self.rebalance_experts_hierarchical(weight_np, num_replicas, num_groups, num_nodes, num_ranks)
         else:
             # use global load-balance policy
-            phy2log_np = self.rebalance_experts_hierarchical(
-                weight_np, num_replicas, 1, 1, num_ranks
-            )
+            phy2log_np = self.rebalance_experts_hierarchical(weight_np, num_replicas, 1, 1, num_ranks)
 
         # Optional postprocessing to preserve slots for experts moving
         # within the same GPU
@@ -276,9 +272,7 @@ class DefaultEplbPolicy(AbstractEplbPolicy):
         # Helps to avoid unnecessary weight copying when experts move
         # within the same GPU.
         if old_phy2log_np is not None:
-            phy2log_np = self.preserve_intragpu_slots(
-                phy2log_np, num_ranks, old_phy2log_np
-            )
+            phy2log_np = self.preserve_intragpu_slots(phy2log_np, num_ranks, old_phy2log_np)
 
         phy2log = torch.from_numpy(phy2log_np)
         return phy2log

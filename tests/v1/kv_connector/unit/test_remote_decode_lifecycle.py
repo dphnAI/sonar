@@ -261,9 +261,7 @@ def test_pending_kv_transfers_until_send_finishes():
     scheduler_output = scheduler.schedule()
     assert not scheduler_output.has_pending_kv_transfers
 
-    scheduler.update_from_output(
-        scheduler_output, create_model_runner_output(reqs=[request])
-    )
+    scheduler.update_from_output(scheduler_output, create_model_runner_output(reqs=[request]))
     assert request.is_finished()
     scheduler_output = scheduler.schedule()
     assert scheduler_output.has_pending_kv_transfers

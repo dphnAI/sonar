@@ -237,9 +237,7 @@ class Hf3fsClient:
         return results
 
     @wsynchronized()
-    def batch_write(
-        self, offsets: list[int], tensors: list[torch.Tensor], event: torch.Event
-    ) -> list[int]:
+    def batch_write(self, offsets: list[int], tensors: list[torch.Tensor], event: torch.Event) -> list[int]:
         """Write data from tensors to the file at specified offsets.
 
         Args:
@@ -306,9 +304,7 @@ class Hf3fsClient:
         with self.stream:
             for t in tensors:
                 n = t.numel() * t.element_size()
-                self._byte_view(t).copy_(
-                    self.r_pinned[cur : cur + n], non_blocking=True
-                )
+                self._byte_view(t).copy_(self.r_pinned[cur : cur + n], non_blocking=True)
                 cur += n
         self.stream.synchronize()
 
@@ -336,9 +332,7 @@ class Hf3fsClient:
             self.stream.wait_event(event)
             for t in tensors:
                 n = t.numel() * t.element_size()
-                self.w_pinned[cur : cur + n].copy_(
-                    self._byte_view(t), non_blocking=True
-                )
+                self.w_pinned[cur : cur + n].copy_(self._byte_view(t), non_blocking=True)
                 cur += n
         self.stream.synchronize()
         self.shm_w_tensor[:cur].copy_(self.w_pinned[:cur])

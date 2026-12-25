@@ -42,9 +42,7 @@ def _post_expert_finalize_kernel(
     local = k_mask
     if HAS_EXPERT_MAP:
         expert = tl.load(expert_ids_ptr + t * stride_ids + k, mask=k_mask, other=-1)
-        local = k_mask & (
-            tl.load(expert_map_ptr + expert, mask=k_mask & (expert >= 0), other=-1) >= 0
-        )
+        local = k_mask & (tl.load(expert_map_ptr + expert, mask=k_mask & (expert >= 0), other=-1) >= 0)
     if PERMUTED:
         row = tl.load(idx_ptr + t * stride_idx + k, mask=k_mask, other=-1)
         local = local & (row >= 0)
@@ -64,9 +62,7 @@ def _post_expert_finalize_kernel(
     acc = tl.sum(x * scale[:, None], axis=0)
     if HAS_WEIGHT and not WEIGHT_FIRST:
         acc = acc * w
-    tl.store(
-        out_ptr + t * stride_out + offs, acc.to(out_ptr.dtype.element_ty), mask=h_mask
-    )
+    tl.store(out_ptr + t * stride_out + offs, acc.to(out_ptr.dtype.element_ty), mask=h_mask)
 
 
 @triton.jit
@@ -131,9 +127,7 @@ def _post_expert_finalize_loop_kernel(
             y = y.to(out_ptr.dtype.element_ty).to(tl.float32)
         tw = tl.load(tw_ptr + t * stride_twt + k).to(tl.float32)
         acc += y * tw
-    tl.store(
-        out_ptr + t * stride_out + offs, acc.to(out_ptr.dtype.element_ty), mask=mask
-    )
+    tl.store(out_ptr + t * stride_out + offs, acc.to(out_ptr.dtype.element_ty), mask=mask)
 
 
 def fused_post_expert_finalize(

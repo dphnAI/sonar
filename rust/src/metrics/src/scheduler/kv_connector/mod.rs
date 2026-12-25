@@ -528,25 +528,22 @@ mod tests {
                 "sonar:nixl_num_kv_expired_reqs_total{model_name=\"model\",engine=\"0\"} 1"
             )
         );
-        assert!(
-            rendered.contains(
-                "sonar:nixl_num_failed_transfers_total{model_name=\"model\",engine=\"0\"} 2"
-            )
-        );
+        assert!(rendered.contains(
+            "sonar:nixl_num_failed_transfers_total{model_name=\"model\",engine=\"0\"} 2"
+        ));
         assert!(rendered.contains(
             "sonar:nixl_num_notifications_after_expiry_total{model_name=\"model\",engine=\"0\"} 2"
         ));
         assert!(
-            rendered
-                .contains("sonar:nixl_xfer_time_seconds_count{model_name=\"model\",engine=\"0\"} 2")
+            rendered.contains(
+                "sonar:nixl_xfer_time_seconds_count{model_name=\"model\",engine=\"0\"} 2"
+            )
         );
         assert!(rendered.contains(
             "sonar:mooncake_xfer_time_seconds_count{model_name=\"model\",engine=\"0\"} 1"
         ));
-        assert!(
-            rendered.contains(
-                "sonar:mooncake_num_failed_recvs_total{model_name=\"model\",engine=\"0\"} 1"
-            )
-        );
+        assert!(rendered.contains(
+            "sonar:mooncake_num_failed_recvs_total{model_name=\"model\",engine=\"0\"} 1"
+        ));
     }
 }

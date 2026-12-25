@@ -7,8 +7,6 @@ use std::time::Duration;
 use anyhow::{Context as _, Result, ensure};
 use reqwest::Client;
 use serde_json::{Value, json};
-use tokio::process::{Child, Command};
-use tokio::time::{sleep, timeout};
 use sonar_engine_core_client::EngineId;
 use sonar_engine_core_client::protocol::encode_msgpack;
 use sonar_engine_core_client::protocol::logprobs::{
@@ -21,6 +19,8 @@ use sonar_engine_core_client::test_utils::{
     decode_add_request, decode_prompt_token_ids, setup_mock_engine_with_init,
     spawn_mock_engine_task,
 };
+use tokio::process::{Child, Command};
+use tokio::time::{sleep, timeout};
 use zeromq::{SocketRecv as _, SocketSend as _, ZmqMessage};
 
 use crate::common::ReservedPort;

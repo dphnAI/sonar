@@ -184,11 +184,7 @@ class DFlashLagunaModel(DFlashQwen3Model, EagleModelMixin):
         )
         if self._kv_biases is not None:
             all_kv_flat += self._kv_biases[:, None, :]
-        all_kv = (
-            all_kv_flat.view(num_layers, num_ctx, 2, num_kv_heads, head_dim)
-            .permute(2, 0, 1, 3, 4)
-            .contiguous()
-        )
+        all_kv = all_kv_flat.view(num_layers, num_ctx, 2, num_kv_heads, head_dim).permute(2, 0, 1, 3, 4).contiguous()
         all_k = all_kv[0]
         all_v = all_kv[1]
         return all_k, all_v

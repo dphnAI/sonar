@@ -39,11 +39,7 @@ def remap_block_fp8_scale(
     name: str, weight: torch.Tensor, quant_config: QuantizationConfig | None
 ) -> tuple[str, torch.Tensor]:
     """Map a block-FP8 checkpoint `.scale` onto the `weight_scale_inv` param."""
-    if (
-        isinstance(quant_config, Fp8Config)
-        and quant_config.weight_block_size is not None
-        and name.endswith(".scale")
-    ):
+    if isinstance(quant_config, Fp8Config) and quant_config.weight_block_size is not None and name.endswith(".scale"):
         name = name.removesuffix(".scale") + ".weight_scale_inv"
         if weight.dtype == torch.uint8:
             # UINT8 stores UE8M0 exponents, not numeric scales.

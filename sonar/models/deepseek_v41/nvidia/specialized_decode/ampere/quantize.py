@@ -79,9 +79,7 @@ def _mxfp4_lane(x: cute.Tensor) -> tuple[Uint32, Uint32]:
         cute.arch.fmax(cute.math.absf(x[2]), cute.math.absf(x[3])),
     )
     for offset in cutlass.range_constexpr(3):
-        amax = cute.arch.fmax(
-            amax, cute.arch.shuffle_sync_bfly(amax, offset=1 << offset)
-        )
+        amax = cute.arch.fmax(amax, cute.arch.shuffle_sync_bfly(amax, offset=1 << offset))
     amax = cute.arch.fmax(amax, Float32(MIN_AMAX))
     exponent = ceil_log2(amax * Float32(ONE_SIXTH))
     exponent = cutlass.max(cutlass.min(exponent, Int32(127)), Int32(-127))
@@ -250,14 +248,10 @@ class IndexKey:
         position = Int64(0)
         if token < tokens:
             slot = Int64(cute.make_tensor(slots, cute.make_layout(tokens))[token])
-            position = Int64(
-                cute.make_tensor(positions, cute.make_layout(tokens))[token]
-            )
+            position = Int64(cute.make_tensor(positions, cute.make_layout(tokens))[token])
         if slot >= 0 and (position + 1) % compress_ratio == 0:
             dim = lane * 4
-            gK = cute.make_tensor(
-                k + Int64(token) * Int64(k_row_stride), cute.make_layout(INDEX_DIM)
-            )
+            gK = cute.make_tensor(k + Int64(token) * Int64(k_row_stride), cute.make_layout(INDEX_DIM))
             gWeight = cute.make_tensor(norm_weight, cute.make_layout(INDEX_DIM))
             x = cute.make_rmem_tensor(cute.make_layout(4), Float32)
             squares = Float32(0.0)
@@ -265,17 +259,13 @@ class IndexKey:
                 x[i] = Float32(gK[dim + i])
                 squares = squares + x[i] * x[i]
             for offset in cutlass.range_constexpr(5):
-                squares = squares + cute.arch.shuffle_sync_bfly(
-                    squares, offset=1 << offset
-                )
+                squares = squares + cute.arch.shuffle_sync_bfly(squares, offset=1 << offset)
             inverse_rms = cute.math.rsqrt(squares / INDEX_DIM + eps)
             for i in cutlass.range_constexpr(4):
                 x[i] = Float32(BFloat16(x[i] * inverse_rms * Float32(gWeight[dim + i])))
             if dim >= INDEX_ROPE_FIRST:
                 first = position // compress_ratio * compress_ratio
-                gCosSin = cute.make_tensor(
-                    cos_sin + first * Int64(cos_sin_stride), cute.make_layout(64)
-                )
+                gCosSin = cute.make_tensor(cos_sin + first * Int64(cos_sin_stride), cute.make_layout(64))
                 for i in cutlass.range_constexpr(2):
                     pair = (dim - INDEX_ROPE_FIRST) // 2 + i
                     _rope(x, i, gCosSin[pair], gCosSin[32 + pair])
@@ -347,22 +337,16 @@ class CompressedRecord:
         position = Int64(0)
         if token < tokens:
             slot = Int64(cute.make_tensor(slots, cute.make_layout(tokens))[token])
-            position = Int64(
-                cute.make_tensor(positions, cute.make_layout(tokens))[token]
-            )
+            position = Int64(cute.make_tensor(positions, cute.make_layout(tokens))[token])
         if slot >= 0 and (position + 1) % compress_ratio == 0:
             dim = lane * 16
-            gLatent = cute.make_tensor(
-                latent + Int64(token) * KV_DIM, cute.make_layout(KV_DIM)
-            )
+            gLatent = cute.make_tensor(latent + Int64(token) * KV_DIM, cute.make_layout(KV_DIM))
             x = cute.make_rmem_tensor(cute.make_layout(16), Float32)
             for i in cutlass.range_constexpr(16):
                 x[i] = Float32(gLatent[dim + i])
             if dim >= KV_ROPE_FIRST:
                 first = position // compress_ratio * compress_ratio
-                gCosSin = cute.make_tensor(
-                    cos_sin + first * Int64(cos_sin_stride), cute.make_layout(64)
-                )
+                gCosSin = cute.make_tensor(cos_sin + first * Int64(cos_sin_stride), cute.make_layout(64))
                 for i in cutlass.range_constexpr(8):
                     pair = (dim - KV_ROPE_FIRST) // 2 + i
                     _rope(x, i, gCosSin[pair], gCosSin[32 + pair])
@@ -374,11 +358,7 @@ class CompressedRecord:
             scaled = cute.arch.fmin(scaled, Float32(MAX_NVFP4_SCALE))
             scale_code = to_e4m3(scaled)
             scale = e4m3(scale_code)
-            record = (
-                cache
-                + (slot // block_size) * block_bytes
-                + (slot % block_size) * NVFP4_RECORD
-            )
+            record = cache + (slot // block_size) * block_bytes + (slot % block_size) * NVFP4_RECORD
             for w in cutlass.range_constexpr(2):
                 word = Uint32(0)
                 for i in cutlass.range_constexpr(8):
@@ -394,9 +374,7 @@ def _fake(dtype: type[cutlass.Numeric], align: int):
 
 def _pointer(dtype: type[cutlass.Numeric], tensor: torch.Tensor, align: int):
     """A CuTe DSL global-memory pointer to `tensor`'s data."""
-    return make_ptr(
-        dtype, tensor.data_ptr(), cute.AddressSpace.gmem, assumed_align=align
-    )
+    return make_ptr(dtype, tensor.data_ptr(), cute.AddressSpace.gmem, assumed_align=align)
 
 
 _DTYPES: dict[torch.dtype, type[cutlass.Numeric]] = {

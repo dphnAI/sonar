@@ -9,9 +9,9 @@ import openai
 import pytest
 import pytest_asyncio
 
+from sonar.model_executor.model_loader.weight_utils import download_weights_from_hf
 from tests.parser.test_response_template import QWEN3_6_RESPONSE_TEMPLATE
 from tests.utils import RemoteOpenAIServer
-from sonar.model_executor.model_loader.weight_utils import download_weights_from_hf
 
 MODEL_NAME = "Qwen/Qwen3.5-0.8B"
 MESSAGES = [{"role": "user", "content": "What is 1+1? Be concise."}]

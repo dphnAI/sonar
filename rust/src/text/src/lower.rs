@@ -478,7 +478,6 @@ mod tests {
     use std::collections::{BTreeSet, HashMap};
     use std::num::NonZeroU32;
 
-    use thiserror_ext::AsReport as _;
     use sonar_engine_core_client::protocol::kv_hints::{KvHintAction, KvHintsEnvelope};
     use sonar_engine_core_client::protocol::multimodal::{
         MmFeatureSpec, MmModality, PlaceholderRange,
@@ -486,6 +485,7 @@ mod tests {
     use sonar_engine_core_client::protocol::structured_outputs::StructuredOutputsParams;
     use sonar_engine_core_client::protocol::tensor::WireNdArray;
     use sonar_tokenizer::test_utils::TestTokenizer;
+    use thiserror_ext::AsReport as _;
 
     use super::*;
     use crate::backend::hf::{HfTextBackend, ResolvedModelFiles};

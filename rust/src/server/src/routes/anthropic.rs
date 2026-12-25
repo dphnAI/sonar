@@ -12,8 +12,8 @@ use std::sync::Arc;
 use axum::extract::State;
 use axum::http::HeaderMap;
 use axum::response::{IntoResponse, Response};
-use tracing::Instrument as _;
 use sonar_chat::ChatTokenUsage;
+use tracing::Instrument as _;
 
 use self::convert::prepare_chat_request;
 pub(super) use self::convert::prepare_messages_request;

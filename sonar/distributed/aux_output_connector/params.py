@@ -44,7 +44,6 @@ def prepare_object_request(sonar_config: SonarConfig, request: EngineCoreRequest
 
 def _unsupported(reason: str, parameter: str | None = None) -> SonarValidationError:
     return SonarValidationError(
-        "An engine with AuxOutputConfig.object_key_prefix set does not support "
-        f"{reason}.",
+        f"An engine with AuxOutputConfig.object_key_prefix set does not support {reason}.",
         parameter=parameter,
     )

@@ -80,12 +80,8 @@ XGRAMMAR_BUILTIN_STRUCTURAL_TAG_MODELS = frozenset(
         "deepseek_v4_1",
     }
 )
-SONAR_BUILTIN_STRUCTURAL_TAG_MODELS = frozenset(
-    {"ergo", "glm_4_7", "hermes", "hy_v4", "kimi_k3", "longcat", "plamo3"}
-)
-SUPPORTED_STRUCTURAL_TAG_MODELS = (
-    XGRAMMAR_BUILTIN_STRUCTURAL_TAG_MODELS | SONAR_BUILTIN_STRUCTURAL_TAG_MODELS
-)
+SONAR_BUILTIN_STRUCTURAL_TAG_MODELS = frozenset({"ergo", "glm_4_7", "hermes", "hy_v4", "kimi_k3", "longcat", "plamo3"})
+SUPPORTED_STRUCTURAL_TAG_MODELS = XGRAMMAR_BUILTIN_STRUCTURAL_TAG_MODELS | SONAR_BUILTIN_STRUCTURAL_TAG_MODELS
 
 _SONAR_STRUCTURAL_TAG_REGISTRY: dict[str, StructuralTagBuilder] = {}
 _BUILTIN_TOOL_STRUCTURAL_TAG_MODELS: set[str] = set()
@@ -572,9 +568,7 @@ def get_ergo_structural_tag(
                     ConstStringFormat(value=f'{{"name":{name},"arguments":'),
                     JSONSchemaFormat(
                         # Arguments are always an object, also for `{}`.
-                        json_schema=parameters
-                        if isinstance(parameters, dict) and parameters
-                        else {"type": "object"},
+                        json_schema=parameters if isinstance(parameters, dict) and parameters else {"type": "object"},
                         any_order=True,
                         max_whitespace_cnt=4,
                     ),
@@ -667,9 +661,7 @@ def _k3_bounded_string_regex(prop: dict[str, Any]) -> str | None:
     return _K3_STRING_ATOM + f"{{{min_len},{max_len}}}"
 
 
-_K3_SCHEMA_MAP_KEYWORDS = frozenset(
-    {"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"}
-)
+_K3_SCHEMA_MAP_KEYWORDS = frozenset({"properties", "patternProperties", "$defs", "definitions", "dependentSchemas"})
 _K3_DATA_KEYWORDS = frozenset({"const", "enum", "default", "examples"})
 _K3_ROOT_DEF = "__k3_parameters"
 
@@ -687,10 +679,7 @@ def _k3_map_refs(schema: Any, rewrite: Callable[[str], str]) -> Any:
         elif keyword in _K3_DATA_KEYWORDS:
             mapped[keyword] = value
         elif keyword in _K3_SCHEMA_MAP_KEYWORDS and isinstance(value, dict):
-            mapped[keyword] = {
-                name: _k3_map_refs(subschema, rewrite)
-                for name, subschema in value.items()
-            }
+            mapped[keyword] = {name: _k3_map_refs(subschema, rewrite) for name, subschema in value.items()}
         else:
             mapped[keyword] = _k3_map_refs(value, rewrite)
     return mapped

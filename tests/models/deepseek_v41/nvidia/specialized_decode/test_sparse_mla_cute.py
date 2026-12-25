@@ -19,7 +19,6 @@ against `sparse_mla_decode` on the table built from them.
 import pytest
 import torch
 
-from tests.kernels.core.test_fused_q_kv_rmsnorm import tie_rope_table
 from sonar.models.deepseek_v41.common.ops.cache_utils import (
     build_flashinfer_mixed_sparse_indices,
 )
@@ -33,6 +32,7 @@ from sonar.models.deepseek_v41.nvidia.specialized_decode.attention.sparse_mla_cu
     supports_sparse_mla_cute,
 )
 from sonar.platforms import current_platform
+from tests.kernels.core.test_fused_q_kv_rmsnorm import tie_rope_table
 
 pytestmark = pytest.mark.skipif(
     not (current_platform.is_cuda() and current_platform.is_device_capability_family(100)),

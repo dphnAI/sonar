@@ -7,9 +7,9 @@ from typing import TYPE_CHECKING
 import pytest
 import requests
 
+from sonar.platforms import current_platform
 from tests.utils import SONAR_PATH, RemoteOpenAIServer
 from tests.v1.utils import get_prometheus_metrics
-from sonar.platforms import current_platform
 
 if TYPE_CHECKING:
     import torch
@@ -147,9 +147,7 @@ def test_dense_dp_ranks_follow_dynamic_sd_schedule():
             )
             response.raise_for_status()
 
-        draft_tokens = get_prometheus_metrics(server)[
-            "sonar:spec_decode_num_draft_tokens_total"
-        ]
+        draft_tokens = get_prometheus_metrics(server)["sonar:spec_decode_num_draft_tokens_total"]
         assert sum(draft_tokens.values()) == 0, draft_tokens
 
 

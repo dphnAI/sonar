@@ -153,12 +153,8 @@ def _run_prims_ts_nosync(query, kv, rows, valid):
         qk_rope_head_dim=64,
         kv_cache_format="native",
     )
-    size = get_prims_ts_sparse_mla_decode_workspace_size(
-        device, batch, PADDED, return_lse=True, **kwargs
-    )
-    plan = BatchSparseMLADecodePagedTSWrapper(
-        torch.empty(size, dtype=torch.uint8, device=device)
-    )
+    size = get_prims_ts_sparse_mla_decode_workspace_size(device, batch, PADDED, return_lse=True, **kwargs)
+    plan = BatchSparseMLADecodePagedTSWrapper(torch.empty(size, dtype=torch.uint8, device=device))
     plan.plan(device, batch, PADDED, return_lse=True, **kwargs)
     latent = torch.empty(batch, PADDED, LATENT, dtype=torch.bfloat16, device=device)
     lse = torch.empty(batch, PADDED, dtype=torch.float32, device=device)
@@ -206,9 +202,7 @@ def test_sparse_error_within_flashinfer(counts):
         e_ours = ((ours[b, :HEADS].float() - exact[b]) / scale).pow(2).mean().sqrt()
         e_fi = ((theirs[b, :HEADS].float() - exact[b]) / scale).pow(2).mean().sqrt()
         assert e_ours <= 1.25 * e_fi + 1e-4, (b, float(e_ours), float(e_fi))
-        torch.testing.assert_close(
-            ours_lse[b, :HEADS], theirs_lse[b, :HEADS], atol=2e-3, rtol=1e-4
-        )
+        torch.testing.assert_close(ours_lse[b, :HEADS], theirs_lse[b, :HEADS], atol=2e-3, rtol=1e-4)
 
 
 def test_sparse_push_into_value_mailbox():
@@ -296,9 +290,7 @@ def test_sparse_layout_policy():
     assert sparse_layout(8, 80, (5, DCP16)) == (1, True)  # 80 % 32: one tile
 
 
-def _pushed_mailboxes(
-    counts, tiles, bulk, seed, px=False, owners=DCP16_OWNERS, dcp=DCP16
-):
+def _pushed_mailboxes(counts, tiles, bulk, seed, px=False, owners=DCP16_OWNERS, dcp=DCP16):
     """The pushing decode of `counts` rows over `dcp` ranks (`owners` heads each,
     DCP16 by default) with `tiles` / `bulk` (`px`: SparseDcpDecodePx instead): every
     owner's partial and LSE mailbox and the q mailbox after it."""
@@ -323,9 +315,7 @@ def _pushed_mailboxes(
         lse_peers=torch.tensor([lboxes[o].data_ptr() for o in range(dcp)], **i64),
     )
     push = (owners, dcp)
-    kernel = compile_sparse(
-        batch, HEADS, PADDED, WIDTH, CAP, 0, push=push, tiles=tiles, bulk=bulk, px=px
-    )
+    kernel = compile_sparse(batch, HEADS, PADDED, WIDTH, CAP, 0, push=push, tiles=tiles, bulk=bulk, px=px)
     out = torch.zeros(batch, PADDED, LATENT, dtype=torch.bfloat16, device="cuda")
     out_lse = torch.zeros(batch, PADDED, device="cuda")
     scale_log2 = SOFTMAX * Q_SCALE * K_SCALE * math.log2(math.e)
@@ -337,9 +327,7 @@ def _pushed_mailboxes(
 
 @pytest.mark.parametrize("counts", list(LAYOUT_COUNTS))
 @pytest.mark.parametrize("batch", [7, 8])
-@pytest.mark.parametrize(
-    "tiles,bulk", [(2, False), (1, True), (2, True)], ids=["tiles2", "bulk", "both"]
-)
+@pytest.mark.parametrize("tiles,bulk", [(2, False), (1, True), (2, True)], ids=["tiles2", "bulk", "both"])
 def test_sparse_layouts_match_one_tile(tiles, bulk, batch, counts):
     """Two head tiles per CTA and the bulk cluster exchange change only which CTA
     and warp computes a head and how the partials move: the pushed rows, LSEs and
@@ -379,9 +367,7 @@ def test_sparse_layouts_match_one_tile_latent(batch):
     scale_log2 = SOFTMAX * Q_SCALE * K_SCALE * math.log2(math.e)
     outs = []
     for tiles, bulk in ((1, False), (2, True), (2, False)):
-        kernel = compile_sparse(
-            batch, HEADS, PADDED, WIDTH, CAP, 0, tiles=tiles, bulk=bulk
-        )
+        kernel = compile_sparse(batch, HEADS, PADDED, WIDTH, CAP, 0, tiles=tiles, bulk=bulk)
         latent = torch.full((batch, PADDED, LATENT), float("nan"), device="cuda")
         latent = latent.bfloat16()
         lse = torch.full((batch, PADDED), float("nan"), device="cuda")
@@ -441,9 +427,7 @@ def test_dcp_value_rows_policy():
     assert value(DCP16, 8, rows_per_cta=1).grid == (6, 8, 1)
 
 
-def _value_outputs(
-    batch, rows_per_cta, seed=4, poll_all=None, heads=DCP16_OWNERS, size=DCP16
-):
+def _value_outputs(batch, rows_per_cta, seed=4, poll_all=None, heads=DCP16_OWNERS, size=DCP16):
     """DcpValue `pushed` (DCP16, owner of 6 heads, by default) over a filled "bf16"
     mailbox of `size` sources (source 3 of row 2 empty: LSE only; row 1 inactive):
     the gated output and the mailbox after the merge (re-armed)."""

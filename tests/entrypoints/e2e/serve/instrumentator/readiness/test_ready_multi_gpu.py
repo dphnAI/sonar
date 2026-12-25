@@ -11,8 +11,8 @@ import time
 
 import pytest
 
-from tests.utils import multi_gpu_marks
 from sonar.platforms import current_platform
+from tests.utils import multi_gpu_marks
 
 from .utils import PROBE_TIMEOUT_S, ready_probe_server
 

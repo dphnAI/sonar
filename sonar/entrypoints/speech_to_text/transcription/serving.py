@@ -143,9 +143,7 @@ class OpenAIServingTranscription(SpeechToTextBaseServing):
                 yield f"data: {event.model_dump_json()}\n\n"
 
         try:
-            parser = self.model_cls.get_streaming_diarized_parser_cls()(
-                self.model_cls, self.model_config
-            )
+            parser = self.model_cls.get_streaming_diarized_parser_cls()(self.model_cls, self.model_config)
             for index, chunk_generator in enumerate(result_generator):
                 # Match the non-streaming path, which joins raw chunk texts.
                 if index > 0:

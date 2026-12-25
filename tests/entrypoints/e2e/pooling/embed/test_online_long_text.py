@@ -15,9 +15,9 @@ import pytest_asyncio
 import requests
 import torch
 
-from tests.utils import RemoteOpenAIServer
 from sonar.entrypoints.pooling.embed.protocol import EmbeddingResponse
 from sonar.entrypoints.pooling.pooling.protocol import PoolingResponse
+from tests.utils import RemoteOpenAIServer
 
 
 def _generate_random_text(word_count: int) -> str:
@@ -414,9 +414,7 @@ async def test_chunked_processing_response_format(client_with_chunked_processing
     vector_norm = math.sqrt(sum(x * x for x in embedding_vector))
     # Check that the vector is normalized
     # (default behavior for most embedding models)
-    assert 0.8 < vector_norm < 1.2, (
-        f"Vector norm should be reasonable, actual: {vector_norm}"
-    )
+    assert 0.8 < vector_norm < 1.2, f"Vector norm should be reasonable, actual: {vector_norm}"
 
 
 @pytest.mark.asyncio

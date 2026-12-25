@@ -111,9 +111,7 @@ def test_auto_backend_still_raises_when_nothing_implements(monkeypatch):
 def test_uint8b128_selection(monkeypatch):
     # Triton implements uint8b128 on ROCm too (#67302) and outranks Conch, so
     # auto picks Triton; Conch's padded-N path stays reachable via opt-in.
-    config = _make_config(
-        5120, 96, 128, weight_type=scalar_types.uint8b128, zero_points=False
-    )
+    config = _make_config(5120, 96, 128, weight_type=scalar_types.uint8b128, zero_points=False)
     monkeypatch.setattr(linear_kernels_pkg, "_get_linear_backend", lambda **_: "auto")
     assert choose_mp_linear_kernel(config) is TritonW4A16LinearKernel
 
@@ -121,9 +119,7 @@ def test_uint8b128_selection(monkeypatch):
     assert choose_mp_linear_kernel(config) is ConchLinearKernel
 
 
-def _build_quark_layer(
-    monkeypatch, K, N, w_ckpt_kn8, scale_gn, zp_ckpt=None, process=True
-):
+def _build_quark_layer(monkeypatch, K, N, w_ckpt_kn8, scale_gn, zp_ckpt=None, process=True):
     """A real QuarkW4A16Int4 layer (parameters + process sequence) wired to
     ConchLinearKernel with random packed checkpoint data; zp_ckpt, if given, is
     the asymmetric zero point in Quark's packed layout."""
@@ -197,9 +193,7 @@ def test_conch_padded_n96_numerics_and_cross_config_invariance(monkeypatch, dist
 
     K, N, G = 5120, 96, 128
     w_ckpt = torch.randint(0, 16, (K, N // 8), device=device, dtype=torch.int32)
-    scale = (0.05 * torch.rand((K // G, N), device=device, dtype=torch.float32)).to(
-        torch.bfloat16
-    )
+    scale = (0.05 * torch.rand((K // G, N), device=device, dtype=torch.float32)).to(torch.bfloat16)
 
     scheme96, layer96 = _build_quark_layer(monkeypatch, K, N, w_ckpt, scale)
     pad_to = N + _conch_padded_width(N)
@@ -218,9 +212,7 @@ def test_conch_padded_n96_numerics_and_cross_config_invariance(monkeypatch, dist
     assert not any(k.startswith("_conch_padded") for k in layer96.state_dict())
 
     M = 17
-    x = (0.25 * torch.randn((M, K), device=device, dtype=torch.float32)).to(
-        torch.bfloat16
-    )
+    x = (0.25 * torch.randn((M, K), device=device, dtype=torch.float32)).to(torch.bfloat16)
     out = scheme96.apply_weights(layer96, x)
     assert out.shape == (M, N)
 
@@ -235,15 +227,11 @@ def test_conch_padded_n96_numerics_and_cross_config_invariance(monkeypatch, dist
 
     # Cross-config invariance: the same weights configured as N=64 (no padding)
     # must produce bit-identical first 64 columns - tile-identical math.
-    scheme64, layer64 = _build_quark_layer(
-        monkeypatch, K, 64, w_ckpt[:, : 64 // 8], scale[:, :64]
-    )
+    scheme64, layer64 = _build_quark_layer(monkeypatch, K, 64, w_ckpt[:, : 64 // 8], scale[:, :64])
     assert layer64._conch_padded_w_q is None
     out64 = scheme64.apply_weights(layer64, x)
     assert out64.shape == (M, 64)
-    assert torch.equal(out[:, :64], out64), (
-        "padded N=96 and tile-aligned N=64 must be bit-identical for cols 0..63"
-    )
+    assert torch.equal(out[:, :64], out64), "padded N=96 and tile-aligned N=64 must be bit-identical for cols 0..63"
 
 
 @pytest.mark.skipif(not current_platform.is_rocm(), reason="ROCm only")
@@ -257,15 +245,11 @@ def test_conch_asymmetric_padded_n96_numerics(monkeypatch, dist_init):
 
     K, N, G = 5120, 96, 128
     w_ckpt = torch.randint(0, 16, (K, N // 8), device=device, dtype=torch.int32)
-    scale = (0.05 * torch.rand((K // G, N), device=device, dtype=torch.float32)).to(
-        torch.bfloat16
-    )
+    scale = (0.05 * torch.rand((K // G, N), device=device, dtype=torch.float32)).to(torch.bfloat16)
     # Quark's checkpoint layout: (num_groups, N // 8) packed int32.
     zp_ckpt = torch.randint(0, 16, (K // G, N // 8), device=device, dtype=torch.int32)
 
-    scheme, layer = _build_quark_layer(
-        monkeypatch, K, N, w_ckpt, scale, zp_ckpt=zp_ckpt
-    )
+    scheme, layer = _build_quark_layer(monkeypatch, K, N, w_ckpt, scale, zp_ckpt=zp_ckpt)
 
     w_q_pad = layer._conch_padded_w_q
     w_s_pad = layer._conch_padded_w_s
@@ -285,9 +269,7 @@ def test_conch_asymmetric_padded_n96_numerics(monkeypatch, dist_init):
     assert not any(k.startswith("_conch_padded") for k in layer.state_dict())
 
     M = 17
-    x = (0.25 * torch.randn((M, K), device=device, dtype=torch.float32)).to(
-        torch.bfloat16
-    )
+    x = (0.25 * torch.randn((M, K), device=device, dtype=torch.float32)).to(torch.bfloat16)
     out = scheme.apply_weights(layer, x)
     assert out.shape == (M, N)
 
@@ -316,9 +298,7 @@ def test_conch_asymmetric_padded_n96_numerics(monkeypatch, dist_init):
         zp_gn=layer.weight_zero_point.data,
     )
     peak = ref.abs().max().to(torch.float32)
-    torch.testing.assert_close(
-        out.float(), ref.float(), rtol=2e-2, atol=0.02 * peak.item()
-    )
+    torch.testing.assert_close(out.float(), ref.float(), rtol=2e-2, atol=0.02 * peak.item())
 
 
 @pytest.mark.skipif(not current_platform.is_rocm(), reason="ROCm only")
@@ -376,9 +356,7 @@ def test_conch_padded_layer_refuses_weight_reload(monkeypatch, dist_init):
 
     K, N, G = 5120, 96, 128
     w_ckpt = torch.randint(0, 16, (K, N // 8), device=device, dtype=torch.int32)
-    scale = (0.05 * torch.rand((K // G, N), device=device, dtype=torch.float32)).to(
-        torch.bfloat16
-    )
+    scale = (0.05 * torch.rand((K // G, N), device=device, dtype=torch.float32)).to(torch.bfloat16)
     scheme, layer = _build_quark_layer(monkeypatch, K, N, w_ckpt, scale, process=False)
     model = torch.nn.Module()
     model.add_module("quant_linear", layer)

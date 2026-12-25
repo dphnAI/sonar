@@ -179,9 +179,7 @@ def _split(lens, world, num_decodes=0):
     from sonar.v1.attention.ops.shardq import ShardQSplit, zigzag_split
 
     new = np.array([n for _, n in lens])
-    return ShardQSplit(
-        int(new[:num_decodes].sum()), *zigzag_split(new[num_decodes:], world)
-    )
+    return ShardQSplit(int(new[:num_decodes].sum()), *zigzag_split(new[num_decodes:], world))
 
 
 def _build_context(lens, mla_bytes, world, rank, max_pages=None, split=None):
@@ -204,16 +202,10 @@ def _build_context(lens, mla_bytes, world, rank, max_pages=None, split=None):
 def _local_workspace(plan):
     """A local stand-in for one rank's workspace: (bytes, MLA, indexer view)."""
     mla_page, index_page = PAGE * plan.mla_token_bytes, PAGE * INDEX_ENTRY
-    raw = torch.full(
-        (plan.pages * (mla_page + index_page),), FILL, dtype=torch.uint8, device="cuda"
-    )
+    raw = torch.full((plan.pages * (mla_page + index_page),), FILL, dtype=torch.uint8, device="cuda")
     shape = (plan.pages, PAGE)
-    mla = torch.as_strided(
-        raw, (*shape, plan.mla_token_bytes), (mla_page, plan.mla_token_bytes, 1)
-    )
-    index = torch.as_strided(
-        raw, (*shape, INDEX_ENTRY), (index_page, INDEX_ENTRY, 1), plan.pages * mla_page
-    )
+    mla = torch.as_strided(raw, (*shape, plan.mla_token_bytes), (mla_page, plan.mla_token_bytes, 1))
+    index = torch.as_strided(raw, (*shape, INDEX_ENTRY), (index_page, INDEX_ENTRY, 1), plan.pages * mla_page)
     return raw, mla, index
 
 
@@ -234,9 +226,7 @@ def _push_all(rep: Replicated, world: int, num_dst: int = 2):
     return workspaces, plans
 
 
-def _check_workspace(
-    ws_mla, ws_index, rep: Replicated, new_mla_tokens: bool, fill, num_decodes=0
-):
+def _check_workspace(ws_mla, ws_index, rep: Replicated, new_mla_tokens: bool, fill, num_decodes=0):
     """The workspace holds the tokens of the requests from `num_decodes` on as
     `rep` does (the MLA entries of their new tokens only with
     `new_mla_tokens`); with `fill`, every other byte still holds FILL."""
@@ -285,9 +275,7 @@ def test_push_rebuilds_the_replicated_cache(cache_dtype, scenario):
         keys = torch.empty(chunk.total_seq_lens, INDEX_HEAD_DIM, dtype=torch.uint8)
         keys = keys.cuda()
         scales = keys.new_empty(chunk.total_seq_lens, 4)
-        ops.cp_gather_indexer_k_quant_cache(
-            cache, keys, scales, chunk.block_table, chunk.cu_seq_lens
-        )
+        ops.cp_gather_indexer_k_quant_cache(cache, keys, scales, chunk.block_table, chunk.cu_seq_lens)
         return torch.cat((keys, scales), dim=1)
 
     assert torch.equal(gather_keys(workspaces[0][2]), gather_keys(rep.index))
@@ -298,9 +286,7 @@ def test_push_rebuilds_the_replicated_cache(cache_dtype, scenario):
     token_pos = scored - qsl[token_req] + np.array([c for c, _ in lens])[token_req]
     starts = chunk.cu_seq_lens.cpu().numpy()[token_req]
     np.testing.assert_array_equal(chunk.cu_seqlen_ks.cpu().numpy(), starts)
-    np.testing.assert_array_equal(
-        chunk.cu_seqlen_ke.cpu().numpy(), starts + token_pos + 1
-    )
+    np.testing.assert_array_equal(chunk.cu_seqlen_ke.cpu().numpy(), starts + token_pos + 1)
 
 
 def test_plan_bounds_and_capacity():
@@ -314,13 +300,9 @@ def test_plan_bounds_and_capacity():
     table = plan.block_table.cpu().numpy()
     assert table.shape[1] % 16 == 0
     for q, pages in enumerate(-(-seq_lens // PAGE)):
-        np.testing.assert_array_equal(
-            table[q, :pages], page_start[q] + np.arange(pages)
-        )
+        np.testing.assert_array_equal(table[q, :pages], page_start[q] + np.arange(pages))
     # New token i of request q lands at its logical position.
-    expected_slots = np.concatenate(
-        [page_start[q] * PAGE + np.arange(c, c + n) for q, (c, n) in enumerate(lens)]
-    )
+    expected_slots = np.concatenate([page_start[q] * PAGE + np.arange(c, c + n) for q, (c, n) in enumerate(lens)])
     np.testing.assert_array_equal(plan.slot_mapping.cpu().numpy(), expected_slots)
     # A step one page larger than the workspace keeps the DCP path.
     assert _build_context(lens, mla_bytes, 8, 3, _num_pages(lens) - 1) is None
@@ -365,9 +347,7 @@ def _real_kv(rep: Replicated, cache_dtype: str):
 
     seq_lens = [c + n for c, n in rep.lens]
     page_start = _page_start(rep.lens)
-    slots = torch.cat(
-        [p * PAGE + torch.arange(s) for p, s in zip(page_start, seq_lens)]
-    )
+    slots = torch.cat([p * PAGE + torch.arange(s) for p, s in zip(page_start, seq_lens)])
     slots = slots.cuda()
     torch.manual_seed(1)
     kv_c = torch.randn(len(slots), 512, device="cuda").bfloat16()
@@ -387,9 +367,7 @@ def _real_kv(rep: Replicated, cache_dtype: str):
         scratch,
         len(slots),
     )
-    is_new = torch.from_numpy(
-        np.concatenate([np.arange(s) >= c for (c, _), s in zip(rep.lens, seq_lens)])
-    ).cuda()
+    is_new = torch.from_numpy(np.concatenate([np.arange(s) >= c for (c, _), s in zip(rep.lens, seq_lens)])).cuda()
     return kv_c[is_new], k_pe[is_new], scale
 
 
@@ -423,9 +401,7 @@ def test_attention_over_workspace_matches_replicated_cache(cache_dtype, kernel):
     workspaces, plans = _push_all(rep, world, num_dst=1)
     _, ws_mla, ws_index = workspaces[0]
     # The step's new tokens, as forward_impl writes them on every rank.
-    ops.concat_and_cache_mla(
-        kv_c, k_pe, ws_mla, plans[0].slot_mapping, cache_dtype, scale
-    )
+    ops.concat_and_cache_mla(kv_c, k_pe, ws_mla, plans[0].slot_mapping, cache_dtype, scale)
     _check_workspace(ws_mla, ws_index, rep, new_mla_tokens=True, fill=True)
 
     topk, req_id = _random_topk(lens)
@@ -523,9 +499,9 @@ def _dsa_layer(config, topk_buffer, layer_index=0):
     torch.set_default_dtype(torch.float32)
     layer = attn.mla_attn.mla_attn
     torch.manual_seed(5)  # The same weights on every rank's slice.
-    weight = torch.randn(
-        LAYER_HEADS * 256, 512, device="cuda", dtype=torch.bfloat16
-    ).chunk(layer.impl.dcp_world_size)[layer.impl.dcp_rank]
+    weight = torch.randn(LAYER_HEADS * 256, 512, device="cuda", dtype=torch.bfloat16).chunk(layer.impl.dcp_world_size)[
+        layer.impl.dcp_rank
+    ]
     layer.kv_b_proj.weight.data.copy_(weight * 0.05)
     layer.process_weights_after_loading()
     return attn
@@ -554,7 +530,6 @@ def _layer_worker(rank, world, init_file, cache_dtype, kernel, comm_backend):
     warmup. Small steps, steps beyond the workspace, interleave-64 DCP and
     disaggregated decode instances keep the DCP path.
     """
-    from tests.v1.attention.utils import create_sonar_config
     from sonar.config import CUDAGraphMode, KVTransferConfig, set_current_sonar_config
     from sonar.distributed import (
         cleanup_dist_env_and_memory,
@@ -575,6 +550,7 @@ def _layer_worker(rank, world, init_file, cache_dtype, kernel, comm_backend):
     from sonar.v1.attention.ops.dcp_shardq import context as dcp
     from sonar.v1.attention.ops.dcp_shardq.gather import DCP_CONTEXT_PUSH_KERNEL
     from sonar.v1.worker.workspace import init_workspace_manager
+    from tests.v1.attention.utils import create_sonar_config
 
     torch.accelerator.set_device_index(rank)
     device = torch.device("cuda", rank)
@@ -606,9 +582,7 @@ def _layer_worker(rank, world, init_file, cache_dtype, kernel, comm_backend):
             local_rank=rank,
             distributed_init_method=f"file://{init_file}",
         )
-        initialize_model_parallel(
-            tensor_model_parallel_size=world, decode_context_model_parallel_size=world
-        )
+        initialize_model_parallel(tensor_model_parallel_size=world, decode_context_model_parallel_size=world)
         init_workspace_manager(device)
         try:
             topk_buffer = torch.full((8192, TOPK), -1, dtype=torch.int32, device="cuda")
@@ -622,9 +596,7 @@ def _layer_worker(rank, world, init_file, cache_dtype, kernel, comm_backend):
                 assert layer.shardq_index_entry_bytes == INDEX_ENTRY
                 assert indexer.k_cache.shardq_layer_name == layer.layer_name
                 spec = layer.get_kv_cache_config(config).spec
-                builder = FlashInferMLASparseTRTLLMBackend.get_builder_cls()(
-                    spec, [layer.layer_name], config, device
-                )
+                builder = FlashInferMLASparseTRTLLMBackend.get_builder_cls()(spec, [layer.layer_name], config, device)
                 # The indexer builder sees its 64-token kernel blocks.
                 index_builder = DeepseekV32IndexerMetadataBuilder(
                     dataclasses.replace(
@@ -636,14 +608,10 @@ def _layer_worker(rank, world, init_file, cache_dtype, kernel, comm_backend):
                     device,
                     block_table_width=8192 // PAGE,
                 )
-                layer.bind_kv_cache(
-                    torch.empty(1, 1, MLA_BLOCK, mla_bytes, dtype=torch.uint8).cuda()
-                )
+                layer.bind_kv_cache(torch.empty(1, 1, MLA_BLOCK, mla_bytes, dtype=torch.uint8).cuda())
             assert builder.dcp_shardq is not None
             # The push kernel's key holds the whole indexer entry.
-            push_key = dict(
-                world=world, mla_token_bytes=mla_bytes, index_token_bytes=INDEX_ENTRY
-            )
+            push_key = dict(world=world, mla_token_bytes=mla_bytes, index_token_bytes=INDEX_ENTRY)
             assert registry._registrations[DCP_CONTEXT_PUSH_KERNEL] == [((), push_key)]
             registry.warmup()
 
@@ -678,9 +646,7 @@ def _layer_worker(rank, world, init_file, cache_dtype, kernel, comm_backend):
                 ("combine", profile_tokens, LAYER_HEADS),
             ], calls
             assert dcp._workspace_buffer is not None
-            assert dcp._workspace_buffer.storage.numel() == (
-                max_pages * PAGE * (mla_bytes + INDEX_ENTRY)
-            )
+            assert dcp._workspace_buffer.storage.numel() == (max_pages * PAGE * (mla_bytes + INDEX_ENTRY))
 
             # A kernel that a ShardQ step compiles after warmup, beyond those of
             # the DCP path (which the runner's dummy runs warm), is a miss.
@@ -710,17 +676,13 @@ def _layer_worker(rank, world, init_file, cache_dtype, kernel, comm_backend):
             # The DCP path on the same steps, from a builder whose workspace is
             # too small for them.
             dcp.workspace_pages = lambda _: 16
-            small = FlashInferMLASparseTRTLLMBackend.get_builder_cls()(
-                spec, [layer.layer_name], config, device
-            )
+            small = FlashInferMLASparseTRTLLMBackend.get_builder_cls()(spec, [layer.layer_name], config, device)
             for name, lens in LAYER_STEPS.items():
                 rep = Replicated(lens, mla_bytes, fill_random=False)
                 kv_c, k_pe, _ = _real_kv(rep, cache_dtype)
                 num_decodes = _leading(lens, 1)
                 num_decode_tokens = sum(n for _, n in lens[:num_decodes])
-                mla_cache, mla_table, index_cache, index_table = _shard(
-                    rep, world, rank, seed=rank
-                )
+                mla_cache, mla_table, index_cache, index_table = _shard(rep, world, rank, seed=rank)
                 layer.kv_cache, indexer.k_cache.kv_cache = mla_cache, index_cache
                 step = _common_metadata(lens, mla_table, (world, rank))
                 index_step = _common_metadata(lens, index_table, (world, rank))
@@ -747,9 +709,7 @@ def _layer_worker(rank, world, init_file, cache_dtype, kernel, comm_backend):
                 metadata = builder.build(0, step)
                 index_metadata = index_builder.build(0, index_step)
                 # Before admitting short pieces, MLA decodes kept the DCP path.
-                assert metadata.num_decodes == _leading(
-                    lens, builder.reorder_batch_threshold
-                ), name
+                assert metadata.num_decodes == _leading(lens, builder.reorder_batch_threshold), name
                 # The indexer scores the one-token requests as decodes.
                 assert index_metadata.num_decode_tokens == num_decode_tokens, name
                 shardq = metadata.shardq
@@ -773,9 +733,7 @@ def _layer_worker(rank, world, init_file, cache_dtype, kernel, comm_backend):
                 monitoring[0] = False
                 # ShardQ's exchange kernels (sonar.v1.attention.ops.shardq) are
                 # not warmup-registered, under DCP as under TP.
-                compiled[:] = [
-                    c for c in compiled if "shard_q" not in c and "unshard_out" not in c
-                ]
+                compiled[:] = [c for c in compiled if "shard_q" not in c and "unshard_out" not in c]
                 assert not compiled, (name, compiled)
                 # The keys of the DCP path's cross-rank top-k merge, up to the
                 # order of near-tied (bf16) scores at the top-k boundary.
@@ -829,9 +787,7 @@ def _layer_worker(rank, world, init_file, cache_dtype, kernel, comm_backend):
             assert not next_attn.mla_attn.mla_attn.use_shardq
             # A disaggregated decode instance reserves no workspace.
             config.parallel_config.cp_kv_cache_interleave_size = 1
-            config.kv_transfer_config = KVTransferConfig(
-                kv_connector="NixlConnector", kv_role="kv_consumer"
-            )
+            config.kv_transfer_config = KVTransferConfig(kv_connector="NixlConnector", kv_role="kv_consumer")
             decode_attn = _dsa_layer(config, topk_buffer, layer_index=2)
             assert not decode_attn.mla_attn.mla_attn.use_shardq
         finally:
@@ -846,9 +802,7 @@ def _layer_worker(rank, world, init_file, cache_dtype, kernel, comm_backend):
         pytest.param("nvfp4_ds_mla", "prims_ts", "ag_rs", marks=_needs_prims_ts),
     ],
 )
-def test_dsa_layer_runs_dcp_prefill_as_shardq(
-    cache_dtype, kernel, comm_backend, tmp_path
-):
+def test_dsa_layer_runs_dcp_prefill_as_shardq(cache_dtype, kernel, comm_backend, tmp_path):
     import torch.multiprocessing as mp
 
     world = min(torch.accelerator.device_count(), 4)

@@ -5,10 +5,10 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from tests.tokenizers_.test_deepseek_v4 import FakeHfTokenizer
 from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionRequest
 from sonar.renderers import BaseRenderer
 from sonar.tokenizers.deepseek_v32 import get_deepseek_v32_tokenizer
+from tests.tokenizers_.test_deepseek_v4 import FakeHfTokenizer
 
 
 def render(messages, **kwargs):

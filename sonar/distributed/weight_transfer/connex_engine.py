@@ -18,8 +18,7 @@ except ModuleNotFoundError as exc:
     if exc.name not in {"connex", "connex.rl", "connex.rl.vllm_backend"}:
         raise
     raise ImportError(
-        "The 'connex' weight transfer backend requires Connex. "
-        "Install it with `uv pip install 'connex-ai[rs]'`."
+        "The 'connex' weight transfer backend requires Connex. Install it with `uv pip install 'connex-ai[rs]'`."
     ) from exc
 
 __all__ = [

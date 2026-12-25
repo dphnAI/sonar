@@ -68,11 +68,7 @@ class ErgoTokenizer(TokenizerLike):
         num_pieces = self.sp.get_piece_size()
         self._pieces = [self.sp.id_to_piece(i) for i in range(num_pieces)]
         self._vocab = {piece: i for i, piece in enumerate(self._pieces)}
-        self._special_ids = [
-            i
-            for i in range(num_pieces)
-            if self.sp.is_control(i) or self.sp.is_unknown(i)
-        ]
+        self._special_ids = [i for i in range(num_pieces) if self.sp.is_control(i) or self.sp.is_unknown(i)]
         self._special_id_set = frozenset(self._special_ids)
 
         missing = [p for p in CONTROL_PIECES if not self._is_control_piece(p)]
@@ -221,20 +217,12 @@ class ErgoTokenizer(TokenizerLike):
         ids: Sequence[int],
         skip_special_tokens: bool = False,
     ) -> list[str]:
-        return [
-            self._pieces[i]
-            for i in ids
-            if not (skip_special_tokens and i in self._special_id_set)
-        ]
+        return [self._pieces[i] for i in ids if not (skip_special_tokens and i in self._special_id_set)]
 
-    def decode(
-        self, ids: Sequence[int] | int, skip_special_tokens: bool = False
-    ) -> str:
+    def decode(self, ids: Sequence[int] | int, skip_special_tokens: bool = False) -> str:
         if isinstance(ids, int):
             ids = [ids]
-        return self.convert_tokens_to_string(
-            self.convert_ids_to_tokens(ids, skip_special_tokens)
-        )
+        return self.convert_tokens_to_string(self.convert_ids_to_tokens(ids, skip_special_tokens))
 
     def xgrammar_tokenizer_info(self, vocab_size: int) -> Any:
         """Xgrammar vocabulary: byte pieces as their byte, special ids as

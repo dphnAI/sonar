@@ -356,9 +356,9 @@ void rotary_embedding_out(
                   key.has_value() ? key_out->stride(0) : 0;
               auto kernel =
                   is_neox ? sonar::rotary_embedding_out_kernel<query_t, cache_t,
-                                                              true>
+                                                               true>
                           : sonar::rotary_embedding_out_kernel<query_t, cache_t,
-                                                              false>;
+                                                               false>;
               kernel<<<grid, block, 0, stream>>>(
                   positions.const_data_ptr<int64_t>(),
                   query.const_data_ptr<query_t>(), key_ptr,

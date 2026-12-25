@@ -410,4 +410,3 @@ class Sm89MLASparseImpl(SparseMLAAttentionImpl[Sm89MLASparseMetadata]):
         # conversion kernels rewrite it on every replay, same as attn_out/lse.
         ops.sm89_sparse_mla_fwd(q, kv_pool, topk_indices, attn_out, lse, self.softmax_scale, topk_lens)
         return attn_out, lse if self.need_to_return_lse_for_decode else None
-

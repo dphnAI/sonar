@@ -168,9 +168,7 @@ def flashinfer_alltoall_dispatch(
     x_sf = received.hidden_states_scale
 
     # Swizzle after the A2A if MoE kernel expects swizzled scales.
-    x_sf = restore_dispatched_scale_layout(
-        x_sf, quant_config.quant_dtype, quant_config.is_scale_swizzled
-    )
+    x_sf = restore_dispatched_scale_layout(x_sf, quant_config.quant_dtype, quant_config.is_scale_swizzled)
     return received.topk_ids, received.topk_weights, received.hidden_states, x_sf
 
 

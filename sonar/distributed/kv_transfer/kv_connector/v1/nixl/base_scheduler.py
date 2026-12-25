@@ -311,9 +311,7 @@ class NixlBaseConnectorScheduler:
             clipped.append(blocks)
         return tuple(clipped)
 
-    def set_xfer_handshake_metadata(
-        self, metadata: dict[tuple[int, int], KVConnectorHandshakeMetadata]
-    ) -> None:
+    def set_xfer_handshake_metadata(self, metadata: dict[tuple[int, int], KVConnectorHandshakeMetadata]) -> None:
         """Set the KV connector handshake metadata for this connector.
 
         Args:

@@ -42,13 +42,7 @@ EPS = 1e-6
 # scale layout (128x4 swizzle)
 def sf128x4_index(n: torch.Tensor, kb: torch.Tensor, kb_total: int) -> torch.Tensor:
     kt = (kb_total + 3) // 4
-    return (
-        (n // 128) * kt * 512
-        + (kb // 4) * 512
-        + (n % 32) * 16
-        + ((n % 128) // 32) * 4
-        + kb % 4
-    )
+    return (n // 128) * kt * 512 + (kb // 4) * 512 + (n % 32) * 16 + ((n % 128) // 32) * 4 + kb % 4
 
 
 def swizzle_128x4(sf: torch.Tensor) -> torch.Tensor:
@@ -83,9 +77,7 @@ def e8m0_scale(codes_u8: torch.Tensor) -> torch.Tensor:
 def mxfp8_dequant(w_e4m3: torch.Tensor, sf_u8: torch.Tensor) -> torch.Tensor:
     """[N, K] e4m3 x UE8M0 per 32 columns -> fp64 (exact)."""
     n, k = w_e4m3.shape
-    return w_e4m3.to(torch.float64) * e8m0_scale(sf_u8[:, : k // 32]).repeat_interleave(
-        32, dim=1
-    )
+    return w_e4m3.to(torch.float64) * e8m0_scale(sf_u8[:, : k // 32]).repeat_interleave(32, dim=1)
 
 
 def mxfp8_quant_rows(x: torch.Tensor):
@@ -96,9 +88,7 @@ def mxfp8_quant_rows(x: torch.Tensor):
     amax = xb.abs().amax(-1)
     e = torch.ceil(torch.log2(torch.clamp(amax / 448.0, min=2.0**-127)))
     code = torch.clamp(e + 127, 0, 254).to(torch.uint8)
-    sc = torch.where(
-        amax > 0, torch.exp2(-(code.float() - 127.0)), torch.zeros_like(amax)
-    )
+    sc = torch.where(amax > 0, torch.exp2(-(code.float() - 127.0)), torch.zeros_like(amax))
     q = (xb * sc.unsqueeze(-1)).clamp(-448, 448).to(torch.float8_e4m3fn).reshape(t, k)
     return q, code
 
@@ -146,20 +136,14 @@ def emulate(blob_a, blob_r, xq_f, sc, res, rank: int, t: int):
     for r in range(NR):
         for e in range(RE):
             for m in range(HKP // 1024):
-                w = br[
-                    (((r * RE + e) * (HKP // 1024) + m) * THR * 4)
-                    + (tid[:, None] * 4 + torch.arange(4))
-                ]
+                w = br[(((r * RE + e) * (HKP // 1024) + m) * THR * 4) + (tid[:, None] * 4 + torch.arange(4))]
                 off = m * 1024 + 4 * tid[:, None] + torch.arange(4)
                 off = torch.where(off < HK, off, 4 * tid[:, None] + torch.arange(4))
                 col = rank * HK + off
                 for tt in range(t):
                     zr[tt, r * RE + e] += (w * res[tt].double()[col]).sum()
             for m in range(KO // 1024):
-                w = ba[
-                    (((r * RE + e) * (KO // 1024) + m) * THR * 4)
-                    + (tid[:, None] * 4 + torch.arange(4))
-                ]
+                w = ba[(((r * RE + e) * (KO // 1024) + m) * THR * 4) + (tid[:, None] * 4 + torch.arange(4))]
                 col = 8 * tid[:, None] + 4 * m + torch.arange(4)
                 for tt in range(t):
                     x = xq_f[tt].double()[col] * sc[tt].double()[tid // 4][:, None]

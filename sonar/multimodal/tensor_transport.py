@@ -106,9 +106,7 @@ class ObjectStorageMMReader(ABC):
         if container != self._allowed_container or (
             self._allowed_prefix and not key.startswith(f"{self._allowed_prefix}/")
         ):
-            raise ValueError(
-                f"{self._store_name} URI must be under the configured prefix"
-            )
+            raise ValueError(f"{self._store_name} URI must be under the configured prefix")
         if reference.nbytes > self._max_object_bytes:
             raise ValueError(
                 f"Multimodal tensor object declares {reference.nbytes} bytes, "
@@ -136,15 +134,11 @@ class ObjectStorageMMReader(ABC):
 
         def unavailable(detail: str) -> MMTensorTransportError:
             logger.info("Could not load %r: %s", reference.uri, detail)
-            return MMTensorTransportError(
-                f"Could not load multimodal tensor object {reference.uri!r}"
-            )
+            return MMTensorTransportError(f"Could not load multimodal tensor object {reference.uri!r}")
 
         payload = self._fetch_bytes(container, key, reference, unavailable)
         if len(payload) != reference.nbytes:
-            raise unavailable(
-                f"read {len(payload)} bytes, reference declares {reference.nbytes}"
-            )
+            raise unavailable(f"read {len(payload)} bytes, reference declares {reference.nbytes}")
         if not verify_mm_tensor_digest(payload, reference.digest):
             raise unavailable("SHA-256 digest mismatch")
         return decode_mm_tensor_bundle(payload, location=repr(reference.uri))
@@ -164,8 +158,7 @@ class MultiStoreMMReader:
         if reader is None:
             supported = ", ".join(f"{s}://" for s in sorted(self._readers))
             raise ValueError(
-                f"Unsupported multimodal tensor URI scheme for {reference.uri!r}; "
-                f"configured scheme(s): {supported}"
+                f"Unsupported multimodal tensor URI scheme for {reference.uri!r}; configured scheme(s): {supported}"
             )
         return reader
 
@@ -226,8 +219,7 @@ class MMTensorMemoryBudget:
     async def reserve(self, nbytes: int) -> MMTensorReservation:
         if nbytes > self.max_nbytes:
             raise ValueError(
-                f"Reserving {nbytes} bytes for multimodal tensors exceeds "
-                f"max_reserved_bytes ({self.max_nbytes})"
+                f"Reserving {nbytes} bytes for multimodal tensors exceeds max_reserved_bytes ({self.max_nbytes})"
             )
         if not self._waiters and self.used_nbytes + nbytes <= self.max_nbytes:
             self.used_nbytes += nbytes
@@ -301,9 +293,7 @@ class ReleasingStream(AsyncIterator[_T]):
             self._release()
 
 
-def _release_soon(
-    loop: asyncio.AbstractEventLoop, reservations: tuple[MMTensorReservation, ...]
-) -> None:
+def _release_soon(loop: asyncio.AbstractEventLoop, reservations: tuple[MMTensorReservation, ...]) -> None:
     # A finalizer can run on any thread; the budget belongs to the loop's.
     def release() -> None:
         for reservation in reservations:
@@ -350,19 +340,14 @@ def verify_mm_tensor_digest(payload: bytes, expected_digest: str) -> bool:
     return hashlib.sha256(payload).hexdigest() == expected_digest
 
 
-def decode_mm_tensor_bundle(
-    payload: bytes, *, location: str
-) -> dict[str, torch.Tensor]:
+def decode_mm_tensor_bundle(payload: bytes, *, location: str) -> dict[str, torch.Tensor]:
     """Decode one SafeTensors bundle whose digest has been verified."""
     try:
         tensors = load_safetensors(payload)
     except Exception as e:
         raise MMTensorTransportError(
-            f"Could not decode multimodal tensor object {location} "
-            f"as {MM_TENSOR_FORMAT}"
+            f"Could not decode multimodal tensor object {location} as {MM_TENSOR_FORMAT}"
         ) from e
     if not tensors:
-        raise MMTensorTransportError(
-            f"Multimodal tensor object {location} contains no tensors"
-        )
+        raise MMTensorTransportError(f"Multimodal tensor object {location} contains no tensors")
     return tensors

@@ -276,9 +276,7 @@ class LlavaNextForConditionalGeneration(nn.Module, SupportsLoRA, SupportsMultiMo
         )
 
         with self._mark_tower_model(sonar_config, "image"):
-            self.input_norm = build_mm_input_norm(
-                sonar_config.model_config, layout="bchw"
-            )
+            self.input_norm = build_mm_input_norm(sonar_config.model_config, layout="bchw")
             self.vision_tower = init_vision_tower_for_llava(
                 config,
                 quant_config=quant_config,

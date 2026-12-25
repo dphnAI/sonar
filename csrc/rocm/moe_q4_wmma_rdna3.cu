@@ -345,7 +345,7 @@ void moe_q4_wmma_gemm_rdna3(
       topk_weights.numel() > 0 ? topk_weights.const_data_ptr<float>() : nullptr;
 
 #define Q4_WMMA_LAUNCH(BM, BN, WM, WN)                                         \
-  sonar::moe_q4_wmma_rdna3::gemm_kernel<BM, BN, WM, WN>                         \
+  sonar::moe_q4_wmma_rdna3::gemm_kernel<BM, BN, WM, WN>                        \
       <<<dim3((size_n + BN - 1) / BN, num_m_tiles), WM * WN * 32, 0,           \
          stream>>>(                                                            \
           (const half*)a.const_data_ptr(), (half*)c.mutable_data_ptr(),        \

@@ -38,11 +38,7 @@ class MooncakeEPPrepareAndFinalize(mk.FusedMoEPrepareAndFinalizeModular):
         # Keep dispatch shapes and captured kernels stable across EP resizing.
         self.expert_capacity = expert_capacity
         self.use_fp8_dispatch = use_fp8_dispatch
-        self.global_to_physical = (
-            global_to_physical.to(torch.int64)
-            if global_to_physical is not None
-            else None
-        )
+        self.global_to_physical = global_to_physical.to(torch.int64) if global_to_physical is not None else None
         self.handles: list[tuple | None] = [None, None]
 
     def num_dispatchers(self) -> int:
@@ -73,9 +69,7 @@ class MooncakeEPPrepareAndFinalize(mk.FusedMoEPrepareAndFinalizeModular):
         if a1.dtype != torch.bfloat16:
             raise NotImplementedError("Mooncake EP currently supports BF16 activations")
         if quant_config.quant_dtype is not None and not self.use_fp8_dispatch:
-            raise NotImplementedError(
-                "Mooncake EP supports BF16 and blockwise FP8 dispatch only"
-            )
+            raise NotImplementedError("Mooncake EP supports BF16 and blockwise FP8 dispatch only")
 
     def prepare_async(
         self,
@@ -89,15 +83,11 @@ class MooncakeEPPrepareAndFinalize(mk.FusedMoEPrepareAndFinalizeModular):
         defer_input_quant: bool = False,
     ) -> tuple[Callable, mk.ReceiverType]:
         if defer_input_quant:
-            raise NotImplementedError(
-                "Mooncake EP does not support deferred input quantization"
-            )
+            raise NotImplementedError("Mooncake EP does not support deferred input quantization")
         self._check_supported(a1, quant_config)
         if apply_router_weight_on_input:
             if topk_ids.size(1) != 1:
-                raise NotImplementedError(
-                    "Mooncake EP input weighting supports top-k=1"
-                )
+                raise NotImplementedError("Mooncake EP input weighting supports top-k=1")
             a1 = a1 * topk_weights.to(a1.dtype)
 
         a2a_idx = dbo_current_ubatch_id()
@@ -125,9 +115,7 @@ class MooncakeEPPrepareAndFinalize(mk.FusedMoEPrepareAndFinalizeModular):
         else:
             assert isinstance(expert_x, torch.Tensor)
             expert_x_scale = None
-        metadata = mk.ExpertTokensMetadata(
-            expert_num_tokens=expert_num_tokens, expert_num_tokens_cpu=None
-        )
+        metadata = mk.ExpertTokensMetadata(expert_num_tokens=expert_num_tokens, expert_num_tokens_cpu=None)
         return expert_x, expert_x_scale, metadata, None, None
 
     def prepare(
@@ -170,11 +158,7 @@ class MooncakeEPPrepareAndFinalize(mk.FusedMoEPrepareAndFinalizeModular):
         do_recv_hook = dbo_enabled() or do_async
         handle = self.handles[a2a_idx]
         assert handle is not None
-        combine_weights = (
-            torch.ones_like(topk_weights)
-            if apply_router_weight_on_input
-            else topk_weights
-        )
+        combine_weights = torch.ones_like(topk_weights) if apply_router_weight_on_input else topk_weights
         dbo_maybe_run_recv_hook()
         _, _, recv_hook = self.buffer.combine(
             fused_expert_output,

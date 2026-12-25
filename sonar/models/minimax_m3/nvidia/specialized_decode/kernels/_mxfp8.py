@@ -42,19 +42,13 @@ def mxfp8_linear_nk(
     w = getattr(lin, "weight", None)
     s = getattr(lin, "weight_scale", None)
     if w is None or s is None:
-        raise Mxfp8LayoutError(
-            f"{what}: no weight / weight_scale (not an MXFP8 linear?)"
-        )
+        raise Mxfp8LayoutError(f"{what}: no weight / weight_scale (not an MXFP8 linear?)")
     w, s = w.detach(), s.detach()
     if w.dtype != torch.float8_e4m3fn or w.dim() != 2:
-        raise Mxfp8LayoutError(
-            f"{what}: weight {w.dtype} {tuple(w.shape)}, expected 2-D float8_e4m3fn "
-            "(MXFP8)"
-        )
+        raise Mxfp8LayoutError(f"{what}: weight {w.dtype} {tuple(w.shape)}, expected 2-D float8_e4m3fn (MXFP8)")
     if hasattr(lin, "_mxfp8_trtllm_output_size"):
         raise Mxfp8LayoutError(
-            f"{what}: TRT-LLM-shuffled MXFP8 weight; the kernels read the FlashInfer "
-            "CUTLASS / CuTe-DSL layout"
+            f"{what}: TRT-LLM-shuffled MXFP8 weight; the kernels read the FlashInfer CUTLASS / CuTe-DSL layout"
         )
     if shape is not None:
         if tuple(w.shape) == tuple(shape):
@@ -63,16 +57,12 @@ def mxfp8_linear_nk(
             w = w.t()
         else:
             raise Mxfp8LayoutError(
-                f"{what}: weight {tuple(w.shape)}, expected [N, K] = {tuple(shape)} "
-                "or its [K, N] view"
+                f"{what}: weight {tuple(w.shape)}, expected [N, K] = {tuple(shape)} or its [K, N] view"
             )
     elif not w.is_contiguous() and w.t().is_contiguous():
         w = w.t()  # the CuTe-DSL kernel's [K, N] view
     if not w.is_contiguous():
-        raise Mxfp8LayoutError(
-            f"{what}: weight [N, K] = {tuple(w.shape)} with strides {w.stride()} is "
-            "not row-major"
-        )
+        raise Mxfp8LayoutError(f"{what}: weight [N, K] = {tuple(w.shape)} with strides {w.stride()} is not row-major")
     n, k = w.shape
     if k % 32:
         raise Mxfp8LayoutError(f"{what}: K = {k} is not a multiple of 32")
@@ -80,8 +70,7 @@ def mxfp8_linear_nk(
     sf = s.contiguous().view(torch.uint8).reshape(-1)
     if sf.numel() != want:
         raise Mxfp8LayoutError(
-            f"{what}: {sf.numel()} scale bytes, expected {want} (F8_128x4-swizzled "
-            f"UE8M0 of [{n}, {k // 32}])"
+            f"{what}: {sf.numel()} scale bytes, expected {want} (F8_128x4-swizzled UE8M0 of [{n}, {k // 32}])"
         )
     return w, sf
 

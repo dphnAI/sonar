@@ -9,7 +9,6 @@ import torch
 import torch.nn as nn
 from transformers import AutoConfig, PreTrainedConfig
 
-from tests.v1.spec_decode.utils import fake_speculative_config
 from sonar.config import (
     ModelConfig,
     ParallelConfig,
@@ -22,6 +21,7 @@ from sonar.forward_context import set_forward_context
 from sonar.model_executor.model_loader import get_model
 from sonar.models.deepseek_v4.common.spec_decode import needs_mtp_hidden_buffer
 from sonar.platforms import current_platform
+from tests.v1.spec_decode.utils import fake_speculative_config
 
 DEVICE_TYPE = current_platform.device_type
 

@@ -10,6 +10,8 @@ address wrapped once a step held more than 2^31 Q elements (65536 tokens with
 import pytest
 import torch
 
+from sonar.platforms import current_platform
+from sonar.triton_utils import triton
 from tests.kernels.test_fused_deepseek_v4_qnorm_rope_kv_insert import (
     HEAD_DIM,
     ROPE_DIM,
@@ -17,8 +19,6 @@ from tests.kernels.test_fused_deepseek_v4_qnorm_rope_kv_insert import (
     make_cos_sin_cache,
     rmsnorm_no_weight,
 )
-from sonar.platforms import current_platform
-from sonar.triton_utils import triton
 
 pytestmark = pytest.mark.skipif(
     not current_platform.is_xpu(),
@@ -47,9 +47,7 @@ def test_xpu_qnorm_rope_past_int32_q_elements():
 
     q = torch.randn(num_tokens, num_heads, HEAD_DIM, dtype=dtype, device=device)
     kv = torch.randn(num_tokens, HEAD_DIM, dtype=dtype, device=device)
-    positions = torch.randint(
-        0, max_pos, (num_tokens,), dtype=torch.int64, device=device
-    )
+    positions = torch.randint(0, max_pos, (num_tokens,), dtype=torch.int64, device=device)
     cos_sin_cache = make_cos_sin_cache(max_pos, ROPE_DIM, torch.float32, device)
 
     # The kernel updates q in place: build the reference for a few rows on both
@@ -66,9 +64,7 @@ def test_xpu_qnorm_rope_past_int32_q_elements():
 
     block_size = 64
     num_blocks = triton.cdiv(num_tokens, block_size)
-    swa_kv_cache = torch.zeros(
-        num_blocks, block_size, 584, dtype=torch.uint8, device=device
-    )
+    swa_kv_cache = torch.zeros(num_blocks, block_size, 584, dtype=torch.uint8, device=device)
     slot_mapping = torch.arange(num_tokens, dtype=torch.int64, device=device)
 
     xpu_qnorm_rope_kv_fp8_insert(

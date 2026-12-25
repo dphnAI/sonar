@@ -68,9 +68,7 @@ def render(request):
 
 
 for case in fixtures["cases"]:
-    os.environ["SONAR_GPT_OSS_HARMONY_SYSTEM_INSTRUCTIONS"] = str(
-        int(case["system_instructions"])
-    )
+    os.environ["SONAR_GPT_OSS_HARMONY_SYSTEM_INSTRUCTIONS"] = str(int(case["system_instructions"]))
     token_ids = render(to_python_request(case["request"]))
     case["text"] = get_encoding().decode(token_ids)
     # Keep each token array on one line.

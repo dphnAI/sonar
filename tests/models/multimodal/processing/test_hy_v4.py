@@ -127,9 +127,7 @@ def test_hy_v4_flash_preserves_timing_across_epd_partition(configured):
     parent = run([video, video], 2, kwargs)
     keys = parent["mm_hashes"]["video"]
     assert keys[0] != keys[1]
-    for item, interval in zip(
-        parent["mm_kwargs"]["video"], intervals["second_per_grid_ts"], strict=True
-    ):
+    for item, interval in zip(parent["mm_kwargs"]["video"], intervals["second_per_grid_ts"], strict=True):
         assert float(item["video_timestamps"].data[1]) == interval
     for index in range(2):
         child = run([video], 1, {**kwargs, "_epd_video_partition": [index, 2]})

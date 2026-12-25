@@ -114,9 +114,7 @@ def test_parse_diarized_transcript_preserves_overlong_timestamp_markers():
 
 
 def _streaming_parser():
-    model_cls = cast(
-        type[SupportsTranscription], MossTranscribeDiarizeForConditionalGeneration
-    )
+    model_cls = cast(type[SupportsTranscription], MossTranscribeDiarizeForConditionalGeneration)
     return model_cls.get_streaming_diarized_parser_cls()(model_cls, None)
 
 
@@ -124,15 +122,10 @@ def test_streaming_parser_sends_a_segment_once_the_next_one_starts():
     parser = _streaming_parser()
     deltas = ["[0.48][S01]Good ", "morning[1.66][12", ".26][S0", "2]Ready[13.81]"]
 
-    sent = [
-        [(s.speaker, s.text) for s in parser.process_delta(delta, finished=False)]
-        for delta in deltas
-    ]
+    sent = [[(s.speaker, s.text) for s in parser.process_delta(delta, finished=False)] for delta in deltas]
 
     assert sent == [[], [], [], [("S01", "Good morning")]]
-    assert [(s.speaker, s.text) for s in parser.process_delta("", finished=True)] == [
-        ("S02", "Ready")
-    ]
+    assert [(s.speaker, s.text) for s in parser.process_delta("", finished=True)] == [("S02", "Ready")]
 
 
 @pytest.mark.parametrize(
@@ -168,27 +161,19 @@ def test_streaming_parser_sends_a_segment_once_the_next_one_starts():
     ],
 )
 @pytest.mark.parametrize("chunk_size", [1, 7, 1000])
-def test_streaming_parser_output_does_not_depend_on_delta_boundaries(
-    text, expected, chunk_size
-):
+def test_streaming_parser_output_does_not_depend_on_delta_boundaries(text, expected, chunk_size):
     """Both parsing paths must match explicit semantics, not each other's output."""
     parser = _streaming_parser()
 
     segments = [
         s
         for offset in range(0, len(text), chunk_size)
-        for s in parser.process_delta(
-            text[offset : offset + chunk_size], finished=False
-        )
+        for s in parser.process_delta(text[offset : offset + chunk_size], finished=False)
     ]
     segments += parser.process_delta("", finished=True)
 
     assert [(s.start, s.end, s.speaker, s.text) for s in segments] == expected
-    non_streaming = (
-        MossTranscribeDiarizeForConditionalGeneration.parse_diarized_transcript(
-            text, None
-        )
-    )
+    non_streaming = MossTranscribeDiarizeForConditionalGeneration.parse_diarized_transcript(text, None)
     assert [(s.start, s.end, s.speaker, s.text) for s in non_streaming] == expected
 
 
@@ -222,24 +207,15 @@ def test_streaming_parser_preserves_whitespace_until_header_is_resolved(speaker_
     ],
 )
 @pytest.mark.parametrize("chunk_size", [1, 1000])
-def test_streaming_parser_rejects_invalid_transcripts_with_explicit_prefix(
-    text, expected_prefix, chunk_size
-):
+def test_streaming_parser_rejects_invalid_transcripts_with_explicit_prefix(text, expected_prefix, chunk_size):
     parser = _streaming_parser()
     segments = []
     with pytest.raises(ValueError, match="valid diarized transcript"):
         for offset in range(0, len(text), chunk_size):
-            segments.extend(
-                parser.process_delta(text[offset : offset + chunk_size], finished=False)
-            )
+            segments.extend(parser.process_delta(text[offset : offset + chunk_size], finished=False))
         segments.extend(parser.process_delta("", finished=True))
     assert [(s.start, s.end, s.speaker, s.text) for s in segments] == expected_prefix
-    assert (
-        MossTranscribeDiarizeForConditionalGeneration.parse_diarized_transcript(
-            text, None
-        )
-        == []
-    )
+    assert MossTranscribeDiarizeForConditionalGeneration.parse_diarized_transcript(text, None) == []
 
 
 def test_streaming_parser_fails_closed_after_sending_complete_segments():

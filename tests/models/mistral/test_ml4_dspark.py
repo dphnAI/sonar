@@ -118,14 +118,10 @@ def test_rnn_markov_head_matches_trainer():
     state = None
     logits = []
     for d in range(depth):
-        markov_embed, state = MistralLarge4DSparkModel.markov_step(
-            drafter, prev_ids[:, d], hidden[:, d], state
-        )
+        markov_embed, state = MistralLarge4DSparkModel.markov_step(drafter, prev_ids[:, d], hidden[:, d], state)
         logits.append(base_logits[:, d] + output(markov_embed))
 
-    expected = _trainer_rnn_logits(
-        base_logits, prev_ids, hidden, embedding, joint_proj, output
-    )
+    expected = _trainer_rnn_logits(base_logits, prev_ids, hidden, embedding, joint_proj, output)
     torch.testing.assert_close(torch.stack(logits, dim=1), expected)
 
 
@@ -144,9 +140,7 @@ def _internal_embed_dspark_inputs(
     blocks = input_ids.reshape(-1, block_width)
     anchors = embedding(blocks[:, 0])
     masks = mask_embedding.expand(blocks.shape[0], block_width - 1, -1)
-    return torch.cat((anchors.unsqueeze(1), masks), dim=1).reshape(
-        -1, anchors.shape[-1]
-    )
+    return torch.cat((anchors.unsqueeze(1), masks), dim=1).reshape(-1, anchors.shape[-1])
 
 
 @pytest.mark.parametrize("position_specific", [False, True])
@@ -170,9 +164,7 @@ def test_draft_block_embeddings_match_internal(position_specific: bool):
 
     embeds = MistralLarge4DSparkModel.embed_input_ids(drafter, input_ids.flatten())
 
-    expected = _internal_embed_dspark_inputs(
-        input_ids.flatten(), embed_tokens, vocab, mask_embedding
-    )
+    expected = _internal_embed_dspark_inputs(input_ids.flatten(), embed_tokens, vocab, mask_embedding)
     torch.testing.assert_close(embeds, expected)
     if position_specific:
         rows = embeds.view(num_reqs, depth, -1)[:, 1:]
@@ -185,9 +177,7 @@ def test_sliding_window_matches_trainer_mask():
     (mistral.model.mtp.dspark.attention: source - target < sliding_window,
     target <= source) plus the whole own block."""
     sliding_window, depth = 6, 4
-    config = SimpleNamespace(
-        layer_types=["sliding_attention"], sliding_window=sliding_window
-    )
+    config = SimpleNamespace(layer_types=["sliding_attention"], sliding_window=sliding_window)
     (window,) = draft_attention_windows(config, depth)
     assert window is not None
     for source in range(12):
@@ -245,9 +235,7 @@ def test_final_tap_precedes_target_norm(monkeypatch):
     model.norm = _InPlaceAddNorm()
     model.aux_hidden_state_layers = (1,)
 
-    final_hidden, aux_hidden_states = model(
-        None, torch.tensor([0]), inputs_embeds=torch.tensor([[1.0, 2.0]])
-    )
+    final_hidden, aux_hidden_states = model(None, torch.tensor([0]), inputs_embeds=torch.tensor([[1.0, 2.0]]))
 
     torch.testing.assert_close(aux_hidden_states[0], torch.tensor([[102.0, 103.0]]))
     torch.testing.assert_close(final_hidden, torch.tensor([[204.0, 206.0]]))

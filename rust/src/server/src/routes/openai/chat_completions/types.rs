@@ -22,8 +22,8 @@ use crate::routes::openai::utils::metrics::{PerRequestMetrics, StreamPerRequestM
 use crate::routes::openai::utils::structured_outputs::ResponseFormat;
 use crate::routes::openai::utils::types::{
     ChatLogProbs, ChatMessage, ContentPart, FunctionCallResponse, PromptLogprobs, ReasoningEffort,
-    StreamOptions, StreamResponseEnvelope, StringOrArray, Tool, ToolCall, ToolCallDelta,
-    ToolChoice, Usage, SonarXargs, default_true, deserialize_request_top_k,
+    SonarXargs, StreamOptions, StreamResponseEnvelope, StringOrArray, Tool, ToolCall,
+    ToolCallDelta, ToolChoice, Usage, default_true, deserialize_request_top_k,
 };
 
 /// Sonar-compatible request type for the Chat Completions API.

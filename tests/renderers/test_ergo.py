@@ -4,10 +4,10 @@
 
 import pytest
 
-from tests.tokenizers_.test_ergo import ctrl, make_ergo_tokenizer
 from sonar.entrypoints.openai.chat_completion.protocol import ChatCompletionToolsParam
 from sonar.renderers.ergo import DEFAULT_SYSTEM_PROMPT, encode_ergo_messages
 from sonar.tokenizers.ergo import ErgoTokenizer
+from tests.tokenizers_.test_ergo import ctrl, make_ergo_tokenizer
 
 pytestmark = pytest.mark.skip_global_cleanup
 
@@ -52,9 +52,7 @@ def test_reference_conversation_token_sequence(tokenizer):
 
 
 def test_thinking_off_closes_the_reasoning_block(tokenizer):
-    ids = encode_ergo_messages(
-        [{"role": "user", "content": "hi"}], tokenizer, thinking=False
-    )
+    ids = encode_ergo_messages([{"role": "user", "content": "hi"}], tokenizer, thinking=False)
     assert tokenizer.decode(ids).endswith("\nAssistant<ctrl0><ctrl1><ctrl2>")
 
 
@@ -140,8 +138,7 @@ def test_tool_definitions_keep_full_schema_in_client_order(tokenizer):
 def test_tool_definitions_add_missing_root_defaults(tokenizer, params, expected):
     tool = {"type": "function", "function": {"name": "f", "parameters": params}}
     assert _tool_payload(tokenizer, [tool]) == (
-        '[{"type":"function","function":{"name":"f","description":"",'
-        f'"parameters":{expected}}}}}]'
+        f'[{{"type":"function","function":{{"name":"f","description":"","parameters":{expected}}}}}]'
     )
 
 
@@ -149,9 +146,7 @@ def test_tool_definitions_add_missing_root_defaults(tokenizer, params, expected)
 def test_tool_parameters_must_be_an_object(tokenizer, params):
     tool = {"type": "function", "function": {"name": "f", "parameters": params}}
     with pytest.raises(ValueError, match="parameters must be a JSON object"):
-        encode_ergo_messages(
-            [{"role": "user", "content": "hi"}], tokenizer, tools=[tool]
-        )
+        encode_ergo_messages([{"role": "user", "content": "hi"}], tokenizer, tools=[tool])
 
 
 def test_continue_final_message_leaves_the_turn_open(tokenizer):
@@ -159,9 +154,7 @@ def test_continue_final_message_leaves_the_turn_open(tokenizer):
         {"role": "user", "content": "hi"},
         {"role": "assistant", "content": "the quick"},
     ]
-    text = tokenizer.decode(
-        encode_ergo_messages(messages, tokenizer, continue_final_message=True)
-    )
+    text = tokenizer.decode(encode_ergo_messages(messages, tokenizer, continue_final_message=True))
     assert text.endswith("\nAssistant<ctrl0><ctrl1><ctrl2>the quick")
 
 
@@ -190,9 +183,7 @@ def test_text_parts_render_as_text(tokenizer):
         {"role": "assistant", "content": "the quick no"},
         {"role": "user", "content": "brown fox"},
     ]
-    assert encode_ergo_messages(parts, tokenizer) == encode_ergo_messages(
-        plain, tokenizer
-    )
+    assert encode_ergo_messages(parts, tokenizer) == encode_ergo_messages(plain, tokenizer)
 
 
 def test_non_text_parts_are_rejected(tokenizer):

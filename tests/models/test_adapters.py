@@ -27,9 +27,7 @@ from sonar.transformers_utils.config import InvalidSentenceTransformersModulePat
 pytestmark = pytest.mark.cpu_test
 
 
-@pytest.mark.parametrize(
-    "escape", ["absolute", "parent", "directory_symlink", "file_symlink"]
-)
+@pytest.mark.parametrize("escape", ["absolute", "parent", "directory_symlink", "file_symlink"])
 @pytest.mark.parametrize("filename", ["model.safetensors", "pytorch_model.bin"])
 def test_dense_weights_reject_outside_model(tmp_path, escape, filename):
     model = tmp_path / "model"
@@ -74,12 +72,8 @@ def test_st_projector_rejects_outside_weight_file(tmp_path):
     victim = tmp_path / "victim.safetensors"
     victim.touch()
     (folder / "model.safetensors").symlink_to(victim)
-    (folder / "config.json").write_text(
-        json.dumps({"in_features": 4, "out_features": 2, "bias": False})
-    )
-    (model / "modules.json").write_text(
-        json.dumps([{"type": "sentence_transformers.models.Dense", "path": "2_Dense"}])
-    )
+    (folder / "config.json").write_text(json.dumps({"in_features": 4, "out_features": 2, "bias": False}))
+    (model / "modules.json").write_text(json.dumps([{"type": "sentence_transformers.models.Dense", "path": "2_Dense"}]))
 
     config = SimpleNamespace(model=str(model), revision=None, head_dtype=torch.float32)
     with pytest.raises(InvalidSentenceTransformersModulePath):

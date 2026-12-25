@@ -36,8 +36,8 @@ from typing import Any, NamedTuple
 import pytest
 import torch
 
-from tests.models.common.specialized_decode import reference as R
 from sonar.platforms import current_platform
+from tests.models.common.specialized_decode import reference as R
 
 # Every gate this module can be skipped by comes before the imports it would
 # make pointless, cheapest first: the model's device modules are FlyDSL and
@@ -54,14 +54,14 @@ pytest.importorskip("aiter")
 
 import flydsl.expr as fx  # noqa: E402
 
-from tests.models.common.specialized_decode import bounds as B  # noqa: E402
-from tests.models.common.specialized_decode import harness as H  # noqa: E402
-from tests.models.common.specialized_decode import inputs as I  # noqa: E402
 from sonar.models.deepseek_v41.amd.mono.attention import device as attn  # noqa: E402
 from sonar.models.deepseek_v41.amd.mono.common import gfx942 as gfx  # noqa: E402
 from sonar.models.deepseek_v41.amd.mono.common import mx, ops  # noqa: E402
 from sonar.models.deepseek_v41.amd.mono.common.arch import GFX942  # noqa: E402
 from sonar.models.deepseek_v41.amd.mono.stages import moe, seam  # noqa: E402
+from tests.models.common.specialized_decode import bounds as B  # noqa: E402
+from tests.models.common.specialized_decode import harness as H  # noqa: E402
+from tests.models.common.specialized_decode import inputs as I  # noqa: E402
 
 _PKG = "sonar.models.deepseek_v41.amd.mono"
 DEV, F32, I32 = I.DEV, I.F32, I.I32
@@ -282,9 +282,7 @@ _TRANSCENDENTALS: dict[str, _Transcendental] = {
         copies={"dsv41": ops.hw_rcp, "dsv41_attn": attn.hw_rcp},
     ),
     "hw_rsq": _Transcendental(
-        inputs=lambda count, seed: [
-            I.log_uniform(count, -126, 127, seed, signed=False)
-        ],
+        inputs=lambda count, seed: [I.log_uniform(count, -126, 127, seed, signed=False)],
         reference=torch.rsqrt,
         rounding=None,
         copies={"dsv41": ops.hw_rsq, "dsv41_attn": attn.hw_rsq},
@@ -315,9 +313,7 @@ _TRANSCENDENTALS: dict[str, _Transcendental] = {
 
 def _transcendental_cases() -> list[Any]:
     return [
-        pytest.param(lib, name, id=f"{lib}-{name}")
-        for name, case in _TRANSCENDENTALS.items()
-        for lib in case.copies
+        pytest.param(lib, name, id=f"{lib}-{name}") for name, case in _TRANSCENDENTALS.items() for lib in case.copies
     ]
 
 
@@ -327,20 +323,14 @@ def _transcendental_error(lib: str, name: str, seed: int, count: int) -> float:
     case = _TRANSCENDENTALS[name]
     helper = case.copies[lib]
     columns = case.inputs(count, seed)
-    got = _run(
-        f"t_{lib}_{name}", lambda *w: [H.i32(helper(*map(H.f32, w)))], 1, *columns
-    )
+    got = _run(f"t_{lib}_{name}", lambda *w: [H.i32(helper(*map(H.f32, w)))], 1, *columns)
     result = got.view(F32)[:, 0].double()
     exact = [column.double() for column in columns]
     reference = case.reference(*exact)
     if case.measured is not None:
         result, reference = case.measured(result), case.measured(reference)
     if case.rounding is None:
-        return (
-            ((result - reference).abs() / B.transcendental_bound(reference))
-            .max()
-            .item()
-        )
+        return ((result - reference).abs() / B.transcendental_bound(reference)).max().item()
     rounding = B.RoundingModel()
     modelled = case.rounding(rounding, *exact)
     # The bound is the rounding error plus the gap between the helper's exact
@@ -439,9 +429,7 @@ def test_sum_partials(lib: str, tp: int) -> None:
 
     def body(*words: Any) -> list[Any]:
         polled = [[words[rank]] for rank in range(tp)]
-        return [
-            H.i32(x) for x in sum_partials(lambda reqs: polled, None, lambda s: s, tp)
-        ]
+        return [H.i32(x) for x in sum_partials(lambda reqs: polled, None, lambda s: s, tp)]
 
     got = _run(f"sp_{lib}_{tp}", body, 2, partials.view(-1, tp * 2).view(I32))
     in_order = partials[:, 0].float()
@@ -452,9 +440,7 @@ def test_sum_partials(lib: str, tp: int) -> None:
     reversed_order = backwards[:, 0]
     for rank in range(1, tp):
         reversed_order = reversed_order + backwards[:, rank]
-    assert tp == 2 or not torch.equal(in_order, reversed_order), (
-        "inputs blind to the rank order"
-    )
+    assert tp == 2 or not torch.equal(in_order, reversed_order), "inputs blind to the rank order"
 
 
 # ---------------------------------------------------------------- MFMA
@@ -488,9 +474,7 @@ def test_mfma_bf16(variant: str) -> None:
     a, b, acc = I.bf16_mfma_operands(256, seed=7)
 
     def body(*words: Any) -> list[Any]:
-        operands = [
-            fx.Vector.from_elements(list(words[i : i + 4]), fx.Int32) for i in (0, 4)
-        ]
+        operands = [fx.Vector.from_elements(list(words[i : i + 4]), fx.Int32) for i in (0, 4)]
         accumulator = fx.Vector.from_elements([H.f32(w) for w in words[8:]], fx.Float32)
         d = mfma(
             operands[0].bitcast(fx.BFloat16),
@@ -542,9 +526,7 @@ for _copies in (
     {lib: spec.mfma for lib, spec in _MFMA_SCALED.items()},
 ):
     if "dsv41_attn" in _copies:
-        assert _copies["dsv41"] is not _copies["dsv41_attn"], (
-            "the two copies now share a helper"
-        )
+        assert _copies["dsv41"] is not _copies["dsv41_attn"], "the two copies now share a helper"
 
 
 def _scaled_cases() -> list[Any]:
@@ -553,9 +535,7 @@ def _scaled_cases() -> list[Any]:
         for formats in spec.formats:
             names = "x".join("fp4" if fmt else "fp8" for fmt in formats)
             for selector in spec.selectors:
-                out.append(
-                    pytest.param(lib, formats, selector, id=f"{lib}-{names}-{selector}")
-                )
+                out.append(pytest.param(lib, formats, selector, id=f"{lib}-{names}-{selector}"))
     return out
 
 
@@ -577,9 +557,7 @@ def _scaled_mfma_error(
     def body(*words: Any) -> list[Any]:
         a = fx.Vector.from_elements(list(words[:a_count]), fx.Int32)
         b = fx.Vector.from_elements(list(words[a_count : a_count + b_count]), fx.Int32)
-        accumulator = fx.Vector.from_elements(
-            [H.f32(w) for w in words[a_count + b_count : -2]], fx.Float32
-        )
+        accumulator = fx.Vector.from_elements([H.f32(w) for w in words[a_count + b_count : -2]], fx.Float32)
         d = spec.mfma(a, b, accumulator, words[-2], words[-1], *formats, *extra)
         return [H.i32(d[i]) for i in range(4)]
 
@@ -611,9 +589,7 @@ def _scaled_mfma_error(
 
 @pytest.mark.skipif(GFX942, reason="the scaled f8f6f4 MFMA is gfx950 only")
 @pytest.mark.parametrize(("lib", "formats", "selector"), _scaled_cases())
-def test_mfma_scaled(
-    lib: str, formats: tuple[int, int], selector: tuple[int, int]
-) -> None:
+def test_mfma_scaled(lib: str, formats: tuple[int, int], selector: tuple[int, int]) -> None:
     """The 16 x 16 x 128 scaled MFMA (f8f6f4) against the float64 product of
     the dequantized operands.
 
@@ -646,9 +622,7 @@ def test_fp8x8_bf16(lib: str) -> None:
     c = codes.repeat_interleave(words.shape[0])
     got = _run(
         f"f8bf_{lib}",
-        lambda w0, w1, sc: [
-            fx.Vector(fp8x8_bf16(w0, w1, H.f32(sc << 23)))[j] for j in range(4)
-        ],
+        lambda w0, w1, sc: [fx.Vector(fp8x8_bf16(w0, w1, H.f32(sc << 23)))[j] for j in range(4)],
         4,
         w,
         c.to(I32),

@@ -92,7 +92,7 @@ struct Utils {
     cudaFuncSetAttribute(FUNC, cudaFuncAttributeMaxDynamicSharedMemorySize, VAL)
 #else
   #define SONAR_DevFuncAttribute_SET_MaxDynamicSharedMemorySize(FUNC, VAL) \
-    hipFuncSetAttribute((const void*)(FUNC),                              \
+    hipFuncSetAttribute((const void*)(FUNC),                               \
                         hipFuncAttributeMaxDynamicSharedMemorySize, VAL)
 #endif
 

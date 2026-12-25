@@ -380,21 +380,14 @@ class TestKvCacheScaleMapper:
     ("index", "calls"),
     [
         (
-            (
-                '{"weight_map": {"a": "tensors/nested.safetensors", '
-                '"b": "tensors/missing.safetensors"}}'
-            ),
+            ('{"weight_map": {"a": "tensors/nested.safetensors", "b": "tensors/missing.safetensors"}}'),
             2,
         ),
         ("{", 1),
     ],
 )
-
-
 @pytest.mark.parametrize("fails", [False, True])
-def test_drop_checkpoint_cache_releases_local_weight_files(
-    tmp_path, monkeypatch, fails, index, calls
-):
+def test_drop_checkpoint_cache_releases_local_weight_files(tmp_path, monkeypatch, fails, index, calls):
     """Evict only weights, also the ones the index lists under tensors/; cache
     eviction errors and a broken index must not prevent loading."""
     (tmp_path / "tensors").mkdir()

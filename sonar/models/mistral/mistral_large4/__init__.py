@@ -29,6 +29,4 @@ elif current_platform.is_rocm():
 
     __all__.append("MistralLarge4DSparkForCausalLM")
 else:
-    raise NotImplementedError(
-        "Mistral Large 4 is only supported on NVIDIA and AMD GPUs."
-    )
+    raise NotImplementedError("Mistral Large 4 is only supported on NVIDIA and AMD GPUs.")

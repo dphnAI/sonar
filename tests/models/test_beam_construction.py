@@ -77,9 +77,7 @@ TINY_CONFIG = {
         (False, 1, 8, False, True),
     ],
 )
-def test_beam_builds_and_generates(
-    tmp_path, enforce_eager, tp_size, num_experts, enable_ep, enable_lora
-):
+def test_beam_builds_and_generates(tmp_path, enforce_eager, tp_size, num_experts, enable_ep, enable_lora):
     """Release-style metadata must load and generate in both execution modes."""
     if torch.accelerator.device_count() < tp_size:
         pytest.skip(f"Requires {tp_size} GPUs")
@@ -172,17 +170,13 @@ def test_dense_only_pipeline_stage_initializes(monkeypatch):
         (False, True, False),
     ],
 )
-def test_low_latency_projection_is_not_warmed_up_with_lora(
-    monkeypatch, lora_enabled, wrapped, expect_low_latency
-):
+def test_low_latency_projection_is_not_warmed_up_with_lora(monkeypatch, lora_enabled, wrapped, expect_low_latency):
     """The low-latency `qkv_gate_proj` GEMM reads the base weight directly, so
     `BeamAttention.process_weights_after_loading` only enables and warms it up
     when LoRA is disabled and the projection is not wrapped."""
     warmed_up = []
     monkeypatch.setattr(nvidia_attention, "use_low_latency_gemm", lambda w: True)
-    monkeypatch.setattr(
-        nvidia_attention, "warmup_packed_projection", lambda w: warmed_up.append(w)
-    )
+    monkeypatch.setattr(nvidia_attention, "warmup_packed_projection", lambda w: warmed_up.append(w))
 
     layer = nvidia_attention.BeamAttention.__new__(nvidia_attention.BeamAttention)
     nn.Module.__init__(layer)

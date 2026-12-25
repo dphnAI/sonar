@@ -162,10 +162,7 @@ class InklingAttention(nn.Module, AttentionLayerBase):
         self.kv_cache = torch.tensor([])  # replaced by bind_kv_cache
 
         # SM8x never runs the FA4 kernel, so there is nothing to warm up.
-        if (
-            sonar_config.kernel_config.enable_jit_warmup
-            and not current_platform.is_device_capability_family(80)
-        ):
+        if sonar_config.kernel_config.enable_jit_warmup and not current_platform.is_device_capability_family(80):
             _INKLING_FA4_REL_ATTENTION_KERNEL.register_warmup()
 
     def get_attn_backend(self) -> type[AttentionBackend]:
@@ -181,9 +178,7 @@ class InklingAttention(nn.Module, AttentionLayerBase):
         )
         if self.is_local:
             assert self.local_extent is not None
-            return SlidingWindowManager.layer_config(
-                spec, sliding_window=self.local_extent
-            )
+            return SlidingWindowManager.layer_config(spec, sliding_window=self.local_extent)
         return FullAttentionManager.layer_config(spec)
 
     def _split_kv_cache(self) -> tuple[torch.Tensor, torch.Tensor]:

@@ -28,9 +28,7 @@ class MooncakeStoreService:
 
     def check_save_exists(self, keys: list[str]) -> list[int]:
         results = self.store.batch_is_exist(keys)
-        return (
-            results if self._validate_results(results, len(keys)) else [-1] * len(keys)
-        )
+        return results if self._validate_results(results, len(keys)) else [-1] * len(keys)
 
     def put(
         self,
@@ -39,24 +37,14 @@ class MooncakeStoreService:
         sizes: list[list[int]],
         replicate_config: Any,
     ) -> list[int]:
-        results = self.store.batch_put_from_multi_buffers(
-            keys, addrs, sizes, replicate_config
-        )
-        return (
-            results if self._validate_results(results, len(keys)) else [-1] * len(keys)
-        )
+        results = self.store.batch_put_from_multi_buffers(keys, addrs, sizes, replicate_config)
+        return results if self._validate_results(results, len(keys)) else [-1] * len(keys)
 
-    def get(
-        self, keys: list[str], addrs: list[list[int]], sizes: list[list[int]]
-    ) -> list[int]:
+    def get(self, keys: list[str], addrs: list[list[int]], sizes: list[list[int]]) -> list[int]:
         results = self.store.batch_get_into_multi_buffers(keys, addrs, sizes)
-        return (
-            results if self._validate_results(results, len(keys)) else [-1] * len(keys)
-        )
+        return results if self._validate_results(results, len(keys)) else [-1] * len(keys)
 
-    def lookup_exists(
-        self, keys: list[str], exists_fn: Callable[[list[str]], list[int]]
-    ) -> list[int]:
+    def lookup_exists(self, keys: list[str], exists_fn: Callable[[list[str]], list[int]]) -> list[int]:
         results = exists_fn(keys)
         if not self._validate_results(results, len(keys)):
             results = [-1] * len(keys)

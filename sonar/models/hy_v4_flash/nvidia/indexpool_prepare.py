@@ -72,10 +72,7 @@ def _gather_groups(
     old = member < context
     source = start + member - context
     retained = tl.load(
-        Tail
-        + block * TAIL_BLOCK
-        + (member % RING)[:, None] * TAIL_ROW
-        + channel[None, :],
+        Tail + block * TAIL_BLOCK + (member % RING)[:, None] * TAIL_ROW + channel[None, :],
         live & old[:, None],
         0,
     )
@@ -214,9 +211,7 @@ def _write_tails(
     )
 
 
-def prepare_groups(
-    keys, positions, tail, table, pool_table, starts, lengths, tokens, ratio
-):
+def prepare_groups(keys, positions, tail, table, pool_table, starts, lengths, tokens, ratio):
     """Gather the groups to pool and the per-query scoring metadata.
 
     Raw group keys come back in FP32 for the key projections, and
@@ -235,14 +230,10 @@ def prepare_groups(
     logical = torch.empty(tokens, dtype=torch.int64, device=device)
     upper = torch.empty(tokens, dtype=torch.int32, device=device)
     score_lengths = torch.empty((tokens, 1), dtype=torch.int32, device=device)
-    token_table = torch.empty(
-        (tokens, pool_table.shape[1]), dtype=pool_table.dtype, device=device
-    )
+    token_table = torch.empty((tokens, pool_table.shape[1]), dtype=pool_table.dtype, device=device)
     token_live = torch.empty(tokens, dtype=torch.bool, device=device)
     if batch:
-        _group_prefix[(1,)](
-            starts, lengths, prefix, batch, ratio, triton.next_power_of_2(batch)
-        )
+        _group_prefix[(1,)](starts, lengths, prefix, batch, ratio, triton.next_power_of_2(batch))
     if slots:
         _gather_groups[(slots,)](
             keys,

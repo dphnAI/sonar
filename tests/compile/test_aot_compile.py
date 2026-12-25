@@ -377,9 +377,7 @@ def test_shape_env(monkeypatch: pytest.MonkeyPatch):
                 assert guards_string == " - s77 <= 42\n - Eq(Mod(s77, 2), 0)"
 
 
-def test_partition_wrapper_applied_on_aot_load(
-    monkeypatch: pytest.MonkeyPatch, sonar_tmp_cache: Path, mocker
-):
+def test_partition_wrapper_applied_on_aot_load(monkeypatch: pytest.MonkeyPatch, sonar_tmp_cache: Path, mocker):
     """Test that partition wrappers are applied when loading AOT cached functions.
 
     This test verifies the fix for GitHub issue #31439 where AOT compile
@@ -811,9 +809,7 @@ class TestStandaloneCompiledArtifactsIntegration:
         assert config["bundled_autograd_cache"] is True
 
 
-def test_disable_compile_cache_skips_aot_save(
-    monkeypatch: pytest.MonkeyPatch, fresh_sonar_cache: str
-):
+def test_disable_compile_cache_skips_aot_save(monkeypatch: pytest.MonkeyPatch, fresh_sonar_cache: str):
     """When SONAR_DISABLE_COMPILE_CACHE=1, AOT artifacts must not be saved."""
     monkeypatch.setenv("SONAR_DISABLE_COMPILE_CACHE", "1")
     monkeypatch.setenv("SONAR_USE_AOT_COMPILE", "1")
@@ -844,9 +840,7 @@ def test_disable_compile_cache_skips_aot_save(
                 assert f != "model", f"AOT artifact unexpectedly saved at {os.path.join(root, f)}"
 
 
-def test_disable_compile_cache_skips_aot_load(
-    monkeypatch: pytest.MonkeyPatch, fresh_sonar_cache: str
-):
+def test_disable_compile_cache_skips_aot_load(monkeypatch: pytest.MonkeyPatch, fresh_sonar_cache: str):
     """When SONAR_DISABLE_COMPILE_CACHE=1, AOT artifacts must not be loaded."""
     # Phase 1: compile and save with cache enabled
     monkeypatch.setenv("SONAR_USE_AOT_COMPILE", "1")

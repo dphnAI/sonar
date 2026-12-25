@@ -216,8 +216,7 @@ async def test_thinking_token_budget_limits_reasoning_with_metrics(
     )
     assert reasoning_token_count is not None, "missing reasoning start marker in ids"
     assert reasoning_token_count == THINK_BUDGET, (
-        f"reasoning tokens ({reasoning_token_count}) != "
-        f"thinking_token_budget ({THINK_BUDGET})"
+        f"reasoning tokens ({reasoning_token_count}) != thinking_token_budget ({THINK_BUDGET})"
     )
     assert metrics is not None
     assert metrics["time_to_first_content_token_ms"] > metrics["time_to_first_token_ms"]

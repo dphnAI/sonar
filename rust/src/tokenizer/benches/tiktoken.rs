@@ -3,8 +3,8 @@
 
 use criterion::{Criterion, Throughput, black_box, criterion_group, criterion_main};
 use hf_hub::api::tokio::ApiBuilder;
-use tokio::runtime::Runtime;
 use sonar_tokenizer::{TiktokenOptions, TiktokenTokenizer, Tokenizer};
+use tokio::runtime::Runtime;
 
 const MODEL_ID: &str = "moonshotai/Kimi-K2.5";
 const SAMPLE_TEXT: &str = "\

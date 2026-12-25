@@ -37,9 +37,7 @@ class FlashCompressedIndexer(nn.Module):
             raise RuntimeError("Flash IndexPool requires DeepGEMM paged MQA")
         self.ratio = config.compressed_indexer_compress_ratio
         self.group_budget = config.compressed_indexer_group_topk - 1
-        self.topk = get_indexer_topk(
-            sonar_config.kernel_config.sparse_indexer_topk_backend
-        )
+        self.topk = get_indexer_topk(sonar_config.kernel_config.sparse_indexer_topk_backend)
         self.num_heads = config.compressed_indexer_num_attention_heads
         if not 1 <= self.num_heads <= 64:
             raise ValueError("IndexPool requires 1..64 scoring heads")
@@ -78,12 +76,8 @@ class FlashCompressedIndexer(nn.Module):
             disable_tp=True,
         )
         self.key_norm = nn.RMSNorm(128, eps=self.eps, dtype=torch.float32)
-        self.intra_group_ape = nn.Parameter(
-            torch.empty(self.ratio, 128, dtype=torch.float32)
-        )
-        self.k_cache = IndexPoolCache(
-            f"{prefix}.k_cache", sonar_config.cache_config, self.ratio
-        )
+        self.intra_group_ape = nn.Parameter(torch.empty(self.ratio, 128, dtype=torch.float32))
+        self.k_cache = IndexPoolCache(f"{prefix}.k_cache", sonar_config.cache_config, self.ratio)
         self.tail_cache = IndexPoolCache(
             f"{prefix}.tail_cache",
             sonar_config.cache_config,
@@ -102,9 +96,7 @@ class FlashCompressedIndexer(nn.Module):
             raise TypeError("IndexPool requires per-layer metadata")
         km = metadata[self.k_cache.prefix]
         tm = metadata[self.tail_cache.prefix]
-        if not isinstance(km, IndexPoolMetadata) or not isinstance(
-            tm, IndexPoolMetadata
-        ):
+        if not isinstance(km, IndexPoolMetadata) or not isinstance(tm, IndexPoolMetadata):
             raise TypeError("IndexPool cache metadata has an incompatible type")
         tokens = km.num_actual_tokens
         if tokens == 0 or km.seq_lens.numel() == 0:
@@ -112,9 +104,7 @@ class FlashCompressedIndexer(nn.Module):
         # Scoring rows below `tokens` are fully written, padding included.
         if tokens < output.shape[0]:
             output[tokens:].fill_(-1)
-        keys = self.token_key_norm(
-            self.token_key_projection(hidden_states)[0]
-        ).bfloat16()
+        keys = self.token_key_norm(self.token_key_projection(hidden_states)[0]).bfloat16()
         cache, tail = self.k_cache.kv_cache, self.tail_cache.kv_cache
         (
             raw,
@@ -154,9 +144,7 @@ class FlashCompressedIndexer(nn.Module):
                 group_live,
                 mqa_logits_use_mx_scales(),
             )
-        write_tails(
-            keys, positions, tail, tm.block_table, km.query_start_loc, km.seq_lens
-        )
+        write_tails(keys, positions, tail, tm.block_table, km.query_start_loc, km.seq_lens)
         quant_q, weights = quantize_query(
             self.query_projection(q_c)[0][:tokens].view(tokens, self.num_heads, 128),
             self.head_weight_projection(hidden_states)[0][:tokens],
@@ -167,9 +155,7 @@ class FlashCompressedIndexer(nn.Module):
         quant_q = quant_q[:, None]
         mx_scales, weights = mqa_logits_mx_inputs(quant_q, None, weights, torch.float32)
         max_seq_len = (
-            self.max_model_len
-            if get_forward_context().cudagraph_runtime_mode == CUDAGraphMode.FULL
-            else km.max_seq_len
+            self.max_model_len if get_forward_context().cudagraph_runtime_mode == CUDAGraphMode.FULL else km.max_seq_len
         )
         width = max(
             POOL_PAGE_SIZE,
@@ -183,9 +169,7 @@ class FlashCompressedIndexer(nn.Module):
             bounds = upper[begin:end]
             lengths = score_lengths[begin:end]
             indices = owner[begin:end] if self.varlen else None
-            schedule = get_paged_mqa_logits_metadata(
-                lengths, POOL_PAGE_SIZE, self.num_sms, indices=indices
-            )
+            schedule = get_paged_mqa_logits_metadata(lengths, POOL_PAGE_SIZE, self.num_sms, indices=indices)
             table = token_table[begin:end]
             logits = fp8_fp4_paged_mqa_logits(
                 (

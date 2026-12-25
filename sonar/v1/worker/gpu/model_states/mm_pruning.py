@@ -130,11 +130,7 @@ def maybe_create_mm_pruner(
     encoder_cache: EncoderCache | None,
 ) -> MultiModalPruner | None:
     """Create a MultiModalPruner if the model prunes embeddings and uses M-RoPE."""
-    if (
-        rope_state is None
-        or encoder_cache is None
-        or not uses_multimodal_pruning(model_config, model)
-    ):
+    if rope_state is None or encoder_cache is None or not uses_multimodal_pruning(model_config, model):
         return None
 
     return MultiModalPruner(model, rope_state, encoder_cache, model_config.get_inputs_embeds_size())

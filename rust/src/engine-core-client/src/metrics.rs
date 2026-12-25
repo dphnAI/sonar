@@ -6,11 +6,11 @@ use std::fmt::Write;
 
 use parking_lot::Mutex;
 use serde::Serialize;
-use tracing::info;
 use sonar_metrics::{
     EngineLabels, HistogramMetric, METRICS, RequestMetrics, SchedulerMetrics,
     SchedulerSeriesConfig, SchedulerStatsHandles,
 };
+use tracing::info;
 
 use crate::protocol::stats::{SchedulerIterationDetails, SchedulerStats};
 use crate::protocol::utility::SleepLevel;

@@ -58,10 +58,7 @@ def _compile(key, jit_fn, sample_args, constexprs):
     if fn is not None:
         return fn
     if torch.cuda.is_current_stream_capturing():
-        raise RuntimeError(
-            f"post kernels: {key} compiles on its first call; build it before graph "
-            "capture"
-        )
+        raise RuntimeError(f"post kernels: {key} compiles on its first call; build it before graph capture")
     import cutlass.cute as cute
 
     with _lock:
@@ -81,10 +78,7 @@ def _sample(spec: str):
     """DSL sample values for a signature string of l (Int64), i (Int32), f (Float32)."""
     import cutlass
 
-    return [
-        {"l": cutlass.Int64(0), "i": cutlass.Int32(0), "f": cutlass.Float32(0.0)}[c]
-        for c in spec
-    ]
+    return [{"l": cutlass.Int64(0), "i": cutlass.Int32(0), "f": cutlass.Float32(0.0)}[c] for c in spec]
 
 
 def _ptr(t) -> int:
@@ -113,11 +107,7 @@ def _cubin_info(fn, threads: int, cluster: int):
     smem = ok(driver.cuFuncGetAttribute(A.CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES, f))
     regs = ok(driver.cuFuncGetAttribute(A.CU_FUNC_ATTRIBUTE_NUM_REGS, f))
     occ = ok(driver.cuOccupancyMaxActiveBlocksPerMultiprocessor(f, threads, 0))
-    ok(
-        driver.cuFuncSetAttribute(
-            f, A.CU_FUNC_ATTRIBUTE_NON_PORTABLE_CLUSTER_SIZE_ALLOWED, 1
-        )
-    )
+    ok(driver.cuFuncSetAttribute(f, A.CU_FUNC_ATTRIBUTE_NON_PORTABLE_CLUSTER_SIZE_ALLOWED, 1))
     cfg = driver.CUlaunchConfig()
     cfg.gridDimX, cfg.gridDimY, cfg.gridDimZ = cluster * 64, 1, 1
     cfg.blockDimX, cfg.blockDimY, cfg.blockDimZ = threads, 1, 1
@@ -136,9 +126,7 @@ def _cubin_info(fn, threads: int, cluster: int):
 # --------------------------------------------------------------------------------------
 # post_route
 # --------------------------------------------------------------------------------------
-_POST_SIG = (
-    "llillllllfiillllliilillll"  # post_route's dynamic args (see kernel.post_route)
-)
+_POST_SIG = "llillllllfiillllliilillll"  # post_route's dynamic args (see kernel.post_route)
 
 
 class PostOps:
@@ -191,9 +179,7 @@ class PostOps:
         logits_out=None,
     ):
         _check(pp.numel() >= PUSH_PARAMS_BYTES, "post_route: push params size")
-        f = struct.unpack_from(
-            PUSH_PARAMS_FMT, bytes(pp[:PUSH_PARAMS_BYTES].cpu().numpy())
-        )
+        f = struct.unpack_from(PUSH_PARAMS_FMT, bytes(pp[:PUSH_PARAMS_BYTES].cpu().numpy()))
         peers, pflags, prank, pworld, pmaxt, pcluster, pndst = (
             f[:MAX_PEERS],
             *f[MAX_PEERS:],
@@ -209,9 +195,7 @@ class PostOps:
         _check(0 <= rows <= pmaxt, "post_route: rows exceed the exchange bucket")
         _check(gemma == 1, "post_route: Gemma weights only")
         _check(
-            residual.dtype == torch.bfloat16
-            and residual.is_contiguous()
-            and residual.shape[-1] == H,
+            residual.dtype == torch.bfloat16 and residual.is_contiguous() and residual.shape[-1] == H,
             "post_route: residual bf16 [rows, 6144]",
         )
         _check(
@@ -226,9 +210,7 @@ class PostOps:
             out_res.dtype == torch.bfloat16 and out_res.is_contiguous(),
             "post_route: out_res bf16",
         )
-        _check(
-            (out_q is None) == (out_sf is None), "post_route: out_q and out_sf together"
-        )
+        _check((out_q is None) == (out_sf is None), "post_route: out_q and out_sf together")
         _check(
             ex_local != 0 or pndst == pworld,
             "post_route: multicast push params need ex_local",
@@ -236,9 +218,7 @@ class PostOps:
         ex = ex_local if ex_local != 0 else peers[prank]
         _check(1 <= repl <= 32, "post_route: 1 <= repl <= 32")
         _check(
-            route.dtype == torch.int64
-            and route.is_contiguous()
-            and route.numel() % (repl * LINE_U64) == 0,
+            route.dtype == torch.int64 and route.is_contiguous() and route.numel() % (repl * LINE_U64) == 0,
             "post_route: route int64 [repl][maxt][16]",
         )
         rmaxt = route.numel() // (repl * LINE_U64)
@@ -252,16 +232,12 @@ class PostOps:
             "post_route: route lines / rctr rows must be 128-byte aligned",
         )
         _check(
-            bias.dtype == torch.float32
-            and bias.numel() == E
-            and bias.data_ptr() % 16 == 0,
+            bias.dtype == torch.float32 and bias.numel() == E and bias.data_ptr() % 16 == 0,
             "post_route: bias fp32 [128], 16-byte aligned",
         )
         _check(rx_local != 0 and rx_local % 16 == 0, "post_route: rx base")
         _check(
-            rxc.dtype == torch.int32
-            and rxc.numel() >= pmaxt * RCTR_STRIDE
-            and rxc.data_ptr() % 128 == 0,
+            rxc.dtype == torch.int32 and rxc.numel() >= pmaxt * RCTR_STRIDE and rxc.data_ptr() % 128 == 0,
             "post_route: rxc int32 [maxt][32], 128-byte aligned",
         )
         _check(deadline_ns > 0, "post_route: deadline_ns")
@@ -304,9 +280,7 @@ class PostOps:
             # the stage's build-time idle launch: also compile the other logits_out
             # variant (no lazy
         ):
-            self._post_fn(
-                cl, rx2, out_q is not None, not lg
-            )  # compile can then happen inside graph capture)
+            self._post_fn(cl, rx2, out_q is not None, not lg)  # compile can then happen inside graph capture)
         fn(
             ex,
             pflags,
@@ -370,10 +344,7 @@ class RowOps:
             "mxfp8_rows: x bf16 [>= rows, 6144]",
         )
         _check(
-            q.element_size() == 1
-            and q.is_contiguous()
-            and q.numel() >= rows * H
-            and q.data_ptr() % 8 == 0,
+            q.element_size() == 1 and q.is_contiguous() and q.numel() >= rows * H and q.data_ptr() % 8 == 0,
             "mxfp8_rows: q 1-byte [>= rows, 6144]",
         )
         _check(

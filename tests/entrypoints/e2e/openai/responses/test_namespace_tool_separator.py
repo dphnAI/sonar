@@ -110,9 +110,7 @@ async def test_namespace_tool_separator_streaming(client: openai.AsyncOpenAI, mo
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("model_name", [MODEL_NAME])
-async def test_namespace_tool_from_additional_tools_item(
-    client: openai.AsyncOpenAI, model_name: str
-):
+async def test_namespace_tool_from_additional_tools_item(client: openai.AsyncOpenAI, model_name: str):
     """Codex declares its tools through an `additional_tools` input item."""
     response = await client.responses.create(
         model=model_name,

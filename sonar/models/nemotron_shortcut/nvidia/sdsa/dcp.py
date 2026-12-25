@@ -596,9 +596,7 @@ def build_prefill_gather(
     bounds; this step's tokens included) whose local pages are the rows of
     `block_table`; None if they take more than `capacity` local pages.
 
-    >>> plan = build_prefill_gather(
-    ...     [130, 64], torch.tensor([[7, 8], [5, 0]]), 4, 10, torch.device("cpu")
-    ... )
+    >>> plan = build_prefill_gather([130, 64], torch.tensor([[7, 8], [5, 0]]), 4, 10, torch.device("cpu"))
     >>> plan.pack_pages.tolist(), plan.sources.tolist(), plan.table.tolist()
     ([7, 5], [0, 1, 2, 4], [[0, 1, 2], [3, 0, 0]])
     """

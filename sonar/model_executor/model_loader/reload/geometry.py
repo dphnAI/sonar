@@ -165,9 +165,7 @@ def _merge(a: Write, b: Write) -> Write | None:
 _MAX_RUNS = 1 << 16
 
 
-def byte_span(
-    byte_offset: int, shape: tuple[int, ...], stride: tuple[int, ...], itemsize: int
-) -> tuple[int, int]:
+def byte_span(byte_offset: int, shape: tuple[int, ...], stride: tuple[int, ...], itemsize: int) -> tuple[int, int]:
     """The [start, stop) bytes from the first to the last element of a
     non-empty strided write with non-negative strides."""
     span = sum((n - 1) * s for n, s in zip(shape, stride)) + 1

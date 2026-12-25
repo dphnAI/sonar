@@ -8,15 +8,15 @@ import numpy as np
 import pytest
 import torch
 
+from sonar import LLM, SamplingParams, TokensPrompt
+from sonar.config import CUDAGraphMode
+from sonar.platforms import current_platform
 from tests.models.utils import (
     TokensTextLogprobs,
     check_logprobs_close,
     check_logprobs_shift,
 )
 from tests.utils import multi_gpu_test
-from sonar import LLM, SamplingParams, TokensPrompt
-from sonar.config import CUDAGraphMode
-from sonar.platforms import current_platform
 
 from .test_context_parallel import _random_prompt, _set_flashinfer_test_scales
 

@@ -278,14 +278,12 @@ def _chunk_state_fwd_kernel(
         else:
             x = tl.load(
                 x_ptrs,
-                mask=(offs_m[:, None] < hdim)
-                & (offs_k[None, :] < chunk_size_limit - k),
+                mask=(offs_m[:, None] < hdim) & (offs_k[None, :] < chunk_size_limit - k),
                 other=0.0,
             )
             b = tl.load(
                 b_ptrs,
-                mask=(offs_k[:, None] < chunk_size_limit - k)
-                & (offs_n[None, :] < dstate),
+                mask=(offs_k[:, None] < chunk_size_limit - k) & (offs_n[None, :] < dstate),
                 other=0.0,
             ).to(tl.float32)
         dA_cs_k = tl.load(dA_cumsum_ptrs, mask=offs_k < chunk_size_limit - k, other=0.0).to(tl.float32)
@@ -316,10 +314,7 @@ def _chunk_state_fwd_kernel(
     else:
         offs_m = pid_m * BLOCK_SIZE_M + tl.arange(0, BLOCK_SIZE_M)
         offs_n = pid_n * BLOCK_SIZE_N + tl.arange(0, BLOCK_SIZE_N)
-        states_ptrs = states_ptr + (
-            offs_m[:, None] * stride_states_hdim
-            + offs_n[None, :] * stride_states_dstate
-        )
+        states_ptrs = states_ptr + (offs_m[:, None] * stride_states_hdim + offs_n[None, :] * stride_states_dstate)
         c_mask = (offs_m[:, None] < hdim) & (offs_n[None, :] < dstate)
         tl.store(states_ptrs, states, mask=c_mask)
 

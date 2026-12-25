@@ -292,10 +292,6 @@ def override_kernel_heuristics(overrides: Mapping[str, Mapping[str, Any]]) -> No
             while heuristic not in getattr(layer, "values", {}):
                 layer = getattr(layer, "fn", None)
                 if layer is None:
-                    raise ValueError(
-                        f"Kernel {name!r} declares no heuristic {heuristic!r}"
-                    )
-            layer.values[heuristic] = (
-                value if callable(value) else lambda args, value=value: value
-            )
+                    raise ValueError(f"Kernel {name!r} declares no heuristic {heuristic!r}")
+            layer.values[heuristic] = value if callable(value) else lambda args, value=value: value
         logger.debug("Overrode kernel heuristics %s", name)

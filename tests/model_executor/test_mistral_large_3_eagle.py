@@ -12,8 +12,8 @@ from transformers import DeepseekV2Config, Mistral3Config
 from sonar.config import (
     ModelConfig,
     ParallelConfig,
-    SpeculativeConfig,
     SonarConfig,
+    SpeculativeConfig,
     get_current_sonar_config,
     set_current_sonar_config,
 )

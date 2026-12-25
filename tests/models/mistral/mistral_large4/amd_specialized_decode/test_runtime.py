@@ -23,9 +23,7 @@ def ml4_text_config():
     expands it)."""
     nope = [i % 4 == 3 for i in range(N_LAYERS)]
     sources = [35 if i >= 39 and i % 4 == 3 else i for i in range(N_LAYERS)]
-    sharing = [
-        "shared" if i >= 17 and i % 4 in (1, 2) else "full" for i in range(N_LAYERS)
-    ]
+    sharing = ["shared" if i >= 17 and i % 4 in (1, 2) else "full" for i in range(N_LAYERS)]
     return SimpleNamespace(
         num_hidden_layers=N_LAYERS,
         nope_layer_flags=nope,
@@ -87,9 +85,7 @@ def test_switches():
     cfg = sonar_config(additional_config={}, **{"kernel_config.monokernel": True})
     assert specialized_decode_config(cfg) is DECODE_CONFIG
     with pytest.raises(ValueError, match="decode_backend must be"):
-        specialized_decode_config(
-            sonar_config(additional_config={"decode_backend": "x"})
-        )
+        specialized_decode_config(sonar_config(additional_config={"decode_backend": "x"}))
 
 
 def test_refusal_lists_every_reason(monkeypatch):
@@ -140,10 +136,7 @@ def test_supported_has_no_reasons():
 
 
 def _fake_layers(text_config):
-    return [
-        SimpleNamespace(self_attn=SimpleNamespace(spec=s))
-        for s in get_layer_specs(text_config)
-    ]
+    return [SimpleNamespace(self_attn=SimpleNamespace(spec=s)) for s in get_layer_specs(text_config)]
 
 
 def test_layer_kinds_of_the_checkpoint():
@@ -208,12 +201,8 @@ def test_step_routing():
     for rows in widths:
         row_pos = torch.zeros(rows, dtype=torch.int64)
         assert step_refusal(_context(rows=rows), "L1", row_pos, widths) is None
-    assert step_refusal(
-        _context(rows=3), "L1", torch.zeros(3, dtype=torch.int64), widths
-    )
-    assert step_refusal(
-        _context(rows=16), "L1", torch.zeros(16, dtype=torch.int64), widths
-    )
+    assert step_refusal(_context(rows=3), "L1", torch.zeros(3, dtype=torch.int64), widths)
+    assert step_refusal(_context(rows=16), "L1", torch.zeros(16, dtype=torch.int64), widths)
     assert step_refusal(_context(prefills=1), "L1", pos, widths)
     assert step_refusal(_context(max_q=4), "L1", pos, widths)
     assert step_refusal(_context(ubatch=object()), "L1", pos, widths)
@@ -229,9 +218,7 @@ def test_step_routing():
      ("fp8_e5m2", False)],
 )  # fmt: skip
 def test_kv_cache_dtype(cache_dtype, supported):
-    reasons = DECODE_CONFIG.refusal_reasons(
-        sonar_config(**{"cache_config.cache_dtype": cache_dtype})
-    )
+    reasons = DECODE_CONFIG.refusal_reasons(sonar_config(**{"cache_config.cache_dtype": cache_dtype}))
     assert reasons == ([] if supported else ["requires a bf16 or fp8 (e4m3) KV cache"])
 
 
@@ -266,9 +253,7 @@ def test_kv_scale_refusal(kv_cache_dtype, k_scale, refused):
         _kv_scale_refusal,
     )
 
-    bound = _bound_layers(
-        torch.zeros(1), k_scale=k_scale, kv_cache_dtype=kv_cache_dtype
-    )
+    bound = _bound_layers(torch.zeros(1), k_scale=k_scale, kv_cache_dtype=kv_cache_dtype)
     reason = _kv_scale_refusal(bound.moe)
     assert (reason is not None) == refused
     if refused:
@@ -314,9 +299,7 @@ def test_cache_refusals_latent_dtype():
                 spec=SimpleNamespace(layer_idx=1),
                 attn=SimpleNamespace(kv_cache=torch.zeros(4, 16, LATENT, dtype=dtype)),
                 indexer=SimpleNamespace(
-                    k_cache=SimpleNamespace(
-                        kv_cache=torch.zeros(4, 16, INDEX_ROW, dtype=torch.uint8)
-                    )
+                    k_cache=SimpleNamespace(kv_cache=torch.zeros(4, 16, INDEX_ROW, dtype=torch.uint8))
                 ),
             )
         )

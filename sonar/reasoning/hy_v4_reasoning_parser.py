@@ -91,9 +91,7 @@ class HYV4ReasoningExtractor:
         self.end_token_id: int | None = end_token_id
         self.streaming_reasoning_ended = not thinking
         self._streaming_buffer = ""
-        self._streaming_tokens = re.compile(
-            f"{re.escape(self.start_token)}|{re.escape(self.end_token)}"
-        )
+        self._streaming_tokens = re.compile(f"{re.escape(self.start_token)}|{re.escape(self.end_token)}")
 
     def has_reasoning_ended(self, token_ids: Sequence[int]) -> bool:
         """Idempotent STATE query: has `</think>` been emitted yet?
@@ -277,10 +275,7 @@ class HYV4ReasoningParser(ReasoningParser):
         return self._extractor.streaming_reasoning_ended
 
     def extract_content_ids(self, input_ids) -> list[int]:
-        if (
-            self._extractor.streaming_reasoning_ended
-            and self._streaming_content_ids is not None
-        ):
+        if self._extractor.streaming_reasoning_ended and self._streaming_content_ids is not None:
             return self._streaming_content_ids
         return self._extractor.extract_content_ids(input_ids)
 

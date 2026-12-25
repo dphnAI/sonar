@@ -72,9 +72,7 @@ class LayerPlan(NamedTuple):
     moe: bool
 
 
-def default_stages(
-    config: DecodeConfig, backbone: "MiniMaxM3Model | None" = None
-) -> Stages:
+def default_stages(config: DecodeConfig, backbone: "MiniMaxM3Model | None" = None) -> Stages:
     """The stage implementations of a deployment: the kernel stages
     (`kernel_stages.py`) that run over its cache dtypes, each ahead of the
     stock stage. Without a backbone, the stock chain."""
@@ -87,9 +85,7 @@ def default_stages(
         from ..kernel_stages import kernel_stage_lists
 
         extra = kernel_stage_lists(backbone, config, stock_by_slot)
-    stages = Stages(
-        *([*extra.get(name, ()), *impls] for name, impls in stock._asdict().items())
-    )
+    stages = Stages(*([*extra.get(name, ()), *impls] for name, impls in stock._asdict().items()))
     return stages.for_cache_dtypes(config.cache_dtypes)
 
 
@@ -99,9 +95,7 @@ def captures_pure_decode(prefixes: list[str]) -> bool:
     prefills for every attention layer and index cache in `prefixes`."""
     context = get_forward_context()
     attn_metadata = context.attn_metadata
-    if context.cudagraph_runtime_mode == CUDAGraphMode.PIECEWISE or not isinstance(
-        attn_metadata, dict
-    ):
+    if context.cudagraph_runtime_mode == CUDAGraphMode.PIECEWISE or not isinstance(attn_metadata, dict):
         return False
     for prefix in prefixes:
         metadata = attn_metadata.get(prefix)
@@ -133,9 +127,7 @@ class SpecializedDecode:
                 f"some stage for the {config.cache_dtypes} caches"
             )
         if backbone.use_mega_moe:
-            raise ValueError(
-                "decode_backend=latency_specialized does not run the MegaMoE experts"
-            )
+            raise ValueError("decode_backend=latency_specialized does not run the MegaMoE experts")
         self.plans: list[LayerPlan] = []
         prefixes: set[str] = set()
         for layer_id in range(backbone.start_layer, backbone.end_layer):
@@ -167,19 +159,15 @@ class SpecializedDecode:
         # unsupported() refuses the NVFP4 caches that select the other impls.
         if not isinstance(attn.indexer.impl, MiniMaxM3IndexerMSAImpl):
             raise ValueError(
-                "decode_backend=latency_specialized needs the MSA indexer, not "
-                f"{type(attn.indexer.impl).__name__}"
+                f"decode_backend=latency_specialized needs the MSA indexer, not {type(attn.indexer.impl).__name__}"
             )
         if not isinstance(attn.impl, MiniMaxM3SparseMSAImpl):
             raise ValueError(
-                "decode_backend=latency_specialized needs the MSA sparse "
-                f"attention, not {type(attn.impl).__name__}"
+                f"decode_backend=latency_specialized needs the MSA sparse attention, not {type(attn.impl).__name__}"
             )
 
     @classmethod
-    def for_target(
-        cls, backbone: "MiniMaxM3Model", config: DecodeConfig, lm_head: nn.Module
-    ) -> "SpecializedDecode":
+    def for_target(cls, backbone: "MiniMaxM3Model", config: DecodeConfig, lm_head: nn.Module) -> "SpecializedDecode":
         """The executor of the target model's backbone."""
         return cls(backbone, config, lm_head)
 
@@ -192,11 +180,7 @@ class SpecializedDecode:
         FULL CUDA graph captures of pure decode steps of up to `max_rows`
         rows run the executor."""
         rows = positions.shape[0]
-        if (
-            intermediate_tensors is not None
-            or not 0 < rows <= self.max_rows
-            or not is_forward_context_available()
-        ):
+        if intermediate_tensors is not None or not 0 < rows <= self.max_rows or not is_forward_context_available():
             return None
         if not torch.cuda.is_current_stream_capturing():
             # The eager run before each capture (and every eager step) runs the stock
@@ -206,9 +190,7 @@ class SpecializedDecode:
             return None
         return DecodeStep(rows=rows, stages=self.stages.select(rows), executor=self)
 
-    def run(
-        self, step: DecodeStep, x: torch.Tensor, positions: torch.Tensor
-    ) -> DecodeOutput:
+    def run(self, step: DecodeStep, x: torch.Tensor, positions: torch.Tensor) -> DecodeOutput:
         """The decoder layers and the final norm of the step, on the embedding
         `x`; returns what `MiniMaxM3Model.forward` returns."""
         backbone = self.backbone

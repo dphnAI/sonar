@@ -26,7 +26,6 @@ from PIL import Image
 from safetensors.torch import save as save_safetensors
 
 import sonar.envs as envs
-from tests.utils import RemoteOpenAIServer
 from sonar.entrypoints.scale_out.token_in_token_out.mm_serde import (
     decode_mm_kwargs_item,
     encode_mm_kwargs_item,
@@ -38,6 +37,7 @@ from sonar.multimodal.inputs import (
     MultiModalKwargsItem,
 )
 from sonar.multimodal.utils import encode_image_url, encode_video_url
+from tests.utils import RemoteOpenAIServer
 
 MODEL_NAME = "Qwen/Qwen3-VL-2B-Instruct"
 GEN_ENDPOINT = "/inference/v1/generate"

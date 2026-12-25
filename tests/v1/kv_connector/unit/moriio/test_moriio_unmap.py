@@ -111,9 +111,7 @@ def _step(scheduler, worker):
     worker.transfer_id_to_request_id = metadata.transfer_id_to_request_id.copy()
     _, done_recving = worker.get_finished()
     scheduled = [scheduler.requests[r] for r in out.num_scheduled_tokens]
-    result = create_model_runner_output(
-        reqs=scheduled, finished_recving=done_recving or None
-    )
+    result = create_model_runner_output(reqs=scheduled, finished_recving=done_recving or None)
     scheduler.update_from_output(out, result)
 
 
@@ -129,9 +127,7 @@ def _moriio_scheduler(scheduler) -> MoRIIOConnectorScheduler:
     ("completion_before_abort", "rejection_notice"),
     [(False, False), (True, False), (False, True)],
 )
-def test_write_consumer_abort_while_waiting(
-    monkeypatch, completion_before_abort, rejection_notice
-):
+def test_write_consumer_abort_while_waiting(monkeypatch, completion_before_abort, rejection_notice):
     scheduler = create_scheduler(create_moriio_config(role="kv_consumer"))
     connector = _moriio_scheduler(scheduler)
     monkeypatch.setattr(connector, "send_notify_block", lambda **kw: None)
@@ -169,9 +165,7 @@ def test_write_consumer_abort_while_waiting(
             _setup_kv_transfer_request(rejected, fake_transfer_id=transfer_id)
             assert rejected.request_id != request_id
             scheduler.add_request(rejected)
-            scheduler.finish_requests(
-                rejected.request_id, RequestStatus.FINISHED_ABORTED
-            )
+            scheduler.finish_requests(rejected.request_id, RequestStatus.FINISHED_ABORTED)
             release.assert_not_called()
             assert rejected.request_id not in scheduler.requests
             assert connector.transfer_id_to_request_id == {transfer_id: request_id}
@@ -217,9 +211,7 @@ def test_write_consumer_rejection_without_receive_releases_prefill(monkeypatch):
 @pytest.mark.cpu_test
 @pytest.mark.skip_global_cleanup
 @pytest.mark.parametrize("already_in_flight", [False, True])
-def test_write_allocation_without_remote_prefill_preserves_receive_tracking(
-    already_in_flight, monkeypatch
-):
+def test_write_allocation_without_remote_prefill_preserves_receive_tracking(already_in_flight, monkeypatch):
     scheduler = create_scheduler(create_moriio_config(role="kv_consumer"))
     connector = _moriio_scheduler(scheduler)
     request = create_request(num_tokens=16, do_remote_prefill=True)

@@ -6,10 +6,10 @@ import requests
 import torch
 import torch.nn.functional as F
 
-from tests.utils import RemoteOpenAIServer
 from sonar.entrypoints.pooling.pooling.protocol import PoolingResponse
 from sonar.entrypoints.pooling.scoring.protocol import RerankResponse, ScoreResponse
 from sonar.tokenizers import get_tokenizer
+from tests.utils import RemoteOpenAIServer
 
 MODEL_NAME = "BAAI/bge-reranker-base"
 DTYPE = "half"

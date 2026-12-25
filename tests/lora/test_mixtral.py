@@ -69,9 +69,5 @@ def test_mixtral_lora(sonar_runner, mixtral_lora_files, tp_size):
             for gen, gt_choices in zip(generated, expected_lora_output):
                 assert gen in gt_choices
 
-        check_outputs(
-            do_sample(runner.llm, mixtral_lora_files, lora_id=1, prompts=prompts)
-        )
-        check_outputs(
-            do_sample(runner.llm, mixtral_lora_files, lora_id=2, prompts=prompts)
-        )
+        check_outputs(do_sample(runner.llm, mixtral_lora_files, lora_id=1, prompts=prompts))
+        check_outputs(do_sample(runner.llm, mixtral_lora_files, lora_id=2, prompts=prompts))

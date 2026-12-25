@@ -13,12 +13,6 @@ import pytest
 import torch
 
 import sonar.forward_context as forward_context
-from tests.models.nemotron_shortcut.sdsa.test_sdsa_backend import (
-    SdsaFixture,
-    grid_keys,
-    worker_config,
-)
-from tests.v1.attention.utils import BatchSpec
 from sonar.config import set_current_sonar_config
 from sonar.distributed import parallel_state
 from sonar.forward_context import set_forward_context
@@ -32,6 +26,12 @@ from sonar.models.nemotron_shortcut.nvidia.sdsa.prefill import (
 from sonar.platforms import current_platform
 from sonar.utils.math_utils import cdiv
 from sonar.v1.worker import workspace
+from tests.models.nemotron_shortcut.sdsa.test_sdsa_backend import (
+    SdsaFixture,
+    grid_keys,
+    worker_config,
+)
+from tests.v1.attention.utils import BatchSpec
 
 pytestmark = pytest.mark.skipif(
     not current_platform.is_device_capability_family(100) or bool(sdsa.flashinfer_ops.missing_requirements()),

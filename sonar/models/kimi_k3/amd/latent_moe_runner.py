@@ -47,9 +47,7 @@ class ROCmLatentMoERunner(MoERunner):
     rank, so the base runner combines routed + shared correctly at any TP size.
     """
 
-    merged_front_core: (
-        Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]] | None
-    ) = None
+    merged_front_core: Callable[[torch.Tensor], tuple[torch.Tensor, torch.Tensor]] | None = None
 
     def __init__(
         self,
@@ -291,9 +289,7 @@ def _kimi_k3_moe_front(
 def _kimi_k3_moe_front_fake(
     hidden_states: torch.Tensor, layer_name: _layer_name_type, latent_size: int
 ) -> tuple[torch.Tensor, torch.Tensor]:
-    return torch.empty_like(hidden_states), hidden_states.new_empty(
-        (hidden_states.shape[0], latent_size)
-    )
+    return torch.empty_like(hidden_states), hidden_states.new_empty((hidden_states.shape[0], latent_size))
 
 
 direct_register_custom_op(

@@ -27,13 +27,13 @@ use axum::http::HeaderMap;
 use axum::response::sse::Event;
 use axum::response::{IntoResponse, Response};
 use futures::{Stream, StreamExt as _, pin_mut};
-use thiserror_ext::AsReport as _;
-use tracing::{Instrument as _, error, info, trace};
 use sonar_chat::{
     AssistantBlockKind, ChatEvent, ChatEventStream, ChatEventStreamTrait, ChatTokenUsage,
     FinishReason,
 };
 use sonar_llm::RequestTimestamps;
+use thiserror_ext::AsReport as _;
+use tracing::{Instrument as _, error, info, trace};
 
 pub(crate) use self::convert::prepare_responses_request;
 use self::convert::{build_response, build_usage};

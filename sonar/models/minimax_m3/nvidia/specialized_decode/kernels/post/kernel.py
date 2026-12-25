@@ -84,9 +84,7 @@ def _fop2(op):
 def _fop1(op):
     @dsl_user_op
     def f(a, *, loc=None, ip=None):
-        return Float32(
-            _asm(_T.f32(), [Float32(a)], f"{op} $0, $1;", "=f,f", loc=loc, ip=ip)
-        )
+        return Float32(_asm(_T.f32(), [Float32(a)], f"{op} $0, $1;", "=f,f", loc=loc, ip=ip))
 
     return f
 
@@ -138,9 +136,7 @@ def fma_rn(a, b, c, *, loc=None, ip=None):
 @dsl_user_op
 def fimm(bits: int, *, loc=None, ip=None):
     """An fp32 constant with exactly these bits (kept out of the optimizer's constant folding)."""
-    return Float32(
-        _asm(_T.f32(), [], f"mov.b32 $0, 0f{bits:08X};", "=f", loc=loc, ip=ip)
-    )
+    return Float32(_asm(_T.f32(), [], f"mov.b32 $0, 0f{bits:08X};", "=f", loc=loc, ip=ip))
 
 
 @dsl_user_op
@@ -176,33 +172,23 @@ def bf16x2(a, b, *, loc=None, ip=None):
 @dsl_user_op
 def lo_f(w, *, loc=None, ip=None):
     """The low bf16 of a word as fp32."""
-    return Float32(
-        _asm(_T.f32(), [Int32(w)], "shl.b32 $0, $1, 16;", "=f,r", loc=loc, ip=ip)
-    )
+    return Float32(_asm(_T.f32(), [Int32(w)], "shl.b32 $0, $1, 16;", "=f,r", loc=loc, ip=ip))
 
 
 @dsl_user_op
 def hi_f(w, *, loc=None, ip=None):
     """The high bf16 of a word as fp32."""
-    return Float32(
-        _asm(
-            _T.f32(), [Int32(w)], "and.b32 $0, $1, 0xFFFF0000;", "=f,r", loc=loc, ip=ip
-        )
-    )
+    return Float32(_asm(_T.f32(), [Int32(w)], "and.b32 $0, $1, 0xFFFF0000;", "=f,r", loc=loc, ip=ip))
 
 
 @dsl_user_op
 def fbits(x, *, loc=None, ip=None):
-    return Int32(
-        _asm(_T.i32(), [Float32(x)], "mov.b32 $0, $1;", "=r,f", loc=loc, ip=ip)
-    )
+    return Int32(_asm(_T.i32(), [Float32(x)], "mov.b32 $0, $1;", "=r,f", loc=loc, ip=ip))
 
 
 @dsl_user_op
 def ibits(x, *, loc=None, ip=None):
-    return Float32(
-        _asm(_T.f32(), [Int32(x)], "mov.b32 $0, $1;", "=f,r", loc=loc, ip=ip)
-    )
+    return Float32(_asm(_T.f32(), [Int32(x)], "mov.b32 $0, $1;", "=f,r", loc=loc, ip=ip))
 
 
 @dsl_user_op
@@ -331,9 +317,7 @@ def ugt(a, b, *, loc=None, ip=None):
 
 def better(h1, l1, h0, l0):
     """(h1, l1) > (h0, l0) lexicographically, uint32 -> Boolean."""
-    return (
-        ugt(h1, h0) | (cutlass.select_(h1 == h0, Int32(1), Int32(0)) & ugt(l1, l0))
-    ) != 0
+    return (ugt(h1, h0) | (cutlass.select_(h1 == h0, Int32(1), Int32(0)) & ugt(l1, l0))) != 0
 
 
 # shuffles / warp votes
@@ -697,16 +681,12 @@ def bar_named(nthreads: int, *, loc=None, ip=None):
 
 @dsl_user_op
 def globaltimer(*, loc=None, ip=None):
-    return Int64(
-        _asm(_T.i64(), [], "mov.u64 $0, %globaltimer;", "=l", side=True, loc=loc, ip=ip)
-    )
+    return Int64(_asm(_T.i64(), [], "mov.u64 $0, %globaltimer;", "=l", side=True, loc=loc, ip=ip))
 
 
 @dsl_user_op
 def cluster_ctarank(*, loc=None, ip=None):
-    return Int32(
-        _asm(_T.i32(), [], "mov.u32 $0, %cluster_ctarank;", "=r", loc=loc, ip=ip)
-    )
+    return Int32(_asm(_T.i32(), [], "mov.u32 $0, %cluster_ctarank;", "=r", loc=loc, ip=ip))
 
 
 @dsl_user_op
@@ -854,24 +834,12 @@ def mxfp8_8(s, active, t, c0, out_q, out_sf, tid):
     amax = fmax(amax, shfl_bfly_f(amax, 1))
     amax = fmax(amax, shfl_bfly_f(amax, 2))
     code = ue8m0_rp(mul_rn(amax, rcp_ftz(fimm(0x43E00000))))  # 448
-    osc = cutlass.select_(
-        amax != Float32(0.0), rcp_ftz(ue8m0_to_f32(code)), Float32(0.0)
-    )
-    p0 = e4m3x4(
-        mul_rn(s[0], osc), mul_rn(s[1], osc), mul_rn(s[2], osc), mul_rn(s[3], osc)
-    )
-    p1 = e4m3x4(
-        mul_rn(s[4], osc), mul_rn(s[5], osc), mul_rn(s[6], osc), mul_rn(s[7], osc)
-    )
+    osc = cutlass.select_(amax != Float32(0.0), rcp_ftz(ue8m0_to_f32(code)), Float32(0.0))
+    p0 = e4m3x4(mul_rn(s[0], osc), mul_rn(s[1], osc), mul_rn(s[2], osc), mul_rn(s[3], osc))
+    p1 = e4m3x4(mul_rn(s[4], osc), mul_rn(s[5], osc), mul_rn(s[6], osc), mul_rn(s[7], osc))
     st_v2_if(out_q + Int64(t) * Int64(H) + Int64(c0), p0, p1, active)
     kb = c0 // 32
-    off = (
-        (t // 128) * (SF_K_TILES * 512)
-        + (kb // 4) * 512
-        + (t % 32) * 16
-        + ((t % 128) // 32) * 4
-        + kb % 4
-    )
+    off = (t // 128) * (SF_K_TILES * 512) + (kb // 4) * 512 + (t % 32) * 16 + ((t % 128) // 32) * 4 + kb % 4
     st_u8_if(out_sf + Int64(off), code, active & _b((tid & 3) == 0))
 
 
@@ -880,9 +848,7 @@ def x4_quant8(xn, active, t, c0, inv_of, xq, xsf, tid, sfb):
     predicated on active)."""
     w = Int32(0)
     for z in range(4):
-        w = w | (
-            e2m1x2(mul_rn(xn[2 * z + 1], inv_of), mul_rn(xn[2 * z], inv_of)) << (8 * z)
-        )
+        w = w | (e2m1x2(mul_rn(xn[2 * z + 1], inv_of), mul_rn(xn[2 * z], inv_of)) << (8 * z))
     st_b32_if(xq + Int64(t) * Int64(H // 2) + Int64(c0 // 2), w, active)
     st_u8_if(
         xsf + Int64(t) * Int64(H // 16) + Int64(c0 // 16),
@@ -932,9 +898,7 @@ def rx_take(tag, nb, buf, pending, acc):
     for i in range(nb):
         ok = (pending >> i) & 1
         for j in range(4):
-            ok = ok & cutlass.select_(
-                ((buf[4 * i + j] >> 32) & Int64(0xFFFFFFFF)) == tg, Int32(1), Int32(0)
-            )
+            ok = ok & cutlass.select_(((buf[4 * i + j] >> 32) & Int64(0xFFFFFFFF)) == tg, Int32(1), Int32(0))
         for j in range(4):
             acc[4 * i + j] = cutlass.select_(
                 ok != 0,
@@ -948,9 +912,7 @@ def rx_take(tag, nb, buf, pending, acc):
 def rx_stale(nb, buf, pending):
     st = Int32(0)
     for i in range(nb - 1, -1, -1):
-        st = cutlass.select_(
-            ((pending >> i) & 1) != 0, Int32((buf[4 * i] >> 32) & Int64(0xFFFFFFFF)), st
-        )
+        st = cutlass.select_(((pending >> i) & 1) != 0, Int32((buf[4 * i] >> 32) & Int64(0xFFFFFFFF)), st)
     return st
 
 
@@ -1020,9 +982,7 @@ def rx_poll_sum(
                     go = Int32(0)
                 if go != 0:
                     rx_ld(row, lane, nb, a)
-    if (
-        late != 0
-    ):  # keep whatever the last read held (rx_finish's garbage-tolerant values)
+    if late != 0:  # keep whatever the last read held (rx_finish's garbage-tolerant values)
         for i in cutlass.range_constexpr(nb):
             if ((pending >> i) & 1) != 0:
                 for j in cutlass.range_constexpr(4):
@@ -1071,10 +1031,7 @@ def route_pub(route, repl, rmaxt, t, lane, tag, inv, S, bb):
         sk.append(shfl_idx_f(c[0][2], ek[k] >> 2))
         if k < TOPK - 1:  # the last shift is dead
             sh = c[0][1] == ml
-            nc = [
-                tuple(cutlass.select_(sh, c[j + 1][i], c[j][i]) for i in range(3))
-                for j in range(3)
-            ]
+            nc = [tuple(cutlass.select_(sh, c[j + 1][i], c[j][i]) for i in range(3)) for j in range(3)]
             nc.append(tuple(cutlass.select_(sh, zero[i], c[3][i]) for i in range(3)))
             c = nc
     total = add_rn(add_rn(sk[0], sk[2]), add_rn(sk[1], sk[3]))
@@ -1092,16 +1049,13 @@ def route_pub(route, repl, rmaxt, t, lane, tag, inv, S, bb):
     r0 = lane >> 1
     hoff = Int64((lane & 1) * 2)
     st_relaxed_v2u64_if(
-        route
-        + ((Int64(r0) * Int64(rmaxt) + Int64(t)) * Int64(LINE_U64) + hoff) * Int64(8),
+        route + ((Int64(r0) * Int64(rmaxt) + Int64(t)) * Int64(LINE_U64) + hoff) * Int64(8),
         d0,
         d1,
         _b(r0 < repl),
     )
     st_relaxed_v2u64_if(
-        route
-        + ((Int64(r0 + 16) * Int64(rmaxt) + Int64(t)) * Int64(LINE_U64) + hoff)
-        * Int64(8),
+        route + ((Int64(r0 + 16) * Int64(rmaxt) + Int64(t)) * Int64(LINE_U64) + hoff) * Int64(8),
         d0,
         d1,
         _b(r0 + 16 < repl),
@@ -1152,12 +1106,8 @@ def post_route_kernel(
     bx, _, _ = cute.arch.block_idx()
     lane = tid & 31
     sm_wsq = cutlass.Array(Float32, NWA, space=cutlass.AddressSpace.smem, alignment=16)
-    sm_csq = cutlass.Array(
-        Float32, CL * XW, space=cutlass.AddressSpace.smem, alignment=16
-    )
-    sm_wc = cutlass.Array(
-        Float32, 3 * NWA, space=cutlass.AddressSpace.smem, alignment=16
-    )
+    sm_csq = cutlass.Array(Float32, CL * XW, space=cutlass.AddressSpace.smem, alignment=16)
+    sm_wc = cutlass.Array(Float32, 3 * NWA, space=cutlass.AddressSpace.smem, alignment=16)
     sm_bar = cutlass.Array(Int64, 1, space=cutlass.AddressSpace.smem, alignment=8)
     a_wsq = Int32(sm_wsq.data_ptr().toint())
     a_csq = Int32(sm_csq.data_ptr().toint())
@@ -1170,9 +1120,7 @@ def post_route_kernel(
     t = bx // CL
     rwarp = tid >= TH_A
     c0 = crank * cols + tid * 8
-    active = cutlass.select_(
-        (tid < TH_A) & (tid * 8 < cols) & (t < rows), Int32(1), Int32(0)
-    )
+    active = cutlass.select_((tid < TH_A) & (tid * 8 < cols) & (t < rows), Int32(1), Int32(0))
     router = cutlass.select_(rwarp & (crank == 0) & (t < rows), Int32(1), Int32(0))
     fidx = t * 4 + crank // (CL // 4)
     gw = ld_v4(gamma + Int64(c0) * Int64(2), active)
@@ -1192,17 +1140,13 @@ def post_route_kernel(
     if tid < TH_A:
         parity = ld_volatile_s32(flags + Int64(fidx) * Int64(4)) & 1
         half = Int64(maxt) * Int64(W * (H // 2))
-        p0 = ex + (
-            Int64(parity) * half + Int64(t) * Int64(W * (H // 2)) + Int64(c0 // 2)
-        ) * Int64(4)
+        p0 = ex + (Int64(parity) * half + Int64(t) * Int64(W * (H // 2)) + Int64(c0 // 2)) * Int64(4)
         sq = Float32(0.0)
         if active != 0:
             v = _poll_exchange(W)(p0)
             for r in cutlass.range_constexpr(W):
                 k = K_EMPTY - (1 << 32)
-                st_v4(
-                    p0 + Int64(r * (H // 2) * 4), Int32(k), Int32(k), Int32(k), Int32(k)
-                )
+                st_v4(p0 + Int64(r * (H // 2) * 4), Int32(k), Int32(k), Int32(k), Int32(k))
                 for q in cutlass.range_constexpr(4):
                     lo = lo_f(v[4 * r + q])
                     hi = hi_f(v[4 * r + q])
@@ -1314,9 +1258,7 @@ def post_route_kernel(
         inv = inv_rms(total, eps)
         if rwarp:
             tag = shfl_idx_i(prev_r, 0) + 1
-            tag = cutlass.select_(
-                (tag == 0) | (tag < 0), Int32(1), tag
-            )  # pack_route's 0 < tag < 2^31
+            tag = cutlass.select_((tag == 0) | (tag < 0), Int32(1), tag)  # pack_route's 0 < tag < 2^31
             if cutlass.const_expr(LG):
                 st_v4f(
                     lg_out + (Int64(t) * Int64(E) + Int64(4 * lane)) * Int64(4),
@@ -1325,9 +1267,7 @@ def post_route_kernel(
                     mul_rn(inv, S[2]),
                     mul_rn(inv, S[3]),
                 )
-            route_pub(
-                route, repl, rmaxt, t, lane, tag, inv, [S[0], S[1], S[2], S[3]], bb
-            )
+            route_pub(route, repl, rmaxt, t, lane, tag, inv, [S[0], S[1], S[2], S[3]], bb)
             if lane == 0:
                 st_b32(rctr + Int64(t * RCTR_STRIDE) * Int64(4), tag)
         else:
@@ -1353,24 +1293,14 @@ def post_route_kernel(
             ra = Float32(0.0)
             for c in cutlass.range_constexpr(CL):
                 cb = a_csq + c * (XW * 4)
-                cand = fabs(
-                    bf16r(
-                        mul_ftz(
-                            mul_ftz(ld_shared_f32(cb + 8), inv), ld_shared_f32(cb + 12)
-                        )
-                    )
-                )
-                ra = cutlass.select_(
-                    ld_shared_f32(cb + 4) >= Float32(0.0), fmax(ra, cand), ra
-                )
+                cand = fabs(bf16r(mul_ftz(mul_ftz(ld_shared_f32(cb + 8), inv), ld_shared_f32(cb + 12))))
+                ra = cutlass.select_(ld_shared_f32(cb + 4) >= Float32(0.0), fmax(ra, cand), ra)
             ra = fmax(ra, fimm(0x2B8CBCCC))  # 1e-12f
             enc = div_full(fimm(0x45280000), ra)  # 2688
             xn = []
             am = Float32(0.0)
             for e in cutlass.range_constexpr(8):
-                xe = cutlass.select_(
-                    active != 0, bf16r(mul_rn(s[e], enc)), Float32(0.0)
-                )
+                xe = cutlass.select_(active != 0, bf16r(mul_rn(s[e], enc)), Float32(0.0))
                 xn.append(xe)
                 am = fmax(am, fabs(xe))
             bm = fmax(am, shfl_bfly_f(am, 1))
@@ -1379,9 +1309,7 @@ def post_route_kernel(
             iv = cutlass.select_(sff == Float32(0.0), Float32(0.0), rcp_ftz(sff))
             x4_quant8(xn, active, t, c0, iv, x4_q, x4_sf, tid, sfb)
             if (tid == 0) & (crank == 0) & (t < rows):
-                st_f32(
-                    x4_pts + Int64(t) * Int64(4), bf16r(div_full(ra, fimm(0x45280000)))
-                )
+                st_f32(x4_pts + Int64(t) * Int64(4), bf16r(div_full(ra, fimm(0x45280000))))
             if cutlass.const_expr(MX):
                 mxfp8_8([s[e] for e in range(8)], active, t, c0, out_q, out_sf, tid)
 
@@ -1470,24 +1398,12 @@ def mxfp8_rows_kernel(x: Int64, q: Int64, sf: Int64):
     tid, _, _ = cute.arch.thread_idx()
     t, _, _ = cute.arch.block_idx()
     vs = []
-    for ps in cutlass.range_constexpr(
-        H // (8 * RQ_TH)
-    ):  # every load first (non-coherent loads)
-        vs.append(
-            ld_nc_v4(
-                x + (Int64(t) * Int64(H) + Int64((ps * RQ_TH + tid) * 8)) * Int64(2)
-            )
-        )
+    for ps in cutlass.range_constexpr(H // (8 * RQ_TH)):  # every load first (non-coherent loads)
+        vs.append(ld_nc_v4(x + (Int64(t) * Int64(H) + Int64((ps * RQ_TH + tid) * 8)) * Int64(2)))
     for ps in cutlass.range_constexpr(H // (8 * RQ_TH)):
-        mxfp8_8(
-            bf16_words_to_f32(vs[ps]), Int32(1), t, (ps * RQ_TH + tid) * 8, q, sf, tid
-        )
+        mxfp8_8(bf16_words_to_f32(vs[ps]), Int32(1), t, (ps * RQ_TH + tid) * 8, q, sf, tid)
 
 
 @cute.jit
-def mxfp8_rows(
-    x: Int64, q: Int64, sf: Int64, rows: Int32, stream: cuda_driver.CUstream
-):
-    mxfp8_rows_kernel(x, q, sf).launch(
-        grid=(rows, 1, 1), block=(RQ_TH, 1, 1), stream=stream
-    )
+def mxfp8_rows(x: Int64, q: Int64, sf: Int64, rows: Int32, stream: cuda_driver.CUstream):
+    mxfp8_rows_kernel(x, q, sf).launch(grid=(rows, 1, 1), block=(RQ_TH, 1, 1), stream=stream)

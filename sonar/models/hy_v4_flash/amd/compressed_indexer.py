@@ -41,9 +41,7 @@ class FlashCompressedIndexer(nn.Module):
         self.rope_parameters = config.rope_parameters
         self.register_buffer(
             "rope_inverse",
-            rope_inverse_frequencies(self.rope_dim, self.rope_parameters)
-            if self.rope_dim
-            else None,
+            rope_inverse_frequencies(self.rope_dim, self.rope_parameters) if self.rope_dim else None,
             persistent=False,
         )
         self.eps = config.rms_norm_eps
@@ -67,19 +65,11 @@ class FlashCompressedIndexer(nn.Module):
                 ),
             )
         self.token_key_norm = nn.RMSNorm(INDEX_DIM, eps=self.eps)
-        self.key_value_projection = nn.Linear(
-            INDEX_DIM, INDEX_DIM, bias=False, dtype=torch.float32
-        )
-        self.key_gate_projection = nn.Linear(
-            INDEX_DIM, INDEX_DIM, bias=False, dtype=torch.float32
-        )
+        self.key_value_projection = nn.Linear(INDEX_DIM, INDEX_DIM, bias=False, dtype=torch.float32)
+        self.key_gate_projection = nn.Linear(INDEX_DIM, INDEX_DIM, bias=False, dtype=torch.float32)
         self.key_norm = nn.RMSNorm(INDEX_DIM, eps=self.eps, dtype=torch.float32)
-        self.intra_group_ape = nn.Parameter(
-            torch.empty(self.ratio, INDEX_DIM, dtype=torch.float32)
-        )
-        self.k_cache = IndexPoolCache(
-            f"{prefix}.k_cache", sonar_config.cache_config, self.ratio
-        )
+        self.intra_group_ape = nn.Parameter(torch.empty(self.ratio, INDEX_DIM, dtype=torch.float32))
+        self.k_cache = IndexPoolCache(f"{prefix}.k_cache", sonar_config.cache_config, self.ratio)
         self.tail_cache = IndexPoolCache(
             f"{prefix}.tail_cache",
             sonar_config.cache_config,
@@ -97,16 +87,12 @@ class FlashCompressedIndexer(nn.Module):
             raise TypeError("IndexPool requires per-layer metadata")
         km = metadata[self.k_cache.prefix]
         tm = metadata[self.tail_cache.prefix]
-        if not isinstance(km, IndexPoolMetadata) or not isinstance(
-            tm, IndexPoolMetadata
-        ):
+        if not isinstance(km, IndexPoolMetadata) or not isinstance(tm, IndexPoolMetadata):
             raise TypeError("IndexPool cache metadata has an incompatible type")
         tokens = km.num_actual_tokens
         if tokens == 0 or km.seq_lens.numel() == 0:
             return output
-        keys = self.token_key_norm(
-            self.token_key_projection(hidden_states)[0]
-        ).bfloat16()
+        keys = self.token_key_norm(self.token_key_projection(hidden_states)[0]).bfloat16()
         cache, tail = self.k_cache.kv_cache, self.tail_cache.kv_cache
         (
             raw,
@@ -131,9 +117,7 @@ class FlashCompressedIndexer(nn.Module):
         if raw.shape[0]:
             values = self.key_value_projection(raw.float())
             gates = self.key_gate_projection(raw.float())
-            pooled = gated_pool(
-                values, gates, self.intra_group_ape, self.key_norm.weight, self.eps
-            ).bfloat16()
+            pooled = gated_pool(values, gates, self.intra_group_ape, self.key_norm.weight, self.eps).bfloat16()
             quant, scales = fwht_quantize(
                 rotate_indexer(
                     pooled,
@@ -143,15 +127,9 @@ class FlashCompressedIndexer(nn.Module):
                     self.rope_inverse,
                 )
             )
-            write_pool(
-                cache, km.block_table, group_owner, groups, group_live, quant, scales
-            )
-        write_tails(
-            keys, positions, tail, tm.block_table, km.query_start_loc, km.seq_lens
-        )
-        query = self.query_projection(q_c)[0][:tokens].reshape(
-            tokens, self.num_heads, INDEX_DIM
-        )
+            write_pool(cache, km.block_table, group_owner, groups, group_live, quant, scales)
+        write_tails(keys, positions, tail, tm.block_table, km.query_start_loc, km.seq_lens)
+        query = self.query_projection(q_c)[0][:tokens].reshape(tokens, self.num_heads, INDEX_DIM)
         query = rotate_indexer(
             query,
             positions[..., :tokens],
@@ -171,14 +149,10 @@ class FlashCompressedIndexer(nn.Module):
                 (quant_q, quant_q.new_zeros(tokens, heads - self.num_heads, INDEX_DIM)),
                 1,
             )
-            weights = torch.cat(
-                (weights, weights.new_zeros(tokens, heads - self.num_heads)), 1
-            )
+            weights = torch.cat((weights, weights.new_zeros(tokens, heads - self.num_heads)), 1)
         quant_q = quant_q[:, None]
         max_seq_len = (
-            self.max_model_len
-            if get_forward_context().cudagraph_runtime_mode == CUDAGraphMode.FULL
-            else km.max_seq_len
+            self.max_model_len if get_forward_context().cudagraph_runtime_mode == CUDAGraphMode.FULL else km.max_seq_len
         )
         width = max(
             POOL_PAGE_SIZE,

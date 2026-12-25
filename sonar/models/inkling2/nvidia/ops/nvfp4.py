@@ -19,9 +19,7 @@ from .block_scales import _scale_offsets
 
 FP32_MAX = tl.constexpr(3.4028234663852886e38)
 # Both Blackwell families have native e2m1 conversions; Hopper uses software.
-_HW_E2M1 = tl.constexpr(
-    use_sm100_kernels() or current_platform.is_device_capability_family(120)
-)
+_HW_E2M1 = tl.constexpr(use_sm100_kernels() or current_platform.is_device_capability_family(120))
 
 
 @triton.jit
@@ -41,9 +39,7 @@ def _e2m1(x):
                 tl.where(
                     a < 1.75,
                     3,
-                    tl.where(
-                        a <= 2.5, 4, tl.where(a < 3.5, 5, tl.where(a <= 5.0, 6, 7))
-                    ),
+                    tl.where(a <= 2.5, 4, tl.where(a < 3.5, 5, tl.where(a <= 5.0, 6, 7))),
                 ),
             ),
         ),
@@ -71,8 +67,7 @@ def _pack_roundtrip(x):
         high_code, high = _e2m1(high)
         return (low_code | (high_code << 4)).to(tl.uint8), tl.join(low, high)
     packed, halves = tl.inline_asm_elementwise(
-        "{ .reg .b8 b; cvt.rn.satfinite.e2m1x2.f32 b, $3, $2; "
-        "cvt.u32.u8 $0, b; cvt.rn.f16x2.e2m1x2 $1, b; }",
+        "{ .reg .b8 b; cvt.rn.satfinite.e2m1x2.f32 b, $3, $2; cvt.u32.u8 $0, b; cvt.rn.f16x2.e2m1x2 $1, b; }",
         "=r,=r,f,f",
         [low, high],
         dtype=(tl.uint32, tl.uint32),
@@ -110,15 +105,9 @@ def _block_scales(block_max, encoder_scale, decoder_scale):
 @triton.jit
 def _quantize_block(x, encoder_scale, decoder_scale, outer_scale, BLOCK: tl.constexpr):
     x = tl.reshape(x, (BLOCK // 16, 16))
-    scale6, scale4, inverse6, inverse4 = _block_scales(
-        tl.max(tl.abs(x), 1), encoder_scale, decoder_scale
-    )
-    packed6, rounded6 = _pack_roundtrip(
-        tl.reshape(x * inverse6[:, None], (BLOCK // 16, 8, 2))
-    )
-    packed4, rounded4 = _pack_roundtrip(
-        tl.reshape(x * inverse4[:, None], (BLOCK // 16, 8, 2))
-    )
+    scale6, scale4, inverse6, inverse4 = _block_scales(tl.max(tl.abs(x), 1), encoder_scale, decoder_scale)
+    packed6, rounded6 = _pack_roundtrip(tl.reshape(x * inverse6[:, None], (BLOCK // 16, 8, 2)))
+    packed4, rounded4 = _pack_roundtrip(tl.reshape(x * inverse4[:, None], (BLOCK // 16, 8, 2)))
     reconstructed6 = tl.reshape(rounded6, (BLOCK // 16, 16)) * scale6[:, None]
     reconstructed4 = tl.reshape(rounded4, (BLOCK // 16, 16)) * scale4[:, None]
     error6 = _block_error(x, reconstructed6 * outer_scale)
@@ -155,9 +144,7 @@ def _pair(x, k: tl.constexpr, inverse, scale, outer_scale):
     """Columns `2k` and `2k + 1` of `_candidate`: their e2m1 byte at
     byte `k` and their reconstruction error."""
     byte, low, high = _e2m1_pair(x[2 * k] * inverse, x[2 * k + 1] * inverse)
-    error = tl.abs((low * scale) * outer_scale - x[2 * k]) + tl.abs(
-        (high * scale) * outer_scale - x[2 * k + 1]
-    )
+    error = tl.abs((low * scale) * outer_scale - x[2 * k]) + tl.abs((high * scale) * outer_scale - x[2 * k + 1])
     return byte.to(tl.uint64) << (8 * k), error
 
 
@@ -193,9 +180,7 @@ def _quantize_columns(x, encoder_scale, decoder_scale, outer_scale):
     block_max = tl.abs(x[0])
     for j in tl.static_range(1, 16):
         block_max = tl.maximum(block_max, tl.abs(x[j]))
-    scale6, scale4, inverse6, inverse4 = _block_scales(
-        block_max, encoder_scale, decoder_scale
-    )
+    scale6, scale4, inverse6, inverse4 = _block_scales(block_max, encoder_scale, decoder_scale)
     packed6, error6 = _candidate(x, inverse6, scale6, outer_scale)
     packed4, error4 = _candidate(x, inverse4, scale4, outer_scale)
     choose4 = error4 < error6
@@ -241,16 +226,12 @@ def _quantize_row(X, Values, Scales, Amax, row, K: tl.constexpr, BLOCK: tl.const
     for start in range(0, K, BLOCK):
         cols = start + tl.arange(0, BLOCK)
         x = tl.load(X + row * K + cols, cols < K, other=0).to(tl.float32)
-        packed, scales = _quantize_block(
-            x, encoder_scale, decoder_scale, outer_scale, BLOCK
-        )
+        packed, scales = _quantize_block(x, encoder_scale, decoder_scale, outer_scale, BLOCK)
         _store_block(Values, Scales, row, start, packed, scales, K, BLOCK, 0)
 
 
 @triton.jit
-def _nvfp4_quantize_kernel(
-    X, Values, Scales, Amax, M, K: tl.constexpr, BLOCK: tl.constexpr
-):
+def _nvfp4_quantize_kernel(X, Values, Scales, Amax, M, K: tl.constexpr, BLOCK: tl.constexpr):
     tl.extra.cuda.gdc_wait()
     for row in range(tl.program_id(0), M, tl.num_programs(0)):
         _quantize_row(X, Values, Scales, Amax, row, K, BLOCK)
@@ -265,9 +246,7 @@ def nvfp4_quantize(x: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.T
     assert x.ndim == 2 and x.is_contiguous() and x.shape[1] % 16 == 0
     num_rows, k = x.shape
     values = torch.empty((num_rows, k // 2), dtype=torch.uint8, device=x.device)
-    scales = torch.empty(
-        (num_rows, k // 16), dtype=torch.float8_e4m3fn, device=x.device
-    )
+    scales = torch.empty((num_rows, k // 16), dtype=torch.float8_e4m3fn, device=x.device)
     amax = torch.empty(num_rows, dtype=torch.float32, device=x.device)
     # Wide programs for latency with few rows, narrow ones for occupancy.
     block, num_warps = (512, 4) if num_rows <= 512 else (256, 1)

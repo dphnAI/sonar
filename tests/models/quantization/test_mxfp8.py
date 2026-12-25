@@ -262,14 +262,10 @@ def test_mxfp8_generation(sonar_runner, model: str) -> None:
         output = sonar_model.generate_greedy([prompt], max_tokens=5)
 
     generated = output[0][1]
-    assert len(generated) > len(prompt), (
-        f"MXFP8 model produced no new tokens. Output: {generated!r}"
-    )
+    assert len(generated) > len(prompt), f"MXFP8 model produced no new tokens. Output: {generated!r}"
 
 
-@pytest.mark.skipif(
-    not current_platform.is_cuda(), reason="Exercises CUDA weight-only MXFP8 kernels."
-)
+@pytest.mark.skipif(not current_platform.is_cuda(), reason="Exercises CUDA weight-only MXFP8 kernels.")
 def test_quark_mxfp8_weight_only_checkpoint(sonar_runner, tmp_path, enable_pickle):
     """Loading a weight-only checkpoint must not add activation quantization."""
     from safetensors.torch import save_file
@@ -333,10 +329,7 @@ def test_quark_mxfp8_weight_only_checkpoint(sonar_runner, tmp_path, enable_pickl
             if isinstance(getattr(layer, "scheme", None), QuarkOCP_MX)
         ]
         assert kernels
-        assert all(
-            isinstance(k, (MarlinMxfp8LinearKernel, EmulationMxfp8LinearKernel))
-            for k in kernels
-        )
+        assert all(isinstance(k, (MarlinMxfp8LinearKernel, EmulationMxfp8LinearKernel)) for k in kernels)
 
     with sonar_runner(
         str(tmp_path),

@@ -3,11 +3,11 @@
 
 use std::num::NonZeroU32;
 
-use thiserror_ext::AsReport as _;
 use sonar_chat::ChatRequestProcessor;
 use sonar_text::{
     BeamSearchParams, Prompt, SamplingParams, TextDecodeOptions, TextRequest, TextRequestProcessor,
 };
+use thiserror_ext::AsReport as _;
 
 use super::types::CompletionRequest;
 use crate::error::{ApiError, bail_invalid_request, invalid_request, text_request_error};

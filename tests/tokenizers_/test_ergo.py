@@ -23,9 +23,7 @@ _CORPUS = [
 ]
 
 
-def make_ergo_tokenizer(
-    directory: Path, control_symbols: tuple[str, ...] = CONTROL_PIECES
-) -> ErgoTokenizer:
+def make_ergo_tokenizer(directory: Path, control_symbols: tuple[str, ...] = CONTROL_PIECES) -> ErgoTokenizer:
     model = io.BytesIO()
     spm.SentencePieceTrainer.train(
         sentence_iterator=iter(_CORPUS * 50),
@@ -82,8 +80,6 @@ def test_xgrammar_vocabulary_stops_on_turn_end(tokenizer):
     info = tokenizer.xgrammar_tokenizer_info(vocab_size=512)
     assert info.vocab_size == 512
     assert set(info.stop_token_ids) == {tokenizer.eos_token_id, ctrl(tokenizer, 100)}
-    matcher = xgr.GrammarMatcher(
-        xgr.GrammarCompiler(info).compile_builtin_json_grammar()
-    )
+    matcher = xgr.GrammarMatcher(xgr.GrammarCompiler(info).compile_builtin_json_grammar())
     assert not matcher.accept_token(ctrl(tokenizer, 3))
     assert matcher.accept_token(tokenizer.encode("{")[0])

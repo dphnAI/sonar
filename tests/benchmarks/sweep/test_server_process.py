@@ -84,9 +84,7 @@ with socket.create_connection(("127.0.0.1", int(sys.argv[1]))) as connection:
     ],
 )
 def test_server_address_parses_sonar_command(options, address):
-    server = ServerProcess(
-        ["sonar", "serve", "model", *options], [], show_stdout=False
-    )
+    server = ServerProcess(["sonar", "serve", "model", *options], [], show_stdout=False)
 
     assert server.server_address == address
     assert server.stop() is False

@@ -123,9 +123,7 @@ def _make_runner(
     cache.mm_features["req0"] = features
     for f in cached:
         length = f.mm_position.get_num_embeds()
-        cache.encoder_outputs[f.identifier] = torch.arange(
-            length * HIDDEN, dtype=torch.float32
-        ).reshape(length, HIDDEN)
+        cache.encoder_outputs[f.identifier] = torch.arange(length * HIDDEN, dtype=torch.float32).reshape(length, HIDDEN)
     return EncoderRunner(
         model=None,  # unused by gather_mm_embeddings
         max_num_tokens=64,
@@ -160,9 +158,7 @@ def test_empty_pcp_segment_inside_image_span():
     feature = _feature("image", offset=8, length=10)
     runner = _make_runner([feature], cached=[feature])
 
-    mm_embeds, is_mm_embed = _gather(
-        runner, num_scheduled=0, num_computed=10, draft_lookahead=0
-    )
+    mm_embeds, is_mm_embed = _gather(runner, num_scheduled=0, num_computed=10, draft_lookahead=0)
 
     assert mm_embeds == []
     assert is_mm_embed.numel() == 0
@@ -178,9 +174,7 @@ def test_pcp_segments_gather_image_embeddings_in_local_order(with_embed_mask):
             mm_position=PlaceholderRange(
                 offset=8,
                 length=10,
-                is_embed=torch.tensor(
-                    [True, False, True, True, False, True, True, False, True, True]
-                ),
+                is_embed=torch.tensor([True, False, True, True, False, True, True, False, True, True]),
             ),
         )
     runner = _make_runner([feature], cached=[feature])
@@ -621,7 +615,5 @@ def test_gather_attaches_batch_placement():
     for modality, mask in masks.items():
         assert mask.tolist() == [m == modality[0] for m in batch], modality
     assert sum(int(m.sum()) for m in masks.values()) == int(is_mm_embed.sum())
-    for embeds, mask in zip(
-        mm_embeds, (masks["image"], masks["video"], masks["audio"])
-    ):
+    for embeds, mask in zip(mm_embeds, (masks["image"], masks["video"], masks["audio"])):
         assert embeds.shape[0] == int(mask.sum())

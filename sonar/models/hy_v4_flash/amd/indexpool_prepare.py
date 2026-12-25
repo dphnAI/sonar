@@ -72,10 +72,7 @@ def _gather_groups(
     old = member < context
     source = start + member - context
     retained = tl.load(
-        Tail
-        + block * TAIL_BLOCK
-        + (member % RING)[:, None] * TAIL_ROW
-        + channel[None, :],
+        Tail + block * TAIL_BLOCK + (member % RING)[:, None] * TAIL_ROW + channel[None, :],
         live & old[:, None],
         0,
     )
@@ -213,9 +210,7 @@ def prepare_groups(keys, positions, tail, table, starts, lengths, tokens, ratio)
     upper = torch.empty(tokens, dtype=torch.int32, device=device)
     token_live = torch.empty(tokens, dtype=torch.bool, device=device)
     if batch:
-        _group_prefix[(1,)](
-            starts, lengths, prefix, batch, ratio, triton.next_power_of_2(batch)
-        )
+        _group_prefix[(1,)](starts, lengths, prefix, batch, ratio, triton.next_power_of_2(batch))
     if slots:
         _gather_groups[(slots,)](
             keys,

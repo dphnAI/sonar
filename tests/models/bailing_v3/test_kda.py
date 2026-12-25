@@ -255,8 +255,8 @@ def _decode_layer(cfg, heads, spec, backend, name):
 @torch.inference_mode()
 def test_bailing_kda_graph_replay(dist_init, workspace_init, mode):
     """Replay uses the current request's slot, including on a piecewise break."""
-    from tests.v1.attention.utils import create_sonar_config
     from sonar.model_executor.model_loader.weight_utils import finalize_model_weights
+    from tests.v1.attention.utils import create_sonar_config
 
     torch.manual_seed(42)
     cfg = create_sonar_config(dtype="bfloat16", max_num_seqs=4)
@@ -340,8 +340,8 @@ def test_bailing_flashinfer_fallback(dist_init, workspace_init, heads, spec):
 @pytest.mark.parametrize("heads,spec", [(8, 0), (16, 0), (32, 0), (16, 2), (32, 2)])
 @torch.inference_mode()
 def test_bailing_flashinfer_matches_triton(dist_init, workspace_init, heads, spec):
-    from tests.v1.attention.utils import create_sonar_config
     from sonar.model_executor.model_loader.weight_utils import finalize_model_weights
+    from tests.v1.attention.utils import create_sonar_config
 
     torch.manual_seed(42)
     cfg = create_sonar_config(dtype="bfloat16", max_num_seqs=8)

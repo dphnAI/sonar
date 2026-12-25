@@ -128,9 +128,7 @@ class NoOpEliminationPass(SonarInductorPass):
     def is_reshape(node: torch.fx.Node) -> bool:
         # Views appear when IR op impls are traced in after Dynamo; in the
         # functional post-grad graph Inductor lowers them like reshapes.
-        return is_func(node, torch.ops.aten.reshape.default) or is_func(
-            node, torch.ops.aten.view.default
-        )
+        return is_func(node, torch.ops.aten.reshape.default) or is_func(node, torch.ops.aten.view.default)
 
     # ---------------------- Shape comparison helpers ----------------------
     def dims_equivalent(self, dim: int | SymInt, i_dim: int | SymInt) -> bool:

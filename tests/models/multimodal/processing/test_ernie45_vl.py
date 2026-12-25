@@ -37,9 +37,7 @@ def test_image_budget_covers_non_square_images(mm_processor_kwargs: dict | None)
     for width, height in [(6000, 4000), (4032, 3024)]:
         inputs = ProcessorInputs(
             prompt=prompt,
-            mm_data_items=processor.info.parse_mm_data(
-                {"image": Image.new("RGB", (width, height))}
-            ),
+            mm_data_items=processor.info.parse_mm_data({"image": Image.new("RGB", (width, height))}),
         )
         real = processor.apply(inputs, TimingContext(enabled=False))
         assert _image_embeds(real) <= budget

@@ -145,7 +145,6 @@ def test_block_attention_anchored_window(is_local, num_splits):
 
 
 def _all_reduce_norm_worker(rank: int, world: int, port: int, queue) -> None:
-    from tests.utils import init_test_distributed_environment
     from sonar.distributed import (
         get_tp_group,
         tensor_model_parallel_all_gather,
@@ -155,6 +154,7 @@ def _all_reduce_norm_worker(rank: int, world: int, port: int, queue) -> None:
         CudaCommunicator,
     )
     from sonar.models.inkling2.nvidia.dspark import _RMSNorm, all_reduce_add_rmsnorm
+    from tests.utils import init_test_distributed_environment
 
     torch.accelerator.set_device_index(rank)
     init_test_distributed_environment(world, 1, rank, str(port), rank)

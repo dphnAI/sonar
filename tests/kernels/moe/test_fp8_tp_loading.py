@@ -6,7 +6,6 @@ import pytest
 import torch
 
 import sonar.distributed as distributed
-from tests.kernels.moe.utils import make_dummy_moe_config
 from sonar.config import SonarConfig, set_current_sonar_config
 from sonar.model_executor.layers.fused_moe import FusedMoEFactory
 from sonar.model_executor.layers.fused_moe import (
@@ -16,6 +15,7 @@ from sonar.model_executor.layers.fused_moe.config import RoutingMethodType
 from sonar.model_executor.layers.fused_moe.routed_experts import RoutedExperts
 from sonar.model_executor.layers.quantization import fp8 as fp8_module
 from sonar.model_executor.layers.quantization.fp8 import Fp8Config
+from tests.kernels.moe.utils import make_dummy_moe_config
 
 
 def _make_fp8_tp_experts(
@@ -352,15 +352,11 @@ def test_direct_reload_after_dummy_start_resets_padding(monkeypatch, static):
         if name in kept:
             assert torch.all(p == 7), name
         else:
-            torch.testing.assert_close(
-                p.float(), getattr(expected, name).float(), rtol=0, atol=0
-            )
+            torch.testing.assert_close(p.float(), getattr(expected, name).float(), rtol=0, atol=0)
 
 
 def _flagged(layer) -> set[str]:
-    return {
-        n for n, p in layer.named_parameters() if getattr(p, "fill_on_reload", False)
-    }
+    return {n for n, p in layer.named_parameters() if getattr(p, "fill_on_reload", False)}
 
 
 def test_padded_experts_flagged_for_reload_fill(monkeypatch):
@@ -398,7 +394,5 @@ def test_factory_unpadded_size_flags_padding(dist_init, unpadded):
             prefix="model.layers.0.mlp.experts",
             intermediate_size_unpadded=unpadded,
         ).routed_experts
-    assert experts.moe_config.intermediate_size_per_partition_unpadded == (
-        unpadded or 384
-    )
+    assert experts.moe_config.intermediate_size_per_partition_unpadded == (unpadded or 384)
     assert _flagged(experts) == ({"w13_weight", "w2_weight"} if unpadded else set())

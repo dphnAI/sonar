@@ -4,10 +4,10 @@
 import pytest
 import torch
 
-from tests.kernels.quantization.test_awq_triton import awq_dequantize_torch
 from sonar import _custom_ops as ops  # noqa: F401
-from tests.kernels.utils import opcheck
 from sonar.utils.torch_utils import set_random_seed
+from tests.kernels.quantization.test_awq_triton import awq_dequantize_torch
+from tests.kernels.utils import opcheck
 
 
 @pytest.mark.skipif(
@@ -62,6 +62,4 @@ def test_awq_dequantize(qweight_rows, qweight_cols, group_size):
 
     out = torch.ops._C.awq_dequantize(qweight, scales, zeros, 0, 0, 0)
 
-    torch.testing.assert_close(
-        out, awq_dequantize_torch(qweight, scales, zeros, group_size), atol=0, rtol=0
-    )
+    torch.testing.assert_close(out, awq_dequantize_torch(qweight, scales, zeros, group_size), atol=0, rtol=0)

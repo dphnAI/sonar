@@ -17,7 +17,6 @@ from sonar.platforms import current_platform
 if not current_platform.is_rocm():
     pytest.skip("ROCm-only", allow_module_level=True)
 
-from tests.v1.attention.utils import create_sonar_config
 from sonar.config import SpeculativeConfig
 from sonar.v1.attention.backend import CommonAttentionMetadata
 from sonar.v1.attention.backends.mla import rocm_paged_mxfp4_indexer
@@ -42,6 +41,7 @@ from sonar.v1.attention.ops.rocm_paged_mxfp4_indexer import (
     rocm_mxfp4_consumer_rows,
 )
 from sonar.v1.kv_cache_interface import MLAAttentionSpec
+from tests.v1.attention.utils import create_sonar_config
 
 
 def _chunk(block_table, req_start, token_start, token_end, row_ends):

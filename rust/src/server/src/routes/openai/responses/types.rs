@@ -12,8 +12,8 @@ use std::collections::HashMap;
 
 use crate::routes::openai::utils::metrics::PerRequestMetrics;
 use crate::routes::openai::utils::types::{
-    Function, FunctionChoice, ImageDetail, InputAudio, ReasoningEffort, StringOrArray,
-    ToolChoiceValue, ToolReference, SonarXargs, default_true, deserialize_request_top_k,
+    Function, FunctionChoice, ImageDetail, InputAudio, ReasoningEffort, SonarXargs, StringOrArray,
+    ToolChoiceValue, ToolReference, default_true, deserialize_request_top_k,
     deserialize_text_or_list,
 };
 use itertools::Either;

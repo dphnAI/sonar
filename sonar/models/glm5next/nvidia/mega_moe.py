@@ -59,8 +59,7 @@ class Glm5NextMegaMoEExperts(DeepGemmMegaMoEExperts):
         elif current_platform.is_device_capability(90):
             if weight_block_size != (128, 128):
                 raise NotImplementedError(
-                    "GLM-5.3 MegaMoE on SM90 takes 128x128 block-FP8 weights, "
-                    f"not {weight_block_size} blocks."
+                    f"GLM-5.3 MegaMoE on SM90 takes 128x128 block-FP8 weights, not {weight_block_size} blocks."
                 )
             weight_format = MEGA_MOE_FP8_BLOCK_SM90
         else:

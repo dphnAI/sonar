@@ -53,9 +53,7 @@ def prepare_object_to_dump(obj) -> str:
         return obj.anon_repr()
     elif hasattr(obj, "__dict__") or _is_dataclass_instance(obj):
         items = _object_items(obj).items()
-        dict_str = ", ".join(
-            [f"{str(k)}={prepare_object_to_dump(v)}" for k, v in items]
-        )
+        dict_str = ", ".join([f"{str(k)}={prepare_object_to_dump(v)}" for k, v in items])
         return f"{type(obj).__name__}({dict_str})"
     else:
         # Hacky way to make sure we can serialize the object in JSON format

@@ -51,9 +51,7 @@ def _forward(layer, sonar_config, hidden, num_decodes, prefill_lens, slots, ckpt
     """Run one step: `num_decodes` decode tokens, then the prefills."""
     device = hidden.device
     qsl_p = torch.tensor([0, *prefill_lens], dtype=torch.int32).cumsum(0)
-    nums_dict, batch_ptr, offset_ptr = compute_causal_conv1d_metadata(
-        qsl_p.to(torch.int32), device=device
-    )
+    nums_dict, batch_ptr, offset_ptr = compute_causal_conv1d_metadata(qsl_p.to(torch.int32), device=device)
     num_prefills = len(prefill_lens)
     metadata = ShortConvAttentionMetadata(
         num_prefills=num_prefills,
@@ -63,12 +61,8 @@ def _forward(layer, sonar_config, hidden, num_decodes, prefill_lens, slots, ckpt
         num_reqs=num_decodes + num_prefills,
         has_initial_states_p=torch.zeros(num_prefills, dtype=torch.bool, device=device),
         query_start_loc_p=qsl_p.to(torch.int32).to(device),
-        state_indices_tensor_p=torch.tensor(
-            slots[num_decodes:], dtype=torch.int32, device=device
-        ),
-        state_indices_tensor_d=torch.tensor(
-            slots[:num_decodes], dtype=torch.int32, device=device
-        ).view(-1, 1),
+        state_indices_tensor_p=torch.tensor(slots[num_decodes:], dtype=torch.int32, device=device),
+        state_indices_tensor_d=torch.tensor(slots[:num_decodes], dtype=torch.int32, device=device).view(-1, 1),
         query_start_loc_d=None,
         num_accepted_tokens=None,
         seq_lens=torch.tensor([1] * num_decodes + list(prefill_lens), device=device),

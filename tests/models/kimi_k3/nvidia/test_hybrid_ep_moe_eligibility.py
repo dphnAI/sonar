@@ -99,15 +99,11 @@ INELIGIBLE = {
     "shared_down_fp8": _quantized("shared.down_proj"),
     "latent_down_fp8": _quantized("routed_expert_down_proj"),
     "latent_up_fp8": _quantized("routed_expert_up_proj"),
-    "latent_up_without_weight": lambda m: setattr(
-        m, "routed_expert_up_proj", SimpleNamespace()
-    ),
+    "latent_up_without_weight": lambda m: setattr(m, "routed_expert_up_proj", SimpleNamespace()),
     "no_latent_moe": lambda m: setattr(m, "routed_expert_down_proj", None),
     "no_sequence_parallel": lambda m: setattr(m, "use_sequence_parallel", False),
     "tp1": lambda m: setattr(m, "tp_size", 1),
-    "sharded_shared_expert": lambda m: setattr(
-        m.shared_experts, "shard_sequence_parallel", True
-    ),
+    "sharded_shared_expert": lambda m: setattr(m.shared_experts, "shard_sequence_parallel", True),
     "shared_gemm_rs_ar": lambda m: setattr(m.shared_experts, "gemm_rs_ar", object()),
     "top_k_8": lambda m: setattr(m.experts, "top_k", 8),
 }

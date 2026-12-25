@@ -154,9 +154,7 @@ class DecodeTopK:
             hist: cute.struct.MemRange[Int32, BINS]
             sums: cute.struct.MemRange[Int32, 2 * WARPS]
             state: cute.struct.MemRange[Int32, 4]
-            keys: cute.struct.Align[
-                cute.struct.MemRange[Uint32, max(self.cache, 4)], 16
-            ]
+            keys: cute.struct.Align[cute.struct.MemRange[Uint32, max(self.cache, 4)], 16]
 
         grid = (rows, 1, 1)
         if cutlass.const_expr(self.stage == 1):
@@ -193,9 +191,7 @@ class DecodeTopK:
         return position
 
     @cute.jit
-    def _block_key(
-        self, row: cute.Pointer, block: Int32, n: Int32, positions: Int32
-    ) -> Uint32:
+    def _block_key(self, row: cute.Pointer, block: Int32, n: Int32, positions: Int32) -> Uint32:
         """The key of a block: the best key of its positions below
         `positions`, or `PINNED` for the newest block (`n - 1`)."""
         best = Uint32(0)
@@ -350,9 +346,7 @@ class DecodeTopK:
         n = positions
         if cutlass.const_expr(self.group > 1):
             n = (positions + self.group - 1) // self.group
-        gOut = cute.make_tensor(
-            out + Int64(row) * Int64(out_stride), cute.make_layout(k)
-        )
+        gOut = cute.make_tensor(out + Int64(row) * Int64(out_stride), cute.make_layout(k))
         listed = candidates + Int64(row) * Int64(candidate_stride) * 4
         src = logits + Int64(row) * Int64(logits_stride)
         # The row's picks: chunk c's keys and positions at c * k.
@@ -437,9 +431,7 @@ class DecodeTopK:
                     digit_mask = Uint32((1 << bits) - 1)
                     for first in cutlass.range(begin, end, 4, unroll=1):
                         cached_at = (first - begin) * THREADS + tid
-                        keys = self._read(
-                            src, stored, cache, cached_at, first, n, positions, d == 0
-                        )
+                        keys = self._read(src, stored, cache, cached_at, first, n, positions, d == 0)
                         for j in cutlass.range_constexpr(4):
                             key = keys[j]
                             if first + j < end and (key & mask) == prefix:
@@ -477,9 +469,7 @@ class DecodeTopK:
             tied = Int32(0)
             for first in cutlass.range(begin, end, 4, unroll=1):
                 cached_at = (first - begin) * THREADS + tid
-                keys = self._read(
-                    src, stored, cache, cached_at, first, n, positions, False
-                )
+                keys = self._read(src, stored, cache, cached_at, first, n, positions, False)
                 for j in cutlass.range_constexpr(4):
                     key = keys[j] & mask
                     if first + j < end:
@@ -487,16 +477,12 @@ class DecodeTopK:
                             taken = taken + 1
                         if key == prefix:
                             tied = tied + 1
-            taken_end, tied_end, taken_total, tied_total = self._scan(
-                taken, tied, sums, warp, lane
-            )
+            taken_end, tied_end, taken_total, tied_total = self._scan(taken, tied, sums, warp, lane)
             ties_before = tied_end - tied
             slot = taken_end - taken + cutlass.min(ties_before, need)
             for first in cutlass.range(begin, end, 4, unroll=1):
                 cached_at = (first - begin) * THREADS + tid
-                keys = self._read(
-                    src, stored, cache, cached_at, first, n, positions, False
-                )
+                keys = self._read(src, stored, cache, cached_at, first, n, positions, False)
                 for j in cutlass.range_constexpr(4):
                     key = keys[j] & mask
                     if first + j < end:
@@ -522,9 +508,7 @@ class DecodeTopK:
 
 def _pointer(dtype: type[cutlass.Numeric], tensor: torch.Tensor, align: int):
     """A CuTe DSL global-memory pointer to `tensor`'s data."""
-    return make_ptr(
-        dtype, tensor.data_ptr(), cute.AddressSpace.gmem, assumed_align=align
-    )
+    return make_ptr(dtype, tensor.data_ptr(), cute.AddressSpace.gmem, assumed_align=align)
 
 
 @cache
@@ -590,9 +574,7 @@ def decode_topk(
     # shared key cache); a wider row would overrun it, so this check stays
     # under ``python -O``.
     if remap and elements > size:
-        raise ValueError(
-            f"compact rows of {elements} columns exceed the {size}-column chunk"
-        )
+        raise ValueError(f"compact rows of {elements} columns exceed the {size}-column chunk")
     stages: tuple[int, ...] = (0,)
     chunks = 1
     picked_keys = picked = out
@@ -600,9 +582,7 @@ def decode_topk(
         # Long rows: each chunk's picks, then the pick among them.
         stages = (1, 2)
         chunks = (elements + size - 1) // size
-        picked_keys = torch.empty(
-            rows, chunks * k, dtype=torch.int32, device=out.device
-        )
+        picked_keys = torch.empty(rows, chunks * k, dtype=torch.int32, device=out.device)
         picked = torch.empty_like(picked_keys)
     for stage in stages:
         _kernel(logits.device.index, k, group, remap, stage)(

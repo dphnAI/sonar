@@ -37,12 +37,8 @@ def test_flashinfer_decode_matches_flashmla(num_decode, num_prefill, with_sink):
     num_tokens = num_decode + num_prefill
     kv = (torch.randn(NUM_KV, DIM, device="cuda") * 0.5).bfloat16()
     q = (torch.randn(num_tokens, HEADS, DIM, device="cuda") * 0.5).bfloat16()
-    indices = torch.randint(
-        0, NUM_KV, (num_tokens, TOPK), device="cuda", dtype=torch.int32
-    )
-    lengths = torch.randint(
-        1, TOPK + 1, (num_tokens,), device="cuda", dtype=torch.int32
-    )
+    indices = torch.randint(0, NUM_KV, (num_tokens, TOPK), device="cuda", dtype=torch.int32)
+    lengths = torch.randint(1, TOPK + 1, (num_tokens,), device="cuda", dtype=torch.int32)
     lengths[0] = TOPK
     # Entries past a row's length are -1, as the index conversion leaves them.
     indices.masked_fill_(torch.arange(TOPK, device="cuda") >= lengths[:, None], -1)

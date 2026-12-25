@@ -41,9 +41,7 @@ from sonar.v1.attention.backends.mla.indexer import (
     DeepseekV32IndexerMetadata,
 )
 
-pytestmark = pytest.mark.skipif(
-    not current_platform.is_cuda(), reason="Triton indexer prologues need CUDA"
-)
+pytestmark = pytest.mark.skipif(not current_platform.is_cuda(), reason="Triton indexer prologues need CUDA")
 
 HEAD_DIM = 128
 NUM_HEADS = 32
@@ -55,9 +53,7 @@ ROW_STRIDE = 50512  # packed block row: 64 x (656 + 132), 656-aligned
 TOPK = 2048
 
 
-def _make_cache(
-    packed: bool, num_blocks: int, entry: int = ENTRY
-) -> tuple[torch.Tensor, torch.Tensor]:
+def _make_cache(packed: bool, num_blocks: int, entry: int = ENTRY) -> tuple[torch.Tensor, torch.Tensor]:
     """Return (backing bytes, indexer cache view [num_blocks, BLOCK, entry])."""
     if not packed:
         raw = torch.zeros(num_blocks, BLOCK, entry, dtype=torch.uint8, device="cuda")
@@ -99,9 +95,7 @@ def test_k_norm_quant_insert_matches_unfused(packed: bool, num_tokens: int):
     torch.manual_seed(0)
     num_blocks = (num_tokens + 2 * BLOCK - 1) // BLOCK + 1
     # The merged wkv GEMM output is [k | weights]; k is a strided view of it.
-    kw = torch.randn(
-        num_tokens, HEAD_DIM + NUM_HEADS, dtype=torch.bfloat16, device="cuda"
-    )
+    kw = torch.randn(num_tokens, HEAD_DIM + NUM_HEADS, dtype=torch.bfloat16, device="cuda")
     k = kw[:, :HEAD_DIM]
     weight = torch.rand(HEAD_DIM, dtype=torch.float32, device="cuda") + 0.5
     bias = torch.randn(HEAD_DIM, dtype=torch.float32, device="cuda") * 0.1
@@ -131,9 +125,7 @@ def test_k_norm_quant_insert_matches_unfused(packed: bool, num_tokens: int):
     # bf16 rounding ties; dequantized values agree to fp8 precision.
     mismatch = (ref_raw != out_raw).float().mean().item()
     assert mismatch < 1e-3, f"{mismatch:.2e} of cache bytes differ"
-    torch.testing.assert_close(
-        _dequant(out_view), _dequant(ref_view), atol=0.07, rtol=0.07
-    )
+    torch.testing.assert_close(_dequant(out_view), _dequant(ref_view), atol=0.07, rtol=0.07)
     if packed:
         # The MLA section of each unit is untouched.
         mla = out_raw[:, : BLOCK * MLA_BYTES]
@@ -148,13 +140,11 @@ def test_k_norm_quant_insert_matches_unfused(packed: bool, num_tokens: int):
 def test_q_quant_fold_weights_matches_unfused(num_heads: int, num_tokens: int):
     torch.manual_seed(0)
     padded = 32
-    q = torch.randn(
-        num_tokens, num_heads * HEAD_DIM, dtype=torch.bfloat16, device="cuda"
-    ).view(num_tokens, num_heads, HEAD_DIM)
-    q[0, 0].zero_()  # all-zero group: exercises the amax floor
-    kw = torch.randn(
-        num_tokens, HEAD_DIM + num_heads, dtype=torch.bfloat16, device="cuda"
+    q = torch.randn(num_tokens, num_heads * HEAD_DIM, dtype=torch.bfloat16, device="cuda").view(
+        num_tokens, num_heads, HEAD_DIM
     )
+    q[0, 0].zero_()  # all-zero group: exercises the amax floor
+    kw = torch.randn(num_tokens, HEAD_DIM + num_heads, dtype=torch.bfloat16, device="cuda")
     w = kw[:, HEAD_DIM:]
     weight_scale = HEAD_DIM**-0.5 * num_heads**-0.5
 
@@ -171,9 +161,7 @@ def test_q_quant_fold_weights_matches_unfused(num_heads: int, num_tokens: int):
 
     assert q_fp8.shape == (num_tokens, padded, HEAD_DIM)
     assert weights.shape == (num_tokens, padded)
-    assert torch.equal(
-        q_fp8[:, :num_heads].view(torch.uint8), ref_fp8.view(torch.uint8)
-    )
+    assert torch.equal(q_fp8[:, :num_heads].view(torch.uint8), ref_fp8.view(torch.uint8))
     torch.testing.assert_close(weights[:, :num_heads], ref_weights)
     if padded != num_heads:
         assert torch.count_nonzero(q_fp8[:, num_heads:].view(torch.uint8)) == 0
@@ -195,14 +183,10 @@ def _dsa_caches(packed: bool, num_blocks: int) -> tuple[torch.Tensor, torch.Tens
     """(fp8_ds_mla cache, indexer cache) views, both pages of one block row
     when packed."""
     if not packed:
-        mla = torch.zeros(
-            num_blocks, BLOCK, MLA_BYTES, dtype=torch.uint8, device="cuda"
-        )
+        mla = torch.zeros(num_blocks, BLOCK, MLA_BYTES, dtype=torch.uint8, device="cuda")
         return mla, _make_cache(False, num_blocks)[1]
     raw, index = _make_cache(True, num_blocks)
-    return torch.as_strided(
-        raw, (num_blocks, BLOCK, MLA_BYTES), (ROW_STRIDE, MLA_BYTES, 1)
-    ), index
+    return torch.as_strided(raw, (num_blocks, BLOCK, MLA_BYTES), (ROW_STRIDE, MLA_BYTES, 1)), index
 
 
 @pytest.mark.parametrize("packed", [False, True])
@@ -213,13 +197,9 @@ def test_fused_prologue_matches_unfused(packed: bool, num_tokens: int):
     + top-k fill, on strided views of the projection outputs."""
     torch.manual_seed(0)
     num_blocks = (num_tokens + 2 * BLOCK - 1) // BLOCK + 1
-    qkv = torch.randn(
-        num_tokens, Q_LORA + KV_LORA + ROPE, dtype=torch.bfloat16, device="cuda"
-    )
+    qkv = torch.randn(num_tokens, Q_LORA + KV_LORA + ROPE, dtype=torch.bfloat16, device="cuda")
     q_c, kv_c, k_pe = qkv.split([Q_LORA, KV_LORA, ROPE], dim=-1)
-    k = torch.randn(
-        num_tokens, HEAD_DIM + NUM_HEADS, dtype=torch.bfloat16, device="cuda"
-    )[:, :HEAD_DIM]
+    k = torch.randn(num_tokens, HEAD_DIM + NUM_HEADS, dtype=torch.bfloat16, device="cuda")[:, :HEAD_DIM]
     q_w = torch.rand(Q_LORA, dtype=torch.bfloat16, device="cuda") + 0.5
     kv_w = torch.rand(KV_LORA, dtype=torch.bfloat16, device="cuda") + 0.5
     k_w = torch.rand(HEAD_DIM, dtype=torch.float32, device="cuda") + 0.5
@@ -253,20 +233,14 @@ def test_fused_prologue_matches_unfused(packed: bool, num_tokens: int):
 
     mla, index = _dsa_caches(packed, num_blocks)
     topk = torch.full((num_tokens + 5, TOPK), 7, dtype=torch.int32, device="cuda")
-    q_out, kv_out = dsa_fused_prologue(
-        q_c, kv_c, k_pe, k, q_w, kv_w, k_w, k_b, eps, topk, mla, slots, index, slots
-    )
+    q_out, kv_out = dsa_fused_prologue(q_c, kv_c, k_pe, k, q_w, kv_w, k_w, k_b, eps, topk, mla, slots, index, slots)
 
     # Only reduction order differs, so bytes match except for rare bf16 ties.
-    torch.testing.assert_close(
-        q_out, _rms_norm_ref(q_c, q_w, eps), atol=2e-2, rtol=2e-2
-    )
+    torch.testing.assert_close(q_out, _rms_norm_ref(q_c, q_w, eps), atol=2e-2, rtol=2e-2)
     torch.testing.assert_close(kv_out, ref_kv, atol=2e-2, rtol=2e-2)
     mismatch = (mla != ref_mla).float().mean().item()
     assert mismatch < 2e-3, f"{mismatch:.2e} of MLA cache bytes differ"
-    torch.testing.assert_close(
-        _dequant(index), _dequant(ref_index), atol=0.07, rtol=0.07
-    )
+    torch.testing.assert_close(_dequant(index), _dequant(ref_index), atol=0.07, rtol=0.07)
     assert torch.all(topk[:num_tokens] == -1)
     assert torch.all(topk[num_tokens:] == 7)
 
@@ -376,9 +350,7 @@ def _assert_mxfp4_cache_close(out_raw, out_view, ref_raw, ref_view) -> None:
 
 def _index_k_inputs(num_tokens: int):
     num_blocks = (num_tokens + 2 * BLOCK - 1) // BLOCK + 1
-    kw = torch.randn(
-        num_tokens, HEAD_DIM + NUM_HEADS, dtype=torch.bfloat16, device="cuda"
-    )
+    kw = torch.randn(num_tokens, HEAD_DIM + NUM_HEADS, dtype=torch.bfloat16, device="cuda")
     k = kw[:, :HEAD_DIM]
     weight = torch.rand(HEAD_DIM, dtype=torch.float32, device="cuda") + 0.5
     bias = torch.randn(HEAD_DIM, dtype=torch.float32, device="cuda") * 0.1
@@ -398,9 +370,7 @@ def test_k_norm_quant_insert_mxfp4(packed: bool, num_tokens: int):
     torch.manual_seed(0)
     num_blocks, k, weight, bias, eps, slots = _index_k_inputs(num_tokens)
     ref_k = F.layer_norm(k.float(), (HEAD_DIM,), weight, bias, eps).to(k.dtype)
-    ref_raw, ref_view = _ref_mxfp4_cache(
-        packed, num_blocks, ref_k[: slots.shape[0]], slots
-    )
+    ref_raw, ref_view = _ref_mxfp4_cache(packed, num_blocks, ref_k[: slots.shape[0]], slots)
 
     out_raw, out_view = _make_cache(packed, num_blocks, MXFP4_ENTRY)
     topk = torch.full((num_tokens + 5, TOPK), 7, dtype=torch.int32, device="cuda")
@@ -419,20 +389,15 @@ def test_k_norm_quant_insert_mxfp4(packed: bool, num_tokens: int):
 def test_q_quant_mxfp4(num_heads: int, num_tokens: int):
     torch.manual_seed(0)
     padded = 32
-    q = torch.randn(
-        num_tokens, num_heads * HEAD_DIM, dtype=torch.bfloat16, device="cuda"
-    ).view(num_tokens, num_heads, HEAD_DIM)
+    q = torch.randn(num_tokens, num_heads * HEAD_DIM, dtype=torch.bfloat16, device="cuda").view(
+        num_tokens, num_heads, HEAD_DIM
+    )
     q[0, 0].zero_()  # all-zero blocks: exercises the amax floor
     q[-1, -1, :32] *= 1e-3  # blocks with different scales in one head
-    w = torch.randn(
-        num_tokens, HEAD_DIM + num_heads, dtype=torch.bfloat16, device="cuda"
-    )[:, HEAD_DIM:]
+    w = torch.randn(num_tokens, HEAD_DIM + num_heads, dtype=torch.bfloat16, device="cuda")[:, HEAD_DIM:]
     weight_scale = HEAD_DIM**-0.5 * num_heads**-0.5
     # Hand the outputs dirty memory, so the zero padded heads are written.
-    dirty = [
-        torch.full((num_tokens, padded, n), 0xFF, dtype=torch.uint8, device="cuda")
-        for n in (HEAD_DIM // 2, 4, 4)
-    ]
+    dirty = [torch.full((num_tokens, padded, n), 0xFF, dtype=torch.uint8, device="cuda") for n in (HEAD_DIM // 2, 4, 4)]
     del dirty
 
     q_packed, q_scale, weights = mxfp4_q_quant(q, w, weight_scale, padded)
@@ -459,17 +424,13 @@ def test_fused_prologue_mxfp4_index_cache(packed: bool, num_tokens: int):
     insert, next to an unchanged fp8_ds_mla insert."""
     torch.manual_seed(0)
     num_blocks, k, k_w, k_b, eps, slots = _index_k_inputs(num_tokens)
-    qkv = torch.randn(
-        num_tokens, Q_LORA + KV_LORA + ROPE, dtype=torch.bfloat16, device="cuda"
-    )
+    qkv = torch.randn(num_tokens, Q_LORA + KV_LORA + ROPE, dtype=torch.bfloat16, device="cuda")
     q_c, kv_c, k_pe = qkv.split([Q_LORA, KV_LORA, ROPE], dim=-1)
     q_w = torch.rand(Q_LORA, dtype=torch.bfloat16, device="cuda") + 0.5
     kv_w = torch.rand(KV_LORA, dtype=torch.bfloat16, device="cuda") + 0.5
 
     ref_k = F.layer_norm(k.float(), (HEAD_DIM,), k_w, k_b, eps).to(k.dtype)
-    ref_raw, ref_view = _ref_mxfp4_cache(
-        packed, num_blocks, ref_k[: slots.shape[0]], slots
-    )
+    ref_raw, ref_view = _ref_mxfp4_cache(packed, num_blocks, ref_k[: slots.shape[0]], slots)
     mla = torch.zeros(num_blocks, BLOCK, MLA_BYTES, dtype=torch.uint8, device="cuda")
     ref_mla = mla.clone()
     ops.concat_and_cache_mla(
@@ -504,17 +465,13 @@ def test_mxfp4_fused_prologue_bit_exact(packed: bool, num_tokens: int):
     MXFP4 key bytes to the standalone mxfp4_k_norm_quant_insert's."""
     torch.manual_seed(num_tokens)
     num_blocks, k, k_w, k_b, eps, slots = _index_k_inputs(num_tokens)
-    qkv = torch.randn(
-        num_tokens, Q_LORA + KV_LORA + ROPE, dtype=torch.bfloat16, device="cuda"
-    )
+    qkv = torch.randn(num_tokens, Q_LORA + KV_LORA + ROPE, dtype=torch.bfloat16, device="cuda")
     q_c, kv_c, k_pe = qkv.split([Q_LORA, KV_LORA, ROPE], dim=-1)
     q_w = torch.rand(Q_LORA, dtype=torch.bfloat16, device="cuda") + 0.5
     kv_w = torch.rand(KV_LORA, dtype=torch.bfloat16, device="cuda") + 0.5
 
     def mla_cache() -> torch.Tensor:
-        return torch.full(
-            (num_blocks, BLOCK, MLA_BYTES), 0x5A, dtype=torch.uint8, device="cuda"
-        )
+        return torch.full((num_blocks, BLOCK, MLA_BYTES), 0x5A, dtype=torch.uint8, device="cuda")
 
     def topk_rows() -> torch.Tensor:
         return torch.full((num_tokens + 3, TOPK), 7, dtype=torch.int32, device="cuda")
@@ -529,9 +486,7 @@ def test_mxfp4_fused_prologue_bit_exact(packed: bool, num_tokens: int):
         ref_index, slots,
     )  # fmt: skip
     ins_raw, ins_view = _make_cache(packed, num_blocks, MXFP4_ENTRY)
-    mxfp4_k_norm_quant_insert(
-        k, k_w, k_b, eps, slots, ins_view, topk_rows(), num_tokens
-    )
+    mxfp4_k_norm_quant_insert(k, k_w, k_b, eps, slots, ins_view, topk_rows(), num_tokens)
 
     mla, topk = mla_cache(), topk_rows()
     out_raw, out_view = _make_cache(packed, num_blocks, MXFP4_ENTRY)
@@ -705,9 +660,7 @@ def test_indexer_score_reads_its_cache_format(
             seq_lens=context_lens,
             decode_lens=torch.ones(batch, dtype=torch.int32, device="cuda"),
             requires_padding=False,
-            schedule_metadata=get_paged_mqa_logits_metadata(
-                context_lens, BLOCK, get_num_sms(), rows
-            ),
+            schedule_metadata=get_paged_mqa_logits_metadata(context_lens, BLOCK, get_num_sms(), rows),
             indices=rows,
         ),
     )
@@ -727,9 +680,7 @@ def test_indexer_score_reads_its_cache_format(
         seen_dtypes.append(kwargs["logits_dtype"])
         return paged_logits(*args, **kwargs)
 
-    monkeypatch.setattr(
-        sparse_indexer, "fp8_fp4_paged_mqa_logits", recording_paged_logits
-    )
+    monkeypatch.setattr(sparse_indexer, "fp8_fp4_paged_mqa_logits", recording_paged_logits)
     q = torch.randn(batch, NUM_HEADS, HEAD_DIM, dtype=torch.bfloat16, device="cuda")
     w = torch.randn(batch, NUM_HEADS, dtype=torch.bfloat16, device="cuda")
     hidden_states = torch.empty(batch, 16, dtype=torch.bfloat16, device="cuda")

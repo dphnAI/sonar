@@ -37,15 +37,11 @@ class OprojMailbox:
         shape = (2, tp, 64, 7168) if shape is None else shape
         self.buffer = symm_mem.empty(shape, dtype=torch.bfloat16, device=device)
         if multicast:
-            self.handle, self.mc = multicast_rendezvous(
-                self.buffer, group, "Kimi K3 o-projection mailbox"
-            )
+            self.handle, self.mc = multicast_rendezvous(self.buffer, group, "Kimi K3 o-projection mailbox")
         else:
             self.handle, self.mc = peer_rendezvous(self.buffer, group), 0
         if multicast and not self.mc:  # slot() offsets this address
-            raise RuntimeError(
-                "Kimi K3 specialized o-projection needs multicast memory"
-            )
+            raise RuntimeError("Kimi K3 specialized o-projection needs multicast memory")
         self.buffer.view(torch.int32).fill_(-0x80000000)
         torch.accelerator.synchronize(device)
         torch.distributed.barrier(group=group)
@@ -105,9 +101,7 @@ def producer(k, batch, tp, mla, twoshot=False, kind=None):
     return OprojProducer(k, staged_blocks=0 if tp == 16 else 2, **grouped)
 
 
-def compile_oproj(
-    kind, k, batch, tp, nb, has_delta, mla, front=False, cap=64, twoshot=False, ahead=0
-):
+def compile_oproj(kind, k, batch, tp, nb, has_delta, mla, front=False, cap=64, twoshot=False, ahead=0):
     """Producer, consumer or fused kernel over a [TP, cap, 7168] parity view;
     `front`: the consumer also publishes x_moe [1, 4, 7168] and the epoch hint.
     `twoshot`: the two-shot pair (arguments as `TwoShot.views`). `ahead`: the
@@ -122,9 +116,7 @@ def compile_oproj(
         ordered = not twoshot and ordered_groups(batch, tp)
         if ordered:
             groups = 4
-        return _compile_consumer(
-            tp, nb, has_delta, front, cap, twoshot, groups, ordered
-        )
+        return _compile_consumer(tp, nb, has_delta, front, cap, twoshot, groups, ordered)
     return _compile_fused(k, batch, tp, nb, has_delta, front, cap, ahead)
 
 
@@ -157,9 +149,7 @@ def _compile_producer(kind, k, batch, tp, mla, cap, twoshot):
 
 @cache
 def _compile_consumer(tp, nb, has_delta, front, cap, twoshot, groups, ordered):
-    kernel = OprojConsumer(
-        nb, groups=groups, twoshot=twoshot, has_delta=has_delta, ordered=ordered
-    )
+    kernel = OprojConsumer(nb, groups=groups, twoshot=twoshot, has_delta=has_delta, ordered=ordered)
     extra = (_peers(tp, cap)[0], cutlass.Int64(0), cutlass.Int32(0)) if twoshot else ()
     box = _box(tp, cap, twoshot)
     return cute.compile(kernel, box, *_rows(front), *extra, make_fake_stream())
@@ -215,8 +205,7 @@ class PreparedOproj:
             twoshot = b in self.twoshots and not fused
             shape = (k, b, tp, nb, delta, mla)
             self.codes[b] = tuple(
-                compile_oproj(kind, *shape, publish and kind != "producer", 64, twoshot)
-                for kind in kinds
+                compile_oproj(kind, *shape, publish and kind != "producer", 64, twoshot) for kind in kinds
             )
             if fused:
                 self.shapes[b] = (*shape, publish)
@@ -236,9 +225,7 @@ class PreparedOproj:
             if shape is None or b > cap or shape[3] == 0:
                 continue
             k, batch, tp, nb, delta, mla, publish = shape
-            self.ahead[b] = compile_oproj(
-                "fused", k, batch, tp, nb, delta, mla, publish, 64, False, cap
-            )
+            self.ahead[b] = compile_oproj("fused", k, batch, tp, nb, delta, mla, publish, 64, False, cap)
         return tuple(sorted(self.ahead))
 
     def run(self, local, prefix, blocks, out):

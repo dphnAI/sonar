@@ -16,13 +16,13 @@ import pytest
 import torch
 from safetensors.torch import save_file
 
-from tests.utils import create_new_process_for_each_test, multi_gpu_marks
 from sonar import SamplingParams
 from sonar.engine.arg_utils import AsyncEngineArgs
 from sonar.inputs import TokensPrompt
 from sonar.platforms import current_platform
 from sonar.sampling_params import RequestOutputKind
 from sonar.v1.engine.async_llm import AsyncLLM
+from tests.utils import create_new_process_for_each_test, multi_gpu_marks
 
 CONFIG: dict[str, Any] = {
     "architectures": ["ErgoForCausalLM"],

@@ -46,9 +46,7 @@ def test_cached_tokenizer_preserves_standard_chat_template(local_tokenizer_dir):
 
 @pytest.mark.parametrize("wrapper", ["cached", "pooled", "recached"])
 def test_special_tokens_mask_survives_wrapping_and_pickle(local_tokenizer_dir, wrapper):
-    tokenizer = CachedHfTokenizer.from_pretrained(
-        local_tokenizer_dir, bos_token="[BOS]", add_bos_token=True
-    )
+    tokenizer = CachedHfTokenizer.from_pretrained(local_tokenizer_dir, bos_token="[BOS]", add_bos_token=True)
     if wrapper == "pooled":
         tokenizer = maybe_make_thread_pool(tokenizer, copies=2)
     elif wrapper == "recached":
@@ -66,9 +64,7 @@ def test_special_tokens_mask_survives_wrapping_and_pickle(local_tokenizer_dir, w
     [("openai-community/gpt2", False), ("zai-org/chatglm3-6b", True)],
 )
 def test_cached_tokenizer(model_id: str, trust_remote_code: bool):
-    reference_tokenizer = AutoTokenizer.from_pretrained(
-        model_id, trust_remote_code=trust_remote_code
-    )
+    reference_tokenizer = AutoTokenizer.from_pretrained(model_id, trust_remote_code=trust_remote_code)
     reference_tokenizer.add_special_tokens({"cls_token": "<CLS>"})
     reference_tokenizer.add_special_tokens({"additional_special_tokens": ["<SEP>"]})
 

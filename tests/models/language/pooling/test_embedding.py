@@ -107,9 +107,7 @@ def test_lfm2_bidirectional_embeddings_are_batch_independent(sonar_runner, enfor
             "vllm/e5-mistral-7b-instruct",
             marks=[pytest.mark.core_model, pytest.mark.cpu_model],
         ),
-        pytest.param(
-            "vllm/Qwen2-7B-Instruct-embed-base", marks=[pytest.mark.cpu_model]
-        ),
+        pytest.param("vllm/Qwen2-7B-Instruct-embed-base", marks=[pytest.mark.cpu_model]),
         # [Encoder-only]
         pytest.param(
             "BAAI/bge-base-en-v1.5",

@@ -179,20 +179,14 @@ def dsv41_hopper_sparse_attn_indexer(
         if done:
             return topk_indices_buffer
     row_shard = None
-    if (
-        candidate_blocks is None
-        and isinstance(meta, DeepseekV32IndexerMetadata)
-        and meta.prefill is not None
-    ):
+    if candidate_blocks is None and isinstance(meta, DeepseekV32IndexerMetadata) and meta.prefill is not None:
         row_shard = PrefillRowShard.from_metadata(meta.prefill, meta.num_decode_tokens)
     if row_shard is not None:
         # The stock op reads this layer's metadata from the forward context:
         # give it this rank's rows for the call.
         assert isinstance(attn_metadata, dict) and meta is not None
         assert meta.prefill is not None
-        attn_metadata[layer_name] = dataclasses.replace(
-            meta, prefill=row_shard.narrow_prefill(meta.prefill)
-        )
+        attn_metadata[layer_name] = dataclasses.replace(meta, prefill=row_shard.narrow_prefill(meta.prefill))
     try:
         sparse_attn_indexer(
             hidden_states,
@@ -271,9 +265,7 @@ def _candidate_source(
     # Sonar's op clears the step's rows before its top-k scatters into them.
     topk_indices_buffer[:num_tokens] = -1
     q = q_fp8[:rows].reshape(batch_size, next_n, *q_fp8.shape[1:])
-    q_scale, decode_weights = mqa_logits_mx_inputs(
-        q, None, weights[:rows], torch.float32
-    )
+    q_scale, decode_weights = mqa_logits_mx_inputs(q, None, weights[:rows], torch.float32)
     logits = fp8_fp4_paged_mqa_logits(
         (q, q_scale),
         kv_cache_as_quant_view(kv_cache, head_dim, False),
@@ -288,9 +280,7 @@ def _candidate_source(
     row_lens = seq_lens.reshape(-1)
     # DeepGEMM's SM90 logits are FP32 already; this is then a no-op.
     logits = as_fp32_logits(logits, row_lens)
-    select_candidate_blocks_cooperative(
-        logits, row_lens, candidate_block_size, candidates
-    )
+    select_candidate_blocks_cooperative(logits, row_lens, candidate_block_size, candidates)
     get_indexer_topk(topk_backend)(
         logits,
         seq_lens,

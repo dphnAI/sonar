@@ -602,14 +602,9 @@ def test_packed_logprobs_roundtrip(rows_per_output, width):
         rng.integers(0, 10, total, dtype=np.int32),
         np.cumsum([0] + num_positions[:-1]).tolist(),
     )
-    requests = [
-        (i, num_outputs - i, n) for i, n in enumerate(rows_per_output) if n is not None
-    ]
+    requests = [(i, num_outputs - i, n) for i, n in enumerate(rows_per_output) if n is not None]
     sent = EngineCoreOutputs(
-        outputs=[
-            EngineCoreOutput(request_id=f"r{i}", new_token_ids=[i])
-            for i in range(num_outputs)
-        ],
+        outputs=[EngineCoreOutput(request_id=f"r{i}", new_token_ids=[i]) for i in range(num_outputs)],
         packed_logprobs=batch.gather_requests(requests, num_outputs),
     )
 

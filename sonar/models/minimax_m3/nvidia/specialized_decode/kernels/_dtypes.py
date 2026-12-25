@@ -82,9 +82,7 @@ def check_cache_tensor(kind: str, t, fmt: CacheFormat) -> None:
         CacheFormat.BF16: (torch.bfloat16,),
     }[fmt]
     if t.dtype not in ok:
-        raise CacheDtypeError(
-            f"{kind} cache tensor dtype {t.dtype} does not match {fmt.value}"
-        )
+        raise CacheDtypeError(f"{kind} cache tensor dtype {t.dtype} does not match {fmt.value}")
 
 
 __all__ = [

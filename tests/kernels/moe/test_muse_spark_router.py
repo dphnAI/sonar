@@ -355,9 +355,7 @@ def test_precomputed_routes_are_returned_once():
     weights = torch.tensor([[0.75, 0.25], [0.5, 0.5]])
     ids = torch.tensor([[3, 1], [0, 2]], dtype=torch.int32)
     router.set_precomputed_routes(weights, ids)
-    got_w, got_ids = router._compute_routing(
-        HIDDEN, LOGITS, torch.int64, is_padding=torch.tensor([False, True])
-    )
+    got_w, got_ids = router._compute_routing(HIDDEN, LOGITS, torch.int64, is_padding=torch.tensor([False, True]))
     assert torch.equal(got_w, torch.tensor([[0.75, 0.25], [0.0, 0.0]]))
     assert got_ids.dtype == torch.int64
     assert torch.equal(got_ids, torch.tensor([[3, 1], [-1, -1]]))

@@ -7,9 +7,7 @@ from sonar.parser.engine.registered_adapters import MuseParserReasoningAdapter
 
 
 class MuseEngineReasoningParser(MuseParserReasoningAdapter):  # type: ignore[valid-type, misc]
-    def is_reasoning_end_streaming(
-        self, input_ids: Sequence[int], delta_ids: Iterable[int]
-    ) -> bool:
+    def is_reasoning_end_streaming(self, input_ids: Sequence[int], delta_ids: Iterable[int]) -> bool:
         return self._parser_engine.is_reasoning_end_streaming(input_ids, delta_ids)
 
     def count_reasoning_tokens(self, token_ids: Sequence[int]) -> int:

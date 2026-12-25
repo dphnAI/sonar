@@ -194,9 +194,7 @@ def fused_topk(
 
     # Idle ranks still participate in dispatch, but have no local routing work.
     if M > 0:
-        topk_weights, topk_ids = topk_func(
-            topk_weights, topk_ids, token_expert_indices, gating_output, renormalize
-        )
+        topk_weights, topk_ids = topk_func(topk_weights, topk_ids, token_expert_indices, gating_output, renormalize)
     return topk_weights, topk_ids, token_expert_indices
 
 

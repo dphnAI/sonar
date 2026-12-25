@@ -31,18 +31,14 @@ if not current_platform.is_cuda():
 
 if not current_platform.has_device_capability(100):
     # FlashInfer's mxfp8 quantization raises "Invalid backend" below SM100.
-    pytest.skip(
-        "mxfp8 quantization requires compute capability 10.0+", allow_module_level=True
-    )
+    pytest.skip("mxfp8 quantization requires compute capability 10.0+", allow_module_level=True)
 
 if not has_flashinfer():
     # restore_dispatched_scale_layout uses flashinfer's block_scale_interleave.
     pytest.skip("flashinfer required", allow_module_level=True)
 
 
-def _quantize_both_layouts(
-    num_tokens: int, hidden_size: int
-) -> tuple[torch.Tensor, torch.Tensor]:
+def _quantize_both_layouts(num_tokens: int, hidden_size: int) -> tuple[torch.Tensor, torch.Tensor]:
     """Return (swizzled reference, row-major) mxfp8 scales for one input."""
     torch.manual_seed(0)
     x = torch.randn(num_tokens, hidden_size, device="cuda", dtype=torch.bfloat16)
@@ -61,19 +57,13 @@ def _quantize_both_layouts(
 def test_swizzle_dispatched_mxfp8_scales(num_tokens: int, hidden_size: int):
     want, linear = _quantize_both_layouts(num_tokens, hidden_size)
 
-    got = restore_dispatched_scale_layout(
-        linear, quant_dtype="mxfp8", is_scale_swizzled=True
-    )
+    got = restore_dispatched_scale_layout(linear, quant_dtype="mxfp8", is_scale_swizzled=True)
 
     assert got is not None
-    assert torch.equal(
-        got.view(torch.uint8).flatten(), want.view(torch.uint8).flatten()
-    )
+    assert torch.equal(got.view(torch.uint8).flatten(), want.view(torch.uint8).flatten())
 
     # Unswizzled consumers (e.g. FLASHINFER_TRTLLM_MXFP4_MXFP8) are untouched.
-    passthrough = restore_dispatched_scale_layout(
-        linear, quant_dtype="mxfp8", is_scale_swizzled=False
-    )
+    passthrough = restore_dispatched_scale_layout(linear, quant_dtype="mxfp8", is_scale_swizzled=False)
     assert passthrough is linear
 
 
@@ -89,6 +79,4 @@ def test_naive_dp_ep_unwrap_swizzles_mxfp8_scales():
     )
     got = _unwrap_scale_and_prepare_for_moe([linear], quant_config)
 
-    assert torch.equal(
-        got.view(torch.uint8).flatten(), want.view(torch.uint8).flatten()
-    )
+    assert torch.equal(got.view(torch.uint8).flatten(), want.view(torch.uint8).flatten())

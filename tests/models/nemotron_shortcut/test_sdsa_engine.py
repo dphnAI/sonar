@@ -11,14 +11,6 @@ from copy import deepcopy
 import pytest
 import torch
 
-from tests.conftest import SonarRunner
-from tests.models.nemotron_shortcut.utils import (
-    make_config,
-    realistic_weights,
-    save_checkpoint_config,
-)
-from tests.models.utils import check_logprobs_close
-from tests.utils import multi_gpu_marks
 from sonar import SamplingParams
 from sonar.config import set_current_sonar_config
 from sonar.model_executor.model_loader.reload import finish_reload, start_reload
@@ -27,6 +19,14 @@ from sonar.models.nemotron_shortcut.nvidia.sdsa.backend import SdsaAttentionImpl
 from sonar.models.nemotron_shortcut.nvidia.sdsa.flashinfer_ops import (
     has_nvfp4_kv_conversion,
 )
+from tests.conftest import SonarRunner
+from tests.models.nemotron_shortcut.utils import (
+    make_config,
+    realistic_weights,
+    save_checkpoint_config,
+)
+from tests.models.utils import check_logprobs_close
+from tests.utils import multi_gpu_marks
 
 pytestmark = multi_gpu_marks(num_gpus=2)
 

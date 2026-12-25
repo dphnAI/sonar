@@ -193,9 +193,9 @@ def test_humming_mxfp4_moe_honors_qat_activation_key(
 ):
     """MXFP4 experts trained against MXFP8 activations (e.g. Ergo) run them
     as block FP8 on Hopper; experts without a QAT key keep BF16."""
-    from tests.kernels.moe.utils import make_dummy_moe_config
     from sonar.model_executor.layers.fused_moe.oracle import mxfp4
     from sonar.model_executor.layers.quantization.mxfp4 import Mxfp4MoEMethod
+    from tests.kernels.moe.utils import make_dummy_moe_config
 
     monkeypatch.delenv("SONAR_HUMMING_INPUT_QUANT_CONFIG", raising=False)
     num_experts, hidden, inter = 4, 512, 256

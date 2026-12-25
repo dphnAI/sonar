@@ -1047,7 +1047,7 @@ void top_k_per_row_decode_remap(const torch::stable::Tensor& logits,
   launchGfx950TopK512(
       logits, seqLens, indices, numRows, logits.stride(0), 1, 1, stream,
       sonar::CandidatePositions{positions.const_data_ptr<int>(),
-                               positions.stride(0), static_cast<int>(block)});
+                                positions.stride(0), static_cast<int>(block)});
 }
 #endif
 

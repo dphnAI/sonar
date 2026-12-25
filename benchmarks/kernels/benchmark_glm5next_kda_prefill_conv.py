@@ -77,9 +77,7 @@ def make_inputs(num_heads: int, lens: list[int], dim_first: bool, seed: int = 0)
     dim = 3 * num_heads * HEAD_DIM
     num_tokens = sum(lens)
     row = dim + num_heads + 2 * HEAD_DIM
-    proj = torch.randn(
-        num_tokens, row, generator=gen, device="cuda", dtype=torch.bfloat16
-    )
+    proj = torch.randn(num_tokens, row, generator=gen, device="cuda", dtype=torch.bfloat16)
     weight = torch.randn(dim, WIDTH, generator=gen, device="cuda") * 0.5
     num_slots = len(lens) + 1
     shape = (num_slots, dim, WIDTH - 1) if dim_first else (num_slots, WIDTH - 1, dim)
@@ -155,15 +153,11 @@ def describe_mismatch(out: torch.Tensor, ref: torch.Tensor) -> str:
     down = r.float() - torch.nextafter(r, torch.full_like(r, -torch.inf)).float()
     ulp = torch.where(o < r, down, up)
     max_ulps = float(((o.float() - r.float()).abs() / ulp).max())
-    return (
-        f"{n} of {ref.numel()} differ ({n / ref.numel():.2e}), max {max_ulps:.1f} ulp"
-    )
+    return f"{n} of {ref.numel()} differ ({n / ref.numel():.2e}), max {max_ulps:.1f} ulp"
 
 
 def time_ms(fn, warmup_ms: int, rep_ms: int) -> float:
-    return triton.testing.do_bench(
-        fn, warmup=warmup_ms, rep=rep_ms, return_mode="median"
-    )
+    return triton.testing.do_bench(fn, warmup=warmup_ms, rep=rep_ms, return_mode="median")
 
 
 def host_us(fn, iters: int = 100) -> float:
@@ -213,12 +207,8 @@ def gpu_us(fn, iters: int = 20) -> float:
 
 def bench_case(num_heads: int, spec: str, args: argparse.Namespace) -> None:
     c = make_inputs(num_heads, parse_batch(spec), args.layout == "DS")
-    nums_dict, batch_ptr, offset_ptr = compute_causal_conv1d_metadata(
-        c.query_start_loc_cpu, device=c.x.device
-    )
-    metadata = SimpleNamespace(
-        nums_dict=nums_dict, batch_ptr=batch_ptr, token_chunk_offset_ptr=offset_ptr
-    )
+    nums_dict, batch_ptr, offset_ptr = compute_causal_conv1d_metadata(c.query_start_loc_cpu, device=c.x.device)
+    metadata = SimpleNamespace(nums_dict=nums_dict, batch_ptr=batch_ptr, token_chunk_offset_ptr=offset_ptr)
 
     # Which kernel each requested impl runs on these rows; strict "tma" on
     # rows it cannot address is reported and skipped.
@@ -237,10 +227,7 @@ def bench_case(num_heads: int, spec: str, args: argparse.Namespace) -> None:
         outputs = describe_mismatch(torch.cat(out.unbind(0), dim=1), ref)
         states = describe_mismatch(pool, ref_pool)
         if outputs != "identical" or states != "identical":
-            print(
-                f"{num_heads:>3} {spec:>14} planar-{impl} vs stock: outputs "
-                f"{outputs}; conv states {states}"
-            )
+            print(f"{num_heads:>3} {spec:>14} planar-{impl} vs stock: outputs {outputs}; conv states {states}")
 
     # x read once, y written once.
     nbytes = 2 * c.x.numel() * c.x.element_size()

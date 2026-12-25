@@ -77,15 +77,10 @@ def _shrink(inputs, weights, mapping, scaling, lora_config):
         (1024, 8, 1, torch.float16),  # K < 8 * BLOCK_K: some splits are empty
     ],
 )
-def test_lora_shrink_matches_reference(
-    batch_invariant, hidden_size, rank, nslices, dtype
-):
+def test_lora_shrink_matches_reference(batch_invariant, hidden_size, rank, nslices, dtype):
     set_random_seed(0)
     inputs = torch.randn((33, hidden_size), dtype=dtype, device=DEVICE)
-    weights = [
-        torch.randn((2, rank, hidden_size), dtype=dtype, device=DEVICE)
-        for _ in range(nslices)
-    ]
+    weights = [torch.randn((2, rank, hidden_size), dtype=dtype, device=DEVICE) for _ in range(nslices)]
     mapping = torch.randint(-1, 2, (33,), dtype=torch.int32, device=DEVICE)
     out = _shrink(inputs, weights, mapping, 0.5, batch_invariant).double().cpu()
 
@@ -99,9 +94,7 @@ def test_lora_shrink_matches_reference(
 
 
 @pytest.mark.parametrize("nslices", [1, 3])
-def test_lora_shrink_invariant_across_batch_sizes(
-    batch_invariant, monkeypatch, nslices
-):
+def test_lora_shrink_invariant_across_batch_sizes(batch_invariant, monkeypatch, nslices):
     reduce_kernel, reduce_grids = shrink_op._lora_shrink_reduce_kernel, []
 
     class RecordReduce:
@@ -113,10 +106,7 @@ def test_lora_shrink_invariant_across_batch_sizes(
     set_random_seed(0)
     # K = 2560 is ten BLOCK_K=256 blocks, so all 8 splits contribute.
     dtype, hidden_size = torch.bfloat16, 2560
-    weights = [
-        torch.randn((3, 16, hidden_size), dtype=dtype, device=DEVICE)
-        for _ in range(nslices)
-    ]
+    weights = [torch.randn((3, 16, hidden_size), dtype=dtype, device=DEVICE) for _ in range(nslices)]
     target = torch.randn((1, hidden_size), dtype=dtype, device=DEVICE)
     target_id = torch.zeros(1, dtype=torch.int32, device=DEVICE)
     expected = _shrink(target, weights, target_id, 0.7, batch_invariant)[:, 0]

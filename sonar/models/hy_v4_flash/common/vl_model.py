@@ -32,9 +32,7 @@ class HYV4FlashVLProcessingInfo(HYV4VLProcessingInfo):
     def _load_processor(self, kwargs) -> HYV4VLProcessor:
         dynamic_keys = get_processor_kwargs_keys(HYV4VLProcessorKwargs)
         options = {
-            key: value
-            for key, value in self.ctx.get_merged_mm_kwargs(kwargs).items()
-            if key not in dynamic_keys
+            key: value for key, value in self.ctx.get_merged_mm_kwargs(kwargs).items() if key not in dynamic_keys
         }
         options["config"] = self.get_hf_config()
         options["tokenizer"] = self.ctx.tokenizer
@@ -66,14 +64,11 @@ class HYV4FlashVLForConditionalGeneration(HYV4VLForConditionalGeneration):
         **HYV4FlashForCausalLM.packed_modules_mapping,
         "qkv": ["q_proj", "k_proj", "v_proj"],
     }
-    hf_to_sonar_mapper = (
-        HYV4VLForConditionalGeneration.hf_to_sonar_mapper
-        | WeightsMapper(
-            orig_to_new_prefix={
-                "language_model.model.model.": "language_model.model.",
-                "language_model.model.lm_head": "language_model.lm_head",
-            }
-        )
+    hf_to_sonar_mapper = HYV4VLForConditionalGeneration.hf_to_sonar_mapper | WeightsMapper(
+        orig_to_new_prefix={
+            "language_model.model.model.": "language_model.model.",
+            "language_model.model.lm_head": "language_model.lm_head",
+        }
     )
 
     def __init__(self, *, sonar_config, prefix=""):
@@ -102,9 +97,7 @@ class HYV4FlashVLForConditionalGeneration(HYV4VLForConditionalGeneration):
         ):
             loaded = super().load_weights(weights)
         required_visual = (
-            {f"visual.{name}" for name, _ in self.visual.named_parameters()}
-            if self.visual is not None
-            else set()
+            {f"visual.{name}" for name, _ in self.visual.named_parameters()} if self.visual is not None else set()
         )
         missing = required_visual - loaded
         if missing:

@@ -65,26 +65,17 @@ def expected_distinct_experts(rows: int, experts: int = _E, topk: int = _TOPK) -
     return experts * (1.0 - (1.0 - topk / experts) ** rows)
 
 
-def moe_step_cost(
-    rows: int, sm_count: int, n_shared: int, routed_cost: float = MOE_ROUTED_COST
-) -> float:
+def moe_step_cost(rows: int, sm_count: int, n_shared: int, routed_cost: float = MOE_ROUTED_COST) -> float:
     """Bytes-per-CTA model of one engine call: the slower of the routed CTAs
     (the call's distinct experts over SMs - shared CTAs) and the shared CTAs."""
     routed_ctas = sm_count - n_shared
     if routed_ctas <= 0:
         return float("inf")
-    routed = (
-        routed_cost
-        * expected_distinct_experts(rows)
-        * MOE_ROUTED_EXPERT_BYTES
-        / routed_ctas
-    )
+    routed = routed_cost * expected_distinct_experts(rows) * MOE_ROUTED_EXPERT_BYTES / routed_ctas
     return max(routed, MOE_SHARED_EXPERT_BYTES / n_shared)
 
 
-def moe_n_shared_model(
-    rows: int, sm_count: int, routed_cost: float = MOE_ROUTED_COST
-) -> int:
+def moe_n_shared_model(rows: int, sm_count: int, routed_cost: float = MOE_ROUTED_COST) -> int:
     """The valid shared-CTA count with the lowest modelled cost (ties: more
     shared CTAs) that leaves at least `MOE_MIN_ROUTED_CTAS` routed CTAs."""
     ok = [s for s in MOE_VALID_N_SHARED if sm_count - s >= MOE_MIN_ROUTED_CTAS]
@@ -104,10 +95,7 @@ def moe_n_shared(rows: int, sm_count: int) -> int:
     tab = MOE_N_SHARED_OVERRIDES.get(sm_count)
     nsh = tab[rows - 1] if tab is not None else moe_n_shared_model(rows, sm_count)
     if sm_count - nsh < MOE_MIN_ROUTED_CTAS:
-        raise ValueError(
-            f"moe: {sm_count} SMs leave {sm_count - nsh} routed CTAs beside {nsh} "
-            "shared"
-        )
+        raise ValueError(f"moe: {sm_count} SMs leave {sm_count - nsh} routed CTAs beside {nsh} shared")
     return nsh
 
 
@@ -133,9 +121,7 @@ SPARSE_CLUSTER_SIZES = (16, 8)  # instantiated widths, widest first
 SPARSE_WIDE_CLUSTERS = 32
 
 
-def sparse_waves(
-    rows: int, num_kv_heads: int, cl: int, max_active_clusters: Mapping[int, int]
-) -> float:
+def sparse_waves(rows: int, num_kv_heads: int, cl: int, max_active_clusters: Mapping[int, int]) -> float:
     """Waves of `rows` x `num_kv_heads` clusters of width `cl` (inf if
     that width is not schedulable)."""
     n = max_active_clusters.get(cl, 0)
@@ -178,10 +164,7 @@ def sparse_cluster_size(
         key=lambda c: (sparse_waves(rows, num_kv_heads, c, max_active_clusters), -c),
     )
     if sparse_waves(rows, num_kv_heads, best, max_active_clusters) == float("inf"):
-        raise ValueError(
-            "sparse_decode: no cluster width is schedulable "
-            f"({dict(max_active_clusters)})"
-        )
+        raise ValueError(f"sparse_decode: no cluster width is schedulable ({dict(max_active_clusters)})")
     return best
 
 

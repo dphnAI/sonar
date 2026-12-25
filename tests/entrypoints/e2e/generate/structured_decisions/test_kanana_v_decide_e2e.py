@@ -7,9 +7,9 @@ import pytest
 import requests
 from transformers import AutoModel
 
-from tests.utils import RemoteOpenAIServer
 from sonar.assets.image import ImageAsset
 from sonar.multimodal.utils import encode_image_url
+from tests.utils import RemoteOpenAIServer
 
 MODEL = "kakaocorp/kanana-2-v-decide-3b-2611"
 REVISION = "12820d654ed9789a0f7f48daeee1703c3483c464"

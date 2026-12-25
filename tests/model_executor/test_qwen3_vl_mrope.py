@@ -255,9 +255,7 @@ def _build_prompt(
     def add_grid(token_id: int, grid_h: int, grid_w: int) -> None:
         nonlocal pos
         tokens.extend([token_id] * grid_h * grid_w)
-        expected.extend(
-            [pos, pos + i, pos + j] for i in range(grid_h) for j in range(grid_w)
-        )
+        expected.extend([pos, pos + i, pos + j] for i in range(grid_h) for j in range(grid_w))
         pos += max(grid_h, grid_w)
 
     add_text(*[TEXT_TOKEN_ID] * 3)
@@ -306,17 +304,13 @@ def _build_prompt(
     return tokens, mm_features, torch.tensor(expected).T, pos
 
 
-def _num_retained(
-    pruning: tuple[str, float] | None, grid_thw: tuple[int, int, int], merge: int
-) -> int | None:
+def _num_retained(pruning: tuple[str, float] | None, grid_thw: tuple[int, int, int], merge: int) -> int | None:
     if pruning is None:
         return None
     method, q = pruning
     t, h, w = grid_thw
     module = vidcom2 if method == "vidcom2" else evs
-    return module.compute_retained_tokens_count(
-        tokens_per_frame=(h // merge) * (w // merge), num_frames=t, q=q
-    )
+    return module.compute_retained_tokens_count(tokens_per_frame=(h // merge) * (w // merge), num_frames=t, q=q)
 
 
 @pytest.mark.parametrize(
@@ -348,9 +342,7 @@ def test_get_mrope_input_positions_pruned_video(
     """
     hf_config = DummyConfig(vision_config=DummyVisionConfig(spatial_merge_size))
     num_retained = _num_retained(pruning, video_grid_thw, spatial_merge_size)
-    tokens, mm_features, expected, next_pos = _build_prompt(
-        layout, video_grid_thw, spatial_merge_size, num_retained
-    )
+    tokens, mm_features, expected, next_pos = _build_prompt(layout, video_grid_thw, spatial_merge_size, num_retained)
 
     positions, delta = Qwen3VLForConditionalGeneration._get_mrope_input_positions(
         input_tokens=tokens, mm_features=mm_features, config=hf_config
@@ -379,9 +371,7 @@ def test_pruned_video_prefix_cache_hit_matches_recompute(
     """
     hf_config = DummyConfig(vision_config=DummyVisionConfig(spatial_merge_size))
     num_retained = _num_retained(pruning, video_grid_thw, spatial_merge_size)
-    tokens, mm_features, _, _ = _build_prompt(
-        ["video"], video_grid_thw, spatial_merge_size, num_retained
-    )
+    tokens, mm_features, _, _ = _build_prompt(["video"], video_grid_thw, spatial_merge_size, num_retained)
     unpruned_tokens, unpruned_features, unpruned_positions, _ = _build_prompt(
         ["video"], video_grid_thw, spatial_merge_size, None
     )
@@ -413,20 +403,16 @@ def test_pruned_video_prefix_cache_hit_matches_recompute(
     positions, delta = Qwen3VLForConditionalGeneration._get_mrope_input_positions(
         input_tokens=tokens, mm_features=mm_features, config=hf_config
     )
-    _, recomputed, recomputed_delta = (
-        Qwen3VLForConditionalGeneration._recompute_mrope_positions(
-            input_ids=torch.tensor(tokens),
-            multimodal_embeddings=[embeddings],
-            mrope_positions=positions.clone(),
-            num_computed_tokens=0,
-            vision_start_token_id=hf_config.vision_start_token_id,
-            image_token_id=hf_config.image_token_id,
-            video_token_id=hf_config.video_token_id,
-        )
+    _, recomputed, recomputed_delta = Qwen3VLForConditionalGeneration._recompute_mrope_positions(
+        input_ids=torch.tensor(tokens),
+        multimodal_embeddings=[embeddings],
+        mrope_positions=positions.clone(),
+        num_computed_tokens=0,
+        vision_start_token_id=hf_config.vision_start_token_id,
+        image_token_id=hf_config.image_token_id,
+        video_token_id=hf_config.video_token_id,
     )
 
     video_end = mm_features[0].mm_position.offset + mm_features[0].mm_position.length
-    torch.testing.assert_close(
-        positions[:, video_end:], recomputed[:, video_end:], rtol=0, atol=0
-    )
+    torch.testing.assert_close(positions[:, video_end:], recomputed[:, video_end:], rtol=0, atol=0)
     assert delta == recomputed_delta

@@ -172,6 +172,4 @@ def test_stop_on_add_returns_at_first_add():
 
     # Output ready before any request arrives.
     engine, handled = make_engine()
-    assert not engine._handle_inputs_while_waiting(
-        PollableFuture(ready_after=3), stop_on_add=True
-    )
+    assert not engine._handle_inputs_while_waiting(PollableFuture(ready_after=3), stop_on_add=True)

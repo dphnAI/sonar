@@ -74,9 +74,7 @@ def test_fused_pre_fc_norms_correctness(num_tokens: int, hidden_size: int, dtype
 @pytest.mark.parametrize("strided_hidden", [False, True])
 @pytest.mark.parametrize("num_tokens", NUM_TOKENS)
 @pytest.mark.parametrize("dtype", DTYPES)
-def test_fused_pre_fc_norms_split_correctness(
-    num_tokens: int, dtype: torch.dtype, strided_hidden: bool
-):
+def test_fused_pre_fc_norms_split_correctness(num_tokens: int, dtype: torch.dtype, strided_hidden: bool):
     """Two-width variant (Qwen4Exp MTP: H and hc_count*H feed separate FC
     GEMMs) matches the eager GemmaRMSNorm reference and returns contiguous
     outputs, also for a strided hidden-stream view."""

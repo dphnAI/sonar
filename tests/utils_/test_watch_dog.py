@@ -224,9 +224,7 @@ def test_dump_stack_finds_main_thread_among_200_threads(tmp_path):
         barrier.wait(timeout=5)
         barrier.wait(timeout=5)
 
-    threads = [
-        _threading.Thread(target=worker, name=f"wd_probe_{i}") for i in range(num)
-    ]
+    threads = [_threading.Thread(target=worker, name=f"wd_probe_{i}") for i in range(num)]
     for t in threads:
         t.start()
 
@@ -251,9 +249,7 @@ def test_dump_stack_finds_main_thread_among_200_threads(tmp_path):
 
     main_tid_in_dump = f"--- (Main)thread {main_tid} ---" in content
     sample_headers = re.findall(r"--- .*?thread \d+ ---", content)[:20]
-    assert main_tid_in_dump, (
-        f"main thread {main_tid} missing from dump; headers sampled: {sample_headers}"
-    )
+    assert main_tid_in_dump, f"main thread {main_tid} missing from dump; headers sampled: {sample_headers}"
 
     all_tids = set(re.findall(r"--- (?:\(Main\))?thread (\d+) ---", content))
     assert len(all_tids) >= 2, "expected at least the main thread plus a worker"

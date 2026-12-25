@@ -382,12 +382,8 @@ def _save_awq_checkpoint(model_name: str, out_dir) -> str:
     from transformers import AutoModelForCausalLM, AutoTokenizer, TorchAoConfig
 
     tokenizer = AutoTokenizer.from_pretrained(model_name)
-    model = AutoModelForCausalLM.from_pretrained(
-        model_name, dtype=torch.bfloat16, device_map=DEVICE_TYPE
-    )
-    base_config = Int4WeightOnlyConfig(
-        group_size=128, int4_packing_format="tile_packed_to_4d"
-    )
+    model = AutoModelForCausalLM.from_pretrained(model_name, dtype=torch.bfloat16, device_map=DEVICE_TYPE)
+    base_config = Int4WeightOnlyConfig(group_size=128, int4_packing_format="tile_packed_to_4d")
 
     def is_decoder_linear(module, fqn):
         return isinstance(module, torch.nn.Linear) and "lm_head" not in fqn
@@ -404,18 +400,14 @@ def _save_awq_checkpoint(model_name: str, out_dir) -> str:
     tensors, metadata = flatten_tensor_state_dict(state_dict)
     tensors = {name: t.detach().clone().contiguous() for name, t in tensors.items()}
     save_file(tensors, f"{out_dir}/model.safetensors", metadata=metadata)
-    model.config.quantization_config = TorchAoConfig(
-        AWQConfig(base_config, step="prepare_for_loading")
-    ).to_dict()
+    model.config.quantization_config = TorchAoConfig(AWQConfig(base_config, step="prepare_for_loading")).to_dict()
     model.config.save_pretrained(out_dir)
     tokenizer.save_pretrained(out_dir)
     return str(out_dir)
 
 
 @pytest.mark.skipif(not TORCHAO_AVAILABLE, reason="torchao is not available")
-@pytest.mark.skipif(
-    not current_platform.is_cuda(), reason="tinygemm int4 kernel is CUDA only"
-)
+@pytest.mark.skipif(not current_platform.is_cuda(), reason="tinygemm int4 kernel is CUDA only")
 def test_awq_fused_layers_keep_each_shard_act_pre_scale(
     tmp_path, hf_runner, sonar_runner, example_prompts, enable_pickle
 ):
@@ -426,24 +418,16 @@ def test_awq_fused_layers_keep_each_shard_act_pre_scale(
 
     model_dir = _save_awq_checkpoint("Qwen/Qwen3-0.6B", tmp_path)
     max_tokens, num_logprobs = 16, 5
-    with hf_runner(
-        model_dir, dtype="bfloat16", model_kwargs={"device_map": DEVICE_TYPE}
-    ) as hf_model:
-        hf_outputs = hf_model.generate_greedy_logprobs_limit(
-            example_prompts, max_tokens, num_logprobs
-        )
+    with hf_runner(model_dir, dtype="bfloat16", model_kwargs={"device_map": DEVICE_TYPE}) as hf_model:
+        hf_outputs = hf_model.generate_greedy_logprobs_limit(example_prompts, max_tokens, num_logprobs)
     torch._dynamo.reset()
-    with sonar_runner(
-        model_dir, quantization="torchao", dtype="bfloat16", max_model_len=1024
-    ) as llm:
+    with sonar_runner(model_dir, quantization="torchao", dtype="bfloat16", max_model_len=1024) as llm:
 
         def max_shards(model):
             return max(len(getattr(m, "torchao_shards", ())) for m in model.modules())
 
         assert llm.apply_model(max_shards)[0] > 1
-        sonar_outputs = llm.generate_greedy_logprobs(
-            example_prompts, max_tokens, num_logprobs
-        )
+        sonar_outputs = llm.generate_greedy_logprobs(example_prompts, max_tokens, num_logprobs)
     check_logprobs_close(
         outputs_0_lst=hf_outputs,
         outputs_1_lst=sonar_outputs,

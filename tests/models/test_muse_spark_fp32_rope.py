@@ -19,8 +19,8 @@ from sonar.config import (
     CompilationConfig,
     ModelConfig,
     ParallelConfig,
-    SpeculativeConfig,
     SonarConfig,
+    SpeculativeConfig,
     set_current_sonar_config,
 )
 from sonar.platforms import current_platform
@@ -36,9 +36,7 @@ HIDDEN, NUM_LAYERS, NUM_HEADS, NUM_KV_HEADS, HEAD_DIM = 512, 3, 4, 2, 64
 MAX_POSITION = 32768
 NUM_TOKENS = 4096
 
-pytestmark = pytest.mark.skipif(
-    not current_platform.is_cuda_alike(), reason="GPU RoPE kernel"
-)
+pytestmark = pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="GPU RoPE kernel")
 
 
 @pytest.fixture(params=[["all"], None], ids=["custom_ops_all", "default_custom_ops"])
@@ -101,11 +99,7 @@ def drafter(request, tmp_path, dist_init):
         # With the RoPE custom op on, Sonar IR runs a kernel provider. By
         # default compiled models disable it: the module falls back to
         # forward_native, and forward_cuda runs the native provider.
-        compilation_config=(
-            CompilationConfig(custom_ops=request.param)
-            if request.param
-            else CompilationConfig()
-        ),
+        compilation_config=(CompilationConfig(custom_ops=request.param) if request.param else CompilationConfig()),
         # Writes K/V in the backend, so attention takes the unfused RoPE path.
         attention_config=AttentionConfig(backend=AttentionBackendEnum.TRITON_ATTN),
     )
@@ -140,9 +134,7 @@ def _assert_rotated(got, x, table, positions, what) -> None:
     # One bf16 rounding of the result, plus the FP32 rounding of the products,
     # which dominates where the rotated value nearly cancels. A BF16 table is
     # off by up to 2^-9 of the inputs and fails this.
-    ulp = torch.ldexp(
-        torch.ones_like(ref), torch.frexp(ref.abs().float())[1].double() - 8
-    )
+    ulp = torch.ldexp(torch.ones_like(ref), torch.frexp(ref.abs().float())[1].double() - 8)
     slack = 2**-22 * (even.abs() + odd.abs()).repeat_interleave(2, dim=-1)
     err = ((got.double() - ref).abs() / (ulp + slack)).max().item()
     assert err <= 1.0, f"{what}: {err:.2f} bf16 ulp"
@@ -174,9 +166,7 @@ def test_dspark_context_keys_use_the_fp32_rope_table(drafter, monkeypatch):
 
     context = torch.randn(NUM_TOKENS, HIDDEN)
     positions = torch.randint(0, MAX_POSITION, (NUM_TOKENS,))
-    drafter.precompute_and_store_context_kv(
-        context, positions, torch.arange(NUM_TOKENS)
-    )
+    drafter.precompute_and_store_context_kv(context, positions, torch.arange(NUM_TOKENS))
 
     assert rope.cos_sin_cache is table
     assert len(stored) == NUM_LAYERS

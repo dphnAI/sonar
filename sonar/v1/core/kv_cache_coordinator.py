@@ -390,8 +390,14 @@ class KVCacheCoordinator(ABC):
             mask = [block.block_hash is None for block in window]
             if any(mask):
                 pool.cache_full_blocks(
-                    request, blocks, start, end, manager.block_size, manager.kv_cache_group_id,
-                    block_mask=mask, materialized=True,
+                    request,
+                    blocks,
+                    start,
+                    end,
+                    manager.block_size,
+                    manager.kv_cache_group_id,
+                    block_mask=mask,
+                    materialized=True,
                 )
 
     def emit_cached_block_events(self, request: Request, computed_blocks: tuple[list[KVCacheBlock], ...]) -> None:

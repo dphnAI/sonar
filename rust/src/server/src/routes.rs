@@ -140,13 +140,21 @@ fn build_router_with_gates(state: Arc<AppState>, mut gates: RouteGates) -> Route
         .route("/v1/models", get(openai::list_models))
         .route(
             "/v1/completions",
-            (if dphn_enabled { post(crate::dphn::completions) } else { post(openai::completions) })
-                .layer(orca_layer.clone()),
+            (if dphn_enabled {
+                post(crate::dphn::completions)
+            } else {
+                post(openai::completions)
+            })
+            .layer(orca_layer.clone()),
         )
         .route(
             "/v1/chat/completions",
-            (if dphn_enabled { post(crate::dphn::chat_completions) } else { post(openai::chat_completions) })
-                .layer(orca_layer),
+            (if dphn_enabled {
+                post(crate::dphn::chat_completions)
+            } else {
+                post(openai::chat_completions)
+            })
+            .layer(orca_layer),
         )
         // TODO: implement batched chat completions.
         .route("/v1/chat/completions/batch", post(not_supported))
@@ -171,10 +179,21 @@ fn build_router_with_gates(state: Arc<AppState>, mut gates: RouteGates) -> Route
         )
         .route(
             "/generative_scoring",
-            if dphn_enabled { post(crate::dphn::unsupported) } else { post(generative_scoring::generative_scoring) },
+            if dphn_enabled {
+                post(crate::dphn::unsupported)
+            } else {
+                post(generative_scoring::generative_scoring)
+            },
         )
         // Anthropic-compatible endpoints
-        .route("/v1/messages", if dphn_enabled { post(crate::dphn::unsupported) } else { post(anthropic::messages) })
+        .route(
+            "/v1/messages",
+            if dphn_enabled {
+                post(crate::dphn::unsupported)
+            } else {
+                post(anthropic::messages)
+            },
+        )
         .route("/v1/messages/count_tokens", post(anthropic::count_tokens))
         // vLLM specific endpoints
         .route("/tokenize", post(tokenize::tokenize))
@@ -212,7 +231,14 @@ fn build_router_with_gates(state: Arc<AppState>, mut gates: RouteGates) -> Route
     }
 
     let scale_out_routes: [(&str, MethodRouter<Arc<AppState>>); 6] = [
-        ("/inference/v1/generate", if dphn_enabled { post(crate::dphn::unsupported) } else { post(inference::generate) }),
+        (
+            "/inference/v1/generate",
+            if dphn_enabled {
+                post(crate::dphn::unsupported)
+            } else {
+                post(inference::generate)
+            },
+        ),
         (
             "/inference/v1/abort_requests",
             post(inference::abort_requests),

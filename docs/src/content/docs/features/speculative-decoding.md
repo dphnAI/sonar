@@ -169,7 +169,6 @@ describes the upstream serving interface. The
 [Speculators MTP guide](https://docs.vllm.ai/projects/speculators/en/latest/user_guide/algorithms/mtp/)
 explains training and checkpoint conversion.
 
-
 ### Hierarchical draft heads
 
 Gemma 4 and Nemotron-H MTP can use trained hierarchical vocabulary routers

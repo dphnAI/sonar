@@ -7,10 +7,7 @@ from sonar.assets.audio import AudioAsset
 from sonar.multimodal.audio import AudioResampler
 from sonar.platforms import CpuArchEnum, current_platform
 
-if (
-    not current_platform.is_cpu()
-    or current_platform.get_cpu_architecture() != CpuArchEnum.ARM
-):
+if not current_platform.is_cpu() or current_platform.get_cpu_architecture() != CpuArchEnum.ARM:
     pytest.skip("skipping Arm CPU-only tests", allow_module_level=True)
 
 MODEL = "Arm/whisper-large-v3-quantized.w4a8"
@@ -22,9 +19,7 @@ def test_cpu_int8_w4a8_whisper(sonar_runner, monkeypatch) -> None:
     monkeypatch.setenv("SONAR_WORKER_MULTIPROC_METHOD", "spawn")
     audio, sample_rate = AudioAsset("mary_had_lamb").audio_and_sample_rate
     if sample_rate != WHISPER_SAMPLE_RATE:
-        audio = AudioResampler(target_sr=WHISPER_SAMPLE_RATE).resample(
-            audio, orig_sr=sample_rate
-        )
+        audio = AudioResampler(target_sr=WHISPER_SAMPLE_RATE).resample(audio, orig_sr=sample_rate)
 
     with sonar_runner(
         MODEL,

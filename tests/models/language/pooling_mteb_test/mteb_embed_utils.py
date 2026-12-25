@@ -9,12 +9,12 @@ from mteb.types import Array
 from torch.utils.data import DataLoader
 
 import tests.ci_envs as ci_envs
+from sonar.utils.collection_utils import chunk_list
 from tests.models.utils import (
     EmbedModelInfo,
     check_embeddings_close,
     get_sonar_extra_kwargs,
 )
-from sonar.utils.collection_utils import chunk_list
 
 # Most embedding models on the STS12 task (See #17175):
 # - Model implementation and minor changes in tensor dtype
@@ -133,9 +133,7 @@ class OpenAIClientMtebEncoder(MtebEmbedMixin):
 
         outputs: list[list[float]] = []
         for batch in chunk_list(sentences, self.batch_size):
-            embeddings = self.client.embeddings.create(
-                model=self.model_name, input=batch
-            )
+            embeddings = self.client.embeddings.create(model=self.model_name, input=batch)
             outputs.extend(item.embedding for item in embeddings.data)
         embeds = np.array(outputs)
         embeds = embeds[np.argsort(r)]

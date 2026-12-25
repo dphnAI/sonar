@@ -56,20 +56,13 @@ def _cake_workspace(device: torch.device) -> torch.Tensor:
     return buf
 
 
-def cake_workspace_bytes(
-    max_reqs: int, k: int, heads: int, max_seq_len: int, sm_count: int
-) -> int:
+def cake_workspace_bytes(max_reqs: int, k: int, heads: int, max_seq_len: int, sm_count: int) -> int:
     """The largest CAKE split-KV workspace any folded draft batch of up to
     `max_reqs` requests needs (CUDA graphs plan at `max_seq_len`)."""
-    return max(
-        _cake_tier_bytes(batch, 1, k * heads, max_seq_len, sm_count)
-        for batch in range(1, max_reqs + 1)
-    )
+    return max(_cake_tier_bytes(batch, 1, k * heads, max_seq_len, sm_count) for batch in range(1, max_reqs + 1))
 
 
-def reserve_cake_workspace(
-    device: torch.device, max_reqs: int, k: int, heads: int, max_seq_len: int
-) -> int:
+def reserve_cake_workspace(device: torch.device, max_reqs: int, k: int, heads: int, max_seq_len: int) -> int:
     """Allocate the CAKE workspace for the deployment's largest draft batch now,
     at model load (before the KV-cache memory profile and every graph capture,
     which bind its address), at most `CAKE_WORKSPACE_MAX_BYTES`, plus the
@@ -88,9 +81,7 @@ def reserve_cake_workspace(
     buf = _WORKSPACE.get(device)
     if buf is None or buf.numel() < nbytes:
         _WORKSPACE[device] = torch.zeros(nbytes, dtype=torch.int8, device=device)
-    tiers = sum(
-        _aligned(_cake_tier_bytes(m, 1, k * heads, max_seq_len, sms)) for m in TIERS
-    )
+    tiers = sum(_aligned(_cake_tier_bytes(m, 1, k * heads, max_seq_len, sms)) for m in TIERS)
     ws = _TIER_WORKSPACE.get(device)
     if ws is None or ws.numel() < tiers:
         _TIER_WORKSPACE[device] = torch.empty(tiers, dtype=torch.int8, device=device)
@@ -135,9 +126,7 @@ def _counter_buffer(max_reqs: int, num_heads: int, device: torch.device):
         get_trtllm_gen_multi_ctas_kv_counter_bytes,
     )
 
-    nbytes = get_trtllm_gen_multi_ctas_kv_counter_bytes(
-        max_reqs, num_heads, get_device_sm_count(device)
-    )
+    nbytes = get_trtllm_gen_multi_ctas_kv_counter_bytes(max_reqs, num_heads, get_device_sm_count(device))
     buf = _COUNTER.get(device)
     if buf is None or buf.numel() < nbytes:
         buf = torch.zeros(nbytes, dtype=torch.uint8, device=device)
@@ -165,15 +154,11 @@ def fold_plan(k: int, heads: int, need_lse: bool, cake_ok: bool) -> tuple[int, s
     `k` with `f * heads <= 128` (k=4 at 64 heads: pairs, half the KV reads)."""
     if not need_lse:
         return k, "cake" if cake_ok else "auto"
-    f = max(
-        d for d in range(1, k + 1) if k % d == 0 and d * heads <= CUTE_DSL_MAX_HEADS
-    )
+    f = max(d for d in range(1, k + 1) if k % d == 0 and d * heads <= CUTE_DSL_MAX_HEADS)
     return f, "cute-dsl"
 
 
-def cake_supported(
-    q: torch.Tensor, kv_cache: torch.Tensor, kv_lora_rank: int, rope: int
-) -> bool:
+def cake_supported(q: torch.Tensor, kv_cache: torch.Tensor, kv_lora_rank: int, rope: int) -> bool:
     """CAKE's Kimi K3 MLA kernel: SM100 family, FP8 query and cache, page 64,
     kv_lora_rank 512 / rope 64."""
     from sonar.platforms import current_platform
@@ -221,9 +206,7 @@ _SMS: dict[torch.device, int] = {}
 def _sm_count(device: torch.device) -> int:
     sms = _SMS.get(device)
     if sms is None:
-        sms = _SMS[device] = torch.cuda.get_device_properties(
-            device
-        ).multi_processor_count
+        sms = _SMS[device] = torch.cuda.get_device_properties(device).multi_processor_count
     return sms
 
 
@@ -292,9 +275,7 @@ def _row_copy(src, dst, target, bound, gather):
     words = s.shape[1]
     block = 4096
     grid = (target.shape[0], -(-words // block))
-    _row_copy_kernel()[grid](
-        s, d, target, bound, words, s.stride(0), d.stride(0), gather, block
-    )
+    _row_copy_kernel()[grid](s, d, target, bound, words, s.stride(0), d.stride(0), gather, block)
 
 
 @functools.cache
@@ -328,9 +309,7 @@ def _plan_kernel():
     return plan
 
 
-def _balanced_tables(
-    cache: dict | None, bt, sl, tot, split_rows, pairs, move_num=MOVE[0]
-):
+def _balanced_tables(cache: dict | None, bt, sl, tot, split_rows, pairs, move_num=MOVE[0]):
     """Which rows the split tiers take, cached per batch like `_group_tables`
     (every draft layer of a step sees the same lengths): of the `split_rows`
     longest (longest first), those longer than `move_num / MOVE[1]` of a pair's
@@ -395,9 +374,7 @@ def cake_balance(
         sm_count=_sm_count(device),
     )
     split = 1 if plan.n_full_items > 0 else plan.num_split
-    if split > BALANCE_SPLIT or plan.m_tiles * rows > BALANCE_WAVES * (
-        _sm_count(device) // 2
-    ):
+    if split > BALANCE_SPLIT or plan.m_tiles * rows > BALANCE_WAVES * (_sm_count(device) // 2):
         return (), MOVE[0]
     tiers: list[int] = []
     for size in TIERS:
@@ -463,17 +440,9 @@ def balanced_decode(
     ]
     ws = _TIER_WORKSPACE.get(device)
     if ws is None or ws.numel() < sum(sizes):
-        ws = _TIER_WORKSPACE[device] = torch.empty(
-            sum(sizes), dtype=torch.int8, device=device
-        )
-    out = torch.empty(
-        (rows, q_len, heads, kv_lora_rank), dtype=torch.bfloat16, device=device
-    )
-    lse = (
-        torch.empty((rows, heads), dtype=torch.float32, device=device)
-        if need_lse
-        else None
-    )
+        ws = _TIER_WORKSPACE[device] = torch.empty(sum(sizes), dtype=torch.int8, device=device)
+    out = torch.empty((rows, q_len, heads, kv_lora_rank), dtype=torch.bfloat16, device=device)
+    lse = torch.empty((rows, heads), dtype=torch.float32, device=device) if need_lse else None
     q = query.new_empty((split_rows, *query.shape[1:]))
     out_s = out.new_empty((split_rows, *out.shape[1:]))
     lse_s = None if lse is None else lse.new_empty((split_rows, heads))
@@ -488,9 +457,7 @@ def balanced_decode(
     first = streams[0]
     first.wait_stream(main)
     with torch.cuda.stream(first):
-        trtllm_batch_decode_with_kv_cache_mla(
-            **dict(common, seq_lens=rest, out=out, **lse_args(lse))
-        )
+        trtllm_batch_decode_with_kv_cache_mla(**dict(common, seq_lens=rest, out=out, **lse_args(lse)))
     # The moved rows' queries (the others' tier rows are empty).
     _row_copy(query, q, dst, rows, gather=True)
     # The tiers, from the coarsest split to the finest (lower priority each).
@@ -600,9 +567,7 @@ def folded_decode(
     else:
         groups, q_len, row_heads = k // fold, 1, fold * heads
         query = q.reshape(num_reqs * groups, 1, row_heads, dim)
-    bt, sl, tot = _group_tables(
-        table_cache, block_table, seq_lens, dcp_tot_seq_lens, num_reqs, groups
-    )
+    bt, sl, tot = _group_tables(table_cache, block_table, seq_lens, dcp_tot_seq_lens, num_reqs, groups)
     common: dict[str, Any] = dict(
         query=query,
         kv_cache=kv_cache.unsqueeze(1),
@@ -633,9 +598,7 @@ def folded_decode(
     if planned == "cute-dsl" and return_lse:
         tiers = balanced_tiers(q.device, num_reqs * groups)
     elif planned == "cake":
-        tiers, move_num = cake_balance(
-            q.device, num_reqs * groups, q_len, row_heads, max_seq_len
-        )
+        tiers, move_num = cake_balance(q.device, num_reqs * groups, q_len, row_heads, max_seq_len)
     else:
         tiers = ()
     out = None
@@ -723,9 +686,7 @@ def draft_forward_mqa(
             impl.bmm2_scale *= layer._k_scale_float
     return_lse = impl.need_to_return_lse_for_decode
     decode = attn_metadata.decode
-    cake = not return_lse and cake_supported(
-        q, kv_cache, impl.kv_lora_rank, impl.qk_rope_head_dim
-    )
+    cake = not return_lse and cake_supported(q, kv_cache, impl.kv_lora_rank, impl.qk_rope_head_dim)
     if causal and not (cake and k * q.shape[1] > CAKE_CAUSAL_MIN_HEADS):
         return causal_folded_decode(
             q,
@@ -753,9 +714,7 @@ def draft_forward_mqa(
         qk_rope_head_dim=impl.qk_rope_head_dim,
         bmm1_scale=impl.bmm1_scale,
         bmm2_scale=impl.bmm2_scale,
-        workspace=_cake_workspace(q.device)
-        if cake
-        else _get_workspace_buffer(return_lse),
+        workspace=_cake_workspace(q.device) if cake else _get_workspace_buffer(return_lse),
         return_lse=return_lse,
         dcp_world_size=impl.dcp_world_size,
         dcp_rank=impl.dcp_rank,
@@ -973,9 +932,7 @@ class DraftDcp:
         from .comm import Q_SENT, compile_gather, gather_ctas
 
         qkv = attn.fused_qkv_a_proj(hidden)[0]
-        q_c, kv_c, k_pe = qkv.split(
-            [attn.q_lora_rank, attn.kv_lora_rank, attn.qk_rope_head_dim], dim=-1
-        )
+        q_c, kv_c, k_pe = qkv.split([attn.q_lora_rank, attn.kv_lora_rank, attn.qk_rope_head_dim], dim=-1)
         q_c, kv_c_normed = fused_q_kv_rmsnorm(
             q_c,
             kv_c,
@@ -985,9 +942,7 @@ class DraftDcp:
         )
         q = attn.q_b_proj(q_c)[0].view(-1, attn.num_local_heads, attn.qk_head_dim)
         rows, H = hidden.shape[0], attn.num_local_heads
-        attn_out = torch.empty(
-            (rows, H * attn.v_head_dim), dtype=hidden.dtype, device=hidden.device
-        )
+        attn_out = torch.empty((rows, H * attn.v_head_dim), dtype=hidden.dtype, device=hidden.device)
         slot_mapping = context.slot_mapping[attn.layer_name]
         cos_sin = None if attn.rotary_emb is None else attn.rotary_emb.cos_sin_cache
         rope_positions = None if attn.rotary_emb is None else positions[:n]
@@ -1006,15 +961,11 @@ class DraftDcp:
         box = self.box
         mailbox = box.q[parity]
         words = H * 576 // 4
-        gather = compile_gather(
-            self.size, words, self.cap, Q_SENT, False, False, self.device
-        )
+        gather = compile_gather(self.size, words, self.cap, Q_SENT, False, False, self.device)
         mc = box.q_mc + parity * mailbox.numel()
         flat = mailbox.view(torch.int32).view(self.cap, -1)
         shard = mqa_q.contiguous().view(torch.uint8).view(n, -1).view(torch.int32)
-        gather(
-            shard, flat[:n], flat, mc, self.rank, gather_ctas(n, words * self.size // 4)
-        )
+        gather(shard, flat[:n], flat, mc, self.rank, gather_ctas(n, words * self.size // 4))
         query = mailbox[:n].view(torch.float8_e4m3fn)
         impl, decode = attn.impl, metadata.decode
         bmm1, bmm2 = _scales(impl, attn)
@@ -1045,9 +996,7 @@ class DraftDcp:
         elif causal:
             # The context keys (global < L) folded, then this rank's block keys.
             ctx_tot = (decode.dcp_tot_seq_lens[:reqs] - k).to(torch.int32)
-            ctx_local = torch.clamp(
-                (ctx_tot - self.rank + self.size - 1) // self.size, min=0
-            ).to(torch.int32)
+            ctx_local = torch.clamp((ctx_tot - self.rank + self.size - 1) // self.size, min=0).to(torch.int32)
             o, lse = folded_decode(
                 query,
                 kv_cache,
@@ -1302,9 +1251,7 @@ def _causal_block_merge(
     tl.store(out_ptr + ob, res.to(out_ptr.dtype.element_ty), mask=hm[:, None])
 
 
-def dcp_causal_block_merge(
-    q, kv_cache, block_table, ctx_tot, o, lse, k, world, rank, scale1, scale2
-):
+def dcp_causal_block_merge(q, kv_cache, block_table, ctx_tot, o, lse, k, world, rank, scale1, scale2):
     """Add this rank's share of a causal block's keys (global L + i, i < k; rank
     (L + i) % world holds it at local position (L + i) // world) to the folded
     context partial (`o`, `lse`: natural log) of every gathered head; returns the
@@ -1395,9 +1342,7 @@ def _dcp_causal_block_merge(
         pg = tl.load(bt_ptr + r * bt_stride + local // PAGE, mask=mine, other=0)
         kb = kv_ptr + pg.to(tl.int64) * page_stride + (local % PAGE) * D
         kv_l = tl.load(kb + dl, mask=(dl < LORA) & mine, other=0.0).to(tl.float32)
-        kv_r = tl.load(kb + LORA + dr, mask=(dr < ROPE) & mine, other=0.0).to(
-            tl.float32
-        )
+        kv_r = tl.load(kb + LORA + dr, mask=(dr < ROPE) & mine, other=0.0).to(tl.float32)
         s = (tl.sum(q_l * kv_l[None, :], 1) + tl.sum(q_r * kv_r[None, :], 1)) * scale1
         s = tl.where((i <= j) & mine, s, float("-inf"))
         m_new = tl.maximum(m_run, s)

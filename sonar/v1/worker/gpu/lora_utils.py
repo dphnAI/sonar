@@ -48,9 +48,7 @@ def get_num_active_loras_for_dispatch(
     """
     if lora_config and not dummy_run:
         num_active_loras = len(lora_state.get_activate_loras(req_ids))
-        if num_active_loras and any(
-            req_id not in lora_state.lora_requests for req_id in req_ids
-        ):
+        if num_active_loras and any(req_id not in lora_state.lora_requests for req_id in req_ids):
             num_active_loras += 1
         return num_active_loras
     if dummy_run and lora_config:

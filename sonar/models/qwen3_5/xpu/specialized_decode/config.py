@@ -17,11 +17,7 @@ def agree(reasons: list[str]) -> None:
     group = get_tp_group()
     failures: list[list[str] | None] = [None] * group.world_size
     dist.all_gather_object(failures, reasons, group=group.cpu_group)
-    missing = [
-        f"TP rank {rank}: {reason}"
-        for rank, errors in enumerate(failures)
-        for reason in errors or ()
-    ]
+    missing = [f"TP rank {rank}: {reason}" for rank, errors in enumerate(failures) for reason in errors or ()]
     if missing:
         raise ValueError(
             "Qwen3.5 decode_backend=latency_specialized is unsupported:\n"
@@ -55,10 +51,7 @@ def validate_deployment(config: SonarConfig) -> None:
                 )
             )
             != (2048, 512, 512, 256, 8),
-            (
-                "requires validated MoE dimensions "
-                "(H=2048, I=512, shared_I=512, E=256, top_k=8)"
-            ),
+            ("requires validated MoE dimensions (H=2048, I=512, shared_I=512, E=256, top_k=8)"),
         ),
         (
             getattr(text, "num_hidden_layers", None) != 40,
@@ -88,8 +81,7 @@ def validate_deployment(config: SonarConfig) -> None:
             "requires fp8_per_tensor quantization",
         ),
         (
-            model.multimodal_config is not None
-            and not model.multimodal_config.language_model_only,
+            model.multimodal_config is not None and not model.multimodal_config.language_model_only,
             "multimodal inputs are unqualified",
         ),
         (config.lora_config is not None, "LoRA is unqualified"),
@@ -144,10 +136,6 @@ def validate_deployment(config: SonarConfig) -> None:
         except ImportError:
             reasons.append("the optional shared-expert fused provider is unavailable")
         else:
-            if not supports(
-                torch.float16, torch.float8_e4m3fn, 8, 2048, 256, device=device
-            ):
-                reasons.append(
-                    "the installed fused provider does not support this device"
-                )
+            if not supports(torch.float16, torch.float8_e4m3fn, 8, 2048, 256, device=device):
+                reasons.append("the installed fused provider does not support this device")
     agree(reasons)

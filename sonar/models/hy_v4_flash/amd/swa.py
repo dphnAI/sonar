@@ -100,9 +100,7 @@ class FlashSparseMetadataBuilder(ROCMAiterMLASparseMetadataBuilder):
             assert (self.group_budget + 1) * self.ratio <= self.topk_tokens
 
     def build(self, common_prefix_len, common_attn_metadata, fast_build=False):
-        metadata = super().build(
-            common_prefix_len, common_attn_metadata, fast_build=fast_build
-        )
+        metadata = super().build(common_prefix_len, common_attn_metadata, fast_build=fast_build)
         cm = common_attn_metadata
         num_reqs = metadata.num_reqs
         num_tokens = int(cm.query_start_loc_cpu[num_reqs].item())
@@ -164,9 +162,7 @@ class FlashWindowIndexer(nn.Module):
             raise ValueError("SWA index width must cover its causal window")
         rows = topk_indices_buffer.shape[0]
         # Reuse the shared scratch storage with a packed, window-sized stride.
-        self.topk_indices_buffer = topk_indices_buffer.view(-1)[: rows * width].view(
-            rows, width
-        )
+        self.topk_indices_buffer = topk_indices_buffer.view(-1)[: rows * width].view(rows, width)
 
     def forward(self, hidden_states, q_c, positions, rope=None):
         output = self.topk_indices_buffer[: hidden_states.shape[0]]
@@ -185,7 +181,5 @@ class FlashWindowIndexer(nn.Module):
         logical = meta.seq_lens[requests] - (starts[requests + 1] - starts[requests])
         logical = logical + rows - starts[requests]
         live = (rows < meta.num_actual_tokens) & (rows < starts[-1])
-        output.copy_(
-            window_indices(torch.where(live, logical, -1), self.window, output.shape[1])
-        )
+        output.copy_(window_indices(torch.where(live, logical, -1), self.window, output.shape[1]))
         return output

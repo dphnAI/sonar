@@ -11,9 +11,6 @@ import pytest
 import torch
 
 import sonar.v1.core.kv_cache_utils as kv_cache_utils
-from tests.v1.core.utils import create_scheduler as create_async_scheduler
-from tests.v1.core.utils import create_scheduler as create_spec_scheduler
-from tests.v1.core.utils import new_kv_cache_group
 from sonar.config import DeviceConfig, SonarConfig
 from sonar.multimodal.inputs import (
     MultiModalFeatureSpec,
@@ -36,6 +33,9 @@ from sonar.v1.kv_cache_interface import (
 from sonar.v1.outputs import DraftTokenIds, LogprobsLists, ModelRunnerOutput
 from sonar.v1.request import Request, RequestStatus, StreamingUpdate
 from sonar.v1.structured_output import StructuredOutputManager
+from tests.v1.core.utils import create_scheduler as create_async_scheduler
+from tests.v1.core.utils import create_scheduler as create_spec_scheduler
+from tests.v1.core.utils import new_kv_cache_group
 
 STOP_TOKEN = 128001
 
@@ -87,9 +87,7 @@ def create_scheduler(max_model_len: int = 1024) -> Scheduler:
         kv_cache_groups=[
             new_kv_cache_group(
                 ["layer"],
-                AttentionSpec(
-                    block_size=16, num_kv_heads=1, head_size=1, dtype=torch.float32
-                ),
+                AttentionSpec(block_size=16, num_kv_heads=1, head_size=1, dtype=torch.float32),
             )
         ],
     )
@@ -144,13 +142,10 @@ class TestStreamingScheduler(unittest.TestCase):
                 assert output.new_token_ids == [STOP_TOKEN]
                 assert output.finish_reason == FinishReason.STOP
                 assert client_outputs.packed_logprobs is not None, (
-                    "The finishing chunk requested logprobs; the continuation's "
-                    "settings must not suppress them"
+                    "The finishing chunk requested logprobs; the continuation's settings must not suppress them"
                 )
                 new_logprobs = client_outputs.packed_logprobs.slice_request(0)
-                np.testing.assert_array_equal(
-                    new_logprobs.logprob_token_ids, logprobs.logprob_token_ids
-                )
+                np.testing.assert_array_equal(new_logprobs.logprob_token_ids, logprobs.logprob_token_ids)
                 np.testing.assert_array_equal(new_logprobs.logprobs, logprobs.logprobs)
                 np.testing.assert_array_equal(
                     new_logprobs.sampled_token_ranks,
@@ -361,12 +356,8 @@ class TestStreamingScheduler(unittest.TestCase):
         session.streaming_queue = deque(
             [
                 # (6 - 1) + 3 = 8 tokens leaves no room to sample: dropped.
-                StreamingUpdate.from_request(
-                    DummyRequest("session", prompt_token_ids=[7, 8, 9])
-                ),
-                StreamingUpdate.from_request(
-                    DummyRequest("session", prompt_token_ids=[7, 8])
-                ),
+                StreamingUpdate.from_request(DummyRequest("session", prompt_token_ids=[7, 8, 9])),
+                StreamingUpdate.from_request(DummyRequest("session", prompt_token_ids=[7, 8])),
             ]
         )
         scheduler.requests[session.request_id] = session
@@ -784,9 +775,7 @@ def test_overflow_update_is_dropped_and_session_resumes():
         return ecos[session.client_index].outputs
 
     step([10])
-    scheduler.add_request(
-        DummyRequest("session", prompt_token_ids=[20, 21, 22, 23, 24])
-    )
+    scheduler.add_request(DummyRequest("session", prompt_token_ids=[20, 21, 22, 23, 24]))
     step([STOP_TOKEN])
     step([11])
     step([12])

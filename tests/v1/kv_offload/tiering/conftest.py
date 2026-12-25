@@ -10,12 +10,6 @@ from unittest.mock import MagicMock
 import pytest
 import torch
 
-from tests.v1.kv_connector.unit.offloading_connector.test_config import (
-    _make_sonar_config,
-)
-from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
-from tests.v1.kv_connector.unit.utils import as_single_stage
-from tests.v1.kv_offload.conftest import positions_for
 from sonar.distributed.kv_transfer.kv_connector.v1.offloading.config import (
     build_offloading_config,
 )
@@ -34,6 +28,12 @@ from sonar.v1.kv_offload.tiering.manager import (
     TieringOffloadingManager,
 )
 from sonar.v1.kv_offload.tiering.spec import TieringOffloadingSpec
+from tests.v1.kv_connector.unit.offloading_connector.test_config import (
+    _make_sonar_config,
+)
+from tests.v1.kv_connector.unit.offloading_connector.utils import make_kv_cache_group
+from tests.v1.kv_connector.unit.utils import as_single_stage
+from tests.v1.kv_offload.conftest import positions_for
 
 
 @pytest.fixture

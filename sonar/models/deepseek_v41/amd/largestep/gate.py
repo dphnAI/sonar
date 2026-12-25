@@ -35,9 +35,7 @@ def build(layer):
 
     cus = current_platform.num_compute_units(torch.accelerator.current_device_index())
     if cus != BLOCKS:
-        logger.info_once(
-            "DSv4.1 gfx942 large-step MoE off: %d CUs, built for %d", cus, BLOCKS
-        )
+        logger.info_once("DSv4.1 gfx942 large-step MoE off: %d CUs, built for %d", cus, BLOCKS)
         return None
     # The quantization kernels read the activations as bf16 bits.
     if layer.attn_norm.weight.dtype != torch.bfloat16:

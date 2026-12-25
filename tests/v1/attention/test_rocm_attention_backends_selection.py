@@ -8,7 +8,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 
-from tests.config_utils import create_test_sonar_config
 from sonar.config.attention import AttentionConfig
 from sonar.config.parallel import ParallelConfig
 from sonar.platforms import current_platform
@@ -16,6 +15,7 @@ from sonar.v1.attention.backend import CommonAttentionMetadata
 from sonar.v1.attention.backends.registry import AttentionBackendEnum
 from sonar.v1.attention.selector import AttentionSelectorConfig
 from sonar.v1.kv_cache_interface import AttentionSpec
+from tests.config_utils import create_test_sonar_config
 
 # ROCm-specific attention backend selection tests
 pytestmark = pytest.mark.skipif(not current_platform.is_rocm(), reason="ROCm-specific tests")

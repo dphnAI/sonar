@@ -79,9 +79,7 @@ def _indexer_q_kernel(
     q_base = q_ptr + token * q_s0 + heads[:, None] * q_s1
     out_base = q_fp8_ptr + token * q_fp8_s0 + heads[:, None] * q_fp8_s1
     out_dtype = q_fp8_ptr.dtype.element_ty
-    scale = _ssmax_scale(
-        log_pos_ptr, s_ptr, b_ptr, token + heads * 0, heads, head_mask
-    )[:, None]
+    scale = _ssmax_scale(log_pos_ptr, s_ptr, b_ptr, token + heads * 0, heads, head_mask)[:, None]
 
     if apply_rope:
         offs = tl.arange(0, rope_block)
@@ -115,9 +113,7 @@ def _indexer_q_kernel(
             tl.max(tl.abs(q_nope), axis=1),
         )
         # Same scale formula as fused_indexer_q_rope_quant.
-        q_scale = tl.math.exp2(
-            tl.ceil(tl.log2(tl.maximum(amax, 1e-10) * (1.0 / fp8_max)))
-        )
+        q_scale = tl.math.exp2(tl.ceil(tl.log2(tl.maximum(amax, 1e-10) * (1.0 / fp8_max))))
         inv = q_scale[:, None]
         tl.store(
             out_base + x0_offs,
@@ -141,18 +137,14 @@ def _indexer_q_kernel(
         x = _round_bf16(x * scale)
         amax = tl.max(tl.abs(x), axis=1)
         # Same scale formula as the per_token_group_fp8_quant CUDA op.
-        q_scale = tl.math.exp2(
-            tl.ceil(tl.log2(tl.maximum(tl.div_rn(amax, fp8_max), 1e-10)))
-        )
+        q_scale = tl.math.exp2(tl.ceil(tl.log2(tl.maximum(tl.div_rn(amax, fp8_max), 1e-10))))
         tl.store(
             out_base + offs,
             tl.clamp(x / q_scale[:, None], fp8_min, fp8_max).to(out_dtype),
             mask=mask,
         )
 
-    weight = tl.load(
-        weights_ptr + token * weights_s0 + heads * weights_s1, mask=head_mask
-    )
+    weight = tl.load(weights_ptr + token * weights_s0 + heads * weights_s1, mask=head_mask)
     tl.store(
         weights_out_ptr + token * weights_out_s0 + heads * weights_out_s1,
         weight.to(tl.float32) * q_scale * softmax_scale * head_scale,
@@ -292,9 +284,7 @@ def _indexer_k_kernel(
         in_rope = offs < 2 * half_rope_dim
         if is_neox:
             cos_idx = offs % half_rope_dim
-            partner = tl.where(
-                offs < half_rope_dim, offs + half_rope_dim, offs - half_rope_dim
-            )
+            partner = tl.where(offs < half_rope_dim, offs + half_rope_dim, offs - half_rope_dim)
             sign = tl.where(offs < half_rope_dim, -1.0, 1.0)
         else:
             cos_idx = offs // 2
@@ -304,12 +294,8 @@ def _indexer_k_kernel(
         pos = tl.load(positions_ptr + token)
         cache_row = cos_sin_cache_ptr + pos * cache_stride
         cos = tl.load(cache_row + cos_idx, mask=in_rope, other=1.0).to(tl.float32)
-        sin = tl.load(cache_row + half_rope_dim + cos_idx, mask=in_rope, other=0.0).to(
-            tl.float32
-        )
-        xp = tl.load(k_ptr + token * k_stride + partner, mask=mask, other=0.0).to(
-            tl.float32
-        )
+        sin = tl.load(cache_row + half_rope_dim + cos_idx, mask=in_rope, other=0.0).to(tl.float32)
+        xp = tl.load(k_ptr + token * k_stride + partner, mask=mask, other=0.0).to(tl.float32)
         wp = tl.load(w_ptr + partner, mask=mask).to(tl.float32)
         bp = tl.load(b_ptr + partner, mask=mask).to(tl.float32)
         normed_p = _round_bf16((xp - mean) * rstd * wp + bp)
@@ -439,9 +425,7 @@ def fused_indexer_k_norm_rope(
     `cos_sin_cache` is None).
     """
     out = torch.empty_like(k, memory_format=torch.contiguous_format)
-    _launch_indexer_k(
-        positions, k, weight, bias, eps, cos_sin_cache, is_neox, out, None, None
-    )
+    _launch_indexer_k(positions, k, weight, bias, eps, cos_sin_cache, is_neox, out, None, None)
     return out
 
 

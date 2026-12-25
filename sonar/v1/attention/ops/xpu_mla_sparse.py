@@ -228,8 +228,7 @@ def triton_bf16_mla_sparse_interface(
             raise TypeError(f"attn_sink must be float32, got {attn_sink.dtype}")
         if attn_sink.dim() != 1 or attn_sink.shape[0] < num_heads_q:
             raise ValueError(
-                f"attn_sink must be 1-D with at least {num_heads_q} entries, "
-                f"got shape {tuple(attn_sink.shape)}"
+                f"attn_sink must be 1-D with at least {num_heads_q} entries, got shape {tuple(attn_sink.shape)}"
             )
         if attn_sink.device != q.device or not attn_sink.is_contiguous():
             raise ValueError("attn_sink must be contiguous and on q's device")

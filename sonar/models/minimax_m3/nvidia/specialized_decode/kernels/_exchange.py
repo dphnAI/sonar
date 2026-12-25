@@ -48,9 +48,7 @@ HIDDEN = 6144
 K_EMPTY = -0x80000000  # int32 0x80000000: two bf16 -0.0 halves
 BUCKETS = (8, 16)  # row buckets: up to 8 rows, and up to 16
 CLUSTER = 4  # exact-mode column slices per row
-PUSH_PARAMS_FMT = (
-    f"<{MAX_PEERS}qq5i"  # peers[16], flags, rank, world, maxt, cluster, ndst
-)
+PUSH_PARAMS_FMT = f"<{MAX_PEERS}qq5i"  # peers[16], flags, rank, world, maxt, cluster, ndst
 PUSH_PARAMS_BYTES = 160  # the packed PushParams struct with 8-byte tail padding
 MULTICAST_MIN_WORLD = 5  # multicast from TP8 up ...
 MULTICAST_MIN_MAXT = 16  # ... or for buckets above 8 rows
@@ -99,9 +97,7 @@ class PushWorkspace:
         """The `ndst` addresses a producer stores each chunk to."""
         if self.multicast:
             if not self.exch.mc_ptr:
-                raise ValueError(
-                    f"{self.exch.name}: multicast without a multicast address"
-                )
+                raise ValueError(f"{self.exch.name}: multicast without a multicast address")
             return [int(self.exch.mc_ptr)]
         return [int(p) for p in self.exch.peer_ptrs]
 
@@ -122,9 +118,7 @@ class PushWorkspace:
     def params_tensor(self):
         import torch
 
-        return torch.frombuffer(
-            bytearray(self.params_bytes()), dtype=torch.uint8
-        ).clone()
+        return torch.frombuffer(bytearray(self.params_bytes()), dtype=torch.uint8).clone()
 
     def reset(self) -> None:
         """Re-arm (never during graph capture): every slot empty, parity 0."""
@@ -153,28 +147,21 @@ def push_workspace(
     cache = transport.__dict__.setdefault("_push_ws", {})
     key = (tag, maxt)
     if key not in cache:
-        exch = transport.alloc(
-            f"{tag}.exch{maxt}", 4 * exchange_words(transport.world, maxt)
-        )
+        exch = transport.alloc(f"{tag}.exch{maxt}", 4 * exchange_words(transport.world, maxt))
         if multicast is None:
             multicast = multicast_policy(transport.world, maxt, bool(exch.mc_ptr))
         if multicast and not exch.mc_ptr:
             raise ValueError(
-                f"{tag}: multicast push requested, the {transport.kind} transport has "
-                "no multicast address"
+                f"{tag}: multicast push requested, the {transport.kind} transport has no multicast address"
             )
         ws = None
         # local; every rank then agrees (a collective), so none waits on a failed one
         try:
-            flags = torch.zeros(
-                maxt * CLUSTER, dtype=torch.int32, device=exch.local.device
-            )
+            flags = torch.zeros(maxt * CLUSTER, dtype=torch.int32, device=exch.local.device)
             ws = PushWorkspace(maxt, exch, flags, bool(multicast))
             ws.reset()
         except Exception:
-            logger.exception(
-                "%s exchange: setup failed on rank %d", tag, transport.rank
-            )
+            logger.exception("%s exchange: setup failed on rank %d", tag, transport.rank)
         transport.agree(ws is not None, f"{tag} exchange setup")
         cache[key] = ws
     return cache[key]

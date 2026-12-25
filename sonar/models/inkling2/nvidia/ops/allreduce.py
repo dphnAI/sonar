@@ -66,9 +66,7 @@ class Inkling2AllReduceWorkspace:
     """Multicast Lamport buffers and generation flags of the fused kernel."""
 
     @classmethod
-    def create(
-        cls, group: dist.ProcessGroup, hidden_size: int
-    ) -> "Inkling2AllReduceWorkspace | None":
+    def create(cls, group: dist.ProcessGroup, hidden_size: int) -> "Inkling2AllReduceWorkspace | None":
         if (
             group.size() not in (2, 4, 8)
             or hidden_size not in _HIDDEN_SIZES

@@ -4,11 +4,11 @@
 import pytest
 import torch
 
-from tests.v1.attention.utils import BatchSpec, create_common_attn_metadata
 from sonar.v1.attention.backends.utils import (
     split_decodes_and_prefills,
     split_decodes_prefills_and_extends,
 )
+from tests.v1.attention.utils import BatchSpec, create_common_attn_metadata
 
 
 def apply_split_decodes_and_prefills(
@@ -204,10 +204,5 @@ def _split_three_way(seq_lens, query_lens, decode_threshold, max_query_len=None)
         ),
     ],
 )
-def test_split_decodes_prefills_and_extends(
-    seq_lens, query_lens, decode_threshold, max_query_len, expected
-):
-    assert (
-        _split_three_way(seq_lens, query_lens, decode_threshold, max_query_len)
-        == expected
-    )
+def test_split_decodes_prefills_and_extends(seq_lens, query_lens, decode_threshold, max_query_len, expected):
+    assert _split_three_way(seq_lens, query_lens, decode_threshold, max_query_len) == expected

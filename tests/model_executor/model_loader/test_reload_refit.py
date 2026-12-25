@@ -36,8 +36,6 @@ from safetensors import safe_open
 from safetensors.torch import save_file
 from transformers import PreTrainedConfig
 
-from tests.models.utils import check_logprobs_close
-from tests.utils import wait_for_gpu_memory_to_clear
 from sonar import SamplingParams
 from sonar.config import set_current_sonar_config
 from sonar.engine.arg_utils import AsyncEngineArgs
@@ -51,6 +49,8 @@ from sonar.model_executor.model_loader.weight_utils import (
 from sonar.platforms import current_platform
 from sonar.transformers_utils.repo_utils import hf_api
 from sonar.v1.engine.async_llm import AsyncLLM
+from tests.models.utils import check_logprobs_close
+from tests.utils import wait_for_gpu_memory_to_clear
 
 BATCH_SIZE = 16  # tensors per `load_weights` call, as one transfer chunk
 MAX_DEPTH = 8  # attribute hops from a registered module
@@ -116,8 +116,7 @@ def _model_state(model: torch.nn.Module) -> tuple[dict[str, object], int]:
             and not isinstance(obj, PreTrainedConfig)
             and (
                 # modules outside the tree, e.g. experts held by a MoE kernel
-                isinstance(obj, torch.nn.Module)
-                or not type(obj).__module__.startswith(NOT_WALKED)
+                isinstance(obj, torch.nn.Module) or not type(obj).__module__.startswith(NOT_WALKED)
             )
         ):
             children = ((f"{path}.{k}", v) for k, v in vars(obj).items())
@@ -147,26 +146,16 @@ def _inspect(worker, keep_storages: bool = False) -> tuple[dict, dict, bool]:
     tensors = {n: t for n, t in state.items() if isinstance(t, torch.Tensor)}
     if keep_storages:
         # a tensor freed and reallocated would otherwise get its block back
-        worker._refit_storages = [
-            t.untyped_storage() for t in tensors.values() if t.is_cuda
-        ]
-    digests = {
-        n: _digest(v) for n, v in state.items() if not any(s in n for s in NOT_COMPARED)
-    }
-    ptrs = {
-        n: (t.data_ptr(), t.stride(), t.storage_offset())
-        for n, t in tensors.items()
-        if t.is_cuda
-    }
+        worker._refit_storages = [t.untyped_storage() for t in tensors.values() if t.is_cuda]
+    digests = {n: _digest(v) for n, v in state.items() if not any(s in n for s in NOT_COMPARED)}
+    ptrs = {n: (t.data_ptr(), t.stride(), t.storage_offset()) for n, t in tensors.items() if t.is_cuda}
     off_registry = list(state)[registered:]
     return digests, ptrs, any(n in tensors and n in digests for n in off_registry)
 
 
 def _safetensors(folder: str) -> list[str]:
     files = sorted(glob.glob(os.path.join(folder, "*.safetensors")))
-    return filter_duplicate_safetensors_files(
-        files, folder, "model.safetensors.index.json"
-    )
+    return filter_duplicate_safetensors_files(files, folder, "model.safetensors.index.json")
 
 
 def _active_blocks() -> set[tuple[int, int]]:
@@ -185,11 +174,7 @@ def _stream_reload(worker, folder: str) -> dict:
     parameter (embeddings aren't)."""
     weights = safetensors_weights_iterator(_safetensors(folder), use_tqdm_on_load=False)
     model = worker.model_runner.get_model()
-    largest_param = max(
-        p.nbytes
-        for n, p in model.named_parameters()
-        if "embed" not in n and "lm_head" not in n
-    )
+    largest_param = max(p.nbytes for n, p in model.named_parameters() if "embed" not in n and "lm_head" not in n)
     largest_batch = 0
     gc.collect()
     torch.accelerator.synchronize()
@@ -200,9 +185,7 @@ def _stream_reload(worker, folder: str) -> dict:
     worker.start_weight_update()
     mode = "direct" if direct_reload_active(model) else "layerwise"
     with set_current_sonar_config(worker.sonar_config):
-        while batch := [
-            (n, t.to(worker.device)) for n, t in itertools.islice(weights, BATCH_SIZE)
-        ]:
+        while batch := [(n, t.to(worker.device)) for n, t in itertools.islice(weights, BATCH_SIZE)]:
             largest_batch = max(largest_batch, sum(t.nbytes for _, t in batch))
             # one call per transfer chunk, so no call sees the whole checkpoint
             model.load_weights(iter(batch))
@@ -225,9 +208,7 @@ def _stream_reload(worker, folder: str) -> dict:
 def _diff(before: dict, after: dict) -> dict:
     """Entries that differ, as (before, after); None where one side lacks it."""
     return {
-        k: (before.get(k), after.get(k))
-        for k in sorted(before.keys() | after.keys())
-        if before.get(k) != after.get(k)
+        k: (before.get(k), after.get(k)) for k in sorted(before.keys() | after.keys()) if before.get(k) != after.get(k)
     }
 
 
@@ -274,9 +255,7 @@ def _derive_b(folder: str, out: Path) -> list[str]:
             a = {n: f.get_tensor(n) for n in f.keys()}  # noqa: SIM118
             metadata = f.metadata()
         b = {n: _perturb(t, offsets) for n, t in a.items()}
-        unchanged += [
-            n for n, t in a.items() if _counts(t) and torch.equal(_raw(t), _raw(b[n]))
-        ]
+        unchanged += [n for n, t in a.items() if _counts(t) and torch.equal(_raw(t), _raw(b[n]))]
         save_file(b, out / os.path.basename(path), metadata=metadata)
     return unchanged
 
@@ -285,9 +264,7 @@ def _unchanged(folder_a: str, folder_b: str) -> list[str]:
     """Checkpoint tensors equal in A and B, for a case that names B."""
     unchanged = []
     with ExitStack() as stack:
-        files_b = [
-            stack.enter_context(safe_open(p, "pt")) for p in _safetensors(folder_b)
-        ]
+        files_b = [stack.enter_context(safe_open(p, "pt")) for p in _safetensors(folder_b)]
         index_b = {n: f for f in files_b for n in f.keys()}  # noqa: SIM118
         for path in _safetensors(folder_a):
             with safe_open(path, "pt") as f:
@@ -331,18 +308,14 @@ async def _engine(model: str, case: "RefitCase", mode: str, monkeypatch):
         yield engine
     finally:
         engine.shutdown()
-        wait_for_gpu_memory_to_clear(
-            devices=list(range(case.num_gpus)), threshold_ratio=0.1
-        )
+        wait_for_gpu_memory_to_clear(devices=list(range(case.num_gpus)), threshold_ratio=0.1)
 
 
 async def _rpc(engine: AsyncLLM, fn, *args) -> list:
     """Run `fn(worker, *args)` on every worker of every DP engine; one result
     per rank."""
     per_engine = await asyncio.wait_for(
-        engine.engine_core.call_utility_all_async(
-            "collective_rpc", fn, None, args, None
-        ),
+        engine.engine_core.call_utility_all_async("collective_rpc", fn, None, args, None),
         TIMEOUT_S,
     )
     return [result for results in per_engine for result in results]
@@ -436,9 +409,7 @@ REFIT_CASES = [
     # one GPU
     RefitCase("qwen3", "bf16", "Qwen/Qwen3-0.6B", marks=NIGHTLY),
     RefitCase("qwen3", "fp8-block", "inference-optimization/Qwen3-0.6B-FP8_BLOCK"),
-    RefitCase(
-        "qwen3", "w4a16", "inference-optimization/Qwen3-0.6B-W4A16-G128", marks=NIGHTLY
-    ),
+    RefitCase("qwen3", "w4a16", "inference-optimization/Qwen3-0.6B-W4A16-G128", marks=NIGHTLY),
     RefitCase("deepseek-v3", "bf16", DEEPSEEK_V3, marks=NIGHTLY),
     RefitCase("deepseek-v3", "fp8", DEEPSEEK_V3_FP8),
     RefitCase("deepseek-v3", "nvfp4a16", f"{DEEPSEEK_V3}-NVFP4A16", marks=NIGHTLY),
@@ -448,10 +419,7 @@ REFIT_CASES = [
     RefitCase("gpt-oss", "mxfp4", GPT_OSS, engine=TRTLLM_MOE, sleep=True),
     RefitCase("nemotron-h", "bf16", "nvidia/NVIDIA-Nemotron-3-Nano-4B-BF16"),
     # two GPUs
-    *(
-        RefitCase("deepseek-v3", "fp8", DEEPSEEK_V3_FP8, parallel)
-        for parallel in (TP2, TP2_EP, TP2_EP_EPLB, DP2_EP)
-    ),
+    *(RefitCase("deepseek-v3", "fp8", DEEPSEEK_V3_FP8, parallel) for parallel in (TP2, TP2_EP, TP2_EP_EPLB, DP2_EP)),
     RefitCase("qwen3-moe", "fp8-block", "Qwen/Qwen3-30B-A3B-FP8", TP2_EP),
 ]
 
@@ -488,20 +456,13 @@ def _gpu_marks(num_gpus: int) -> list:
     return [pytest.mark.distributed(num_gpus=num_gpus)] if num_gpus > 1 else []
 
 
-@pytest.mark.skipif(
-    not current_platform.is_cuda(), reason="CUDA graphs and device tensors"
-)
+@pytest.mark.skipif(not current_platform.is_cuda(), reason="CUDA graphs and device tensors")
 @pytest.mark.parametrize(
     "case",
-    [
-        pytest.param(c, id=c.id, marks=[*c.marks, *_gpu_marks(c.num_gpus)])
-        for c in REFIT_CASES
-    ],
+    [pytest.param(c, id=c.id, marks=[*c.marks, *_gpu_marks(c.num_gpus)]) for c in REFIT_CASES],
 )
 @pytest.mark.asyncio
-async def test_refit_equals_fresh(
-    case: RefitCase, checkpoints, references, monkeypatch
-):
+async def test_refit_equals_fresh(case: RefitCase, checkpoints, references, monkeypatch):
     if current_platform.device_count() < case.num_gpus:
         message = f"needs {case.num_gpus} GPUs"
         if os.environ.get("BUILDKITE"):
@@ -538,9 +499,7 @@ async def test_refit_equals_fresh(
                 await asyncio.wait_for(engine.wake_up(tags=["weights"]), TIMEOUT_S)
             result[f"reload_{name}"] = await _rpc(engine, _stream_reload, folder)
             if case.sleep:
-                result[f"reload_{name}_woke"] = await asyncio.wait_for(
-                    engine.wake_up(tags=["kv_cache"]), TIMEOUT_S
-                )
+                result[f"reload_{name}_woke"] = await asyncio.wait_for(engine.wake_up(tags=["kv_cache"]), TIMEOUT_S)
             tokens[name] = await _generate(engine, case)
             digests, moved, _ = zip(*await _rpc(engine, _inspect))
             differs[name] = list(map(_diff, expected, digests))

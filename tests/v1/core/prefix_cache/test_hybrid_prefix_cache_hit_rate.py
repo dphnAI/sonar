@@ -155,10 +155,7 @@ async def test_prefix_cache_hit_rate(server: RemoteOpenAIServer) -> None:
                     computed = 0
                 # Every token below the last reachable boundary must be reused.
                 floor = max(0, round_down(computed, block_size))
-                print(
-                    f"{session=} {turn=} {replay=} {prompt=} {cached=} {floor=} "
-                    f"hit_rate={cached / prompt:.4f}"
-                )
+                print(f"{session=} {turn=} {replay=} {prompt=} {cached=} {floor=} hit_rate={cached / prompt:.4f}")
                 assert cached >= floor, (
                     f"{context}, {computed=}, {block_size=}, "
                     f"hit_rate={cached / prompt:.4f}, "

@@ -19,7 +19,6 @@ from sonar.config import (
     ModelConfig,
     SchedulerConfig,
     SonarConfig,
-    SpeculativeConfig,
 )
 from sonar.config.kv_events import KVEventsConfig
 from sonar.distributed.kv_transfer.kv_connector.v1 import KVConnectorRole

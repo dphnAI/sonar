@@ -21,8 +21,5 @@ def enabled_monokernels(sonar_config: SonarConfig) -> frozenset[str]:
         return ALL
     selected = frozenset([names] if isinstance(names, str) else names)
     if not selected or not selected <= ALL:
-        raise ValueError(
-            f"additional_config[{KEY!r}] must name one or more of {sorted(ALL)}, "
-            f"got {names!r}"
-        )
+        raise ValueError(f"additional_config[{KEY!r}] must name one or more of {sorted(ALL)}, got {names!r}")
     return selected

@@ -33,11 +33,7 @@ def _make_sampler(params, vocab, mask, max_logprobs):
     )
     base = SimpleNamespace(
         sampling_states=SamplingStates(num_reqs, vocab),
-        req_states=SimpleNamespace(
-            draft_tokens=torch.zeros(
-                num_reqs, CANVAS_LEN, dtype=torch.int64, device=DEVICE
-            )
-        ),
+        req_states=SimpleNamespace(draft_tokens=torch.zeros(num_reqs, CANVAS_LEN, dtype=torch.int64, device=DEVICE)),
     )
     sampler = nd.MaskedDiffusionSampler(
         sampler=base,
@@ -103,9 +99,7 @@ def _denoise_and_commit(sampler, num_reqs, vocab, mask):
     [[None, 0, 2, 5], [2, 5, 3, 5]],
     ids=["mixed", "all_topk"],
 )
-def test_mixed_logprobs_reach_the_commit_step_without_a_host_sync(
-    sync_check_error, num_logprobs
-):
+def test_mixed_logprobs_reach_the_commit_step_without_a_host_sync(sync_check_error, num_logprobs):
     """A batch mixing no logprobs, logprobs=0 and top-k widths reports each
     request's own logprobs on its commit step. logprobs=0 reports each
     token's logprob on the step it was revealed; top-k comes from the
@@ -130,21 +124,15 @@ def test_mixed_logprobs_reach_the_commit_step_without_a_host_sync(
         if k == 0:
             # Greedy reveals the argmax, so its rank is 1.
             assert (lp.sampled_token_ranks == 1).all()
-            torch.testing.assert_close(
-                torch.from_numpy(lp.logprobs[:, 0]), revealed.max(-1).values
-            )
+            torch.testing.assert_close(torch.from_numpy(lp.logprobs[:, 0]), revealed.max(-1).values)
             continue
         selected = converged[i].gather(-1, tokens[:, None])
         ranks = (converged[i] >= selected).sum(-1)
         assert lp.sampled_token_ranks.tolist() == ranks.tolist()
-        torch.testing.assert_close(
-            torch.from_numpy(lp.logprobs[:, 0]), selected.squeeze(-1)
-        )
+        torch.testing.assert_close(torch.from_numpy(lp.logprobs[:, 0]), selected.squeeze(-1))
         top = converged[i].topk(k)
         assert (lp.logprob_token_ids[:, 1 : k + 1] == top.indices.numpy()).all()
-        torch.testing.assert_close(
-            torch.from_numpy(lp.logprobs[:, 1 : k + 1]), top.values
-        )
+        torch.testing.assert_close(torch.from_numpy(lp.logprobs[:, 1 : k + 1]), top.values)
 
 
 def test_full_vocab_logprobs_come_on_the_commit_step(sync_check_error):

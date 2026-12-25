@@ -126,9 +126,7 @@ class ServerProcess:
 
     def is_server_ready(self, timeout: float | None = None) -> bool:
         try:
-            with self.http.get(
-                f"{self.server_address}/health", timeout=timeout, stream=True
-            ) as response:
+            with self.http.get(f"{self.server_address}/health", timeout=timeout, stream=True) as response:
                 return response.status_code == 200
         except requests.RequestException:
             return False
@@ -147,9 +145,7 @@ class ServerProcess:
                 returncode = self._server_process.returncode
                 raise RuntimeError(f"Server process crashed with return code {returncode}")
             if time.monotonic() - start_time > timeout:
-                raise TimeoutError(
-                    f"Server failed to become ready within {timeout} seconds."
-                )
+                raise TimeoutError(f"Server failed to become ready within {timeout} seconds.")
             time.sleep(poll_interval)
 
     def reset_caches(self) -> None:

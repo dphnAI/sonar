@@ -138,9 +138,7 @@ def pick_device() -> str:
     devices = verbs.active_devices()
     if not devices:
         raise RuntimeError("Engram pool RDMA transport found no active RDMA device")
-    nearest = [
-        _nearest(devices, gpu) for gpu in range(torch.accelerator.device_count())
-    ]
+    nearest = [_nearest(devices, gpu) for gpu in range(torch.accelerator.device_count())]
     gpu = torch.accelerator.current_device_index()
     peers = [i for i, near in enumerate(nearest) if near == nearest[gpu]]
     return nearest[gpu][peers.index(gpu) % len(nearest[gpu])]
@@ -151,17 +149,13 @@ def _nearest(devices: list[str], gpu: int) -> list[str]:
     path with it (the NIC behind its PCIe switch), then those on its NUMA node
     (for GPUs not on the NICs' PCIe tree, as with C2C-attached GPUs)."""
     props = torch.cuda.get_device_properties(gpu)
-    bdf = (
-        f"{props.pci_domain_id:04x}:{props.pci_bus_id:02x}:{props.pci_device_id:02x}.0"
-    )
+    bdf = f"{props.pci_domain_id:04x}:{props.pci_bus_id:02x}:{props.pci_device_id:02x}.0"
     gpu_path = os.path.realpath(f"/sys/bus/pci/devices/{bdf}").split("/")
     node = current_platform.get_device_numa_node(gpu)
 
     def closeness(device: str) -> tuple[int, bool]:
         path = os.path.realpath(f"/sys/class/infiniband/{device}/device").split("/")
-        return len(os.path.commonprefix([gpu_path, path])), (
-            verbs.device_numa_node(device) == node
-        )
+        return len(os.path.commonprefix([gpu_path, path])), (verbs.device_numa_node(device) == node)
 
     best = max(map(closeness, devices))
     return [d for d in devices if closeness(d) == best]
@@ -235,9 +229,7 @@ def _plan_kernel(
     base = tl.atomic_add(counts + peers, sizes, mask=sizes > 0)
     before = tl.cumsum(mine, 0) - mine + base[None, :]
     position = tl.sum(tl.where(mine > 0, before, 0), 1).to(tl.int64)
-    tl.store(
-        owner_pos + item, tl.where(live, gatherer << 32 | position, -1), mask=valid
-    )
+    tl.store(owner_pos + item, tl.where(live, gatherer << 32 | position, -1), mask=valid)
     bases = tl.load(table + SHARD_BASES, mask=live, other=0)
     bases = bases.to(tl.pointer_type(tl.int64))
     base_at = tl.load(bases + owner, mask=live, other=0)
@@ -362,9 +354,7 @@ def _wr_kernel(
     wr = _with_sge(wr, word, _WR_SGE, read + _WR_DATA * 8, 8, lkey[:, None])
     record = desc + (wr_start + num_wrs + 2 * position)[:, None] * WR_WORDS + word
     tl.store(record, wr, mask=is_flag)
-    wr = _rdma_wr(
-        word, wr_id, 0, write + _WR_SGE * 8, 1, _WRITE, _INLINE_FENCE, flag, rkey
-    )
+    wr = _rdma_wr(word, wr_id, 0, write + _WR_SGE * 8, 1, _WRITE, _INLINE_FENCE, flag, rkey)
     wr = _with_sge(wr, word, _WR_SGE, write + _WR_DATA * 8, 8, 0)
     wr = tl.where(word == _WR_DATA, tl.load(seq_ptr) + 1, wr)
     tl.store(record + WR_WORDS, wr, mask=is_flag)
@@ -410,9 +400,7 @@ def _last_program(ticket):
 
 @triton.jit
 def _fence_sys():
-    tl.inline_asm_elementwise(
-        "membar.sys; mov.u32 $0, 0;", "=r", [], dtype=tl.int32, is_pure=False, pack=1
-    )
+    tl.inline_asm_elementwise("membar.sys; mov.u32 $0, 0;", "=r", [], dtype=tl.int32, is_pure=False, pack=1)
 
 
 @triton.jit
@@ -600,9 +588,7 @@ class RdmaTransport:
         # This GPU posts its requests itself, on one QP per gatherer.
         self.verbs = verbs.Device(device)
         cq, channel = self.verbs.create_cq(self.world * REQUEST_DEPTH, wakeable=True)
-        made = [
-            self.verbs.create_qp(cq, cq, REQUEST_DEPTH, 2) for _ in range(self.world)
-        ]
+        made = [self.verbs.create_qp(cq, cq, REQUEST_DEPTH, 2) for _ in range(self.world)]
         logger.info(
             "Engram pool RDMA proxy (pid %d) on %s, %d QPs per peer",
             self.proc.pid,
@@ -610,20 +596,14 @@ class RdmaTransport:
             self.qps_per_peer,
         )
         requests = [qpn for _, qpn in made]
-        everyone = self._all_gather(
-            {**info, "requests": requests, "max_items": max_items, "node": self.node}
-        )
+        everyone = self._all_gather({**info, "requests": requests, "max_items": max_items, "node": self.node})
         # Each GPU's NIC gathers its node's host shards itself (`shard`), so
         # no QPs connect GPUs of one node: their NICs may not reach each other,
         # as on rail-optimized fabrics.
         self.local_peers = {
-            peer
-            for peer, e in enumerate(everyone)
-            if host_shards and e["node"] == self.node and peer != self.rank
+            peer for peer, e in enumerate(everyone) if host_shards and e["node"] == self.node and peer != self.rank
         }
-        remote = [
-            (peer, e) for peer, e in enumerate(everyone) if peer not in self.local_peers
-        ]
+        remote = [(peer, e) for peer, e in enumerate(everyone) if peer not in self.local_peers]
         # Every owner posts our WRs, so they fit every NIC and path.
         self.max_sge = min(e["max_sge"] for e in everyone)
         self.mtu = min(e["mtu"] for e in everyone)
@@ -639,17 +619,11 @@ class RdmaTransport:
             for e in everyone
         ]
         groups = self.world * max_tables
-        self.max_wrs = triton.cdiv(total, rows_per_wr) + groups * (
-            1 + 2 * self.qps_per_peer
-        )
+        self.max_wrs = triton.cdiv(total, rows_per_wr) + groups * (1 + 2 * self.qps_per_peer)
         try:
             mailboxes = self._call(
                 "connect",
-                [
-                    [peer, e["address"], e["qpns"][self.rank]]
-                    for peer, e in remote
-                    if peer != self.rank
-                ],
+                [[peer, e["address"], e["qpns"][self.rank]] for peer, e in remote if peer != self.rank],
                 [[peer, e["address"], e["requests"][self.rank]] for peer, e in remote],
                 box_sizes,
                 max_tables,
@@ -670,9 +644,7 @@ class RdmaTransport:
                 "(cpu_offload): they need no connections within a node."
             ) from err
         peers = {qpn: peer for peer, (_, qpn) in enumerate(made)}
-        threading.Thread(
-            target=self._watch, args=(cq, channel, peers), daemon=True
-        ).start()
+        threading.Thread(target=self._watch, args=(cq, channel, peers), daemon=True).start()
         from cuda.bindings import driver as cu
 
         _, ordering = cu.cuDeviceGetAttribute(
@@ -695,9 +667,7 @@ class RdmaTransport:
             self.landing, self.flags = landing.gpu, flags.gpu
         self.flags = self.flags.view(torch.int64)
         self.flags.zero_()
-        self.landing_at, _, self.landing_rkey = self._register(
-            landing, verbs.PEER_WRITE
-        )
+        self.landing_at, _, self.landing_rkey = self._register(landing, verbs.PEER_WRITE)
         self.flags_at, _, self.flags_rkey = self._register(flags, verbs.PEER_ORDERED)
         self.host_landing = isinstance(landing, SharedHost)
         self._keep = [landing, flags]
@@ -706,9 +676,7 @@ class RdmaTransport:
         # addresses; one follows per table.
         self.box_bytes = box_sizes[self.rank]
         mine = sum(box_sizes[: self.rank]) * max_tables
-        self.boxes = torch.tensor(
-            [box + mine for box in boxes], dtype=torch.int64, device=gpu
-        )
+        self.boxes = torch.tensor([box + mine for box in boxes], dtype=torch.int64, device=gpu)
         self.box_keys = torch.tensor(lkeys, dtype=torch.int32, device=gpu)
         self.box_rkeys = torch.tensor(rkeys, dtype=torch.int32, device=gpu)
         desc_bytes = proxy.mailbox_bytes(self.max_wrs, total)
@@ -716,13 +684,9 @@ class RdmaTransport:
         memory.map()
         self.desc = device_view(memory.address, desc_bytes, memory).view(torch.int64)
         fd = memory.dmabuf_fd()
-        self.desc_lkey, _ = self.verbs.reg_dmabuf(
-            fd, memory.address, desc_bytes, verbs.NIC_READ
-        )
+        self.desc_lkey, _ = self.verbs.reg_dmabuf(fd, memory.address, desc_bytes, verbs.NIC_READ)
         os.close(fd)
-        self.queues = torch.tensor(
-            self._map_queues(made), dtype=torch.int64, device=gpu
-        )
+        self.queues = torch.tensor(self._map_queues(made), dtype=torch.int64, device=gpu)
         # Peers' QPs and mailboxes must be ready before anyone requests.
         group.barrier()
         self._call("start")
@@ -745,9 +709,7 @@ class RdmaTransport:
             READY_LANDED.value: self.landed_seq.data_ptr(),
             READY_FAILED.value: self.failed_gpu.data_ptr(),
         }
-        self.ready = torch.tensor(
-            [ready[i] for i in range(len(ready))], dtype=torch.int64, device=gpu
-        )
+        self.ready = torch.tensor([ready[i] for i in range(len(ready))], dtype=torch.int64, device=gpu)
         self.owner_pos = torch.empty(total, dtype=torch.int64, device=gpu)
         self.remote_addr = torch.empty(total, dtype=torch.int64, device=gpu)
         self.keys = torch.empty(total, dtype=torch.int32, device=gpu)
@@ -810,9 +772,7 @@ class RdmaTransport:
         return max(1, min(self.max_sge, self.mtu // row_bytes))
 
     def _all_gather(self, value) -> list:
-        return [
-            json.loads(v) for v in self.group.all_gather(json.dumps(value).encode())
-        ]
+        return [json.loads(v) for v in self.group.all_gather(json.dumps(value).encode())]
 
     def _call(self, command: str, *args, fds: list[int] | None = None):
         sock = self.sock
@@ -878,9 +838,7 @@ class RdmaTransport:
         ]
         return local, [array.data_ptr() for array in arrays], keep + arrays
 
-    def start(
-        self, meta: torch.Tensor, ids: torch.Tensor, fetch
-    ) -> torch.Tensor | None:
+    def start(self, meta: torch.Tensor, ids: torch.Tensor, fetch) -> torch.Tensor | None:
         """Start gathering rows `ids` (`[..., TABLES, K]`) of the tables in `meta`
         on the current stream; the NICs move them while the stream goes on."""
         n, tables, k = ids.numel(), meta.shape[0], ids.shape[-1]
@@ -939,8 +897,7 @@ class RdmaTransport:
         self._launch(
             _place_kernel,
             (triton.cdiv(out.numel() // 8, 1024),),
-            (self.owner_pos, self.starts, self.landing, out, out.numel() // 8)
-            + (table, self.ready),
+            (self.owner_pos, self.starts, self.landing, out, out.numel() // 8) + (table, self.ready),
             dict(
                 TABLES=slots.shape[0],
                 K=out.shape[-2],

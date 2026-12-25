@@ -22,12 +22,8 @@ class _InlineThread:
 
 def _prefetched_files(monkeypatch, files):
     prefetched = []
-    monkeypatch.setattr(
-        weight_utils, "threading", SimpleNamespace(Thread=_InlineThread)
-    )
-    monkeypatch.setattr(
-        weight_utils, "_prefetch_checkpoint", lambda p, _: prefetched.append(p)
-    )
+    monkeypatch.setattr(weight_utils, "threading", SimpleNamespace(Thread=_InlineThread))
+    monkeypatch.setattr(weight_utils, "_prefetch_checkpoint", lambda p, _: prefetched.append(p))
     weight_utils._prefetch_all_checkpoints(files, num_prefetch_threads=1)
     return prefetched
 
@@ -37,16 +33,12 @@ def test_each_node_prefetches_all_files(monkeypatch, num_nodes, ranks_per_node):
     world_size = num_nodes * ranks_per_node
     monkeypatch.setattr(torch.distributed, "is_initialized", lambda: world_size > 1)
     monkeypatch.setattr(torch.distributed, "get_world_size", lambda: world_size)
-    monkeypatch.setattr(
-        weight_utils, "get_node_count", lambda: num_nodes, raising=False
-    )
+    monkeypatch.setattr(weight_utils, "get_node_count", lambda: num_nodes, raising=False)
     for node in range(num_nodes):
         node_files = []
         for local_rank in range(ranks_per_node):
             rank = node * ranks_per_node + local_rank
-            world = SimpleNamespace(
-                world_size=world_size, rank=rank, local_rank=local_rank
-            )
+            world = SimpleNamespace(world_size=world_size, rank=rank, local_rank=local_rank)
             monkeypatch.setattr(torch.distributed, "get_rank", lambda r=rank: r)
             monkeypatch.setattr(weight_utils, "get_world_group", lambda w=world: w)
             node_files += _prefetched_files(monkeypatch, FILES)

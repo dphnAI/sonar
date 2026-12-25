@@ -231,9 +231,7 @@ def test_flat_logprobs_reads_like_list_across_storage_changes() -> None:
         if not engine_ranks:
             ranks = rng.choice([None, *range(width)], width).tolist()
         return {
-            int(rng.integers(0, 1000)): Logprob(
-                float(np.float32(-rng.random())), rank, rng.choice([None, "t"])
-            )
+            int(rng.integers(0, 1000)): Logprob(float(np.float32(-rng.random())), rank, rng.choice([None, "t"]))
             for rank in ranks
         }
 
@@ -263,12 +261,7 @@ def test_flat_logprobs_reads_like_list_across_storage_changes() -> None:
             flat.append_rows(ids, lps, first)
             for i in range(n):
                 ranks = [int(first[i]), *range(1, width)]
-                expected.append(
-                    {
-                        t: Logprob(lp, r)
-                        for t, lp, r in zip(ids[i].tolist(), lps[i].tolist(), ranks)
-                    }
-                )
+                expected.append({t: Logprob(lp, r) for t, lp, r in zip(ids[i].tolist(), lps[i].tolist(), ranks)})
         elif op == 2:
             entries = [position(2, engine_ranks) for _ in range(rng.integers(1, 3))]
             source = FlatLogprobs()

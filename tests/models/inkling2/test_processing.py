@@ -69,9 +69,7 @@ def test_transparency_composited_on_checkerboard():
     rgba = np.zeros((16, 16, 4), dtype=np.uint8)
     rgba[0, 0] = (10, 20, 30, 255)
     image = Image.fromarray(rgba, "RGBA")
-    expected = np.where(
-        (np.arange(16)[None, :] // 8 + np.arange(16)[:, None] // 8) % 2 == 0, 204, 153
-    )
+    expected = np.where((np.arange(16)[None, :] // 8 + np.arange(16)[:, None] // 8) % 2 == 0, 204, 153)
     expected = np.repeat(expected[:, :, None], 3, axis=2)
     expected[0, 0] = (10, 20, 30)
 
@@ -85,15 +83,11 @@ def test_transparency_composited_on_checkerboard():
 def test_placeholder_expansion(processor):
     images = [Image.new("RGB", (100, 50)), Image.new("RGBA", (40, 40))]
     prompt = [200000, IMAGE_MARKER_ID, 200010, 200000, IMAGE_MARKER_ID, 200010]
-    inputs = ProcessorInputs(
-        prompt=prompt, mm_data_items=processor.info.parse_mm_data({"image": images})
-    )
+    inputs = ProcessorInputs(prompt=prompt, mm_data_items=processor.info.parse_mm_data({"image": images}))
     out = processor.apply(inputs, TimingContext(enabled=False))
 
     assert out["prompt_token_ids"] == (
-        [200000, IMAGE_MARKER_ID]
-        + [IMAGE_PAD_ID] * 6
-        + [200010, 200000, IMAGE_MARKER_ID, IMAGE_PAD_ID, 200010]
+        [200000, IMAGE_MARKER_ID] + [IMAGE_PAD_ID] * 6 + [200010, 200000, IMAGE_MARKER_ID, IMAGE_PAD_ID, 200010]
     )
     ranges = out["mm_placeholders"]["image"]
     assert [(r.offset, r.length) for r in ranges] == [(1, 7), (10, 2)]

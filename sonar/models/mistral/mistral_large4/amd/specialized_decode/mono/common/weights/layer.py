@@ -48,12 +48,7 @@ def _unshuffle_linear_weight(weight: torch.Tensor) -> torch.Tensor:
     )
     nlead = len(lead)
     order = list(range(nlead)) + [nlead, nlead + 3, nlead + 1, nlead + 2, nlead + 4]
-    return (
-        shuffled.permute(*order)
-        .contiguous()
-        .reshape(*lead, rows, packed_k)
-        .view(source_dtype)
-    )
+    return shuffled.permute(*order).contiguous().reshape(*lead, rows, packed_k).view(source_dtype)
 
 
 def _unshuffle_linear_scale(
@@ -80,9 +75,7 @@ def _unshuffle_linear_scale(
         2,
     )
     native = packed.permute(0, 5, 3, 1, 4, 2).contiguous()
-    return native.reshape(padded_rows, padded_groups)[:flat_rows, :groups].reshape(
-        experts, rows, groups
-    )
+    return native.reshape(padded_rows, padded_groups)[:flat_rows, :groups].reshape(experts, rows, groups)
 
 
 def linear_bf16(
@@ -187,9 +180,7 @@ def linear_bf16(
 
     fp4_dtype = getattr(torch, "float4_e2m1fn_x2", None)
     _need(
-        quant_name == "per_1x32"
-        and fp4_dtype is not None
-        and params_dtype == fp4_dtype,
+        quant_name == "per_1x32" and fp4_dtype is not None and params_dtype == fp4_dtype,
         f"{name} unsupported quantization: quant_type={quant_name}, params_dtype={params_dtype}",
     )
     _need(shuffled, f"{name} per_1x32 FP4 weight must be preshuffled")
@@ -222,9 +213,7 @@ def linear_bf16(
         f"{name} weight_scale shape {tuple(scale.shape)}, expected {expected_scale_shape}",  # type: ignore[union-attr]
     )
     packed = _unshuffle_linear_weight(weight).narrow(0, row_start, row_count)
-    native_scale = _unshuffle_linear_scale(
-        scale, experts=1, rows=logical_rows, groups=groups
-    )[0]
+    native_scale = _unshuffle_linear_scale(scale, experts=1, rows=logical_rows, groups=groups)[0]
     native_scale = native_scale.narrow(0, row_start, row_count)
     result = dequantize_mxfp4(packed, native_scale).to(torch.bfloat16).contiguous()
     _need(
@@ -272,25 +261,15 @@ def atom_mxfp4_storage_view(
             raise ValueError(f"{name} ATOM weight must carry the preshuffled marker")
         expected_bytes = logical_rows * logical_k // 2
     if tensor.numel() != expected_bytes:
-        raise ValueError(
-            f"{name} has {tensor.numel()} bytes, expected {expected_bytes}"
-        )
+        raise ValueError(f"{name} has {tensor.numel()} bytes, expected {expected_bytes}")
     return tensor.view(torch.uint8).view(-1)
 
 
-def prepare_mxfp4_expert_storage(
-    weights: LayerWeights, *, canonical: bool = True
-) -> tuple[torch.Tensor, ...]:
+def prepare_mxfp4_expert_storage(weights: LayerWeights, *, canonical: bool = True) -> tuple[torch.Tensor, ...]:
     config = weights.config
     tensors = weights.t
-    experts = (
-        config.n_experts
-        if weights.physical_experts is None
-        else weights.physical_experts
-    )
-    expert_hidden = (
-        config.hidden if config.routed_hidden is None else config.routed_hidden
-    )
+    experts = config.n_experts if weights.physical_experts is None else weights.physical_experts
+    expert_hidden = config.hidden if config.routed_hidden is None else config.routed_hidden
     ug_rows = 2 * config.inter
     dn_rows = expert_hidden
 
@@ -338,32 +317,22 @@ def prepare_mxfp4_expert_storage(
     def values(name: str, rows: int, k: int) -> torch.Tensor:
         tensor = tensors[name]
         if weights.mxfp4_weight_layout is Mxfp4WeightLayout.ATOM:
-            packed = atom_mxfp4_storage_view(
-                tensor, name=name, logical_rows=experts * rows, logical_k=k, scale=False
-            )
+            packed = atom_mxfp4_storage_view(tensor, name=name, logical_rows=experts * rows, logical_k=k, scale=False)
             shuffled = packed.view(experts, rows, k // 2)
             shuffled.is_shuffled = True
             tensor = _unshuffle_linear_weight(shuffled)
         elif weights.mxfp4_weight_layout is not Mxfp4WeightLayout.NATIVE:
-            raise ValueError(
-                f"unsupported MXFP4 weight layout {weights.mxfp4_weight_layout!r}"
-            )
+            raise ValueError(f"unsupported MXFP4 weight layout {weights.mxfp4_weight_layout!r}")
         return pack_mxfp4(tensor)
 
     def scales(name: str, rows: int, k: int) -> torch.Tensor:
         tensor = tensors[name]
         groups = k // 32
         if weights.mxfp4_scale_layout is Mxfp4ScaleLayout.ATOM:
-            packed = atom_mxfp4_storage_view(
-                tensor, name=name, logical_rows=experts * rows, logical_k=k, scale=True
-            )
-            tensor = _unshuffle_linear_scale(
-                packed, experts=experts, rows=rows, groups=groups
-            )
+            packed = atom_mxfp4_storage_view(tensor, name=name, logical_rows=experts * rows, logical_k=k, scale=True)
+            tensor = _unshuffle_linear_scale(packed, experts=experts, rows=rows, groups=groups)
         elif weights.mxfp4_scale_layout is not Mxfp4ScaleLayout.NATIVE:
-            raise ValueError(
-                f"unsupported MXFP4 scale layout {weights.mxfp4_scale_layout!r}"
-            )
+            raise ValueError(f"unsupported MXFP4 scale layout {weights.mxfp4_scale_layout!r}")
         return tensor.view(torch.uint8).contiguous().view(-1)
 
     return (
@@ -377,10 +346,7 @@ def prepare_mxfp4_expert_storage(
 def prepare_aiter_mxfp4_expert_storage(
     weights: LayerWeights,
 ) -> tuple[torch.Tensor, ...]:
-    if (
-        weights.mxfp4_weight_layout is Mxfp4WeightLayout.ATOM
-        and weights.mxfp4_scale_layout is Mxfp4ScaleLayout.ATOM
-    ):
+    if weights.mxfp4_weight_layout is Mxfp4WeightLayout.ATOM and weights.mxfp4_scale_layout is Mxfp4ScaleLayout.ATOM:
         return prepare_mxfp4_expert_storage(weights, canonical=False)
     if (
         weights.mxfp4_weight_layout is Mxfp4WeightLayout.NATIVE

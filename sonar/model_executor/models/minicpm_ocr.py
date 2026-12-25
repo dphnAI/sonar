@@ -62,9 +62,7 @@ _VIDEO_PINNED_UPSIZE_KWARGS = {"small_image_upsize": "always"}
 
 
 class MiniCPMOcrProcessingInfo(MiniCPMV4_6ProcessingInfo):
-    def _pinned_image_processor(
-        self, downsample_mode: str | None = None, image_processor: Any = None
-    ):
+    def _pinned_image_processor(self, downsample_mode: str | None = None, image_processor: Any = None):
         """Image processor view pinned to the mode resolved for this request.
 
         `MiniCPMOcrImageProcessor.find_best_resize` reads `downsample_mode`
@@ -165,9 +163,7 @@ class MiniCPMOcrProcessingInfo(MiniCPMV4_6ProcessingInfo):
             modality != "image"
             or image_processor.scale_resolution >= TINY_RESOLUTION
             or size.width * size.height >= TINY_PIXELS
-            or image_processor.get_sliced_grid(
-                hf_image_size, max_slice_nums, image_processor.scale_resolution
-            )
+            or image_processor.get_sliced_grid(hf_image_size, max_slice_nums, image_processor.scale_resolution)
             is not None
         ):
             return 0
@@ -194,9 +190,7 @@ class MiniCPMOcrProcessingInfo(MiniCPMV4_6ProcessingInfo):
         sizes = [
             size
             for short in range(1, math.isqrt(TINY_PIXELS) + 1)
-            for long in range(
-                short, min(max_ratio * short, (TINY_PIXELS - 1) // short) + 1
-            )
+            for long in range(short, min(max_ratio * short, (TINY_PIXELS - 1) // short) + 1)
             for size in (ImageSize(long, short), ImageSize(short, long))
         ]
         tokens = {size: self._get_tiny_upsize_tokens(size, "image") for size in sizes}
@@ -225,17 +219,12 @@ class MiniCPMOcrProcessingInfo(MiniCPMV4_6ProcessingInfo):
         return max(
             [
                 super().get_max_image_tokens(),
-                *(
-                    self._get_tiny_upsize_tokens(size, "image")
-                    for size in self._tiny_upsize_image_sizes
-                ),
+                *(self._get_tiny_upsize_tokens(size, "image") for size in self._tiny_upsize_image_sizes),
             ]
         )
 
     def _uses_tiny_upsize(self, size: ImageSize) -> bool:
-        return self._get_tiny_upsize_tokens(size, "image") > super()._get_frame_tokens(
-            size, "image"
-        )
+        return self._get_tiny_upsize_tokens(size, "image") > super()._get_frame_tokens(size, "image")
 
 
 class MiniCPMOcrMultiModalProcessor(MiniCPMV4_6MultiModalProcessor):
@@ -314,9 +303,7 @@ class MiniCPMOcrMultiModalProcessor(MiniCPMV4_6MultiModalProcessor):
         info = self.info
         assert isinstance(info, MiniCPMOcrProcessingInfo)
         upsize = "always"
-        if mm_counts.get("image", 0) and info._uses_tiny_upsize(
-            info.get_image_size_with_most_features()
-        ):
+        if mm_counts.get("image", 0) and info._uses_tiny_upsize(info.get_image_size_with_most_features()):
             upsize = "adaptive"
         return dataclass_replace(
             inputs,

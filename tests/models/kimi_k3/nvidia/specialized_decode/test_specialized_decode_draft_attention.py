@@ -23,9 +23,7 @@ def _case(R, ctxs, heads, k, seed):
     pages = [-(-c // PAGE) for c in ctxs]
     width = -(-max(pages) // 2) * 2  # trtllm-gen: block_num % (128 / page) == 0
     num_pages = sum(pages) + 1
-    kv = (torch.randn(num_pages, PAGE, D, device="cuda", generator=g) * 0.5).to(
-        torch.float8_e4m3fn
-    )
+    kv = (torch.randn(num_pages, PAGE, D, device="cuda", generator=g) * 0.5).to(torch.float8_e4m3fn)
     perm = torch.randperm(num_pages, device="cuda", generator=g)
     bt = torch.zeros(R, width, dtype=torch.int32, device="cuda")
     off = 0
@@ -33,9 +31,7 @@ def _case(R, ctxs, heads, k, seed):
         bt[r, :n] = perm[off : off + n]
         off += n
     seq = torch.tensor(ctxs, dtype=torch.int32, device="cuda")
-    q = (torch.randn(R * k, heads, D, device="cuda", generator=g) * 0.5).to(
-        torch.float8_e4m3fn
-    )
+    q = (torch.randn(R * k, heads, D, device="cuda", generator=g) * 0.5).to(torch.float8_e4m3fn)
     return q, kv, bt, seq
 
 
@@ -190,9 +186,7 @@ def test_foldable_policy():
     causal = SimpleNamespace(**{**md.__dict__, "causal": True})
     assert foldable(causal, 20) == 0
     assert foldable(causal, 20, causal_ok=True) == 5
-    assert (
-        foldable(SimpleNamespace(**{**md.__dict__, "num_decode_tokens": 19}), 19) == 0
-    )
+    assert foldable(SimpleNamespace(**{**md.__dict__, "num_decode_tokens": 19}), 19) == 0
     assert foldable(SimpleNamespace(**{**md.__dict__, "num_decode_tokens": 4}), 4) == 0
     assert foldable(md, 16) == 0
     # Padded requests without query tokens (8 requests, 4 x 4 real tokens): the
@@ -231,9 +225,7 @@ def test_cake_workspace_overflow_falls_back():
         workspace=ws,
         max_reqs=R,
     )
-    assert (R, heads * k, int(seq.max()), bt.shape[1], 1) in (
-        attention._CAKE_WORKSPACE_TOO_SMALL
-    )
+    assert (R, heads * k, int(seq.max()), bt.shape[1], 1) in (attention._CAKE_WORKSPACE_TOO_SMALL)
     stock = _stock(q, kv, bt, seq, k, ws).float()
     assert ((o.float() - stock).norm() / stock.norm()).item() < 0.03
 
@@ -334,9 +326,7 @@ def test_balanced_plan_matches_reference():
         tot = sl * 8 + 3
         bt = torch.randint(0, 1 << 20, (rows, 33), generator=g, dtype=torch.int32)
         bt_d, sl_d, tot_d = (t.cuda() for t in (bt, sl, tot))
-        dst, rest, tbt, tsl, ttot = A._balanced_tables(
-            None, bt_d, sl_d, tot_d, split, pairs
-        )
+        dst, rest, tbt, tsl, ttot = A._balanced_tables(None, bt_d, sl_d, tot_d, split, pairs)
         order = sorted(range(rows), key=lambda i: (-int(sl[i]), i))[:split]
         total = int(sl.sum())
         num, den = A.MOVE
@@ -461,11 +451,7 @@ def test_causal_block_matches_stock_and_reference(heads, k, ctxs):
 
     q, kv, bt, seq = _case(len(ctxs), ctxs, heads, k, seed=7)
     cake = A.cake_supported(q, kv, KV_LORA, ROPE)
-    ws = (
-        A._cake_workspace(q.device)
-        if cake
-        else torch.zeros(256 << 20, dtype=torch.int8, device="cuda")
-    )
+    ws = A._cake_workspace(q.device) if cake else torch.zeros(256 << 20, dtype=torch.int8, device="cuda")
     o, lse = A.folded_decode(
         q, kv, bt, seq, int(seq.max()), k, kv_lora_rank=KV_LORA,
         qk_nope_head_dim=NOPE, qk_rope_head_dim=ROPE, bmm1_scale=SCALE,

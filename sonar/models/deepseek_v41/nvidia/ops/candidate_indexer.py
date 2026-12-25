@@ -61,9 +61,7 @@ class CandidateRowsKernel(SonarCuTeDSLJitKernel[int]):
             start, end = starts[request], starts[request + 1]
             length = lens[request]
             for row in range(start + tid, end, 32):
-                row_lens[row] = cutlass.max(
-                    (length - (end - row) + 1) // compress_ratio, 0
-                )
+                row_lens[row] = cutlass.max((length - (end - row) + 1) // compress_ratio, 0)
                 row_indices[row] = request
 
         @cute.jit
@@ -84,10 +82,7 @@ class CandidateRowsKernel(SonarCuTeDSLJitKernel[int]):
         return [compress_ratio]
 
     def warmup_inputs(self, key: int) -> tuple[Any, ...]:
-        return tuple(
-            make_fake_tensor(Int32, (cute.sym_int(),), (1,), assumed_align=4)
-            for _ in range(4)
-        )
+        return tuple(make_fake_tensor(Int32, (cute.sym_int(),), (1,), assumed_align=4) for _ in range(4))
 
     @kernel_launcher
     def __call__(
@@ -131,9 +126,7 @@ def _candidate_buffers(config: SonarConfig, compress_ratio: int, device: torch.d
             torch.zeros((rows, count), **i32),
             torch.zeros(rows, **i32),
             torch.zeros((logits_rows, topk), **i32),
-            torch.empty(
-                (logits_rows, count * block), device=device, dtype=torch.float32
-            ),
+            torch.empty((logits_rows, count * block), device=device, dtype=torch.float32),
         )
 
     # Allocated during memory profiling, then reused by builders and all four
@@ -197,15 +190,8 @@ class CandidateIndexerMetadataBuilder(DeepseekV32IndexerMetadataBuilder):
             raise ValueError(f"{prefix} does not support microbatching")
         count = config.candidate_topk_blocks
         block = config.candidate_block_size
-        if (
-            count <= 0
-            or count & (count - 1)
-            or block not in (8, 16)
-            or count * block < max(64, config.index_topk)
-        ):
-            raise ValueError(
-                f"{prefix} requires power-of-two candidates of size 8 or 16"
-            )
+        if count <= 0 or count & (count - 1) or block not in (8, 16) or count * block < max(64, config.index_topk):
+            raise ValueError(f"{prefix} requires power-of-two candidates of size 8 or 16")
         self.sparse_block_size = pick_sparse_block_kv(block)
         if kv_cache_spec.num_states not in (16, 32, 64):
             raise ValueError(f"{prefix} requires indexer cache pages of 16, 32 or 64")
@@ -229,9 +215,7 @@ class CandidateIndexerMetadataBuilder(DeepseekV32IndexerMetadataBuilder):
                 page_size=kv_cache_spec.num_states,
                 sparse_block_size=self.sparse_block_size,
             )
-        logger.info_once(
-            "DSV4.1: CuTe DSL candidate-only decode and long-context prefill."
-        )
+        logger.info_once("DSV4.1: CuTe DSL candidate-only decode and long-context prefill.")
 
     def build(
         self,
@@ -240,19 +224,12 @@ class CandidateIndexerMetadataBuilder(DeepseekV32IndexerMetadataBuilder):
         fast_build: bool = False,
     ) -> CandidateIndexerMetadata:
         base = super().build(common_prefix_len, common_attn_metadata, fast_build)
-        metadata = CandidateIndexerMetadata(
-            **{f.name: getattr(base, f.name) for f in fields(base)}
-        )
+        metadata = CandidateIndexerMetadata(**{f.name: getattr(base, f.name) for f in fields(base)})
         # Dense prefill reuses K across queries, especially for a large causal
         # chunk. Candidate scoring needs a long context relative to both.
-        if (
-            base.prefill is not None
-            and base.prefill.max_prefill_seq_len // self.compress_ratio
-            < 2
-            * max(
-                self.logits.shape[1],
-                common_attn_metadata.max_query_len // self.compress_ratio,
-            )
+        if base.prefill is not None and base.prefill.max_prefill_seq_len // self.compress_ratio < 2 * max(
+            self.logits.shape[1],
+            common_attn_metadata.max_query_len // self.compress_ratio,
         ):
             return metadata
         rows = base.num_decode_tokens + base.num_prefill_tokens
@@ -279,17 +256,13 @@ class CandidateIndexerMetadataBuilder(DeepseekV32IndexerMetadataBuilder):
             )
         return metadata
 
-    def update_draft_decode_metadata(
-        self, metadata: DeepseekV32IndexerMetadata
-    ) -> None:
+    def update_draft_decode_metadata(self, metadata: DeepseekV32IndexerMetadata) -> None:
         super().update_draft_decode_metadata(metadata)
         assert isinstance(metadata, CandidateIndexerMetadata)
         plan = metadata.candidate
         if plan is not None:
             assert metadata.decode is not None
-            plan.row_lens[: metadata.num_decode_tokens].copy_(
-                metadata.decode.seq_lens.view(-1)
-            )
+            plan.row_lens[: metadata.num_decode_tokens].copy_(metadata.decode.seq_lens.view(-1))
             plan.prepared = False
 
 

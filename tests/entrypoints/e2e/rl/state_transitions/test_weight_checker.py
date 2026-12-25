@@ -23,6 +23,13 @@ from transformers import (
     TokenizersBackend,
 )
 
+from sonar.distributed.weight_transfer import (
+    HTTPSonarWeightSyncClient,
+    ModuleSource,
+    WeightTransferTrainerFactory,
+)
+from sonar.distributed.weight_transfer.ipc_engine import IPCTrainerInitInfo
+from sonar.platforms import current_platform
 from tests.entrypoints.e2e.rl.conftest import (
     MODEL_NAME,
     gen,
@@ -31,13 +38,6 @@ from tests.entrypoints.e2e.rl.conftest import (
     server,
 )
 from tests.utils import RemoteOpenAIServer, multi_gpu_test
-from sonar.distributed.weight_transfer import (
-    HTTPSonarWeightSyncClient,
-    ModuleSource,
-    WeightTransferTrainerFactory,
-)
-from sonar.distributed.weight_transfer.ipc_engine import IPCTrainerInitInfo
-from sonar.platforms import current_platform
 
 
 def weight_checker(url: str, action: str, baseline=None, model=None) -> requests.Response:

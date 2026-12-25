@@ -28,9 +28,7 @@ def test_v2_output_window_reaches_runtime_config(overrides, expected):
 def test_v2_turns_off_requested_extensible_kv_cache(caplog_sonar):
     from sonar.engine.arg_utils import EngineArgs
 
-    config = EngineArgs(
-        model="baidu/Unlimited-OCR-2", enable_extensible_kv_cache=True
-    ).create_engine_config()
+    config = EngineArgs(model="baidu/Unlimited-OCR-2", enable_extensible_kv_cache=True).create_engine_config()
 
     assert not config.cache_config.enable_extensible_kv_cache
     assert "does not support the extensible KV cache" in caplog_sonar.text
@@ -349,13 +347,8 @@ def test_v2_rocm_defaults_select_aiter_for_dash_and_vision():
     from sonar.engine.arg_utils import EngineArgs
     from sonar.v1.attention.backends.registry import AttentionBackendEnum
 
-    config = EngineArgs(
-        model="baidu/Unlimited-OCR-2", enforce_eager=True
-    ).create_engine_config()
-    assert (
-        config.model_config.hf_text_config.unlimited_ocr2_attention_backend
-        == "ROCM_AITER_FA"
-    )
+    config = EngineArgs(model="baidu/Unlimited-OCR-2", enforce_eager=True).create_engine_config()
+    assert config.model_config.hf_text_config.unlimited_ocr2_attention_backend == "ROCM_AITER_FA"
     assert config.attention_config.backend == AttentionBackendEnum.TRITON_ATTN
     mm_config = config.model_config.multimodal_config
     assert mm_config is not None

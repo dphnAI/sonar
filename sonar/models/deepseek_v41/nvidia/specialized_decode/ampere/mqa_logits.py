@@ -102,9 +102,7 @@ def _decode_e4m3_chunk(values: Int64, chunk: Int32, out: cute.Tensor) -> None:
 
 
 @cute.jit
-def _decode_mxfp4_chunk(
-    values: Int64, scales: Int64, chunk: Int32, out: cute.Tensor
-) -> None:
+def _decode_mxfp4_chunk(values: Int64, scales: Int64, chunk: Int32, out: cute.Tensor) -> None:
     """Dims `8 chunk .. 8 chunk + 7` of an MXFP4 row (64 value bytes at
     `values`, 4 scale bytes at `scales`) into `out[0:8]` as BF16."""
     codes = load_u32(values + chunk * 4)
@@ -127,9 +125,7 @@ class MqaLogits:
     ):
         assert heads % 16 == 0 and heads <= MAX_HEADS
         assert group == 1 or (paged and group * heads <= THREADS)
-        assert candidate_block == 0 or (
-            paged and group == 1 and KEYS % candidate_block == 0
-        )
+        assert candidate_block == 0 or (paged and group == 1 and KEYS % candidate_block == 0)
         assert not fp8 or candidate_block > 0
         self.paged = paged
         self.heads = heads
@@ -165,17 +161,13 @@ class MqaLogits:
         candidate_count: Int32,
         stream: cuda.CUstream,
     ):
-        atom = cute.make_composed_layout(
-            cute.make_swizzle(3, 3, 3), 0, cute.make_layout((8, 64), stride=(64, 1))
-        )
+        atom = cute.make_composed_layout(cute.make_swizzle(3, 3, 3), 0, cute.make_layout((8, 64), stride=(64, 1)))
         q_layout = cute.tile_to_shape(atom, (self.group * self.heads, DIM), (0, 1))
         k_layout = cute.tile_to_shape(atom, (KEYS, DIM), (0, 1))
 
         @cute.struct
         class Storage:
-            q: cute.struct.Align[
-                cute.struct.MemRange[BFloat16, self.group * self.heads * DIM], 1024
-            ]
+            q: cute.struct.Align[cute.struct.MemRange[BFloat16, self.group * self.heads * DIM], 1024]
             k: cute.struct.Align[cute.struct.MemRange[BFloat16, KEYS * DIM], 1024]
             w: cute.struct.MemRange[Float32, self.group * self.heads]
             # A compact tile's key scales (FP8) or ones (MXFP4); 0: no key.
@@ -184,15 +176,11 @@ class MqaLogits:
         # 256 threads as 16 rows x 16 vectors of eight BF16 (one 128-dim row
         # per thread row).
         store = cute.make_tiled_copy_tv(
-            cute.make_copy_atom(
-                cute.nvgpu.CopyUniversalOp(), BFloat16, num_bits_per_copy=128
-            ),
+            cute.make_copy_atom(cute.nvgpu.CopyUniversalOp(), BFloat16, num_bits_per_copy=128),
             cute.make_layout((16, 16), stride=(16, 1)),
             cute.make_layout((1, 8)),
         )
-        tiled_mma = cute.make_tiled_mma(
-            warp.MmaF16BF16Op(BFloat16, Float32, (16, 8, 16)), (1, WARPS, 1)
-        )
+        tiled_mma = cute.make_tiled_mma(warp.MmaF16BF16Op(BFloat16, Float32, (16, 8, 16)), (1, WARPS, 1))
         self.kernel(
             q_values,
             q_scales,
@@ -258,9 +246,7 @@ class MqaLogits:
         start = Int32(0)
         if cutlass.const_expr(not self.paged):
             start = load_s32(row_starts + Int64(row) * 4)
-        lengths = [
-            load_s32(row_ends + Int64(row + r) * 4) - start for r in range(group)
-        ]
+        lengths = [load_s32(row_ends + Int64(row + r) * 4) - start for r in range(group)]
         length = lengths[0]
         row_lengths = cute.make_rmem_tensor(cute.make_layout(group), Int32)
         for r in cutlass.range_constexpr(group):
@@ -304,9 +290,7 @@ class MqaLogits:
                     )
             cute.copy(store, rQ, tQsQ)
             if tid < group * heads:
-                gW = cute.make_tensor(
-                    weights + Int64(row) * heads, cute.make_layout(group * heads)
-                )
+                gW = cute.make_tensor(weights + Int64(row) * heads, cute.make_layout(group * heads))
                 sW[tid] = Float32(gW[tid])
 
             thr_mma = tiled_mma.get_slice(tid)
@@ -314,15 +298,11 @@ class MqaLogits:
             tSrK = thr_mma.make_fragment_B(thr_mma.partition_B(sK))
             tScS = thr_mma.partition_C(cute.make_identity_tensor((group * heads, KEYS)))
             copy_a = cute.make_tiled_copy_A(
-                cute.make_copy_atom(
-                    warp.LdMatrix8x8x16bOp(transpose=False, num_matrices=4), BFloat16
-                ),
+                cute.make_copy_atom(warp.LdMatrix8x8x16bOp(transpose=False, num_matrices=4), BFloat16),
                 tiled_mma,
             )
             copy_b = cute.make_tiled_copy_B(
-                cute.make_copy_atom(
-                    warp.LdMatrix8x8x16bOp(transpose=False, num_matrices=2), BFloat16
-                ),
+                cute.make_copy_atom(warp.LdMatrix8x8x16bOp(transpose=False, num_matrices=2), BFloat16),
                 tiled_mma,
             )
             thr_copy_a = copy_a.get_slice(tid)
@@ -353,12 +333,7 @@ class MqaLogits:
                         listed = Int32(-1)
                         if present == 1:
                             listed = load_s32(
-                                candidates
-                                + (
-                                    Int64(row) * Int64(candidate_stride)
-                                    + Int64(key // block)
-                                )
-                                * 4
+                                candidates + (Int64(row) * Int64(candidate_stride) + Int64(key // block)) * 4
                             )
                         position = listed * block + key % block
                         if listed < 0 or position >= positions:
@@ -369,11 +344,7 @@ class MqaLogits:
                         if cutlass.const_expr(self.paged):
                             page = load_s32(
                                 block_table
-                                + (
-                                    Int64(request) * Int64(block_table_stride)
-                                    + Int64(position // block_size)
-                                )
-                                * 4
+                                + (Int64(request) * Int64(block_table_stride) + Int64(position // block_size)) * 4
                             )
                             base = k_values + Int64(page) * block_bytes
                             offset = Int64(position % block_size)
@@ -406,9 +377,7 @@ class MqaLogits:
                 cute.arch.barrier()
 
                 # ---- S = Q K^T, then sum_h w_h relu(S) ----
-                acc = cute.make_rmem_tensor(
-                    thr_mma.partition_shape_C((group * heads, KEYS)), Float32
-                )
+                acc = cute.make_rmem_tensor(thr_mma.partition_shape_C((group * heads, KEYS)), Float32)
                 acc.fill(0.0)
                 for k in cutlass.range_constexpr(cute.size(tSsQ.shape[2])):
                     cute.copy(copy_a, tSsQ[None, None, k], tSrQ_view[None, None, k])
@@ -435,9 +404,7 @@ class MqaLogits:
                     for j in cutlass.range_constexpr(2):
                         total = sums[2 * r + j]
                         for offset in cutlass.range_constexpr(3):
-                            total = total + cute.arch.shuffle_sync_bfly(
-                                total, offset=4 << offset
-                            )
+                            total = total + cute.arch.shuffle_sync_bfly(total, offset=4 << offset)
                         key = tile * KEYS + (tid // 32) * 8 + (lane % 4) * 2 + j
                         if lane < 4 and key < row_lengths[r]:
                             if cutlass.const_expr(block > 0):
@@ -456,9 +423,7 @@ def _fake(dtype: type[cutlass.Numeric], align: int):
 
 def _pointer(dtype: type[cutlass.Numeric], tensor: torch.Tensor, align: int):
     """A CuTe DSL global-memory pointer to `tensor`'s data."""
-    return make_ptr(
-        dtype, tensor.data_ptr(), cute.AddressSpace.gmem, assumed_align=align
-    )
+    return make_ptr(dtype, tensor.data_ptr(), cute.AddressSpace.gmem, assumed_align=align)
 
 
 @cache
@@ -494,9 +459,7 @@ def _decode_splits_target(device_index: int, group: int) -> int:
     return (DECODE_CTAS_PER_SM if group == 1 else GROUP_CTAS_PER_SM) * sms
 
 
-def _check_query(
-    q_values: torch.Tensor, q_scales: torch.Tensor, weights: torch.Tensor
-) -> tuple[int, int]:
+def _check_query(q_values: torch.Tensor, q_scales: torch.Tensor, weights: torch.Tensor) -> tuple[int, int]:
     """(rows, heads) of contiguous MXFP4 queries `[rows, heads, 64]` with
     scales `[rows, heads, 4]` and FP32 weights `[rows, heads]`."""
     rows, heads = q_values.shape[:2]
@@ -524,9 +487,7 @@ def mqa_logits(
     rows, heads = _check_query(q_values, q_scales, weights)
     assert k_values.is_contiguous() and k_scales.is_contiguous()
     assert row_starts.dtype == torch.int32 and row_ends.dtype == torch.int32
-    out = torch.empty(
-        (rows, max(max_len, 1)), dtype=torch.float32, device=q_values.device
-    )
+    out = torch.empty((rows, max(max_len, 1)), dtype=torch.float32, device=q_values.device)
     splits = (max_len + KEYS * TILES_PER_CTA - 1) // (KEYS * TILES_PER_CTA)
     if rows == 0 or splits == 0:
         return out
@@ -578,9 +539,7 @@ def paged_mqa_logits(
     assert lens.dtype == torch.int32 and lens.numel() == rows
     assert block_table.dtype == torch.int32 and block_table.stride(1) == 1
     assert k_cache.dtype == torch.uint8 and k_cache.shape[1] * 68 <= k_cache.stride(0)
-    out = torch.empty(
-        (rows, (max_len + 3) // 4 * 4), dtype=torch.float32, device=q_values.device
-    )[:, :max_len]
+    out = torch.empty((rows, (max_len + 3) // 4 * 4), dtype=torch.float32, device=q_values.device)[:, :max_len]
     if rows == 0 or max_len == 0:
         return out
     assert rows % group == 0 and group * heads <= THREADS
@@ -662,9 +621,7 @@ def candidate_mqa_logits(
     assert candidates.dtype == torch.int32 and candidates.stride(1) == 1
     assert candidates.shape[0] >= rows and KEYS % candidate_block_size == 0
     width = candidates.shape[1] * candidate_block_size
-    out = torch.empty(
-        (rows, (width + 3) // 4 * 4), dtype=torch.float32, device=q_values.device
-    )[:, :width]
+    out = torch.empty((rows, (width + 3) // 4 * 4), dtype=torch.float32, device=q_values.device)[:, :width]
     compact_lens = torch.empty(rows, dtype=torch.int32, device=q_values.device)
     if rows == 0:
         return out, compact_lens

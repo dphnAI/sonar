@@ -277,7 +277,9 @@ def test_draft_prepare_groups_match_per_group_launches(num_query: int, num_sampl
 
         stock, fused = _prepare_outputs(num_samples), _prepare_outputs(num_samples)
         for i in range(NUM_GROUPS):
-            dflash.prepare_dflash_inputs(**shared, **_outputs_args(stock), **_group_args(stock, tables, range(i, i + 1)))
+            dflash.prepare_dflash_inputs(
+                **shared, **_outputs_args(stock), **_group_args(stock, tables, range(i, i + 1))
+            )
         dflash.prepare_dflash_inputs(**shared, **_outputs_args(fused), **_group_args(fused, tables, range(NUM_GROUPS)))
         torch.accelerator.synchronize()
 

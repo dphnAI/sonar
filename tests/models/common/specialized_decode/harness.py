@@ -116,9 +116,7 @@ def run(
     assert all(len(c) == rows for c in cols), (
         f"every column needs the same number of rows, got {[len(c) for c in cols]}"
     )
-    src = torch.cat(
-        [(c.view(I32) if c.dtype == F32 else c).view(rows, -1) for c in cols], 1
-    )
+    src = torch.cat([(c.view(I32) if c.dtype == F32 else c).view(rows, -1) for c in cols], 1)
     pad = -rows % _BLOCK
     src = torch.cat([src, src[:1].expand(pad, -1)]).contiguous().to(DEV)
     dst = torch.zeros(src.shape[0], n_out, dtype=I32, device=DEV)

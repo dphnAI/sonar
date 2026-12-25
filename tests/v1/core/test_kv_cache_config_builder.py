@@ -7,13 +7,6 @@ from unittest.mock import MagicMock, patch
 import pytest
 import torch
 
-from tests.v1.core.utils import (
-    full_layer,
-    new_kv_cache_group,
-    new_kv_cache_spec,
-    new_mla_spec,
-    sliding_window_layer,
-)
 from sonar.config import CacheConfig, ModelConfig, SonarConfig
 from sonar.platforms import Platform
 from sonar.v1.attention.backends.utils import resolve_kv_cache_layout
@@ -27,6 +20,13 @@ from sonar.v1.core.kv_cache_planning import (
 )
 from sonar.v1.kv_cache_interface import AttentionSpec, KVCacheGroup
 from sonar.v1.kv_cache_layout import KVCacheLayout
+from tests.v1.core.utils import (
+    full_layer,
+    new_kv_cache_group,
+    new_kv_cache_spec,
+    new_mla_spec,
+    sliding_window_layer,
+)
 
 
 def _make_sonar_config(supports_grouping: bool = False) -> MagicMock:

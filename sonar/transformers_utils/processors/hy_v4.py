@@ -34,9 +34,7 @@ from sonar.transformers_utils.configs.hy_v4 import HYV4VLConfig
 
 def smart_resize(height, width, factor=32, min_pixels=4096, max_pixels=4194304):
     if min(height, width, factor, min_pixels) <= 0 or max_pixels < min_pixels:
-        raise ValueError(
-            "Image dimensions and pixel limits must be positive and ordered"
-        )
+        raise ValueError("Image dimensions and pixel limits must be positive and ordered")
     if max(height, width) / min(height, width) > 200:
         raise ValueError("Image aspect ratio must not exceed 200")
     h, w = round(height / factor) * factor, round(width / factor) * factor
@@ -106,9 +104,7 @@ class HYV4VLImageProcessor(TorchvisionBackend):
         kwargs["size"] = dict(kwargs.get("size") or self.size)
         super().__init__(**kwargs)
 
-    def _standardize_kwargs(
-        self, size=None, min_pixels=None, max_pixels=None, **kwargs
-    ):
+    def _standardize_kwargs(self, size=None, min_pixels=None, max_pixels=None, **kwargs):
         size = dict(size or self.size)
         if min_pixels is not None:
             size["shortest_edge"] = min_pixels
@@ -116,9 +112,7 @@ class HYV4VLImageProcessor(TorchvisionBackend):
             size["longest_edge"] = max_pixels
         if kwargs.get("resample") == PILImageResampling.LANCZOS:
             kwargs["resample"] = PILImageResampling.BICUBIC
-        return super()._standardize_kwargs(
-            size=size, min_pixels=min_pixels, max_pixels=max_pixels, **kwargs
-        )
+        return super()._standardize_kwargs(size=size, min_pixels=min_pixels, max_pixels=max_pixels, **kwargs)
 
     def _preprocess(
         self,
@@ -137,9 +131,7 @@ class HYV4VLImageProcessor(TorchvisionBackend):
         disable_grouping=None,
         **kwargs,
     ):
-        grouped, indices = group_images_by_shape(
-            images, disable_grouping=disable_grouping
-        )
+        grouped, indices = group_images_by_shape(images, disable_grouping=disable_grouping)
         outputs, grids = {}, {}
         for shape, batch in grouped.items():
             height, width = batch.shape[-2:]
@@ -151,21 +143,13 @@ class HYV4VLImageProcessor(TorchvisionBackend):
                     size.shortest_edge,
                     size.longest_edge,
                 )
-                batch = self.resize(
-                    batch, SizeDict(height=height, width=width), resample
-                )
+                batch = self.resize(batch, SizeDict(height=height, width=width), resample)
             if height % (patch_size * merge_size) or width % (patch_size * merge_size):
-                raise ValueError(
-                    "Image dimensions must align with patch_size * merge_size"
-                )
+                raise ValueError("Image dimensions must align with patch_size * merge_size")
             if height * width > size.longest_edge:
                 raise ValueError("Image exceeds max_pixels with resizing disabled")
-            batch = self.rescale_and_normalize(
-                batch, do_rescale, rescale_factor, do_normalize, image_mean, image_std
-            )
-            outputs[shape] = patchify(batch, patch_size).reshape(
-                len(batch), -1, 3 * patch_size**2
-            )
+            batch = self.rescale_and_normalize(batch, do_rescale, rescale_factor, do_normalize, image_mean, image_std)
+            outputs[shape] = patchify(batch, patch_size).reshape(len(batch), -1, 3 * patch_size**2)
             grids[shape] = [[1, height // patch_size, width // patch_size]] * len(batch)
         return BatchFeature(
             {
@@ -201,15 +185,11 @@ def adaptive_resize(
 ):
     factor = patch_size * merge_size
     if min(height, width, num_frames, factor, max_pixels) <= 0:
-        raise ValueError(
-            "Video dimensions, frame count and pixel budget must be positive"
-        )
+        raise ValueError("Video dimensions, frame count and pixel budget must be positive")
     frame_tokens = height * width // factor**2 + max(height, width) // factor
     budget = max(
         1,
-        max_pixels // factor**2
-        - timestamp_token_reserve
-        - timestamp_token_per_frame * num_frames,
+        max_pixels // factor**2 - timestamp_token_reserve - timestamp_token_per_frame * num_frames,
     )
     if frame_tokens * num_frames > budget:
         scale = math.sqrt(budget / (frame_tokens * num_frames))
@@ -268,17 +248,13 @@ class HYV4VLVideoProcessor(BaseVideoProcessor):
         kwargs["size"] = dict(kwargs.get("size") or self.size)
         super().__init__(**kwargs)
 
-    def _standardize_kwargs(
-        self, size=None, min_pixels=None, max_pixels=None, **kwargs
-    ):
+    def _standardize_kwargs(self, size=None, min_pixels=None, max_pixels=None, **kwargs):
         size = dict(size or self.size)
         if min_pixels is not None:
             size["shortest_edge"] = min_pixels
         if max_pixels is not None:
             size["longest_edge"] = max_pixels
-        return super()._standardize_kwargs(
-            size=size, min_pixels=min_pixels, max_pixels=max_pixels, **kwargs
-        )
+        return super()._standardize_kwargs(size=size, min_pixels=min_pixels, max_pixels=max_pixels, **kwargs)
 
     def preprocess(self, videos, **kwargs: Unpack[HYV4VideoProcessorKwargs]):
         if kwargs.get("num_frames") is not None and "fps" not in kwargs:
@@ -298,15 +274,12 @@ class HYV4VLVideoProcessor(BaseVideoProcessor):
             desired = math.floor(total / metadata.fps * fps) if fps > 0 else maximum
             num_frames = min(total, max(minimum, min(maximum, desired)))
         if not 0 < num_frames <= total:
-            raise ValueError(
-                "num_frames must be positive and not exceed available frames"
-            )
+            raise ValueError("num_frames must be positive and not exceed available frames")
         segment = (total - 1) / num_frames
         return np.array(
             [
                 min(
-                    (int(np.round(segment * i)) + int(np.round(segment * (i + 1))))
-                    // 2,
+                    (int(np.round(segment * i)) + int(np.round(segment * (i + 1)))) // 2,
                     total - 1,
                 )
                 for i in range(num_frames)
@@ -339,9 +312,7 @@ class HYV4VLVideoProcessor(BaseVideoProcessor):
             if t == 0:
                 raise ValueError("Video must contain at least one frame")
             if t > (kwargs.get("max_frames") or self.max_frames):
-                raise ValueError(
-                    "Video exceeds max_frames; sample frames before encoding"
-                )
+                raise ValueError("Video exceeds max_frames; sample frames before encoding")
             if do_convert_rgb:
                 video = self.convert_to_rgb(video)
             if do_resize:
@@ -356,22 +327,14 @@ class HYV4VLVideoProcessor(BaseVideoProcessor):
                     timestamp_token_per_frame
                     if timestamp_token_per_frame is not None
                     else self.timestamp_token_per_frame,
-                    timestamp_token_reserve
-                    if timestamp_token_reserve is not None
-                    else self.timestamp_token_reserve,
+                    timestamp_token_reserve if timestamp_token_reserve is not None else self.timestamp_token_reserve,
                 )
-                video = self.resize(
-                    video, SizeDict(height=h, width=w), PILImageResampling.BICUBIC
-                )
+                video = self.resize(video, SizeDict(height=h, width=w), PILImageResampling.BICUBIC)
             if h % (patch_size * merge_size) or w % (patch_size * merge_size):
-                raise ValueError(
-                    "Video frame dimensions must align with patch and merge"
-                )
+                raise ValueError("Video frame dimensions must align with patch and merge")
             if t * h * w > size.longest_edge:
                 raise ValueError("Processed video exceeds its total max_pixels budget")
-            video = self.rescale_and_normalize(
-                video, do_rescale, rescale_factor, do_normalize, image_mean, image_std
-            )
+            video = self.rescale_and_normalize(video, do_rescale, rescale_factor, do_normalize, image_mean, image_std)
             pixels.append(patchify(video, patch_size))
             grids.append([t, h // patch_size, w // patch_size])
         return BatchFeature(
@@ -449,9 +412,7 @@ class HYV4VLProcessor(ProcessorMixin):
             if token is None:
                 raise ValueError(f"HYV4 tokenizer is missing {name}={value}")
             if tokenizer.convert_tokens_to_ids(token) != value:
-                raise ValueError(
-                    f"HYV4 tokenizer {token_name} does not match {name}={value}"
-                )
+                raise ValueError(f"HYV4 tokenizer {token_name} does not match {name}={value}")
             setattr(self, token_name, token)
             setattr(self, name, value)
         for component in (image_processor, video_processor):
@@ -461,35 +422,25 @@ class HYV4VLProcessor(ProcessorMixin):
                 ("spatial_patch_size", "spatial_patch_size"),
                 ("temporal_patch_size", "temporal_patch_size"),
             ):
-                if getattr(component, name) != getattr(
-                    self.config.vision_config, config_name
-                ):
-                    raise ValueError(
-                        f"HYV4 processor {name} disagrees with vision_config"
-                    )
+                if getattr(component, name) != getattr(self.config.vision_config, config_name):
+                    raise ValueError(f"HYV4 processor {name} disagrees with vision_config")
 
     @classmethod
     def from_pretrained(cls, pretrained_model_name_or_path, **kwargs):
         tokenizer = kwargs.pop("tokenizer", None)
         config = kwargs.pop("config", None)
         load_kwargs = {
-            key: kwargs.pop(key)
-            for key in ("revision", "cache_dir", "local_files_only", "token")
-            if key in kwargs
+            key: kwargs.pop(key) for key in ("revision", "cache_dir", "local_files_only", "token") if key in kwargs
         }
         kwargs.pop("trust_remote_code", None)
         kwargs.pop("use_fast", None)
         kwargs.pop("backend", None)
-        config = config or HYV4VLConfig.from_pretrained(
-            pretrained_model_name_or_path, **load_kwargs
-        )
+        config = config or HYV4VLConfig.from_pretrained(pretrained_model_name_or_path, **load_kwargs)
         if tokenizer is None:
             tokenizer = AutoTokenizer.from_pretrained(
                 pretrained_model_name_or_path, trust_remote_code=False, **load_kwargs
             )
-        processor_dict, _ = HYV4VLImageProcessor.get_image_processor_dict(
-            pretrained_model_name_or_path, **load_kwargs
-        )
+        processor_dict, _ = HYV4VLImageProcessor.get_image_processor_dict(pretrained_model_name_or_path, **load_kwargs)
         image_kwargs = {**processor_dict, **kwargs.pop("images_kwargs", {})}
         video_kwargs = {**processor_dict, **kwargs.pop("videos_kwargs", {})}
         for key, value in kwargs.items():
@@ -524,11 +475,7 @@ class HYV4VLProcessor(ProcessorMixin):
             raise ValueError("Video timestamps must match merged frame count")
         tokens = []
         for timestamp in timestamps:
-            tokens.extend(
-                self.tokenizer.encode(
-                    f"<{float(timestamp):.1f} seconds>", add_special_tokens=False
-                )
-            )
+            tokens.extend(self.tokenizer.encode(f"<{float(timestamp):.1f} seconds>", add_special_tokens=False))
             tokens.extend([self.image_start_token_id])
             tokens.extend([self.video_token_id] * per_frame)
             tokens.extend([self.image_end_token_id])
@@ -566,13 +513,8 @@ class HYV4VLProcessor(ProcessorMixin):
             for index, (frames, raw_metadata) in enumerate(items):
                 metadata = deepcopy(raw_metadata or {})
                 if isinstance(metadata, VideoMetadata):
-                    metadata = {
-                        field.name: getattr(metadata, field.name)
-                        for field in fields(metadata)
-                    }
-                do_sample = metadata.pop(
-                    "do_sample_frames", video_options.get("do_sample_frames", False)
-                )
+                    metadata = {field.name: getattr(metadata, field.name) for field in fields(metadata)}
+                do_sample = metadata.pop("do_sample_frames", video_options.get("do_sample_frames", False))
                 offset = float(metadata.pop("timestamp_offset", 0.0))
                 interval = metadata.pop("second_per_grid_t", None)
                 if interval is None and second_per_grid_ts is not None:
@@ -580,12 +522,9 @@ class HYV4VLProcessor(ProcessorMixin):
                         raise ValueError("second_per_grid_ts must match video count")
                     interval = float(second_per_grid_ts[index])
                 if not math.isfinite(offset) or (
-                    interval is not None
-                    and (not math.isfinite(interval) or interval <= 0)
+                    interval is not None and (not math.isfinite(interval) or interval <= 0)
                 ):
-                    raise ValueError(
-                        "Video timestamps require a finite offset and positive interval"
-                    )
+                    raise ValueError("Video timestamps require a finite offset and positive interval")
                 metadata.setdefault("total_num_frames", len(frames))
                 metadata.setdefault("fps", 24.0)
                 if (
@@ -598,9 +537,7 @@ class HYV4VLProcessor(ProcessorMixin):
                 if metadata.get("frames_indices") is None:
                     metadata["frames_indices"] = list(range(len(frames)))
                 if do_sample and len(frames) != metadata["total_num_frames"]:
-                    raise ValueError(
-                        f"Video {index} was already sampled; set do_sample_frames=False"
-                    )
+                    raise ValueError(f"Video {index} was already sampled; set do_sample_frames=False")
                 output = self.video_processor(
                     [frames],
                     **{**video_options, "do_sample_frames": do_sample},
@@ -612,9 +549,7 @@ class HYV4VLProcessor(ProcessorMixin):
                 t = int(grid[0])
                 indices = list(processed_metadata.frames_indices)
                 if len(indices) != t:
-                    raise ValueError(
-                        f"Video {index} frame indices do not match processed frames"
-                    )
+                    raise ValueError(f"Video {index} frame indices do not match processed frames")
                 tau = self.config.vision_config.temporal_patch_size
                 indices += [indices[-1]] * (-len(indices) % tau)
                 count = math.ceil(t / tau)
@@ -622,8 +557,7 @@ class HYV4VLProcessor(ProcessorMixin):
                     times = [offset + i * interval for i in range(count)]
                 else:
                     times = [
-                        offset
-                        + sum(indices[i : i + tau]) / tau / processed_metadata.fps
+                        offset + sum(indices[i : i + tau]) / tau / processed_metadata.fps
                         for i in range(0, len(indices), tau)
                     ]
                 pixels.append(output["pixel_values_videos"])
@@ -650,20 +584,14 @@ class HYV4VLProcessor(ProcessorMixin):
                         if image_index >= len(data["image_grid_thw"]):
                             raise ValueError("More image placeholders than images")
                         grid = data["image_grid_thw"][image_index]
-                        expanded.append(
-                            image_pad * len(self.get_replacement("image", grid))
-                        )
+                        expanded.append(image_pad * len(self.get_replacement("image", grid)))
                         image_index += 1
                     elif part == video_pad and videos is not None:
                         if video_index >= len(data["video_grid_thw"]):
                             raise ValueError("More video placeholders than videos")
                         grid = data["video_grid_thw"][video_index]
-                        count, _, _ = vision_token_grid(
-                            grid, self.config.vision_config, "video"
-                        )
-                        times = data["video_timestamps"][
-                            timestamp_index : timestamp_index + count
-                        ]
+                        count, _, _ = vision_token_grid(grid, self.config.vision_config, "video")
+                        times = data["video_timestamps"][timestamp_index : timestamp_index + count]
                         expanded.append(
                             self.tokenizer.decode(
                                 self.get_replacement("video", grid, times),
@@ -676,9 +604,7 @@ class HYV4VLProcessor(ProcessorMixin):
                     else:
                         expanded.append(part)
                 expanded_texts.append("".join(expanded))
-            if image_index != len(data.get("image_grid_thw", [])) or video_index != len(
-                data.get("video_grid_thw", [])
-            ):
+            if image_index != len(data.get("image_grid_thw", [])) or video_index != len(data.get("video_grid_thw", [])):
                 raise ValueError("Media count must match image/video placeholders")
             data.update(self.tokenizer(expanded_texts, **text_options))
         return BatchFeature(data)

@@ -212,10 +212,7 @@ def batch_store_block(
         view_slices = [view_B[x : x + block_size] for x in offsets]
         tmp_paths = [p + _get_tmp_suffix() for p in paths]
         return batch_store_block_C(tmp_paths, paths, view_slices, use_o_direct)
-    return sum(
-        _store_block(path, view, offset, block_size, use_o_direct)
-        for path, offset in zip(paths, offsets)
-    )
+    return sum(_store_block(path, view, offset, block_size, use_o_direct) for path, offset in zip(paths, offsets))
 
 
 def batch_load_block(

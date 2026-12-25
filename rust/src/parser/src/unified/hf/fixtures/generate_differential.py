@@ -173,9 +173,7 @@ GLM = {
             "join": "",
         },
         "tool_calls": {
-            "open_pattern": (
-                r"\s*<tool_call>\s*(?P<name>[^<]*?)\s*(?=<arg_key>|</tool_call>)"
-            ),
+            "open_pattern": (r"\s*<tool_call>\s*(?P<name>[^<]*?)\s*(?=<arg_key>|</tool_call>)"),
             "close": "</tool_call>",
             "repeats": True,
             "content": "xml-inline",
@@ -259,9 +257,7 @@ INKLING = {
             "content_args": {"strip": False},
         },
         "tool_calls": {
-            "open_pattern": (
-                r"(?:<\|message_model\|>)?[^<]*<\|content_invoke_tool_json\|>"
-            ),
+            "open_pattern": (r"(?:<\|message_model\|>)?[^<]*<\|content_invoke_tool_json\|>"),
             "close": "<|end_message|>",
             "repeats": True,
             "content": "json",
@@ -273,10 +269,7 @@ INKLING = {
     },
 }
 
-INKLING_PREFIX = (
-    "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|>"
-    "<|message_model|>"
-)
+INKLING_PREFIX = "<|message_system|><|content_text|>Thinking effort level: 0.9<|end_message|><|message_model|>"
 
 ALARM_TOOLS = [
     {
@@ -417,10 +410,7 @@ CASES += [
         "qwen3_xml",
         QWEN3_XML,
         QWEN3_THINKING,
-        (
-            "Calling it directly.\n<tool_call>\n<function=get_time>\n</function>\n"
-            "</tool_call>"
-        ),
+        ("Calling it directly.\n<tool_call>\n<function=get_time>\n</function>\n</tool_call>"),
         None,
     ),
     # A call ends where the next starts; parameters end where the next
@@ -500,10 +490,7 @@ CASES += [
         "ernie",
         ERNIE,
         "",
-        (
-            "The user greets me.\n</think>\n\n"
-            "<response>\nHello! How can I help?\n</response>\n</s>"
-        ),
+        ("The user greets me.\n</think>\n\n<response>\nHello! How can I help?\n</response>\n</s>"),
         None,
     ),
     (
@@ -542,10 +529,7 @@ CASES += [
         "inkling",
         INKLING,
         INKLING_PREFIX,
-        (
-            "<|content_text|>a < b, <i>c</i><|end_message|>"
-            "<|message_model|>author <|content_text|> more<|end_message|>"
-        ),
+        ("<|content_text|>a < b, <i>c</i><|end_message|><|message_model|>author <|content_text|> more<|end_message|>"),
         None,
     ),
 ]

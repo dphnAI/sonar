@@ -51,9 +51,7 @@ EOT = "<|eot|>"
 
 _RECIPIENT_RE = re.compile(r"to=([A-Za-z0-9_.\-]+)\s*$")
 _HEADER_TAIL_RE = re.compile(r"(?:t|to|to=[A-Za-z0-9_.\-]{0,256})$")
-_INVOKE_RE = re.compile(
-    r'<atem:invoke\b[^<>]*?\bname="([^"]+)"[^<>]*>(.*?)</atem:invoke>', re.DOTALL
-)
+_INVOKE_RE = re.compile(r'<atem:invoke\b[^<>]*?\bname="([^"]+)"[^<>]*>(.*?)</atem:invoke>', re.DOTALL)
 _PARAMETER_RE = re.compile(
     r'<atem:parameter\b[^<>]*?\bname="([^"]+)"[^<>]*?>(.*?)</atem:parameter>',
     re.DOTALL,
@@ -89,9 +87,7 @@ def muse_config() -> ParserEngineConfig:
         "CONTENT_HEADER": Transition(ParserState.CONTENT),
         # The dropped body is buffered as header text and discarded with it.
         "DROPPED_HEADER": Transition(ParserState.MESSAGE_HEADER),
-        "TOOL_HEADER": Transition(
-            ParserState.TOOL_PREAMBLE, (EventType.REASONING_END,)
-        ),
+        "TOOL_HEADER": Transition(ParserState.TOOL_PREAMBLE, (EventType.REASONING_END,)),
         "START": Transition(ParserState.MESSAGE_HEADER),
         # Content keeps the bodies after a tool message when the tool pass
         # re-parses the reasoning pass's content.
@@ -141,9 +137,7 @@ class MuseStreamingParserEngine(StreamingParserEngine):
         self._record_reasoning_tokens(events)
         return events
 
-    def _on_terminal(
-        self, terminal: str, value: str, token_count: int = 0
-    ) -> list[SemanticEvent]:
+    def _on_terminal(self, terminal: str, value: str, token_count: int = 0) -> list[SemanticEvent]:
         events: list[SemanticEvent] = []
         if terminal == "MSG":
             self._routed_header = True
@@ -154,10 +148,7 @@ class MuseStreamingParserEngine(StreamingParserEngine):
         else:
             events.extend(self._flush_unframed_text())
         events.extend(self._flush_header_tail())
-        if (
-            self.state is ParserState.TOOL_PREAMBLE
-            and (ParserState.TOOL_PREAMBLE, terminal) in self.config.transitions
-        ):
+        if self.state is ParserState.TOOL_PREAMBLE and (ParserState.TOOL_PREAMBLE, terminal) in self.config.transitions:
             self._tool_body = ""
             self._tool_body_pos = 0
         events.extend(super()._on_terminal(terminal, value, token_count))
@@ -193,11 +184,7 @@ class MuseStreamingParserEngine(StreamingParserEngine):
         return header
 
     def _flush_unframed_text(self) -> list[SemanticEvent]:
-        if (
-            self.state is not ParserState.MESSAGE_HEADER
-            or self._routed_header
-            or not self._message_header_buffer
-        ):
+        if self.state is not ParserState.MESSAGE_HEADER or self._routed_header or not self._message_header_buffer:
             return []
         text = self._message_header_buffer
         token_count = self._message_header_token_count
@@ -253,9 +240,7 @@ class MuseParser(ParserEngine):
         vocab = self.vocab
         self._message_ids = (vocab.get(MESSAGE),)
         self._start_id = vocab.get(START)
-        self._boundary_ids = tuple(
-            vocab.get(token) for token in (START, MESSAGE, EOM, EOT)
-        )
+        self._boundary_ids = tuple(vocab.get(token) for token in (START, MESSAGE, EOM, EOT))
 
     def is_reasoning_end(self, input_ids: Sequence[int]) -> bool:
         pos = len(input_ids)
@@ -265,9 +250,7 @@ class MuseParser(ParserEngine):
                 return ended
         return False
 
-    def is_reasoning_end_streaming(
-        self, input_ids: Sequence[int], delta_ids: Iterable[int]
-    ) -> bool:
+    def is_reasoning_end_streaming(self, input_ids: Sequence[int], delta_ids: Iterable[int]) -> bool:
         pos = len(input_ids)
         start = max(pos - len(list(delta_ids)), 0)
         while (pos := rfind_tokens(input_ids, self._message_ids, start, pos)) >= 0:
@@ -281,11 +264,7 @@ class MuseParser(ParserEngine):
         boundary = rfind_tokens(input_ids, self._boundary_ids, start, pos)
         begin = boundary + 1 if boundary >= 0 else start
         header = self.model_tokenizer.decode(list(input_ids[begin:pos]))
-        if (
-            boundary >= 0
-            and input_ids[boundary] == self._start_id
-            and not header.startswith("assistant")
-        ):
+        if boundary >= 0 and input_ids[boundary] == self._start_id and not header.startswith("assistant"):
             return False
         return True if _route_header(header)[0] == "TOOL_HEADER" else None
 
@@ -330,9 +309,7 @@ class MuseParser(ParserEngine):
         if not sep or not find_tool_name(self._tools, head):
             return name
         names = (
-            tool.function.name
-            if isinstance(tool, ChatCompletionToolsParam)
-            else tool.name
+            tool.function.name if isinstance(tool, ChatCompletionToolsParam) else tool.name
             for tool in get_function_tools(self._tools)
         )
         if head != tail and any(n.startswith(f"{head}.") for n in names):

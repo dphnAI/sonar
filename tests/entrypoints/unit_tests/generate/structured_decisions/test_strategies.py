@@ -24,7 +24,6 @@ from fastapi.testclient import TestClient
 from PIL import Image
 from starlette.datastructures import State
 
-from tests.multimodal.utils import create_long_gop_video
 from sonar.config import DeviceConfig, ModelConfig, ParallelConfig, SonarConfig
 from sonar.engine.protocol import EngineClient
 from sonar.entrypoints.generate.structured_decisions.api_router import (
@@ -110,6 +109,7 @@ from sonar.renderers.online_renderer import OnlineRenderer
 from sonar.renderers.types import ChatTemplateConfig
 from sonar.sampling_params import MAX_LOGPROB_TOKEN_IDS, SamplingParams
 from sonar.tokenizers import cached_get_tokenizer, get_tokenizer
+from tests.multimodal.utils import create_long_gop_video
 
 LIQUID = {"model": "LiquidAI/d1-3B"}
 

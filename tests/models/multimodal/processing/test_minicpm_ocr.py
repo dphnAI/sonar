@@ -543,9 +543,7 @@ def test_scoped_upsize_kwargs_are_promoted_to_the_flat_form():
     so without this an `images_kwargs` (or server-level) upsize option would be
     silently ignored.
     """
-    processor = _processor_with_merge(
-        {"images_kwargs": {"small_image_upsize": "never"}}
-    )
+    processor = _processor_with_merge({"images_kwargs": {"small_image_upsize": "never"}})
     promoted = processor._promote_image_upsize_kwargs({"max_slice_nums": 4})
 
     assert promoted["small_image_upsize"] == "never"
@@ -578,9 +576,7 @@ def test_declared_upsize_kwargs_match_the_transformers_schema():
     it, so this list is what decides whether a request option is honoured.
     """
     assert set(_OCR_IMAGE_UPSIZE_KWARGS) == {"small_image_upsize"}
-    image_processing = pytest.importorskip(
-        "transformers.models.minicpm_ocr.image_processing_minicpm_ocr"
-    )
+    image_processing = pytest.importorskip("transformers.models.minicpm_ocr.image_processing_minicpm_ocr")
     declared = image_processing.MiniCPMOcrImageProcessorKwargs.__annotations__
     assert set(_OCR_IMAGE_UPSIZE_KWARGS) <= set(declared)
     assert set(_VIDEO_PINNED_UPSIZE_KWARGS) <= set(declared)
@@ -615,11 +611,7 @@ def _video_item(num_frames: int, width: int, height: int) -> tuple:
 
 
 def _num_embeds(processor, modality: str, item, hf_processor_mm_kwargs=None) -> int:
-    pattern = (
-        processor.info.image_pattern
-        if modality == "image"
-        else processor.info.video_pattern
-    )
+    pattern = processor.info.image_pattern if modality == "image" else processor.info.video_pattern
     processed = processor(
         pattern,
         mm_items=processor.info.parse_mm_data({modality: [item]}),
@@ -630,12 +622,8 @@ def _num_embeds(processor, modality: str, item, hf_processor_mm_kwargs=None) -> 
 
 @pytest.mark.parametrize("mm_processor_kwargs", [None, {"small_image_upsize": "never"}])
 @pytest.mark.parametrize(("width", "height"), [(200, 120), (1265, 1112)])
-def test_video_tokens_match_the_transformers_processor(
-    mm_processor_kwargs, width: int, height: int
-):
-    model_config, processor = _ocr_processor(
-        mm_processor_kwargs, {"image": 0, "video": 1}
-    )
+def test_video_tokens_match_the_transformers_processor(mm_processor_kwargs, width: int, height: int):
+    model_config, processor = _ocr_processor(mm_processor_kwargs, {"image": 0, "video": 1})
     video = _video_item(2, width, height)
     hf_processor = processor.info.get_hf_processor()
     reference = hf_processor(
@@ -644,18 +632,12 @@ def test_video_tokens_match_the_transformers_processor(
         videos_kwargs={"do_sample_frames": False},
         return_tensors="pt",
     )
-    video_token_id = hf_processor.tokenizer.convert_tokens_to_ids(
-        hf_processor.video_token
-    )
-    budget = processor.info.get_mm_max_tokens_per_item(
-        seq_len=model_config.max_model_len, mm_counts={"video": 1}
-    )
+    video_token_id = hf_processor.tokenizer.convert_tokens_to_ids(hf_processor.video_token)
+    budget = processor.info.get_mm_max_tokens_per_item(seq_len=model_config.max_model_len, mm_counts={"video": 1})
     dummy = processor.get_dummy_mm_inputs({"video": 1})
     dummy_embeds = sum(p.get_num_embeds() for p in dummy["mm_placeholders"]["video"])
 
-    assert _num_embeds(processor, "video", video) == int(
-        (reference["input_ids"] == video_token_id).sum()
-    )
+    assert _num_embeds(processor, "video", video) == int((reference["input_ids"] == video_token_id).sum())
     assert budget is not None
     assert dummy_embeds <= budget["video"]
 
@@ -665,9 +647,7 @@ def test_scoped_small_image_upsize_matches_the_transformers_processor(
     kwargs_on_init: bool,
 ):
     kwargs = {"images_kwargs": {"small_image_upsize": "never"}}
-    _, processor = _ocr_processor(
-        kwargs if kwargs_on_init else None, {"image": 1, "video": 0}
-    )
+    _, processor = _ocr_processor(kwargs if kwargs_on_init else None, {"image": 1, "video": 0})
     image = PIL.Image.fromarray(np.full((120, 200, 3), 255, dtype=np.uint8))
     hf_processor = processor.info.get_hf_processor()
     reference = hf_processor(
@@ -676,13 +656,11 @@ def test_scoped_small_image_upsize_matches_the_transformers_processor(
         images_kwargs={"small_image_upsize": "never"},
         return_tensors="pt",
     )
-    image_token_id = hf_processor.tokenizer.convert_tokens_to_ids(
-        hf_processor.image_token
-    )
+    image_token_id = hf_processor.tokenizer.convert_tokens_to_ids(hf_processor.image_token)
 
-    assert _num_embeds(
-        processor, "image", image, {} if kwargs_on_init else kwargs
-    ) == int((reference["input_ids"] == image_token_id).sum())
+    assert _num_embeds(processor, "image", image, {} if kwargs_on_init else kwargs) == int(
+        (reference["input_ids"] == image_token_id).sum()
+    )
 
 
 @pytest.mark.parametrize(
@@ -694,12 +672,8 @@ def test_scoped_small_image_upsize_matches_the_transformers_processor(
     ],
 )
 def test_image_budget_covers_the_largest_image(mm_processor_kwargs):
-    model_config, processor = _ocr_processor(
-        mm_processor_kwargs, limit_mm_per_prompt={"image": 1, "video": 0}
-    )
-    budget = processor.info.get_mm_max_tokens_per_item(
-        seq_len=model_config.max_model_len, mm_counts={"image": 1}
-    )
+    model_config, processor = _ocr_processor(mm_processor_kwargs, limit_mm_per_prompt={"image": 1, "video": 0})
+    budget = processor.info.get_mm_max_tokens_per_item(seq_len=model_config.max_model_len, mm_counts={"image": 1})
     dummy = processor.get_dummy_mm_inputs({"image": 1})
     dummy_embeds = sum(p.get_num_embeds() for p in dummy["mm_placeholders"]["image"])
     dense_text = np.full((188, 7474, 3), 255, dtype=np.uint8)
@@ -709,9 +683,7 @@ def test_image_budget_covers_the_largest_image(mm_processor_kwargs):
 
     assert budget is not None
     assert dummy_embeds <= budget["image"]
-    assert budget["image"] >= _num_embeds(
-        processor, "image", PIL.Image.fromarray(dense_text)
-    )
+    assert budget["image"] >= _num_embeds(processor, "image", PIL.Image.fromarray(dense_text))
     dummy_pixels = dummy["mm_kwargs"].get_data()["pixel_values"]
     for image in (PIL.Image.fromarray(dense_text), PIL.Image.new("RGB", (126, 14334))):
         processed = processor(
@@ -720,9 +692,7 @@ def test_image_budget_covers_the_largest_image(mm_processor_kwargs):
             hf_processor_mm_kwargs={},
         )
         pixels = processed["mm_kwargs"].get_data()["pixel_values"]
-        assert dummy_pixels.shape[-4] * dummy_pixels.shape[-1] >= (
-            pixels.shape[-4] * pixels.shape[-1]
-        )
+        assert dummy_pixels.shape[-4] * dummy_pixels.shape[-1] >= (pixels.shape[-4] * pixels.shape[-1])
 
 
 @pytest.mark.parametrize("scale_resolution", [56, 64])
@@ -735,9 +705,7 @@ def test_image_budget_covers_adaptive_tiny_images(scale_resolution):
         },
         limit_mm_per_prompt={"image": 1, "video": 0},
     )
-    budget = processor.info.get_mm_max_tokens_per_item(
-        seq_len=model_config.max_model_len, mm_counts={"image": 1}
-    )
+    budget = processor.info.get_mm_max_tokens_per_item(seq_len=model_config.max_model_len, mm_counts={"image": 1})
     dummy = processor.get_dummy_mm_inputs({"image": 1})
     dummy_pixels = dummy["mm_kwargs"].get_data()["pixel_values"]
 
@@ -745,22 +713,16 @@ def test_image_budget_covers_adaptive_tiny_images(scale_resolution):
     for size in ((196, 1), (1, 196)):
         processed = processor(
             processor.info.image_pattern,
-            mm_items=processor.info.parse_mm_data(
-                {"image": [PIL.Image.new("RGB", size)]}
-            ),
+            mm_items=processor.info.parse_mm_data({"image": [PIL.Image.new("RGB", size)]}),
             hf_processor_mm_kwargs={},
         )
         pixels = processed["mm_kwargs"].get_data()["pixel_values"]
         num_embeds = processed["mm_placeholders"]["image"][0].get_num_embeds()
         assert budget["image"] >= num_embeds
-        assert dummy_pixels.shape[-4] * dummy_pixels.shape[-1] >= (
-            pixels.shape[-4] * pixels.shape[-1]
-        )
+        assert dummy_pixels.shape[-4] * dummy_pixels.shape[-1] >= (pixels.shape[-4] * pixels.shape[-1])
 
 
-@pytest.mark.parametrize(
-    "hint", [{"width": 32, "height": 32}, {"width": 64, "height": 64}]
-)
+@pytest.mark.parametrize("hint", [{"width": 32, "height": 32}, {"width": 64, "height": 64}])
 def test_size_hints_do_not_lower_the_adaptive_tiny_image_budget(hint):
     model_config, processor = _ocr_processor(
         {
@@ -770,14 +732,10 @@ def test_size_hints_do_not_lower_the_adaptive_tiny_image_budget(hint):
         },
         limit_mm_per_prompt={"image": {"count": 1, **hint}, "video": 0},
     )
-    budget = processor.info.get_mm_max_tokens_per_item(
-        seq_len=model_config.max_model_len, mm_counts={"image": 1}
-    )
+    budget = processor.info.get_mm_max_tokens_per_item(seq_len=model_config.max_model_len, mm_counts={"image": 1})
 
     assert budget is not None
-    assert budget["image"] >= _num_embeds(
-        processor, "image", PIL.Image.new("RGB", (196, 1))
-    )
+    assert budget["image"] >= _num_embeds(processor, "image", PIL.Image.new("RGB", (196, 1)))
 
 
 # --------------------------------------------------------------------------

@@ -958,9 +958,7 @@ class Gemma3nTextModel(nn.Module, SupportsQuant):
         forward_context = get_forward_context()
         orig_batch_desc = forward_context.batch_descriptor
         if orig_batch_desc is not None:
-            forward_context.batch_descriptor = replace(
-                orig_batch_desc, num_tokens=num_padded_logits_indices
-            )
+            forward_context.batch_descriptor = replace(orig_batch_desc, num_tokens=num_padded_logits_indices)
 
         cross_decoder_hidden_states = self.cross_decoder(
             positions=self.positions[:num_padded_logits_indices],

@@ -9,19 +9,6 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tests.v1.core.utils import new_kv_cache_group, uniform_spec
-from tests.v1.kv_connector.umbp_test_utils import (
-    MemoryRuntime,
-    _hybrid_kv_cache_config,
-    _kv_cache_config,
-    _SchedulerHandle,
-    _sonar_config,
-    _WorkerHandle,
-    make_kv_cache_manager,
-    make_request,
-    make_scheduler_output,
-    mori_has_umbp,
-)
 from sonar.distributed.kv_transfer.kv_connector.v1.base import KVLoadRange
 from sonar.distributed.kv_transfer.kv_connector.v1.umbp import (
     scheduler as umbp_scheduler,
@@ -64,6 +51,19 @@ from sonar.v1.kv_cache_interface import (
     KVCacheTensor,
     MLAAttentionSpec,
     SparseCacheRole,
+)
+from tests.v1.core.utils import new_kv_cache_group, uniform_spec
+from tests.v1.kv_connector.umbp_test_utils import (
+    MemoryRuntime,
+    _hybrid_kv_cache_config,
+    _kv_cache_config,
+    _SchedulerHandle,
+    _sonar_config,
+    _WorkerHandle,
+    make_kv_cache_manager,
+    make_request,
+    make_scheduler_output,
+    mori_has_umbp,
 )
 
 mori_available = importlib.util.find_spec("mori") is not None

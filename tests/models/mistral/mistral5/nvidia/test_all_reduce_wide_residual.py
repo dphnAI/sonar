@@ -7,11 +7,6 @@ import pytest
 import torch
 from torch.multiprocessing import spawn
 
-from tests.utils import (
-    ensure_current_sonar_config,
-    init_test_distributed_environment,
-    multi_gpu_marks,
-)
 from sonar.distributed import cleanup_dist_env_and_memory, get_tp_group
 from sonar.model_executor.layers.quantization.utils.mxfp8_utils import (
     mxfp8_e4m3_quantize,
@@ -19,6 +14,11 @@ from sonar.model_executor.layers.quantization.utils.mxfp8_utils import (
 from sonar.models.mistral.mistral5.nvidia import all_reduce_wide_residual as fused
 from sonar.platforms import current_platform
 from sonar.utils.network_utils import get_open_port
+from tests.utils import (
+    ensure_current_sonar_config,
+    init_test_distributed_environment,
+    multi_gpu_marks,
+)
 
 TP, HIDDEN, STREAMS, MAX_FORGET, EPS = 4, 5632, 3, 0.1, 1e-5
 pytestmark = [

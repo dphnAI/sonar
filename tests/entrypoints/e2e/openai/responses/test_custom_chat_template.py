@@ -5,8 +5,8 @@ from typing import Any
 
 import pytest
 
-from tests.utils import RemoteOpenAIServer
 from sonar.tokenizers import get_tokenizer
+from tests.utils import RemoteOpenAIServer
 
 
 @pytest.mark.asyncio

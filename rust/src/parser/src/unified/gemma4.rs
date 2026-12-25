@@ -581,9 +581,9 @@ mod tests {
     use std::sync::Arc;
 
     use serde_json::{Value, json};
-    use thiserror_ext::AsReport;
     use sonar_tokenizer::test_utils::{TestTokenizer, decode_chunks};
     use sonar_tokenizer::{DecodedText, TokenAnchor, TokenAttribution};
+    use thiserror_ext::AsReport;
     use winnow::combinator::{eof, terminated};
     use winnow::error::ErrMode;
     use winnow::prelude::*;

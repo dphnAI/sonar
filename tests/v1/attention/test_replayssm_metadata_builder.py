@@ -95,9 +95,7 @@ def _build(
     return builder.build(0, common, num_accepted_tokens=num_accepted_tokens)
 
 
-@pytest.mark.parametrize(
-    "enable_prefix_caching", [False, True], ids=["no_prefix_caching", "prefix_caching"]
-)
+@pytest.mark.parametrize("enable_prefix_caching", [False, True], ids=["no_prefix_caching", "prefix_caching"])
 def test_triton_replayssm_planning_buffers(enable_prefix_caching):
     builder = _create_replayssm_builder(16, enable_prefix_caching)
     case = ReplaySSMBuildCase(

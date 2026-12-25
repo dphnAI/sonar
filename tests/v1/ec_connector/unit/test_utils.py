@@ -43,9 +43,7 @@ def test_build_block_descs_zero_blocks_returns_empty():
         (2**64 - 200, 4, 32, 2),  # near the u64 ceiling: no truncation
     ],
 )
-def test_build_block_descs_array_matches_build_block_descs(
-    base_ptr, num_blocks, block_size_bytes, device_id
-):
+def test_build_block_descs_array_matches_build_block_descs(base_ptr, num_blocks, block_size_bytes, device_id):
     """The array form must address exactly the blocks the tuple form does."""
     expected = build_block_descs(base_ptr, num_blocks, block_size_bytes, device_id)
     actual = build_block_descs_array(base_ptr, num_blocks, block_size_bytes, device_id)

@@ -12,7 +12,6 @@ use axum::http::{Request, StatusCode};
 use expect_test::expect;
 use itertools::Itertools as _;
 use serde_json::json;
-use tower::Service as _;
 use sonar_chat::ChatMessage;
 use sonar_engine_core_client::protocol::logprobs::{
     Logprobs, MaybeWireLogprobs, PositionLogprobs, TokenLogprob,
@@ -28,6 +27,7 @@ use sonar_llm::{
 };
 use sonar_remote_llm::GrpcLlm;
 use sonar_text::{TextRequest, TextRequestProcessor};
+use tower::Service as _;
 
 use super::*;
 use crate::config::ApiServerOptions;

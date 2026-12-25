@@ -97,7 +97,9 @@ def enable_pickle(monkeypatch):
     monkeypatch.setenv("SONAR_ALLOW_INSECURE_SERIALIZATION", "1")
 
 
-@pytest.mark.parametrize("text_tied,model_tied", [(False, False), (True, False), (False, True), (True, True), (True, None)])
+@pytest.mark.parametrize(
+    "text_tied,model_tied", [(False, False), (True, False), (False, True), (True, True), (True, None)]
+)
 @pytest.mark.parametrize("head_quantization", [None, "quantized_lm_head", "head_bits"])
 def test_tied_embeddings_respect_quantized_output_head(text_tied, model_tied, head_quantization):
     quant_config = None

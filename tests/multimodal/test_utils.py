@@ -220,11 +220,7 @@ def test_group_and_batch_mm_items_split_by_fieldset():
     ],
 )
 def test_group_and_batch_mm_items_promotes_dtype(layout, left_dtype, right_dtype):
-    field = (
-        MultiModalBatchedField()
-        if layout == "stack"
-        else MultiModalFlatField(slices=[slice(None)])
-    )
+    field = MultiModalBatchedField() if layout == "stack" else MultiModalFlatField(slices=[slice(None)])
     width = 2 if layout == "padded_concat" else 1
     left = torch.ones(1, width, dtype=left_dtype)
     if (left_dtype, right_dtype) == (torch.float16, torch.bfloat16):
@@ -239,17 +235,12 @@ def test_group_and_batch_mm_items_promotes_dtype(layout, left_dtype, right_dtype
         right = right.to(right_dtype)
     pin = torch.cuda.is_available()
     for tensors in ([left, right], [right, left]):
-        items = [
-            MultiModalKwargsItem({"x": MultiModalFieldElem(data=t, field=field)})
-            for t in tensors
-        ]
+        items = [MultiModalKwargsItem({"x": MultiModalFieldElem(data=t, field=field)}) for t in tensors]
         [(count, data)] = group_and_batch_mm_items(items, pin_memory=pin)
         if layout == "stack":
             expected = torch.stack(tensors)
         else:
-            expected = torch.cat(
-                [torch.nn.functional.pad(t, (0, width - t.size(1))) for t in tensors]
-            )
+            expected = torch.cat([torch.nn.functional.pad(t, (0, width - t.size(1))) for t in tensors])
         actual = data["x"]
         assert count == 2 and isinstance(actual, torch.Tensor)
         assert actual.is_pinned() == pin

@@ -464,9 +464,7 @@ def test_copy_weight_keeps_bytes(src_dtype, dst_dtype) -> None:
     assert torch.equal(dst.view(torch.uint8), data)
 
 
-@pytest.mark.parametrize(
-    "src_dtype,dst_dtype", [(E4M3, E5M2), (E8M0, E4M3), (torch.uint8, E4M3)], ids=str
-)
+@pytest.mark.parametrize("src_dtype,dst_dtype", [(E4M3, E5M2), (E8M0, E4M3), (torch.uint8, E4M3)], ids=str)
 def test_copy_weight_converts_float8_values(src_dtype, dst_dtype) -> None:
     src = torch.tensor([1.0, 2.0, 4.0, 8.0]).to(src_dtype)
     dst = torch.empty(4, dtype=dst_dtype)

@@ -18,9 +18,7 @@ import pandas as pd
 def largest_dist_from_leaf(node: dict, depth: int = 0):
     if len(node["children"]) == 0:
         return depth
-    return max(
-        [largest_dist_from_leaf(child, depth=depth + 1) for child in node["children"]]
-    )
+    return max([largest_dist_from_leaf(child, depth=depth + 1) for child in node["children"]])
 
 
 def get_entries_at_depth(
@@ -43,9 +41,7 @@ def get_entries_at_depth(
 
     trace = (node["entry"]["name"],) + trace
     for child in node["children"]:
-        get_entries_at_depth(
-            depth, entries_and_traces, child, curr_depth=curr_depth + 1, trace=trace
-        )
+        get_entries_at_depth(depth, entries_and_traces, child, curr_depth=curr_depth + 1, trace=trace)
 
 
 def fold_nodes(root: dict, nodes_to_fold: list[str]):
@@ -104,19 +100,11 @@ def attempt_to_make_names_unique(entries_and_traces):
             names.add(entry["name"])
 
     for name in non_unique_names:
-        entries_and_traces_with_name = [
-            (entry, trace)
-            for entry, trace in entries_and_traces
-            if entry["name"] == name
-        ]
+        entries_and_traces_with_name = [(entry, trace) for entry, trace in entries_and_traces if entry["name"] == name]
 
         zipped_traces = list(zip(*[trace for _, trace in entries_and_traces_with_name]))
         first_trace_difference = next(
-            (
-                i
-                for i, trace_eles in enumerate(zipped_traces)
-                if not all_the_same(trace_eles)
-            ),
+            (i for i, trace_eles in enumerate(zipped_traces) if not all_the_same(trace_eles)),
             None,
         )
 
@@ -126,9 +114,7 @@ def attempt_to_make_names_unique(entries_and_traces):
             continue
 
         for entry, trace in entries_and_traces_with_name:
-            entry["name"] = " <- ".join(
-                (entry["name"],) + trace[: first_trace_difference + 1]
-            )
+            entry["name"] = " <- ".join((entry["name"],) + trace[: first_trace_difference + 1])
 
 
 ## Operation grouping utils ####
@@ -168,10 +154,7 @@ def group_trace_by_operations(trace_df: "pd.DataFrame") -> "pd.DataFrame":
         return "bgmv_expand" in op_name
 
     def is_cutlass_gemm_op(op_name: str):
-        return (
-            "void cutlass::Kernel" in op_name
-            or "void cutlass::device_kernel" in op_name
-        )
+        return "void cutlass::Kernel" in op_name or "void cutlass::device_kernel" in op_name
 
     def is_gemm_op(op_name: str):
         if is_quant(op_name):
@@ -198,9 +181,7 @@ def group_trace_by_operations(trace_df: "pd.DataFrame") -> "pd.DataFrame":
         return "nccl" in op_name.lower()
 
     def is_nccl_all_reduce(op_name: str):
-        return is_nccl_op(op_name) and (
-            "all_reduce" in op_name.lower() or "allreduce" in op_name.lower()
-        )
+        return is_nccl_op(op_name) and ("all_reduce" in op_name.lower() or "allreduce" in op_name.lower())
 
     def is_nccl_gather(op_name: str):
         return is_nccl_op(op_name) and "gather" in op_name.lower()
@@ -269,14 +250,10 @@ def group_trace_by_operations(trace_df: "pd.DataFrame") -> "pd.DataFrame":
     nccl_other_ops = list(filter(lambda x: is_nccl_op(x), ops))
     ops = list(filter(lambda x: x not in nccl_other_ops, ops))
 
-    cross_device_reduce_1stage_ops = list(
-        filter(lambda x: is_cross_device_reduce_1stage(x), ops)
-    )
+    cross_device_reduce_1stage_ops = list(filter(lambda x: is_cross_device_reduce_1stage(x), ops))
     ops = list(filter(lambda x: x not in cross_device_reduce_1stage_ops, ops))
 
-    cross_device_reduce_2stage_ops = list(
-        filter(lambda x: is_cross_device_reduce_2stage(x), ops)
-    )
+    cross_device_reduce_2stage_ops = list(filter(lambda x: is_cross_device_reduce_2stage(x), ops))
     ops = list(filter(lambda x: x not in cross_device_reduce_2stage_ops, ops))
 
     custom_ar_all_reduce_ops = list(filter(lambda x: is_custom_ar_all_reduce(x), ops))
@@ -314,9 +291,7 @@ def group_trace_by_operations(trace_df: "pd.DataFrame") -> "pd.DataFrame":
         trace_df["elementwise_ops"] = trace_df[elementwise_ops].agg("sum", axis=1)
 
     if len(nccl_all_reduce_ops):
-        trace_df["nccl_all_reduce_ops"] = trace_df[nccl_all_reduce_ops].agg(
-            "sum", axis=1
-        )
+        trace_df["nccl_all_reduce_ops"] = trace_df[nccl_all_reduce_ops].agg("sum", axis=1)
     if len(nccl_gather_ops):
         trace_df["nccl_gather_ops"] = trace_df[nccl_gather_ops].agg("sum", axis=1)
     if len(nccl_broadcast_ops):
@@ -325,17 +300,11 @@ def group_trace_by_operations(trace_df: "pd.DataFrame") -> "pd.DataFrame":
         trace_df["nccl_other_ops"] = trace_df[nccl_other_ops].agg("sum", axis=1)
 
     if len(cross_device_reduce_1stage_ops):
-        trace_df["cross_device_reduce_1stage_ops"] = trace_df[
-            cross_device_reduce_1stage_ops
-        ].agg("sum", axis=1)
+        trace_df["cross_device_reduce_1stage_ops"] = trace_df[cross_device_reduce_1stage_ops].agg("sum", axis=1)
     if len(cross_device_reduce_2stage_ops):
-        trace_df["cross_device_reduce_2stage_ops"] = trace_df[
-            cross_device_reduce_2stage_ops
-        ].agg("sum", axis=1)
+        trace_df["cross_device_reduce_2stage_ops"] = trace_df[cross_device_reduce_2stage_ops].agg("sum", axis=1)
     if len(custom_ar_all_reduce_ops):
-        trace_df["custom_ar_all_reduce_ops"] = trace_df[custom_ar_all_reduce_ops].agg(
-            "sum", axis=1
-        )
+        trace_df["custom_ar_all_reduce_ops"] = trace_df[custom_ar_all_reduce_ops].agg("sum", axis=1)
     if len(reduce_kernel_ops):
         trace_df["reduce_kernel_ops"] = trace_df[reduce_kernel_ops].agg("sum", axis=1)
 
@@ -383,9 +352,7 @@ def plot_trace_df(
 
     phases = traces_df["phase"].unique()
     phase_descs = [get_phase_description(traces_df, p) for p in phases]
-    traces_df = traces_df.pivot_table(
-        index="phase", columns="name", values=plot_metric, aggfunc="sum"
-    )
+    traces_df = traces_df.pivot_table(index="phase", columns="name", values=plot_metric, aggfunc="sum")
 
     traces_df = group_trace_by_operations(traces_df)
 
@@ -448,9 +415,7 @@ def main(
                 get_entries_at_depth(depth, entries_and_traces, root)
             return entries_and_traces
 
-        def keep_only_top_entries(
-            df: "pd.DataFrame", metric: str, top_k: int = 9
-        ) -> "pd.DataFrame":
+        def keep_only_top_entries(df: "pd.DataFrame", metric: str, top_k: int = 9) -> "pd.DataFrame":
             df.loc[df.nsmallest(len(df) - top_k + 1, metric).index, ["name"]] = "others"
             return df
 
@@ -470,17 +435,13 @@ def main(
                 attempt_to_make_names_unique(trace)
 
         # To pandas dataframe
-        trace_dfs = list(
-            map(lambda t: pd.DataFrame([entry for entry, _ in t]).fillna(0), traces)
-        )
+        trace_dfs = list(map(lambda t: pd.DataFrame([entry for entry, _ in t]).fillna(0), traces))
 
         # Respect top_k
         if top_k:
             trace_dfs = list(
                 map(
-                    lambda trace_df: keep_only_top_entries(
-                        trace_df, "cuda_time_us", top_k
-                    ),
+                    lambda trace_df: keep_only_top_entries(trace_df, "cuda_time_us", top_k),
                     trace_dfs,
                 )
             )
@@ -505,10 +466,7 @@ def main(
         run_type = (
             f"Run {context['num_steps']} steps"
             if context["num_steps"]
-            else (
-                f"Complete {context['complete_num_requests_per_step']} per "
-                f"step; Run till completion"
-            )
+            else (f"Complete {context['complete_num_requests_per_step']} per step; Run till completion")
         )
         return (
             f"{context['engine_args']['model']}\n"
@@ -564,17 +522,10 @@ if __name__ == "__main__":
         "--json-trace",
         type=str,
         required=True,
-        help=(
-            "JSON trace file generated by scripts that use "
-            "sonar.profiler.layerwise_profile"
-        ),
+        help=("JSON trace file generated by scripts that use sonar.profiler.layerwise_profile"),
     )
-    parser.add_argument(
-        "--output-directory", type=str, required=False, help="Directory to output plots"
-    )
-    parser.add_argument(
-        "--level", type=str, default="module", choices=["module", "kernel"]
-    )
+    parser.add_argument("--output-directory", type=str, required=False, help="Directory to output plots")
+    parser.add_argument("--level", type=str, default="module", choices=["module", "kernel"])
     parser.add_argument(
         "--top-k",
         type=int,
@@ -615,9 +566,7 @@ if __name__ == "__main__":
     else:
         raise Exception(f"Unexpected level value ({args.level})")
 
-    output_directory = (
-        args.output_directory if args.output_directory else Path(args.json_trace).parent
-    )
+    output_directory = args.output_directory if args.output_directory else Path(args.json_trace).parent
 
     if not os.path.exists(output_directory):
         os.makedirs(output_directory)

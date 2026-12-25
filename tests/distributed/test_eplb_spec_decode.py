@@ -41,13 +41,18 @@ def _evaluate_gsm8k(
         "use_async": use_async,
     }
     server_args = [
-        "--tensor-parallel-size", str(tp_size),
-        "--gpu-memory-utilization", "0.7",
-        "--speculative-config", json.dumps(speculative_config),
+        "--tensor-parallel-size",
+        str(tp_size),
+        "--gpu-memory-utilization",
+        "0.7",
+        "--speculative-config",
+        json.dumps(speculative_config),
         "--enable-expert-parallel",
-        "--eplb-config", json.dumps(eplb_config),
+        "--eplb-config",
+        json.dumps(eplb_config),
         "--enable-eplb",
-        "--max-model-len", str(model_max_len),
+        "--max-model-len",
+        str(model_max_len),
     ]
     with RemoteOpenAIServer(model_name, server_args, seed=1234, max_wait_seconds=1200) as server:
         results = lm_eval.simple_evaluate(

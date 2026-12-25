@@ -24,6 +24,8 @@ from sonar.models.minimax_m3.amd.ops.index_topk_decode.host import (  # noqa: E4
 )
 from sonar.models.minimax_m3.amd.ops.nvfp4_index_decode import (
     host as decode_host,
+)
+from sonar.models.minimax_m3.amd.ops.nvfp4_index_decode import (
     kernel_cp_push as cp,
 )
 from sonar.models.minimax_m3.amd.ops.nvfp4_index_prefill import (  # noqa: E402
@@ -380,9 +382,7 @@ def test_index_decode_cp_push_split_requests(num_reqs, grid):
 @pytest.mark.parametrize("page_step", [1, 2])
 @pytest.mark.parametrize(("init_blocks", "local_blocks"), [(0, 1), (1, 2)])
 @pytest.mark.parametrize("grid", [3, 512, 768])
-def test_index_decode_cp_push_8row_requests(
-    num_reqs, page_step, init_blocks, local_blocks, grid
-):
+def test_index_decode_cp_push_8row_requests(num_reqs, page_step, init_blocks, local_blocks, grid):
     """DSpark 7's 8-row requests scored directly (both 4-row column groups per
     page read, the host's 8-row build): per rank, the single-head scorer's bits
     on every block of its runs, -inf past the length inside its last run,
@@ -443,17 +443,13 @@ def test_index_decode_cp_push_8row_requests(
         inside = in_runs & (blocks < nblk)
         assert actual[:, ~in_runs].isnan().all(), rank
         assert (actual[:, in_runs & ~inside] == float("-inf")).all(), rank
-        assert torch.equal(
-            actual[:, inside].view(torch.int32), expected[:, inside].view(torch.int32)
-        ), rank
+        assert torch.equal(actual[:, inside].view(torch.int32), expected[:, inside].view(torch.int32)), rank
         seen += inside.int()
         gathered[:, :, mine] = actual[:, :, mine]
     assert torch.equal(seen, (~expected.isnan()).int())
     ids = [torch.empty(heads, rows, 16, dtype=torch.int32, device="cuda") for _ in "ab"]
     for score, out in zip((expected, gathered), ids):
-        minimax_m3_index_topk_decode_indices(
-            score, out, seq_lens, max_seq_len=max_seq_len, query_len=query_len
-        )
+        minimax_m3_index_topk_decode_indices(score, out, seq_lens, max_seq_len=max_seq_len, query_len=query_len)
     assert torch.equal(ids[0], ids[1])
 
 

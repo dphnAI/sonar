@@ -7,9 +7,6 @@
 use std::num::NonZeroU32;
 
 use serde::de::DeserializeOwned;
-use thiserror_ext::AsReport;
-use tonic::Status;
-use uuid::Uuid;
 use sonar_engine_core_client::protocol::kv_hints::{KvHintAction, KvHintsEnvelope};
 use sonar_engine_core_client::protocol::output::StopReason;
 use sonar_engine_core_client::protocol::request::ReasoningParserKwargs;
@@ -22,6 +19,9 @@ use sonar_text::{
     DecodedLogprobs, DecodedPromptLogprobs, FinishReason, Finished, Prompt, PromptTruncation,
     PromptTruncationLimit, SamplingParams, TextDecodeOptions, TextRequest, TruncationSide,
 };
+use thiserror_ext::AsReport;
+use tonic::Status;
+use uuid::Uuid;
 
 use super::pb;
 use crate::model_names::ServedModelNames;
@@ -825,7 +825,9 @@ mod tests {
     fn grpc_sampler_extension_preserves_upstream_generate_fields() {
         // Upstream GenerateRequest: media_io_kwargs={}, stream_interval=2,
         // extra_args_json="{}". Decode wire data independent of our bindings.
-        let upstream = [0x9a, 0x01, 0x00, 0xa0, 0x01, 0x02, 0xaa, 0x01, 2, b'{', b'}'];
+        let upstream = [
+            0x9a, 0x01, 0x00, 0xa0, 0x01, 0x02, 0xaa, 0x01, 2, b'{', b'}',
+        ];
         let mut request = pb::GenerateRequest::decode(upstream.as_slice()).unwrap();
         assert_eq!(request.media_io_kwargs, Some(Default::default()));
         assert_eq!(request.stream_interval, Some(2));
@@ -835,7 +837,10 @@ mod tests {
         // Older clients omit the extension. Sonar clients can set it alongside
         // all three upstream fields.
         request.merge([0xc2, 0x3e, 2, 0x08, 3].as_slice()).unwrap();
-        assert_eq!(request.sonar_sampling.unwrap().no_repeat_ngram_size, Some(3));
+        assert_eq!(
+            request.sonar_sampling.unwrap().no_repeat_ngram_size,
+            Some(3)
+        );
     }
 
     #[test]

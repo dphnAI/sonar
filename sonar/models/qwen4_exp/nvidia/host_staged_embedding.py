@@ -51,29 +51,21 @@ class Qwen4ExpPLEHostStagedEmbedding(Qwen4ExpPLEEmbedding):
         # NVFP4 rows are packed E2M1 bytes plus a separate plane of block scales.
         self._nvfp4 = isinstance(embedding_method, Qwen4ExpPLENvFp4EmbeddingMethod)
         device = torch.get_default_device()
-        self._pin_memory = (
-            device.type == "cuda" and current_platform.is_pin_memory_available()
-        )
+        self._pin_memory = device.type == "cuda" and current_platform.is_pin_memory_available()
         rows = (max_total_tokens, num_ngram_heads)
-        self._host_ids = torch.empty(
-            rows, dtype=torch.long, device="cpu", pin_memory=self._pin_memory
-        )
+        self._host_ids = torch.empty(rows, dtype=torch.long, device="cpu", pin_memory=self._pin_memory)
         # The step sync completes the previous H2D before we reuse these buffers.
         self._planes: dict[str, tuple[torch.Tensor, torch.Tensor]] = {}
         for name in ("weight", "weight_scale") if self._nvfp4 else ("weight",):
             plane = getattr(self, name)
             shape, dtype = (*rows, plane.shape[1]), plane.dtype
-            host = torch.empty(
-                shape, dtype=dtype, device="cpu", pin_memory=self._pin_memory
-            )
+            host = torch.empty(shape, dtype=dtype, device="cpu", pin_memory=self._pin_memory)
             self._planes[name] = (
                 torch.zeros(shape, dtype=dtype, device=device),
                 host,
             )
         if self._nvfp4:
-            self._output = torch.zeros(
-                (*rows, embedding_dim), dtype=params_dtype, device=device
-            )
+            self._output = torch.zeros((*rows, embedding_dim), dtype=params_dtype, device=device)
             self._row_ids = torch.arange(rows[0] * rows[1], device=device)
 
     def _copy(self, dst: torch.Tensor, src: torch.Tensor) -> None:
@@ -129,9 +121,7 @@ class Qwen4ExpPLEHostMemoryEmbedding(Qwen4ExpPLEHostStagedEmbedding):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         if self.etp_data_parallel_size != 1:
-            raise NotImplementedError(
-                "Host-memory PLE embedding does not support ETP spanning DP ranks"
-            )
+            raise NotImplementedError("Host-memory PLE embedding does not support ETP spanning DP ranks")
 
     def allocate_embedding_weight(
         self,

@@ -102,8 +102,6 @@ def build_moe_sort(experts: int = EXPERTS):
         count: Int64,
         stream: fx.Stream = _STREAM,
     ):
-        kernel(topk_ids, picks, table, count).launch(
-            grid=(1,), block=(THREADS,), stream=stream
-        )
+        kernel(topk_ids, picks, table, count).launch(grid=(1,), block=(THREADS,), stream=stream)
 
     return launch

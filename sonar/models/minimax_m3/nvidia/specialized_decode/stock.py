@@ -138,9 +138,7 @@ class StockFront(FrontStage):
         return FrontOutput(q=q, index_q=index_q)
 
     @staticmethod
-    def _dense(
-        attn: "MiniMaxM3Attention", hidden: "LayerInput", positions: torch.Tensor
-    ) -> FrontOutput:
+    def _dense(attn: "MiniMaxM3Attention", hidden: "LayerInput", positions: torch.Tensor) -> FrontOutput:
         qkv, _ = attn.qkv_proj(hidden)
         ops.fused_minimax_m3_qknorm_rope_kv_insert(
             qkv,
@@ -163,9 +161,7 @@ class StockIndexScore(IndexScoreStage):
     (or Triton, for wide query tiles) decode score into the unified score
     buffer."""
 
-    def run(
-        self, attn: "MiniMaxM3SparseAttention", index_q: torch.Tensor
-    ) -> torch.Tensor:
+    def run(self, attn: "MiniMaxM3SparseAttention", index_q: torch.Tensor) -> torch.Tensor:
         from sonar.models.minimax_m3.common.ops.index_topk import (
             minimax_m3_index_decode_score,
         )
@@ -207,9 +203,7 @@ class StockPageTopK(PageTopKStage):
     """The unified top-k of `MiniMaxM3IndexerMSAImpl.forward`:
     `fmha_sm100.sparse_topk_select` into the shared top-k buffer."""
 
-    def run(
-        self, attn: "MiniMaxM3SparseAttention", scores: torch.Tensor
-    ) -> torch.Tensor:
+    def run(self, attn: "MiniMaxM3SparseAttention", scores: torch.Tensor) -> torch.Tensor:
         from sonar.third_party.fmha_sm100.api import sparse_topk_select
 
         impl = attn.indexer.impl
@@ -243,9 +237,7 @@ class StockSparseDecode(SparseDecodeStage):
         # views.
         assert attn.topk_indices_buffer is not None
         assert topk.data_ptr() == attn.topk_indices_buffer.data_ptr()
-        output = torch.empty(
-            (q.shape[0], attn.q_size), dtype=torch.bfloat16, device=q.device
-        )
+        output = torch.empty((q.shape[0], attn.q_size), dtype=torch.bfloat16, device=q.device)
         return attn.impl.forward(attn, q, attn.kv_cache, output)
 
 
@@ -286,15 +278,11 @@ class StockAllReduceNorm(AllReduceNormStage):
         partial: torch.Tensor,
         residual: torch.Tensor,
     ) -> BoundaryOutput:
-        hidden, residual = fused_allreduce_gemma_rms_norm(
-            partial, residual, layer.post_attention_layernorm
-        )
+        hidden, residual = fused_allreduce_gemma_rms_norm(partial, residual, layer.post_attention_layernorm)
         router_logits = None
         if layer.is_moe_layer:
             router_logits, _ = layer.block_sparse_moe.gate(hidden)
-        return BoundaryOutput(
-            hidden=hidden, residual=residual, router_logits=router_logits
-        )
+        return BoundaryOutput(hidden=hidden, residual=residual, router_logits=router_logits)
 
     def final(
         self,
@@ -306,9 +294,7 @@ class StockAllReduceNorm(AllReduceNormStage):
         # in BF16), so nothing is pending a finalize here.
         assert isinstance(pending, torch.Tensor)
         if model.fuse_final_norm_allreduce:
-            hidden, residual = fused_allreduce_gemma_rms_norm(
-                pending, residual, model.norm
-            )
+            hidden, residual = fused_allreduce_gemma_rms_norm(pending, residual, model.norm)
         else:
             hidden, residual = model.norm(pending, residual)
         return BoundaryOutput(hidden=hidden, residual=residual)
@@ -334,9 +320,7 @@ class StockMoE(MoEStage):
         if defer_finalize or moe.defers_finalize(hidden.shape[0]):
             # As forward_unfinalized: the runner's custom op returns tensors only, so
             # run its body directly.
-            shared_output, routed = _unpack(
-                moe.experts._forward_impl(hidden, router_logits, hidden)
-            )
+            shared_output, routed = _unpack(moe.experts._forward_impl(hidden, router_logits, hidden))
             assert shared_output is not None
             assert isinstance(routed, UnfinalizedMoEOutput)
             out = MoEOutput(routed=routed, shared_output=shared_output)

@@ -5,10 +5,10 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, ensure};
 use clap::Parser;
-use tokio::time::timeout;
-use tracing_subscriber::EnvFilter;
 use sonar_engine_core_client::{EngineCoreClient, EngineCoreClientConfig, TransportMode};
 use sonar_llm::{EncodeRequest, EngineCoreLlm, Llm as _, PoolingParams, PoolingTask};
+use tokio::time::timeout;
+use tracing_subscriber::EnvFilter;
 
 const PROMPT: &str = "Represent this sentence for semantic search: a small cat sleeps on a sofa.";
 const PROMPT_TOKEN_IDS: &[u32] = &[

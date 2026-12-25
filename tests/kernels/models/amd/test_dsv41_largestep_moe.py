@@ -22,8 +22,8 @@ bit. The Sonar MoE against the same reference, on the same weights, is in
 import pytest
 import torch
 
-from tests.kernels.models.amd import dsv41_largestep_reference as R
 from sonar.platforms import current_platform
+from tests.kernels.models.amd import dsv41_largestep_reference as R
 
 E, TOPK, HID = R.EXPERTS, R.TOPK, R.HIDDEN
 

@@ -51,30 +51,17 @@ def build_quant_h(inter: int):
             p = blk // groups
             gi = blk % groups
             col = gi * 32 + fx.min(lane, 31)
-            v = fx.Float32(
-                fx.BFloat16(
-                    bo.buffer_load(rsrc(h), p * inter + col, vec_width=1, dtype=T.bf16)
-                )
-            )
+            v = fx.Float32(fx.BFloat16(bo.buffer_load(rsrc(h), p * inter + col, vec_width=1, dtype=T.bf16)))
             v = (lane < 32).select(v, fx.Float32(0.0))
-            amax = fx.max(
-                butterfly(abs(v), (1, 2, 4, 8, 16), fx.max), fx.Float32(1e-10)
-            )
+            amax = fx.max(butterfly(abs(v), (1, 2, 4, 8, 16), fx.max), fx.Float32(1e-10))
             # code_ceil of amax / 448 in OCP terms; the FNUZ code is one more
             # (`mono.common.mx`: FP8_MAX is 224 on gfx942, so this is
             # already the FNUZ code).
             code = code_ceil(amax * fx.Float32(1.0 / FP8_MAX))
-            q = fx.max(
-                fx.min(v * rcp_pow2(code), fx.Float32(FP8_MAX)), fx.Float32(-FP8_MAX)
-            )
+            q = fx.max(fx.min(v * rcp_pow2(code), fx.Float32(FP8_MAX)), fx.Float32(-FP8_MAX))
             # Pack: lane l (an 8-value chunk's start, l % 8 == 0) writes the
             # chunk's even values then its odd values as two dwords.
-            got = [
-                lane_gather(q.bitcast(fx.Int32), fx.min(lane + i, 63)).bitcast(
-                    fx.Float32
-                )
-                for i in range(8)
-            ]
+            got = [lane_gather(q.bitcast(fx.Int32), fx.min(lane + i, 63)).bitcast(fx.Float32) for i in range(8)]
             if (lane < 32) & (lane % 8 == 0):
                 lo = fp8_pack4(got[0], got[2], got[4], got[6])
                 hi = fp8_pack4(got[1], got[3], got[5], got[7])
@@ -95,9 +82,7 @@ def build_quant_h(inter: int):
         n_blocks: Int32,
         stream: fx.Stream = _STREAM,
     ):
-        kernel(h, hq, hqs, n_blocks).launch(
-            grid=((n_blocks + 3) // 4,), block=(THREADS,), stream=stream
-        )
+        kernel(h, hq, hqs, n_blocks).launch(grid=((n_blocks + 3) // 4,), block=(THREADS,), stream=stream)
 
     return launch
 
@@ -130,11 +115,7 @@ def build_combine():
                 ).bitcast(fx.BFloat16)
                 for c in range_constexpr(8):
                     acc[c] = acc[c] + fx.Float32(v[c])
-            res = (
-                fx.Vector.from_elements(acc, fx.Float32)
-                .to(fx.BFloat16)
-                .bitcast(fx.Int32)
-            )
+            res = fx.Vector.from_elements(acc, fx.Float32).to(fx.BFloat16).bitcast(fx.Int32)
             bo.buffer_store(res, rsrc(out), (t * HIDDEN + c8 * 8) // 2)
         return
 

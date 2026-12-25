@@ -163,9 +163,7 @@ MODEL_CONFIGS: dict[str, ModelStateConfig] = {
 }
 
 
-def model_state_config_from_hf(
-    model: str, num_spec: int | None, trust_remote_code: bool
-) -> ModelStateConfig:
+def model_state_config_from_hf(model: str, num_spec: int | None, trust_remote_code: bool) -> ModelStateConfig:
     """Derive the state layout of `model` from vLLM's own shape/dtype logic.
 
     `num_spec=None` uses the model's MTP layer count from its HF config.
@@ -178,9 +176,7 @@ def model_state_config_from_hf(
             or 0
         )
     # ngram loads no draft model; only num_speculative_tokens affects shapes.
-    speculative_config = (
-        {"method": "ngram", "num_speculative_tokens": num_spec} if num_spec else None
-    )
+    speculative_config = {"method": "ngram", "num_speculative_tokens": num_spec} if num_spec else None
     sonar_config = EngineArgs(
         model=model,
         trust_remote_code=trust_remote_code,
@@ -188,27 +184,17 @@ def model_state_config_from_hf(
         speculative_config=speculative_config,
     ).create_engine_config()
     model_config = sonar_config.model_config
-    model_cls, _ = ModelRegistry.resolve_model_cls(
-        model_config.architecture, model_config=model_config
-    )
+    model_cls, _ = ModelRegistry.resolve_model_cls(model_config.architecture, model_config=model_config)
     if (
         not hasattr(model_cls, "get_mamba_state_copy_func")
         # Models with several state layouts (e.g. Qwen4Exp) aren't modeled here.
         or hasattr(model_cls, "get_mamba_specs_from_config")
-        or model_cls.get_mamba_state_copy_func()
-        != (get_conv_copy_spec, get_temporal_copy_spec)
+        or model_cls.get_mamba_state_copy_func() != (get_conv_copy_spec, get_temporal_copy_spec)
     ):
-        raise ValueError(
-            f"{model} ({model_config.architecture}) has no single conv + "
-            "temporal mamba state layout"
-        )
+        raise ValueError(f"{model} ({model_config.architecture}) has no single conv + temporal mamba state layout")
 
-    conv_shape, temporal_shape = model_cls.get_mamba_state_shape_from_config(
-        sonar_config
-    )
-    conv_dtype, temporal_dtype = model_cls.get_mamba_state_dtype_from_config(
-        sonar_config
-    )
+    conv_shape, temporal_shape = model_cls.get_mamba_state_shape_from_config(sonar_config)
+    conv_dtype, temporal_dtype = model_cls.get_mamba_state_dtype_from_config(sonar_config)
     if is_conv_state_dim_first():
         conv_dim, conv_state_len = conv_shape
     else:
@@ -310,9 +296,7 @@ def build_state_tensors(
     name. Random contents let `check_copy` tell copied blocks from stale ones.
     """
     conv_shape_per_block = (
-        (model.conv_dim, model.conv_state_len)
-        if conv_state_dim_first
-        else (model.conv_state_len, model.conv_dim)
+        (model.conv_dim, model.conv_state_len) if conv_state_dim_first else (model.conv_state_len, model.conv_dim)
     )
 
     layer_states: dict[str, list[torch.Tensor]] = {}
@@ -350,14 +334,10 @@ def build_gpu_context(
     kv_cache_config = KVCacheConfig(
         num_blocks=conv.shape[0],
         kv_cache_tensors=[],
-        kv_cache_groups=[
-            KVCacheGroup.from_layers(dict.fromkeys(layer_states, layer_config))
-        ],
+        kv_cache_groups=[KVCacheGroup.from_layers(dict.fromkeys(layer_states, layer_config))],
     )
     copy_funcs = {spec.mamba_type: (get_conv_copy_spec, get_temporal_copy_spec)}
-    forward_context = {
-        name: SimpleNamespace(kv_cache=states) for name, states in layer_states.items()
-    }
+    forward_context = {name: SimpleNamespace(kv_cache=states) for name, states in layer_states.items()}
     ctx = MambaSpecDecodeGPUContext.create(
         max_num_reqs=block_table.shape[0],
         kv_cache_config=kv_cache_config,
@@ -365,15 +345,11 @@ def build_gpu_context(
         forward_context=forward_context,
         device=block_table.device,
     )
-    ctx.initialize_from_forward_context(
-        kv_cache_config, forward_context, copy_funcs, [block_table]
-    )
+    ctx.initialize_from_forward_context(kv_cache_config, forward_context, copy_funcs, [block_table])
     return ctx
 
 
-def check_copy(
-    layer_states: dict[str, list[torch.Tensor]], block_table: torch.Tensor
-) -> None:
+def check_copy(layer_states: dict[str, list[torch.Tensor]], block_table: torch.Tensor) -> None:
     """Assert every state's dst blocks match its src blocks.
 
     With TOKEN_BIAS=0 both conv and temporal copies move whole blocks.
@@ -382,14 +358,10 @@ def check_copy(
     dst = block_table[:, DST_COL].long()
     for name, states in layer_states.items():
         for state_type_idx, state in enumerate(states):
-            assert torch.equal(state[dst], state[src]), (
-                f"{name} state {state_type_idx}: dst blocks differ from src"
-            )
+            assert torch.equal(state[dst], state[src]), f"{name} state {state_type_idx}: dst blocks differ from src"
 
 
-def bytes_moved_per_launch(
-    layer_states: dict[str, list[torch.Tensor]], conv_state_dim_first: bool
-) -> int:
+def bytes_moved_per_launch(layer_states: dict[str, list[torch.Tensor]], conv_state_dim_first: bool) -> int:
     """Bytes copied (read+write) across all (num_reqs, state, tile) programs,
     per request. Multiply by num_reqs to get per-launch total."""
     per_req = 0
@@ -544,10 +516,7 @@ def main():
         "--iters-timed",
         type=int,
         default=DEFAULT_ITERS_TIMED,
-        help=(
-            "CUPTI-timed launches per config, each after an L2 flush; the "
-            "median is reported."
-        ),
+        help=("CUPTI-timed launches per config, each after an L2 flush; the median is reported."),
     )
     args = parser.parse_args()
 
@@ -559,9 +528,7 @@ def main():
     assert torch.cuda.is_available(), "CUDA required"
     model = MODEL_CONFIGS.get(args.model)
     if model is None:
-        model = model_state_config_from_hf(
-            args.model, args.num_spec, args.trust_remote_code
-        )
+        model = model_state_config_from_hf(args.model, args.num_spec, args.trust_remote_code)
     elif args.num_spec is not None:
         model = replace(
             model,

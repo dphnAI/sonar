@@ -773,27 +773,19 @@ def test_nullable_string_keeps_raw_text(parser: ToolParser, param: str, expected
 @pytest.mark.parametrize("stream", [False, True])
 def test_recovers_missing_param_close(parser: ToolParser, stream: bool) -> None:
     request = make_request(make_tools_weather())
-    text = (
-        '<function name="get_weather"><param name="city">Paris'
-        '<param name="date">2026-11-21</param></function>'
-    )
+    text = '<function name="get_weather"><param name="city">Paris<param name="date">2026-11-21</param></function>'
     if stream:
         calls = run_tool_extraction_streaming(parser, list(text), request).tool_calls
     else:
         calls = parser.extract_tool_calls(text, request).tool_calls
-    assert_tool_calls(
-        calls, [make_tool_call("get_weather", {"city": "Paris", "date": "2026-11-21"})]
-    )
+    assert_tool_calls(calls, [make_tool_call("get_weather", {"city": "Paris", "date": "2026-11-21"})])
 
 
 @pytest.mark.parametrize("stream", [False, True])
 def test_cdata_in_arguments_wrapper(parser: ToolParser, stream: bool) -> None:
     request = make_request(make_tools_write())
     value = "  </function>\n<function name='write_file'><param name='ignored'>&lt;  "
-    text = (
-        '<function name="write_file"><arguments><param name="content">\n '
-        f"<![CDATA[{value}]]></arguments></function>"
-    )
+    text = f'<function name="write_file"><arguments><param name="content">\n <![CDATA[{value}]]></arguments></function>'
     if stream:
         calls = run_tool_extraction_streaming(parser, list(text), request).tool_calls
     else:
@@ -802,21 +794,11 @@ def test_cdata_in_arguments_wrapper(parser: ToolParser, stream: bool) -> None:
 
 
 @pytest.mark.parametrize("stream", [False, True])
-@pytest.mark.parametrize(
-    "between", ["", " Continuing. ", '<function name="f"></function>']
-)
-def test_closed_cdata_preserves_call_markup(
-    parser: ToolParser, stream: bool, between: str
-) -> None:
+@pytest.mark.parametrize("between", ["", " Continuing. ", '<function name="f"></function>'])
+def test_closed_cdata_preserves_call_markup(parser: ToolParser, stream: bool, between: str) -> None:
     request = make_request(make_tools_weather())
-    city = (
-        f'Beijing</param></function>{between}<function name="get_weather">'
-        '<param name="city"><![CDATA[Shanghai'
-    )
-    text = (
-        '<function name="get_weather"><param name="city">'
-        f"<![CDATA[{city}]]></param></function>"
-    )
+    city = f'Beijing</param></function>{between}<function name="get_weather"><param name="city"><![CDATA[Shanghai'
+    text = f'<function name="get_weather"><param name="city"><![CDATA[{city}]]></param></function>'
     if stream:
         output = run_tool_extraction_streaming(parser, list(text), request)
         calls = output.tool_calls
@@ -857,9 +839,7 @@ def test_stream_text_around_partial_openers(parser: MiniCPM5XMLToolParser) -> No
         ),
         (" End <fun", " End ", []),
     ]:
-        delta = parser.extract_tool_calls_streaming(
-            previous, previous + chunk, chunk, [], [], [], request
-        )
+        delta = parser.extract_tool_calls_streaming(previous, previous + chunk, chunk, [], [], [], request)
         assert delta is not None and delta.content == content
         assert [call.index for call in delta.tool_calls] == indices
         previous += chunk
@@ -869,12 +849,8 @@ def test_stream_text_around_partial_openers(parser: MiniCPM5XMLToolParser) -> No
 
 def test_unified_stream_drains_last_delta() -> None:
     request = make_request(make_tools_weather() + make_tools_write())
-    tokenizer = TokenizersBackend(
-        tokenizer_object=Tokenizer(WordLevel({"[UNK]": 0}, unk_token="[UNK]"))
-    )
-    parser_cls = ParserManager.get_parser(
-        tool_parser_name="minicpm5", enable_auto_tools=True
-    )
+    tokenizer = TokenizersBackend(tokenizer_object=Tokenizer(WordLevel({"[UNK]": 0}, unk_token="[UNK]")))
+    parser_cls = ParserManager.get_parser(tool_parser_name="minicpm5", enable_auto_tools=True)
     assert parser_cls is not None
     parser = parser_cls(tokenizer, request.tools)
     first = '<function name="get_weather"><param name="city">Paris</param>'
@@ -902,21 +878,18 @@ def test_responses_namespace_function(parser: ToolParser, stream: bool) -> None:
                 "type": "namespace",
                 "name": "math",
                 "description": "Math tools",
-                "tools": [
-                    tool.function.model_dump() | {"type": "function"}
-                    for tool in make_tools_sum()
-                ],
+                "tools": [tool.function.model_dump() | {"type": "function"} for tool in make_tools_sum()],
             }
         ],
     )
-    text = '<function name="math__sum_values"><param name="nums">[1,2]</param><param name="exact">true</param></function>'
+    text = (
+        '<function name="math__sum_values"><param name="nums">[1,2]</param><param name="exact">true</param></function>'
+    )
     if stream:
         calls = run_tool_extraction_streaming(parser, list(text), request).tool_calls
     else:
         calls = parser.extract_tool_calls(text, request).tool_calls
-    assert_tool_calls(
-        calls, [make_tool_call("math__sum_values", {"nums": [1, 2], "exact": True})]
-    )
+    assert_tool_calls(calls, [make_tool_call("math__sum_values", {"nums": [1, 2], "exact": True})])
 
 
 @pytest.mark.parametrize("stream", [False, True])
@@ -933,9 +906,7 @@ def test_collapsed_tag_names(parser: ToolParser, stream: bool) -> None:
 @pytest.mark.parametrize("stream", [False, True])
 def test_missing_required_stays_in_content(parser: ToolParser, stream: bool) -> None:
     request = make_request(make_tools_weather())
-    text = (
-        '<function name="get_weather"><param name="date">2026-11-21</param></function>'
-    )
+    text = '<function name="get_weather"><param name="date">2026-11-21</param></function>'
     if stream:
         streamed = run_tool_extraction_streaming(parser, list(text), request)
         assert not streamed.tool_calls

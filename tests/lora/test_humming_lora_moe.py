@@ -12,7 +12,6 @@ once by the router.
 import pytest
 import torch
 
-from tests.kernels.moe.utils import make_dummy_moe_config
 from sonar.config import SonarConfig
 from sonar.config.lora import LoRAConfig
 from sonar.forward_context import set_forward_context
@@ -23,6 +22,7 @@ from sonar.model_executor.layers.fused_moe.experts.lora_context import MoELoRACo
 from sonar.platforms import current_platform
 from sonar.utils.import_utils import has_humming
 from sonar.utils.torch_utils import set_random_seed
+from tests.kernels.moe.utils import make_dummy_moe_config
 
 pytestmark = [
     pytest.mark.skipif(

@@ -73,21 +73,15 @@ def draft_attention_windows(config, num_speculative_tokens: int) -> list[int | N
     by its length: the queries then see the `sliding_window` context tokens up
     to the anchor's source position, as in training.
     """
-    layer_types = getattr(config, "layer_types", None) or (
-        ["full_attention"] * config.num_hidden_layers
-    )
+    layer_types = getattr(config, "layer_types", None) or (["full_attention"] * config.num_hidden_layers)
     return [
-        config.sliding_window + num_speculative_tokens
-        if layer_type == "sliding_attention"
-        else None
+        config.sliding_window + num_speculative_tokens if layer_type == "sliding_attention" else None
         for layer_type in layer_types
     ]
 
 
 class MistralLarge4DSparkModel(nn.Module):
-    def __init__(
-        self, *, sonar_config: SonarConfig, start_layer_id: int, prefix: str = ""
-    ) -> None:
+    def __init__(self, *, sonar_config: SonarConfig, start_layer_id: int, prefix: str = "") -> None:
         super().__init__()
         assert sonar_config.speculative_config is not None
         config = sonar_config.speculative_config.draft_model_config.hf_config
@@ -175,21 +169,14 @@ class MistralLarge4DSparkModel(nn.Module):
         if self.position_specific:
             # Contiguous [anchor, mask_1, ..., mask_{D-1}] blocks per request.
             assert input_ids.numel() % self.block_size == 0, (
-                f"Expected whole draft blocks of {self.block_size} tokens, got "
-                f"{input_ids.numel()}"
+                f"Expected whole draft blocks of {self.block_size} tokens, got {input_ids.numel()}"
             )
-            anchors = self.embed_tokens(
-                input_ids.view(-1, self.block_size)[:, 0].contiguous()
-            )
-            masks = self.mask_embedding.to(anchors.dtype).expand(
-                anchors.shape[0], -1, -1
-            )
+            anchors = self.embed_tokens(input_ids.view(-1, self.block_size)[:, 0].contiguous())
+            masks = self.mask_embedding.to(anchors.dtype).expand(anchors.shape[0], -1, -1)
             return torch.cat((anchors.unsqueeze(1), masks), dim=1).flatten(0, 1)
         is_mask = input_ids >= self.vocab_size
         embeds = self.embed_tokens(input_ids.masked_fill(is_mask, 0))
-        return torch.where(
-            is_mask.unsqueeze(-1), self.mask_embedding.to(embeds.dtype), embeds
-        )
+        return torch.where(is_mask.unsqueeze(-1), self.mask_embedding.to(embeds.dtype), embeds)
 
     def combine_hidden_states(self, hidden_states: torch.Tensor) -> torch.Tensor:
         if self.target_projection is not None:
@@ -215,9 +202,7 @@ class MistralLarge4DSparkModel(nn.Module):
             k_pe = kv[:, None, attn.kv_lora_rank :]
             _, k_pe = self.rotary_emb(context_positions, torch.empty_like(k_pe), k_pe)
             slot_mapping = (
-                context_slot_mapping[i]
-                if isinstance(context_slot_mapping, (list, tuple))
-                else context_slot_mapping
+                context_slot_mapping[i] if isinstance(context_slot_mapping, (list, tuple)) else context_slot_mapping
             )
             if slot_mapping is None:
                 continue
@@ -262,12 +247,8 @@ class MistralLarge4DSparkModel(nn.Module):
         residual = None
         for layer in self.layers:
             hidden_states, residual = layer.input_norm(hidden_states, residual)
-            hidden_states, residual = layer(
-                positions, hidden_states, residual, log_positions, self.rotary_emb
-            )
-        hidden_states, _ = self.layers[-1].residual_norm(
-            self.final_norm, hidden_states, residual
-        )
+            hidden_states, residual = layer(positions, hidden_states, residual, log_positions, self.rotary_emb)
+        hidden_states, _ = self.layers[-1].residual_norm(self.final_norm, hidden_states, residual)
         return hidden_states
 
 
@@ -317,9 +298,7 @@ class MistralLarge4DSparkForCausalLM(nn.Module):
         context_positions: torch.Tensor,
         context_slot_mapping: torch.Tensor | list[torch.Tensor | None] | None = None,
     ) -> None:
-        self.model.precompute_and_store_context_kv(
-            context_states, context_positions, context_slot_mapping
-        )
+        self.model.precompute_and_store_context_kv(context_states, context_positions, context_slot_mapping)
 
     def forward(
         self,
@@ -382,11 +361,7 @@ class MistralLarge4DSparkForCausalLM(nn.Module):
         if self.model.target_projection is not None:
             required.add("model.target_projection.weight")
         if self.model.joint_proj is not None:
-            required |= {
-                name
-                for name in params
-                if name.startswith(("model.markov_head.", "model.joint_proj."))
-            }
+            required |= {name for name in params if name.startswith(("model.markov_head.", "model.joint_proj."))}
         if missing := required - loaded:
             raise ValueError(f"DSpark checkpoint is missing {sorted(missing)}")
         return loaded

@@ -6,17 +6,17 @@ import inspect
 
 import pytest
 
-from tests.utils import wait_for_gpu_memory_to_clear
-from tests.v1.shutdown.utils import (
-    SHUTDOWN_TEST_THRESHOLD_BYTES,
-    SHUTDOWN_TEST_TIMEOUT_SEC,
-)
 from sonar import LLM
 from sonar.distributed import get_tensor_model_parallel_rank
 from sonar.engine.arg_utils import AsyncEngineArgs
 from sonar.model_executor.models.transformers import TransformersForCausalLM
 from sonar.platforms import current_platform
 from sonar.v1.engine.async_llm import AsyncLLM
+from tests.utils import wait_for_gpu_memory_to_clear
+from tests.v1.shutdown.utils import (
+    SHUTDOWN_TEST_THRESHOLD_BYTES,
+    SHUTDOWN_TEST_TIMEOUT_SEC,
+)
 
 MODELS = ["vllm/tiny-random-LlamaForCausalLM"]
 
@@ -62,9 +62,7 @@ def test_async_llm_startup_error(
     # Monkeypatch an error in the model.
     monkeypatch.setattr(TransformersForCausalLM, failing_method, evil_method)
 
-    engine_args = AsyncEngineArgs(
-        model=model, enforce_eager=True, tensor_parallel_size=tensor_parallel_size
-    )
+    engine_args = AsyncEngineArgs(model=model, enforce_eager=True, tensor_parallel_size=tensor_parallel_size)
 
     # Confirm we get an exception.
     with pytest.raises(Exception, match=r"initialization fail(ed|ure)"):
@@ -110,9 +108,7 @@ def test_llm_startup_error(
 
         with pytest.raises(
             Exception,
-            match=r"initialization fail(ed|ure)"
-            if enable_multiprocessing
-            else "Simulated Error in startup!",
+            match=r"initialization fail(ed|ure)" if enable_multiprocessing else "Simulated Error in startup!",
         ):
             _ = LLM(
                 model=model,

@@ -649,9 +649,7 @@ class EventPublisherFactory:
         cls._registry[name] = ctor
 
     @classmethod
-    def create(
-        cls, config: PublisherConfig | None, data_parallel_rank: int = 0
-    ) -> EventPublisher:
+    def create(cls, config: PublisherConfig | None, data_parallel_rank: int = 0) -> EventPublisher:
         """Create publisher from a config mapping."""
         if config is None or not config.enable_events or config.publisher == "null":
             return NullEventPublisher()
@@ -666,9 +664,7 @@ class EventPublisherFactory:
             kwargs = {name: getattr(config, name) for name in cls._TRANSPORT_FIELDS}
             if isinstance(config, KVEventsConfig):
                 kwargs["frontend_endpoint"] = config._frontend_endpoint
-            return constructor(
-                data_parallel_rank=data_parallel_rank, config=config, **kwargs
-            )
+            return constructor(data_parallel_rank=data_parallel_rank, config=config, **kwargs)
 
         # Registered publishers receive individual fields, including any
         # fields added by their own config subclass.

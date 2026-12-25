@@ -8,7 +8,6 @@ import pytest
 import torch
 from transformers import DeepseekV3Config
 
-from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar._aiter_ops import rocm_aiter_ops
 from sonar.config import (
     SonarConfig,
@@ -40,6 +39,7 @@ from sonar.model_executor.models.deepseek_v2 import DeepseekV2MoE
 from sonar.model_executor.models.llama4 import Llama4MoE
 from sonar.platforms import current_platform
 from sonar.utils.torch_utils import set_default_torch_dtype
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 DEVICE = current_platform.device_type
 

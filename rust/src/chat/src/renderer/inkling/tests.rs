@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use expect_test::{ExpectFile, expect, expect_file};
 use serde_json::json;
-use thiserror_ext::AsReport;
 use sonar_text::tokenizer::{AddedTokens, Tokenizer};
+use thiserror_ext::AsReport;
 
 use crate::EffortValue;
 use crate::renderer::test_utils::{

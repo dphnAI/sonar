@@ -12,8 +12,8 @@ Run `pytest tests/quantization/test_cutlass_w4a16.py`.
 import pytest
 import torch
 
-from tests.models.utils import check_logprobs_close
 from sonar.platforms import current_platform
+from tests.models.utils import check_logprobs_close
 
 if not current_platform.has_device_capability(90) or current_platform.is_rocm():
     pytest.skip(

@@ -110,19 +110,16 @@ class DirectDCPA2APushKernel(SonarCuTeDSLJitKernel[_CompileKey]):
             destination = (rank + cta - token * Int32(world_size)) % Int32(world_size)
             next_epoch = epoch[0] + Int64(1)
             parity = next_epoch & Int64(1)
-            item = (
-                (parity * Int64(world_size) + Int64(rank)) * Int64(max_num_tokens)
-                + Int64(token)
-            ) * Int64(heads_per_rank)
+            item = ((parity * Int64(world_size) + Int64(rank)) * Int64(max_num_tokens) + Int64(token)) * Int64(
+                heads_per_rank
+            )
 
             source = (
                 partial_output
                 + Int64(token) * output_token_stride_bytes
                 + Int64(destination) * Int64(heads_per_rank * _HEAD_DIM * 2)
             )
-            target = _ld(
-                Int64, peer_output_ptrs + Int64(destination) * Int64(8)
-            ) + item * Int64(_HEAD_DIM * 2)
+            target = _ld(Int64, peer_output_ptrs + Int64(destination) * Int64(8)) + item * Int64(_HEAD_DIM * 2)
             # All loads in flight before the remote stores.
             payload = cute.make_rmem_tensor((vectors_per_thread * 4,), Uint32)
             for j in cutlass.range_constexpr(vectors_per_thread):
@@ -144,14 +141,11 @@ class DirectDCPA2APushKernel(SonarCuTeDSLJitKernel[_CompileKey]):
                             left = mid + Int32(1)
                         else:
                             right = mid
-                    empty_kv = _ld(
-                        Int32, seq_lens + Int64(left - Int32(1)) * Int64(4)
-                    ) == Int32(0)
+                    empty_kv = _ld(Int32, seq_lens + Int64(left - Int32(1)) * Int64(4)) == Int32(0)
                 if not empty_kv:
                     lse_offset = (
                         Int64(token) * lse_token_stride
-                        + Int64(destination * Int32(heads_per_rank) + tid)
-                        * lse_head_stride
+                        + Int64(destination * Int32(heads_per_rank) + tid) * lse_head_stride
                     )
                     if lse_kind == Int32(0):
                         lse = _ld(Float32, partial_lse + lse_offset * Int64(4))
@@ -174,8 +168,7 @@ class DirectDCPA2APushKernel(SonarCuTeDSLJitKernel[_CompileKey]):
                     )
             if tid < Int32(heads_per_rank):
                 _st(
-                    _ld(Int64, peer_lse_ptrs + Int64(destination) * Int64(8))
-                    + (item + Int64(tid)) * Int64(4),
+                    _ld(Int64, peer_lse_ptrs + Int64(destination) * Int64(8)) + (item + Int64(tid)) * Int64(4),
                     lse,
                 )
 
@@ -243,9 +236,7 @@ class DirectDCPA2APushKernel(SonarCuTeDSLJitKernel[_CompileKey]):
 
         return host_entrypoint
 
-    def get_warmup_keys(
-        self, *, world_size: int, heads_per_rank: int
-    ) -> list[_CompileKey]:
+    def get_warmup_keys(self, *, world_size: int, heads_per_rank: int) -> list[_CompileKey]:
         return [_CompileKey(world_size, heads_per_rank)]
 
     def warmup_inputs(self, compile_key: _CompileKey) -> tuple[Any, ...]:
@@ -366,9 +357,9 @@ class DirectDCPA2ACombineKernel(SonarCuTeDSLJitKernel[_CompileKey]):
                 weights = cute.make_rmem_tensor((world_size,), Float32)
                 lse_max = Float32(neg_inf)
                 for source in cutlass.range_constexpr(world_size):
-                    source_item = (
-                        (slot + Int64(source)) * Int64(max_num_tokens) + Int64(token)
-                    ) * Int64(heads_per_rank) + Int64(head)
+                    source_item = ((slot + Int64(source)) * Int64(max_num_tokens) + Int64(token)) * Int64(
+                        heads_per_rank
+                    ) + Int64(head)
                     value = _ld(Float32, received_lse + source_item * Int64(4))
                     # NaN and +inf mark undefined partials (bit test: NaN-safe).
                     bits = recast_val(value, Int32)
@@ -387,19 +378,15 @@ class DirectDCPA2ACombineKernel(SonarCuTeDSLJitKernel[_CompileKey]):
                 if lse_sum > Float32(0.0):
                     inverse_lse_sum = Float32(1.0) / lse_sum
                 for source in cutlass.range_constexpr(world_size):
-                    weights[source] = (
-                        cute.math.exp2(weights[source] - lse_max) * inverse_lse_sum
-                    )
+                    weights[source] = cute.math.exp2(weights[source] - lse_max) * inverse_lse_sum
 
                 # Issue every load first. Empty shards leave stale or undefined
                 # payloads, so zero-weight sources are never read.
-                payload = cute.make_rmem_tensor(
-                    (world_size * vectors_per_lane * 4,), Uint32
-                )
+                payload = cute.make_rmem_tensor((world_size * vectors_per_lane * 4,), Uint32)
                 for source in cutlass.range_constexpr(world_size):
-                    source_item = (
-                        (slot + Int64(source)) * Int64(max_num_tokens) + Int64(token)
-                    ) * Int64(heads_per_rank) + Int64(head)
+                    source_item = ((slot + Int64(source)) * Int64(max_num_tokens) + Int64(token)) * Int64(
+                        heads_per_rank
+                    ) + Int64(head)
                     base = received_output + source_item * Int64(_HEAD_DIM * 2)
                     for j in cutlass.range_constexpr(vectors_per_lane):
                         idx = (source * vectors_per_lane + j) * 4
@@ -418,9 +405,7 @@ class DirectDCPA2ACombineKernel(SonarCuTeDSLJitKernel[_CompileKey]):
                     if weight != Float32(0.0):
                         for j in cutlass.range_constexpr(vectors_per_lane):
                             for k in cutlass.range_constexpr(4):
-                                lo, hi = bf16x2_to_fp32x2(
-                                    payload[(source * vectors_per_lane + j) * 4 + k]
-                                )
+                                lo, hi = bf16x2_to_fp32x2(payload[(source * vectors_per_lane + j) * 4 + k])
                                 e = j * 8 + k * 2
                                 accumulator[e] += lo * weight
                                 accumulator[e + 1] += hi * weight
@@ -476,9 +461,7 @@ class DirectDCPA2ACombineKernel(SonarCuTeDSLJitKernel[_CompileKey]):
 
         return host_entrypoint
 
-    def get_warmup_keys(
-        self, *, world_size: int, heads_per_rank: int
-    ) -> list[_CompileKey]:
+    def get_warmup_keys(self, *, world_size: int, heads_per_rank: int) -> list[_CompileKey]:
         return [_CompileKey(world_size, heads_per_rank)]
 
     def warmup_inputs(self, compile_key: _CompileKey) -> tuple[Any, ...]:
@@ -528,12 +511,8 @@ DIRECT_DCP_A2A_COMBINE_KERNEL = DirectDCPA2ACombineKernel()
 
 def register_warmup(world_size: int, heads_per_rank: int) -> None:
     """Compile both kernels during JIT warmup (their only compile keys)."""
-    DIRECT_DCP_A2A_PUSH_KERNEL.register_warmup(
-        world_size=world_size, heads_per_rank=heads_per_rank
-    )
-    DIRECT_DCP_A2A_COMBINE_KERNEL.register_warmup(
-        world_size=world_size, heads_per_rank=heads_per_rank
-    )
+    DIRECT_DCP_A2A_PUSH_KERNEL.register_warmup(world_size=world_size, heads_per_rank=heads_per_rank)
+    DIRECT_DCP_A2A_COMBINE_KERNEL.register_warmup(world_size=world_size, heads_per_rank=heads_per_rank)
 
 
 def _check(condition: bool, message: str) -> None:
@@ -580,12 +559,10 @@ def direct_dcp_a2a_lse_reduce_cutedsl(
         and partial_output.shape[1:] == (total_heads, _HEAD_DIM)
         and partial_output.stride()[1:] == (_HEAD_DIM, 1)
         and partial_output.stride(0) % 8 == 0,
-        "partial output must be BF16 [T, H, 512] with packed heads and a 16-byte "
-        "aligned token stride",
+        "partial output must be BF16 [T, H, 512] with packed heads and a 16-byte aligned token stride",
     )
     _check(
-        partial_lse.shape == (num_tokens, total_heads)
-        and partial_lse.dtype in _LSE_KINDS,
+        partial_lse.shape == (num_tokens, total_heads) and partial_lse.dtype in _LSE_KINDS,
         "LSE must be FP32, FP16 or BF16 [T, H]",
     )
     _check(

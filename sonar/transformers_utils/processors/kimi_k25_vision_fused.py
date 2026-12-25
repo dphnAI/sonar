@@ -140,9 +140,7 @@ def navit_resize_video(
     return ret
 
 
-def _fill_transparent_bg(
-    image: Image.Image, bg_config: dict[str, Any] | None
-) -> Image.Image:
+def _fill_transparent_bg(image: Image.Image, bg_config: dict[str, Any] | None) -> Image.Image:
     """Convert to RGB, compositing alpha over the checkpoint's background.
 
     Mirrors `fill_transparent_bg_with` of the checkpoint's `media_utils.py`.
@@ -176,9 +174,7 @@ def _fill_transparent_bg(
     return Image.fromarray(blended.astype(np.uint8))
 
 
-def _to_pil(
-    data: Any, bg_config: dict[str, Any] | None = None, to_rgb: bool = True
-) -> Image.Image:
+def _to_pil(data: Any, bg_config: dict[str, Any] | None = None, to_rgb: bool = True) -> Image.Image:
     if hasattr(data, "media") and hasattr(data, "original_bytes"):
         data = data.media
     if isinstance(data, Image.Image):
@@ -214,16 +210,11 @@ class KimiK25FusedVisionProcessor(BaseImageProcessor):
         # Kimi-K3 composites transparent images over a background, by default
         # after resizing them in their original mode; Kimi-K2.5 sets neither.
         self.transparent_bg_config = media_proc_cfg.get("transparent_bg_config")
-        self.fill_bg_before_resize = (
-            media_proc_cfg.get("transparent_bg_fill_stage", "before_resize")
-            == "before_resize"
-        )
+        self.fill_bg_before_resize = media_proc_cfg.get("transparent_bg_fill_stage", "before_resize") == "before_resize"
 
     def _ensure_media_type(self, media: dict[str, Any]) -> dict[str, Any]:
         def to_pil(data: Any) -> Image.Image:
-            return _to_pil(
-                data, self.transparent_bg_config, to_rgb=self.fill_bg_before_resize
-            )
+            return _to_pil(data, self.transparent_bg_config, to_rgb=self.fill_bg_before_resize)
 
         if media["type"] == "image":
             media["image"] = to_pil(media["image"])
@@ -276,9 +267,7 @@ class KimiK25FusedVisionProcessor(BaseImageProcessor):
 
         raise ValueError(f"Unsupported type: {media_input['type']}")
 
-    def resize_image(
-        self, image: Image.Image, new_width: int, new_height: int
-    ) -> np.ndarray:
+    def resize_image(self, image: Image.Image, new_width: int, new_height: int) -> np.ndarray:
         image = image.resize((new_width, new_height), resample=Image.Resampling.BICUBIC)
         return np.asarray(_fill_transparent_bg(image, self.transparent_bg_config))
 

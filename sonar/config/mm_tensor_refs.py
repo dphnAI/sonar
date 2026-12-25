@@ -45,25 +45,11 @@ class MMTensorRefsConfig:
     @model_validator(mode="after")
     def _validate(self) -> "MMTensorRefsConfig":
         if not self.s3_allowed_uri_prefix and not self.azure_allowed_uri_prefix:
-            raise ValueError(
-                "At least one of s3_allowed_uri_prefix or "
-                "azure_allowed_uri_prefix must be set"
-            )
-        if self.s3_allowed_uri_prefix and not self.s3_allowed_uri_prefix.startswith(
-            "s3://"
-        ):
-            raise ValueError(
-                "s3_allowed_uri_prefix must be set to an s3://bucket/prefix"
-            )
-        if (
-            self.azure_allowed_uri_prefix
-            and not self.azure_allowed_uri_prefix.startswith("az://")
-        ):
-            raise ValueError(
-                "azure_allowed_uri_prefix must be set to an az://container/prefix"
-            )
+            raise ValueError("At least one of s3_allowed_uri_prefix or azure_allowed_uri_prefix must be set")
+        if self.s3_allowed_uri_prefix and not self.s3_allowed_uri_prefix.startswith("s3://"):
+            raise ValueError("s3_allowed_uri_prefix must be set to an s3://bucket/prefix")
+        if self.azure_allowed_uri_prefix and not self.azure_allowed_uri_prefix.startswith("az://"):
+            raise ValueError("azure_allowed_uri_prefix must be set to an az://container/prefix")
         if 2 * self.max_request_bytes > self.max_reserved_bytes:
-            raise ValueError(
-                "max_reserved_bytes must be at least twice max_request_bytes"
-            )
+            raise ValueError("max_reserved_bytes must be at least twice max_request_bytes")
         return self

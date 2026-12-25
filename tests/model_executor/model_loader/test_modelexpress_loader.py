@@ -167,9 +167,7 @@ def test_reload_weights_reuses_loader_that_loaded_model(monkeypatch):
     loader = ModelExpressModelLoader(load_config)
     sonar_config = SimpleNamespace(load_config=load_config, model_config=None)
     model = loader.load_model(sonar_config=sonar_config, model_config=None)
-    monkeypatch.setattr(
-        reload_inplace_module, "get_model_loader", Mock(side_effect=AssertionError)
-    )
+    monkeypatch.setattr(reload_inplace_module, "get_model_loader", Mock(side_effect=AssertionError))
 
     reload_inplace_module.reload_weights(
         sonar_config,

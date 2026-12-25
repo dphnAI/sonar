@@ -90,7 +90,7 @@ def _run_mixed_2d_3d_lora_test(
             is_3d_lora_weight=True,
         )
 
-    # Reference: each adapter alone over both prompts.
+        # Reference: each adapter alone over both prompts.
         outputs_2d_alone = _generate(runner.llm, lora_2d)
         outputs_3d_alone = _generate(runner.llm, lora_3d)
 
@@ -99,20 +99,18 @@ def _run_mixed_2d_3d_lora_test(
         for text in outputs_2d_alone + outputs_3d_alone:
             assert text, "Empty output from single-adapter LoRA generation"
 
-    # Mixed batch: prompt 0 uses the 2D adapter, prompt 1 uses the 3D
-    # adapter. Per-prompt outputs must match the standalone runs.
+        # Mixed batch: prompt 0 uses the 2D adapter, prompt 1 uses the 3D
+        # adapter. Per-prompt outputs must match the standalone runs.
         mixed_outputs = _generate(runner.llm, [lora_2d, lora_3d])
 
         assert mixed_outputs[0] == outputs_2d_alone[0], (
-            f"Mixed-batch 2D output {mixed_outputs[0]!r} does not match "
-            f"standalone 2D output {outputs_2d_alone[0]!r}"
+            f"Mixed-batch 2D output {mixed_outputs[0]!r} does not match standalone 2D output {outputs_2d_alone[0]!r}"
         )
         assert mixed_outputs[1] == outputs_3d_alone[1], (
-            f"Mixed-batch 3D output {mixed_outputs[1]!r} does not match "
-            f"standalone 3D output {outputs_3d_alone[1]!r}"
+            f"Mixed-batch 3D output {mixed_outputs[1]!r} does not match standalone 3D output {outputs_3d_alone[1]!r}"
         )
 
-    # Reverse assignment: neither adapter should be silently aliased.
+        # Reverse assignment: neither adapter should be silently aliased.
         swapped_outputs = _generate(runner.llm, [lora_3d, lora_2d])
         assert swapped_outputs[0] == outputs_3d_alone[0], (
             f"Swapped-batch 3D output {swapped_outputs[0]!r} does not match "

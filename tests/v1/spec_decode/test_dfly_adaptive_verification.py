@@ -4,7 +4,6 @@
 import pytest
 import torch
 
-from tests.models.utils import check_logprobs_close
 from sonar import SamplingParams
 from sonar.config import CompilationConfig, CompilationMode, CUDAGraphMode
 from sonar.models.hy_v4_flash.configs import (
@@ -15,6 +14,7 @@ from sonar.models.hy_v4_flash.configs import (
 from sonar.platforms import current_platform
 from sonar.transformers_utils.configs.hy_v4 import HYV4Config
 from sonar.v1.metrics.reader import Counter
+from tests.models.utils import check_logprobs_close
 
 pytestmark = pytest.mark.skipif(not current_platform.is_cuda(), reason="Adaptive HY4 DFly requires NVIDIA")
 

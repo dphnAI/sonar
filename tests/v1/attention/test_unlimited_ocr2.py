@@ -12,9 +12,7 @@ from sonar.model_executor.layers.dash_attention import (
 )
 from sonar.platforms import current_platform
 
-DASH_BACKENDS = (
-    ["ROCM_AITER_FA"] if current_platform.is_rocm() else ["FLASH_ATTN", "FLASHINFER"]
-)
+DASH_BACKENDS = ["ROCM_AITER_FA"] if current_platform.is_rocm() else ["FLASH_ATTN", "FLASHINFER"]
 DASH_FLASH_VERSIONS = (
     [("ROCM_AITER_FA", None)]
     if current_platform.is_rocm()
@@ -113,9 +111,7 @@ def test_page_filter_excludes_other_page_remote_values():
 )
 @pytest.mark.parametrize("block_size", [16, 32])
 @requires_dash_accelerator
-def test_paged_decode_graph_replay_tracks_requests_and_page_markers(
-    dtype, backend, fa_version, block_size, rswa
-):
+def test_paged_decode_graph_replay_tracks_requests_and_page_markers(dtype, backend, fa_version, block_size, rswa):
     """Replay changes lengths, page markers and KV while keeping captured addresses."""
     config = SonarConfig(attention_config=AttentionConfig(flash_attn_version=fa_version))
     with set_current_sonar_config(config):
@@ -282,21 +278,17 @@ def _check_paged_decode_graph(dtype, backend, block_size, rswa, high_cache):
 @pytest.mark.parametrize("block_size", [16, 32])
 def test_rswa_keeps_input_and_bounds_1000_output_tokens(block_size):
     """The existing R-SWA manager recycles output blocks in a bounded pool."""
-    from tests.v1.core.utils import new_kv_cache_group
     from sonar.v1.core.block_pool import BlockPool
     from sonar.v1.core.single_type_kv_cache_manager import RSWAManager
     from sonar.v1.kv_cache_interface import AttentionSpec
+    from tests.v1.core.utils import new_kv_cache_group
 
     prefix, window = 1000, 128
     prefix_blocks = (prefix + block_size - 1) // block_size
     bound = prefix_blocks + window // block_size + 1
-    pool = BlockPool(
-        num_gpu_blocks=bound + 2, enable_caching=False, hash_block_size=block_size
-    )
+    pool = BlockPool(num_gpu_blocks=bound + 2, enable_caching=False, hash_block_size=block_size)
     layer = RSWAManager.layer_config(
-        AttentionSpec(
-            block_size=block_size, num_kv_heads=1, head_size=128, dtype=torch.bfloat16
-        ),
+        AttentionSpec(block_size=block_size, num_kv_heads=1, head_size=128, dtype=torch.bfloat16),
         rswa_window=window,
     )
     manager = RSWAManager(
@@ -505,9 +497,7 @@ def test_chunked_prefill_matches_full_prompt_across_page_and_block_boundaries(ba
 @pytest.mark.parametrize("extra_marker", [False, True])
 @pytest.mark.parametrize("tail_tokens", [1, 2])
 @requires_dash_accelerator
-def test_recomputed_output_remains_outside_remote_input_prefix(
-    backend, extra_marker, tail_tokens
-):
+def test_recomputed_output_remains_outside_remote_input_prefix(backend, extra_marker, tail_tokens):
     """Recomputing after preemption must match R-SWA token-by-token decode."""
     from sonar.model_executor.layers.dash_attention import prompt_page_positions
     from sonar.v1.attention.ops.dash_attention import (
@@ -747,9 +737,7 @@ def test_dash_mixed_forward_does_not_read_cuda_metadata(dist_init):
 @pytest.mark.parametrize("dtype", [torch.float16, torch.bfloat16])
 @pytest.mark.parametrize("kv_heads", [1, 2])
 @pytest.mark.parametrize("bs,local", [(8, 16), (32, 128)])
-def test_rocm_aiter_ck_segments_preserve_gqa_priors_and_masked_padding(
-    dtype, kv_heads, bs, local
-):
+def test_rocm_aiter_ck_segments_preserve_gqa_priors_and_masked_padding(dtype, kv_heads, bs, local):
     """DASH merges live segments with their priors, ignoring poisoned padding."""
     from sonar.v1.attention.ops.dash_attention import flash_dash_attention
 
@@ -772,29 +760,17 @@ def test_rocm_aiter_ck_segments_preserve_gqa_priors_and_masked_padding(
             start = segment * bs
             count = int(used[row, segment])
             if count:
-                keys.append(
-                    k[row, start : start + count]
-                    .float()
-                    .repeat_interleave(heads // kv_heads, 1)
-                )
-                values.append(
-                    v[row, start : start + count]
-                    .float()
-                    .repeat_interleave(heads // kv_heads, 1)
-                )
+                keys.append(k[row, start : start + count].float().repeat_interleave(heads // kv_heads, 1))
+                values.append(v[row, start : start + count].float().repeat_interleave(heads // kv_heads, 1))
                 prior = bias[row, segment] if segment < topk else 0.0
                 priors.append(torch.ones(count, device="cuda") * prior)
             end = start + (bs if segment < topk else local)
             k[row, start + count : end] = float("nan")
             v[row, start + count : end] = float("nan")
         if keys:
-            scores = (
-                torch.einsum("hd,shd->hs", q[row].float(), torch.cat(keys)) * dim**-0.5
-            )
+            scores = torch.einsum("hd,shd->hs", q[row].float(), torch.cat(keys)) * dim**-0.5
             scores += torch.cat(priors)
-            expected[row] = torch.einsum(
-                "hs,shd->hd", scores.softmax(-1), torch.cat(values)
-            ).to(dtype)
+            expected[row] = torch.einsum("hs,shd->hd", scores.softmax(-1), torch.cat(values)).to(dtype)
     actual = flash_dash_attention(
         q,
         k.flatten(0, 1),
@@ -805,8 +781,6 @@ def test_rocm_aiter_ck_segments_preserve_gqa_priors_and_masked_padding(
         bs,
         local,
     )
-    torch.testing.assert_close(
-        actual, expected, atol=0.002 if dtype == torch.bfloat16 else 0.0003, rtol=0.01
-    )
+    torch.testing.assert_close(actual, expected, atol=0.002 if dtype == torch.bfloat16 else 0.0003, rtol=0.01)
     assert torch.isfinite(actual).all()
     assert torch.count_nonzero(actual[2]) == 0

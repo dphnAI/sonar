@@ -8,10 +8,10 @@ from types import SimpleNamespace
 import pytest
 import torch
 
-from tests.v1.attention.utils import BatchSpec, create_common_attn_metadata
 from sonar.platforms import current_platform
 from sonar.v1.attention.backends import xpu_attn
 from sonar.v1.kv_cache_interface import AttentionSpec
+from tests.v1.attention.utils import BatchSpec, create_common_attn_metadata
 
 pytestmark = pytest.mark.skipif(not current_platform.is_xpu(), reason="XPU_ATTN requires an XPU device")
 

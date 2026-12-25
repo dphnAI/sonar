@@ -92,9 +92,7 @@ class _DraftModel(nn.Module):
 
     def apply_output_logit_transform(self, logits):
         logits = logits.float() * self.output_multiplier
-        return self.output_soft_cap_temp * torch.tanh(
-            logits / self.output_soft_cap_temp
-        )
+        return self.output_soft_cap_temp * torch.tanh(logits / self.output_soft_cap_temp)
 
 
 def _speculator(
@@ -126,17 +124,11 @@ def _speculator(
     # logits through an identity map into a buffer of the cache dtype.
     s._d2t_scatter_index = None if greedy else torch.arange(VOCAB, device=device)
     s._draft_scatter_buf = (
-        None
-        if greedy
-        else torch.full((MAX_REQS, VOCAB), float("-inf"), dtype=cache_dtype).to(device)
+        None if greedy else torch.full((MAX_REQS, VOCAB), float("-inf"), dtype=cache_dtype).to(device)
     )
     s.use_fp64_gumbel = fp64
     s.draft_logits = (
-        None
-        if greedy
-        else DraftLogitsCache(
-            MAX_REQS, N_SPEC, VOCAB, dtype=cache_dtype, fill=0.0, device=device
-        )
+        None if greedy else DraftLogitsCache(MAX_REQS, N_SPEC, VOCAB, dtype=cache_dtype, fill=0.0, device=device)
     )
     s.temperature = torch.full((MAX_REQS,), temp, dtype=torch.float32, device=device)
     s.seeds = torch.randint(0, 2**62, (MAX_REQS,), generator=g, device=device)
@@ -152,11 +144,7 @@ def _speculator(
     s.input_buffers = type(
         "Buffers",
         (),
-        {
-            "input_ids": torch.randint(
-                0, VOCAB, (MAX_REQS * N_SPEC,), generator=g, device=device
-            )
-        },
+        {"input_ids": torch.randint(0, VOCAB, (MAX_REQS * N_SPEC,), generator=g, device=device)},
     )()
     s._anchor_idx = torch.arange(MAX_REQS, dtype=torch.int64, device=device) * N_SPEC
     s.draft_tokens = torch.zeros(MAX_REQS, N_SPEC, dtype=torch.int64, device=device)
@@ -199,9 +187,7 @@ def _run_both(spec: DSparkSpeculator, num_reqs: int, fused_run=None):
     return ref_tokens, ref_cache[slots], tokens, cache.values[slots]
 
 
-_rocm_only = pytest.mark.skipif(
-    not (current_platform.is_rocm()), reason="the fused launches are for ROCm"
-)
+_rocm_only = pytest.mark.skipif(not (current_platform.is_rocm()), reason="the fused launches are for ROCm")
 
 
 def _assert_within_one_ulp(cache: torch.Tensor, ref: torch.Tensor) -> None:
@@ -251,9 +237,7 @@ def test_fused_markov_fp32_cache(num_reqs, temp):
 @pytest.mark.parametrize("num_reqs", [1, 3, MAX_REQS])
 def test_fused_markov_greedy_drafts_match_the_stock_loop(num_reqs, fp64):
     """Greedy drafts (no draft logits cache): the loop's greedy_argmax tokens."""
-    spec = _speculator(
-        torch.device("cuda"), 1.0, seed=20 + num_reqs, greedy=True, fp64=fp64
-    )
+    spec = _speculator(torch.device("cuda"), 1.0, seed=20 + num_reqs, greedy=True, fp64=fp64)
     ref_tokens, _, tokens, _ = _run_both(spec, num_reqs)
     assert torch.equal(tokens, ref_tokens)
 
@@ -264,9 +248,7 @@ def test_fused_markov_ties_take_the_lowest_token(fp64):
     """The reduction across blocks keeps the first of equal maxima, as the
     loop's argmax over block maxima: a temperature-0 row whose logits are all
     equal must draw token 0 at every step."""
-    spec = _speculator(
-        torch.device("cuda"), 0.0, seed=3, cache_dtype=torch.bfloat16, fp64=fp64
-    )
+    spec = _speculator(torch.device("cuda"), 0.0, seed=3, cache_dtype=torch.bfloat16, fp64=fp64)
     spec.model.base.zero_()
     spec.model.model.markov_head.markov_w2.weight.zero_()
     ref_tokens, ref_cache, tokens, cache = _run_both(spec, MAX_REQS)
@@ -335,9 +317,7 @@ def test_fused_markov_graph_replays(fp64):
     """One captured graph replayed with new seeds draws the loop's tokens each
     time: the per-row counters and slots reset themselves."""
     num_reqs = 5
-    spec = _speculator(
-        torch.device("cuda"), 1.0, seed=5, cache_dtype=torch.bfloat16, fp64=fp64
-    )
+    spec = _speculator(torch.device("cuda"), 1.0, seed=5, cache_dtype=torch.bfloat16, fp64=fp64)
     fused = _fused(spec)
     hidden = _hidden(spec)
     # The first call checks the state and allocates the scratch, outside capture.
@@ -348,9 +328,7 @@ def test_fused_markov_graph_replays(fp64):
         fused.sample(spec, num_reqs, hidden)
     g = torch.Generator(device="cuda").manual_seed(0)
     for _ in range(3):
-        spec.seeds.copy_(
-            torch.randint(0, 2**62, (MAX_REQS,), generator=g, device="cuda")
-        )
+        spec.seeds.copy_(torch.randint(0, 2**62, (MAX_REQS,), generator=g, device="cuda"))
         ref_tokens, ref_cache, tokens, cache = _run_both(spec, num_reqs, graph.replay)
         assert torch.equal(tokens, ref_tokens)
         _assert_within_one_ulp(cache, ref_cache)
@@ -361,9 +339,7 @@ def test_fused_markov_graph_replays(fp64):
 def test_fused_markov_is_deterministic(fp64):
     """The same inputs draw the same tokens and cached logits, whatever order
     the programs of a row finish in."""
-    spec = _speculator(
-        torch.device("cuda"), 1.0, seed=9, cache_dtype=torch.bfloat16, fp64=fp64
-    )
+    spec = _speculator(torch.device("cuda"), 1.0, seed=9, cache_dtype=torch.bfloat16, fp64=fp64)
     fused = _fused(spec)
     hidden = _hidden(spec)
     runs = []
@@ -410,12 +386,8 @@ def _load_draft_with_map(monkeypatch, spec: DSparkSpeculator, d2t_offset: int):
     from sonar.models.muse_spark.amd.dspark import MuseSparkDSparkForCausalLM
 
     # The DFlash base step and the draft kernels need a full model.
-    monkeypatch.setattr(
-        DFlashQwen3ForCausalLM, "process_weights_after_loading", lambda self: None
-    )
-    monkeypatch.setattr(
-        "sonar.models.muse_spark.amd.dspark.maybe_attach_drafter", lambda lm: None
-    )
+    monkeypatch.setattr(DFlashQwen3ForCausalLM, "process_weights_after_loading", lambda self: None)
+    monkeypatch.setattr("sonar.models.muse_spark.amd.dspark.maybe_attach_drafter", lambda lm: None)
     draft = MuseSparkDSparkForCausalLM.__new__(MuseSparkDSparkForCausalLM)
     nn.Module.__init__(draft)
     draft.model = spec.model.model
@@ -446,18 +418,12 @@ def test_fused_markov_hook_drafts_what_the_stock_loop_drafts(monkeypatch, state)
         spec.model.map_draft_to_target = lambda ids: (ids + offset) % VOCAB
         spec._d2t_scatter_index = (torch.arange(VOCAB, device=device) + offset) % VOCAB
     elif state == "wider_cache":
-        spec.draft_logits = DraftLogitsCache(
-            MAX_REQS, N_SPEC, VOCAB + 1, dtype=torch.bfloat16, fill=0.0, device=device
-        )
-        spec._draft_scatter_buf = torch.full(
-            (MAX_REQS, VOCAB + 1), float("-inf"), dtype=torch.bfloat16, device=device
-        )
+        spec.draft_logits = DraftLogitsCache(MAX_REQS, N_SPEC, VOCAB + 1, dtype=torch.bfloat16, fill=0.0, device=device)
+        spec._draft_scatter_buf = torch.full((MAX_REQS, VOCAB + 1), float("-inf"), dtype=torch.bfloat16, device=device)
     else:
         spec.use_confidence_head = True
         spec.model.compute_confidence = lambda hidden, embeds: embeds.float().sum(-1)
-        spec.draft_token_confidence_probs = torch.zeros(
-            MAX_REQS, N_SPEC, dtype=torch.float32, device=device
-        )
+        spec.draft_token_confidence_probs = torch.zeros(MAX_REQS, N_SPEC, dtype=torch.float32, device=device)
 
     def run() -> list[torch.Tensor]:
         assert spec.draft_logits is not None

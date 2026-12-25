@@ -6,12 +6,12 @@
 use std::num::NonZeroU32;
 
 use serde_json::Value;
-use uuid::Uuid;
 use sonar_engine_core_client::protocol::structured_outputs::StructuredOutputConstraint;
 use sonar_llm::{Error as LlmError, GenerateRequest, Logprobs, PositionLogprobs, TokenLogprob};
 use sonar_proto as pb;
 use sonar_proto::kv_cache_parameters::EcTransferParamsEncoding::EcTransferParamsJson;
 use sonar_proto::kv_cache_parameters::KvTransferParamsEncoding::KvTransferParamsJson;
+use uuid::Uuid;
 
 /// Encode an already lowered token request for a remote generation RPC.
 pub(crate) fn to_grpc_request(
@@ -140,7 +140,10 @@ pub(crate) fn to_grpc_request(
             dry_max_occurrences: Some(sampling_params.sonar_sampling.dry_max_occurrences),
             dry_early_exit_match_len: Some(sampling_params.sonar_sampling.dry_early_exit_match_len),
             skew: Some(sampling_params.sonar_sampling.skew),
-            dry_sequence_breakers: sampling_params.sonar_sampling.dry_sequence_breakers.map(|values| pb::sonar_sampling_params::SequenceBreakers { values }),
+            dry_sequence_breakers: sampling_params
+                .sonar_sampling
+                .dry_sequence_breakers
+                .map(|values| pb::sonar_sampling_params::SequenceBreakers { values }),
             dry_sequence_breaker_ids: sampling_params.sonar_sampling.dry_sequence_breaker_ids,
         }),
         extra_args_json: (!extra_args.is_empty())
@@ -243,10 +246,10 @@ mod tests {
     use std::collections::HashMap;
 
     use serde_json::json;
-    use uuid::Uuid;
     use sonar_engine_core_client::protocol::request::ReasoningParserKwargs;
     use sonar_llm::StopStrings;
     use sonar_proto::candidate_tokens::Select;
+    use uuid::Uuid;
 
     use super::*;
 
@@ -401,7 +404,10 @@ mod tests {
         assert_eq!(sampling.dynatemp_exponent, Some(1.5));
         assert_eq!(sampling.temperature_last, Some(true));
         assert_eq!(sampling.dry_sequence_breaker_ids, [10, 58]);
-        assert_eq!(sampling.dry_sequence_breakers.as_ref().unwrap().values, Vec::<String>::new());
+        assert_eq!(
+            sampling.dry_sequence_breakers.as_ref().unwrap().values,
+            Vec::<String>::new()
+        );
         let Some(pb::engine_reasoning_gate::ChatTemplateKwargsEncoding::ChatTemplateKwargsJson(
             json,
         )) = grpc.engine_reasoning_gate.unwrap().chat_template_kwargs_encoding

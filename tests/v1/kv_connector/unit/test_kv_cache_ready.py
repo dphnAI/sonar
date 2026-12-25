@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 import torch
 
-from tests.v1.kv_connector.unit.utils import create_sonar_config
 from sonar import SamplingParams
 from sonar.config import KVTransferConfig
 from sonar.distributed.kv_transfer import get_kv_transfer_group
@@ -21,6 +20,7 @@ from sonar.distributed.kv_transfer.kv_transfer_state import (
 )
 from sonar.v1.kv_cache_interface import KVCacheConfig
 from sonar.v1.worker.worker_base import WorkerBase
+from tests.v1.kv_connector.unit.utils import create_sonar_config
 
 
 class CacheReadyConnector(ExampleConnector):
@@ -146,7 +146,5 @@ def test_cache_ready_before_first_request(sonar_runner, tmp_path, enforce_eager)
                 "notifications": 1,
                 "num_blocks": num_blocks,
             }
-        outputs = runner.llm.generate(
-            ["Hello"], SamplingParams(temperature=0, max_tokens=1, ignore_eos=True)
-        )
+        outputs = runner.llm.generate(["Hello"], SamplingParams(temperature=0, max_tokens=1, ignore_eos=True))
         assert len(outputs[0].outputs[0].token_ids) == 1

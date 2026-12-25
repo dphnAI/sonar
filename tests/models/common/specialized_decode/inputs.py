@@ -18,8 +18,8 @@ from typing import NamedTuple
 
 import torch
 
-from tests.models.common.specialized_decode import reference as R
 from sonar.platforms import current_platform
+from tests.models.common.specialized_decode import reference as R
 
 # "cuda" on ROCm too, since torch-hip keeps the name. Asked of the platform
 # rather than hardcoded so these run wherever the test does; `or` because an
@@ -39,9 +39,7 @@ def _gen(seed: int) -> torch.Generator:
     return torch.Generator(device=DEV).manual_seed(seed)
 
 
-def _log_uniform(
-    n: int, lo: float, hi: float, g: torch.Generator, signed: bool = True
-) -> torch.Tensor:
+def _log_uniform(n: int, lo: float, hi: float, g: torch.Generator, signed: bool = True) -> torch.Tensor:
     """`n` float32 with exponents uniform on [lo, hi], so every binade is
     sampled equally rather than the top one taking almost every draw."""
     x = torch.exp2(torch.empty(n, dtype=torch.float64, device=DEV).uniform_(
@@ -84,9 +82,7 @@ def mixed_floats(
 def edge_floats() -> torch.Tensor:
     """Every f32 exponent field with the mantissas next to the code / rounding
     boundaries, positive."""
-    mant = torch.tensor(
-        [0, 1, 2, 0x200000, 0x3FFFFF, 0x400000, 0x400001, 0x7FFFFE, 0x7FFFFF]
-    )
+    mant = torch.tensor([0, 1, 2, 0x200000, 0x3FFFFF, 0x400000, 0x400001, 0x7FFFFE, 0x7FFFFF])
     bit_patterns = (torch.arange(255)[:, None] << 23) | mant
     return bit_patterns.flatten().to(I32).view(F32).to(DEV)
 
@@ -150,11 +146,7 @@ def mfma_lanes(tile: torch.Tensor, per_lane: int) -> torch.Tensor:
     """[tiles, 16, K] -> the [tiles 64, per_lane] lane operands of a 16 x 16
     MFMA: lane l holds row l % 16, K per_lane (l / 16) .. + per_lane."""
     tiles = tile.shape[0]
-    return (
-        tile.view(tiles, 16, 4, per_lane)
-        .permute(0, 2, 1, 3)
-        .reshape(tiles * 64, per_lane)
-    )
+    return tile.view(tiles, 16, 4, per_lane).permute(0, 2, 1, 3).reshape(tiles * 64, per_lane)
 
 
 def acc_lanes(acc: torch.Tensor) -> torch.Tensor:
@@ -184,17 +176,13 @@ class Bf16MfmaOperands(NamedTuple):
     acc: torch.Tensor  # [tiles, 16, 16] float32
 
 
-def _wide_bf16(
-    shape: tuple[int, ...], exponents: tuple[int, int], g: torch.Generator
-) -> torch.Tensor:
+def _wide_bf16(shape: tuple[int, ...], exponents: tuple[int, int], g: torch.Generator) -> torch.Tensor:
     x = torch.randn(shape, device=DEV, generator=g)
     spread = torch.exp2(torch.randint(*exponents, shape, device=DEV, generator=g))
     return (x * spread).bfloat16()
 
 
-def wide_bf16(
-    shape: tuple[int, ...], exponents: tuple[int, int], seed: int
-) -> torch.Tensor:
+def wide_bf16(shape: tuple[int, ...], exponents: tuple[int, int], seed: int) -> torch.Tensor:
     """bf16 normals of `shape` scaled by random powers of two in `exponents`,
     so that a float32 accumulation of them actually rounds."""
     return _wide_bf16(shape, exponents, _gen(seed))
@@ -220,9 +208,7 @@ class MxMfmaOperands(NamedTuple):
     acc: torch.Tensor  # [tiles, 16, 16] float32
 
 
-def _mx_operand(
-    tiles: int, fmt: int, g: torch.Generator
-) -> tuple[torch.Tensor, torch.Tensor]:
+def _mx_operand(tiles: int, fmt: int, g: torch.Generator) -> tuple[torch.Tensor, torch.Tensor]:
     """Random MXFP8 (no NaN) or MXFP4 `[tiles, 16, 128]` -> (lane words,
     unscaled float64 values)."""
     assert fmt in (MX_FP8, MX_FP4), f"unknown f8f6f4 operand format {fmt}"
@@ -232,9 +218,7 @@ def _mx_operand(
         quantized = quantized.to(torch.uint8)
         values = quantized.view(torch.float8_e4m3fn).double()
         return _fp8_mfma_lanes(quantized).view(I32), values
-    packed = torch.randint(
-        0, 256, (tiles, 16, 64), device=DEV, generator=g, dtype=torch.uint8
-    )
+    packed = torch.randint(0, 256, (tiles, 16, 64), device=DEV, generator=g, dtype=torch.uint8)
     # E8M0 code 127 is a scale of 1.
     unscaled = packed.new_full((tiles, 16, 4), 127)
     words = mfma_lanes(packed, 16).contiguous().view(I32)
@@ -248,9 +232,7 @@ def mx_mfma_operands(tiles: int, formats: tuple[int, int], seed: int) -> MxMfmaO
     word changes the result.
     """
     g = _gen(seed)
-    (a_words, a_values), (b_words, b_values) = (
-        _mx_operand(tiles, fmt, g) for fmt in formats
-    )
+    (a_words, a_values), (b_words, b_values) = (_mx_operand(tiles, fmt, g) for fmt in formats)
     codes = torch.randint(100, 155, (2, tiles * 64, 4), device=DEV, generator=g)
     # Reinterpret the four bytes as one int32 word.
     words = codes.to(torch.uint8).contiguous().view(I32).squeeze(-1)
@@ -282,9 +264,7 @@ def assert_bit_exact(
     # Not just a sanity check: `!=` would broadcast a mismatch into a square
     # of comparisons and the report below would then be about rows that were
     # never computed.
-    assert actual.shape == expected.shape, (
-        f"{helper}: got shape {tuple(actual.shape)}, want {tuple(expected.shape)}"
-    )
+    assert actual.shape == expected.shape, f"{helper}: got shape {tuple(actual.shape)}, want {tuple(expected.shape)}"
     differs = actual != expected
     if actual.is_floating_point():
         # -0.0 == +0.0, so a dropped zero sign would pass on `!=` alone, and
@@ -292,6 +272,5 @@ def assert_bit_exact(
         differs |= torch.signbit(actual) != torch.signbit(expected)
     bad = differs.view(len(expected), -1).any(1).nonzero().flatten()[:3]
     assert bad.numel() == 0, (
-        f"{helper} differs at {sent[bad].tolist()}: "
-        f"got {actual[bad].tolist()}, want {expected[bad].tolist()}"
+        f"{helper} differs at {sent[bad].tolist()}: got {actual[bad].tolist()}, want {expected[bad].tolist()}"
     )

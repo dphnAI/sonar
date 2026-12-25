@@ -131,9 +131,7 @@ def test_unreadable_prompt_embeds_payload_is_a_client_error(model_config, payloa
     ],
 )
 @pytest.mark.parametrize("payload", UNPARSABLE_PAYLOADS)
-def test_unreadable_mm_embeds_payload_is_a_client_error(
-    media_io_cls, parameter, payload
-):
+def test_unreadable_mm_embeds_payload_is_a_client_error(media_io_cls, parameter, payload):
     with pytest.raises(SonarValidationError) as excinfo:
         media_io_cls().load_bytes(payload)
 
@@ -249,9 +247,7 @@ def test_a_str_payload_loads_like_bytes(model_config):
 
     from_str = safe_load_prompt_embeds(model_config, encoded.decode())
 
-    torch.testing.assert_close(
-        from_str, safe_load_prompt_embeds(model_config, encoded), rtol=0, atol=0
-    )
+    torch.testing.assert_close(from_str, safe_load_prompt_embeds(model_config, encoded), rtol=0, atol=0)
 
 
 def test_a_non_ascii_str_payload_is_a_client_error(model_config):

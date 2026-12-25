@@ -101,9 +101,7 @@ class RouterExchangeSlot:
 
     def __init__(self, transport: PeerTransport, layer_idx: int, maxt: int = 8):
         if transport.world not in WORLDS:
-            raise ValueError(
-                f"router exchange: world {transport.world} not in {WORLDS}"
-            )
+            raise ValueError(f"router exchange: world {transport.world} not in {WORLDS}")
         self.transport, self.layer_idx, self.maxt = transport, layer_idx, maxt
         self.world = transport.world
         # u64 words of one tag-parity half
@@ -114,9 +112,7 @@ class RouterExchangeSlot:
             align=256,
         )
         dev = self.rx.local.device
-        self.bases = (
-            self.rx.peer_ptrs_tensor()
-        )  # int64 [MAX_PEERS], entries >= world are 0
+        self.bases = self.rx.peer_ptrs_tensor()  # int64 [MAX_PEERS], entries >= world are 0
         self.rxc = torch.zeros(maxt * RCTR_STRIDE, dtype=torch.int32, device=dev)
         self.oep = torch.zeros(NR * RCTR_STRIDE, dtype=torch.int32, device=dev)
 
@@ -209,9 +205,7 @@ class MoeHandoff:
             x4_sf=sf_full[:x4r],
             x4_pts=sf_full[x4r].view(torch.float32),
             x4_sfsc=torch.ones(1, dtype=torch.float32, device=device),
-            route=torch.zeros(
-                REPL, rows, ROUTE_LINE_U64, dtype=torch.int64, device=device
-            ),
+            route=torch.zeros(REPL, rows, ROUTE_LINE_U64, dtype=torch.int64, device=device),
             rctr=torch.zeros(rows, RCTR_STRIDE, dtype=torch.int32, device=device),
             mx_q=mx_q,
             mx_sf=mx_sf,
@@ -259,10 +253,7 @@ class PostRouteStage:
         if transport.world not in WORLDS:
             raise ValueError(f"PostRouteStage: world {transport.world} not in {WORLDS}")
         if rx.maxt != bucket(rows):
-            raise ValueError(
-                f"PostRouteStage: rx slot maxt {rx.maxt} != exchange bucket "
-                f"{bucket(rows)}"
-            )
+            raise ValueError(f"PostRouteStage: rx slot maxt {rx.maxt} != exchange bucket {bucket(rows)}")
         if post_norm_weight.dtype != torch.bfloat16 or post_norm_weight.numel() != H:
             raise ValueError("post_norm_weight must be bf16 [6144]")
         self.transport, self.rx, self.rows, self.cl, self.eps = (
@@ -313,17 +304,14 @@ class PostRouteStage:
         spec = _arch.device_spec()
         self._ext = _ext(self.transport.world)
         info = self.kernel_info = tuple(
-            int(v)
-            for v in self._ext.kernel_info(self.cl, self.rx2, self.out.mx_q is not None)
+            int(v) for v in self._ext.kernel_info(self.cl, self.rx2, self.out.mx_q is not None)
         )
         occ = info[3]
         # The post never waits on its own grid, but its row clusters spin on peer pushes
         # while the fused MoE engine (launched at the post's entry trigger) waits for
         # the post: every post cluster must be resident at once so none queues behind
         # engine CTAs. Fail closed.
-        _arch.check_persistent_grid(
-            "allreduce_norm.post", self.rows * self.cl, occ, spec
-        )
+        _arch.check_persistent_grid("allreduce_norm.post", self.rows * self.cl, occ, spec)
         if info[5] < self.rows:
             raise _arch.ResidencyError(
                 f"allreduce_norm.post: {self.rows} clusters of {self.cl} CTAs must be "
@@ -365,18 +353,14 @@ class PostRouteStage:
             int(self.ws.exch.local.data_ptr()),
         )
 
-    def __call__(
-        self, residual_mid: torch.Tensor, rows: int | None = None
-    ) -> MoeHandoff:
+    def __call__(self, residual_mid: torch.Tensor, rows: int | None = None) -> MoeHandoff:
         """Run the post on `residual_mid` (bf16 [rows, 6144], final before
         the o_proj launch). Returns the hand-off buffers (owned by the stage)."""
         if self._ext is None:
             raise RuntimeError("PostRouteStage: build() first")
         rows = self.rows if rows is None else rows
         if rows != self.rows:
-            raise ValueError(
-                f"PostRouteStage built for {self.rows} rows, called with {rows}"
-            )
+            raise ValueError(f"PostRouteStage built for {self.rows} rows, called with {rows}")
         if residual_mid.dtype != torch.bfloat16 or not residual_mid.is_contiguous():
             raise ValueError("residual_mid must be contiguous bf16")
         self._launch(rows, residual_mid)

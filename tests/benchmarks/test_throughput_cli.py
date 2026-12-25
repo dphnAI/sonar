@@ -486,13 +486,9 @@ def test_get_requests_hf_dataset_with_mm_processor_args(
         (["--output-len", "64", "--prefix-repetition-output-len", "32"], 32),
     ],
 )
-def test_get_requests_prefix_repetition_output_len(
-    argv, expected, hf_tokenizer: PreTrainedTokenizerBase
-) -> None:
+def test_get_requests_prefix_repetition_output_len(argv, expected, hf_tokenizer: PreTrainedTokenizerBase) -> None:
     """--prefix-repetition-output-len > --output-len > the dataset default."""
-    args = _parse_throughput_args(
-        "--dataset-name", "prefix_repetition", "--num-prompts", "20", *argv
-    )
+    args = _parse_throughput_args("--dataset-name", "prefix_repetition", "--num-prompts", "20", *argv)
     requests = get_requests(args, hf_tokenizer)
 
     assert len(requests) == 20
@@ -507,9 +503,7 @@ def test_get_requests_prefix_repetition_output_len(
         (["--output-len", "64", "--custom-output-len", "32"], 32),
     ],
 )
-def test_get_requests_custom_audio_output_len(
-    argv, expected, hf_tokenizer: PreTrainedTokenizerBase, tmp_path
-) -> None:
+def test_get_requests_custom_audio_output_len(argv, expected, hf_tokenizer: PreTrainedTokenizerBase, tmp_path) -> None:
     """--custom-output-len > --output-len for custom_audio."""
     row = {
         "prompt": "Transcribe the audio.",

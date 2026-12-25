@@ -20,9 +20,7 @@ class _KernelUpdateInfo(WeightTransferUpdateInfo):
     weights: list[tuple[str, torch.Tensor]]
 
 
-class _InProcessKernelTransferEngine(
-    WeightTransferEngine[WeightTransferInitInfo, _KernelUpdateInfo]
-):
+class _InProcessKernelTransferEngine(WeightTransferEngine[WeightTransferInitInfo, _KernelUpdateInfo]):
     """Replace external transport while keeping real worker update sessions."""
 
     init_info_cls = WeightTransferInitInfo
@@ -87,9 +85,7 @@ def _check_xpu_moe_reload(worker):
         name = next(n for n, p in model.named_parameters() if p is weight)
         original = weight.clone()
         try:
-            worker.reload_weights(
-                [(name, torch.zeros_like(weight))], is_checkpoint_format=False
-            )
+            worker.reload_weights([(name, torch.zeros_like(weight))], is_checkpoint_format=False)
             torch.testing.assert_close(plan.shared_w2, weight, rtol=0, atol=0)
             assert block._xpu_moe_shared_fused_plan is plan
             assert plan.shared_w2.data_ptr() == weight_ptr
@@ -119,10 +115,7 @@ def _check_xpu_moe_weight_updates(worker):
     worker = worker.worker
     models = [worker.get_model(), worker.get_draft_model()]
     assert models[1] is not None
-    blocks = [
-        next(m for m in model.modules() if isinstance(m, Qwen3_5SparseMoeBlock))
-        for model in models
-    ]
+    blocks = [next(m for m in model.modules() if isinstance(m, Qwen3_5SparseMoeBlock)) for model in models]
     original_engine = worker.weight_transfer_engine
     worker.weight_transfer_engine = _InProcessKernelTransferEngine(
         WeightTransferConfig(backend="ipc"),
@@ -141,14 +134,8 @@ def _check_xpu_moe_weight_updates(worker):
             assert weight is not other_weight
             original, untouched = weight.clone(), other_weight.clone()
             name = next(n for n, p in model.named_parameters() if p is weight)
-            start = (
-                worker.start_draft_weight_update
-                if is_draft
-                else worker.start_weight_update
-            )
-            x = torch.ones(
-                1, block.gate.input_size, dtype=torch.float16, device=worker.device
-            )
+            start = worker.start_draft_weight_update if is_draft else worker.start_weight_update
+            x = torch.ones(1, block.gate.input_size, dtype=torch.float16, device=worker.device)
             stream = torch.xpu.Stream(device=worker.device)
             stream.wait_stream(torch.xpu.current_stream())
             with torch.inference_mode(), set_forward_context(None, worker.sonar_config):
@@ -166,9 +153,7 @@ def _check_xpu_moe_weight_updates(worker):
                 before = output.clone()
                 try:
                     start()
-                    worker.update_weights(
-                        {"weights": [(name, torch.zeros_like(weight))]}
-                    )
+                    worker.update_weights({"weights": [(name, torch.zeros_like(weight))]})
                     worker.finish_weight_update()
                     assert torch.count_nonzero(weight).item() == 0
                     torch.testing.assert_close(other_weight, untouched, rtol=0, atol=0)
@@ -211,9 +196,7 @@ def test_xpu_qwen3_5_moe_reload_graph_tp2(sonar_runner, enable_pickle):
         max_num_seqs=8,
         kv_cache_memory_bytes=128 * 1024 * 1024,
         enable_prefix_caching=False,
-        compilation_config=CompilationConfig(
-            mode=0, cudagraph_mode="FULL_DECODE_ONLY", cudagraph_capture_sizes=[1, 2]
-        ),
+        compilation_config=CompilationConfig(mode=0, cudagraph_mode="FULL_DECODE_ONLY", cudagraph_capture_sizes=[1, 2]),
     ) as model:
         params = SamplingParams(temperature=0, max_tokens=4, ignore_eos=True)
         assert model.llm.generate("Hello", params)[0].outputs[0].token_ids
@@ -239,14 +222,9 @@ def _check_xpu_moe_a8_shared_expert(worker):
         )
         with set_forward_context(None, config), torch.inference_mode():
             expected = Qwen3NextSparseMoeBlock.forward(block, x)
-            with torch.profiler.profile(
-                activities=[torch.profiler.ProfilerActivity.CPU]
-            ) as profiler:
+            with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU]) as profiler:
                 actual = block(x)
-        assert not any(
-            event.key == "_xpu_C::moe_shared_fused_decode_interface"
-            for event in profiler.key_averages()
-        )
+        assert not any(event.key == "_xpu_C::moe_shared_fused_decode_interface" for event in profiler.key_averages())
         torch.testing.assert_close(actual, expected, rtol=0, atol=0)
     return block.tp_size
 
@@ -271,9 +249,7 @@ def test_xpu_qwen3_5_moe_a8_shared_expert_fallback(sonar_runner, enable_pickle):
         max_num_seqs=8,
         kv_cache_memory_bytes=128 * 1024 * 1024,
         enable_prefix_caching=False,
-        compilation_config=CompilationConfig(
-            mode=0, cudagraph_mode="FULL_DECODE_ONLY", cudagraph_capture_sizes=[1, 8]
-        ),
+        compilation_config=CompilationConfig(mode=0, cudagraph_mode="FULL_DECODE_ONLY", cudagraph_capture_sizes=[1, 8]),
     ) as model:
         params = SamplingParams(temperature=0, max_tokens=4, ignore_eos=True)
         outputs = model.llm.generate(["Hello"] * 8, params)
@@ -302,9 +278,7 @@ def test_xpu_qwen3_5_default_mtp_weight_update_graph(sonar_runner, enable_pickle
         max_num_seqs=8,
         kv_cache_memory_bytes=128 * 1024 * 1024,
         enable_prefix_caching=False,
-        compilation_config=CompilationConfig(
-            mode=0, cudagraph_mode="FULL_DECODE_ONLY", cudagraph_capture_sizes=[2]
-        ),
+        compilation_config=CompilationConfig(mode=0, cudagraph_mode="FULL_DECODE_ONLY", cudagraph_capture_sizes=[2]),
     ) as model:
         params = SamplingParams(temperature=0, max_tokens=4, ignore_eos=True)
         assert model.llm.generate("Hello", params)[0].outputs[0].token_ids
@@ -318,27 +292,17 @@ def _profile_decode_provider(worker, runtime):
     if runtime is not None:
         plan = runtime.executors[0].plan
         assert plan is not None
-        x = torch.ones(
-            1, plan.w13.shape[1], dtype=plan.shared_gate.dtype, device=worker.device
-        )
-        ids = torch.arange(
-            plan.top_k, dtype=torch.int32, device=worker.device
-        ).unsqueeze(0)
-        weights = torch.full(
-            (1, plan.top_k), 1 / plan.top_k, dtype=torch.float32, device=worker.device
-        )
+        x = torch.ones(1, plan.w13.shape[1], dtype=plan.shared_gate.dtype, device=worker.device)
+        ids = torch.arange(plan.top_k, dtype=torch.int32, device=worker.device).unsqueeze(0)
+        weights = torch.full((1, plan.top_k), 1 / plan.top_k, dtype=torch.float32, device=worker.device)
         output = torch.empty_like(x)
         plan.forward(output, x, weights, ids)
         torch.xpu.synchronize()
-        with torch.profiler.profile(
-            activities=[torch.profiler.ProfilerActivity.CPU]
-        ) as provider_profiler:
+        with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU]) as provider_profiler:
             plan.forward(output, x, weights, ids)
             torch.xpu.synchronize()
         native_calls = sum(
-            e.count
-            for e in provider_profiler.key_averages()
-            if e.key == "_xpu_C::moe_shared_fused_decode_interface"
+            e.count for e in provider_profiler.key_averages() if e.key == "_xpu_C::moe_shared_fused_decode_interface"
         )
     return native_calls
 
@@ -373,9 +337,7 @@ def _start_decode_diagnostics(worker):
     sys.setprofile(observe_replay)
     # PTI GPU tracing can stall existing command graphs on the tested driver.
     # Observe real replay calls here; profile native provider math separately.
-    worker.decode_profiler = torch.profiler.profile(
-        activities=[torch.profiler.ProfilerActivity.CPU]
-    )
+    worker.decode_profiler = torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU])
     worker.decode_profiler.start()
     return [cache.data_ptr() for cache in worker.model_runner.kv_caches]
 
@@ -388,9 +350,7 @@ def _finish_decode_diagnostics(worker):
     torch.xpu.synchronize()
     worker.decode_profiler.stop()
     native = sum(
-        e.count
-        for e in worker.decode_profiler.key_averages()
-        if e.key == "_xpu_C::moe_shared_fused_decode_interface"
+        e.count for e in worker.decode_profiler.key_averages() if e.key == "_xpu_C::moe_shared_fused_decode_interface"
     )
     model = worker.model_runner.get_model()
     model = getattr(model, "language_model", model)
@@ -402,18 +362,10 @@ def _finish_decode_diagnostics(worker):
         else [],
         "native_calls": native,
         "provider_native_calls": worker.decode_provider_native_calls,
-        "graph_replays": {
-            f"{tokens}x{reqs}": count
-            for (tokens, reqs), count in worker.decode_graph_replays.items()
-        },
+        "graph_replays": {f"{tokens}x{reqs}": count for (tokens, reqs), count in worker.decode_graph_replays.items()},
         "prefill_graph_replays": worker.decode_prefill_graph_replays,
-        "graph_steps": [
-            (ids, asdict(step), padded)
-            for ids, step, padded in worker.decode_graph_steps
-        ],
-        "captured_native_layers": (
-            sum(e.native_launches > 0 for e in runtime.executors) if runtime else 0
-        ),
+        "graph_steps": [(ids, asdict(step), padded) for ids, step, padded in worker.decode_graph_steps],
+        "captured_native_layers": (sum(e.native_launches > 0 for e in runtime.executors) if runtime else 0),
         "cache_pointers": [cache.data_ptr() for cache in worker.model_runner.kv_caches],
     }
     worker.decode_profiler = None
@@ -443,10 +395,7 @@ def _run_transition_requests(llm):
             added_pair
             and count >= 16
             and not added_eight
-            and all(
-                latest.get(f"pair_{i}") and latest[f"pair_{i}"].finished
-                for i in range(2)
-            )
+            and all(latest.get(f"pair_{i}") and latest[f"pair_{i}"].finished for i in range(2))
         ):
             for i in range(8):
                 engine.add_request(f"eight_{i}", "Explain arithmetic briefly.", short)
@@ -466,12 +415,10 @@ def _run_transition_requests(llm):
 
 @pytest.mark.skipif(not current_platform.is_xpu(), reason="Requires XPU execution")
 @pytest.mark.parametrize("graph_mode", ["NONE", "FULL_DECODE_ONLY"])
-def test_xpu_qwen3_5_default_specialized_state_transitions(
-    sonar_runner, enable_pickle, graph_mode
-):
+def test_xpu_qwen3_5_default_specialized_state_transitions(sonar_runner, enable_pickle, graph_mode):
     """One real request crosses both MoE paths without moving its KV/SSM state."""
-    from tests.models.utils import check_logprobs_close
     from sonar.config import CompilationConfig
+    from tests.models.utils import check_logprobs_close
 
     outputs = []
     for backend in ("auto", "latency_specialized"):
@@ -502,10 +449,7 @@ def test_xpu_qwen3_5_default_specialized_state_transitions(
             assert [r["cache_pointers"] for r in reports] == before
             if backend == "auto":
                 assert all(
-                    r["runtime"] is None
-                    and r["native_calls"] == 0
-                    and r["provider_native_calls"] == 0
-                    for r in reports
+                    r["runtime"] is None and r["native_calls"] == 0 and r["provider_native_calls"] == 0 for r in reports
                 )
             else:
                 for report in reports:
@@ -520,31 +464,22 @@ def test_xpu_qwen3_5_default_specialized_state_transitions(
                         assert report["captured_native_layers"] == 40
                         assert report["prefill_graph_replays"] > 0
                         assert all(
-                            step["reason"] is None
-                            and step["padded_rows"] == padded <= 8
+                            step["reason"] is None and step["padded_rows"] == padded <= 8
                             for _, step, padded in report["graph_steps"]
                         )
                     steps = [
                         step
                         for ids, step in report["history"]
-                        if any(
-                            req_id == "anchor" or req_id.startswith("anchor-")
-                            for req_id in ids
-                        )
+                        if any(req_id == "anchor" or req_id.startswith("anchor-") for req_id in ids)
                     ]
-                    assert any(
-                        s["actual_rows"] > 8 and s["reason"] == "token_rows"
-                        for s in steps
-                    ), "Large prefill steps must retain stock MoE"
-                    assert any(
-                        s["actual_rows"] == 1 and s["reason"] is None for s in steps
-                    ), "A one-token prompt tail must use the eligible MoE path"
+                    assert any(s["actual_rows"] > 8 and s["reason"] == "token_rows" for s in steps), (
+                        "Large prefill steps must retain stock MoE"
+                    )
+                    assert any(s["actual_rows"] == 1 and s["reason"] is None for s in steps), (
+                        "A one-token prompt tail must use the eligible MoE path"
+                    )
                     boundary = next(
-                        (
-                            i
-                            for i, s in enumerate(steps)
-                            if s["actual_rows"] == 9 and s["reason"] == "token_rows"
-                        ),
+                        (i for i, s in enumerate(steps) if s["actual_rows"] == 9 and s["reason"] == "token_rows"),
                         None,
                     )
                     assert boundary is not None, steps

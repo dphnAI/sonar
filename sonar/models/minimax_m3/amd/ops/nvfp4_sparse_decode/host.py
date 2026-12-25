@@ -54,9 +54,7 @@ def _query_xcd_count(device_index: int) -> int:
         ]
         get_attribute.restype = ctypes.c_int
         value = ctypes.c_int()
-        status = get_attribute(
-            ctypes.byref(value), _HIP_DEVICE_ATTRIBUTE_NUMBER_OF_XCCS, device_index
-        )
+        status = get_attribute(ctypes.byref(value), _HIP_DEVICE_ATTRIBUTE_NUMBER_OF_XCCS, device_index)
         return value.value if status == 0 and value.value > 0 else 0
     except (AttributeError, OSError, TypeError, ctypes.ArgumentError):
         return 0
@@ -70,8 +68,7 @@ def _xcd_count(device_index: int) -> int:
     queried = _query_xcd_count(device_index)
     count = queried if on_gfx950() and queried == _SUPPORTED_XCD_COUNT else 0
     logger.info(
-        "MiniMax-M3 NVFP4 sparse decode: XCD-aware grid %s on device %d "
-        "(reported XCDs=%d)",
+        "MiniMax-M3 NVFP4 sparse decode: XCD-aware grid %s on device %d (reported XCDs=%d)",
         "on" if count else "off",
         device_index,
         queried,

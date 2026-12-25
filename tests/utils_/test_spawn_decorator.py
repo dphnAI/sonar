@@ -9,11 +9,11 @@ from pathlib import Path
 import pytest
 import torch
 
+from sonar.utils.torch_utils import available_cpu_count
 from tests.utils import (
     create_new_process_for_each_test,
     spawn_new_process_for_each_test,
 )
-from sonar.utils.torch_utils import available_cpu_count
 
 pytest_plugins = ["pytester"]
 

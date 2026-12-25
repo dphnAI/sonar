@@ -71,22 +71,18 @@ def supports_layer(
         _fly()
     except ImportError as e:
         logger.warning_once(
-            "GQA verify attention kernels are disabled, FlyDSL is unavailable (%s); "
-            "falling back to the AITER kernels.",
+            "GQA verify attention kernels are disabled, FlyDSL is unavailable (%s); falling back to the AITER kernels.",
             e,
         )
         return False
     return True
 
 
-def uniform_query_len(
-    num_decodes: int, num_decode_tokens: int, decode_max_query_len: int
-) -> bool:
+def uniform_query_len(num_decodes: int, num_decode_tokens: int, decode_max_query_len: int) -> bool:
     """Whether every decode request has the same 1 to 8 query tokens (a batch with
     mixed query lengths has fewer than `decode_max_query_len * num_decodes`)."""
     return (
-        MIN_QUERY_LEN <= decode_max_query_len <= QUERY_LEN
-        and num_decode_tokens == decode_max_query_len * num_decodes
+        MIN_QUERY_LEN <= decode_max_query_len <= QUERY_LEN and num_decode_tokens == decode_max_query_len * num_decodes
     )
 
 
@@ -146,15 +142,11 @@ def _fly():
     return gqa_verify
 
 
-def _balanced_grid(
-    num_decodes: int, kv_heads: int, device: torch.device
-) -> tuple[int, int, int] | None:
+def _balanced_grid(num_decodes: int, kv_heads: int, device: torch.device) -> tuple[int, int, int] | None:
     return _fly().pick_balanced(num_decodes, kv_heads, num_compute_units(device.index))
 
 
-def map_buffers(
-    max_requests: int, device: torch.device
-) -> tuple[torch.Tensor, torch.Tensor]:
+def map_buffers(max_requests: int, device: torch.device) -> tuple[torch.Tensor, torch.Tensor]:
     """Persistent storage for `verify_map` (full CUDA graphs keep reading it)."""
     groups = 2 * num_compute_units(device.index)
     return (

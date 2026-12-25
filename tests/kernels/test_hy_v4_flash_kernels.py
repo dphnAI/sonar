@@ -15,15 +15,9 @@ import torch.nn.functional as F
 from sonar.platforms import current_platform
 from sonar.utils.torch_utils import set_default_torch_dtype, set_random_seed
 
-requires_cuda = pytest.mark.skipif(
-    not current_platform.is_cuda(), reason="NVIDIA HY V4 Flash kernels require CUDA"
-)
-requires_rocm = pytest.mark.skipif(
-    not current_platform.is_rocm(), reason="AMD HY V4 Flash kernels require ROCm"
-)
-requires_gpu = pytest.mark.skipif(
-    not current_platform.is_cuda_alike(), reason="CUDA or ROCm required"
-)
+requires_cuda = pytest.mark.skipif(not current_platform.is_cuda(), reason="NVIDIA HY V4 Flash kernels require CUDA")
+requires_rocm = pytest.mark.skipif(not current_platform.is_rocm(), reason="AMD HY V4 Flash kernels require ROCm")
+requires_gpu = pytest.mark.skipif(not current_platform.is_cuda_alike(), reason="CUDA or ROCm required")
 
 _ROPE = {
     "mrope_interleaved": True,
@@ -39,9 +33,7 @@ def _seed():
 
 
 def _rotate_reference(x, positions):
-    inverse = _ROPE["rope_theta"] ** (
-        -torch.arange(0, 64, 2, device=x.device, dtype=torch.float32) / 64
-    )
+    inverse = _ROPE["rope_theta"] ** (-torch.arange(0, 64, 2, device=x.device, dtype=torch.float32) / 64)
     if positions.ndim == 1:
         frequency = positions.float()[:, None] * inverse
     else:
@@ -55,9 +47,7 @@ def _rotate_reference(x, positions):
     if pe.ndim == 3:
         frequency = frequency[:, None]
     left, right = pe.float().chunk(2, dim=-1)
-    rotated = (
-        pe.float() * frequency.cos() + torch.cat((-right, left), -1) * frequency.sin()
-    )
+    rotated = pe.float() * frequency.cos() + torch.cat((-right, left), -1) * frequency.sin()
     return torch.cat((nope, rotated.to(x.dtype)), dim=-1)
 
 
@@ -86,9 +76,7 @@ def test_pool_quantize_write(mx_scales, three_axis):
     values, gates = projection[..., :128], projection[..., 128:]
     ape = torch.randn(ratio, 128, device="cuda")
     norm_weight = torch.rand(128, device="cuda") + 0.5
-    positions = torch.randint(
-        0, 50000, (3, slots) if three_axis else (slots,), device="cuda"
-    )
+    positions = torch.randint(0, 50000, (3, slots) if three_axis else (slots,), device="cuda")
     table = torch.randperm(blocks, device="cuda").int().reshape(4, 16)
     owners = torch.randint(0, 4, (slots,), device="cuda").int()
     groups = torch.arange(slots, device="cuda") * 7
@@ -96,9 +84,7 @@ def test_pool_quantize_write(mx_scales, three_axis):
 
     probabilities = (gates + ape).softmax(1)
     pooled = F.rms_norm((values * probabilities).sum(1), (128,), norm_weight, 1e-5)
-    quant, scale = _fwht_quantize_reference(
-        _rotate_reference(pooled.bfloat16(), positions)
-    )
+    quant, scale = _fwht_quantize_reference(_rotate_reference(pooled.bfloat16(), positions))
     scale_bits = scale.view(torch.int32)
     if mx_scales:
         scale_bits = (scale_bits >> 23) * 0x01010101
@@ -262,42 +248,29 @@ def test_engram_fused_update():
     hidden = torch.randn(tokens, hc, dim, device="cuda").bfloat16()
     # This rank owns buckets [vocab_start, vocab_end); others read as zero.
     vocab_start, vocab_end = 100, 900
-    table = (torch.randn(vocab_end - vocab_start, head_dim, device="cuda") * 50).to(
-        torch.float8_e4m3fn
-    )
-    table_scales = (
-        torch.rand(vocab_end - vocab_start, device="cuda") * 0.02
-    ).bfloat16()
+    table = (torch.randn(vocab_end - vocab_start, head_dim, device="cuda") * 50).to(torch.float8_e4m3fn)
+    table_scales = (torch.rand(vocab_end - vocab_start, device="cuda") * 0.02).bfloat16()
     hashes = torch.randint(-1, 1000, (tokens, cols), device="cuda", dtype=torch.int32)
     hashes[-1] = -1
     local_hashes = hashes[:, 4:8]
     found = (local_hashes >= vocab_start) & (local_hashes < vocab_end)
     rows = (local_hashes - vocab_start).clamp(0, vocab_end - vocab_start - 1).long()
     gamma = (torch.rand(heads, head_dim, device="cuda") + 0.5).bfloat16()
-    weight = (
-        torch.randn((hc + 1) * dim, heads * head_dim, device="cuda") * 0.05
-    ).bfloat16()
+    weight = (torch.randn((hc + 1) * dim, heads * head_dim, device="cuda") * 0.05).bfloat16()
     bias = (torch.randn((hc + 1) * dim, device="cuda") * 0.1).bfloat16()
-    key_norm, query_norm = (
-        (torch.rand(hc, dim, device="cuda") + 0.5).bfloat16() for _ in range(2)
-    )
+    key_norm, query_norm = ((torch.rand(hc, dim, device="cuda") + 0.5).bfloat16() for _ in range(2))
     pre_gamma = (torch.rand(dim, device="cuda") + 0.5).bfloat16()
     hc_scales = (torch.randn(hc, dim, device="cuda") * 0.3).bfloat16()
 
-    x = (table[rows].float() * table_scales[rows].float()[..., None]).masked_fill(
-        ~found[..., None], 0
-    )
-    x = (x * (x.square().mean(-1, keepdim=True) + eps).rsqrt() * gamma.float()).to(
-        torch.bfloat16
-    )
+    x = (table[rows].float() * table_scales[rows].float()[..., None]).masked_fill(~found[..., None], 0)
+    x = (x * (x.square().mean(-1, keepdim=True) + eps).rsqrt() * gamma.float()).to(torch.bfloat16)
     x = x.flatten(1)
     proj = F.linear(x, weight, bias)
     keys, value = proj[:, : hc * dim].unflatten(1, (hc, dim)), proj[:, hc * dim :]
     gate = torch.stack(
         [
             (
-                F.rms_norm(keys[:, c], (dim,), key_norm[c], eps)
-                * F.rms_norm(hidden[:, c], (dim,), query_norm[c], eps)
+                F.rms_norm(keys[:, c], (dim,), key_norm[c], eps) * F.rms_norm(hidden[:, c], (dim,), query_norm[c], eps)
             ).sum(-1)
             for c in range(hc)
         ],
@@ -307,23 +280,17 @@ def test_engram_fused_update():
     gate = (gate.abs().clamp_min(1e-6).sqrt() * gate.sign()).sigmoid()
     value = value.float()
     signal = pre_gamma.float() * value * (value.square().mean(-1, True) + eps).rsqrt()
-    update = ((gate.float()[..., None] + hc_scales.float()) * signal[:, None]).to(
-        torch.bfloat16
-    )
+    update = ((gate.float()[..., None] + hc_scales.float()) * signal[:, None]).to(torch.bfloat16)
     expected = hidden + update.masked_fill((hashes < 0).all(-1)[:, None, None], 0)
 
-    fused_x = lookup_norm(
-        table, table_scales, local_hashes, vocab_start, vocab_end, gamma, torch.bfloat16
-    )
+    fused_x = lookup_norm(table, table_scales, local_hashes, vocab_start, vocab_end, gamma, torch.bfloat16)
     torch.testing.assert_close(fused_x, x, rtol=0, atol=0)
     out = gated_update(hidden, proj, hashes, key_norm, query_norm, pre_gamma, hc_scales)
     torch.testing.assert_close(out[-1], hidden[-1], rtol=0, atol=0)
     torch.testing.assert_close(out, expected, rtol=0, atol=0.02)
 
 
-def _ngram_hashes_reference(
-    input_ids, lookback, starts, seq_lens, num_live, tables, pad_token_id, visual_ids
-):
+def _ngram_hashes_reference(input_ids, lookback, starts, seq_lens, num_live, tables, pad_token_id, visual_ids):
     """The unfused Flash hash path: the shared DSV4.1 hash kernel plus torch glue."""
     from sonar.models.deepseek_v41.common.engram import _hash_ids_kernel
     from sonar.triton_utils import triton
@@ -336,17 +303,13 @@ def _ngram_hashes_reference(
     rows = torch.arange(tokens, device="cuda")
     requests = torch.searchsorted(starts[1:], rows, right=True)
     requests = requests.clamp_max(starts.numel() - 2).long()
-    logical = (
-        seq_lens[requests] - (starts[requests + 1] - starts[requests]) + rows
-    ) - starts[requests]
+    logical = (seq_lens[requests] - (starts[requests + 1] - starts[requests]) + rows) - starts[requests]
     dead = (input_ids < 0) | (input_ids >= vocab)
     ids = input_ids.clamp(0, vocab - 1)
     positions = logical.long()
     window = lookback.clamp(-1, vocab - 1)
     window_dead = lookback >= vocab
-    hashes = torch.empty(
-        tokens, layers, (max_ngram - 1) * heads, dtype=torch.int32, device="cuda"
-    )
+    hashes = torch.empty(tokens, layers, (max_ngram - 1) * heads, dtype=torch.int32, device="cuda")
     _hash_ids_kernel[(triton.cdiv(tokens, 32), layers)](
         ids,
         token_map,
@@ -379,9 +342,7 @@ def _ngram_hashes_reference(
         num_warps=4,
     )
     flat_primes = primes.flatten(1).unsqueeze(0)
-    hashes = torch.where(
-        hashes < offsets.unsqueeze(0), hashes + flat_primes, hashes
-    ).int()
+    hashes = torch.where(hashes < offsets.unsqueeze(0), hashes + flat_primes, hashes).int()
     no_hash = dead | (rows >= num_live) | (rows >= starts[-1])
     for token_id in (pad_token_id, *visual_ids):
         no_hash |= input_ids == token_id
@@ -409,9 +370,7 @@ def test_ngram_hashes():
     pad_token_id, visual_ids = 3, (11, 12)
     input_ids = torch.randint(-2, vocab + 3, (tokens,), device="cuda")
     input_ids[[1, 4, 7]] = torch.tensor([pad_token_id, 11, 12], device="cuda")
-    lookback = torch.randint(
-        -3, vocab + 3, (5, max_ngram - 1), device="cuda", dtype=torch.int32
-    )
+    lookback = torch.randint(-3, vocab + 3, (5, max_ngram - 1), device="cuda", dtype=torch.int32)
 
     expected = _ngram_hashes_reference(
         input_ids,
@@ -589,9 +548,7 @@ def _engram_checkpoint(config, sizes, head_dim, fp8):
     table = torch.randn(rows, head_dim, device="cuda")
     weights = {}
     if fp8:
-        weights["multi_head_embedding.embedding.weight"] = (table * 50).to(
-            torch.float8_e4m3fn
-        )
+        weights["multi_head_embedding.embedding.weight"] = (table * 50).to(torch.float8_e4m3fn)
         weights["multi_head_embedding.embedding.weight_scale_inv"] = (
             torch.rand(rows, device="cuda") * 0.02 + 0.001
         ).bfloat16()
@@ -611,9 +568,7 @@ def _engram_checkpoint(config, sizes, head_dim, fp8):
     weights["value_proj.bias"] = bf16(hidden, scale=0.1)
     weights["unified_pre_gamma"] = bf16(hidden, scale=0.1, shift=1.0)
     for head in range(len(sizes)):
-        weights[f"lookup_per_head_norms.{head}.weight"] = bf16(
-            head_dim, scale=0.1, shift=1.0
-        )
+        weights[f"lookup_per_head_norms.{head}.weight"] = bf16(head_dim, scale=0.1, shift=1.0)
     return weights
 
 
@@ -628,21 +583,14 @@ def _engram_reference(weights, hidden, hashes, hc, head_dim):
     found = (hashes >= 0) & (hashes < table.shape[0])
     x = table[hashes.clamp(0, table.shape[0] - 1).long()]
     x = x.masked_fill(~found[..., None], 0)
-    gamma = torch.stack(
-        [
-            weights[f"lookup_per_head_norms.{h}.weight"].float()
-            for h in range(hashes.shape[1])
-        ]
-    )
+    gamma = torch.stack([weights[f"lookup_per_head_norms.{h}.weight"].float() for h in range(hashes.shape[1])])
     x = (x * (x.square().mean(-1, keepdim=True) + eps).rsqrt() * gamma).bfloat16()
     x = x.flatten(1).float()
 
     def rms(t, w):
         return t * (t.square().mean(-1, keepdim=True) + eps).rsqrt() * w.float()
 
-    value = F.linear(
-        x, weights["value_proj.weight"].float(), weights["value_proj.bias"].float()
-    )
+    value = F.linear(x, weights["value_proj.weight"].float(), weights["value_proj.bias"].float())
     signal = rms(value, weights["unified_pre_gamma"])
     out = []
     for c in range(hc):
@@ -652,10 +600,9 @@ def _engram_reference(weights, hidden, hashes, hc, head_dim):
             weights[f"key_projs.{c}.bias"].float(),
         )
         query = hidden[:, c].float()
-        dot = (
-            rms(key, weights[f"norm_key.{c}.weight"])
-            * rms(query, weights[f"norm_query.{c}.weight"])
-        ).sum(-1) * key.shape[-1] ** -0.5
+        dot = (rms(key, weights[f"norm_key.{c}.weight"]) * rms(query, weights[f"norm_query.{c}.weight"])).sum(
+            -1
+        ) * key.shape[-1] ** -0.5
         gate = (dot.abs().clamp_min(1e-6).sqrt() * dot.sign()).sigmoid()
         scale = weights[f"unified_per_hc_scales.{c}"].float()
         out.append(query + (gate[:, None] + scale) * signal)
@@ -671,9 +618,7 @@ def _engram_reference(weights, hidden, hashes, hc, head_dim):
     [(True, False), (False, False), (True, True)],
     ids=["fp8", "bf16", "fp8-uva"],
 )
-def test_engram_layer_matches_reference(
-    num_tokens, fp8, cpu_offload, dist_init, tmp_path
-):
+def test_engram_layer_matches_reference(num_tokens, fp8, cpu_offload, dist_init, tmp_path):
     """A checkpoint-loaded Engram layer matches the eager math, passes
     rows without live buckets through bit-exactly, and zeroes dead heads."""
     from sonar.config import (
@@ -691,9 +636,7 @@ def test_engram_layer_matches_reference(
     checkpoint_config.architectures = ["HYV4FlashForCausalLM"]
     checkpoint_config.save_pretrained(tmp_path)
     sonar_config = SonarConfig(
-        model_config=ModelConfig(
-            model=str(tmp_path), dtype="bfloat16", skip_tokenizer_init=True
-        ),
+        model_config=ModelConfig(model=str(tmp_path), dtype="bfloat16", skip_tokenizer_init=True),
         engram_config=EngramConfig(cpu_offload=cpu_offload),
     )
     config = sonar_config.model_config.hf_text_config
@@ -715,10 +658,7 @@ def test_engram_layer_matches_reference(
     hidden = hidden.bfloat16()
     offset = layout.offsets[_ENGRAM_LAYERS.index(layer_id)].tolist()
     hashes = torch.stack(
-        [
-            torch.randint(lo, lo + size, (num_tokens,), device="cuda")
-            for lo, size in zip(offset, sizes)
-        ],
+        [torch.randint(lo, lo + size, (num_tokens,), device="cuda") for lo, size in zip(offset, sizes)],
         dim=1,
     ).int()
     if num_tokens > 2:
@@ -729,9 +669,7 @@ def test_engram_layer_matches_reference(
 
     out = layer(hidden, hashes)
 
-    expected = _engram_reference(
-        weights, hidden, hashes, config.hc_mult, layout.head_dim
-    )
+    expected = _engram_reference(weights, hidden, hashes, config.hc_mult, layout.head_dim)
     assert out.shape == hidden.shape and out.dtype == torch.bfloat16
     torch.testing.assert_close(out.float(), expected, rtol=2e-2, atol=3e-2)
     dead = (hashes < 0).all(-1)
@@ -781,9 +719,7 @@ def test_amd_fwht_quantize_matches_dense_hadamard(rows, strided):
 def _rope_planes(kind):
     """MRoPE axis feeding each of the 32 rotary frequency lanes."""
     if kind == "interleaved":
-        return [
-            1 if i % 3 == 1 and i < 30 else 2 if i % 3 == 2 else 0 for i in range(32)
-        ]
+        return [1 if i % 3 == 1 and i < 30 else 2 if i % 3 == 2 else 0 for i in range(32)]
     return [0] * 12 + [1] * 10 + [2] * 10
 
 
@@ -917,12 +853,7 @@ def test_amd_expand_groups_matches_per_row_reference(with_active):
         if position < 0 or (active is not None and not active[row]):
             continue
         bound = position // ratio
-        members = [
-            group * ratio + k
-            for group in group_ids[row].tolist()
-            if 0 <= group < bound
-            for k in range(ratio)
-        ]
+        members = [group * ratio + k for group in group_ids[row].tolist() if 0 <= group < bound for k in range(ratio)]
         members += [bound * ratio + k for k in range(position % ratio + 1)]
         expected[row, : len(members)] = torch.tensor(members)
     assert torch.equal(out.cpu(), expected)
@@ -955,9 +886,7 @@ def test_amd_write_pool_matches_page_layout(slots):
         flat = expected[int(table[owners[slot], group // page])].view(-1)
         row = group % page
         flat[row * 128 : (row + 1) * 128] = codes[slot, 64:192]
-        flat[page * 128 + row * 4 : page * 128 + (row + 1) * 4] = scales[
-            slot : slot + 1
-        ].view(torch.uint8)
+        flat[page * 128 + row * 4 : page * 128 + (row + 1) * 4] = scales[slot : slot + 1].view(torch.uint8)
     assert torch.equal(cache, expected)
 
 
@@ -1007,9 +936,7 @@ def test_amd_prepare_groups_follows_accepted_sequence(three_axis):
             keys = torch.randn(query, 128, device="cuda").bfloat16()
             keys[:accepted] = true_keys[request, begin : begin + accepted]
             positions = _random_positions(three_axis, query)
-            positions[..., :accepted] = true_positions[request][
-                ..., begin : begin + accepted
-            ]
+            positions[..., :accepted] = true_positions[request][..., begin : begin + accepted]
             step_keys.append(keys)
             step_positions.append(positions)
             query_lens.append(query)
@@ -1044,14 +971,10 @@ def test_amd_prepare_groups_follows_accepted_sequence(three_axis):
         for request, query in enumerate(query_lens[:3]):
             context = contexts[request]
             history = torch.cat((true_keys[request, :context], step_keys[request]))
-            places = torch.cat(
-                (true_positions[request][..., :context], step_positions[request]), -1
-            )
+            places = torch.cat((true_positions[request][..., :context], step_positions[request]), -1)
             for group in range(context // ratio, (context + query) // ratio):
                 members = slice(group * ratio, (group + 1) * ratio)
-                expected.append(
-                    (request, group, history[members], places[..., group * ratio])
-                )
+                expected.append((request, group, history[members], places[..., group * ratio]))
         count = len(expected)
         assert raw.shape[0] == (tokens + 4 * (ratio - 1)) // ratio
         assert bool(group_live[:count].all()) and not bool(group_live[count:].any())
@@ -1059,17 +982,12 @@ def test_amd_prepare_groups_follows_accepted_sequence(three_axis):
         assert groups[:count].tolist() == [entry[1] for entry in expected]
         if count:
             assert torch.equal(raw[:count], torch.stack([e[2] for e in expected]))
-            assert torch.equal(
-                group_positions[..., :count], torch.stack([e[3] for e in expected], -1)
-            )
+            assert torch.equal(group_positions[..., :count], torch.stack([e[3] for e in expected], -1))
         # Padding slots must be finite zeros so the pooled GEMM stays finite.
         assert not bool(raw[count:].any())
         assert not bool(group_positions[..., count:].any())
 
-        request_of = (
-            torch.repeat_interleave(torch.arange(4), torch.tensor(query_lens)).tolist()
-            + [3] * trailing
-        )
+        request_of = torch.repeat_interleave(torch.arange(4), torch.tensor(query_lens)).tolist() + [3] * trailing
         starts_list = starts.tolist()
         for token, request in enumerate(request_of):
             is_live = request < 3 and token < starts_list[-1]
@@ -1113,9 +1031,7 @@ def test_amd_prepare_groups_reuses_jit_across_batch_shapes(monkeypatch):
 
     def run(batch, tokens, padding):
         keys, positions, starts, lengths = _prepare_batch(batch, tokens, padding)
-        indexpool_prepare.prepare_groups(
-            keys, positions, tail, table, starts, lengths, tokens, ratio
-        )
+        indexpool_prepare.prepare_groups(keys, positions, tail, table, starts, lengths, tokens, ratio)
         indexpool_prepare.write_tails(keys, positions, tail, table, starts, lengths)
 
     # Batch sizes 5 and 6 share the power-of-two prefix block and search depth.
@@ -1207,12 +1123,8 @@ def test_amd_pool_write_replays_under_cuda_graph():
             norm_weight,
             1e-5,
         ).bfloat16()
-        quant, scales = fwht_quantize(
-            rotate_indexer(pooled, coordinates, 64, _ROPE, inverse)
-        )
-        write_pool(
-            state["cache"], pool_table, owners, groups, group_live, quant, scales
-        )
+        quant, scales = fwht_quantize(rotate_indexer(pooled, coordinates, 64, _ROPE, inverse))
+        write_pool(state["cache"], pool_table, owners, groups, group_live, quant, scales)
         write_tails(
             state["keys"],
             state["positions"],

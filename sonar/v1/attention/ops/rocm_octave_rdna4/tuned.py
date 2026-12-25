@@ -21,9 +21,7 @@ def _workspace_bytes(buffers):
 
 def _streamed_aux_buffers(tokens, heads, kv, dim, requests):
     # Query digits and raw K/V tiles occupy staging at different times.
-    staging = max(
-        2 * tokens * heads * dim, (tokens // 32 + requests) * 32 * kv * dim * 4
-    )
+    staging = max(2 * tokens * heads * dim, (tokens // 32 + requests) * 32 * kv * dim * 4)
     return (
         ((staging,), torch.int8),
         ((tokens, heads), torch.float32),
@@ -43,9 +41,7 @@ def _expanded_buffers(tokens, heads, kv, dim, requests, capacity):
     )
 
 
-def startup_scratch_bytes(
-    *, tokens: int, heads: int, kv: int, dim: int, requests: int, capacity: int
-) -> int:
+def startup_scratch_bytes(*, tokens: int, heads: int, kv: int, dim: int, requests: int, capacity: int) -> int:
     """Budget shared by streamed, expanded, and split packed attention."""
     requests = min(tokens, requests)
     capacity = round_up(capacity, 32)
@@ -58,9 +54,7 @@ def startup_scratch_bytes(
         tile_bytes = round_up(min(tokens, 160) * (dim + 2) * 4, 256)
         partials = max(partials, single_tile_splits * tile_bytes)
     streamed += partials
-    expanded = _workspace_bytes(
-        _expanded_buffers(tokens, heads, kv, dim, requests, capacity)
-    )
+    expanded = _workspace_bytes(_expanded_buffers(tokens, heads, kv, dim, requests, capacity))
     return min(DEFAULT_WORKSPACE_BYTES, 256 * split_bytes, max(streamed, expanded))
 
 
@@ -81,11 +75,7 @@ class TunedHipOctave(HipOctave):
                 return True
             capacity = table.shape[1] * cache.shape[2]
             compact = cache.shape[-1] == self.layout("octave_k3v3_compact").slot_bytes
-            if (
-                (group in (1, 2) or (compact and group in (4, 8)))
-                and tokens >= 256
-                and tokens // requests >= 32
-            ):
+            if (group in (1, 2) or (compact and group in (4, 8))) and tokens >= 256 and tokens // requests >= 32:
                 return False
             # Reuse one packed KV tile across six long-prefill queries.
             if (
@@ -106,11 +96,7 @@ class TunedHipOctave(HipOctave):
                 return False
             # The existing packed FP32 paths win on short K3V3 contexts.
             # At 256/64 the three wire formats have distinct slot sizes.
-            if (
-                group <= 2
-                and 512 <= capacity <= 2048
-                and cache.shape[-1] != self.layout("octave_k3v4").slot_bytes
-            ):
+            if group <= 2 and 512 <= capacity <= 2048 and cache.shape[-1] != self.layout("octave_k3v4").slot_bytes:
                 return False
             if (
                 group in (1, 2, 4, 8)
@@ -131,11 +117,7 @@ class TunedHipOctave(HipOctave):
             return tokens >= 32 and capacity >= 1024
         if group < 16:
             return tokens >= 256 or (tokens >= 8 and capacity >= 1024)
-        return (
-            capacity >= 65536
-            or (capacity >= 512 and (tokens >= 4 or group >= 64))
-            or tokens * group >= 256
-        )
+        return capacity >= 65536 or (capacity >= 512 and (tokens >= 4 or group >= 64)) or tokens * group >= 256
 
     def suggest_splits(
         self,
@@ -178,11 +160,7 @@ class TunedHipOctave(HipOctave):
         # Short chunks need more independent prefix tiles to fill the GPU.
         target = 512 if capacity >= 32768 else 256 if capacity >= 8192 else 64
         # Long single-request chunks already have enough query parallelism.
-        max_splits = (
-            4
-            if requests == 1 and tokens >= 512 and capacity >= 32768
-            else _DEFAULT_MAX_STREAMED_SPLITS
-        )
+        max_splits = 4 if requests == 1 and tokens >= 512 and capacity >= 32768 else _DEFAULT_MAX_STREAMED_SPLITS
         splits = min(max_splits, cdiv(target, work_units))
         if requests == 1 and 128 <= tokens <= 448:
             groups = cdiv(tokens * (heads // kv), 160) * kv
@@ -190,9 +168,7 @@ class TunedHipOctave(HipOctave):
                 # A short final block of groups still scans its prefix. Use
                 # the smallest split count that fills a wave of 32 groups.
                 full = 32 // gcd(groups, 32)
-                if groups >= 28 or (
-                    groups >= 20 and capacity <= round_up(tokens + 512, 32)
-                ):
+                if groups >= 28 or (groups >= 20 and capacity <= round_up(tokens + 512, 32)):
                     splits = 1
                 elif full <= 4 or capacity >= 32768:
                     splits = min(_DEFAULT_MAX_STREAMED_SPLITS, full)
@@ -211,9 +187,7 @@ class TunedHipOctave(HipOctave):
             *aux,
         )
 
-    def prefill_workspace(
-        self, query, cache, table, context_capacity, scale, budget, uniform_prefix=None
-    ):
+    def prefill_workspace(self, query, cache, table, context_capacity, scale, budget, uniform_prefix=None):
         tokens, heads, dim = query.shape
         requests, pages = table.shape
         kv = cache.shape[1]
@@ -239,20 +213,12 @@ class TunedHipOctave(HipOctave):
         # Short batches underfill expanded attention. Long, thin requests can
         # also use less scratch by reading the quantized pages directly.
         prefix = uniform_prefix or max(0, capacity - chunk)
-        long_prefix = requests > 1 and (
-            prefix >= max(32768, 192 * chunk) or prefix >= max(98304, 128 * chunk)
-        )
+        long_prefix = requests > 1 and (prefix >= max(32768, 192 * chunk) or prefix >= max(98304, 128 * chunk))
         # For single requests the prefix kernel covers 160 query/head rows
         # per workgroup. Wider chunks can reuse expanded K/V across tiles.
-        short_single = (
-            requests == 1
-            and tokens <= 448
-            and cdiv(tokens * (heads // kv), 160) * kv <= 32
-        )
+        short_single = requests == 1 and tokens <= 448 and cdiv(tokens * (heads // kv), 160) * kv <= 32
         short_chunk = tokens < 256 or (tokens <= 384 and prefix <= chunk)
-        if cache.shape[2] % 16 == 0 and (
-            short_chunk or short_single or not fits or long_prefix
-        ):
+        if cache.shape[2] % 16 == 0 and (short_chunk or short_single or not fits or long_prefix):
             shapes = self.streamed_workspace(query, cache, requests, capacity, budget)
             if shapes:
                 return "streamed", shapes

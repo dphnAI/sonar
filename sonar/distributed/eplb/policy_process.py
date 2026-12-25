@@ -24,9 +24,7 @@ class EplbPolicyProcessError(RuntimeError):
     """A planner failure that must be reported by every inference rank."""
 
 
-def _shutdown(
-    connection: socket.socket, process: subprocess.Popen, death_writer: int
-) -> None:
+def _shutdown(connection: socket.socket, process: subprocess.Popen, death_writer: int) -> None:
     os.close(death_writer)
     try:
         try:
@@ -118,9 +116,7 @@ class EplbPolicyProcess:
         finally:
             child.close()
             os.close(death_reader)
-        self._finalizer = weakref.finalize(
-            self, _shutdown, self._connection, self._process, death_writer
-        )
+        self._finalizer = weakref.finalize(self, _shutdown, self._connection, self._process, death_writer)
         try:
             self._request(payload)
         except BaseException:

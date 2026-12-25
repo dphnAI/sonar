@@ -97,8 +97,7 @@ def _make_inputs(
     adapter_enabled = torch.ones(max_loras + 1, dtype=torch.int32, device=DEVICE)
 
     lora_a = [
-        torch.randn((max_loras, num_experts, rank, K), dtype=DTYPE, device=DEVICE)
-        / max(K, 1) ** 0.5
+        torch.randn((max_loras, num_experts, rank, K), dtype=DTYPE, device=DEVICE) / max(K, 1) ** 0.5
         for _ in range(num_slices)
     ]
     lora_b = [
@@ -111,20 +110,14 @@ def _make_inputs(
         for _ in range(num_slices)
     ]
     hidden = torch.randn((M, K), dtype=DTYPE, device=DEVICE)
-    out_template = torch.zeros(
-        (M, top_k, num_slices * N_per_slice), dtype=DTYPE, device=DEVICE
-    )
+    out_template = torch.zeros((M, top_k, num_slices * N_per_slice), dtype=DTYPE, device=DEVICE)
 
     # Sorted-path metadata (the prefill default).
     max_pad = topk_ids.numel() + num_experts * (block_size_m - 1)
     max_pad = _round_up(max_pad, block_size_m)
     max_blocks = _ceildiv(max_pad, block_size_m)
-    sorted_token_ids = torch.empty(
-        (max_loras * max_pad,), dtype=torch.int32, device=DEVICE
-    )
-    expert_ids = torch.empty(
-        (max_loras * max_blocks,), dtype=torch.int32, device=DEVICE
-    )
+    sorted_token_ids = torch.empty((max_loras * max_pad,), dtype=torch.int32, device=DEVICE)
+    expert_ids = torch.empty((max_loras * max_blocks,), dtype=torch.int32, device=DEVICE)
     num_post = torch.empty((max_loras,), dtype=torch.int32, device=DEVICE)
     ops.moe_lora_align_block_size(
         topk_ids,
@@ -376,9 +369,7 @@ def get_benchmark(model: str, max_loras: int | None = None):
         )
         fn = PROVIDER_FNS[provider]
         quantiles = [0.5, 0.2, 0.8]
-        ms, min_ms, max_ms = triton.testing.do_bench(
-            lambda: fn(inp), quantiles=quantiles
-        )
+        ms, min_ms, max_ms = triton.testing.do_bench(lambda: fn(inp), quantiles=quantiles)
         return ms, max_ms, min_ms
 
     return benchmark
@@ -453,11 +444,7 @@ if __name__ == "__main__":
     if args.check_only:
         raise SystemExit(0)
 
-    effective_max_loras = (
-        args.max_loras
-        if args.max_loras is not None
-        else MODEL_PRESETS[args.model]["max_loras"]
-    )
+    effective_max_loras = args.max_loras if args.max_loras is not None else MODEL_PRESETS[args.model]["max_loras"]
     print(f"\nGPU: {torch.cuda.get_device_name()}")
     print(f"Model preset: {args.model}  max_loras={effective_max_loras}\n")
     benchmark = get_benchmark(args.model, max_loras=args.max_loras)

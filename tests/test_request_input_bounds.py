@@ -105,9 +105,7 @@ def test_prompt_embeds_valid_inputs_preserved(prompt_embeds_processor, token_ids
     ],
     ids=["no-chunked-prefill", "repeated-item", "chunked-prefill"],
 )
-def test_mm_items_must_fit_encoder_cache_together_without_chunked_prefill(
-    enable_chunked_prefill, mm_hashes, rejected
-):
+def test_mm_items_must_fit_encoder_cache_together_without_chunked_prefill(enable_chunked_prefill, mm_hashes, rejected):
     """Without chunked prefill, a prompt whose items don't fit the encoder cache
     together could never be scheduled, so it is rejected at admission."""
     config = EngineArgs(
@@ -122,9 +120,7 @@ def test_mm_items_must_fit_encoder_cache_together_without_chunked_prefill(
         prompt_token_ids=[0] * 1800,
         mm_kwargs={},
         mm_hashes={"image": mm_hashes},
-        mm_placeholders={
-            "image": [PlaceholderRange(offset=o, length=576) for o in (0, 600, 1200)]
-        },
+        mm_placeholders={"image": [PlaceholderRange(offset=o, length=576) for o in (0, 600, 1200)]},
     )
     if rejected:
         with pytest.raises(SonarValidationError, match="must fit together"):
@@ -144,16 +140,12 @@ def test_rejected_mm_request_invalidates_sender_cache(monkeypatch):
     ).create_engine_config()
     processor = InputProcessor(config)
     invalidated: list[str] = []
-    monkeypatch.setattr(
-        processor.renderer, "queue_mm_cache_invalidations", invalidated.extend
-    )
+    monkeypatch.setattr(processor.renderer, "queue_mm_cache_invalidations", invalidated.extend)
     prompt = mm_input(
         prompt_token_ids=[0] * 1800,
         mm_kwargs={},
         mm_hashes={"image": ["a", "b", "c"]},
-        mm_placeholders={
-            "image": [PlaceholderRange(offset=o, length=576) for o in (0, 600, 1200)]
-        },
+        mm_placeholders={"image": [PlaceholderRange(offset=o, length=576) for o in (0, 600, 1200)]},
     )
     with pytest.raises(SonarValidationError):
         processor.process_inputs("rejected", prompt, SamplingParams(), ("generate",))
@@ -177,14 +169,9 @@ def test_routed_experts_offset_validated_before_engine_submission(offset):
             InputProcessor.process_inputs(processor, "invalid", prompt, params, ("generate",))
         params.routed_experts_prompt_start = 0
 
-    request = InputProcessor.process_inputs(
-        processor, "valid", prompt, params, ("generate",)
-    )
+    request = InputProcessor.process_inputs(processor, "valid", prompt, params, ("generate",))
     assert request.sampling_params is not None
-    assert (
-        request.sampling_params.routed_experts_prompt_start
-        == params.routed_experts_prompt_start
-    )
+    assert request.sampling_params.routed_experts_prompt_start == params.routed_experts_prompt_start
 
 
 def _process_inputs_with_max_model_len(params: SamplingParams, max_model_len: int = 2048):
@@ -404,9 +391,7 @@ def test_direct_beam_width_rejects_values_over_sequence_cap(
 def test_beam_score_saturates_on_extreme_length_penalty(length_penalty: float):
     # 12 ** -1e4 underflows to 0.0 and 12 ** 1e4 overflows. Either used to raise
     # while sorting the beams, which turned the request into a 500.
-    scores = [
-        get_beam_search_score(12, logprob, length_penalty) for logprob in (-3.0, 0.0)
-    ]
+    scores = [get_beam_search_score(12, logprob, length_penalty) for logprob in (-3.0, 0.0)]
     assert scores == sorted(scores)
 
 
@@ -630,10 +615,7 @@ def test_deepseek_v32_tool_messages_linear_scan():
     deepseek_v32_encoding.encode_messages(counting_msgs, thinking_mode="chat")
 
     # O(n) should be well under k^2/2 = 2048
-    assert reads < k * 10, (
-        f"Expected linear reads but got {reads} "
-        f"(k={k}, quadratic would be ~{k * k // 2})"
-    )
+    assert reads < k * 10, f"Expected linear reads but got {reads} (k={k}, quadratic would be ~{k * k // 2})"
 
 
 # --- GHSA-9862-57p7-p868: bad_words Pydantic cap and total-token limit ----

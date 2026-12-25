@@ -12,9 +12,9 @@ import torch
 from sonar import envs
 from sonar.config.weight_transfer import WeightTransferConfig
 from sonar.distributed.weight_transfer.base import (
+    SonarWeightSyncClient,
     TrainerInitInfo,
     TrainerWeightTransferEngine,
-    SonarWeightSyncClient,
     WeightSource,
     WeightTransferEngine,
     WeightTransferInitInfo,

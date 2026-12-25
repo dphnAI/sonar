@@ -67,9 +67,7 @@ BIDIR_KV_EXTRA_CONFIG = {"bidirectional_kv_xfer": True, "kv_recompute_threshold"
     "sonar.distributed.kv_transfer.kv_connector.v1.nixl.base_worker.NixlWrapper",
     FakeNixlWrapper,
 )
-def test_pp_producer_rejects_bidirectional_reads(
-    default_sonar_config, dist_init, connector_cls, connector_role
-):
+def test_pp_producer_rejects_bidirectional_reads(default_sonar_config, dist_init, connector_cls, connector_role):
     """A PP producer cannot become a receiver on the second turn either."""
     block_size = maybe_update_block_size(16)
     config = create_sonar_config(
@@ -963,9 +961,7 @@ def test_turn2_deadline_gate(dist_init, offset, expiry_delta, expect_declined):
         kv_transfer_params=params,
     )
     _do_load_kv(connector, meta)
-    assert worker.xfer_stats.data["num_declined_expired_reads"] == (
-        [1] if expect_declined else []
-    )
+    assert worker.xfer_stats.data["num_declined_expired_reads"] == ([1] if expect_declined else [])
     # A declined read is neither a transport failure nor a P-side expiry.
     assert worker.xfer_stats.data["num_kv_expired_reqs"] == []
     assert worker.xfer_stats.data["num_failed_transfers"] == []

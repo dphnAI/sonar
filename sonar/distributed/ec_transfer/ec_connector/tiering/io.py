@@ -52,9 +52,7 @@ def _prepare_buffers(
         total_size += len(byte_view)
 
     if total_size != file_size_bytes:
-        raise ValueError(
-            f"buffer size is {total_size} bytes, expected exactly {file_size_bytes}"
-        )
+        raise ValueError(f"buffer size is {total_size} bytes, expected exactly {file_size_bytes}")
     return prepared
 
 
@@ -134,10 +132,7 @@ def load_entry(
     try:
         actual_size = os.fstat(fd).st_size
         if actual_size != file_size_bytes:
-            raise OSError(
-                f"encoder-cache file size is {actual_size} bytes, "
-                f"expected {file_size_bytes}"
-            )
+            raise OSError(f"encoder-cache file size is {actual_size} bytes, expected {file_size_bytes}")
         _transfer_all(fd, buffers, os.readv, "read")
     finally:
         os.close(fd)

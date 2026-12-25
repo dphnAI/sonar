@@ -73,12 +73,10 @@ class MiniMaxM3IndexerFlashInferMetadataBuilder(MiniMaxM3IndexerMetadataBuilder)
         seq_lens = common_attn_metadata.seq_lens
         block_table = common_attn_metadata.block_table_tensor
 
-        num_decodes, num_prefills, num_decode_tokens, num_prefill_tokens = (
-            split_decodes_and_prefills(
-                common_attn_metadata,
-                decode_threshold=self.reorder_batch_threshold,
-                require_uniform=True,
-            )
+        num_decodes, num_prefills, num_decode_tokens, num_prefill_tokens = split_decodes_and_prefills(
+            common_attn_metadata,
+            decode_threshold=self.reorder_batch_threshold,
+            require_uniform=True,
         )
 
         positions = common_attn_metadata.positions
@@ -110,9 +108,7 @@ class MiniMaxM3IndexerFlashInferMetadataBuilder(MiniMaxM3IndexerMetadataBuilder)
 class MiniMaxM3IndexerFlashInferImpl(MiniMaxM3IndexerImpl):
     """One flashinfer proxy-score + top-k pair over the whole batch."""
 
-    indexer_backend_cls: ClassVar[type[AttentionBackend]] = (
-        MiniMaxM3IndexerFlashInferBackend
-    )
+    indexer_backend_cls: ClassVar[type[AttentionBackend]] = MiniMaxM3IndexerFlashInferBackend
 
     def forward(
         self,
@@ -125,9 +121,7 @@ class MiniMaxM3IndexerFlashInferImpl(MiniMaxM3IndexerImpl):
         assert isinstance(md, MiniMaxM3IndexerFlashInferMetadata)
 
         num_tokens = md.num_actual_tokens
-        index_q = index_query[:num_tokens].view(
-            -1, self.num_index_heads, self.index_head_dim
-        )
+        index_q = index_query[:num_tokens].view(-1, self.num_index_heads, self.index_head_dim)
         if index_q.dtype == torch.float8_e4m3fn and not _PROXY_TAKES_FP8_Q:
             index_q = index_q.to(torch.bfloat16)
         if _PROXY_TAKES_FP8_Q and md.num_prefills > 0:

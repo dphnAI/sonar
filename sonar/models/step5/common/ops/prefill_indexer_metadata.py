@@ -115,9 +115,7 @@ def _prepare_prefill_indexer(
             )
         if NEED_SCORES and row % CHUNK_SIZE == 0:
             query = row + tl.arange(0, CHUNK_SIZE)
-            pos = tl.load(
-                Positions + query * POSITION_STRIDE, query < ROWS, other=0
-            ).to(tl.int64)
+            pos = tl.load(Positions + query * POSITION_STRIDE, query < ROWS, other=0).to(tl.int64)
             lengths = ((pos >> 3) + 1).to(tl.int32)
             _emit_indexer_schedule(
                 lengths,
@@ -236,12 +234,8 @@ def prepare_prefill_indexer(
             **paged_kwargs,
             HISTORY_ONLY=history_only,
             OUTPUT_ROW=selected.stride(0) if selected is not None else 0,
-            OUTPUT_HEAD=selected.stride(1)
-            if selected is not None and selected.ndim == 3
-            else 0,
-            OUTPUT_GROUPS=selected.shape[1]
-            if selected is not None and selected.ndim == 3
-            else 1,
+            OUTPUT_HEAD=selected.stride(1) if selected is not None and selected.ndim == 3 else 0,
+            OUTPUT_GROUPS=selected.shape[1] if selected is not None and selected.ndim == 3 else 1,
             OUTPUT_WIDTH=selected.shape[-1] if selected is not None else 0,
         )
     return [

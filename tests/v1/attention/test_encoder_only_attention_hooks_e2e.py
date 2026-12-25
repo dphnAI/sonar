@@ -138,9 +138,7 @@ def _reference(num_own: int) -> list[torch.Tensor]:
     from transformers import AutoModel, AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(MODEL)
-    model = AutoModel.from_pretrained(
-        MODEL, torch_dtype=torch.float32, attn_implementation="eager"
-    ).to("cuda")
+    model = AutoModel.from_pretrained(MODEL, torch_dtype=torch.float32, attn_implementation="eager").to("cuda")
     min_value = torch.finfo(torch.float32).min
     outputs = []
     for prompt in PROMPTS:
@@ -150,9 +148,7 @@ def _reference(num_own: int) -> list[torch.Tensor]:
         causal = torch.full_like(full, min_value).triu(1)
         hidden_states = model.embeddings(input_ids=input_ids)
         for layer_idx, layer in enumerate(model.encoder.layer):
-            out = layer(
-                hidden_states, attention_mask=causal if layer_idx < num_own else full
-            )
+            out = layer(hidden_states, attention_mask=causal if layer_idx < num_own else full)
             hidden_states = out[0] if isinstance(out, tuple) else out
         outputs.append(hidden_states[0].float().cpu())
     del model
@@ -173,10 +169,7 @@ def _assert_close(actual: list[torch.Tensor], expected: list[torch.Tensor]):
 
 def _max_diff(actual: list[torch.Tensor], expected: list[torch.Tensor]) -> float:
     return max(
-        (nn.functional.normalize(got, dim=-1) - nn.functional.normalize(want, dim=-1))
-        .abs()
-        .max()
-        .item()
+        (nn.functional.normalize(got, dim=-1) - nn.functional.normalize(want, dim=-1)).abs().max().item()
         for got, want in zip(actual, expected, strict=True)
     )
 
@@ -190,15 +183,12 @@ def _max_diff(actual: list[torch.Tensor], expected: list[torch.Tensor]) -> float
         pytest.param(
             "FLEX_ATTENTION",
             marks=pytest.mark.skip(
-                reason="Two FlexAttention groups need "
-                "https://github.com/vllm-project/vllm/pull/63985"
+                reason="Two FlexAttention groups need https://github.com/vllm-project/vllm/pull/63985"
             ),
         ),
     ],
 )
-def test_model_owned_backend_on_half_the_layers(
-    sonar_runner, monkeypatch, enforce_eager, stock_backend
-):
+def test_model_owned_backend_on_half_the_layers(sonar_runner, monkeypatch, enforce_eager, stock_backend):
     # The model is registered in this process, so the engine core runs here too.
     monkeypatch.setenv("SONAR_ENABLE_V1_MULTIPROCESSING", "0")
     ModelRegistry.register_model(ARCH, _HalfCausalBertEmbeddingModel)
@@ -208,9 +198,7 @@ def test_model_owned_backend_on_half_the_layers(
     )
 
     stock = _token_embeddings(sonar_runner, common)
-    mixed = _token_embeddings(
-        sonar_runner, dict(common, hf_overrides={"architectures": [ARCH]})
-    )
+    mixed = _token_embeddings(sonar_runner, dict(common, hf_overrides={"architectures": [ARCH]}))
 
     from transformers import AutoConfig
 

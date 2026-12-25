@@ -345,9 +345,7 @@ def _fwd_grouped_kernel_stage1(
         )
         q = q_desc.load([cur_head_id * VALID_BLOCK_H, 0])
     else:
-        offs_q = (
-            cur_batch * stride_qbs + cur_head[:, None] * stride_qh + offs_d[None, :]
-        )
+        offs_q = cur_batch * stride_qbs + cur_head[:, None] * stride_qh + offs_d[None, :]
         q = tl.load(
             Q + offs_q,
             mask=(mask_h[:, None]) & (mask_d[None, :]),
@@ -367,11 +365,7 @@ def _fwd_grouped_kernel_stage1(
             )
             qpe = qpe_desc.load([cur_head_id * VALID_BLOCK_H, BLOCK_DMODEL])
         else:
-            off_qpe = (
-                cur_batch * stride_qbs
-                + cur_head[:, None] * stride_qh
-                + offs_dpe[None, :]
-            )
+            off_qpe = cur_batch * stride_qbs + cur_head[:, None] * stride_qh + offs_dpe[None, :]
             qpe = tl.load(
                 Q + off_qpe,
                 mask=(mask_h[:, None]) & (mask_dpe[None, :]),

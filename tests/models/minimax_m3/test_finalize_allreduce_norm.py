@@ -4,8 +4,8 @@ import pytest
 import torch
 from transformers import LlamaConfig
 
-from tests.single_rank_group import SingleRankGroup
 from sonar.config import DeviceConfig, ModelConfig, ParallelConfig, SonarConfig
+from tests.single_rank_group import SingleRankGroup
 
 pytestmark = pytest.mark.skipif(torch.version.cuda is None, reason="The NVIDIA module requires a CUDA build")
 

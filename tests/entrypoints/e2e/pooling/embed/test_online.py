@@ -33,7 +33,9 @@ from tests.models.utils import check_embeddings_close
 from tests.utils import RemoteOpenAIServer
 
 MODEL_NAME = "vllm/multilingual-e5-small"
-DUMMY_CHAT_TEMPLATE = """{% for message in messages %}{{message['role'] + ': ' + message['content'] + '\\n'}}{% endfor %}"""  # noqa: E501
+DUMMY_CHAT_TEMPLATE = (
+    """{% for message in messages %}{{message['role'] + ': ' + message['content'] + '\\n'}}{% endfor %}"""  # noqa: E501
+)
 DTYPE = "bfloat16"
 input_text = "The best thing about vLLM is that it supports many different models"
 input_tokens = [
@@ -91,11 +93,7 @@ def test_pooling_rejects_media_before_fetching_on_text_model(
                         "content": [
                             {
                                 "type": "image_url",
-                                "image_url": {
-                                    "url": (
-                                        f"http://127.0.0.1:{media_server.server_port}/image"
-                                    )
-                                },
+                                "image_url": {"url": (f"http://127.0.0.1:{media_server.server_port}/image")},
                             }
                         ],
                     }

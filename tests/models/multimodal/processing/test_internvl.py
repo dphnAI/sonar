@@ -84,9 +84,7 @@ def _run_check(
     assert pixel_shape[0] == total_expected_num_patches
 
 
-@pytest.mark.parametrize(
-    "model_id", ["OpenGVLab/InternVL2-2B", "OpenGVLab/InternVL3-1B"]
-)
+@pytest.mark.parametrize("model_id", ["OpenGVLab/InternVL2-2B", "OpenGVLab/InternVL3-1B"])
 @pytest.mark.parametrize(
     "size_factors",
     [
@@ -162,16 +160,12 @@ def test_mm_device_do_normalize(model_id: str):
 
     def run(device_normalize: bool) -> dict[str, torch.Tensor]:
         ctx.model_config.multimodal_config.mm_device_do_normalize = device_normalize
-        out = processor(
-            "<image><video>", mm_items=processor.info.parse_mm_data(mm_data)
-        )
+        out = processor("<image><video>", mm_items=processor.info.parse_mm_data(mm_data))
         return out["mm_kwargs"].get_data()
 
     normalized = run(False)
     raw = run(True)
-    input_norm = FusedMMInputNorm(
-        list(IMAGENET_MEAN), list(IMAGENET_STD), 1 / 255, layout="bchw"
-    )
+    input_norm = FusedMMInputNorm(list(IMAGENET_MEAN), list(IMAGENET_STD), 1 / 255, layout="bchw")
 
     for key in ("pixel_values_flat", "pixel_values_flat_video"):
         assert raw[key].dtype == torch.uint8

@@ -37,9 +37,7 @@ class M2NDestination:
     """Runtime targets this receive completes, for `mark_loaded`."""
 
 
-def _destination_box(
-    meta: M2NParamMeta, mesh: M2NMesh, placements: Placements | None, worker: int
-) -> Box:
+def _destination_box(meta: M2NParamMeta, mesh: M2NMesh, placements: Placements | None, worker: int) -> Box:
     box = [(0, size) for size in meta.shape]
     if placements is not None:
         dim = placements[DESTINATION_SHARD_AXIS]
@@ -62,10 +60,7 @@ def accepted_placements(
     mask = 0
     for index, placement in enumerate(candidates):
         box = _destination_box(meta, mesh, placement, worker)
-        covers = all(
-            all(a <= c and d <= b for (a, b), (c, d) in zip(box, part))
-            for part in boxes or ()
-        )
+        covers = all(all(a <= c and d <= b for (a, b), (c, d) in zip(box, part)) for part in boxes or ())
         mask |= int(covers) << index
     return mask
 
@@ -83,15 +78,8 @@ def plan_destination(
     shape = tuple(stop - start for start, stop in box)
     if dest is None:
         return M2NDestination("fallback", placements, box, shape)
-    if (
-        len(dest) == 1
-        and dest[0][0] == box
-        and dest[0][1].is_contiguous()
-        and dest[0][1].dtype == meta.dtype
-    ):
-        return M2NDestination(
-            "direct", placements, box, shape, tensor=dest[0][1].view(shape)
-        )
+    if len(dest) == 1 and dest[0][0] == box and dest[0][1].is_contiguous() and dest[0][1].dtype == meta.dtype:
+        return M2NDestination("direct", placements, box, shape, tensor=dest[0][1].view(shape))
     copies = tuple(
         (
             tuple(slice(c - a, d - a) for (a, _), (c, d) in zip(box, part)),

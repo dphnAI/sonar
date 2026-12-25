@@ -17,17 +17,6 @@ import torch
 
 import sonar.v1.core.kv_cache_planning as kv_cache_planning
 import sonar.v1.core.kv_cache_utils as kv_cache_utils
-from tests.v1.core.utils import (
-    full_layer,
-    mamba_layer,
-    new_kv_cache_group,
-    new_kv_cache_spec,
-    new_mamba_layer,
-    new_mla_spec,
-    plan_kv_cache,
-    sliding_window_layer,
-    uniform_spec,
-)
 from sonar.config import (
     CacheConfig,
     KVTransferConfig,
@@ -111,6 +100,17 @@ from sonar.v1.kv_cache_interface import (
 from sonar.v1.kv_cache_layout import KVCacheLayout
 from sonar.v1.metrics.stats import CachingMetrics, PrefixCacheStats
 from sonar.v1.request import Request
+from tests.v1.core.utils import (
+    full_layer,
+    mamba_layer,
+    new_kv_cache_group,
+    new_kv_cache_spec,
+    new_mamba_layer,
+    new_mla_spec,
+    plan_kv_cache,
+    sliding_window_layer,
+    uniform_spec,
+)
 
 pytestmark = pytest.mark.cpu_test
 

@@ -121,14 +121,11 @@ class Mxfp8OnlineMoEMethod(OnlineMoEMethodBase):
     accepts_activation_override = True
 
     @classmethod
-    def resolve_activation_quant_key(
-        cls, activation_quant_key: QuantKey | None, explicit: bool
-    ) -> QuantKey | None:
+    def resolve_activation_quant_key(cls, activation_quant_key: QuantKey | None, explicit: bool) -> QuantKey | None:
         key = super().resolve_activation_quant_key(activation_quant_key, explicit)
         if explicit and key != kMxfp8Dynamic:
             raise NotImplementedError(
-                f"activation override for online {cls.__name__} supports only "
-                f"{kMxfp8Dynamic}, got {key}"
+                f"activation override for online {cls.__name__} supports only {kMxfp8Dynamic}, got {key}"
             )
         return key
 

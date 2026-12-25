@@ -10,7 +10,6 @@ import torch
 from safetensors.torch import load_file
 from torch import nn
 
-from tests.kernels.moe.utils import make_dummy_moe_config
 from sonar.config import ModelConfig, SonarConfig
 from sonar.config.lora import LoRAConfig
 from sonar.lora.layers import (
@@ -38,6 +37,7 @@ from sonar.model_executor.layers.fused_moe import GateLinear
 from sonar.model_executor.layers.linear import ReplicatedLinear
 from sonar.model_executor.models.module_mapping import MultiModelKeys
 from sonar.platforms import current_platform
+from tests.kernels.moe.utils import make_dummy_moe_config
 
 from .utils import create_peft_lora
 
@@ -290,8 +290,8 @@ def test_dedup_shared_module_across_paths(
     the forward path through the alias silently bypasses LoRA
     (vllm-project/vllm#70628).
     """
-    from tests.kernels.moe.utils import make_dummy_moe_config
     from sonar.model_executor.layers.linear import ReplicatedLinear
+    from tests.kernels.moe.utils import make_dummy_moe_config
 
     # Holds the SAME gate instance under another path, mirroring how
     # MoERunner references the block's gate in qwen3_moe (same name) and the

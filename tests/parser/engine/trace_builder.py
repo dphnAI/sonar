@@ -19,13 +19,6 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from typing import Any
 
-from tests.parser.engine.replay_harness import (
-    MockTokenizer,
-    Sample,
-    assert_parse_output,
-    collect_output,
-    replay_streaming,
-)
 from sonar.entrypoints.openai.chat_completion.protocol import (
     ChatCompletionToolsParam,
 )
@@ -51,6 +44,13 @@ from sonar.parser.engine.registered_adapters import (
     SeedOssParser,
     Step3p5Parser,
     ZayaParser,
+)
+from tests.parser.engine.replay_harness import (
+    MockTokenizer,
+    Sample,
+    assert_parse_output,
+    collect_output,
+    replay_streaming,
 )
 
 # ── Data structures ──────────────────────────────────────────────────
@@ -1176,9 +1176,7 @@ def _muse_atem_value(value: Any) -> str:
     return str(value)
 
 
-def _muse_message(
-    segs: list[tuple[str, bool]], recipient: str, body: str, end: str
-) -> None:
+def _muse_message(segs: list[tuple[str, bool]], recipient: str, body: str, end: str) -> None:
     if segs:
         segs.extend([("<|start|>", True), ("assistant", False)])
     segs.extend([(f" to={recipient}", False), ("<|message|>", True)])
@@ -1210,8 +1208,7 @@ def _muse_segments(scenario: Scenario) -> list[tuple[str, bool]]:
             for key, value in tc.arguments.items()
         )
         body = (
-            f'<atem:function_calls>\n<atem:invoke name="{tc.name}">\n'
-            f"{parameters}</atem:invoke>\n</atem:function_calls>"
+            f'<atem:function_calls>\n<atem:invoke name="{tc.name}">\n{parameters}</atem:invoke>\n</atem:function_calls>'
         )
         end = "<|eot|>" if i == len(tool_calls) - 1 else "<|eom|>"
         _muse_message(segs, tc.name, body, end)

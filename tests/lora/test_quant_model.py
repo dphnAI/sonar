@@ -72,9 +72,7 @@ def do_sample(llm: sonar.LLM, lora_path: str | None, lora_id: int, max_tokens: i
 
 
 @pytest.mark.parametrize("model", MODELS)
-def test_quant_model_lora(
-    sonar_runner, qwen3_meowing_lora_files, qwen3_woofing_lora_files, model
-):
+def test_quant_model_lora(sonar_runner, qwen3_meowing_lora_files, qwen3_woofing_lora_files, model):
     with sonar_runner(
         model.model_path,
         enable_lora=True,
@@ -111,9 +109,7 @@ def test_quant_model_lora(
 
 
 @pytest.mark.parametrize("model", MODELS)
-def test_quant_model_tp_equality(
-    sonar_runner, qwen3_meowing_lora_files, num_gpus_available, model
-):
+def test_quant_model_tp_equality(sonar_runner, qwen3_meowing_lora_files, num_gpus_available, model):
     if num_gpus_available < 2:
         pytest.skip(f"Not enough GPUs for tensor parallelism {2}")
     with sonar_runner(
@@ -126,9 +122,7 @@ def test_quant_model_tp_equality(
         quantization=model.quantization,
         enable_chunked_prefill=True,
     ) as runner_tp1:
-        output_tp1 = do_sample(
-            runner_tp1.llm, qwen3_meowing_lora_files, lora_id=1, max_tokens=10
-        )
+        output_tp1 = do_sample(runner_tp1.llm, qwen3_meowing_lora_files, lora_id=1, max_tokens=10)
 
     with sonar_runner(
         model.model_path,
@@ -141,8 +135,6 @@ def test_quant_model_tp_equality(
         quantization=model.quantization,
         enable_chunked_prefill=True,
     ) as runner_tp2:
-        output_tp2 = do_sample(
-            runner_tp2.llm, qwen3_meowing_lora_files, lora_id=1, max_tokens=10
-        )
+        output_tp2 = do_sample(runner_tp2.llm, qwen3_meowing_lora_files, lora_id=1, max_tokens=10)
 
     assert output_tp1 == output_tp2

@@ -357,9 +357,7 @@ class VocabParallelEmbedding(PluggableLayer):
         self.update_param_tp_status()
 
     def _finalize_cpu_embedding(self) -> None:
-        if current_platform.is_cpu() and isinstance(
-            self.quant_method, UnquantizedEmbeddingMethod
-        ):
+        if current_platform.is_cpu() and isinstance(self.quant_method, UnquantizedEmbeddingMethod):
             # Lookup needs no GEMM pack. Finalize the head after all weights load:
             # a tied head may have no checkpoint entry of its own during reload.
             self.cpu_linear = None

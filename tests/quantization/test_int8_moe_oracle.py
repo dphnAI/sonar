@@ -46,9 +46,7 @@ requires_int8_moe = pytest.mark.skipif(
 DEVICE = current_platform.device_type
 
 
-def _make_int8_moe_config(
-    moe_backend: MoEBackend = "auto", *, is_lora_enabled: bool = False
-) -> FusedMoEConfig:
+def _make_int8_moe_config(moe_backend: MoEBackend = "auto", *, is_lora_enabled: bool = False) -> FusedMoEConfig:
     from sonar.model_executor.layers.fused_moe.activation import MoEActivation
 
     return FusedMoEConfig(
@@ -161,15 +159,11 @@ def test_int8_triton_lora_activation_support(activation_key, supported):
 
     config = _make_int8_moe_config("triton", is_lora_enabled=True)
     if not supported:
-        with pytest.raises(
-            ValueError, match="static INT8 activation quantization with LoRA"
-        ):
+        with pytest.raises(ValueError, match="static INT8 activation quantization with LoRA"):
             select_int8_moe_backend(config, kInt8StaticChannelSym, activation_key)
         return
 
-    backend, experts_cls = select_int8_moe_backend(
-        config, kInt8StaticChannelSym, activation_key
-    )
+    backend, experts_cls = select_int8_moe_backend(config, kInt8StaticChannelSym, activation_key)
     assert backend == Int8MoeBackend.TRITON
     assert experts_cls is TritonExperts
     assert experts_cls.supports_lora()
@@ -205,8 +199,6 @@ def test_static_int8_dispatch_uses_backend_capabilities(all2all_backend, batched
         with pytest.raises(ValueError, match="activation format|all2all"):
             select_int8_moe_backend(config, kInt8StaticChannelSym, kInt8StaticTensorSym)
     else:
-        backend, experts_cls = select_int8_moe_backend(
-            config, kInt8StaticChannelSym, kInt8StaticTensorSym
-        )
+        backend, experts_cls = select_int8_moe_backend(config, kInt8StaticChannelSym, kInt8StaticTensorSym)
         assert backend == Int8MoeBackend.TRITON
         assert experts_cls is TritonExperts

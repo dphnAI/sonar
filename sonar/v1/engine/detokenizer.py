@@ -54,9 +54,7 @@ def get_decode_stream_seed(
     for _ in range(_MAX_UTF8_SEED_EXTENSION + 1):
         while start > min_start and needed > 0:
             start -= 1
-            if tokenizer.decode(
-                [prompt_token_ids[start]], skip_special_tokens=skip_special_tokens
-            ):
+            if tokenizer.decode([prompt_token_ids[start]], skip_special_tokens=skip_special_tokens):
                 needed -= 1
         if needed > 0:
             break
@@ -239,9 +237,7 @@ class FastIncrementalDetokenizer(BaseIncrementalDetokenizer):
         # fastokens shim that replaces ``tokenizers.decoders.DecodeStream``)
         # are honored regardless of import order.
         self.stream = tokenizers.decoders.DecodeStream(
-            ids=get_decode_stream_seed(
-                self.tokenizer, request.prompt_token_ids, self.skip_special_tokens
-            ),
+            ids=get_decode_stream_seed(self.tokenizer, request.prompt_token_ids, self.skip_special_tokens),
             skip_special_tokens=self.skip_special_tokens,
         )
 

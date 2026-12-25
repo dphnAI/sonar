@@ -251,9 +251,7 @@ def _kimi_k3_moe(prefix: str, tp_world: int, num_experts: int = 896) -> KimiMoE:
     return moe
 
 
-def _check_merged_front_matches_unmerged(
-    device: torch.device, tp_world: int, rank: int
-) -> None:
+def _check_merged_front_matches_unmerged(device: torch.device, tp_world: int, rank: int) -> None:
     from sonar.config import get_current_sonar_config
     from sonar.forward_context import set_forward_context
     from sonar.model_executor.model_loader.weight_utils import finalize_model_weights
@@ -277,9 +275,7 @@ def _check_merged_front_matches_unmerged(
         assert moe.merged_front_weight is not None
         for num_tokens, x in xs.items():
             ref = unmerged[num_tokens]
-            torch.testing.assert_close(
-                moe(x), ref, atol=2**-6 * ref.abs().max().item(), rtol=0
-            )
+            torch.testing.assert_close(moe(x), ref, atol=2**-6 * ref.abs().max().item(), rtol=0)
 
         other = _kimi_k3_moe("model.layers.1.mlp", tp_world, num_experts=384)
         finalize_model_weights(other)
@@ -488,12 +484,8 @@ def test_falls_back_when_the_config_breaks_the_shard(build_runner, override: dic
     assert runner._up_proj_shard_size == 0
 
 
-@pytest.mark.parametrize(
-    "tp_size", [pytest.param(n, marks=multi_gpu_marks(num_gpus=n)) for n in (2, 4, 8)]
-)
-def test_merged_front_matches_unmerged(
-    tp_size: int, monkeypatch: pytest.MonkeyPatch
-) -> None:
+@pytest.mark.parametrize("tp_size", [pytest.param(n, marks=multi_gpu_marks(num_gpus=n)) for n in (2, 4, 8)])
+def test_merged_front_matches_unmerged(tp_size: int, monkeypatch: pytest.MonkeyPatch) -> None:
     from sonar.platforms.rocm import on_gfx950
 
     if not on_gfx950():

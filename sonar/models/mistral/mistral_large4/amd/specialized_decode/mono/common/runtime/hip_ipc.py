@@ -40,9 +40,7 @@ class HipRuntime:
             rocm_path = os.environ.get("ROCM_PATH")
             if rocm_path:
                 candidates.extend(
-                    os.path.join(rocm_path, lib_dir, name)
-                    for lib_dir in ("lib", "lib64")
-                    for name in sonames
+                    os.path.join(rocm_path, lib_dir, name) for lib_dir in ("lib", "lib64") for name in sonames
                 )
             candidates.extend(sonames)
             for name in candidates:
@@ -98,11 +96,7 @@ class HipRuntime:
             return
         try:
             value = self.library().hipGetErrorString(int(error))
-            message = (
-                value.decode("utf-8", errors="replace")
-                if value
-                else f"hipError({error})"
-            )
+            message = value.decode("utf-8", errors="replace") if value else f"hipError({error})"
         except Exception:  # noqa: BLE001 - decoding the message must not mask the error
             message = f"hipError({error})"
         raise RuntimeError(f"{operation} failed: {message}")
@@ -117,9 +111,7 @@ class HipRuntime:
         )
         self.check(error, operation="hipPointerGetAttribute(RANGE_START_ADDR)")
         if base.value is None:
-            raise RuntimeError(
-                "hipPointerGetAttribute(RANGE_START_ADDR) returned a null allocation base"
-            )
+            raise RuntimeError("hipPointerGetAttribute(RANGE_START_ADDR) returned a null allocation base")
         return int(base.value)
 
     def get_ipc_handle(self, allocation_base: int) -> bytes:
@@ -135,9 +127,7 @@ class HipRuntime:
     def open_ipc_handle(self, handle_bytes: bytes) -> int:
         """Map a peer allocation and return its local base pointer."""
         if len(handle_bytes) != HIP_IPC_HANDLE_BYTES:
-            raise ValueError(
-                f"expected a {HIP_IPC_HANDLE_BYTES}-byte HIP IPC handle, got {len(handle_bytes)} bytes"
-            )
+            raise ValueError(f"expected a {HIP_IPC_HANDLE_BYTES}-byte HIP IPC handle, got {len(handle_bytes)} bytes")
         handle = _HipIpcMemHandle()
         ctypes.memmove(ctypes.byref(handle), bytes(handle_bytes), HIP_IPC_HANDLE_BYTES)
         mapped_base = ctypes.c_void_p()
@@ -174,9 +164,7 @@ class HipRuntime:
                 self.check(error, operation="hipMemset")
             except RuntimeError as exc:
                 if int(cleanup_error) != 0:
-                    raise RuntimeError(
-                        f"{exc}; cleanup hipFree also failed with hipError({cleanup_error})"
-                    ) from exc
+                    raise RuntimeError(f"{exc}; cleanup hipFree also failed with hipError({cleanup_error})") from exc
                 raise
         self.check(error, operation="hipMemset")
         return int(buffer.value)

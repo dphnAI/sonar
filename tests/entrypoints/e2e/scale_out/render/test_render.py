@@ -11,12 +11,12 @@ import pytest
 import pytest_asyncio
 from PIL import Image
 
+from sonar.multimodal.utils import encode_image_url, encode_video_url
+from sonar.tokenizers import get_tokenizer
 from tests.entrypoints.unit_tests.scale_out.render.test_render import (
     MODEL_NAME,
 )
 from tests.utils import RemoteLaunchRenderServer
-from sonar.multimodal.utils import encode_image_url, encode_video_url
-from sonar.tokenizers import get_tokenizer
 
 pytestmark = pytest.mark.skip_rust_frontend("`sonar launch render` does not start the Rust frontend yet")
 

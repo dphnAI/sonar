@@ -77,9 +77,7 @@ def _compiled_fn(split_mode: bool, has_diag: bool, pdl: bool, device):
     import torch
 
     if torch.cuda.is_current_stream_capturing():
-        raise RuntimeError(
-            "page_topk: compile (build()) outside CUDA-graph capture first"
-        )
+        raise RuntimeError("page_topk: compile (build()) outside CUDA-graph capture first")
     k = _ext()
     stream = cuda_driver.CUstream(torch.cuda.current_stream(device).cuda_stream)
     with _lock:
@@ -139,8 +137,7 @@ class PageTopkStage:
     ):
         if init_blocks < 0 or local_blocks < 1:
             raise ValueError(
-                "page_topk: local_blocks must be >= 1 (the sparse decode assumes the "
-                "partial last page is selected)"
+                "page_topk: local_blocks must be >= 1 (the sparse decode assumes the partial last page is selected)"
             )
         self.init_blocks, self.local_blocks = int(init_blocks), int(local_blocks)
         if not 1 <= max_rows <= MAX_ROWS:
@@ -148,14 +145,10 @@ class PageTopkStage:
         self.max_rows, self.pdl = int(max_rows), bool(pdl)
         if not 512 <= chunk <= 4096 or not TOPK <= single_max <= MAX_COLS:
             raise ValueError(
-                f"page_topk: chunk {chunk} outside 512..4096 or single_max "
-                f"{single_max} outside 16..{MAX_COLS}"
+                f"page_topk: chunk {chunk} outside 512..4096 or single_max {single_max} outside 16..{MAX_COLS}"
             )
         if -(-MAX_COLS // chunk) > MAX_SPLITS:
-            raise ValueError(
-                f"page_topk: chunk {chunk} gives more than {MAX_SPLITS} splits at "
-                f"{MAX_COLS} columns"
-            )
+            raise ValueError(f"page_topk: chunk {chunk} gives more than {MAX_SPLITS} splits at {MAX_COLS} columns")
         self.chunk, self.single_max = int(chunk), int(single_max)
         self._m: bool | None = None
         self._part = None
@@ -182,9 +175,7 @@ class PageTopkStage:
         self._m = True
         # The counter is zeroed once; the merging CTA of each row re-arms it.
         self._cnt = torch.zeros(MAX_ROW_HEADS, dtype=torch.int32, device=dev)
-        self._part = torch.zeros(
-            MAX_ROW_HEADS * MAX_SPLITS * TOPK, dtype=torch.int64, device=dev
-        )
+        self._part = torch.zeros(MAX_ROW_HEADS * MAX_SPLITS * TOPK, dtype=torch.int64, device=dev)
         return self
 
     def __call__(self, scores, n_valid, page_rows, table, *, diag=None):
@@ -204,24 +195,18 @@ class PageTopkStage:
         if scores.shape[0] < nd or scores.shape[1] != table.shape[0]:
             raise ValueError("page_topk: scores [nd, H, C] vs table [H, nd, 16]")
         if nd * scores.shape[1] > MAX_ROW_HEADS:
-            raise ValueError(
-                f"page_topk: {nd} rows x {scores.shape[1]} heads > {MAX_ROW_HEADS}"
-            )
+            raise ValueError(f"page_topk: {nd} rows x {scores.shape[1]} heads > {MAX_ROW_HEADS}")
         if self._part is None or self._part.device != scores.device:
             raise ValueError("page_topk: build() on the scores' device first")
         if scores.stride(2) != 1 or table.stride(2) != 1 or page_rows.stride(1) != 1:
-            raise ValueError(
-                "page_topk: scores / table / page_rows need a contiguous last dim"
-            )
+            raise ValueError("page_topk: scores / table / page_rows need a contiguous last dim")
         cols, heads = int(scores.shape[2]), int(scores.shape[1])
         single_max = self.single_max_of(nd)
         splits = max_splits(cols, self.chunk, single_max)
         fn = _compiled_fn(splits > 1, diag is not None, self.pdl, scores.device)
         import cuda.bindings.driver as cuda_driver
 
-        stream = cuda_driver.CUstream(
-            torch.cuda.current_stream(scores.device).cuda_stream
-        )
+        stream = cuda_driver.CUstream(torch.cuda.current_stream(scores.device).cuda_stream)
         fn(
             scores.data_ptr(),
             scores.stride(0),

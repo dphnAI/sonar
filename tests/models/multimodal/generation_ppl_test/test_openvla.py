@@ -3,8 +3,8 @@
 
 import pytest
 
-from tests.models.utils import GenerateModelInfo
 from sonar.transformers_utils.chat_templates import get_chat_template_fallback_path
+from tests.models.utils import GenerateModelInfo
 
 from .ppl_utils import vqa_ppl_test
 

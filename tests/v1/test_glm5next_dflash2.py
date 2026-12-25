@@ -151,7 +151,9 @@ class GlmAuxCaptureTest(unittest.TestCase):
             blocks = [pool.null_block] * 4
             for i in indices:
                 blocks[i] = pool.get_new_blocks(1)[0]
-            pool.cache_full_blocks(SimpleNamespace(block_hashes=hashes), blocks, 0, 4, block_size, gid, materialized=True)
+            pool.cache_full_blocks(
+                SimpleNamespace(block_hashes=hashes), blocks, 0, 4, block_size, gid, materialized=True
+            )
         _, hit, _ = coordinator.find_longest_cache_hit(hashes, 10239)
         self.assertEqual(hit, 9216)
 

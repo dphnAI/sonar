@@ -7,7 +7,6 @@ import numpy as np
 import pytest
 import torch
 
-from tests.v1.kv_offload.cpu.helpers import _nhd_mapping, _ref
 from sonar.v1.kv_offload.base import (
     CanonicalKVCacheRef,
     CanonicalKVCaches,
@@ -27,6 +26,7 @@ from sonar.v1.kv_offload.cpu.worker import (
     _canonical_page_ids,
 )
 from sonar.v1.kv_offload.pointer_utils import resolve_device_pointers
+from tests.v1.kv_offload.cpu.helpers import _nhd_mapping, _ref
 
 
 def test_copy_plan_unrolls_runs():

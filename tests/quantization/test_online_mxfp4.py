@@ -10,7 +10,6 @@ against the pure-torch reference in `reference_mxfp4.py`.
 import pytest
 import torch
 
-from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar._aiter_ops import is_aiter_found_and_supported, rocm_aiter_ops
 from sonar.config.kernel import MoEBackend
 from sonar.config.model import ModelConfig
@@ -45,6 +44,7 @@ from sonar.model_executor.layers.quantization.utils.quant_utils import (
 from sonar.model_executor.model_loader.weight_utils import default_weight_loader
 from sonar.model_executor.utils import replace_parameter
 from sonar.platforms import PlatformEnum, current_platform
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 from .reference_mxfp4 import dq_mxfp4_torch, qdq_mxfp4_torch
 
@@ -465,9 +465,7 @@ def test_online_mxfp4_moe_matches_quark(
 @pytest.mark.parametrize("linear_backend", ["emulation", "aiter", "marlin"])
 @pytest.mark.skip_global_cleanup
 @override_parallel_groups(SingleRankGroup())
-def test_online_mxfp4_dense_matches_quark(
-    linear_backend: str, default_sonar_config, monkeypatch
-):
+def test_online_mxfp4_dense_matches_quark(linear_backend: str, default_sonar_config, monkeypatch):
     """Ensures `Mxfp4OnlineLinearMethod` (online quantization)
     and `QuarkOCP_MX` (AMD Quark checkpoints) produce the same weights,
     with same linear backend used.
@@ -611,8 +609,6 @@ def test_mxfp4_gemm_dynamic_quant_fake_dtype():
         x = torch.empty(16, 64, dtype=torch.bfloat16)
         weight = torch.empty(32, 32, dtype=torch.uint8)
         weight_scale = torch.empty(32, 2, dtype=torch.uint8)
-        y = rocm_aiter_ops.mxfp4_gemm_dynamic_quant(
-            x, weight, weight_scale, True, torch.bfloat16, hadamard_rotate=True
-        )
+        y = rocm_aiter_ops.mxfp4_gemm_dynamic_quant(x, weight, weight_scale, True, torch.bfloat16, hadamard_rotate=True)
     assert y.dtype == torch.bfloat16
     assert y.shape == (16, 32)

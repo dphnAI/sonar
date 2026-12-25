@@ -6,7 +6,6 @@ from collections.abc import Iterator
 
 import pytest
 
-from tests.v1.kv_offload.conftest import positions_for
 from sonar.v1.kv_hints import KvHintAction, KvHintsEnvelope
 from sonar.v1.kv_offload.base import (
     OffloadKey,
@@ -18,6 +17,7 @@ from sonar.v1.kv_offload.cpu.manager import CPUOffloadingManager
 from sonar.v1.kv_offload.cpu.policies.arc import ARCCachePolicy
 from sonar.v1.kv_offload.cpu.policies.base import ChunkStatus
 from sonar.v1.kv_offload.cpu.policies.eviction_index import EvictionIndex
+from tests.v1.kv_offload.conftest import positions_for
 
 
 class _CountingIndex:

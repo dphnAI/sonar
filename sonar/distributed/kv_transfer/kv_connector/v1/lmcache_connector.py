@@ -68,9 +68,7 @@ class LMCacheKVEvents(KVConnectorKVEvents):
 
 class LMCacheConnectorV1(KVConnectorBase_V1):
     @classmethod
-    def supports_lookahead_block_hashes(
-        cls, kv_transfer_config: KVTransferConfig
-    ) -> bool:
+    def supports_lookahead_block_hashes(cls, kv_transfer_config: KVTransferConfig) -> bool:
         return False
 
     @classmethod

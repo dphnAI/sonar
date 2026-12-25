@@ -7,9 +7,9 @@ use asynk_strim_attr::{TryYielder, try_stream};
 use axum::response::sse::Event;
 use futures::{Stream, StreamExt as _};
 use serde::Serialize;
-use tracing::error;
 use sonar_chat::{AssistantBlockKind, ChatEvent, ChatEventStream};
 use sonar_llm::TokenUsage;
+use tracing::error;
 
 use super::log_message_completion;
 use super::response::{AnthropicError, convert_usage, stop_delta, thinking_signature};

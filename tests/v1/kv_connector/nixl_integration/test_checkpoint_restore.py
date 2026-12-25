@@ -12,9 +12,9 @@ import time
 
 import requests
 
+from sonar.utils.network_utils import get_open_port
 from tests.models.utils import check_logprobs_close
 from tests.utils import RemoteOpenAIServer
-from sonar.utils.network_utils import get_open_port
 
 MODEL = "Qwen/Qwen3-0.6B"
 # Longer than a KV block, so each P/D request transfers KV.

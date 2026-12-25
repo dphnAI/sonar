@@ -4,12 +4,12 @@ import pytest
 import torch
 
 import sonar.kernels  # noqa: F401
-from tests.ir.ir_test_utils import assert_close, clone_args, supported_providers
-from tests.kernels.utils import assert_rope_close
 from sonar import ir
 from sonar._aiter_ops import is_aiter_found_and_supported
 from sonar.model_executor.layers.rotary_embedding.base import RotaryEmbedding
 from sonar.platforms import current_platform
+from tests.ir.ir_test_utils import assert_close, clone_args, supported_providers
+from tests.kernels.utils import assert_rope_close
 
 rope_native = ir.ops.rotary_embedding.impls["native"].impl_fn
 rope_query_only_native = ir.ops.rotary_embedding_query_only.impls["native"].impl_fn

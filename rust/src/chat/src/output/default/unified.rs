@@ -10,10 +10,10 @@
 
 use asynk_strim_attr::{TryYielder, try_stream};
 use futures::{StreamExt as _, pin_mut};
-use thiserror_ext::AsReport;
-use tracing::warn;
 use sonar_parser::unified::{Phase, UnifiedParser, UnifiedParserEvent, UnifiedParserOutput};
 use sonar_text::output::{DecodedLogprobs, DecodedText, DecodedTextEvent, SampledDelta};
+use thiserror_ext::AsReport;
+use tracing::warn;
 
 use crate::Result;
 use crate::error::Error;

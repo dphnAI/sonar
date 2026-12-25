@@ -6,11 +6,11 @@ import pytest
 import torch
 import torch.nn as nn
 
-from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 from sonar.config import SonarConfig, set_current_sonar_config
 from sonar.forward_context import set_forward_context
 from sonar.model_executor.layers.fused_moe import FusedMoEFactory, RoutedScaleMode
 from sonar.utils.torch_utils import set_random_seed
+from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
 NUM_EXPERTS = 8
 TOP_K = 2
@@ -145,8 +145,6 @@ def test_mha_decoder_layer_does_not_divide_shared_output(tmp_path, workspace_ini
     )
     sonar_config = SonarConfig(model_config=model_config)
     with set_current_sonar_config(sonar_config):
-        layer = DeepseekV2DecoderLayer(
-            sonar_config=sonar_config, prefix="model.layers.0", config=config
-        )
+        layer = DeepseekV2DecoderLayer(sonar_config=sonar_config, prefix="model.layers.0", config=config)
     assert layer.use_mha
     assert layer.mlp.experts.routed_scale_mode is RoutedScaleMode.OUTPUT

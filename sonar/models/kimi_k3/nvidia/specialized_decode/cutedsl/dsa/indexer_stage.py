@@ -138,9 +138,7 @@ class IndexerStage:
         slots, valid = self.dcp_rows[:batch], self.dcp_valid[:batch]
         ids = None if self.dcp_ids is None else self.dcp_ids[:rows, : self.topk]
         # As the stock hook: interleave 1 bounds the local lengths.
-        max_local_len = dcp_decode_logits_width(
-            self.max_model_len, indexer.dcp_world_size, 1
-        )
+        max_local_len = dcp_decode_logits_width(self.max_model_len, indexer.dcp_world_size, 1)
         merge = dict(
             local_topk=n,
             topk=self.topk,

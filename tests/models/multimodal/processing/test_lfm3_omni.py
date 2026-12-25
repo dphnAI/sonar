@@ -31,12 +31,8 @@ LFM3_ENCODER = {
     "sliding_window": 32,
     "use_attention_gate": False,
     "use_sandwich_norm": False,
-    "layer_types": [
-        "sliding_attention" if t == "full_attention" else t for t in LAYER_TYPES
-    ],
-    "rope_parameters": {
-        "sliding_attention": {"rope_type": "default", "rope_theta": 1e6}
-    },
+    "layer_types": ["sliding_attention" if t == "full_attention" else t for t in LAYER_TYPES],
+    "rope_parameters": {"sliding_attention": {"rope_type": "default", "rope_theta": 1e6}},
 }
 # The hub checkpoints keep an LFM2 encoder; the transformers-native export an
 # LFM3 one without the attention gate and sandwich norms

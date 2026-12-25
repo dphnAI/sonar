@@ -15,19 +15,13 @@ from sonar.third_party.flash_linear_attention.ops.kda import FusedRMSNormGated
 
 
 def test_o_norm_kernel_with_custom_ops_off(dist_init):
-    config = Glm5NextTextConfig(
-        hidden_size=256, linear_num_heads=2, linear_head_dim=64, num_hidden_layers=1
-    )
+    config = Glm5NextTextConfig(hidden_size=256, linear_num_heads=2, linear_head_dim=64, num_hidden_layers=1)
     sonar_config = SonarConfig(
-        compilation_config=CompilationConfig(
-            mode=CompilationMode.SONAR_COMPILE, custom_ops=["none"]
-        )
+        compilation_config=CompilationConfig(mode=CompilationMode.SONAR_COMPILE, custom_ops=["none"])
     )
     sonar_config.model_config = SimpleNamespace(dtype=torch.bfloat16)
     with set_current_sonar_config(sonar_config):
-        layer = Glm5NextLinearAttention(
-            config, sonar_config, prefix="model.layers.0.linear_attn"
-        )
+        layer = Glm5NextLinearAttention(config, sonar_config, prefix="model.layers.0.linear_attn")
 
     # ROCm keeps the fused kernel; other platforms follow `custom_ops`.
     forward = layer.o_norm._forward_method.__func__

@@ -205,9 +205,7 @@ class SparseMlaPartial:
     ):
         head_rows = self.head_rows
         scale_offsets = self.scale_offsets
-        atom = cute.make_composed_layout(
-            cute.make_swizzle(3, 3, 3), 0, cute.make_layout((8, 64), stride=(64, 1))
-        )
+        atom = cute.make_composed_layout(cute.make_swizzle(3, 3, 3), 0, cute.make_layout((8, 64), stride=(64, 1)))
         q_layout = cute.tile_to_shape(atom, (head_rows, DIM), (0, 1))
         k_layout = cute.tile_to_shape(atom, (KEYS, DIM), (0, 1))
         p_layout = cute.tile_to_shape(atom, (head_rows, KEYS), (0, 1))
@@ -222,9 +220,7 @@ class SparseMlaPartial:
             q: cute.struct.Align[cute.struct.MemRange[BFloat16, head_rows * DIM], 1024]
             k: cute.struct.Align[cute.struct.MemRange[BFloat16, KEYS * DIM], 1024]
             p: cute.struct.Align[cute.struct.MemRange[BFloat16, head_rows * KEYS], 1024]
-            s: cute.struct.Align[
-                cute.struct.MemRange[Float32, 2 * head_rows * (KEYS + 4)], 16
-            ]
+            s: cute.struct.Align[cute.struct.MemRange[Float32, 2 * head_rows * (KEYS + 4)], 16]
             record: cute.struct.Align[cute.struct.MemRange[Int64, 2 * KEYS], 16]
             kind: cute.struct.MemRange[Int32, 2 * KEYS]
             scale_offset: cute.struct.MemRange[Int32, scale_offsets]
@@ -246,9 +242,7 @@ class SparseMlaPartial:
             value_layout,
         )
         store_k = cute.make_tiled_copy_tv(
-            cute.make_copy_atom(
-                cute.nvgpu.CopyUniversalOp(), BFloat16, num_bits_per_copy=128
-            ),
+            cute.make_copy_atom(cute.nvgpu.CopyUniversalOp(), BFloat16, num_bits_per_copy=128),
             thread_layout,
             value_layout,
         )
@@ -320,16 +314,10 @@ class SparseMlaPartial:
         then compressed keys): its cache slot, -1 past the list."""
         slot = Int32(-1)
         if index < swa_len:
-            slot = issue_s32(
-                swa_indices + (Int64(row) * Int64(swa_index_stride) + Int64(index)) * 4
-            )
+            slot = issue_s32(swa_indices + (Int64(row) * Int64(swa_index_stride) + Int64(index)) * 4)
         if cutlass.const_expr(self.has_compressed):  # noqa: SIM102
             if index >= swa_len and index < swa_len + cmp_len:
-                slot = issue_s32(
-                    cmp_indices
-                    + (Int64(row) * Int64(cmp_index_stride) + Int64(index - swa_len))
-                    * 4
-                )
+                slot = issue_s32(cmp_indices + (Int64(row) * Int64(cmp_index_stride) + Int64(index - swa_len)) * 4)
         return slot
 
     @cute.jit
@@ -366,9 +354,7 @@ class SparseMlaPartial:
                 if index >= swa_len:
                     block_size = cmp_block_size
                     row = slot % cmp_block_size
-                    address = (
-                        cmp_cache + Int64(slot // cmp_block_size) * cmp_block_bytes
-                    )
+                    address = cmp_cache + Int64(slot // cmp_block_size) * cmp_block_bytes
                     code = Int32(2)
                 address = address + Int64(row * V4_VALUES)
                 offset = block_size * V4_VALUES + row * (V4_SCALES - V4_VALUES)
@@ -456,12 +442,8 @@ class SparseMlaPartial:
 
         # ---- the token's queries (head rows past `heads` are zero) ----
         # Rows start on 16-byte boundaries (the wrapper checks the stride).
-        q_offset = cute.assume(
-            Int64(row) * Int64(q_row_stride) + Int64(head0) * DIM, divby=8
-        )
-        gQ = cute.make_tensor(
-            q_base + q_offset, cute.make_layout((head_rows, DIM), stride=(DIM, 1))
-        )
+        q_offset = cute.assume(Int64(row) * Int64(q_row_stride) + Int64(head0) * DIM, divby=8)
+        gQ = cute.make_tensor(q_base + q_offset, cute.make_layout((head_rows, DIM), stride=(DIM, 1)))
         thr_load_q = load_q.get_slice(tid)
         tQgQ = thr_load_q.partition_S(gQ)
         tQsQ = thr_load_q.partition_D(sQ)
@@ -488,34 +470,24 @@ class SparseMlaPartial:
         thr_o = mma_o.get_slice(tid)
         tOrVt = thr_o.make_fragment_A(thr_o.partition_A(sVt))
         tOrP = thr_o.make_fragment_B(thr_o.partition_B(sP))
-        acc_O = cute.make_rmem_tensor(
-            thr_o.partition_shape_C((DIM, head_rows)), Float32
-        )
+        acc_O = cute.make_rmem_tensor(thr_o.partition_shape_C((DIM, head_rows)), Float32)
         acc_O.fill(0.0)
         tOcO = thr_o.partition_C(cute.make_identity_tensor((DIM, head_rows)))
 
         copy_k = cute.make_tiled_copy_A(
-            cute.make_copy_atom(
-                warp.LdMatrix8x8x16bOp(transpose=False, num_matrices=4), BFloat16
-            ),
+            cute.make_copy_atom(warp.LdMatrix8x8x16bOp(transpose=False, num_matrices=4), BFloat16),
             mma_s,
         )
         copy_q = cute.make_tiled_copy_B(
-            cute.make_copy_atom(
-                warp.LdMatrix8x8x16bOp(transpose=False, num_matrices=2), BFloat16
-            ),
+            cute.make_copy_atom(warp.LdMatrix8x8x16bOp(transpose=False, num_matrices=2), BFloat16),
             mma_s,
         )
         copy_vt = cute.make_tiled_copy_A(
-            cute.make_copy_atom(
-                warp.LdMatrix8x8x16bOp(transpose=True, num_matrices=4), BFloat16
-            ),
+            cute.make_copy_atom(warp.LdMatrix8x8x16bOp(transpose=True, num_matrices=4), BFloat16),
             mma_o,
         )
         copy_p = cute.make_tiled_copy_B(
-            cute.make_copy_atom(
-                warp.LdMatrix8x8x16bOp(transpose=False, num_matrices=2), BFloat16
-            ),
+            cute.make_copy_atom(warp.LdMatrix8x8x16bOp(transpose=False, num_matrices=2), BFloat16),
             mma_o,
         )
         thr_copy_k = copy_k.get_slice(tid % (THREADS // 2))
@@ -609,11 +581,7 @@ class SparseMlaPartial:
                     first = record + Int64(v4_value_offset)
                     third = first + 8
                     if not v4_bf16:
-                        third = (
-                            record
-                            + Int64(sScaleOffset[stage, key])
-                            + Int64(dim_chunk // 32 * 4)
-                        )
+                        third = record + Int64(sScaleOffset[stage, key]) + Int64(dim_chunk // 32 * 4)
                     raw[m, 0] = issue_u32(first)
                     raw[m, 1] = issue_u32(first + 4)
                     raw[m, 2] = issue_u32(third)
@@ -681,18 +649,14 @@ class SparseMlaPartial:
             cute.arch.barrier()
 
             # ---- S^T = K Q^T, a half of the dims per CTA half ----
-            acc_S = cute.make_rmem_tensor(
-                thr_s.partition_shape_C((KEYS, head_rows)), Float32
-            )
+            acc_S = cute.make_rmem_tensor(thr_s.partition_shape_C((KEYS, head_rows)), Float32)
             acc_S.fill(0.0)
             k_steps = cute.size(tSsK.shape[2]) // 2
             for kk in cutlass.range_constexpr(k_steps):
                 k = half * k_steps + kk
                 cute.copy(copy_k, tSsK[None, None, k], tSrK_view[None, None, kk])
                 cute.copy(copy_q, tSsQ[None, None, k], tSrQ_view[None, None, kk])
-                cute.gemm(
-                    mma_s, acc_S, tSrK[None, None, kk], tSrQ[None, None, kk], acc_S
-                )
+                cute.gemm(mma_s, acc_S, tSrK[None, None, kk], tSrQ[None, None, kk], acc_S)
             for i in cutlass.range_constexpr(cute.size(acc_S)):
                 key, head = tScS[i]
                 sS[half, head, key] = acc_S[i]
@@ -710,9 +674,7 @@ class SparseMlaPartial:
                     s1 = (sS[0, head, lane + 32] + sS[1, head, lane + 32]) * scale_log2
                 top = cute.arch.fmax(s0, s1)
                 for offset in cutlass.range_constexpr(5):
-                    top = cute.arch.fmax(
-                        top, cute.arch.shuffle_sync_bfly(top, offset=1 << offset)
-                    )
+                    top = cute.arch.fmax(top, cute.arch.shuffle_sync_bfly(top, offset=1 << offset))
                 previous = row_max[head]
                 current = cute.arch.fmax(previous, top)
                 base = current
@@ -724,9 +686,7 @@ class SparseMlaPartial:
                 sP[head, lane + 32] = p1.to(BFloat16)
                 total = p0 + p1
                 for offset in cutlass.range_constexpr(5):
-                    total = total + cute.arch.shuffle_sync_bfly(
-                        total, offset=1 << offset
-                    )
+                    total = total + cute.arch.shuffle_sync_bfly(total, offset=1 << offset)
                 rescale = cute.math.exp2(previous - base, fastmath=True)
                 cute.arch.sync_warp()
                 if lane == 0:
@@ -741,15 +701,11 @@ class SparseMlaPartial:
             for k in cutlass.range_constexpr(cute.size(tOsP.shape[2])):
                 cute.copy(copy_vt, tOsVt[None, None, k], tOrVt_view[None, None, k])
                 cute.copy(copy_p, tOsP[None, None, k], tOrP_view[None, None, k])
-                cute.gemm(
-                    mma_o, acc_O, tOrVt[None, None, k], tOrP[None, None, k], acc_O
-                )
+                cute.gemm(mma_o, acc_O, tOrVt[None, None, k], tOrP[None, None, k], acc_O)
             cute.arch.barrier()
 
         # ---- O^T to shared memory as [head, dim] (the key tile is free) ----
-        sO = storage.k.get_tensor(
-            cute.make_layout((head_rows, DIM), stride=(DIM + 4, 1)), dtype=Float32
-        )
+        sO = storage.k.get_tensor(cute.make_layout((head_rows, DIM), stride=(DIM + 4, 1)), dtype=Float32)
         for i in cutlass.range_constexpr(cute.size(acc_O)):
             dim, head = tOcO[i]
             sO[head, dim] = acc_O[i]
@@ -765,19 +721,13 @@ class SparseMlaPartial:
                 top = row_max[tid]
                 denominator = Float32(0.0)
                 if top != -Float32.inf:
-                    denominator = row_sum[tid] + cute.math.exp2(
-                        gSink[head0 + tid] * LOG2E - top, fastmath=True
-                    )
+                    denominator = row_sum[tid] + cute.math.exp2(gSink[head0 + tid] * LOG2E - top, fastmath=True)
                 factor[tid] = denominator
             cute.arch.barrier()
             if head0 + out_head < heads:
-                gCosSin = _cos_sin_row(
-                    positions, cos_sin, row, cos_sin_stride, self.inverse_rope
-                )
+                gCosSin = _cos_sin_row(positions, cos_sin, row, cos_sin_stride, self.inverse_rope)
                 gOut = cute.make_tensor(
-                    out
-                    + Int64(row) * Int64(out_row_stride)
-                    + Int64(head0 + out_head) * DIM,
+                    out + Int64(row) * Int64(out_row_stride) + Int64(head0 + out_head) * DIM,
                     cute.make_layout(DIM),
                 )
                 for j in cutlass.range_constexpr(DIM // (2 * lanes)):
@@ -805,9 +755,7 @@ class SparseMlaPartial:
                     gPart[dim] = sO[out_head, dim]
                     gPart[dim + 1] = sO[out_head, dim + 1]
             if tid < head_rows and head0 + tid < heads:
-                gStats = cute.make_tensor(
-                    stats_base + (item + Int64(head0 + tid)) * 2, cute.make_layout(2)
-                )
+                gStats = cute.make_tensor(stats_base + (item + Int64(head0 + tid)) * 2, cute.make_layout(2))
                 gStats[0] = row_max[tid]
                 gStats[1] = row_sum[tid]
 
@@ -866,9 +814,7 @@ class SparseMlaMerge:
         row, head, _ = cute.arch.block_idx()
         dim = tid * 4
         first = (Int64(row) * Int64(splits)) * Int64(heads) + Int64(head)
-        gStats = cute.make_tensor(
-            stats + first * 2, cute.make_layout((2, splits), stride=(1, heads * 2))
-        )
+        gStats = cute.make_tensor(stats + first * 2, cute.make_layout((2, splits), stride=(1, heads * 2)))
         gPart = cute.make_tensor(
             part + first * DIM + dim,
             cute.make_layout((4, splits), stride=(1, heads * DIM)),
@@ -886,12 +832,8 @@ class SparseMlaMerge:
                 for i in cutlass.range_constexpr(4):
                     acc[i] = acc[i] + gPart[i, s] * weight
             gSink = cute.make_tensor(sink, cute.make_layout(heads))
-            denominator = denominator + cute.math.exp2(
-                gSink[head] * LOG2E - top, fastmath=True
-            )
-        gCosSin = _cos_sin_row(
-            positions, cos_sin, row, cos_sin_stride, self.inverse_rope
-        )
+            denominator = denominator + cute.math.exp2(gSink[head] * LOG2E - top, fastmath=True)
+        gCosSin = _cos_sin_row(positions, cos_sin, row, cos_sin_stride, self.inverse_rope)
         gOut = cute.make_tensor(
             out + Int64(row) * Int64(out_row_stride) + Int64(head) * DIM,
             cute.make_layout(DIM),
@@ -916,9 +858,7 @@ def _fake(dtype: type[cutlass.Numeric], align: int):
 
 def _pointer(dtype: type[cutlass.Numeric], tensor: torch.Tensor, align: int):
     """A CuTe DSL global-memory pointer to `tensor`'s data."""
-    return make_ptr(
-        dtype, tensor.data_ptr(), cute.AddressSpace.gmem, assumed_align=align
-    )
+    return make_ptr(dtype, tensor.data_ptr(), cute.AddressSpace.gmem, assumed_align=align)
 
 
 @cache
@@ -985,9 +925,7 @@ def _multiprocessors(device_index: int) -> int:
     return torch.cuda.get_device_properties(device_index).multi_processor_count
 
 
-def default_splits(
-    items: int, chunks: int, head_rows: int, device: torch.device
-) -> int:
+def default_splits(items: int, chunks: int, head_rows: int, device: torch.device) -> int:
     """CTAs per (token, head group) item: as many as fill one wave of resident
     CTAs (two per SM with 8-head CTAs, else one), at most one per chunk."""
     resident = _multiprocessors(device.index) * (HEADS // head_rows)

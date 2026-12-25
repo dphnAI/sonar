@@ -29,9 +29,7 @@ def _build(
 ):
     monkeypatch.setattr(current_platform, "is_cuda", lambda: True)
     monkeypatch.setattr(current_platform, "is_rocm", lambda: False)
-    monkeypatch.setattr(
-        current_platform, "is_device_capability", lambda cap: cap == capability
-    )
+    monkeypatch.setattr(current_platform, "is_device_capability", lambda cap: cap == capability)
     monkeypatch.setattr(current_platform, "num_compute_units", lambda: 188)
     config = SimpleNamespace(
         model_config=SimpleNamespace(

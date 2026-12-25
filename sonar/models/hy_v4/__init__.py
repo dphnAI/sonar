@@ -55,9 +55,7 @@ def __getattr__(name: str) -> Any:
         "HYV4MTP": ".nvidia.mtp",
         "HYV4DFlyForCausalLM": f".{platform}.dfly",
         "HYV4DFlySpeculator": f".{platform}.dfly_speculator",
-        "HYV4VLForConditionalGeneration": (
-            ".common.vl_model" if current_platform.is_cuda_alike() else ".vl_stub"
-        ),
+        "HYV4VLForConditionalGeneration": (".common.vl_model" if current_platform.is_cuda_alike() else ".vl_stub"),
     }
     model_cls = getattr(import_module(modules[name], __name__), name)
     globals()[name] = model_cls

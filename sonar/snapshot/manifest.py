@@ -98,9 +98,7 @@ class SnapshotManifest(SnapshotRuntimeIdentity):
     cuda_holders: Annotated[tuple[_PositivePid, ...], Field(min_length=1)]
     external_cache_files: tuple[tuple[str, str], ...] = ()
     attachments: tuple[SnapshotAttachment, ...] = ()
-    oracle_token_ids: Annotated[
-        tuple[_OracleTokenId, ...], Field(min_length=1, max_length=1)
-    ]
+    oracle_token_ids: Annotated[tuple[_OracleTokenId, ...], Field(min_length=1, max_length=1)]
     oracle_text: str
     oracle_sampled_token_logprob: float
 
@@ -195,12 +193,8 @@ def _require_trusted_path_chain(path: Path, *, what: str) -> None:
             raise SnapshotSecurityError(f"{what} contains a symlink: {component}")
         if component_stat.st_uid not in (0, effective_uid):
             raise SnapshotSecurityError(f"{what} has an untrusted owner: {component}")
-        if component_stat.st_mode & (
-            stat.S_IWGRP | stat.S_IWOTH
-        ) and not _is_trusted_sticky_directory(component_stat):
-            raise SnapshotSecurityError(
-                f"{what} has a group- or world-writable ancestor: {component}"
-            )
+        if component_stat.st_mode & (stat.S_IWGRP | stat.S_IWOTH) and not _is_trusted_sticky_directory(component_stat):
+            raise SnapshotSecurityError(f"{what} has a group- or world-writable ancestor: {component}")
 
 
 def validate_artifact_root(path: Path, *, creating: bool) -> None:

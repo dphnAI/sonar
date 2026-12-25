@@ -7,7 +7,6 @@ from unittest import mock
 import pytest
 import torch
 
-from tests.config_utils import create_test_sonar_config
 from sonar.config import CacheConfig, CompilationConfig, CompilationMode
 from sonar.model_executor.layers.logits_processor import LogitsProcessor
 from sonar.model_executor.layers.vocab_parallel_embedding import ParallelLMHead
@@ -22,6 +21,7 @@ from sonar.v1.watermarking.spec_decode import DraftWatermarker
 from sonar.v1.worker.gpu.spec_decode.dflash.speculator import DFlashSpeculator
 from sonar.v1.worker.gpu.spec_decode.dflash2.config import DFlash2SpeculatorConfig
 from sonar.v1.worker.gpu.spec_decode.dflash2.speculator import DFlash2Speculator
+from tests.config_utils import create_test_sonar_config
 
 
 @pytest.mark.parametrize("block_size", [5, 8])

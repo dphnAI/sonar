@@ -364,9 +364,9 @@ mod tests {
 
     use expect_test::expect;
     use serde_json::json;
-    use thiserror_ext::AsReport;
     use sonar_tokenizer::test_utils::{TestTokenizer, decode_chunks};
     use sonar_tokenizer::{DecodedText, Tokenizer};
+    use thiserror_ext::AsReport;
     use xgrammar_structural_tag::ToolChoice;
 
     use super::{MistralJsonArrayToolParser, TOOL_CALLS};

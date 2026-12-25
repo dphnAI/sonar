@@ -329,7 +329,6 @@ def test_fbgemm_and_modelopt_fp8_select_aiter_ptpc_kernels_and_canonicalize_scal
     canonicalize 1-D (N,) and 2-D scales, preserve 3-D activation shapes, and
     keep addresses across direct reloads.
     """
-    from tests.single_rank_group import SingleRankGroup, override_parallel_groups
     from sonar._aiter_ops import rocm_aiter_ops
     from sonar.config import ModelConfig
     from sonar.config.quantization import QuantizationConfigArgs
@@ -352,6 +351,7 @@ def test_fbgemm_and_modelopt_fp8_select_aiter_ptpc_kernels_and_canonicalize_scal
     )
     from sonar.model_executor.model_loader.utils import process_weights_after_loading
     from sonar.utils.torch_utils import set_default_torch_dtype
+    from tests.single_rank_group import SingleRankGroup, override_parallel_groups
 
     target_kernel = getattr(aiter_mod, target_kernel_name)
     is_hipb_mm = target_kernel is aiter_mod.AiterHipbMMPerTokenFp8LinearKernel

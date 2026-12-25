@@ -53,9 +53,7 @@ class FakeMoEConfig:
 
 def build_runner(
     monkeypatch: pytest.MonkeyPatch,
-    topology: latent_moe_runner.SymmetricMemoryTopology = (
-        latent_moe_runner.SymmetricMemoryTopology.CROSS_NODE_NVLINK
-    ),
+    topology: latent_moe_runner.SymmetricMemoryTopology = (latent_moe_runner.SymmetricMemoryTopology.CROSS_NODE_NVLINK),
     *,
     nf12: bool = False,
     sleep: bool = False,

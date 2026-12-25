@@ -192,9 +192,7 @@ def _page_ref(bt_row, index, predicate, other, fmt: kvf.KvLayout):
     shift = fmt.shift
     if shift == 0:
         return load_global_nc_s32_or(bt_row + Int64(index) * 4, predicate, other)
-    entry = load_global_nc_s32_or(
-        bt_row + Int64(index >> shift) * 4, predicate, Int32(0)
-    )
+    entry = load_global_nc_s32_or(bt_row + Int64(index >> shift) * 4, predicate, Int32(0))
     ref = (entry << shift) | (index & ((1 << shift) - 1))
     keep = Int32(predicate)
     return ref * keep + other * (1 - keep)
@@ -368,12 +366,8 @@ def _attend_page(cur, qf, pos, lim0, lim1, low0, low1, sl2, state, o, windowed, 
         s = _scores(_kv_words(cur, j, False, fmt), qf)
         for e in range(2):
             key = pos + 8 * j + e
-            s0.append(
-                scale_or_neg_inf(s[e], sl2, key, lim0, low0 if windowed else None)
-            )
-            s1.append(
-                scale_or_neg_inf(s[2 + e], sl2, key, lim1, low1 if windowed else None)
-            )
+            s0.append(scale_or_neg_inf(s[e], sl2, key, lim0, low0 if windowed else None))
+            s1.append(scale_or_neg_inf(s[2 + e], sl2, key, lim1, low1 if windowed else None))
     p0, p1, state = _online_step(s0, s1, state, o)
     _pv(o, p0, p1, _kv_words(cur, 0, True, fmt), _kv_words(cur, 1, True, fmt))
     return state
@@ -389,12 +383,8 @@ def _stash_partial(so, sm, sl, g, t, o, m0, m1, l0, l1) -> None:
     r0 = so + g * SLOT_BYTES + 64 * t
     r1 = r0 + 8 * SLOT_BYTES
     for q in range(4):
-        store_shared_f32x4_address(
-            r0 + 16 * q, (o[8 * q], o[8 * q + 1], o[8 * q + 4], o[8 * q + 5])
-        )
-        store_shared_f32x4_address(
-            r1 + 16 * q, (o[8 * q + 2], o[8 * q + 3], o[8 * q + 6], o[8 * q + 7])
-        )
+        store_shared_f32x4_address(r0 + 16 * q, (o[8 * q], o[8 * q + 1], o[8 * q + 4], o[8 * q + 5]))
+        store_shared_f32x4_address(r1 + 16 * q, (o[8 * q + 2], o[8 * q + 3], o[8 * q + 6], o[8 * q + 7]))
     first = Int32(t == 0)
     store_shared_f32_address(sm + 4 * g, m0, first)
     store_shared_f32_address(sl + 4 * g, l0, first)
@@ -427,9 +417,7 @@ def _merge_warps_and_push(smem, mbar, tid, rank) -> None:
     remote_bar = map_shared_address_to_peer(mbar, row)
     store_async_cluster_f32x4(dst, xa, remote_bar)
     store_async_cluster_f32x4(dst + 128, xb, remote_bar)
-    store_async_cluster_f32x2(
-        dst + 256, m, ls, remote_bar, Int32(i8 == 0), clobber_memory=True
-    )
+    store_async_cluster_f32x2(dst + 256, m, ls, remote_bar, Int32(i8 == 0), clobber_memory=True)
 
 
 def _finish_row(ox, oy, ls, gate2, eps, out_row, lane, v_scale=None) -> None:
@@ -470,10 +458,7 @@ def _merge_cluster_one(recv: Int32, n_active: Int32, lane: Int32):
     """The owner's merge of its row's CLUSTER partials at `recv` in rank
     order (ranks below `n_active` hold pages): (l, o[2 lane], o[2 lane + 1])."""
     big = Float32(NEG_BIG)
-    mk = [
-        load_shared_f32_or(recv + k * SLOT_BYTES + 256, Int32(k < n_active), big)
-        for k in range(CLUSTER)
-    ]
+    mk = [load_shared_f32_or(recv + k * SLOT_BYTES + 256, Int32(k < n_active), big) for k in range(CLUSTER)]
     m = big
     for k in cutlass.range_constexpr(CLUSTER):
         m = max_ftz_f32(m, mk[k])
@@ -483,9 +468,7 @@ def _merge_cluster_one(recv: Int32, n_active: Int32, lane: Int32):
     for k in cutlass.range_constexpr(CLUSTER):
         if k < n_active:
             sc = ex2_approx_ftz(sub_ftz_f32(mk[k], m))
-            ls = fma_ftz_f32(
-                sc, load_shared_f32_address(recv + k * SLOT_BYTES + 260), ls
-            )
+            ls = fma_ftz_f32(sc, load_shared_f32_address(recv + k * SLOT_BYTES + 260), ls)
             vx, vy = load_shared_f32x2_address(recv + k * SLOT_BYTES + 8 * lane)
             ox = fma_ftz_f32(sc, vx, ox)
             oy = fma_ftz_f32(sc, vy, oy)
@@ -593,9 +576,7 @@ def _short_path(
     token0 = b * QUERY_ROWS + (r0 >> 3)
     token1 = b * QUERY_ROWS + (r1 >> 3)
     qf_frag = cute.make_rmem_tensor(cute.make_layout((16,)), Uint32)
-    _store_qf(
-        qf_frag, _qf(_load_rows(q_base, q_stride, token0, r0 & 7, token1, r1 & 7, t))
-    )
+    _store_qf(qf_frag, _qf(_load_rows(q_base, q_stride, token0, r0 & 7, token1, r1 & 7, t)))
     # The owned row: warp 0 of CTA r owns row r of the cluster's 16.
     owned = rg * ROWS + warp * CLUSTER + rank
     out_token = Int64(b * QUERY_ROWS + (owned >> 3))
@@ -616,9 +597,7 @@ def _short_path(
     if tid == Int32(0):
         # The pushes of the active CTAs complete this many bytes (the
         # transaction count may go negative before this arrive).
-        mbarrier_arrive_expect_tx_address(
-            mbar, n_active * PUSH_BYTES, clobber_memory=True
-        )
+        mbarrier_arrive_expect_tx_address(mbar, n_active * PUSH_BYTES, clobber_memory=True)
     lim0 = seq_len - QUERY_ROWS + (r0 >> 3)
     lim1 = seq_len - QUERY_ROWS + (r1 >> 3)
     # The first visible key of rows g and g + 8 (the window's; 0 without).
@@ -668,9 +647,7 @@ def _short_path(
                     if pn < num_pages:
                         entry = e_second
                         if const_expr(r > 0):
-                            entry = _page_ref(
-                                bt_row, first_page + pn, Int32(1), Int32(0), fmt
-                            )
+                            entry = _page_ref(bt_row, first_page + pn, Int32(1), Int32(0), fmt)
                         _load_page(
                             bufs[1 - r % 2],
                             kv_base,
@@ -701,9 +678,7 @@ def _short_path(
         while pg < num_pages:
             pn = pg + CLUSTER_WARPS
             if pn < num_pages:
-                entry = _page_ref(
-                    bt_row, first_page + pn, Int32(it != Int32(0)), e_second, fmt
-                )
+                entry = _page_ref(bt_row, first_page + pn, Int32(it != Int32(0)), e_second, fmt)
                 _load_page(nxt, kv_base, kv_page_stride, entry, g, t, fmt)
             m0, m1, l0, l1 = _attend_page(
                 cur,
@@ -726,15 +701,11 @@ def _short_path(
     else:
         # A rolled loop.
         for pg in cutlass.range(gw, num_pages, CLUSTER_WARPS, unroll=1):
-            m0, m1, l0, l1 = _page_round(
-                cur, nxt, pg, *round_args, m0, m1, l0, l1, o, windowed, fmt
-            )
+            m0, m1, l0, l1 = _page_round(cur, nxt, pg, *round_args, m0, m1, l0, l1, o, windowed, fmt)
 
     if rank < n_active:
         so = smem + S_O + warp * ROWS * SLOT_BYTES
-        _stash_partial(
-            so, smem + S_M + 64 * warp, smem + S_L + 64 * warp, g, t, o, m0, m1, l0, l1
-        )
+        _stash_partial(so, smem + S_M + 64 * warp, smem + S_L + 64 * warp, g, t, o, m0, m1, l0, l1)
         cute.arch.barrier()
         # The peers' mbarriers are initialized.
         cluster_wait_aligned()
@@ -745,9 +716,7 @@ def _short_path(
     if warp == Int32(0):
         _wait_phase0(mbar)
         ls, ox, oy = _merge_cluster_one(smem + S_RECV, n_active, lane)
-        out_row = (
-            out_base + (out_token * out_stride + Int64(HEAD_DIM * (owned & 7))) * 2
-        )
+        out_row = out_base + (out_token * out_stride + Int64(HEAD_DIM * (owned & 7))) * 2
         _finish_row(
             ox,
             oy,
@@ -766,9 +735,7 @@ def _issue_step(ring, step, count, first, bt_row, kv_base, kv_page_stride, tid, 
     thread i the 16-byte chunks i and i + 128 of each page (FP8: chunk i). The
     block-table entries load first, then the copies issue (traced inline)."""
     pages = [step * GROUP_PAGES + pi for pi in range(GROUP_PAGES)]
-    entries = [
-        _page_ref(bt_row, first + i, Int32(i < count), Int32(0), fmt) for i in pages
-    ]
+    entries = [_page_ref(bt_row, first + i, Int32(i < count), Int32(0), fmt) for i in pages]
     for pi, (i, ref) in enumerate(zip(pages, entries)):
         dst = ring + ((step & (RING_GROUPS - 1)) * GROUP_PAGES + pi) * PAGE_BYTES
         keep = Int32(i < count)
@@ -778,9 +745,7 @@ def _issue_step(ring, step, count, first, bt_row, kv_base, kv_page_stride, tid, 
             src = src + Int64(sub) * page_bytes(fmt)
         cp_async_cg_16(dst + tid * 16, src + Int64(tid * 16), keep)
         if fmt.kind == "bf16":
-            cp_async_cg_16(
-                dst + (tid + THREADS) * 16, src + Int64((tid + THREADS) * 16), keep
-            )
+            cp_async_cg_16(dst + (tid + THREADS) * 16, src + Int64((tid + THREADS) * 16), keep)
 
 
 def _ring_kv_words(page, slot, t, value: bool, fmt: kvf.KvLayout) -> list:
@@ -810,9 +775,7 @@ def _ring_scores(s: cute.Tensor, pi: int, page, pos, g, t, qf, lims, sl2, fmt) -
         for e in range(2):
             key = pos + 8 * j + e
             s[8 * pi + 4 * j + e] = scale_or_neg_inf(sc[e], sl2, key, lim0, low0)
-            s[8 * pi + 4 * j + 2 + e] = scale_or_neg_inf(
-                sc[2 + e], sl2, key, lim1, low1
-            )
+            s[8 * pi + 4 * j + 2 + e] = scale_or_neg_inf(sc[2 + e], sl2, key, lim1, low1)
 
 
 def _ring_pv(o: cute.Tensor, s: cute.Tensor, pi: int, page, g, t, fmt) -> None:
@@ -866,9 +829,7 @@ def _attend_group(
                 sl2,
                 fmt,
             )
-    order = [
-        (pi, j, e) for pi in range(GROUP_PAGES) for j in range(2) for e in range(2)
-    ]
+    order = [(pi, j, e) for pi in range(GROUP_PAGES) for j in range(2) for e in range(2)]
     p0, p1, state = _online_step(
         [s[8 * pi + 4 * j + e] for pi, j, e in order],
         [s[8 * pi + 4 * j + 2 + e] for pi, j, e in order],
@@ -892,14 +853,10 @@ def _push_rows(smem, mbar, warp, lane, rank) -> None:
     for k in range(4):
         r = (lane >> 3) + 4 * k
         src = so + r * SLOT_BYTES + 16 * i8
-        dst = map_shared_address_to_peer(
-            smem + S_LONG_RECV + (rank * WARPS + warp) * SLOT_BYTES + 16 * i8, r
-        )
+        dst = map_shared_address_to_peer(smem + S_LONG_RECV + (rank * WARPS + warp) * SLOT_BYTES + 16 * i8, r)
         remote_bar = map_shared_address_to_peer(mbar, r)
         store_async_cluster_f32x4(dst, load_shared_f32x4_address(src), remote_bar)
-        store_async_cluster_f32x4(
-            dst + 128, load_shared_f32x4_address(src + 128), remote_bar
-        )
+        store_async_cluster_f32x4(dst + 128, load_shared_f32x4_address(src + 128), remote_bar)
         store_async_cluster_f32x2(
             dst + 256,
             load_shared_f32_address(smem + S_M + 64 * warp + 4 * r),
@@ -917,9 +874,7 @@ def _merge_cluster_long(recv: Int32, n_active: Int32, lane: Int32):
     (m, l, o[2 lane], o[2 lane + 1])."""
     m = Float32(NEG_BIG)
     for k in range(n_active):
-        m = max_ftz_f32(
-            m, load_shared_f32_address(recv + k * (WARPS * SLOT_BYTES) + 256)
-        )
+        m = max_ftz_f32(m, load_shared_f32_address(recv + k * (WARPS * SLOT_BYTES) + 256))
     ls = Float32(0.0)
     ox = Float32(0.0)
     oy = Float32(0.0)
@@ -1209,9 +1164,7 @@ def _long_cluster(
     owned = warp * ROWS + rank
     out_token = Int64(b * QUERY_ROWS + (owned >> 3))
     lane_cols = Int64(HEAD_DIM * (owned & 7) + 2 * lane)
-    gate2 = load_global_u32_address(
-        gate_base + (out_token * gate_stride + lane_cols) * 2, ordered=True
-    )
+    gate2 = load_global_u32_address(gate_base + (out_token * gate_stride + lane_cols) * 2, ordered=True)
 
     steps = (cnt + GROUP_PAGES - 1) >> 2
     ring = smem + S_RING
@@ -1226,9 +1179,7 @@ def _long_cluster(
     qf_frag = cute.make_rmem_tensor(cute.make_layout((16,)), Uint32)
     _store_qf(qf_frag, _qf(qr))
     if tid == Int32(0):
-        mbarrier_arrive_expect_tx_address(
-            mbar, n_active * (WARPS * PUSH_BYTES), clobber_memory=True
-        )
+        mbarrier_arrive_expect_tx_address(mbar, n_active * (WARPS * PUSH_BYTES), clobber_memory=True)
     lim0 = seq_len - QUERY_ROWS + (r0 >> 3)
     lim1 = seq_len - QUERY_ROWS + (r1 >> 3)
     low0 = Int32(0)
@@ -1305,14 +1256,10 @@ def _long_cluster(
         _push_rows(smem, mbar, warp, lane, rank)
 
     _wait_phase0(mbar)
-    m, ls, ox, oy = _merge_cluster_long(
-        smem + S_LONG_RECV + warp * SLOT_BYTES, n_active, lane
-    )
+    m, ls, ox, oy = _merge_cluster_long(smem + S_LONG_RECV + warp * SLOT_BYTES, n_active, lane)
     done = Int32(1)
     if active > Int32(1):
-        row_id = (Int64(b) * Int64(kv_heads) + Int64(kvh)) * (
-            QUERY_ROWS * HEADS
-        ) + Int64(owned)
+        row_id = (Int64(b) * Int64(kv_heads) + Int64(kvh)) * (QUERY_ROWS * HEADS) + Int64(owned)
         done, ls, ox, oy = _merge_partials(
             counters,
             partials,
@@ -1328,9 +1275,7 @@ def _long_cluster(
             merge,
         )
     if done != Int32(0):
-        out_row = (
-            out_base + (out_token * out_stride + Int64(HEAD_DIM * (owned & 7))) * 2
-        )
+        out_row = out_base + (out_token * out_stride + Int64(HEAD_DIM * (owned & 7))) * 2
         _finish_row(
             ox,
             oy,
@@ -1397,9 +1342,7 @@ class _Attn2Kernel:
             counters = workspace.iterator.toint()
             # The uint32 counters, one per row, 16-byte padded, then the
             # partials.
-            partials = counters + (
-                ((rows * (HEADS * self.kv_heads * 4) + 15) >> 4) << 4
-            )
+            partials = counters + (((rows * (HEADS * self.kv_heads * 4) + 15) >> 4) << 4)
         self.kernel(
             q.iterator.toint(),
             Int64(q.stride[0]),
@@ -1479,9 +1422,7 @@ class _Attn2Kernel:
         gw = rank * WARPS + warp
         bt_row = bt + Int64(b) * bt_stride * 4
         shift = self.fmt.shift
-        e_first = _page_ref(
-            bt_row, gw, Int32((gw >> shift) < max_pages), Int32(0), self.fmt
-        )
+        e_first = _page_ref(bt_row, gw, Int32((gw >> shift) < max_pages), Int32(0), self.fmt)
         e_second = _page_ref(
             bt_row,
             gw + CLUSTER_WARPS,
@@ -1510,9 +1451,7 @@ class _Attn2Kernel:
             last = (seq_len + PAGE - 1) >> 4
             first_page = Int32(0)
             if const_expr(self.window > 0):
-                first_page = (
-                    cutlass.max(Int32(0), seq_len - QUERY_ROWS - self.window + 1) >> 4
-                )
+                first_page = cutlass.max(Int32(0), seq_len - QUERY_ROWS - self.window + 1) >> 4
             pages = last - first_page
             long_request = False
             if const_expr(self.long_path):
@@ -1542,9 +1481,7 @@ class _Attn2Kernel:
                 # The entries above are those of pages from 0 (first_page is
                 # the constant 0 without a window).
                 if first_page != Int32(0):
-                    e_first = _page_ref(
-                        bt_row, first_page + gw, Int32(gw < pages), Int32(0), self.fmt
-                    )
+                    e_first = _page_ref(bt_row, first_page + gw, Int32(gw < pages), Int32(0), self.fmt)
                     e_second = _page_ref(
                         bt_row,
                         first_page + gw + CLUSTER_WARPS,
@@ -1647,9 +1584,7 @@ def compile_attn2(
             (cute.sym_int64(), 1),
             assumed_align=4,
         ),
-        make_fake_tensor(
-            Int32, (cute.sym_int32(),), (cute.sym_int64(),), assumed_align=4
-        ),
+        make_fake_tensor(Int32, (cute.sym_int32(),), (cute.sym_int64(),), assumed_align=4),
         make_fake_tensor(
             BFloat16,
             (rows, width),
@@ -1709,9 +1644,7 @@ def prepare(
 ) -> None:
     """Compile the variant a deployment's layer launches (build time)."""
     split = split_kernel(max_seq_len, window)
-    compile_attn2(
-        split, bool(enable_pdl), kv_heads, num_splits if split else 1, window, fmt
-    )
+    compile_attn2(split, bool(enable_pdl), kv_heads, num_splits if split else 1, window, fmt)
 
 
 _INT32_MAX = 2**31 - 1
@@ -1750,9 +1683,7 @@ def _check(
     fmt = kvf.kind_of(kv_quant)
     if fmt not in kvf.KINDS:
         raise _refusal(f"KV cache format {fmt}")
-    if kv_quant is not None and not all(
-        math.isfinite(x) and x > 0 for x in (kv_quant.k_scale, kv_quant.v_scale)
-    ):
+    if kv_quant is not None and not all(math.isfinite(x) and x > 0 for x in (kv_quant.k_scale, kv_quant.v_scale)):
         raise _refusal(f"{kv_quant} must have finite, positive scales")
     if not 1 <= kv_heads <= 65535:
         raise _refusal(f"kv_heads = {kv_heads} is outside 1..65535")
@@ -1770,26 +1701,14 @@ def _check(
         raise _refusal("too many requests for one launch")
     if not kvf.layout_ok(kv_cache, kv_heads, fmt):
         raise _refusal(
-            f"kv_cache must be a {fmt} cache of {kv_heads} KV heads in dense "
-            "16-byte aligned pages (kv_format)"
+            f"kv_cache must be a {fmt} cache of {kv_heads} KV heads in dense 16-byte aligned pages (kv_format)"
         )
+    if not (block_table.dim() == 2 and block_table.shape[0] >= num_reqs and block_table.shape[1] >= 1):
+        raise _refusal(f"block_table must be an int32 [>= {num_reqs}, pages] tensor with dense rows")
     if not (
-        block_table.dim() == 2
-        and block_table.shape[0] >= num_reqs
-        and block_table.shape[1] >= 1
+        seq_lens.dim() == 1 and seq_lens.shape[0] >= num_reqs and (seq_lens.shape[0] == 1 or seq_lens.stride(0) == 1)
     ):
-        raise _refusal(
-            f"block_table must be an int32 [>= {num_reqs}, pages] tensor with "
-            "dense rows"
-        )
-    if not (
-        seq_lens.dim() == 1
-        and seq_lens.shape[0] >= num_reqs
-        and (seq_lens.shape[0] == 1 or seq_lens.stride(0) == 1)
-    ):
-        raise _refusal(
-            f"seq_lens must be a dense int32 vector of at least {num_reqs} entries"
-        )
+        raise _refusal(f"seq_lens must be a dense int32 vector of at least {num_reqs} entries")
     device = q.get_device()
     if not (
         device >= 0
@@ -1803,18 +1722,11 @@ def _check(
     split = split_kernel(max_seq_len, window)
     if split:
         if workspace is None:
-            raise _refusal(
-                f"max_seq_len > {SHORT_MAX_LEN} or a sliding window needs a workspace"
-            )
+            raise _refusal(f"max_seq_len > {SHORT_MAX_LEN} or a sliding window needs a workspace")
         need = workspace_bytes(rows * HEADS * kv_heads, num_splits)
-        if not (
-            workspace.dim() == 1
-            and workspace.shape[0] >= need
-            and workspace.get_device() == device
-        ):
+        if not (workspace.dim() == 1 and workspace.shape[0] >= need and workspace.get_device() == device):
             raise _refusal(
-                f"workspace must be a dense uint8 vector of at least {need} "
-                "bytes, 16-byte aligned, on q's device"
+                f"workspace must be a dense uint8 vector of at least {need} bytes, 16-byte aligned, on q's device"
             )
     return split
 
@@ -1869,9 +1781,7 @@ def attn2(
         kv_quant,
     )
     fmt = kvf.layout_of(kv_cache, kvf.kind_of(kv_quant))
-    kernel = compile_attn2(
-        split, bool(enable_pdl), kv_heads, num_splits if split else 1, window, fmt
-    )
+    kernel = compile_attn2(split, bool(enable_pdl), kv_heads, num_splits if split else 1, window, fmt)
     scale_log2, v_scale = score_scales(kv_quant)
     kernel(
         q,

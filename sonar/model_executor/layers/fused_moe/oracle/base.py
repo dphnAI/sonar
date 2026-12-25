@@ -114,9 +114,7 @@ class MoEKernelOracle(ABC, Generic[BackendT]):
             return {}
         backends = current_platform.get_moe_backends()
         if collisions := backends.keys() & get_args(InTreeMoEBackend):
-            raise ValueError(
-                f"Platform MoE backends use reserved names: {sorted(collisions)}"
-            )
+            raise ValueError(f"Platform MoE backends use reserved names: {sorted(collisions)}")
         return backends
 
     def select_oot_backend(self) -> tuple[BackendT, type[mk.FusedMoEExperts]] | None:
@@ -137,15 +135,11 @@ class MoEKernelOracle(ABC, Generic[BackendT]):
             experts_cls = backends.get(requested)
             if experts_cls is None:
                 return None
-            return self.return_or_raise(
-                backend, kernel_classes=[experts_cls], backend_name=requested
-            )
+            return self.return_or_raise(backend, kernel_classes=[experts_cls], backend_name=requested)
 
         rejections = []
         for name, experts_cls in backends.items():
-            kernel_cls, rejected = self.try_backend(
-                backend, [experts_cls], backend_name=name
-            )
+            kernel_cls, rejected = self.try_backend(backend, [experts_cls], backend_name=name)
             if kernel_cls is not None:
                 logger.debug_once(self.make_log_backend(backend, backend_name=name))
                 return backend, kernel_cls
@@ -153,8 +147,7 @@ class MoEKernelOracle(ABC, Generic[BackendT]):
             rejections.append(f"{name}: {reason or 'unsupported configuration'}")
         if rejections:
             logger.warning_once(
-                "None of the platform's MoE backends support this %s MoE "
-                "configuration: %s.",
+                "None of the platform's MoE backends support this %s MoE configuration: %s.",
                 self.name,
                 "; ".join(rejections),
             )
@@ -263,10 +256,7 @@ class MoEKernelOracle(ABC, Generic[BackendT]):
         since = f" since {reason}" if reason else ""
         lora = "LoRA " if is_lora else ""
         name = backend.value if backend_name is None else backend_name
-        return (
-            f"{self.name} MoE {lora}backend '{name}' does not support the "
-            f"deployment configuration{since}."
-        )
+        return f"{self.name} MoE {lora}backend '{name}' does not support the deployment configuration{since}."
 
     def try_backend(
         self,
@@ -303,9 +293,7 @@ class MoEKernelOracle(ABC, Generic[BackendT]):
             )
             if supported:
                 return kernel_cls, rejected
-            logger.debug_once(
-                self.make_log_unsupported(backend, reason, backend_name=backend_name)
-            )
+            logger.debug_once(self.make_log_unsupported(backend, reason, backend_name=backend_name))
             rejected.append((kernel_cls, reason))
         return None, rejected
 
@@ -326,21 +314,11 @@ class MoEKernelOracle(ABC, Generic[BackendT]):
                 configuration; the message carries the last rejection reason.
 
         """
-        kernel_cls, rejected = self.try_backend(
-            backend, kernel_classes, activation_key, backend_name=backend_name
-        )
+        kernel_cls, rejected = self.try_backend(backend, kernel_classes, activation_key, backend_name=backend_name)
         if kernel_cls is None:
             reason = rejected[-1][1] if rejected else None
-            raise ValueError(
-                self.make_log_unsupported(
-                    backend, reason, is_lora, backend_name=backend_name
-                )
-            )
-        logger.debug_once(
-            self.make_log_backend(
-                backend, available_backends, is_lora, backend_name=backend_name
-            )
-        )
+            raise ValueError(self.make_log_unsupported(backend, reason, is_lora, backend_name=backend_name))
+        logger.debug_once(self.make_log_backend(backend, available_backends, is_lora, backend_name=backend_name))
         return backend, kernel_cls
 
 

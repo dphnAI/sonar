@@ -37,7 +37,5 @@ def cleanup_fixture(request, should_do_global_cleanup_after_test: bool):
     in a long shard.
     """
     yield
-    if should_do_global_cleanup_after_test and not request.node.stash.get(
-        _SKIPPED, False
-    ):
+    if should_do_global_cleanup_after_test and not request.node.stash.get(_SKIPPED, False):
         cleanup_dist_env_and_memory()

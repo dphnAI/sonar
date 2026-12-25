@@ -36,9 +36,7 @@ MAX_REQS = 4
 MAX_STEPS = 48
 
 
-def _states(
-    max_num_reqs: int = MAX_REQS, stability_threshold: int = 2
-) -> DiffusionGemmaRequestStates:
+def _states(max_num_reqs: int = MAX_REQS, stability_threshold: int = 2) -> DiffusionGemmaRequestStates:
     return DiffusionGemmaRequestStates(
         max_num_reqs=max_num_reqs,
         canvas_length=CL,
@@ -203,11 +201,7 @@ def _denoise_once(
         keep,
         probs.view(n, width, -1) if probs is not None else None,
         states.pin_mask[:, :width],
-        (
-            torch.zeros(VOCAB, 4, dtype=embed_dtype, device=device)
-            if embed_weight is None
-            else embed_weight
-        ),
+        (torch.zeros(VOCAB, 4, dtype=embed_dtype, device=device) if embed_weight is None else embed_weight),
         torch.tensor(1.0, dtype=embed_dtype, device=device),
         sc_vocab_start=0,
         sc_vocab_end=VOCAB,
@@ -409,10 +403,7 @@ def test_jit_warmup_covers_every_serving_variant():
     registry.warmup()
 
     def num_variants() -> list[int]:
-        return [
-            sum(len(cache[0]) for cache in d.kernel.device_caches.values())
-            for d in dispatchers
-        ]
+        return [sum(len(cache[0]) for cache in d.kernel.device_caches.values()) for d in dispatchers]
 
     warmed = num_variants()
     assert all(warmed)

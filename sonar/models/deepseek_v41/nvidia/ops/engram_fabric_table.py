@@ -42,10 +42,7 @@ class ExportedHostTable(NamedTuple):
 
 
 def _chunk_ranges(padded_bytes: int) -> list[tuple[int, int]]:
-    return [
-        (offset, min(CHUNK_BYTES, padded_bytes - offset))
-        for offset in range(0, padded_bytes, CHUNK_BYTES)
-    ]
+    return [(offset, min(CHUNK_BYTES, padded_bytes - offset)) for offset in range(0, padded_bytes, CHUNK_BYTES)]
 
 
 def _call_driver(fn, *args):
@@ -113,8 +110,7 @@ def fabric_host_memory_supported() -> bool:
             cu.cuMemRelease(handle)
     except Exception as exc:
         logger.info_once(
-            "Host-NUMA cuMem FABRIC handles are unavailable (%s); Engram DP "
-            "replicas share tables through /dev/shm.",
+            "Host-NUMA cuMem FABRIC handles are unavailable (%s); Engram DP replicas share tables through /dev/shm.",
             exc,
         )
         return False
@@ -149,9 +145,7 @@ def _create_table(num_bytes: int) -> tuple[list, ExportedHostTable]:
     return handles, ExportedHostTable(numa_node, padded_bytes, exported)
 
 
-def _map_table(
-    table: ExportedHostTable, num_bytes: int, handles: list
-) -> tuple[torch.Tensor, torch.Tensor]:
+def _map_table(table: ExportedHostTable, num_bytes: int, handles: list) -> tuple[torch.Tensor, torch.Tensor]:
     """Map a host table, importing its handles unless given, and release them.
 
     Returns CPU and GPU uint8 views; either keeps the mapping alive.
@@ -162,11 +156,7 @@ def _map_table(
     try:
         if not handles:
             for exported in table.fabric_handles:
-                handles.append(
-                    _call_driver(
-                        cu.cuMemImportFromShareableHandle, exported, FABRIC_HANDLE
-                    )
-                )
+                handles.append(_call_driver(cu.cuMemImportFromShareableHandle, exported, FABRIC_HANDLE))
         address = int(_call_driver(cu.cuMemAddressReserve, table.padded_bytes, 0, 0, 0))
         for (offset, length), handle in zip(_chunk_ranges(table.padded_bytes), handles):
             _call_driver(cu.cuMemMap, address + offset, length, 0, handle, 0)
@@ -174,13 +164,9 @@ def _map_table(
         location = cu.CUmemLocationType
         access = [
             _read_write_access(location.CU_MEM_LOCATION_TYPE_DEVICE, device),
-            _read_write_access(
-                location.CU_MEM_LOCATION_TYPE_HOST_NUMA, table.numa_node
-            ),
+            _read_write_access(location.CU_MEM_LOCATION_TYPE_HOST_NUMA, table.numa_node),
         ]
-        _call_driver(
-            cu.cuMemSetAccess, address, table.padded_bytes, access, len(access)
-        )
+        _call_driver(cu.cuMemSetAccess, address, table.padded_bytes, access, len(access))
     except BaseException:
         if address is not None:
             _unmap(address, table.padded_bytes, mapped)
@@ -190,9 +176,7 @@ def _map_table(
         _release(handles)
 
     host_buffer = (ctypes.c_uint8 * num_bytes).from_address(address)
-    finalizer = weakref.finalize(
-        host_buffer, _unmap, address, table.padded_bytes, mapped
-    )
+    finalizer = weakref.finalize(host_buffer, _unmap, address, table.padded_bytes, mapped)
     finalizer.atexit = False  # type: ignore[misc]
     gpu_view = _gpu_view(address, num_bytes, owner=host_buffer)
     return torch.frombuffer(host_buffer, dtype=torch.uint8), gpu_view
@@ -215,9 +199,7 @@ def _gpu_view(address: int, num_bytes: int, owner: object = None) -> torch.Tenso
     )
 
 
-def share_host_table(
-    num_bytes: int, group: GroupCoordinator
-) -> tuple[torch.Tensor, torch.Tensor] | None:
+def share_host_table(num_bytes: int, group: GroupCoordinator) -> tuple[torch.Tensor, torch.Tensor] | None:
     """Map one table on every rank of a node-local group, or None on all of them.
 
     Rank 0 creates the table and broadcasts its handles; the others import them.

@@ -44,24 +44,16 @@ def main(
     # up_dim = 2 * intermediate_size for gate + up projection
     up_dim = 2 * intermediate_size
 
-    input_tensor = torch.randn((batch_size, hidden_size), dtype=dtype) / (
-        0.5 * hidden_size**0.5
-    )
+    input_tensor = torch.randn((batch_size, hidden_size), dtype=dtype) / (0.5 * hidden_size**0.5)
 
-    w13 = torch.randn((expert_num, up_dim, hidden_size), dtype=dtype) / (
-        0.5 * hidden_size**0.5
-    )
-    w2 = torch.randn((expert_num, hidden_size, intermediate_size), dtype=dtype) / (
-        0.5 * intermediate_size**0.5
-    )
+    w13 = torch.randn((expert_num, up_dim, hidden_size), dtype=dtype) / (0.5 * hidden_size**0.5)
+    w2 = torch.randn((expert_num, hidden_size, intermediate_size), dtype=dtype) / (0.5 * intermediate_size**0.5)
 
     w13_bias = None
     w2_bias = None
     if use_bias:
         w13_bias = torch.randn((expert_num, up_dim), dtype=dtype) / (0.5 * up_dim**0.5)
-        w2_bias = torch.randn((expert_num, hidden_size), dtype=dtype) / (
-            0.5 * hidden_size**0.5
-        )
+        w2_bias = torch.randn((expert_num, hidden_size), dtype=dtype) / (0.5 * hidden_size**0.5)
 
     router_logits = torch.randn((batch_size, expert_num), dtype=dtype)
     score = torch.softmax(router_logits, dim=-1, dtype=torch.float32)
@@ -114,9 +106,7 @@ def main(
 
     # Calculate throughput metrics
     # FLOPs estimation: 2 * batch * topk * (hidden * up_dim + intermediate * hidden)
-    flops_per_token = (
-        2 * topk_num * (hidden_size * up_dim + intermediate_size * hidden_size)
-    )
+    flops_per_token = 2 * topk_num * (hidden_size * up_dim + intermediate_size * hidden_size)
     total_flops = batch_size * flops_per_token
     tflops = total_flops / (time_mean * 1e-3) / 1e12
     print(f"\tthroughput (TFLOP/s) = {tflops:.4f}")
@@ -155,9 +145,7 @@ if __name__ == "__main__":
     args = parser.parse_args()
 
     # Default topk_num to expert_num // 2, minimum 1
-    topk_num = (
-        args.topk_num if args.topk_num is not None else max(args.expert_num // 2, 1)
-    )
+    topk_num = args.topk_num if args.topk_num is not None else max(args.expert_num // 2, 1)
 
     print(args)
 

@@ -226,9 +226,7 @@ class InductorStandaloneAdaptor(CompilerInterface):
 
     name = "inductor_standalone"
 
-    def __init__(
-        self, save_format: Literal["binary", "unpacked"], *, use_aot_compile: bool
-    ) -> None:
+    def __init__(self, save_format: Literal["binary", "unpacked"], *, use_aot_compile: bool) -> None:
         self.save_format = save_format
         self.use_aot_compile = use_aot_compile
 

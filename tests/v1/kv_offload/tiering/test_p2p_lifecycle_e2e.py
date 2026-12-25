@@ -4,9 +4,9 @@ import time
 
 import pytest
 
+from sonar.platforms import current_platform
 from tests.utils import create_new_process_for_each_test
 from tests.v1.kv_offload.conftest import elapse_p2p_retention_window
-from sonar.platforms import current_platform
 
 
 @pytest.mark.skipif(not current_platform.is_cuda(), reason="Background CPU tier setup requires CUDA.")

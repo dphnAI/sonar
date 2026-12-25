@@ -7,15 +7,15 @@ from typing import Any
 import pytest
 import torch._dynamo.config as dynamo_config
 
-from tests.utils import (
-    large_gpu_mark,
-    single_gpu_only,
-)
 from sonar import SamplingParams
 from sonar.logprobs import Logprob
 from sonar.platforms import current_platform
 from sonar.sampling_params import StructuredOutputsParams
 from sonar.v1.metrics.reader import Counter, Metric, Vector
+from tests.utils import (
+    large_gpu_mark,
+    single_gpu_only,
+)
 
 from ....conftest import SonarRunner
 from ....models.utils import check_outputs_equal

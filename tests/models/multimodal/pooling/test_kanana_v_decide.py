@@ -13,12 +13,12 @@ from transformers import AutoModel
 from transformers.dynamic_module_utils import get_class_from_dynamic_module
 
 import sonar.envs as envs
-from tests.models.utils import check_embeddings_close
-from tests.utils import ROCM_ENGINE_KWARGS
 from sonar.assets.image import ImageAsset
 from sonar.entrypoints.openai.decisions.kanana_images import kanana_fit_image
 from sonar.model_executor.models.utils import StageMissingLayer
 from sonar.model_executor.offloader import get_offloader, set_offloader
+from tests.models.utils import check_embeddings_close
+from tests.utils import ROCM_ENGINE_KWARGS
 
 MODEL = "kakaocorp/kanana-2-v-decide-3b-2611"
 REVISION = "12820d654ed9789a0f7f48daeee1703c3483c464"

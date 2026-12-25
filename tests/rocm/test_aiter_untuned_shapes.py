@@ -76,9 +76,7 @@ def _feed(lines: list[str]) -> _aiter_ops._AiterUntunedGemmShapes:
     return tracker
 
 
-@pytest.mark.parametrize(
-    "lines", [LINES_V0_1_29, LINES_AITER_8822], ids=["v0.1.29", "aiter8822"]
-)
+@pytest.mark.parametrize("lines", [LINES_V0_1_29, LINES_AITER_8822], ids=["v0.1.29", "aiter8822"])
 def test_counts_each_untuned_shape_once(lines, caplog_sonar):
     tracker = _feed(lines)
     assert {cfg: len(shapes) for cfg, shapes in tracker.shapes.items()} == {

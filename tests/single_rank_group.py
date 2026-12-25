@@ -79,9 +79,7 @@ class _ParallelGroupOverride(ContextDecorator):
         self.saved: list[dict[str, Any]] = []
 
     def __enter__(self) -> None:
-        self.saved.append(
-            {name: getattr(parallel_state, name) for name in _GROUP_NAMES}
-        )
+        self.saved.append({name: getattr(parallel_state, name) for name in _GROUP_NAMES})
         for name in _GROUP_NAMES:
             setattr(parallel_state, name, self.group)
 

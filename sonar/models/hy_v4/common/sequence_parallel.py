@@ -21,7 +21,5 @@ def ihc_sequence_parallel_enabled(sonar_config: SonarConfig, supported: bool) ->
         and parallel_config.all2all_backend != "passthrough"
         and sonar_config.lora_config is None
         and not envs.SONAR_BATCH_INVARIANT
-        and (
-            speculative_config is None or not speculative_config.uses_aux_hidden_states
-        )
+        and (speculative_config is None or not speculative_config.uses_aux_hidden_states)
     )

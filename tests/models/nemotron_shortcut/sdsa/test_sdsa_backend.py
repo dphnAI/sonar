@@ -14,7 +14,6 @@ import pytest
 import torch
 
 import sonar.utils.gpu_sync_debug as gsd
-from tests.v1.attention.utils import BatchSpec
 from sonar import _custom_ops as ops
 from sonar.compilation.cuda_graph import CUDAGraphWrapper
 from sonar.config import (
@@ -35,6 +34,7 @@ from sonar.v1.attention.backend import CommonAttentionMetadata
 from sonar.v1.kv_cache_interface import AttentionSpec, KVQuantMode
 from sonar.v1.worker.utils import AttentionGroup
 from sonar.v1.worker.workspace import current_workspace_manager
+from tests.v1.attention.utils import BatchSpec
 
 pytestmark = pytest.mark.skipif(
     not current_platform.is_device_capability_family(100) or bool(sdsa.flashinfer_ops.missing_requirements()),

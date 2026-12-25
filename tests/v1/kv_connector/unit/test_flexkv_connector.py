@@ -242,9 +242,7 @@ class TestFlexKVConnectorDelegation:
         with _install_flexkv_mock(MagicMock()):
             impl_cls = sys.modules[_FLEXKV_ADAPTER].FlexKVConnectorV1Impl
             FlexKVConnectorV1(sonar_config, KVConnectorRole.WORKER, kv_cache_config)
-        impl_cls.assert_called_once_with(
-            sonar_config, KVConnectorRole.WORKER, kv_cache_config
-        )
+        impl_cls.assert_called_once_with(sonar_config, KVConnectorRole.WORKER, kv_cache_config)
 
     def test_class_hooks_follow_flexkv(self):
         """FlexKV answers what vLLM asks before building the connector, e.g. it
@@ -268,22 +266,13 @@ class TestFlexKVConnectorDelegation:
             impl_cls.supports_sleep_mode.return_value = False
             impl_cls.build_prom_metrics.return_value = prom_metrics
 
-            assert not FlexKVConnectorV1.supports_lookahead_block_hashes(
-                kv_transfer_config
-            )
+            assert not FlexKVConnectorV1.supports_lookahead_block_hashes(kv_transfer_config)
             assert kv_transfer_config.kv_cache_access() == KVCacheAccess.LEGACY_IPC
-            assert FlexKVConnectorV1.get_required_kvcache_layout(sonar_config) == (
-                "LBNHC"
-            )
-            assert FlexKVConnectorV1.requires_piecewise_for_cudagraph(
-                {"use_layerwise": True}
-            )
+            assert FlexKVConnectorV1.get_required_kvcache_layout(sonar_config) == ("LBNHC")
+            assert FlexKVConnectorV1.requires_piecewise_for_cudagraph({"use_layerwise": True})
             assert FlexKVConnectorV1.build_kv_connector_stats({}) is stats
             assert not FlexKVConnectorV1.supports_sleep_mode(kv_transfer_config)
-            assert (
-                FlexKVConnectorV1.build_prom_metrics(sonar_config, {}, [], {})
-                is prom_metrics
-            )
+            assert FlexKVConnectorV1.build_prom_metrics(sonar_config, {}, [], {}) is prom_metrics
 
     def test_connector_metadata_reaches_sonar_and_impl(self, connector_and_impl):
         """Attention layers call `wait_for_layer_load` only while the connector

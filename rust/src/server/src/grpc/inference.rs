@@ -7,6 +7,8 @@ use std::time::Instant;
 
 use asynk_strim_attr::{TryYielder, try_stream};
 use futures::{Stream, StreamExt as _, pin_mut};
+use sonar_chat::multimodal::MmCachePins;
+use sonar_engine_core_client::protocol::sampling_mask::SamplingMask;
 use sonar_llm::current_unix_timestamp_secs;
 use sonar_text::{
     DecodedTextEvent, Prompt, SampledDelta, TextOutputStream, TextOutputStreamExt as _, TextRequest,
@@ -15,8 +17,6 @@ use thiserror_ext::AsReport as _;
 use tonic::{Request, Response, Status};
 use tracing::{Instrument as _, Span, info, info_span, warn};
 use uuid::Uuid;
-use sonar_chat::multimodal::MmCachePins;
-use sonar_engine_core_client::protocol::sampling_mask::SamplingMask;
 
 use super::convert::{self, ResponseOpts};
 use super::{InferenceServer, pb};

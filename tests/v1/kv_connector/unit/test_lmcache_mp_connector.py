@@ -95,9 +95,7 @@ def test_packed_token_ids_match_lmcache_codec():
 def test_dcp_model_name_uses_the_interleave_sonar_resolves():
     """The name carries the interleave Sonar resolves; its config is restored."""
     groups = [object()]
-    parallel_config = SimpleNamespace(
-        decode_context_parallel_size=2, cp_kv_cache_interleave_size=1
-    )
+    parallel_config = SimpleNamespace(decode_context_parallel_size=2, cp_kv_cache_interleave_size=1)
 
     def adjust(kv_cache_groups):
         assert kv_cache_groups is groups
@@ -109,9 +107,7 @@ def test_dcp_model_name_uses_the_interleave_sonar_resolves():
         adjust_dcp_kv_cache_interleave_size=adjust,
     )
 
-    name = _adapter.get_dcp_decorated_model_name(
-        sonar_config, SimpleNamespace(kv_cache_groups=groups)
-    )
+    name = _adapter.get_dcp_decorated_model_name(sonar_config, SimpleNamespace(kv_cache_groups=groups))
 
     assert name.endswith(f"d2-interleave{BLOCK_SIZE}")
     assert parallel_config.cp_kv_cache_interleave_size == 1

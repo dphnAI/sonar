@@ -115,9 +115,7 @@ def test_transformers_omni_generation(
         # M-RoPE runs for every request, so a prompt with no items must work too
         sonar_model.generate_greedy(["What is 2+2?"], 8)
 
-    with hf_runner(
-        model_id, dtype="bfloat16", auto_cls=settings["auto_cls"]
-    ) as hf_model:
+    with hf_runner(model_id, dtype="bfloat16", auto_cls=settings["auto_cls"]) as hf_model:
         if "video" in modalities:
             hf_model = model_utils.qwen3_vl_patch_hf_runner(hf_model)
         if (patch := settings.get("patch_hf_runner")) is not None:

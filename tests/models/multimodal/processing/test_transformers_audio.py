@@ -345,9 +345,7 @@ def test_transcription_output_parsing(vibevoice):
 
 @pytest.mark.parametrize("chunk_size", [1, 8])
 @pytest.mark.parametrize("empty_final", [False, True])
-def test_diarized_stream_parser_buffers_transformers_output(
-    vibevoice, chunk_size, empty_final
-):
+def test_diarized_stream_parser_buffers_transformers_output(vibevoice, chunk_size, empty_final):
     """The fallback must preserve raw text and parse only at the final delta."""
     model_cls, model_config = vibevoice
     parser = StreamingDiarizedTranscriptParser(model_cls, model_config)
