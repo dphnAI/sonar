@@ -159,11 +159,12 @@ Priority is **1 = highest** (tried first).
 | Backend | Version | Dtypes | KV Dtypes | Block Sizes | Head Sizes | Sink | MM Prefix | DCP | Attention Types | Compute Cap. |
 | ------- | ------- | ------ | --------- | ----------- | ---------- | ---- | --------- | --- | --------------- | ------------ |
 | `B12X` | | bf16 | `auto` | Any | 128, 192, 256 | ✅ | ❌ | ❌ | Decoder | Any |
+| `CAKE` | | fp16, bf16 | `auto` | Any | Any | ❌ | ❌ | ❌ | Decoder | Any |
 | `CPU_ATTN` | | fp16, bf16, fp32 | `auto`, `fp8`, `fp8_e4m3`, `fp8_e5m2` | %32 | 32, 64, 80, 96, 112, 128, 160, 192, 224, 256, 512 | ❌ | ❌ | ❌ | All | N/A |
 | `CUTLASS_MSA` | | fp16, bf16 | `auto` | Any | Any | ❌ | ❌ | ❌ | Decoder | Any |
-| `FLASHINFER` | Native† | fp16, bf16 | `auto`, `float16`, `bfloat16`, `fp8`, `fp8_e4m3`, `fp8_e5m2`, `nvfp4`, `nvfp4_4over6` | 16, 32, 64, 128, 256, 512, 1024 | 64, 128, 256, 512 | ❌ | ❌ | ✅ | Decoder | 8.x-9.x |
-| `FLASHINFER` | XQA† | fp16, bf16 | `auto`, `float16`, `bfloat16`, `fp8`, `fp8_e4m3`, `fp8_e5m2`, `nvfp4_4over6` | 16, 32, 64, 128, 256, 512, 1024 | 64, 128, 256, 512 | ❌ | ❌ | ✅ | Decoder | 9.0 |
-| `FLASHINFER` | trtllm-gen† | fp16, bf16 | `auto`, `float16`, `bfloat16`, `fp8`, `fp8_e4m3`, `fp8_e5m2`, `nvfp4`, `nvfp4_4over6` | 16, 32, 64, 128, 256, 512, 1024 | 64, 128, 256, 512 | ✅ | ❌ | ✅ | Decoder | 10.x |
+| `FLASHINFER` | Native† | fp16, bf16 | `auto`, `float16`, `bfloat16`, `fp8`, `fp8_e4m3`, `fp8_e5m2`, `nvfp4`, `nvfp4_4over6` | Any | 64, 128, 256, 512 | ❌ | ❌ | ✅ | Decoder | 8.x-9.x |
+| `FLASHINFER` | XQA† | fp16, bf16 | `auto`, `float16`, `bfloat16`, `fp8`, `fp8_e4m3`, `fp8_e5m2`, `nvfp4_4over6` | Any | 64, 128, 256, 512 | ❌ | ❌ | ✅ | Decoder | 9.0 |
+| `FLASHINFER` | trtllm-gen† | fp16, bf16 | `auto`, `float16`, `bfloat16`, `fp8`, `fp8_e4m3`, `fp8_e5m2`, `nvfp4`, `nvfp4_4over6` | Any | 64, 128, 256, 512 | ✅ | ❌ | ✅ | Decoder | 10.x |
 | `FLASHINFER_TS` | | fp16, bf16 | `auto`, `float16`, `bfloat16`, `fp8`, `fp8_e4m3` | Any | Any | ❌ | ❌ | ❌ | Decoder | Any |
 | `FLASHMLA_MEGA_ATTN_DSV41` | | fp16, bf16 | `auto`, `fp8_ds_mla`, `fp8`, `nvfp4_ds_mla` | 128 | Any | ❌ | ❌ | ❌ | Decoder | 10.x |
 | `FLASHMLA_SPARSE_DSV4` | | fp16, bf16 | `auto` | Any | Any | ❌ | ❌ | ❌ | Decoder | Any |
@@ -175,6 +176,7 @@ Priority is **1 = highest** (tried first).
 | `FLEX_ATTENTION` | | fp16, bf16, fp32 | `auto`, `float16`, `bfloat16` | %16 | Any | ❌ | ✅ | ❌ | Decoder, Encoder Only | Any |
 | `HPC_ATTN` | | fp16, bf16 | `auto`, `bfloat16`, `fp8_e4m3` | 64 | 128 | ❌ | ❌ | ❌ | Decoder | Any |
 | `MINIMAX_M3_SPARSE` | | bf16, fp16 | `bfloat16`, `fp8`, `fp8_e4m3`, `fp8_e5m2` | 128 | 128 | ❌ | ❌ | ❌ | Decoder | Any |
+| `NEMOTRON_SHORTCUT_SDSA` | | bf16 | `auto`, `bfloat16`, `fp8`, `fp8_e4m3`, `nvfp4` | Any | Any | ❌ | ❌ | ✅ | Decoder | 10.x |
 | `ROCM_AITER_FA` | | fp16, bf16 | `auto`, `float16`, `bfloat16`, `fp8`, `fp8_e4m3`, `fp8_e5m2` | 16, 32 | 64, 128, 256 | ✅ | ❌ | ❌ | Decoder | N/A |
 | `ROCM_AITER_UNIFIED_ATTN` | | fp16, bf16 | `auto`, `float16`, `bfloat16`, `fp8`, `fp8_e4m3`, `fp8_e5m2` | %16 | Any | ✅ | ❌ | ❌ | All | N/A |
 | `ROCM_ATTN` | | fp16, bf16, fp32 | `auto`, `float16`, `bfloat16`, `fp8`, `fp8_e4m3`, `fp8_e5m2` | %16 | 32, 64, 80, 96, 128, 160, 192, 224, 256 | ❌ | ❌ | ❌ | Decoder, Encoder, Encoder Only | N/A |
@@ -182,7 +184,7 @@ Priority is **1 = highest** (tried first).
 | `ROCM_FLASHMLA_SPARSE_DSV41` | | fp16, bf16 | `fp8_e4m3` | 64, 128 | Any | ❌ | ❌ | ❌ | Decoder | N/A |
 | `ROCM_OCTAVE` | | fp16, bf16 | `octave_k3v4`, `octave_k3v3`, `octave_k3v3_compact` | %16 | Any | ❌ | ❌ | ❌ | Decoder | N/A |
 | `ROCM_RDNA_ATTN` | | fp16, bf16 | `auto`, `float16`, `bfloat16` | Any | 32, 64, 80, 96, 128, 160, 192, 224, 256, 512 | ❌ | ✅ | ❌ | Decoder | N/A |
-| `ROCM_SEGMENTED_ATTN` | | fp16, bf16 | `auto`, `float16`, `bfloat16`, `fp8`, `fp8_e4m3` | Any | 64, 128, 256 | ✅ | ❌ | ❌ | Decoder | N/A |
+| `ROCM_SEGMENTED_ATTN` | | fp16, bf16 | `auto`, `float16`, `bfloat16`, `fp8`, `fp8_e4m3` | Any | 64, 128, 256, 512 | ✅ | ❌ | ❌ | Decoder | N/A |
 | `STEP5_DSA` | | fp16, bf16 | `auto`, `bfloat16`, `fp8`, `fp8_e4m3` | Any | Any | ❌ | ❌ | ❌ | Decoder | Any |
 | `TRITON_ATTN` | | fp16, bf16, fp32 | `auto`, `float16`, `bfloat16`, `fp8`, `fp8_e4m3`, `fp8_e5m2`, `int4_per_token_head`, `int8_per_token_head`, `fp8_per_token_head` | %16 | Any | ✅ | ✅ | ❌ | All | Any |
 | `TRITON_ATTN_DIFFKV` | | fp16, bf16 | `auto`, `bfloat16`, `fp8`, `fp8_e4m3` | Any | Any | ❌ | ❌ | ❌ | Decoder | Any |
@@ -193,51 +195,6 @@ Priority is **1 = highest** (tried first).
 > **†** FlashInfer Native is the regular FlashInfer path. XQA is the SM90 decode path exposed through FlashInfer's TRTLLM decode API. trtllm-gen is used on SM100 and supports sinks. Disable XQA/trtllm-gen via `--attention-config.use_trtllm_attention=0`.
 >
 > **\*** Specify the FlashAttention version via `--attention-config.flash_attn_version=2`, `3`, or `4`. Default is FA4 on SM100+ (Blackwell), FA3 on SM90 (Hopper), FA2 otherwise.
-
-### b12x
-
-The b12x backend supports causal decoder attention on NVIDIA SM120 and SM121
-GPUs. b12x ships with FlashInfer (`flashinfer-python>=0.7.2`). Select it with:
-
-```bash
-sonar serve <model> --attention-backend b12x
-```
-
-### ROCM_AITER_FA GQA decode kernel
-
-On ROCm gfx950 (MI355X), `ROCM_AITER_FA` runs decode and speculative-decode verify
-with a dedicated FlyDSL kernel (full-attention and sliding-window layers) instead of
-AITER paged or unified attention when all of these hold:
-
-- FP8 KV cache (`--kv-cache-dtype fp8`) in the default (unshuffled) layout;
-- an attention layer with head size 64, 8 query heads per KV head, at most 16 KV
-  heads on each rank and no attention sinks, logit soft cap or ALiBi;
-- a decode batch in which every request has the same number of query tokens, 1 to 8
-  (plain decode, or 1 to 7 draft tokens; for full-attention layers, fewer than two
-  requests per compute unit).
-
-The kernel is enabled automatically and needs FlyDSL (`flydsl`, installed with
-recent `aiter`). It reads the KV cache in the backend's 16- or 32-token kernel
-blocks. Other layers and
-batches use the AITER kernels. Muse Spark (128 / 16 heads of 64) is one model with
-this shape. The entry point is `sonar/v1/attention/ops/rocm_gqa_verify.py`.
-
-### FlashInfer Cake
-
-`CAKE` is the `FLASHINFER` backend with its paged decode and prefill calls on
-FlashInfer's Cake FMHA kernels (`backend="cake"`) instead of trtllm-gen, on
-NVIDIA SM100 and SM103 GPUs. FlashInfer picks the Cake route for each call;
-shapes outside Cake's optimized routes run on its slow reference kernel.
-
-## MiniMax M3 Sparse Attention Backends
-
-Block-sparse GQA backend used by MiniMax M3 sparse ("lightning indexer")
-layers. It is wired in directly by the model and is not part of the
-automatic priority lists above. A lightning indexer scores KV blocks, the
-top-k blocks (plus fixed init/local blocks) are selected, and attention
-attends only to those blocks; index keys live in a separate side cache.
-
---8<-- "gen:table-minimax"
 
 ## MLA (Multi-head Latent Attention) Backends
 

@@ -103,12 +103,26 @@ and JSON-object mode. Set one primary constraint per request.
 
 Pass Lark grammar syntax directly when using the XGrammar backend.
 
+The `lm-format-enforcer` backend has been removed. Remove that backend
+override or select `auto`, `xgrammar`, or `guidance`. Validate migrated JSON
+schemas and regexes. Supported regex backends use Rust-style syntax rather
+than Python's `re`.
+
+When reasoning is outside the grammar, fallback boundary detection applies
+constraints after the first reasoning-end prefix. A later speculative token
+cannot reopen an unconstrained thinking block.
+
 ## Watermarking
 
 `--watermark-config` can enable `enforce` to override request-level watermark
 opt-outs. Enforcement is off by default. Watermark context uses generated
 tokens only, and the first `context_width` tokens use ordinary sampling.
 `top_k=1` cannot embed a watermark even with enforcement.
+
+Keep the watermark key out of command history with
+`--watermark-config '{"algorithm":"gumbel","key_file":"/secrets/watermark_key"}'`.
+The file contains a decimal integer and is read once at startup. Set either
+`key` or `key_file`, not both.
 
 ## Use the OpenAI response format
 

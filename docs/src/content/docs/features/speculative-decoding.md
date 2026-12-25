@@ -22,6 +22,7 @@ Sonar accepts these values in `speculative_config.method`.
 | `mtp` | Native multi-token prediction layers | Sometimes | Models that include MTP layers or have an assistant checkpoint |
 | `dspark` | Parallel block model with a Markov head | Usually | Low-latency block drafting with a trained DSpark checkpoint |
 | `dflash` | Parallel diffusion-style block model | Yes | Draft a complete token block in one model pass |
+| `dfly` | Checkpoint-native HY4 draft sharing target KV | Bundled | HY4 and HY4 Flash checkpoints with DFly weights |
 | `eagle`, `eagle3` | Autoregressive EAGLE head | Yes | General model-based speculation |
 | `draft_model` | Smaller causal language model | Yes | Target and draft models with compatible vocabularies |
 | `ngram` | CPU prompt lookup | No | Repetitive prompts, code, and structured text |
@@ -84,6 +85,11 @@ llm = LLM(
 
 `num_speculative_tokens` sets the maximum number of draft tokens per step. Some
 methods impose an additional limit from the draft checkpoint.
+
+MoE drafts inherit target EPLB by default. Set `draft_enable_eplb: false`
+to disable it for the draft, or configure
+`eplb_config.draft_num_redundant_experts` for independent draft padding.
+See [expert parallelism](/deployment/distributed/#expert-parallelism).
 
 ## MTP tutorial
 
@@ -162,6 +168,38 @@ The [vLLM MTP guide](https://docs.vllm.ai/en/latest/features/speculative_decodin
 describes the upstream serving interface. The
 [Speculators MTP guide](https://docs.vllm.ai/projects/speculators/en/latest/user_guide/algorithms/mtp/)
 explains training and checkpoint conversion.
+
+
+### Hierarchical draft heads
+
+Gemma 4 and Nemotron-H MTP can use trained hierarchical vocabulary routers
+bundled in their draft checkpoints. The router selects vocabulary clusters,
+which can reduce draft acceptance; the target still verifies against its full
+vocabulary. Checkpoint `use_ordered_embeddings`, `num_centroids`, and
+`centroid_intermediate_top_k` select the behavior without extra speculative
+flags. Nemotron-H requires TP1 and unquantized shared vocabulary weights.
+
+## DFly
+
+HY4 and HY4 Flash checkpoints with DFly metadata and weights can enable it with:
+
+```bash
+sonar serve tencent/Hy4-flash-FP8 --tensor-parallel-size 8 --dtype bfloat16 \
+  --speculative-config '{"method":"dfly","num_speculative_tokens":5}'
+```
+
+DFly requires Model Runner V2, NVIDIA or AMD gfx950, matching target/draft TP,
+and BF16 or `fp8_ds_mla` KV on both. PCP and DCP must be one. HY4 requires
+PP1; HY4 Flash allows supported PP layouts with all target layers read by
+the draft on the last stage. Shared embeddings and the head remain BF16.
+Supported draft layers are BF16 or block-128 FP8. HY4 Flash target layers
+are limited to supported block-FP8 or weight-only MXFP4 schemes.
+
+Greedy and probabilistic proposals are supported. NIXL and Mooncake P/D
+require matching speculative configurations. LoRA, microbatching, adaptive
+verification, other connectors, and separate draft attention backends are
+rejected. On ROCm set `SONAR_ROCM_USE_AITER=1` and
+`SONAR_ROCM_USE_AITER_TRITON_SPARSE_MLA=1`.
 
 ## DSpark tutorial
 
@@ -312,6 +350,15 @@ The
 explains its block prediction and anchor modes. Use the checkpoint model card
 as the source for its supported verifier, block size, and attention mode.
 
+DSpine checkpoints use `method: "dflash"` and select their model through
+checkpoint metadata. For `tencent/Qwen3.8-27B-DSpine-b16`, use 15 speculative
+tokens with the matching Qwen3.8-27B target. Draft TP must match target TP.
+
+DFlash/DFlash2 default to an anchor plus one masked query per draft token.
+Checkpoints with `sample_from_anchor: true` instead use the anchor query to
+predict the first draft. The layout is automatic. Draft sampling defaults to
+greedy; `draft_sample_method: "probabilistic"` enables probabilistic proposals.
+
 ## EAGLE and EAGLE-3
 
 EAGLE uses target hidden states and a trained draft head. EAGLE-3 can consume
@@ -328,6 +375,9 @@ sonar serve meta-llama/Meta-Llama-3.1-8B-Instruct \
 
 The target and draft checkpoints must be a trained pair. Similar model names do
 not establish compatibility.
+
+For a target bundling an EAGLE-3 draft, omit `model` and select its `subfolder`
+(default `eagle3`). `subfolder` cannot be combined with a separate `model`.
 
 ## Generic draft model
 
@@ -404,6 +454,21 @@ supports model-based proposers and suffix decoding. It requires full CUDA
 graphs and a backend that replays variable-length decode batches, such as
 `TRITON_ATTN` or FlashAttention 3.
 
+Batch-size-dependent `num_speculative_tokens_per_batch_size` is disabled for
+MoE models with DP because ranks must agree on collective shapes. Dense DP
+replicas can use independent schedules.
+
+### FLy verification
+
+FLy uses normalized top-k entropy in `[0,1]`, with
+`fly_entropy_threshold: 0.3` and `fly_entropy_top_k: 3` by default.
+It requires at least two draft tokens and a `fly_window_size` smaller than
+the draft depth. A top-k of one gives zero entropy.
+With Model Runner V2, `rejection_sample_method: "synthetic"` plus
+`fly_window_size` measures FLy's entropy overhead without deferring rejections
+or changing synthetic acceptance. FLy changes acceptance behavior; evaluate
+output quality separately from the standard verification baseline.
+
 ## Measure the result
 
 Do not compare only output tokens per second. Record these values with
@@ -443,6 +508,17 @@ Calculate mean acceptance length, including the target bonus token, with:
 Increase the draft length only while later positions have useful acceptance.
 Test the expected sampling parameters because temperature and prompt type can
 change acceptance.
+
+Per-request `num_draft_tokens` includes all proposals, even grammar-invalid
+or adaptively skipped ones. `num_verified_draft_tokens` counts drafts the
+target actually evaluated, excluding bonus tokens. Always expect
+`drafted >= verified >= accepted`. Detailed metrics add `per_step_verified`.
+The aggregate verified counter is `sonar:spec_decode_num_verified_tokens_total`.
+
+Hidden-state extraction supports chunked prefill. Its connector must preserve
+the token/layer layout expected by the training pipeline; use the current
+repository extraction example rather than assuming one prompt arrives as a
+single chunk.
 
 ## Troubleshoot
 
