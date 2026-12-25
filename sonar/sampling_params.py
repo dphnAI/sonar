@@ -968,6 +968,7 @@ class SamplingParams(
                     assert self.stop_token_ids is not None
                     eos_ids.update(self.stop_token_ids)
                     self.stop_token_ids = list(eos_ids)
+                    self._stop_token_ids_set = frozenset(eos_ids)
 
     def update_from_tokenizer(self, tokenizer: TokenizerLike) -> None:
         if self.dry_sequence_breakers and not self.dry_sequence_breaker_ids:

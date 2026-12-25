@@ -2606,6 +2606,21 @@ def test_stop_via_update_from_output():
     assert list(requests[0].output_token_ids) == [EOS_TOKEN_ID, 10, 11]
 
 
+@pytest.mark.parametrize("ignore_eos", [False, True])
+def test_generation_config_secondary_eos_and_explicit_stop(ignore_eos):
+    from sonar.v1.core.sched.utils import check_stop
+
+    params = SamplingParams(ignore_eos=ignore_eos, stop_token_ids=[42])
+    params.update_from_generation_config({"eos_token_id": [1, 2]}, eos_token_id=1)
+    request = Request(request_id="0", prompt_token_ids=[0], sampling_params=params, pooling_params=None)
+    request.append_output_token_ids(2)
+    if ignore_eos:
+        assert not check_stop(request, max_model_len=100)
+        request.append_output_token_ids(42)
+    assert check_stop(request, max_model_len=100)
+    assert request.stop_reason == (42 if ignore_eos else 2)
+
+
 def test_check_stop_min_tokens():
     """Test that sampled stop tokens still finish under min_tokens."""
     from sonar.v1.core.sched.utils import check_stop
