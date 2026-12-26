@@ -43,6 +43,7 @@ from sonar.v1.metrics.prometheus import setup_multiprocess_prometheus
 from sonar.v1.utils import (
     APIServerProcessManager,
     RustFrontendProcessManager,
+    cleanup_on_startup_failure,
     wait_for_completion_or_failure,
 )
 
@@ -393,9 +394,16 @@ def run_multi_api_server(args: argparse.Namespace):
     zmq_listeners = bind_engine_zmq_listeners(sonar_config, num_api_servers)
     addresses = zmq_listeners.addresses
 
-    with launch_core_engines(sonar_config, executor_class, collect_stats, addresses) as engine_launch:
+    with (
+        cleanup_on_startup_failure() as cleanup,
+        launch_core_engines(sonar_config, executor_class, collect_stats, addresses) as engine_launch,
+    ):
         local_engine_manager = engine_launch.engine_manager
         coordinator = engine_launch.coordinator
+        if coordinator is not None:
+            cleanup.callback(coordinator.shutdown)
+        if local_engine_manager is not None:
+            cleanup.callback(local_engine_manager.shutdown)
         addresses = engine_launch.addresses
         stats_update_address = coordinator.get_stats_publish_address() if coordinator else None
 
@@ -434,6 +442,7 @@ def run_multi_api_server(args: argparse.Namespace):
                 tensor_queue=engine_launch.tensor_queue,
             )
 
+        cleanup.callback(api_server_manager.shutdown)
         # Set frontend processes to watch during engine startup.
         # If any of these processes exit before the engines are up, the engine startup
         # will be aborted with an error.

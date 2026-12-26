@@ -17,6 +17,7 @@ from sonar.v1.executor.abstract import Executor
 from sonar.v1.executor.sonar_net_devices import set_worker_net_device
 from sonar.v1.outputs import AsyncModelRunnerOutput, DraftTokenIds, ModelRunnerOutput
 from sonar.v1.serial_utils import run_method
+from sonar.v1.utils import cleanup_on_startup_failure
 from sonar.v1.worker.worker_base import WorkerWrapperBase
 
 
@@ -57,13 +58,15 @@ class UniProcExecutor(Executor):
         set_worker_net_device(local_rank, self.sonar_config)
 
         self.driver_worker.init_worker(all_kwargs=[kwargs])
-        self.driver_worker.init_device()
+        with cleanup_on_startup_failure() as cleanup:
+            cleanup.callback(self.shutdown)
+            self.driver_worker.init_device()
 
-        if envs.SONAR_ELASTIC_EP_SCALE_UP_LAUNCH:
-            self.driver_worker.elastic_ep_execute("load_model")
-        else:
-            self.driver_worker.load_model()
-        current_platform.update_block_size_for_backend(self.sonar_config)
+            if envs.SONAR_ELASTIC_EP_SCALE_UP_LAUNCH:
+                self.driver_worker.elastic_ep_execute("load_model")
+            else:
+                self.driver_worker.load_model()
+            current_platform.update_block_size_for_backend(self.sonar_config)
 
     def _distributed_args(self) -> tuple[str, int, int]:
         """Return (distributed_init_method, rank, local_rank)."""

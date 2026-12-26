@@ -47,8 +47,13 @@ def verify_and_update_config(sonar_config: "SonarConfig") -> None:
     if attention_config.backend not in (None, backend):
         raise ValueError("Native SM120 DeepSeek-V4.1 requires the B12X_DSV41 attention backend.")
     attention_config.backend = backend
-    if not sonar_config.cache_config.user_specified_block_size:
-        sonar_config.cache_config.block_size = 256
+    cache_config = sonar_config.cache_config
+    if not cache_config.user_specified_block_size:
+        cache_config.block_size = 256
+    # B12x primers snapshot pages beyond the initial physical mapping.
+    if cache_config.enable_extensible_kv_cache:
+        raise ValueError("Native SM120 DeepSeek-V4.1 does not support the extensible KV cache.")
+    cache_config.enable_extensible_kv_cache = False
     compilation_config = sonar_config.compilation_config
     if is_runtime_default(compilation_config.mode):
         compilation_config.mode = CompilationMode.NONE

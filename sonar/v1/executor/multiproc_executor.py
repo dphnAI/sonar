@@ -972,19 +972,24 @@ class WorkerProc:
         ).start()
 
     @staticmethod
+    def _triton_cache_dir(rank: int, dp_index: int) -> str:
+        # Worker ranks repeat across DP replicas. Keep replica zero's existing cache.
+        root = os.environ.get("TRITON_CACHE_DIR", os.path.expanduser("~/.triton/cache"))
+        name = f"worker-{rank}" if dp_index == 0 else f"worker-{rank}-dp{dp_index}"
+        return os.path.join(root, name)
+
+    @staticmethod
     def worker_main(*args, **kwargs):
         """Worker initialization and execution loops.
         This runs a background process"""
-        if logging_config := getattr(kwargs["sonar_config"], "logging_config", None):
+        sonar_config = kwargs["sonar_config"]
+        if logging_config := getattr(sonar_config, "logging_config", None):
             configure_logging(logging_config)
 
-        # Triton's cache writes are not atomic across processes. Give each
-        # local worker a stable subdirectory so simultaneous first-use JITs do
-        # not observe another worker's partially written metadata. Keeping the
-        # rank in the path preserves reuse across server restarts.
         rank = kwargs.get("rank", 0)
-        triton_cache_root = os.environ.get("TRITON_CACHE_DIR", os.path.expanduser("~/.triton/cache"))
-        os.environ["TRITON_CACHE_DIR"] = os.path.join(triton_cache_root, f"worker-{rank}")
+        os.environ["TRITON_CACHE_DIR"] = WorkerProc._triton_cache_dir(
+            rank, sonar_config.parallel_config.data_parallel_index
+        )
 
         # Signal handler used for graceful termination.
         # SystemExit exception is only raised once to allow this and worker
@@ -1006,7 +1011,6 @@ class WorkerProc:
 
         # Publish the logical-to-physical mapping early so topology helpers
         # work before init_device (needed by set_worker_net_device below).
-        sonar_config = kwargs["sonar_config"]
         assigned_physical_gpu_ids = sonar_config.parallel_config.assigned_physical_gpu_ids
         if assigned_physical_gpu_ids is not None:
             from sonar.platforms.interface import set_assigned_physical_gpu_ids
