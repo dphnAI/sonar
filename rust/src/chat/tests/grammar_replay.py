@@ -93,6 +93,12 @@ def replay(model: dict, grammar: dict, compiled: xgr.CompiledGrammar, generation
             )
     if not matcher.is_terminated():
         raise AssertionError("matcher not terminated after the stop token")
+    for text in generation.get("rejected", []):
+        matcher.reset()
+        ids = tokenizer.encode(text, add_special_tokens=False)
+        # A prefix may still be legal, but the matcher must not allow it to stop.
+        if all(matcher.accept_token(token_id) for token_id in ids) and matcher.accept_token(token_ids[-1]):
+            raise AssertionError(f"grammar accepted invalid completion {text!r}")
     return f"replayed {len(token_ids)} tokens from token zero"
 
 

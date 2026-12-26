@@ -1,0 +1,43 @@
+# auto (from_token_zero)
+sequence
+  optional tag `<|channel>thought\n` text excluding [`<|channel>`, `<channel|>`, `<|tool_call>`] `<channel|>`
+  triggered_tags [`<|tool_call>`] excluding [`<|channel>`, `<channel|>`]
+    tag `<|tool_call>call:get_weather` gemma({ location: string }) excluding [`<|channel>`, `<channel|>`, `<|tool_call>`, `<tool_call|>`] `<tool_call|>`
+    tag `<|tool_call>call:add` gemma({ items: string[], x: number, y: number }) excluding [`<|channel>`, `<channel|>`, `<|tool_call>`, `<tool_call|>`] `<tool_call|>`
+
+# required, required_schema (from_token_zero)
+sequence
+  optional tag `<|channel>thought\n` text excluding [`<|channel>`, `<channel|>`, `<|tool_call>`] `<channel|>`
+  tags_with_separator `` at_least_one
+    tag `<|tool_call>call:get_weather` gemma({ location: string }) excluding [`<|channel>`, `<channel|>`, `<|tool_call>`, `<tool_call|>`] `<tool_call|>`
+    tag `<|tool_call>call:add` gemma({ items: string[], x: number, y: number }) excluding [`<|channel>`, `<channel|>`, `<|tool_call>`, `<tool_call|>`] `<tool_call|>`
+
+# named (from_token_zero)
+sequence
+  optional tag `<|channel>thought\n` text excluding [`<|channel>`, `<channel|>`, `<|tool_call>`] `<channel|>`
+  tags_with_separator `` at_least_one stop_after_first
+    tag `<|tool_call>call:get_weather` gemma({ location: string }) excluding [`<|channel>`, `<channel|>`, `<|tool_call>`, `<tool_call|>`] `<tool_call|>`
+
+# auto_schema_calls (from_token_zero)
+sequence
+  optional tag `<|channel>thought\n` text excluding [`<|channel>`, `<channel|>`, `<|tool_call>`] `<channel|>`
+  or
+    tags_with_separator `` at_least_one
+      tag `<|tool_call>call:get_weather` gemma({ location: string }) excluding [`<|channel>`, `<channel|>`, `<|tool_call>`, `<tool_call|>`] `<tool_call|>`
+      tag `<|tool_call>call:add` gemma({ items: string[], x: number, y: number }) excluding [`<|channel>`, `<channel|>`, `<|tool_call>`, `<tool_call|>`] `<tool_call|>`
+    json({ answer: string })
+
+# auto_schema_single_call (from_token_zero)
+sequence
+  optional tag `<|channel>thought\n` text excluding [`<|channel>`, `<channel|>`, `<|tool_call>`] `<channel|>`
+  or
+    tags_with_separator `` at_least_one stop_after_first
+      tag `<|tool_call>call:get_weather` gemma({ location: string }) excluding [`<|channel>`, `<channel|>`, `<|tool_call>`, `<tool_call|>`] `<tool_call|>`
+      tag `<|tool_call>call:add` gemma({ items: string[], x: number, y: number }) excluding [`<|channel>`, `<channel|>`, `<|tool_call>`, `<tool_call|>`] `<tool_call|>`
+    json({ answer: string })
+
+# allowed_required_schema (from_token_zero)
+sequence
+  optional tag `<|channel>thought\n` text excluding [`<|channel>`, `<channel|>`, `<|tool_call>`] `<channel|>`
+  tags_with_separator `` at_least_one
+    tag `<|tool_call>call:get_weather` gemma({ ... }) excluding [`<|channel>`, `<channel|>`, `<|tool_call>`, `<tool_call|>`] `<tool_call|>`

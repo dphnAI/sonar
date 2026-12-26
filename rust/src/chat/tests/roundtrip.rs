@@ -173,6 +173,9 @@ enum ToolCallMixVariant {
     AutoSchemaSingleCall,
     /// `required` with a JSON schema, answered with tool calls only.
     RequiredSchema,
+    /// `allowed_tools` requiring `get_weather`, with the default non-strict
+    /// tool envelope and a separate answer schema.
+    AllowedRequiredSchema,
     /// `auto` with a JSON schema, answered with schema-valid content and then
     /// tool calls: the content is a preamble, which the schema governs.
     AutoSchemaContentThenCalls,
@@ -205,6 +208,10 @@ impl ToolCallMixVariant {
             | Self::AutoSchemaContentThenCalls
             | Self::AutoSchemaCommentaryCalls => ChatToolChoice::Auto,
             Self::Required | Self::RequiredSchema => ChatToolChoice::Required,
+            Self::AllowedRequiredSchema => ChatToolChoice::AllowedTools {
+                mode: sonar_chat::AllowedToolsMode::Required,
+                names: vec!["get_weather".to_string()],
+            },
             Self::Named => ChatToolChoice::Function {
                 name: "get_weather".to_string(),
             },
@@ -235,7 +242,7 @@ impl ToolCallMixVariant {
         match self {
             Self::Auto => (Some((CONTENT, None)), 2),
             Self::Required | Self::AutoSchemaCalls | Self::RequiredSchema => (None, 2),
-            Self::Named | Self::AutoSchemaSingleCall => (None, 1),
+            Self::Named | Self::AutoSchemaSingleCall | Self::AllowedRequiredSchema => (None, 1),
             Self::NoneSchema | Self::AutoSchemaContent => (Some((SCHEMA_CONTENT, None)), 0),
             Self::AutoSchemaContentThenCalls => (Some((SCHEMA_CONTENT, None)), 2),
             Self::AutoSchemaCommentaryCalls => (Some((CONTENT, Some(Phase::Commentary))), 2),
@@ -424,10 +431,13 @@ impl RoundtripCase {
             thinking_behavior: ThinkingBehavior::Always { value: true },
             json_style: JsonStyle::Spaced,
             sort_json_keys: true,
-            // The Gemma 4 parser builds no tool grammar, so `auto` with a
-            // schema is refused, and a final turn without tool calls does not
-            // render back to its completion (no `<|tool_response>` suffix).
-            with_schema: &[],
+            // Only turns with calls render back with the `<|tool_response>` suffix.
+            with_schema: &[
+                ToolCallMixVariant::AutoSchemaCalls,
+                ToolCallMixVariant::AutoSchemaSingleCall,
+                ToolCallMixVariant::RequiredSchema,
+                ToolCallMixVariant::AllowedRequiredSchema,
+            ],
         }
     }
 
@@ -440,6 +450,7 @@ impl RoundtripCase {
             revision: Some("ee0ef6023621cff504d758262d4e04895a5af4a2"),
             tool_call_parser: ParserSelection::Explicit("hf".to_string()),
             reasoning_parser: ParserSelection::Explicit("hf".to_string()),
+            with_schema: &[],
             ..Self::gemma4()
         }
     }
@@ -1301,9 +1312,12 @@ async fn parse_completion(
     let mut processor = backends.chat_backend.new_chat_output_processor(
         &mut request,
         NewChatOutputProcessorOptions {
-            // Pin every tool schema so that builder-backed parsers build an
-            // output grammar for replay. The strict level does not affect parsing.
-            tool_strict_level: Some(ToolStrictLevel::Parameter),
+            // Pin schemas except for the allowed-tools fixture, which exercises
+            // the default non-strict argument envelope.
+            tool_strict_level: match base_request.tool_choice() {
+                ChatToolChoice::AllowedTools { .. } => None,
+                _ => Some(ToolStrictLevel::Parameter),
+            },
         },
     )?;
     processor.initialize(&prompt_token_ids)?;
@@ -1578,6 +1592,9 @@ struct GrammarReplayGeneration {
     completion: String,
     /// Generated token IDs presented to the matcher, ending with a stop token.
     generation_token_ids: Vec<u32>,
+    /// Counterexamples that must not be accepted as complete generations.
+    #[serde(skip_serializing_if = "<[&str]>::is_empty")]
+    rejected: &'static [&'static str],
 }
 
 /// Directory of checked-in grammar replay files.
@@ -1594,7 +1611,12 @@ fn check_grammar_replay_file(
     results: Vec<(ToolCallMixVariant, RoundtripResult)>,
 ) -> Result<()> {
     let model_name = case.model_id.rsplit_once('/').map_or(case.model_id, |(_, name)| name);
-    let path = grammar_replay_dir().join(format!("{model_name}.jsonl"));
+    // The same Gemma checkpoint also runs through its HF response template.
+    let suffix = match &case.tool_call_parser {
+        ParserSelection::Explicit(parser) if parser == "hf" => "-hf",
+        _ => "",
+    };
+    let path = grammar_replay_dir().join(format!("{model_name}{suffix}.jsonl"));
     let outline_path = path.with_extension("txt");
     let results = results
         .into_iter()
@@ -1655,9 +1677,38 @@ fn check_grammar_replay_file(
             ),
             _ => (completion, generation_token_ids),
         };
+        let rejected: &[&str] = match (case.model_id, variant) {
+            ("google/gemma-4-E4B-it", ToolCallMixVariant::Required) => &[
+                "",
+                "No call.",
+                "<|channel>thought\nDone.<channel|>",
+                "<|tool_call>call:add{items:[],x:1,x:2}<tool_call|>",
+                "<|tool_call>call:add{items:[],x:1}<tool_call|>",
+            ],
+            ("google/gemma-4-E4B-it", ToolCallMixVariant::Named) => &[
+                "<|tool_call>call:add{items:[],x:1,y:2}<tool_call|>",
+                "<|tool_call>call:get_weather{}<tool_call|>",
+            ],
+            ("google/gemma-4-E4B-it", ToolCallMixVariant::AllowedRequiredSchema) => &[
+                SCHEMA_CONTENT,
+                "<|tool_call>call:add{}<tool_call|>",
+                "<|tool_call>call:get_weathertrue<tool_call|>",
+                "<|tool_call>call:get_weather[]<tool_call|>",
+                "<|tool_call>call:get_weather{}<tool_call|>not JSON",
+            ],
+            ("google/gemma-4-E4B-it", ToolCallMixVariant::AutoSchemaCalls) => &[
+                "not JSON",
+                "<|tool_call>call:add{items:[],x:1,y:2}<tool_call|>not JSON",
+            ],
+            ("google/gemma-4-E4B-it", ToolCallMixVariant::AutoSchemaSingleCall) => &[
+                "<|tool_call>call:add{items:[],x:1,y:2}<tool_call|><|tool_call>call:add{items:[],x:1,y:2}<tool_call|>",
+            ],
+            _ => &[],
+        };
         let generation = GrammarReplayGeneration {
             completion,
             generation_token_ids,
+            rejected,
         };
         match grammars.iter_mut().find(|case| case.grammar == grammar) {
             Some(case) => {
