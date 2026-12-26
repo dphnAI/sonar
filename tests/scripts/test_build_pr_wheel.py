@@ -10,8 +10,9 @@ from pathlib import Path
 import pytest
 
 
+@pytest.mark.parametrize("architecture", ["x86_64", "aarch64"])
 @pytest.mark.parametrize(("backend", "local"), [("cuda", "cu132"), ("cu130", "cu130")])
-def test_cuda_pr_wheel(tmp_path: Path, backend: str, local: str) -> None:
+def test_cuda_pr_wheel(tmp_path: Path, backend: str, local: str, architecture: str) -> None:
     root = Path(__file__).resolve().parents[2]
     (tmp_path / ".github").symlink_to(root / ".github", target_is_directory=True)
 
@@ -30,7 +31,8 @@ def test_cuda_pr_wheel(tmp_path: Path, backend: str, local: str) -> None:
         f"#!{sys.executable}\n"
         "import os, zipfile\n"
         "version = os.environ['SONAR_VERSION_OVERRIDE']\n"
-        "with zipfile.ZipFile(f'wheels/main/sonar-{version}-cp311-abi3-linux_x86_64.whl', 'w') as wheel:\n"
+        "arch = os.environ['PLATFORM_ARCHITECTURE']\n"
+        "with zipfile.ZipFile(f'wheels/main/sonar-{version}-cp311-abi3-linux_{arch}.whl', 'w') as wheel:\n"
         "    wheel.writestr(f'sonar-{version}.dist-info/METADATA', f'Version: {version}\\n')\n"
     )
     build.chmod(0o755)
@@ -59,12 +61,12 @@ esac
             "PR_WHEEL_NUMBER": "42",
             "PLATFORM_BACKEND": backend,
             "PLATFORM_VERSION_LOCAL": local,
-            "PLATFORM_ARCHITECTURE": "x86_64",
-            "PLATFORM_BUILD_SCRIPT": str(build) if backend == "cu130" else "",
+            "PLATFORM_ARCHITECTURE": architecture,
+            "PLATFORM_BUILD_SCRIPT": str(build) if backend == "cu130" or architecture == "aarch64" else "",
         },
         check=True,
     )
-    platform = f"42/{backend}/x86_64"
+    platform = f"42/{backend}/{architecture}"
     remote = f"b2:test/pull-requests/{platform}"
     assert (tmp_path / "purged").read_text() == remote
     (uploaded,) = (tmp_path / remote / "wheels").glob("*.whl")

@@ -14,7 +14,7 @@ import pytest
 @pytest.mark.parametrize("channel", ["release", "nightly"])
 @pytest.mark.parametrize(
     ("backend", "architecture"),
-    [(backend, arch) for backend in ("cuda", "cpu", "metal") for arch in ("x86_64", "aarch64")] + [("cu130", "x86_64")],
+    [(backend, arch) for backend in ("cuda", "cu130", "cpu", "metal") for arch in ("x86_64", "aarch64")],
 )
 def test_publish_platform_wheels_filters_distribution(
     tmp_path: Path, channel: str, backend: str, architecture: str
@@ -124,17 +124,16 @@ def test_preserve_cuda_indexes(tmp_path: Path) -> None:
         },
         check=True,
     )
-    for platform in ("cuda/x86_64", "cu130/x86_64", "cuda/aarch64"):
+    for platform in ("cuda/x86_64", "cu130/x86_64", "cuda/aarch64", "cu130/aarch64"):
         for channel in ("release", "nightly"):
             index = public / "whl" / channel / platform
             url = f"https://storage.test/{channel}/{platform}/index.html"
             assert (index / "index.html").read_text() == url
             assert (index / "simple/sonar/index.html").read_text() == url
         assert (public / "nightly" / platform / "index.html").read_text() == f"https://site.test/nightly/{platform}/"
-    assert not list(public.glob("whl/*/cu130/aarch64"))
 
 
-@pytest.mark.parametrize("backend", ["cuda", "cpu", "rocm"])
+@pytest.mark.parametrize("backend", ["cuda", "cu130", "cpu", "rocm"])
 def test_reconciled_commit_index_uses_pinned_generator(tmp_path: Path, backend: str) -> None:
     root = Path(__file__).resolve().parents[2]
     source = (root / ".github/scripts/reconcile_platform_wheels.sh").read_text()
@@ -175,6 +174,7 @@ def test_reconciled_commit_index_uses_pinned_generator(tmp_path: Path, backend: 
     )
     document = document_path.read_text()
     assert ("--torch-backend cu132" in document) == (backend == "cuda")
+    assert ("--torch-backend cu130" in document) == (backend == "cu130")
     assert f"/{backend}/aarch64/commits/abc123" in document
     assert "#sha256=deadbeef" in document
 

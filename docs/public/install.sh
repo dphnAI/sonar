@@ -39,8 +39,8 @@ Options:
   --channel release|nightly   Select the release channel.
   --backend auto|cuda|cu130|rocm|xpu|metal|cpu
                               auto and cuda select CUDA 13.2 when supported,
-                              or 13.0 for Linux x86_64 drivers with API 13.0/13.1.
-                              cu130 forces CUDA 13.0 on Linux x86_64.
+                              or 13.0 for drivers with API 13.0/13.1.
+                              cu130 forces CUDA 13.0 on Linux x86_64 and ARM64.
   --venv PATH                 Use or create this virtual environment.
   --python VERSION            Python version for a new environment (default: 3.13).
   --dry-run                   Print commands without changing the system.
@@ -207,7 +207,7 @@ if [ "$backend" = auto ]; then
 fi
 
 case "$backend:$os:$architecture" in
-    cuda:Linux:x86_64 | cuda:Linux:aarch64 | cu130:Linux:x86_64) ;;
+    cuda:Linux:x86_64 | cuda:Linux:aarch64 | cu130:Linux:x86_64 | cu130:Linux:aarch64) ;;
     rocm:Linux:x86_64 | xpu:Linux:x86_64) ;;
     cpu:Linux:x86_64 | cpu:Linux:aarch64 | metal:Darwin:aarch64) ;;
     *)
@@ -284,9 +284,9 @@ check_cuda() {
             ;;
     esac
     # nvidia-smi may report a different API from the libcuda Sonar will load.
-    minimum_api=13020
-    if [ "$architecture" = x86_64 ] && [ -z "$compat_path" ]; then
-        minimum_api=13000
+    minimum_api=13000
+    if [ -n "$compat_path" ]; then
+        minimum_api=13020
     fi
     driver_api=$(check_cuda_driver "$minimum_api") ||
         die "Update the NVIDIA driver or explicitly configure supported CUDA compatibility libraries."

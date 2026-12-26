@@ -122,6 +122,8 @@ def _installer_dry_run(
         ("x86_64", "auto", "nightly"),
         ("x86_64", "cu130", "release"),
         ("amd64", "cu130", "nightly"),
+        ("aarch64", "cu130", "release"),
+        ("arm64", "cu130", "nightly"),
         ("aarch64", "cpu", "release"),
     ],
 )
@@ -161,8 +163,8 @@ def test_installer_selects_platform_index(
         ("x86_64", "Linux", "13.2", "11.0", "compute capability: 11.0"),
         ("aarch64", "Linux", "13.2", "8.7", "compute capability: 8.7"),
         ("aarch64", "Linux", "13.2", "11.0\n8.7", "compute capability: 8.7"),
-        ("aarch64", "Linux", "12.9", "11.0", "requires CUDA 13.2"),
-        ("aarch64", "Linux", "13.0", "11.0", "requires CUDA 13.2"),
+        ("aarch64", "Linux", "12.9", "11.0", "requires CUDA 13.0"),
+        ("aarch64", "Linux", "13.0", "8.7", "compute capability: 8.7"),
         ("aarch64", "Linux", "13.2", "", "Could not determine"),
         ("aarch64", "Darwin", "13.2", "11.0", "does not publish a cuda wheel"),
         ("ppc64le", "Linux", "13.2", "8.0", "does not publish wheels"),
@@ -187,7 +189,7 @@ def test_installer_validates_cuda_platform(
         TEST_COMPUTE_CAPS=compute_caps,
     )
     installer_environment.update(
-        LD_LIBRARY_PATH=str(cuda_driver), TEST_DRIVER_API="13000" if cuda_version in ("12.9", "13.0") else "13020"
+        LD_LIBRARY_PATH=str(cuda_driver), TEST_DRIVER_API={"12.9": "12090", "13.0": "13000"}.get(cuda_version, "13020")
     )
     result = _installer_dry_run(tmp_path, installer_environment, "cuda")
 
@@ -201,6 +203,7 @@ def test_installer_validates_cuda_platform(
     assert not (tmp_path / "venv").exists()
 
 
+@pytest.mark.parametrize("machine,capability", [("x86_64", "8.0"), ("aarch64", "11.0")])
 @pytest.mark.parametrize(
     "backend,smi,api,expected",
     [
@@ -212,18 +215,18 @@ def test_installer_validates_cuda_platform(
     ],
 )
 def test_installer_selects_loaded_cuda_api(
-    tmp_path: Path, installer_environment, cuda_driver: Path, backend, smi, api, expected
+    tmp_path: Path, installer_environment, cuda_driver: Path, backend, smi, api, expected, machine, capability
 ) -> None:
     installer_environment.update(
-        TEST_MACHINE="x86_64",
-        TEST_COMPUTE_CAPS="8.0",
+        TEST_MACHINE=machine,
+        TEST_COMPUTE_CAPS=capability,
         TEST_CUDA_VERSION=smi,
         LD_LIBRARY_PATH=str(cuda_driver),
         TEST_DRIVER_API=api,
     )
     result = _installer_dry_run(tmp_path, installer_environment, backend)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert f"/whl/release/{expected}/x86_64/simple" in result.stdout
+    assert f"/whl/release/{expected}/{machine}/simple" in result.stdout
     variant = "cu130" if expected == "cu130" else "cu132"
     assert f"https://download.pytorch.org/whl/{variant}" in result.stdout
 
@@ -264,18 +267,11 @@ def test_installer_skips_cuda_probe(tmp_path: Path, installer_environment, backe
     assert f"/whl/release/{expected}/x86_64/simple" in result.stdout
 
 
-def test_installer_has_no_arm_cu130_wheel(tmp_path: Path, installer_environment) -> None:
-    result = _installer_dry_run(tmp_path, installer_environment, "cu130", "release", "--skip-platform-checks")
-    assert result.returncode != 0
-    assert "does not publish a cu130 wheel" in result.stderr
-
-
 @pytest.mark.parametrize("explicit_path", [False, True])
 @pytest.mark.parametrize(
     "overrides,error",
     [
         ({}, None),
-        ({"TEST_DRIVER_API": "13000"}, "requires CUDA 13.2"),
         ({"TEST_DRIVER_STATUS": "999"}, "cuDriverGetVersion failed"),
         ({"TEST_INIT_STATUS": "803"}, "cuInit failed"),
         ({"TEST_DEVICE_COUNT": "0"}, "exposes no devices"),
@@ -387,8 +383,6 @@ def test_installer_pins_sonar_index(
     variant = {"cuda": "cu132", "cu130": "cu130"}.get(platform_backend)
     if variant:
         backend = platform_backend
-    if backend == "cu130":
-        architecture = "x86_64"
     if index_content == "missing-torch" and not variant:
         pytest.skip("CUDA-specific index failure")
     if backend == "cpu":
@@ -515,13 +509,6 @@ def test_installer_pins_sonar_index(
         )
         wrapper.chmod(0o755)
         env["PATH"] = f"{bin_dir}{os.pathsep}{env['PATH']}"
-        if backend == "cu130" and platform.machine() != "x86_64":
-            # All test wheels are pure Python. Simulate an x86 host on ARM runners.
-            uname = bin_dir / "uname"
-            uname.write_text('#!/bin/sh\nif [ "$1" = -m ]; then echo x86_64; else echo Linux; fi\n')
-            uname.chmod(0o755)
-            (tmp_path / "sitecustomize.py").write_text("import platform\nplatform.machine = lambda: 'x86_64'\n")
-            env["PYTHONPATH"] = str(tmp_path)
     venv = tmp_path / "venv"
     try:
         if preflight_status == 200:

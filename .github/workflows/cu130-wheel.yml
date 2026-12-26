@@ -1,8 +1,11 @@
-name: CUDA 13.0 wheel (x86_64)
+name: CUDA 13.0 wheel
 
 on:
   workflow_call:
     inputs:
+      architecture:
+        type: string
+        required: true
       release_tag:
         type: string
       target_sha:
@@ -20,17 +23,20 @@ permissions:
 
 jobs:
   build:
-    runs-on: [self-hosted, linux, x64, aphrodite-wheel-builder]
+    name: CUDA 13.0 wheel (${{ inputs.architecture }})
+    runs-on: [self-hosted, linux, x64, "${{ inputs.architecture == 'aarch64' && 'sonar-arm64-wheel-builder' || 'aphrodite-wheel-builder' }}"]
     concurrency:
       group: smokey-wheels
       queue: max
-    timeout-minutes: 720
+    timeout-minutes: ${{ inputs.architecture == 'aarch64' && 1440 || 720 }}
     env:
       DOCKER_HOST: tcp://127.0.0.1:23750
       MAX_JOBS: "64"
       NVCC_THREADS: "4"
       CUDA_VERSION: "13.0.3"
-      TORCH_CUDA_ARCH_LIST: "8.0 8.6 8.9 9.0 10.0 12.0+PTX"
+      PLATFORM_ARCHITECTURE: ${{ inputs.architecture }}
+      TORCH_CUDA_ARCH_LIST: "8.0 8.6 8.9 9.0 10.0 ${{ inputs.architecture == 'aarch64' && '11.0 ' || '' }}12.0+PTX"
+      PLATFORM_BUILD_SCRIPT: ${{ inputs.architecture == 'aarch64' && '.github/scripts/build_cuda_arm64_wheel.sh' || './docker/export_wheels.sh' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -38,7 +44,11 @@ jobs:
           fetch-depth: 0
 
       - uses: astral-sh/setup-uv@v7
-        if: inputs.release_tag != ''
+        if: inputs.release_tag != '' || inputs.architecture == 'aarch64'
+
+      - name: Start isolated ARM64 CUDA builder
+        if: inputs.architecture == 'aarch64'
+        run: .github/scripts/ensure_cuda_arm64_builder.sh
 
       - name: Build and verify release wheel
         if: inputs.release_tag != ''
@@ -46,10 +56,13 @@ jobs:
           RELEASE_TAG: ${{ inputs.release_tag }}
         run: |
           version="${RELEASE_TAG#v}+cu130"
-          SONAR_VERSION_OVERRIDE="$version" ./docker/export_wheels.sh
-          wheel=$(uv run --isolated --no-project --with auditwheel==6.6.0 \
-            python .github/scripts/detect_manylinux_tag.py wheels/main/*.whl)
-          python3 .github/scripts/verify_wheel_version.py "$wheel" "$version"
+          SONAR_VERSION_OVERRIDE="$version" "$PLATFORM_BUILD_SCRIPT" wheels/main
+          # The ARM64 driver already applies its manylinux tag.
+          if [[ "$PLATFORM_ARCHITECTURE" == x86_64 ]]; then
+            uv run --isolated --no-project --with auditwheel==6.6.0 \
+              python .github/scripts/detect_manylinux_tag.py wheels/main/*.whl
+          fi
+          python3 .github/scripts/verify_wheel_version.py wheels/main/*.whl "$version"
 
       - name: Install rclone
         if: inputs.release_tag == ''
@@ -69,20 +82,25 @@ jobs:
           B2_PUBLIC_BASE_URL: ${{ vars.B2_PUBLIC_BASE_URL }}
           PR_WHEEL_NUMBER: ${{ inputs.pr_number }}
           TARGET_COMMIT: ${{ inputs.target_sha }}
-          PLATFORM_BUILD_SCRIPT: ./docker/export_wheels.sh
           PLATFORM_BACKEND: cu130
-          PLATFORM_ARCHITECTURE: x86_64
           PLATFORM_VERSION_LOCAL: cu130
         run: |
           if [[ -n "$PR_WHEEL_NUMBER" ]]; then
             .github/scripts/build_pr_wheel.sh wheels/main page-index
           else
+            if [[ "$PLATFORM_ARCHITECTURE" == aarch64 ]]; then
+              # Reconciliation checks out older revisions between builds.
+              install -m 0755 "$PLATFORM_BUILD_SCRIPT" "$RUNNER_TEMP/build_cuda_arm64_wheel.sh"
+              PLATFORM_BUILD_SCRIPT="$RUNNER_TEMP/build_cuda_arm64_wheel.sh"
+              export CUDA_ARM64_BUILD_DOCKERFILE="$RUNNER_TEMP/Dockerfile.cuda-arm64"
+              install -m 0644 docker/Dockerfile "$CUDA_ARM64_BUILD_DOCKERFILE"
+            fi
             .github/scripts/reconcile_platform_wheels.sh wheels/main page-index
           fi
 
       - uses: actions/upload-artifact@v4
         with:
-          name: ${{ inputs.release_tag && 'cu130-x86_64' || 'platform-index-cu130-x86_64' }}
+          name: ${{ inputs.release_tag && 'cu130' || 'platform-index-cu130' }}-${{ inputs.architecture }}
           path: ${{ inputs.release_tag && 'wheels/main/*.whl' || 'page-index' }}
           if-no-files-found: error
           retention-days: ${{ inputs.release_tag && 14 || 1 }}
@@ -91,5 +109,10 @@ jobs:
         if: always()
         run: |
           rm -f wheels/main/*.whl
-          docker buildx prune --builder default --force \
-            --filter type=regular --max-used-space 75gb
+          if [[ "$PLATFORM_ARCHITECTURE" == aarch64 ]]; then
+            docker buildx prune --builder sonar-cuda-arm64 --force \
+              --filter type=regular --max-used-space 150gb
+          else
+            docker buildx prune --builder default --force \
+              --filter type=regular --max-used-space 75gb
+          fi

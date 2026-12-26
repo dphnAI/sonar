@@ -72,10 +72,8 @@ uv pip install --upgrade sonar \
   --torch-backend cu132
 ```
 
-For CUDA 13.0 on Linux x86-64, replace `cuda/x86_64` with `cu130/x86_64`
-and use `--torch-backend cu130` in either command.
-
-On Linux ARM64, replace `cuda/x86_64` with `cuda/aarch64` in either index URL.
+On Linux ARM64, replace `x86_64` with `aarch64` in either index URL.
+For CUDA 13.0, replace `/cuda/` with `/cu130/` and use `--torch-backend cu130`.
 
 Use a fresh virtual environment when core dependencies change. Keep the old
 environment until the replacement passes validation.

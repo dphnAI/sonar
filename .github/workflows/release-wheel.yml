@@ -94,6 +94,7 @@ jobs:
     if: ${{ !cancelled() }}
     uses: ./.github/workflows/cu130-wheel.yml
     with:
+      architecture: x86_64
       release_tag: ${{ github.ref_name }}
 
   cuda-arm64-wheel:
@@ -146,7 +147,15 @@ jobs:
         if: ${{ always() }}
         run: |
           docker buildx prune --builder sonar-cuda-arm64 --force \
-            --filter type=regular --max-used-space 75gb
+            --filter type=regular --max-used-space 150gb
+
+  cu130-arm64-wheel:
+    needs: cuda-arm64-wheel
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/cu130-wheel.yml
+    with:
+      architecture: aarch64
+      release_tag: ${{ github.ref_name }}
 
   cpu-wheel:
     name: CPU wheel (${{ matrix.architecture }})
@@ -283,7 +292,7 @@ jobs:
   rocm-wheel:
     name: ROCm wheel (x86_64)
     concurrency: *smokey
-    needs: cuda-arm64-wheel
+    needs: cu130-arm64-wheel
     if: ${{ !cancelled() }}
     runs-on: [self-hosted, linux, x64, aphrodite-wheel-builder]
     timeout-minutes: 720
@@ -331,7 +340,7 @@ jobs:
 
   publish-platform-wheels:
     name: Publish platform wheels
-    needs: [cuda-wheel, cu130-wheel, cuda-arm64-wheel, cpu-wheel, metal-wheel, rocm-wheel]
+    needs: [cuda-wheel, cu130-wheel, cuda-arm64-wheel, cu130-arm64-wheel, cpu-wheel, metal-wheel, rocm-wheel]
     runs-on: ubuntu-24.04
     env:
       RCLONE_CONFIG_B2_TYPE: s3
@@ -387,6 +396,8 @@ jobs:
             platform-wheels/cu130-x86_64 release cu130 x86_64 page-index
           .github/scripts/publish_platform_wheels.sh \
             platform-wheels/cuda-aarch64 release cuda aarch64 page-index
+          .github/scripts/publish_platform_wheels.sh \
+            platform-wheels/cu130-aarch64 release cu130 aarch64 page-index
           .github/scripts/publish_platform_wheels.sh \
             platform-wheels/cpu-x86_64 release cpu x86_64 page-index
           .github/scripts/publish_platform_wheels.sh \

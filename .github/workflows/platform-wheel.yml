@@ -25,6 +25,7 @@ on:
           - cuda
           - cu130
           - cuda-arm64
+          - cu130-arm64
           - rocm
           - cpu
           - metal
@@ -247,9 +248,10 @@ jobs:
     if: ${{ !cancelled() && needs.authorize.outputs.build == 'true' && (inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'cuda' || inputs.platform == 'cu130') }}
     uses: ./.github/workflows/cu130-wheel.yml
     with:
+      architecture: x86_64
       target_sha: ${{ needs.authorize.outputs.target_sha }}
       pr_number: ${{ needs.authorize.outputs.pr_number }}
-    secrets:
+    secrets: &wheel-storage
       B2_S3_KEY_ID: ${{ secrets.B2_S3_KEY_ID }}
       B2_S3_APPLICATION_KEY: ${{ secrets.B2_S3_APPLICATION_KEY }}
 
@@ -336,7 +338,17 @@ jobs:
           # BuildKit counts Cargo, uv and ccache mounts against this limit even
           # when only regular layers are eligible for eviction.
           docker buildx prune --builder sonar-cuda-arm64 --force \
-            --filter type=regular --max-used-space 75gb
+            --filter type=regular --max-used-space 150gb
+
+  cu130-arm64-wheel:
+    needs: [authorize, cuda-arm64-wheel]
+    if: ${{ !cancelled() && needs.authorize.outputs.build == 'true' && (inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'cuda' || inputs.platform == 'cu130' || inputs.platform == 'cuda-arm64' || inputs.platform == 'cu130-arm64') }}
+    uses: ./.github/workflows/cu130-wheel.yml
+    with:
+      architecture: aarch64
+      target_sha: ${{ needs.authorize.outputs.target_sha }}
+      pr_number: ${{ needs.authorize.outputs.pr_number }}
+    secrets: *wheel-storage
 
   cpu-wheel:
     name: CPU nightly (${{ matrix.architecture }})
@@ -549,7 +561,7 @@ jobs:
   rocm-wheel:
     name: ROCm nightly (x86_64)
     concurrency: *smokey
-    needs: [authorize, cuda-arm64-wheel]
+    needs: [authorize, cu130-arm64-wheel]
     if: ${{ !cancelled() && needs.authorize.outputs.build == 'true' && (inputs.platform == '' || inputs.platform == 'all' || inputs.platform == 'rocm') }}
     runs-on: [self-hosted, linux, x64, aphrodite-wheel-builder]
     timeout-minutes: 720
@@ -630,7 +642,7 @@ jobs:
 
   build-pages:
     name: Build documentation with nightly indexes
-    needs: [authorize, cuda-wheel, cu130-wheel, cuda-arm64-wheel, cpu-wheel, metal-wheel, rocm-wheel]
+    needs: [authorize, cuda-wheel, cu130-wheel, cuda-arm64-wheel, cu130-arm64-wheel, cpu-wheel, metal-wheel, rocm-wheel]
     if: ${{ always() && !cancelled() && needs.authorize.outputs.temporary != 'true' }}
     runs-on: ubuntu-24.04
     outputs:
