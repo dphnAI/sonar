@@ -1926,7 +1926,6 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
   int constexpr kfitsPerRdc = 1;
   #endif
 
-  bool doRdc = true;  // Assuming (kfitsPerRdc * kFit < K) is always true
   uint32_t numCuWithFullK =
       ((M + (WvPrGrp * YTILE / GrpsShrB) - 1) / (WvPrGrp * YTILE / GrpsShrB));
   uint32_t Mmod = numCuWithFullK * (WvPrGrp * YTILE / GrpsShrB);
@@ -1948,32 +1947,8 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
   if (m >= Mmod) return;
 
   bool noreloada = false;
-  constexpr bool FAST_UNSAFE_RDC_INIT = false;
 
   #ifdef WVSPLITKRC_1KPASS
-  // Early glbl init, B[] loading, if 1KPASS
-  if constexpr (FAST_UNSAFE_RDC_INIT) {
-    if (m + (threadIdx.x % 16) < M)
-      if (doRdc)
-        if (k_str == 0) {
-          int mindx = m + (threadIdx.x % 16);
-          int nindx_ = (0 + (threadIdx.x / 16) * 4) + 0 * NTILE +
-                       (N / GrpsShrB) * (threadIdx.y % GrpsShrB);
-          int adr_ = mindx + M * nindx_ / 4;
-          __scoped_atomic_store_n(&cntr[adr_], 0, __ATOMIC_RELAXED,
-                                  __MEMORY_SCOPE_DEVICE);
-          for (uint32_t nt = 0; nt < N / NTILE / GrpsShrB; nt++) {
-            for (uint32_t j = 0; j < 4; j++) {
-              int nindx = (j + (threadIdx.x / 16) * 4) + nt * NTILE +
-                          (N / GrpsShrB) * (threadIdx.y % GrpsShrB);
-              int adr = mindx + M * nindx;
-              __scoped_atomic_store_n(&glbl[adr], 0, __ATOMIC_RELAXED,
-                                      __MEMORY_SCOPE_DEVICE);
-            }
-          }
-        }
-  }
-
     // Load first B[] chunk
     #pragma unroll
   for (uint32_t k2 = 0; k2 < UNRL; k2++) {
@@ -1991,31 +1966,6 @@ __global__ void __launch_bounds__(WvPrGrp* THRDS)
   {
   #else
   while (m < Mmod) {
-  #endif
-
-  #ifndef WVSPLITKRC_1KPASS
-    if constexpr (FAST_UNSAFE_RDC_INIT) {
-      if (m + (threadIdx.x % 16) < M)
-        if (doRdc)
-          if (k_str == 0) {
-            int mindx = m + (threadIdx.x % 16);
-            int nindx_ = (0 + (threadIdx.x / 16) * 4) + 0 * NTILE +
-                         (N / GrpsShrB) * (threadIdx.y % GrpsShrB);
-            int adr_ = mindx + M * nindx_ / 4;
-            __scoped_atomic_store_n(&cntr[adr_], 0, __ATOMIC_RELAXED,
-                                    __MEMORY_SCOPE_DEVICE);
-            for (uint32_t nt = 0; nt < N / NTILE / GrpsShrB; nt++) {
-              for (uint32_t j = 0; j < 4; j++) {
-                int nindx = (j + (threadIdx.x / 16) * 4) + nt * NTILE +
-                            (N / GrpsShrB) * (threadIdx.y % GrpsShrB);
-                int adr = mindx + M * nindx;
-                __scoped_atomic_store_n(&glbl[adr], 0, __ATOMIC_RELAXED,
-                                        __MEMORY_SCOPE_DEVICE);
-              }
-            }
-          }
-    }
-
   #endif
 
   #ifndef WVSPLITKRC_1KPASS
