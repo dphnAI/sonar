@@ -41,6 +41,7 @@ encode_path() {
 }
 
 build_with_current_rust_helper() (
+  set -e
   local version="$2"
   local helper backup_dir
   local -a helpers=(tools/build_rust.py tools/use_existing_torch.py)
@@ -212,7 +213,7 @@ fi
 
 echo "Target main commit: ${target_commit}"
 echo "Platform: ${PLATFORM_BACKEND}/${PLATFORM_ARCHITECTURE}"
-echo "Last contiguous build: ${last_built:-none}"
+echo "Last reconciled commit: ${last_built:-none}"
 echo "Commits requiring reconciliation: ${#commits[@]}"
 
 # macOS bash 3.2 treats "${empty[@]}" as unbound under set -u.
@@ -221,6 +222,12 @@ for commit in ${commits[@]+"${commits[@]}"}; do
   if ! git show "${commit}:pyproject.toml" | grep -E '^name *= *"sonar"$' >/dev/null; then
     echo "Skipping pre-Sonar commit ${commit}"
     printf '%s\n' "$commit" | "$rclone" rcat "$state_remote"
+    continue
+  fi
+  # The sync revision fails HIP compilation in skinny_gemms.cuh (fixed in #1829).
+  if [[ "$PLATFORM_BACKEND" == rocm && "$commit" != "$target_commit" &&
+        "$commit" == b81111a1e50f5e93a4cda5eb5626afc6ec4fcdc6 ]]; then
+    echo "::warning::Skipping known broken ROCm build for ${commit} (#1829)"
     continue
   fi
   restore_tracked_build_changes
@@ -239,7 +246,18 @@ for commit in ${commits[@]+"${commits[@]}"}; do
     version="${major}.${minor}.$((patch + 1)).dev${timestamp}+${PLATFORM_VERSION_LOCAL}.g${short_commit}"
     echo "Building ${version} from ${commit}"
 
+    # Calling the subshell in an if/|| would disable errexit inside it, too.
+    set +e
     build_with_current_rust_helper "$commit" "$version"
+    status=$?
+    set -e
+    if (( status != 0 )); then
+      if [[ "$commit" == "$target_commit" ]] || (( status >= 126 )); then
+        exit "$status"
+      fi
+      echo "::warning::Skipping failed historical ${PLATFORM_BACKEND}/${PLATFORM_ARCHITECTURE} build for ${commit} (exit ${status})"
+      continue
+    fi
     wheel="$(find "$output_dir" -maxdepth 1 -type f -name '*.whl' -print -quit)"
     if [[ -z "$wheel" ]]; then
       echo "::error::The build did not export a wheel for ${commit}"
@@ -312,7 +330,7 @@ python3 "${publication_tools}/generate_nightly_index.py" \
   --entry-file "$entries" \
   --commit "$target_commit" \
   --title "Sonar nightly ${PLATFORM_BACKEND} wheels" \
-  --description "Precompiled ${PLATFORM_BACKEND} wheels for ${PLATFORM_ARCHITECTURE} from every commit on main." \
+  --description "Precompiled ${PLATFORM_BACKEND} wheels for ${PLATFORM_ARCHITECTURE} from main." \
   --install-command "$install_command" \
   --output "${index_dir}/index.html"
 cp "${index_dir}/index.html" "${package_dir}/index.html"

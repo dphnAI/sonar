@@ -26,6 +26,7 @@ encode_path() {
 }
 
 build_with_current_rust_helper() (
+  set -e
   local commit="$1"
   local version="$2"
   # Packaging fixes must also apply to commits awaiting their first wheel.
@@ -146,7 +147,7 @@ else
 fi
 
 echo "Target main commit: ${target_commit}"
-echo "Last contiguous build: ${last_built:-none}"
+echo "Last reconciled commit: ${last_built:-none}"
 echo "Commits requiring reconciliation: ${#commits[@]}"
 
 for commit in "${commits[@]}"; do
@@ -171,7 +172,18 @@ for commit in "${commits[@]}"; do
     version="${major}.${minor}.$((patch + 1)).dev${timestamp}+cu132.g${short_commit}"
     echo "Building ${version} from ${commit}"
 
+    # Calling the subshell in an if/|| would disable errexit inside it, too.
+    set +e
     build_with_current_rust_helper "$commit" "$version"
+    status=$?
+    set -e
+    if (( status != 0 )); then
+      if [[ "$commit" == "$target_commit" ]] || (( status >= 126 )); then
+        exit "$status"
+      fi
+      echo "::warning::Skipping failed historical CUDA/x86_64 build for ${commit} (exit ${status})"
+      continue
+    fi
     wheel="$(find wheels/main -maxdepth 1 -type f -name '*.whl' -print -quit)"
     if [[ -z "$wheel" ]]; then
       echo "::error::The build did not export a wheel for ${commit}"
@@ -244,7 +256,7 @@ python3 .github/scripts/generate_nightly_index.py \
   --entry-file "$entries" \
   --commit "$target_commit" \
   --title "Sonar nightly CUDA wheels" \
-  --description "Precompiled CUDA 13.2 wheels for x86_64 from every commit on main." \
+  --description "Precompiled CUDA 13.2 wheels for x86_64 from main." \
   --install-command \
   "uv pip install sonar --extra-index-url https://sonar.dphn.ai/whl/nightly/cuda/x86_64/simple --index-strategy first-index --torch-backend cu132" \
   --output "${index_dir}/index.html"
