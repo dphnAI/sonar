@@ -2,6 +2,11 @@
 #ifdef USE_ROCM
   #include <hip/hip_runtime.h>
   #include <hip/hip_runtime_api.h>
+#else
+// Read the compiler version baked into this extension, not the loaded runtime.
+int64_t get_cuda_build_version() {
+  return __CUDACC_VER_MAJOR__ * 1000 + __CUDACC_VER_MINOR__ * 10;
+}
 #endif
 
 int64_t get_device_attribute(int64_t attribute, int64_t device_id) {

@@ -1137,6 +1137,9 @@ STABLE_TORCH_LIBRARY_IMPL(_C, CPU, ops) {
 }
 
 STABLE_TORCH_LIBRARY_FRAGMENT(_C_cuda_utils, cuda_utils) {
+#ifndef USE_ROCM
+  cuda_utils.def("get_cuda_build_version() -> int");
+#endif
   cuda_utils.def("get_device_attribute(int attribute, int device_id) -> int");
   cuda_utils.def(
       "get_max_shared_memory_per_block_device_attribute(int device_id) -> int");
@@ -1144,6 +1147,9 @@ STABLE_TORCH_LIBRARY_FRAGMENT(_C_cuda_utils, cuda_utils) {
 
 STABLE_TORCH_LIBRARY_IMPL(_C_cuda_utils, CompositeExplicitAutograd,
                           cuda_utils) {
+#ifndef USE_ROCM
+  cuda_utils.impl("get_cuda_build_version", TORCH_BOX(&get_cuda_build_version));
+#endif
   cuda_utils.impl("get_device_attribute", TORCH_BOX(&get_device_attribute));
   cuda_utils.impl("get_max_shared_memory_per_block_device_attribute",
                   TORCH_BOX(&get_max_shared_memory_per_block_device_attribute));

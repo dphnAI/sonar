@@ -8,10 +8,37 @@ Kept free of other Sonar imports so that early importers such as
 """
 
 import importlib.metadata
+from typing import TYPE_CHECKING
 
 import torch
 from packaging import version
 from packaging.version import Version
+
+if TYPE_CHECKING:
+    from sonar.logger import _SonarLogger
+
+
+def warn_if_cuda_version_mismatch(logger: "_SonarLogger") -> None:
+    """Compare PyTorch with the loaded Sonar extension, without touching a device."""
+    # Older precompiled extensions may not report their build toolkit.
+    get_build_version = getattr(torch.ops._C_cuda_utils, "get_cuda_build_version", None)
+    parts = (torch.version.cuda or "").split(".")[:2]
+    if get_build_version is None or len(parts) != 2 or not all(part.isdecimal() for part in parts):
+        return
+
+    build = get_build_version()
+    major, minor = build // 1000, build % 1000 // 10
+    if (int(parts[0]), int(parts[1])) != (major, minor):
+        logger.warning_once(
+            "PyTorch was built for CUDA %s and Sonar for CUDA %d.%d. "
+            "Kernels may fail to load or run. Install PyTorch from the cu%d%d index or rebuild Sonar.",
+            ".".join(parts),
+            major,
+            minor,
+            major,
+            minor,
+            scope="process",
+        )
 
 
 # Helper function used in testing.

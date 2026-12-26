@@ -43,6 +43,7 @@ import sonar.envs as envs
 from sonar.logger import init_logger
 from sonar.utils.import_utils import import_pynvml
 from sonar.utils.platform_utils import cuda_get_device_properties
+from sonar.utils.torch_version import warn_if_cuda_version_mismatch
 from sonar.v1.attention.backends.registry import AttentionBackendEnum
 
 from .interface import DeviceCapability, Platform, PlatformEnum, in_wsl
@@ -325,6 +326,10 @@ class CudaPlatformBase(Platform):
     @classmethod
     def get_device_capability(cls, device_id: int = 0) -> DeviceCapability | None:
         raise NotImplementedError
+
+    @classmethod
+    def log_warnings(cls) -> None:
+        warn_if_cuda_version_mismatch(logger)
 
     @classmethod
     def get_cuda_runtime_major(cls) -> int:
@@ -1079,6 +1084,7 @@ class NvmlCudaPlatform(CudaPlatformBase):
     @classmethod
     @with_nvml_context
     def log_warnings(cls):
+        super().log_warnings()
         device_ids: int = pynvml.nvmlDeviceGetCount()
         if device_ids > 1:
             device_names = [cls._get_physical_device_name(i) for i in range(device_ids)]
