@@ -7,6 +7,7 @@ Pure functions: logits in, token IDs out.  No model runner state accessed.
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cache
 from typing import TYPE_CHECKING
 
 import mlx.core as mx
@@ -17,7 +18,7 @@ from sonar.metal.pytorch_backend.tensor_bridge import mlx_to_torch
 from sonar.sampling_params import SamplingParams
 from sonar.utils.torch_utils import make_ndarray_with_pad
 from sonar.v1.outputs import LogprobsTensors
-from sonar.v1.sample.logits_processor import LogitsProcessors
+from sonar.v1.sample.logits_processor import BUILTIN_LOGITS_PROCESSORS, LogitsProcessor, LogitsProcessors
 from sonar.v1.sample.logits_processor.interface import BatchUpdate
 from sonar.v1.sample.metadata import SamplingMetadata
 from sonar.v1.sample.sampler import Sampler
@@ -26,6 +27,26 @@ if TYPE_CHECKING:
     from sonar.metal.v1.model_runner import RequestState
 
 GREEDY_TEMPERATURE_EPS = 1e-5
+
+
+@cache
+def _native_covered_logitsproc_types() -> tuple[type[LogitsProcessor], ...]:
+    """Logits processors whose effect the native MLX paths already rule out.
+
+    The built-in processors only act on min_tokens, logit_bias and min_p, and
+    the phrase retry processor only on its reserved extra_args key; the native
+    gates check those request fields directly. Any other processor may change
+    any request's logits, so the batch must go through the torch sampler.
+    """
+    covered: list[type[LogitsProcessor]] = list(BUILTIN_LOGITS_PROCESSORS)
+    try:
+        from sonar.v1.phrase_guard.processor import PhraseRetryProcessor
+    except ImportError:
+        # Without the phrase matcher extension the processor cannot be configured.
+        pass
+    else:
+        covered.append(PhraseRetryProcessor)
+    return tuple(covered)
 
 
 @dataclass
@@ -79,6 +100,10 @@ class SamplingBatch:
         self.device = device
         self.logitsprocs = logitsprocs or LogitsProcessors()
         self.generators = {} if generators is None else generators
+        covered_logitsprocs = _native_covered_logitsproc_types()
+        self.has_custom_logitsprocs = any(
+            type(logit_proc) not in covered_logitsprocs for logit_proc in self.logitsprocs.all
+        )
         self.all_greedy = all(
             sampling_params.temperature < GREEDY_TEMPERATURE_EPS for sampling_params in self.sampling_params_list
         )
@@ -361,6 +386,8 @@ class SamplingBatch:
         self.logitsprocs._metal_batch_size = batch_size  # type: ignore[attr-defined]
 
     def can_use_native_greedy_for_batch(self) -> bool:
+        if self.has_custom_logitsprocs:
+            return False
         return self.can_use_native_greedy(
             self.sampling_params_list,
             vocab_size=self.vocab_size,
@@ -374,7 +401,7 @@ class SamplingBatch:
         processors, penalties, constraints, or logprob output.  Everything
         else stays on Sonar's torch sampler for feature parity.
         """
-        if not self.all_random:
+        if not self.all_random or self.has_custom_logitsprocs:
             return False
         if not (
             self.no_dynatemp
