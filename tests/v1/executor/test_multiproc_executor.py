@@ -39,6 +39,13 @@ class _PayloadLifetimeCheckingQueue:
         raise _ExitWorkerLoop
 
 
+def test_triton_cache_isolated_by_replica_and_worker(monkeypatch, tmp_path):
+    monkeypatch.setenv("TRITON_CACHE_DIR", str(tmp_path))
+    paths = {WorkerProc._triton_cache_dir(rank, dp) for rank in range(2) for dp in range(3)}
+    assert len(paths) == 6
+    assert WorkerProc._triton_cache_dir(1, 0) == str(tmp_path / "worker-1")
+
+
 def test_worker_rpc_payload_released_before_next_dequeue():
     queue = _PayloadLifetimeCheckingQueue()
     worker_proc: Any = WorkerProc.__new__(WorkerProc)
