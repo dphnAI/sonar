@@ -14,6 +14,7 @@ on:
         type: choice
         options:
           - all
+          - cu130
           - cuda-arm64
           - cpu
           - metal
@@ -28,9 +29,19 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  cu130-wheel:
+    if: ${{ inputs.target == 'all' || inputs.target == 'cu130' }}
+    uses: ./.github/workflows/cu130-wheel.yml
+    with:
+      release_tag: ${{ inputs.release_tag }}
+
   cuda-arm64-wheel:
-    if: ${{ inputs.target == 'all' || inputs.target == 'cuda-arm64' }}
-    name: CUDA wheel (aarch64)
+    needs: cu130-wheel
+    if: ${{ !cancelled() && (inputs.target == 'all' || inputs.target == 'cuda-arm64') }}
+    name: CUDA 13.2 wheel (aarch64)
+    concurrency:
+      group: smokey-wheels
+      queue: max
     runs-on: [self-hosted, linux, x64, sonar-arm64-wheel-builder]
     timeout-minutes: 1440
     env:
@@ -79,7 +90,7 @@ jobs:
         if: ${{ always() }}
         run: |
           docker buildx prune --builder sonar-cuda-arm64 --force \
-            --filter type=regular --max-used-space 25gb
+            --filter type=regular --max-used-space 75gb
 
   cpu-wheel:
     if: ${{ inputs.target == 'all' || inputs.target == 'cpu' }}
@@ -222,9 +233,10 @@ jobs:
 
   publish:
     name: Publish repaired platform wheels
-    needs: [cuda-arm64-wheel, cpu-wheel, metal-wheel]
+    needs: [cu130-wheel, cuda-arm64-wheel, cpu-wheel, metal-wheel]
     if: >-
       ${{ always() && !cancelled() &&
+          needs.cu130-wheel.result != 'failure' &&
           needs.cuda-arm64-wheel.result != 'failure' &&
           needs.cpu-wheel.result != 'failure' &&
           needs.metal-wheel.result != 'failure' }}
@@ -242,6 +254,13 @@ jobs:
     steps:
       - name: Check out main
         uses: actions/checkout@v4
+
+      - name: Download CUDA 13.0 wheel
+        if: ${{ inputs.target == 'all' || inputs.target == 'cu130' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: cu130-x86_64
+          path: platform-wheels/cu130-x86_64
 
       - name: Download ARM64 CUDA wheel
         if: ${{ inputs.target == 'all' || inputs.target == 'cuda-arm64' }}
@@ -275,6 +294,10 @@ jobs:
           set -euo pipefail
           PRUNE_RELEASE_VERSION="${PRUNE_RELEASE_VERSION#v}"
           export PRUNE_RELEASE_VERSION
+          if [[ "${{ inputs.target }}" == all || "${{ inputs.target }}" == cu130 ]]; then
+            .github/scripts/publish_platform_wheels.sh \
+              platform-wheels/cu130-x86_64 release cu130 x86_64 page-index
+          fi
           if [[ "${{ inputs.target }}" == all || "${{ inputs.target }}" == cuda-arm64 ]]; then
             .github/scripts/publish_platform_wheels.sh \
               platform-wheels/cuda-aarch64 release cuda aarch64 page-index
@@ -301,6 +324,9 @@ jobs:
           )
           while IFS= read -r asset; do
             case "$asset" in
+              "sonar-${version}+cu130-"*x86_64.whl)
+                [[ "${{ inputs.target }}" == all || "${{ inputs.target }}" == cu130 ]] || continue
+                ;;
               "sonar-${version}-"*aarch64.whl)
                 [[ "${{ inputs.target }}" == all || "${{ inputs.target }}" == cuda-arm64 ]] || continue
                 ;;

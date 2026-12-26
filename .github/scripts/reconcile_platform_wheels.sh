@@ -154,8 +154,8 @@ write_commit_index() {
   fi
 
   install_command="uv pip install sonar --extra-index-url ${public_root}/commits/${commit} --index-strategy first-index"
-  if [[ "$PLATFORM_BACKEND" == cuda ]]; then
-    install_command+=" --torch-backend cu132"
+  if [[ "$PLATFORM_BACKEND" == cuda || "$PLATFORM_BACKEND" == cu130 ]]; then
+    install_command+=" --torch-backend ${PLATFORM_VERSION_LOCAL}"
   fi
   python3 "${publication_tools}/generate_nightly_index.py" \
     --entry-file "$entries" \
@@ -189,7 +189,9 @@ if [[ "$last_built" =~ ^[0-9a-f]{40}$ ]] &&
   fi
 fi
 
-if [[ -z "$base_commit" ]] &&
+# The first cu130 push can include revisions that predate cu130 support.
+# Without a marker, start at the tip using the parent fallback below.
+if [[ -z "$base_commit" && "$PLATFORM_BACKEND" != cu130 ]] &&
   [[ "${PUSH_BEFORE:-}" =~ ^[0-9a-f]{40}$ ]] &&
   [[ ! "${PUSH_BEFORE}" =~ ^0+$ ]] &&
   git cat-file -e "${PUSH_BEFORE}^{commit}" 2>/dev/null &&
@@ -303,11 +305,12 @@ while IFS= read -r stored_path; do
     "${public_root}/$(encode_path "$stored_path")" >>"$entries"
 done < <(
   {
+    # New platforms have only commits/. rclone returns 3 for a missing directory.
     "$rclone" lsf \
       "${remote_root}/wheels" \
       --files-only \
       --include 'sonar-*.whl' 2>/dev/null |
-      sed 's#^#wheels/#'
+      sed 's#^#wheels/#' || [[ $? == 3 ]]
     "$rclone" lsf \
       "${remote_root}/commits" \
       --recursive \
@@ -323,7 +326,7 @@ nightly_dir="${index_root}/nightly/${PLATFORM_BACKEND}/${PLATFORM_ARCHITECTURE}"
 mkdir -p "$package_dir" "$nightly_dir"
 install_command="uv pip install sonar --extra-index-url https://sonar.dphn.ai/whl/nightly/${PLATFORM_BACKEND}/${PLATFORM_ARCHITECTURE}/simple --index-strategy first-index"
 case "$PLATFORM_BACKEND" in
-  cuda) install_command+=" --torch-backend cu132" ;;
+  cuda|cu130) install_command+=" --torch-backend ${PLATFORM_VERSION_LOCAL}" ;;
   cpu) install_command="curl -LsSf https://sonar.dphn.ai/install.sh | sh -s -- --backend cpu --channel nightly" ;;
 esac
 python3 "${publication_tools}/generate_nightly_index.py" \

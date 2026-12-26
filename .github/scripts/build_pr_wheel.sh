@@ -73,8 +73,8 @@ index_dir="${index_root}/whl/pr/${PR_WHEEL_NUMBER}/${PLATFORM_BACKEND}/${PLATFOR
 package_dir="${index_dir}/simple/sonar"
 mkdir -p "$package_dir"
 install_command="uv pip install sonar --extra-index-url ${public_root}/simple --index-strategy first-index"
-if [[ "$PLATFORM_BACKEND" == cuda ]]; then
-  install_command+=" --torch-backend cu132"
+if [[ "$PLATFORM_BACKEND" == cuda || "$PLATFORM_BACKEND" == cu130 ]]; then
+  install_command+=" --torch-backend ${PLATFORM_VERSION_LOCAL}"
 fi
 python3 .github/scripts/generate_nightly_index.py \
   --entry-file "$entries" \

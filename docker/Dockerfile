@@ -205,14 +205,17 @@ WORKDIR /workspace
 FROM toolchain AS requirement-pins
 ARG CUDA_VERSION
 ARG INSTALL_RUBIN_PRERELEASE
-COPY requirements/cuda.txt /tmp/cuda.txt
+# The pinned ARM64 builder also builds revisions predating cu130.txt.
+COPY requirements/cu*.txt /tmp/
 # flashinfer.txt also carries the pins of the FlashInfer dependencies that
 # requirements/cuda.txt pins, so they are installed once, at the pinned version.
 RUN mkdir /pins \
     && if [ "$(echo $CUDA_VERSION | cut -d. -f1)" = "12" ]; then \
         sed -i 's/^nvidia-cutlass-dsl\[cu13\]/nvidia-cutlass-dsl/' /tmp/cuda.txt; \
     fi \
-    && grep -E '^(torch|torchaudio|torchvision)==' /tmp/cuda.txt \
+    && torch_pins=/tmp/cuda.txt \
+    && if [ "${CUDA_VERSION%.*}" = "13.0" ]; then torch_pins=/tmp/cu130.txt; fi \
+    && grep -E '^(torch|torchaudio|torchvision)==' "$torch_pins" \
         | sed 's/[[:space:]]*#.*$//' > /pins/torch.txt \
     && test "$(wc -l < /pins/torch.txt)" -eq 3 \
     && grep -E '^(flashinfer-python|nvidia-cutlass-dsl(\[cu13\])?|apache-tvm-ffi|nvidia-cudnn-frontend)[=<>!~]' /tmp/cuda.txt \

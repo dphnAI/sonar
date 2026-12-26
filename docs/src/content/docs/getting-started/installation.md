@@ -35,8 +35,8 @@ curl -LsSf https://sonar.dphn.ai/install.sh | sh -s -- \
 ```
 
 Use `--backend` to override hardware detection. Accepted values are `cuda`,
-`rocm`, `xpu`, `metal`, and `cpu`. Run the installer with `--help` to see all
-options.
+`cu130`, `rocm`, `xpu`, `metal`, and `cpu`. Run the installer with `--help` to
+see all options.
 
 Linux CPU wheels require the `libnuma` runtime library. The installer supports
 APT, DNF, YUM, Zypper, and Pacman. It asks before it uses `sudo`. If `sudo` is
@@ -44,8 +44,12 @@ not available, it prints the required package-manager command and exits.
 
 ## NVIDIA CUDA
 
-CUDA wheels support Linux x86-64 and ARM64 (`aarch64`) with Python 3.11-3.14
-and a driver supporting CUDA 13.2 or newer. Supported compute capabilities are
+CUDA wheels support Linux x86-64 and ARM64 (`aarch64`) with Python 3.11-3.14.
+The installer selects CUDA 13.2 by default. On x86-64, if the loaded driver
+supports CUDA 13.0 or 13.1, it selects the CUDA 13.0 wheel instead. You can
+also request this wheel with `--backend cu130`. ARM64 requires CUDA 13.2 or newer.
+
+Supported compute capabilities are
 8.0, 8.6, 8.9, 9.0, 10.0, 10.3, and 12.x. ARM64 wheels also support 11.0
 (Jetson Thor). Jetson Orin (8.7) and CUDA 12 drivers are not supported.
 
@@ -89,6 +93,10 @@ uv pip install sonar \
   --index-strategy first-index \
   --torch-backend cu132
 ```
+
+For CUDA 13.0 on x86-64, replace `cuda/x86_64` with `cu130/x86_64` in either
+index URL and use `--torch-backend cu130`. This wheel requires TorchVision
+0.29.1 and TorchAudio 2.11.0 from the PyTorch cu130 index.
 
 On ARM64, replace `cuda/x86_64` with `cuda/aarch64` in either index URL.
 The automatic installer selects this index when it detects an NVIDIA GPU on

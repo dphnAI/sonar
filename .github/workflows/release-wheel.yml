@@ -16,7 +16,10 @@ concurrency:
 
 jobs:
   cuda-wheel:
-    name: CUDA wheel (x86_64)
+    name: CUDA 13.2 wheel (x86_64)
+    concurrency: &smokey
+      group: smokey-wheels
+      queue: max
     runs-on: [self-hosted, linux, x64, aphrodite-wheel-builder]
     timeout-minutes: 720
     env:
@@ -84,12 +87,20 @@ jobs:
           rm -f wheels/main/*.whl
           docker buildx prune --builder default --force \
             --filter type=regular \
-            --max-used-space 25gb
+            --max-used-space 75gb
+
+  cu130-wheel:
+    needs: cuda-wheel
+    if: ${{ !cancelled() }}
+    uses: ./.github/workflows/cu130-wheel.yml
+    with:
+      release_tag: ${{ github.ref_name }}
 
   cuda-arm64-wheel:
-    name: CUDA wheel (aarch64)
-    needs: cuda-wheel
-    # This label shares the native CUDA/ROCm runner on CPU.
+    name: CUDA 13.2 wheel (aarch64)
+    concurrency: *smokey
+    needs: cu130-wheel
+    if: ${{ !cancelled() }}
     runs-on: [self-hosted, linux, x64, sonar-arm64-wheel-builder]
     timeout-minutes: 1440
     env:
@@ -135,7 +146,7 @@ jobs:
         if: ${{ always() }}
         run: |
           docker buildx prune --builder sonar-cuda-arm64 --force \
-            --filter type=regular --max-used-space 25gb
+            --filter type=regular --max-used-space 75gb
 
   cpu-wheel:
     name: CPU wheel (${{ matrix.architecture }})
@@ -271,8 +282,9 @@ jobs:
 
   rocm-wheel:
     name: ROCm wheel (x86_64)
-    needs: cuda-wheel
-    if: ${{ always() }}
+    concurrency: *smokey
+    needs: cuda-arm64-wheel
+    if: ${{ !cancelled() }}
     runs-on: [self-hosted, linux, x64, aphrodite-wheel-builder]
     timeout-minutes: 720
     env:
@@ -319,7 +331,7 @@ jobs:
 
   publish-platform-wheels:
     name: Publish platform wheels
-    needs: [cuda-wheel, cuda-arm64-wheel, cpu-wheel, metal-wheel, rocm-wheel]
+    needs: [cuda-wheel, cu130-wheel, cuda-arm64-wheel, cpu-wheel, metal-wheel, rocm-wheel]
     runs-on: ubuntu-24.04
     env:
       RCLONE_CONFIG_B2_TYPE: s3
@@ -340,7 +352,7 @@ jobs:
       - name: Download CUDA wheels
         uses: actions/download-artifact@v4
         with:
-          pattern: "cuda-*"
+          pattern: "{cuda,cu130}-*"
           path: platform-wheels
 
       - name: Download CPU wheels
@@ -371,6 +383,8 @@ jobs:
           set -euo pipefail
           .github/scripts/publish_platform_wheels.sh \
             platform-wheels/cuda-x86_64 release cuda x86_64 page-index
+          .github/scripts/publish_platform_wheels.sh \
+            platform-wheels/cu130-x86_64 release cu130 x86_64 page-index
           .github/scripts/publish_platform_wheels.sh \
             platform-wheels/cuda-aarch64 release cuda aarch64 page-index
           .github/scripts/publish_platform_wheels.sh \

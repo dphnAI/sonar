@@ -1,0 +1,5 @@
+# The cu130 index does not carry the cu132 TorchAudio and TorchVision patch releases.
+torch==2.14.0+cu130
+torchaudio==2.11.0+cu130
+torchvision==0.29.1+cu130
+torchcodec==0.17.0+cu130
