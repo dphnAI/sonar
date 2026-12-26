@@ -2,3 +2,9 @@ self-hosted-runner:
   labels:
     - aphrodite-wheel-builder
     - sonar-arm64-wheel-builder
+
+# GitHub supports queue: max, but actionlint 1.7.12 predates job queues.
+paths:
+  .github/workflows/*wheel*.yml:
+    ignore:
+      - '^unexpected key "queue" for "concurrency" section\.'

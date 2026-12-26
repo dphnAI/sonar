@@ -37,8 +37,10 @@ Usage:
 Options:
   --yes                       Accept prompts and use defaults.
   --channel release|nightly   Select the release channel.
-  --backend auto|cuda|rocm|xpu|metal|cpu
-                              Override hardware detection.
+  --backend auto|cuda|cu130|rocm|xpu|metal|cpu
+                              auto and cuda select CUDA 13.2 when supported,
+                              or 13.0 for drivers with API 13.0/13.1.
+                              cu130 forces CUDA 13.0 on Linux x86_64 and ARM64.
   --venv PATH                 Use or create this virtual environment.
   --python VERSION            Python version for a new environment (default: 3.13).
   --dry-run                   Print commands without changing the system.
@@ -169,7 +171,7 @@ case "$channel" in
 esac
 
 case "$backend" in
-    auto | cuda | rocm | xpu | metal | cpu) ;;
+    auto | cuda | cu130 | rocm | xpu | metal | cpu) ;;
     *) die "Unsupported backend '$backend'." ;;
 esac
 
@@ -205,7 +207,8 @@ if [ "$backend" = auto ]; then
 fi
 
 case "$backend:$os:$architecture" in
-    cuda:Linux:x86_64 | cuda:Linux:aarch64 | rocm:Linux:x86_64 | xpu:Linux:x86_64) ;;
+    cuda:Linux:x86_64 | cuda:Linux:aarch64 | cu130:Linux:x86_64 | cu130:Linux:aarch64) ;;
+    rocm:Linux:x86_64 | xpu:Linux:x86_64) ;;
     cpu:Linux:x86_64 | cpu:Linux:aarch64 | metal:Darwin:aarch64) ;;
     *)
         die "Sonar does not publish a $backend wheel for $os/$architecture."
@@ -222,7 +225,7 @@ version_at_least() {
 check_cuda_driver() {
     command -v python3 >/dev/null 2>&1 ||
         die "python3 is required to validate CUDA compatibility. Install it or update the NVIDIA driver."
-    python3 - <<'PY'
+    python3 - "$1" <<'PY'
 import ctypes
 import sys
 
@@ -232,8 +235,12 @@ try:
     status = cuda.cuDriverGetVersion(ctypes.byref(version))
     if status:
         raise RuntimeError(f"cuDriverGetVersion failed with CUDA error {status}")
-    if version.value < 13020:
-        raise RuntimeError(f"loaded libcuda reports driver API {version.value}, requires CUDA 13.2 (13020)")
+    minimum = int(sys.argv[1])
+    if version.value < minimum:
+        raise RuntimeError(
+            f"loaded libcuda reports driver API {version.value}, "
+            f"requires CUDA 13.{minimum % 1000 // 10} ({minimum})"
+        )
     status = cuda.cuInit(0)
     if status:
         raise RuntimeError(f"cuInit failed with CUDA error {status}")
@@ -246,7 +253,8 @@ try:
 except (OSError, AttributeError, RuntimeError) as error:
     print(f"CUDA driver probe: {error}", file=sys.stderr)
     sys.exit(1)
-print(f"Loaded CUDA driver API {version.value}, accessible devices: {count.value}.")
+print(f"Loaded CUDA driver API {version.value}, accessible devices: {count.value}.", file=sys.stderr)
+print(version.value)
 PY
 }
 
@@ -258,8 +266,6 @@ check_cuda() {
     supported_cuda=$(nvidia-smi 2>/dev/null |
         sed -nE 's/.*CUDA (UMD )?Version: ([0-9][0-9.]*).*/\2/p' |
         head -n 1)
-    [ -n "$supported_cuda" ] ||
-        die "Could not determine the CUDA version supported by the NVIDIA driver."
     compat_path=
     compat_enabled=$(printf '%s' "${SONAR_ENABLE_CUDA_COMPATIBILITY:-0}" | tr '[:upper:]' '[:lower:]' | tr -d '[:space:]')
     case "$compat_enabled" in
@@ -277,14 +283,22 @@ check_cuda() {
             export LD_LIBRARY_PATH="$compat_path${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
             ;;
     esac
-    if ! version_at_least "$supported_cuda" 13.2 || [ "${compat_path:-}" ]; then
-        check_cuda_driver ||
-            die "Sonar requires a working CUDA 13.2 driver. Update the driver or explicitly configure supported CUDA compatibility libraries."
+    # nvidia-smi may report a different API from the libcuda Sonar will load.
+    minimum_api=13000
+    if [ -n "$compat_path" ]; then
+        minimum_api=13020
+    fi
+    driver_api=$(check_cuda_driver "$minimum_api") ||
+        die "Update the NVIDIA driver or explicitly configure supported CUDA compatibility libraries."
+    if [ "$driver_api" -lt 13020 ]; then
+        backend=cu130
+    fi
+    if [ -n "$supported_cuda" ]; then
         say "nvidia-smi reports CUDA $supported_cuda; the loaded CUDA driver passed compatibility checks."
-        if [ -n "${LD_LIBRARY_PATH:-}" ]; then
-            say "Keep this environment when launching Sonar, including in services:"
-            say "  export LD_LIBRARY_PATH=$(shell_quote "$LD_LIBRARY_PATH")"
-        fi
+    fi
+    if [ -n "${LD_LIBRARY_PATH:-}" ]; then
+        say "Keep this environment when launching Sonar, including in services:"
+        say "  export LD_LIBRARY_PATH=$(shell_quote "$LD_LIBRARY_PATH")"
     fi
 
     compute_caps=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader 2>/dev/null || true)
@@ -307,7 +321,7 @@ check_cuda() {
 
 if [ "$skip_platform_checks" -eq 0 ]; then
     case "$backend" in
-        cuda) check_cuda ;;
+        cuda | cu130) check_cuda ;;
         rocm)
             [ -e /dev/kfd ] || die "No AMD KFD device was found at /dev/kfd."
             ;;
@@ -501,6 +515,12 @@ if normalized != expected_arch:
 PY
 fi
 
+torch_index=
+case "$backend" in
+    cuda) torch_index=https://download.pytorch.org/whl/cu132 ;;
+    cu130) torch_index=https://download.pytorch.org/whl/cu130 ;;
+esac
+
 # A preflight alone cannot prevent fallback if the package page later returns 404.
 # Pin Sonar itself; its dependencies may still come from PyPI or the torch index.
 if [ "$dry_run" -eq 0 ]; then
@@ -508,14 +528,14 @@ if [ "$dry_run" -eq 0 ]; then
     trap 'rm -rf "$installer_dir"' EXIT
     trap 'exit 1' HUP INT TERM
     requirements_path="$installer_dir/pyproject.toml"
-    "$venv_python" - "$requirements_path" "$wheel_index" "$backend" <<'PY'
+    "$venv_python" - "$requirements_path" "$wheel_index" "$torch_index" <<'PY'
 import json
 import pathlib
 import sys
 
 torch_packages = (
     ["torch", "torchvision", "torchaudio", "torchcodec"]
-    if sys.argv[3] == "cuda"
+    if sys.argv[3]
     else []
 )
 project = (
@@ -524,30 +544,36 @@ project = (
     '[tool.uv.sources]\nsonar = { index = "sonar-wheels" }\n'
 )
 for package in torch_packages:
-    project += f'{package} = {{ index = "pytorch-cu132" }}\n'
+    project += f'{package} = {{ index = "pytorch-cuda" }}\n'
 project += (
     '[[tool.uv.index]]\nname = "sonar-wheels"\n'
     f'url = {json.dumps(sys.argv[2])}\nexplicit = true\n'
 )
 if torch_packages:
-    # Use an explicit index so existing uv versions need not recognize cu132.
+    # Older uv versions may not recognize the CUDA variant as a torch backend.
     project += (
-        '[[tool.uv.index]]\nname = "pytorch-cu132"\n'
-        'url = "https://download.pytorch.org/whl/cu132"\nexplicit = true\n'
+        '[[tool.uv.index]]\nname = "pytorch-cuda"\n'
+        f'url = {json.dumps(sys.argv[3])}\nexplicit = true\n'
     )
 pathlib.Path(sys.argv[1]).write_text(project)
 PY
 else
     requirements_path='<temporary-directory>/pyproject.toml'
     say "+ Generate a temporary project pinning sonar exclusively to $wheel_index"
-    if [ "$backend" = cuda ]; then
-        say "+ Pin torch, torchvision, torchaudio and torchcodec to https://download.pytorch.org/whl/cu132"
+    if [ -n "$torch_index" ]; then
+        say "+ Pin torch, torchvision, torchaudio and torchcodec to $torch_index"
     fi
 fi
 set -- uv pip install --python "$venv_python" --upgrade --reinstall-package sonar \
     --requirements "$requirements_path" \
     --index-strategy first-index \
     --only-binary sonar
+if [ -n "$torch_index" ]; then
+    # A public version pin can also match an installed wheel for another CUDA minor.
+    for package in torch torchvision torchaudio torchcodec; do
+        set -- "$@" --reinstall-package "$package"
+    done
+fi
 case "$backend" in
     cpu)
         # triton-cpu is a direct URL dependency, which wheels cannot declare for uv, so

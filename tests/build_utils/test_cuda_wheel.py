@@ -20,6 +20,7 @@ from sonar.utils.torch_version import warn_if_cuda_version_mismatch
     [
         ("13.2", "1.0", "1.0"),
         ("13.0", "1.0", "1.0+cu130"),
+        ("13.0", "1.0+cu130", "1.0+cu130"),
         ("13.0", "", "1.0.dev1+gabcdef.cu130"),
         ("13.0", "1.0.dev1+cu130.gabcdef", "1.0.dev1+cu130.gabcdef"),
         ("13.0", "1.0.dev1+cu132.gabcdef", None),
@@ -57,6 +58,18 @@ def test_cuda_wheel_version(tmp_path: Path, monkeypatch, cuda: str, override: st
     runpy.run_path(str(setup))
     assert metadata["version"] == expected
     assert runpy.run_path("sonar/_version.py")["__version__"] == expected
+    requirements = metadata["install_requires"]
+    assert isinstance(requirements, list)
+    torch_deps = [req.partition("#")[0].strip() for req in requirements if req.startswith("torch")]
+    if cuda == "13.0":
+        assert sorted(torch_deps) == [
+            "torch==2.14.0+cu130",
+            "torchaudio==2.11.0+cu130",
+            "torchcodec==0.17.0+cu130",
+            "torchvision==0.29.1+cu130",
+        ]
+    else:
+        assert all("+cu130" not in dep for dep in torch_deps)
 
 
 @pytest.mark.parametrize(

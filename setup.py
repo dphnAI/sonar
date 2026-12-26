@@ -688,6 +688,11 @@ def get_requirements() -> list[str]:
     elif _is_cuda():
         requirements = _read_requirements("cuda.txt")
         cuda_major, cuda_minor = torch.version.cuda.split(".")
+        if torch.version.cuda == "13.0":
+            pins = _read_requirements("cu130.txt")
+            names = {pin.partition("==")[0] for pin in pins}
+            requirements = [req for req in requirements if re.split(r"[\s=<>]", req, maxsplit=1)[0] not in names]
+            requirements.extend(pins)
         modified_requirements = []
         for req in requirements:
             if "vllm-flash-attn" in req and cuda_major != "12":

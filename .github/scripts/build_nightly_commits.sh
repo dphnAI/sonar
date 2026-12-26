@@ -208,7 +208,7 @@ for commit in "${commits[@]}"; do
     rm -f "$wheel"
     docker buildx prune --builder default --force \
       --filter type=regular \
-      --max-used-space 25gb
+      --max-used-space 75gb
   fi
 
   printf '%s\n' "$commit" | "$rclone" rcat "$state_remote"

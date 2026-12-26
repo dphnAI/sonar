@@ -89,7 +89,7 @@ def installer_environment(tmp_path: Path) -> dict[str, str]:
 
 
 def _installer_dry_run(
-    tmp_path: Path, env: dict[str, str], backend: str, channel: str = "release"
+    tmp_path: Path, env: dict[str, str], backend: str, channel: str = "release", *options: str
 ) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         [
@@ -103,6 +103,7 @@ def _installer_dry_run(
             channel,
             "--venv",
             str(tmp_path / "venv"),
+            *options,
         ],
         cwd=tmp_path,
         env=env,
@@ -119,17 +120,22 @@ def _installer_dry_run(
         ("arm64", "cuda", "nightly"),
         ("amd64", "cuda", "release"),
         ("x86_64", "auto", "nightly"),
+        ("x86_64", "cu130", "release"),
+        ("amd64", "cu130", "nightly"),
+        ("aarch64", "cu130", "release"),
+        ("arm64", "cu130", "nightly"),
         ("aarch64", "cpu", "release"),
     ],
 )
 def test_installer_selects_platform_index(
     tmp_path: Path,
     installer_environment: dict[str, str],
+    cuda_driver: Path,
     machine: str,
     backend: str,
     channel: str,
 ) -> None:
-    installer_environment.update(TEST_MACHINE=machine, TEST_COMPUTE_CAPS="8.0")
+    installer_environment.update(TEST_MACHINE=machine, TEST_COMPUTE_CAPS="8.0", LD_LIBRARY_PATH=str(cuda_driver))
     result = _installer_dry_run(tmp_path, installer_environment, backend, channel)
 
     assert result.returncode == 0, result.stdout + result.stderr
@@ -137,8 +143,9 @@ def test_installer_selects_platform_index(
     selected_backend = "cuda" if backend == "auto" else backend
     index = f"https://sonar.invalid/whl/{channel}/{selected_backend}/{architecture}/simple"
     assert index in result.stdout
-    if selected_backend == "cuda":
-        assert "https://download.pytorch.org/whl/cu132" in result.stdout
+    if selected_backend in ("cuda", "cu130"):
+        variant = "cu132" if selected_backend == "cuda" else "cu130"
+        assert f"https://download.pytorch.org/whl/{variant}" in result.stdout
     else:
         assert "'--torch-backend' 'cpu'" in result.stdout
     assert not (tmp_path / "venv").exists()
@@ -156,8 +163,8 @@ def test_installer_selects_platform_index(
         ("x86_64", "Linux", "13.2", "11.0", "compute capability: 11.0"),
         ("aarch64", "Linux", "13.2", "8.7", "compute capability: 8.7"),
         ("aarch64", "Linux", "13.2", "11.0\n8.7", "compute capability: 8.7"),
-        ("aarch64", "Linux", "12.9", "11.0", "requires CUDA 13.2"),
-        ("aarch64", "Linux", "13.0", "11.0", "requires CUDA 13.2"),
+        ("aarch64", "Linux", "12.9", "11.0", "requires CUDA 13.0"),
+        ("aarch64", "Linux", "13.0", "8.7", "compute capability: 8.7"),
         ("aarch64", "Linux", "13.2", "", "Could not determine"),
         ("aarch64", "Darwin", "13.2", "11.0", "does not publish a cuda wheel"),
         ("ppc64le", "Linux", "13.2", "8.0", "does not publish wheels"),
@@ -181,7 +188,9 @@ def test_installer_validates_cuda_platform(
         TEST_CUDA_LABEL=cuda_label,
         TEST_COMPUTE_CAPS=compute_caps,
     )
-    installer_environment.update(LD_LIBRARY_PATH=str(cuda_driver), TEST_DRIVER_API="13000")
+    installer_environment.update(
+        LD_LIBRARY_PATH=str(cuda_driver), TEST_DRIVER_API={"12.9": "12090", "13.0": "13000"}.get(cuda_version, "13020")
+    )
     result = _installer_dry_run(tmp_path, installer_environment, "cuda")
 
     if error is None:
@@ -194,12 +203,75 @@ def test_installer_validates_cuda_platform(
     assert not (tmp_path / "venv").exists()
 
 
+@pytest.mark.parametrize("machine,capability", [("x86_64", "8.0"), ("aarch64", "11.0")])
+@pytest.mark.parametrize(
+    "backend,smi,api,expected",
+    [
+        ("auto", "13.0", "13000", "cu130"),
+        ("cuda", "13.1", "13010", "cu130"),
+        ("auto", "13.2", "13000", "cu130"),
+        ("cuda", "12.9", "13020", "cuda"),
+        ("cu130", "13.2", "13020", "cu130"),
+    ],
+)
+def test_installer_selects_loaded_cuda_api(
+    tmp_path: Path, installer_environment, cuda_driver: Path, backend, smi, api, expected, machine, capability
+) -> None:
+    installer_environment.update(
+        TEST_MACHINE=machine,
+        TEST_COMPUTE_CAPS=capability,
+        TEST_CUDA_VERSION=smi,
+        LD_LIBRARY_PATH=str(cuda_driver),
+        TEST_DRIVER_API=api,
+    )
+    result = _installer_dry_run(tmp_path, installer_environment, backend)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert f"/whl/release/{expected}/{machine}/simple" in result.stdout
+    variant = "cu130" if expected == "cu130" else "cu132"
+    assert f"https://download.pytorch.org/whl/{variant}" in result.stdout
+
+
+@pytest.mark.parametrize(
+    "backend,overrides,error",
+    [
+        ("auto", {"TEST_DRIVER_API": "12090"}, "requires CUDA 13.0"),
+        ("cu130", {"TEST_DRIVER_API": "12090"}, "requires CUDA 13.0"),
+        ("auto", {"TEST_DRIVER_API": "13000", "TEST_INIT_STATUS": "803"}, "cuInit failed"),
+        ("cuda", {"TEST_DEVICE_COUNT": "0"}, "exposes no devices"),
+        ("cu130", {"TEST_COMPUTE_CAPS": "11.0"}, "compute capability: 11.0"),
+        ("auto", {"TEST_DRIVER_API": "13000", "SONAR_ENABLE_CUDA_COMPATIBILITY": "1"}, "requires CUDA 13.2"),
+    ],
+)
+def test_installer_rejects_unusable_x86_cuda(
+    tmp_path: Path, installer_environment, cuda_driver: Path, backend, overrides, error
+) -> None:
+    installer_environment.update(
+        TEST_MACHINE="x86_64",
+        TEST_COMPUTE_CAPS="8.0",
+        LD_LIBRARY_PATH=str(cuda_driver),
+        SONAR_CUDA_COMPATIBILITY_PATH=str(cuda_driver),
+    )
+    installer_environment.update(overrides)
+    result = _installer_dry_run(tmp_path, installer_environment, backend)
+    assert result.returncode != 0
+    assert error in result.stderr
+    assert "/whl/" not in result.stdout
+
+
+@pytest.mark.parametrize("backend", ["auto", "cuda", "cu130"])
+def test_installer_skips_cuda_probe(tmp_path: Path, installer_environment, backend) -> None:
+    installer_environment.update(TEST_MACHINE="x86_64", TEST_CUDA_VERSION="12.9", TEST_DEVICE_COUNT="0")
+    result = _installer_dry_run(tmp_path, installer_environment, backend, "release", "--skip-platform-checks")
+    assert result.returncode == 0, result.stdout + result.stderr
+    expected = "cu130" if backend == "cu130" else "cuda"
+    assert f"/whl/release/{expected}/x86_64/simple" in result.stdout
+
+
 @pytest.mark.parametrize("explicit_path", [False, True])
 @pytest.mark.parametrize(
     "overrides,error",
     [
         ({}, None),
-        ({"TEST_DRIVER_API": "13000"}, "requires CUDA 13.2"),
         ({"TEST_DRIVER_STATUS": "999"}, "cuDriverGetVersion failed"),
         ({"TEST_INIT_STATUS": "803"}, "cuInit failed"),
         ({"TEST_DEVICE_COUNT": "0"}, "exposes no devices"),
@@ -291,7 +363,7 @@ def _wheel(name: str, version: str, *, dependency: bool = False) -> tuple[str, b
         pytest.param(200, 200, False, "missing-torch", id="missing-torch-index"),
     ],
 )
-@pytest.mark.parametrize("platform_backend", ["default", "cuda"])
+@pytest.mark.parametrize("platform_backend", ["default", "cuda", "cu130"])
 def test_installer_pins_sonar_index(
     tmp_path: Path,
     preflight_status: int,
@@ -308,9 +380,10 @@ def test_installer_pins_sonar_index(
     if sys.platform != "linux" or architecture not in ("x86_64", "aarch64"):
         pytest.skip("installer integration test requires a supported Linux platform")
     backend = "rocm" if architecture == "x86_64" else "cpu"
-    if platform_backend == "cuda":
-        backend = "cuda"
-    if index_content == "missing-torch" and backend != "cuda":
+    variant = {"cuda": "cu132", "cu130": "cu130"}.get(platform_backend)
+    if variant:
+        backend = platform_backend
+    if index_content == "missing-torch" and not variant:
         pytest.skip("CUDA-specific index failure")
     if backend == "cpu":
         try:
@@ -318,7 +391,8 @@ def test_installer_pins_sonar_index(
         except OSError:
             pytest.skip("CPU installer requires libnuma; tests must not install system packages")
 
-    trusted_name, trusted_wheel = _wheel("sonar", "0.1", dependency=True)
+    trusted_version = "0.1+cu130" if backend == "cu130" else "0.1"
+    trusted_name, trusted_wheel = _wheel("sonar", trusted_version, dependency=True)
     unrelated_name, unrelated_wheel = _wheel("sonar", "9.9")
     dependency_name, dependency_wheel = _wheel("sonar-installer-test-dependency", "1.0")
     wheels = {
@@ -329,9 +403,9 @@ def test_installer_pins_sonar_index(
     torch_pages = {}
     public_torch_pages = {}
     for package in ("torch", "torchvision", "torchaudio", "torchcodec"):
-        name, wheel = _wheel(package, "1.0+cu132")
+        name, wheel = _wheel(package, f"1.0+{variant}")
         wheels[f"/files/{name}"] = wheel
-        torch_pages[f"/torch/cu132/{package}/"] = name
+        torch_pages[f"/torch/{variant}/{package}/"] = name
         name, wheel = _wheel(package, "9.9+cpu")
         wheels[f"/files/{name}"] = wheel
         public_torch_pages[f"/fallback/simple/{package}/"] = name
@@ -400,7 +474,7 @@ def test_installer_pins_sonar_index(
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread = threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True)
     thread.start()
     base_url = f"http://127.0.0.1:{server.server_port}"
     env = {key: value for key, value in os.environ.items() if not key.startswith("UV_")}
@@ -414,7 +488,7 @@ def test_installer_pins_sonar_index(
         UV_HTTP_RETRIES="0",
         NO_PROXY="127.0.0.1,localhost",
     )
-    if backend == "cuda":
+    if variant:
         # Emulate an older uv's enum while delegating resolution to the real uv.
         # Only redirect the public index URL; source selection remains uv's job.
         bin_dir = tmp_path / "bin"
@@ -429,8 +503,8 @@ def test_installer_pins_sonar_index(
             "if '--requirements' in args:\n"
             "    project = pathlib.Path(args[args.index('--requirements') + 1])\n"
             "    project.write_text(project.read_text().replace(\n"
-            "        'https://download.pytorch.org/whl/cu132',\n"
-            f"        {base_url + '/torch/cu132'!r}))\n"
+            "        'https://download.pytorch.org/whl/',\n"
+            f"        {base_url + '/torch/'!r}))\n"
             f"os.execv({uv!r}, [{uv!r}, *args])\n"
         )
         wrapper.chmod(0o755)
@@ -443,7 +517,14 @@ def test_installer_pins_sonar_index(
         if already_installed:
             unrelated = tmp_path / unrelated_name
             unrelated.write_bytes(unrelated_wheel)
-            subprocess.run([uv, "pip", "install", "--python", python, str(unrelated)], env=env, check=True)
+            existing = [str(unrelated)]
+            if variant:
+                other = "cu132" if variant == "cu130" else "cu130"
+                for package in ("torch", "torchvision", "torchaudio", "torchcodec"):
+                    filename, payload = _wheel(package, f"1.0+{other}")
+                    (tmp_path / filename).write_bytes(payload)
+                    existing.append(str(tmp_path / filename))
+            subprocess.run([uv, "pip", "install", "--python", python, *existing], env=env, check=True)
         result = subprocess.run(
             [
                 "sh",
@@ -468,9 +549,9 @@ def test_installer_pins_sonar_index(
             installed = subprocess.check_output(
                 [python, "-I", "-c", "import sonar; print(sonar.__version__)"], text=True
             ).strip()
-            assert installed == "0.1"
+            assert installed == trusted_version
             assert dependency_page in requests
-            if backend == "cuda":
+            if variant:
                 versions = json.loads(
                     subprocess.check_output(
                         [
@@ -486,7 +567,7 @@ def test_installer_pins_sonar_index(
                         text=True,
                     )
                 )
-                assert versions == ["1.0+cu132"] * 4
+                assert versions == [f"1.0+{variant}"] * 4
         elif preflight_status != 200:
             assert result.returncode != 0, result.stdout + result.stderr
             assert not venv.exists()
@@ -509,9 +590,9 @@ def test_installer_pins_sonar_index(
             assert installed.get("sonar") == ("9.9" if already_installed else None)
             assert not (venv / ".sonar-install.json").exists()
         assert fallback_page not in requests, result.stdout + result.stderr
-        if backend == "cuda":
+        if variant:
             assert not set(public_torch_pages).intersection(requests)
-            assert "/torch/cu132/sonar-installer-test-dependency/" not in requests
+            assert f"/torch/{variant}/sonar-installer-test-dependency/" not in requests
         if index_content == "sdist":
             assert "/files/sonar-0.1.tar.gz" not in requests
     finally:
