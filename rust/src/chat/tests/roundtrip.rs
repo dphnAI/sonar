@@ -1698,6 +1698,8 @@ fn check_grammar_replay_file(
             ],
             ("google/gemma-4-E4B-it", ToolCallMixVariant::AutoSchemaCalls) => &[
                 "not JSON",
+                r#"{"answer":"<|tool_call>call:other{}<tool_call|>"}"#,
+                r#"{"answer":"prefix <|channel>thought"}"#,
                 "<|tool_call>call:add{items:[],x:1,y:2}<tool_call|>not JSON",
             ],
             ("google/gemma-4-E4B-it", ToolCallMixVariant::AutoSchemaSingleCall) => &[

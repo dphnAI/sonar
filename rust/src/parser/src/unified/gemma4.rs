@@ -31,6 +31,7 @@ const CHANNEL_END: &str = "<channel|>";
 const FRAMED_CHANNEL_END: &str = "\n<channel|>";
 const TOOL_CALL_START: &str = "<|tool_call>";
 const TOOL_CALL_END: &str = "<tool_call|>";
+const CONTROL_MARKERS: [&str; 4] = [CHANNEL_START, CHANNEL_END, TOOL_CALL_START, TOOL_CALL_END];
 const STRING_DELIM: &str = "<|\"|>";
 const CALL_PREFIX: &str = "call:";
 /// Bare header prefix some Gemma4 checkpoints emit instead of [`CALL_PREFIX`].
@@ -251,12 +252,58 @@ fn call_tag(tool: FunctionToolParam) -> output_grammar::Result<TagFormat> {
     };
     let content = JsonSchemaFormat::new(arguments)
         .with_style(JsonSchemaStyle::Gemma)
-        .with_excludes(&[CHANNEL_START, CHANNEL_END, TOOL_CALL_START, TOOL_CALL_END]);
+        .with_excludes(&CONTROL_MARKERS);
     Ok(TagFormat::new(
         format!("{TOOL_CALL_START}{CALL_PREFIX}{}", function.name),
         Format::JsonSchema(content),
         TOOL_CALL_END,
     ))
+}
+
+// XGrammar bypasses exclusions for patterns and formats, and drops length
+// bounds when exclusions are set. Check nested schemas, including definitions.
+fn supports_exclusions(schema: &Value) -> bool {
+    match schema {
+        Value::Array(items) => items.iter().all(supports_exclusions),
+        Value::Object(fields) => fields.iter().all(|(key, value)| match (key.as_str(), value) {
+            ("pattern" | "format", Value::String(_))
+            | ("minLength" | "maxLength", Value::Number(_))
+            | ("patternProperties", Value::Object(_)) => false,
+            _ => supports_exclusions(value),
+        }),
+        _ => true,
+    }
+}
+
+// The streaming parser sees decoded text, not which grammar branch matched.
+// A sequence can spell a marker across children even if each child is safe.
+fn protect_answer(answer: &mut Format) -> output_grammar::Result<()> {
+    let excludes = match answer {
+        Format::Or(choices) => return choices.elements.iter_mut().try_for_each(protect_answer),
+        Format::ConstString(text) => {
+            if CONTROL_MARKERS.iter().any(|marker| text.value.contains(marker)) {
+                return Err(OutputGrammarError::UnsupportedRequest(
+                    "Gemma 4 answer choices cannot contain tool or channel markers when tools are enabled",
+                ));
+            }
+            return Ok(());
+        }
+        Format::AnyText(text) => &mut text.excludes,
+        Format::JsonSchema(schema)
+            if schema.style == JsonSchemaStyle::Json
+                && supports_exclusions(&schema.json_schema) =>
+        {
+            &mut schema.excludes
+        }
+        _ => {
+            return Err(OutputGrammarError::UnsupportedRequest(
+                "Gemma 4 cannot exclude tool and channel markers from this answer constraint; \
+                 set `tool_choice` to \"none\" or change the constraint",
+            ));
+        }
+    };
+    excludes.extend(CONTROL_MARKERS.map(str::to_owned));
+    Ok(())
 }
 
 impl UnifiedParser for Gemma4UnifiedParser {
@@ -299,10 +346,14 @@ impl UnifiedParser for Gemma4UnifiedParser {
             ),
             // Triggered tags resume free text after a call. A calls-only
             // branch must not permit an unconstrained answer in that tail.
-            (BuilderToolChoice::Auto, Some(answer)) => Format::or(vec![
-                Format::tags_with_separator(tags, "", true, single_call),
-                answer.clone(),
-            ]),
+            (BuilderToolChoice::Auto, Some(answer)) => {
+                let mut answer = answer.clone();
+                protect_answer(&mut answer)?;
+                Format::or(vec![
+                    Format::tags_with_separator(tags, "", true, single_call),
+                    answer,
+                ])
+            }
             (BuilderToolChoice::Required | BuilderToolChoice::Forced, _) => {
                 Format::tags_with_separator(tags, "", true, single_call)
             }
@@ -917,6 +968,66 @@ mod tests {
             };
             assert_eq!(parser.build_output_grammar(&request).unwrap(), None);
         }
+    }
+
+    #[test]
+    fn gemma4_auto_answers_cannot_bypass_allowed_tools() {
+        let parser = test_parser();
+        let tools = test_tools();
+        let choice = ToolChoice::allowed_tools(
+            AllowedToolsMode::Auto,
+            vec![AllowedToolRef::function("get_time")],
+        );
+        let build = |answer: &Format| {
+            parser.build_output_grammar(&OutputGrammarContext {
+                tools: &tools,
+                tool_choice: &choice,
+                tool_strict_level: ToolStrictLevel::Auto,
+                parallel_tool_calls: true,
+                answer: Some(answer),
+                commentary: None,
+            })
+        };
+        let choices = |value: &str| {
+            Format::or(vec![
+                Format::const_string("yes"),
+                Format::const_string(value),
+            ])
+        };
+        for answer in [
+            choices("<|tool_call>call:other{}<tool_call|>"),
+            choices("prefix <|channel>thought\nhidden<channel|>"),
+            Format::sequence(vec![
+                Format::const_string("<|tool"),
+                Format::const_string("_call>"),
+            ]),
+            Format::regex(".*"),
+            Format::json_schema(json!({"properties":{"msg":{"type":"string","pattern":".*"}}})),
+            Format::json_schema(json!({"$defs":{"msg":{"type":"string","format":"uri"}}})),
+            Format::json_schema(json!({"type":"array","items":{"type":"string","maxLength":5}})),
+        ] {
+            assert!(
+                matches!(
+                    build(&answer),
+                    Err(OutputGrammarError::UnsupportedRequest(_))
+                ),
+                "{answer:?}"
+            );
+        }
+
+        let safe = choices("no");
+        let Format::Sequence(sequence) = build(&safe).unwrap().unwrap().format else {
+            panic!("expected reasoning followed by visible output");
+        };
+        let Format::Or(visible) = &sequence.elements[1] else {
+            panic!("expected tool or answer alternatives");
+        };
+        assert_eq!(visible.elements[1], safe);
+        let Format::TagsWithSeparator(calls) = &visible.elements[0] else {
+            panic!("expected calls");
+        };
+        assert_eq!(calls.tags.len(), 1);
+        assert_eq!(calls.tags[0].begin, "<|tool_call>call:get_time".into());
     }
 
     #[test]
