@@ -12,14 +12,14 @@ preserve() {
   local fallback_url=${2:-}
   local output="${public_dir}/${relative_path}/index.html"
   mkdir -p "$(dirname "$output")"
-  if curl --fail --location --silent --show-error \
-    "${site%/}/${relative_path}/" \
-    --output "$output"; then
-    return
-  fi
   if [[ -n "$fallback_url" ]] && curl \
     --fail --location --silent --show-error \
     "$fallback_url" \
+    --output "$output"; then
+    return
+  fi
+  if curl --fail --location --silent --show-error \
+    "${site%/}/${relative_path}/" \
     --output "$output"; then
     return
   fi
