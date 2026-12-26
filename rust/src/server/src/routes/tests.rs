@@ -495,6 +495,8 @@ fn fake_chat_tokenizer() -> TestTokenizer {
         .with_regular_token("<|END_THINKING|>", 0xF004)
         .with_regular_token("◁think▷", 0xF005)
         .with_regular_token("◁/think▷", 0xF006)
+        .with_special_token("<|channel>", 0xF007)
+        .with_special_token("<channel|>", 0xF008)
         .with_regular_token("<｜fim▁hole｜>", 128800)
         .with_regular_token("<｜fim▁begin｜>", 128801)
         .with_regular_token("<｜fim▁end｜>", 128802)
@@ -6436,6 +6438,121 @@ async fn chat_rejects_answer_with_calls_without_tool_grammar() {
     expect_test::expect![[r#"
         "auto" -> 400 Bad Request {"error":{"message":"failed to build output grammar: the tool parser builds no tool-call grammar, so `response_format` or `structured_outputs` cannot be combined with tool calls; set `tool_choice` to \"none\" or drop the constraint","type":"BadRequestError","param":null,"code":400}}
         "required" -> 400 Bad Request {"error":{"message":"failed to build output grammar: the tool parser builds no tool-call grammar, so `response_format` or `structured_outputs` cannot be combined with tool calls; set `tool_choice` to \"none\" or drop the constraint","type":"BadRequestError","param":null,"code":400}}"#]].assert_eq(&results.join("\n"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial]
+async fn chat_rejects_mandatory_calls_without_an_enforceable_grammar() {
+    use sonar_engine_core_client::protocol::structured_outputs::StructuredOutputBackend::*;
+
+    let no_parser_grammar = "builds no tool-call grammar";
+    let wrong_backend = "needs the xgrammar structured outputs backend";
+    for (parser, backend, reason) in [
+        ("internlm", Xgrammar, no_parser_grammar),
+        ("internlm", Guidance, no_parser_grammar),
+        ("internlm", Outlines, no_parser_grammar),
+        ("qwen3_coder", Guidance, wrong_backend),
+        ("qwen3_coder", Outlines, wrong_backend),
+    ] {
+        let chat_backend = Arc::new(FakeChatBackend::new().with_parser_selections(
+            ParserSelection::Explicit(parser.to_string()),
+            ParserSelection::None,
+        ));
+        let (mut app, _engine_task) = test_app_with_chat_and_engine_request_check(
+            |llm| {
+                let text = TextLlm::new(llm, chat_backend.clone())
+                    .with_structured_outputs_backend(backend);
+                ChatLlm::new(text, chat_backend)
+            },
+            |_| {},
+        )
+        .await;
+
+        let named = json!({"type": "function", "function": {"name": "lookup"}});
+        let allowed = json!({
+            "type": "allowed_tools",
+            "allowed_tools": {"mode": "required", "tools": [named]},
+        });
+        for choice in [json!("required"), named, allowed] {
+            let body = json!({
+                "model": "Qwen/Qwen1.5-0.5B-Chat",
+                "messages": [{"role": "user", "content": "hi"}],
+                "tools": [{
+                    "type": "function",
+                    "function": {"name": "lookup", "parameters": {"type": "object"}},
+                }],
+                "tool_choice": choice,
+            });
+            let (status, error) = post_json(&mut app, "/v1/chat/completions", body).await;
+            assert_eq!(
+                status,
+                StatusCode::BAD_REQUEST,
+                "{parser} {backend:?} {choice}"
+            );
+            assert!(
+                error["error"]["message"].as_str().unwrap().contains(reason),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial]
+async fn chat_gemma4_rejects_unenforceable_strict_string_bounds() {
+    use sonar_chat::ToolStrictLevel::{Auto, Parameter};
+
+    let bounded = json!({"type": "string", "minLength": 1});
+    let nested = json!({"type": "array", "items": {"type": "string", "maxLength": 0}});
+    let supported = json!({
+        "type": "object",
+        "properties": {"maxLength": {"type": "integer"}, "text": {"type": "string", "pattern": "^[a-z]+$"}},
+        "examples": [{"maxLength": 8, "text": "hello"}],
+    });
+    for (level, strict, schema, expected) in [
+        (Auto, true, &bounded, StatusCode::BAD_REQUEST),
+        (Parameter, false, &nested, StatusCode::BAD_REQUEST),
+        (Auto, false, &bounded, StatusCode::OK),
+        (Auto, true, &supported, StatusCode::OK),
+        (
+            Parameter,
+            false,
+            &json!({"type": "string", "minLength": 0}),
+            StatusCode::OK,
+        ),
+    ] {
+        let parser = ParserSelection::Explicit("gemma4".to_string());
+        let backend =
+            Arc::new(FakeChatBackend::new().with_parser_selections(parser.clone(), parser));
+        let (mut app, _engine_task) = test_app_with_chat_and_engine_request_check(
+            |llm| ChatLlm::from_shared_backend(llm, backend).with_tool_strict_level(Some(level)),
+            |_| {},
+        )
+        .await;
+        let body = json!({
+            "model": "Qwen/Qwen1.5-0.5B-Chat",
+            "messages": [{"role": "user", "content": "hi"}],
+            "tool_choice": "required",
+            "tools": [{"type": "function", "function": {
+                "name": "lookup", "strict": strict,
+                "parameters": {
+                    "type": "object", "properties": {"query": schema},
+                    "required": ["query"], "additionalProperties": false
+                }
+            }}],
+        });
+        let (status, response) = post_json(&mut app, "/v1/chat/completions", body).await;
+        assert_eq!(status, expected, "{level:?} strict={strict}: {response}");
+        if status == StatusCode::BAD_REQUEST {
+            assert!(
+                response["error"]["message"]
+                    .as_str()
+                    .unwrap()
+                    .contains("minLength or maxLength"),
+                "{response}"
+            );
+        }
+    }
 }
 
 /// `allowed_tools` restricts the calls the grammar admits to the allowed
