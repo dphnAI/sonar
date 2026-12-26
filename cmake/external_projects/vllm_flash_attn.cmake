@@ -1,13 +1,8 @@
-# Sonar flash attention requires SONAR_GPU_ARCHES to contain the set of target
-# arches in the CMake syntax (75-real, 89-virtual, etc), since we clear the
-# arches in the CUDA case (and instead set the gencodes on a per file basis)
-# we need to manually set SONAR_GPU_ARCHES here.
-if(SONAR_GPU_LANG STREQUAL "CUDA")
-  foreach(_ARCH ${CUDA_ARCHS})
-    string(REPLACE "." "" _ARCH "${_ARCH}")
-    list(APPEND SONAR_GPU_ARCHES "${_ARCH}-real")
-  endforeach()
-endif()
+# Select FA2's extra native images before flash-attn redefines our arch helpers.
+# Generic SASS covers later minors of the same major, including SM103.
+cuda_archs_for_compiler(_fa2_native "${CUDA_ARCHS}" 9.0 10.0 13.0: 11.0)
+list(TRANSFORM _fa2_native REPLACE "^([0-9]+)[.]([0-9]+)[af]?$" "\\1\\2-real")
+list(REMOVE_DUPLICATES _fa2_native)
 
 #
 # Build Sonar flash attention from source
@@ -56,6 +51,13 @@ install(CODE "set(CMAKE_INSTALL_PREFIX \"\${CMAKE_INSTALL_PREFIX}/sonar/\")" ALL
 # Fetch the sonar-flash-attn library
 FetchContent_MakeAvailable(sonar-flash-attn)
 message(STATUS "sonar-flash-attn is available at ${sonar-flash-attn_SOURCE_DIR}")
+
+# The pinned FA2 build sets 8.0+PTX and SM12x gencodes per source. Add
+# target-level SASS so 9.x–11.x don't need a driver new enough to JIT that PTX.
+if(_fa2_native)
+  set_property(TARGET _vllm_fa2_C PROPERTY CUDA_ARCHITECTURES "${_fa2_native}")
+  message(STATUS "FA2 additional native architectures: ${_fa2_native}")
+endif()
 
 # Restore the install prefix after FA's install rules
 install(CODE "set(CMAKE_INSTALL_PREFIX \"\${OLD_CMAKE_INSTALL_PREFIX}\")" ALL_COMPONENTS)

@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -225,6 +226,45 @@ optional_cuda_sources(probe ARCHS ALL {options} SRCS probe.cu)
 """,
     )
     assert [part.split(">")[0] for part in flags.split(",code=")[1:]] == expected
+
+
+@pytest.mark.parametrize(
+    ("compiler", "targets", "expected"),
+    [
+        ("13.0", "8.0;8.6;8.9;9.0;10.0;11.0;12.0", "90-real;100-real;110-real"),
+        ("13.2", "10.0a;10.3;12.0", "100-real"),
+        ("12.9", "9.0;10.0;11.0", "90-real;100-real"),
+        ("13.2", "8.6;12.0", "OFF"),
+    ],
+)
+def test_fa2_additional_native_images(tmp_path: Path, compiler: str, targets: str, expected: str):
+    cmake = Path(__file__).parents[1] / "cmake"
+    # Configure offline with a local FA2 target and no CUDA compiler.
+    source = tmp_path / "flash-attn"
+    source.mkdir()
+    (source / "CMakeLists.txt").write_text(
+        "add_library(_vllm_fa2_C INTERFACE)\nset_property(TARGET _vllm_fa2_C PROPERTY CUDA_ARCHITECTURES OFF)\n"
+    )
+    (tmp_path / "CMakeLists.txt").write_text(
+        f"""
+cmake_minimum_required(VERSION 3.26)
+project(fa2_archs NONE)
+include(FetchContent)
+include("{cmake / "cuda.cmake"}")
+set(CMAKE_CUDA_COMPILER_VERSION "{compiler}")
+set(CUDA_ARCHS "{targets}")
+include("{cmake / "external_projects" / "vllm_flash_attn.cmake"}")
+get_target_property(actual _vllm_fa2_C CUDA_ARCHITECTURES)
+if(NOT "${{actual}}" STREQUAL "{expected}")
+  message(FATAL_ERROR "Expected '{expected}', got '${{actual}}'")
+endif()
+"""
+    )
+    subprocess.run(
+        [_get_cmake_bin(), "-S", tmp_path, "-B", tmp_path / "build", "-DFETCHCONTENT_FULLY_DISCONNECTED=ON"],
+        env={**os.environ, "SONAR_FLASH_ATTN_SRC_DIR": str(source)},
+        check=True,
+    )
 
 
 def _source_flags(tmp_path: Path, commands: str) -> str:
