@@ -6438,6 +6438,63 @@ async fn chat_rejects_answer_with_calls_without_tool_grammar() {
         "required" -> 400 Bad Request {"error":{"message":"failed to build output grammar: the tool parser builds no tool-call grammar, so `response_format` or `structured_outputs` cannot be combined with tool calls; set `tool_choice` to \"none\" or drop the constraint","type":"BadRequestError","param":null,"code":400}}"#]].assert_eq(&results.join("\n"));
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+#[serial]
+async fn chat_rejects_mandatory_calls_without_an_enforceable_grammar() {
+    use sonar_engine_core_client::protocol::structured_outputs::StructuredOutputBackend::*;
+
+    let no_parser_grammar = "builds no tool-call grammar";
+    let wrong_backend = "needs the xgrammar structured outputs backend";
+    for (parser, backend, reason) in [
+        ("internlm", Xgrammar, no_parser_grammar),
+        ("internlm", Guidance, no_parser_grammar),
+        ("internlm", Outlines, no_parser_grammar),
+        ("qwen3_coder", Guidance, wrong_backend),
+        ("qwen3_coder", Outlines, wrong_backend),
+    ] {
+        let chat_backend = Arc::new(FakeChatBackend::new().with_parser_selections(
+            ParserSelection::Explicit(parser.to_string()),
+            ParserSelection::None,
+        ));
+        let (mut app, _engine_task) = test_app_with_chat_and_engine_request_check(
+            |llm| {
+                let text = TextLlm::new(llm, chat_backend.clone())
+                    .with_structured_outputs_backend(backend);
+                ChatLlm::new(text, chat_backend)
+            },
+            |_| {},
+        )
+        .await;
+
+        let named = json!({"type": "function", "function": {"name": "lookup"}});
+        let allowed = json!({
+            "type": "allowed_tools",
+            "allowed_tools": {"mode": "required", "tools": [named]},
+        });
+        for choice in [json!("required"), named, allowed] {
+            let body = json!({
+                "model": "Qwen/Qwen1.5-0.5B-Chat",
+                "messages": [{"role": "user", "content": "hi"}],
+                "tools": [{
+                    "type": "function",
+                    "function": {"name": "lookup", "parameters": {"type": "object"}},
+                }],
+                "tool_choice": choice,
+            });
+            let (status, error) = post_json(&mut app, "/v1/chat/completions", body).await;
+            assert_eq!(
+                status,
+                StatusCode::BAD_REQUEST,
+                "{parser} {backend:?} {choice}"
+            );
+            assert!(
+                error["error"]["message"].as_str().unwrap().contains(reason),
+                "{error}"
+            );
+        }
+    }
+}
+
 /// `allowed_tools` restricts the calls the grammar admits to the allowed
 /// subset, in both modes, while plain `required` admits every tool.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

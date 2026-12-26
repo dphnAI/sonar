@@ -77,6 +77,7 @@ use sonar_engine_core_client::protocol::request::ReasoningParserKwargs;
 use sonar_engine_core_client::protocol::structured_outputs::StructuredOutputBackend;
 use sonar_llm::Llm;
 use sonar_metrics::{METRICS, RenderRequestType};
+use sonar_parser::output_grammar::OutputGrammarError;
 use sonar_text::tokenizer::DynTokenizer;
 use sonar_text::{Prompt, TextLlm, TextRequest, TextRequestProcessor};
 use tokio::sync::{Semaphore, SemaphorePermit};
@@ -394,6 +395,15 @@ impl ChatRequestProcessor {
                 )
             })
             .collect::<Result<Vec<_>>>()?;
+        let requires_call = matches!(
+            request.tool_choice(),
+            ChatToolChoice::Required
+                | ChatToolChoice::Function { .. }
+                | ChatToolChoice::AllowedTools {
+                    mode: AllowedToolsMode::Required,
+                    ..
+                }
+        );
         let prompt_text_tokenizer = request.return_prompt_text.then(|| text_processor.tokenizer());
         let (mut text_request, prompt_text) =
             self.prepare_text_request(request, mm_cache, prompt_text_tokenizer).await?;
@@ -406,9 +416,21 @@ impl ChatRequestProcessor {
             output_processor.initialize(prompt_token_ids)?;
         }
         let grammar = output_processors[0].build_output_grammar()?;
-        // Output grammars are xgrammar structural tags. With another backend the
-        // request keeps its own constraint and parsing runs unconstrained.
-        match text_processor.structured_outputs_backend() {
+        let backend = text_processor.structured_outputs_backend();
+        // A standalone answer constraint cannot enforce a mandatory tool call.
+        if requires_call && (grammar.is_none() || backend != StructuredOutputBackend::Xgrammar) {
+            let reason = if grammar.is_none() {
+                "this `tool_choice` requires a tool call, but the selected parser builds no \
+                 tool-call grammar"
+            } else {
+                "this `tool_choice` requires a tool call, which needs the xgrammar \
+                 structured outputs backend"
+            };
+            return Err(Error::OutputGrammar {
+                error: Box::new(OutputGrammarError::UnsupportedRequest(reason)),
+            });
+        }
+        match backend {
             StructuredOutputBackend::Xgrammar => apply_output_grammar(&mut text_request, grammar)?,
             backend => {
                 if grammar.is_some() {
