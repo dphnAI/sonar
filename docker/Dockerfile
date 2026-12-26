@@ -467,6 +467,12 @@ RUN --mount=type=cache,target=/opt/uv/cache \
         --index-strategy unsafe-first-match; \
     fi
 
+# unsafe-first-match can fall back to PyPI when a CUDA index lacks the pin.
+# Check after build dependencies have been resolved, before compiling the wheel.
+RUN python3 -c 'import sys, torch; expected = ".".join(sys.argv[1].split(".")[:2]); \
+    torch.version.cuda == expected or sys.exit(f"Expected PyTorch for CUDA {expected}, got {torch.version.cuda}")' \
+    "$CUDA_VERSION"
+
 WORKDIR /workspace
 
 COPY . .

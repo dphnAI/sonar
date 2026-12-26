@@ -2,6 +2,7 @@
 # SPDX-FileCopyrightText: Copyright contributors to the vLLM project
 
 import ctypes
+import functools
 import importlib.util
 import logging
 import os
@@ -525,6 +526,7 @@ def get_rocm_version():
         return None
 
 
+@functools.cache
 def get_nvcc_cuda_version() -> Version:
     """Get the CUDA version from nvcc.
 
@@ -541,13 +543,32 @@ def get_nvcc_cuda_version() -> Version:
 def get_sonar_version() -> str:
     # Allow overriding the version. This is useful to build platform-specific
     # wheels (e.g. CPU, TPU) without modifying the source.
-    if env_version := os.getenv("SONAR_VERSION_OVERRIDE"):
+    env_version = os.getenv("SONAR_VERSION_OVERRIDE")
+    if env_version:
         print(f"Overriding SONAR version with {env_version} from SONAR_VERSION_OVERRIDE")
+
+    # Tag non-default CUDA wheels before writing _version.py, including builds
+    # where the export script supplied a release tag instead of using Git.
+    if (
+        _is_cuda()
+        and CUDA_HOME
+        and not SONAR_USE_PRECOMPILED
+        and not envs.SONAR_SKIP_VERSION_SUFFIX
+        and "sdist" not in sys.argv
+    ):
+        cuda = get_nvcc_cuda_version()
+        tag = f"cu{cuda.major}{cuda.minor}"
+        if env_version or str(cuda) != envs.SONAR_MAIN_CUDA_VERSION:
+            base = env_version or get_version(git_describe_command=SONAR_GIT_DESCRIBE_COMMAND)
+            local = Version(base).local or ""
+            tags = [part for part in local.split(".") if re.fullmatch(r"cu[0-9]+", part)]
+            if tags and tags != [tag]:
+                raise ValueError(f"Sonar version {base} conflicts with CUDA {cuda} ({tag})")
+            if not tags and str(cuda) != envs.SONAR_MAIN_CUDA_VERSION:
+                env_version = f"{base}{'.' if local else '+'}{tag}"
+
+    if env_version:
         os.environ["SETUPTOOLS_SCM_PRETEND_VERSION"] = env_version
-        return get_version(
-            write_to="sonar/_version.py",
-            git_describe_command=SONAR_GIT_DESCRIBE_COMMAND,
-        )
 
     version = get_version(
         write_to="sonar/_version.py",
@@ -555,21 +576,13 @@ def get_sonar_version() -> str:
     )
     sep = "+" if "+" not in version else "."  # dev versions might contain +
 
-    if not envs.SONAR_SKIP_VERSION_SUFFIX:
+    if not env_version and not envs.SONAR_SKIP_VERSION_SUFFIX:
         if _no_device():
             if envs.SONAR_TARGET_DEVICE == "empty":
                 version += f"{sep}empty"
         elif _is_cuda():
-            if SONAR_USE_PRECOMPILED:
-                if not envs.SONAR_SKIP_PRECOMPILED_VERSION_SUFFIX:
-                    version += f"{sep}precompiled"
-            else:
-                cuda_version = str(get_nvcc_cuda_version())
-                if cuda_version != envs.SONAR_MAIN_CUDA_VERSION:
-                    cuda_version_str = cuda_version.replace(".", "")[:3]
-                    # skip this for source tarball, required for pypi
-                    if "sdist" not in sys.argv:
-                        version += f"{sep}cu{cuda_version_str}"
+            if SONAR_USE_PRECOMPILED and not envs.SONAR_SKIP_PRECOMPILED_VERSION_SUFFIX:
+                version += f"{sep}precompiled"
         elif _is_hip():
             rocm_version = get_rocm_version() or torch.version.hip
             if rocm_version and rocm_version != envs.SONAR_MAIN_CUDA_VERSION:
