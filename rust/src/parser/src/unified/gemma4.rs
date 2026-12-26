@@ -243,6 +243,11 @@ fn call_tag(tool: FunctionToolParam) -> output_grammar::Result<TagFormat> {
                     "Gemma 4 tool parameters must describe an object",
                 ));
             }
+            if !supports_exclusions(&schema, JsonSchemaStyle::Gemma) {
+                return Err(OutputGrammarError::UnsupportedRequest(
+                    "Gemma 4 cannot enforce minLength or maxLength on strict tool arguments",
+                ));
+            }
             // The template sorts keys recursively. XGrammar's `any_order`
             // relaxes required-key presence and uniqueness, even for strict tools.
             schema.sort_all_objects();
@@ -260,16 +265,24 @@ fn call_tag(tool: FunctionToolParam) -> output_grammar::Result<TagFormat> {
     ))
 }
 
-// XGrammar bypasses exclusions for patterns and formats, and drops length
-// bounds when exclusions are set. Check nested schemas, including definitions.
-fn supports_exclusions(schema: &Value) -> bool {
+// XGrammar drops string bounds with exclusions. Gemma always excludes its
+// string delimiter, even without user exclusions. Plain JSON also bypasses
+// exclusions for patterns and formats.
+fn supports_exclusions(schema: &Value, style: JsonSchemaStyle) -> bool {
+    let supported = |child: &Value| supports_exclusions(child, style);
     match schema {
-        Value::Array(items) => items.iter().all(supports_exclusions),
+        Value::Array(items) => items.iter().all(supported),
         Value::Object(fields) => fields.iter().all(|(key, value)| match (key.as_str(), value) {
-            ("pattern" | "format", Value::String(_))
-            | ("minLength" | "maxLength", Value::Number(_))
-            | ("patternProperties", Value::Object(_)) => false,
-            _ => supports_exclusions(value),
+            ("minLength", Value::Number(n)) => n.as_f64() == Some(0.0),
+            ("maxLength", Value::Number(_)) => false,
+            ("pattern" | "format", Value::String(_)) => style != JsonSchemaStyle::Json,
+            ("patternProperties", Value::Object(_)) if style == JsonSchemaStyle::Json => false,
+            ("const" | "enum" | "default" | "examples", _) => true,
+            (
+                "properties" | "patternProperties" | "$defs" | "definitions" | "dependentSchemas",
+                Value::Object(map),
+            ) => map.values().all(supported),
+            _ => supported(value),
         }),
         _ => true,
     }
@@ -291,7 +304,7 @@ fn protect_answer(answer: &mut Format) -> output_grammar::Result<()> {
         Format::AnyText(text) => &mut text.excludes,
         Format::JsonSchema(schema)
             if schema.style == JsonSchemaStyle::Json
-                && supports_exclusions(&schema.json_schema) =>
+                && supports_exclusions(&schema.json_schema, schema.style) =>
         {
             &mut schema.excludes
         }
