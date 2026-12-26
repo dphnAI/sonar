@@ -613,8 +613,8 @@ struct FP32Vec8 : public Vec<FP32Vec8> {
 
     rvv_mask_f32x8_t mask = RVVIB(__riscv_vmflt_vf_f32, LMUL_256, BOOL_256)(
         reg, 0.0f, VEC_ELEM_NUM);
-    return FP32Vec8(
-        RVVI3(__riscv_vfneg_v_f32, LMUL_256, _mu)(mask, res, res, VEC_ELEM_NUM));
+    return FP32Vec8(RVVI3(__riscv_vfneg_v_f32, LMUL_256, _mu)(mask, res, res,
+                                                              VEC_ELEM_NUM));
   }
 };
 
@@ -880,8 +880,8 @@ struct FP32Vec16 : public Vec<FP32Vec16> {
 
     rvv_mask_f32x16_t mask = RVVIB(__riscv_vmflt_vf_f32, LMUL_512, BOOL_512)(
         reg, 0.0f, VEC_ELEM_NUM);
-    return FP32Vec16(
-        RVVI3(__riscv_vfneg_v_f32, LMUL_512, _mu)(mask, res, res, VEC_ELEM_NUM));
+    return FP32Vec16(RVVI3(__riscv_vfneg_v_f32, LMUL_512, _mu)(mask, res, res,
+                                                               VEC_ELEM_NUM));
   }
 };
 
