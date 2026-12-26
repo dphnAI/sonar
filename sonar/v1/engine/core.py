@@ -128,6 +128,7 @@ from sonar.v1.outputs import ModelRunnerOutput
 from sonar.v1.request import Request, RequestStatus
 from sonar.v1.serial_utils import MsgpackDecoder, MsgpackEncoder, bytestr
 from sonar.v1.structured_output import StructuredOutputManager
+from sonar.v1.utils import cleanup_on_startup_failure
 from sonar.version import __version__ as SONAR_VERSION
 
 logger = init_logger(__name__)
@@ -175,12 +176,11 @@ class EngineCore:
         # Setup Model.
         self.model_executor = executor_class(sonar_config)
         self._pooler_config_logged = False
-        if executor_fail_callback is not None:
-            self.model_executor.register_failure_callback(executor_fail_callback)
-
         self.available_gpu_memory_for_kv_cache = -1
 
         try:
+            if executor_fail_callback is not None:
+                self.model_executor.register_failure_callback(executor_fail_callback)
             if envs.SONAR_ELASTIC_EP_SCALE_UP_LAUNCH:
                 self._eep_scale_up_before_kv_init()
 
@@ -188,6 +188,7 @@ class EngineCore:
 
             # Setup KV Caches and update CacheConfig after profiling.
             kv_cache_config = self._initialize_kv_caches(sonar_config)
+            self._initialize_scheduler(kv_cache_config, include_finished_set)
         except BaseException:
             # Otherwise module-level state keeps an in-process model alive.
             try:
@@ -195,6 +196,9 @@ class EngineCore:
             except Exception:
                 logger.exception("Executor shutdown after failed startup failed")
             raise
+
+    def _initialize_scheduler(self, kv_cache_config: KVCacheConfig, include_finished_set: bool) -> None:
+        sonar_config = self.sonar_config
         self.structured_output_manager = StructuredOutputManager(sonar_config)
 
         # Setup scheduler.
@@ -1304,13 +1308,16 @@ class EngineCoreProc(EngineCore):
             self.tensor_ipc_receiver = TensorIpcReceiver(tensor_queue)
             logger.info("Using tensor IPC queue for multimodal tensor sharing")
 
-        with self._perform_handshakes(
-            handshake_address,
-            identity,
-            local_client,
-            sonar_config,
-            client_handshake_address,
-        ) as addresses:
+        with (
+            cleanup_on_startup_failure() as cleanup,
+            self._perform_handshakes(
+                handshake_address,
+                identity,
+                local_client,
+                sonar_config,
+                client_handshake_address,
+            ) as addresses,
+        ):
             # Set up data parallel environment.
             self.has_coordinator = addresses.coordinator_output is not None
             self.frontend_stats_publish_address = addresses.frontend_stats_publish_address
@@ -1338,6 +1345,7 @@ class EngineCoreProc(EngineCore):
                 executor_fail_callback,
                 internal_dp_balancing,
             )
+            cleanup.callback(self.shutdown)
 
             # Initialize fault tolerance settings.
             self.enable_fault_tolerance = sonar_config.parallel_config.enable_fault_tolerance

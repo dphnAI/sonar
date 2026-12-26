@@ -11,7 +11,7 @@ import sys
 import threading
 import time
 import weakref
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager
 from multiprocessing import connection
 from multiprocessing.process import BaseProcess
@@ -45,6 +45,20 @@ if TYPE_CHECKING:
 logger = init_logger(__name__)
 
 T = TypeVar("T")
+
+
+@contextlib.contextmanager
+def cleanup_on_startup_failure() -> Iterator[contextlib.ExitStack]:
+    """On failure, release acquired resources without masking the startup error."""
+    cleanup = contextlib.ExitStack()
+    try:
+        yield cleanup
+    except BaseException:
+        try:
+            cleanup.close()
+        except Exception:
+            logger.exception("Could not release all resources after startup failure")
+        raise
 
 
 class ConstantList(Sequence[T]):

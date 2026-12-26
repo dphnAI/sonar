@@ -8,8 +8,9 @@ import socket
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 import zmq
@@ -1025,6 +1026,37 @@ def test_rust_frontend_parent_releases_listening_sockets(monkeypatch):
     finally:
         for s in listeners:
             s.close()
+
+
+def test_failed_engine_handshake_stops_frontend_and_engines(monkeypatch):
+    from sonar.entrypoints.cli import serve
+    from sonar.v1.engine import utils
+
+    launch = MagicMock()
+    frontend = MagicMock()
+    frontend.shutdown.side_effect = RuntimeError("frontend teardown failed")
+
+    @contextmanager
+    def launch_engines(*args):
+        yield launch
+        raise RuntimeError("engine handshake failed")
+
+    monkeypatch.setattr(serve.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(envs, "SONAR_USE_RUST_FRONTEND", False)
+    monkeypatch.setattr(serve, "setup_server", lambda *a, **kw: ("localhost", None))
+    monkeypatch.setattr(serve.sonar.AsyncEngineArgs, "from_cli_args", MagicMock())
+    monkeypatch.setattr(serve, "propagate_flash_late_interaction", MagicMock())
+    monkeypatch.setattr(serve.Executor, "get_class", MagicMock())
+    monkeypatch.setattr(utils, "bind_engine_zmq_listeners", MagicMock())
+    monkeypatch.setattr(serve, "launch_core_engines", launch_engines)
+    monkeypatch.setattr(serve, "APIServerProcessManager", MagicMock(return_value=frontend))
+
+    args = SimpleNamespace(headless=False, api_server_count=1, grpc_port=None)
+    with pytest.raises(RuntimeError, match="engine handshake failed"):
+        serve.run_multi_api_server(args)
+    frontend.shutdown.assert_called_once_with()
+    launch.engine_manager.shutdown.assert_called_once_with()
+    launch.coordinator.shutdown.assert_called_once_with()
 
 
 def test_rust_frontend_spawn_failure_cleans_up_listeners(tmp_path):

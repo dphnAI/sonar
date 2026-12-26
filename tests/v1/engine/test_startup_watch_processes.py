@@ -37,6 +37,50 @@ from sonar.v1.executor import UniProcExecutor, multiproc_executor
 pytestmark = pytest.mark.skip_global_cleanup
 
 
+def test_scheduler_startup_failure_releases_executor(monkeypatch):
+    config = MagicMock()
+    config.scheduler_config.get_scheduler_cls.return_value.side_effect = ValueError("bad scheduler")
+    executor = MagicMock()
+    monkeypatch.setattr(core_module, "measure_encoder_output_widths", MagicMock())
+    monkeypatch.setattr(core_module.EngineCore, "_initialize_kv_caches", MagicMock())
+    monkeypatch.setattr(core_module, "StructuredOutputManager", MagicMock())
+    monkeypatch.setattr(core_module, "resolve_kv_cache_block_sizes", lambda *_: (16, 16))
+
+    with pytest.raises(ValueError, match="bad scheduler"):
+        core_module.EngineCore(config, executor, collect_stats=False)
+    executor.return_value.shutdown.assert_called_once_with()
+
+
+@pytest.mark.parametrize("stage", ["init_device", "load_model"])
+def test_uniproc_startup_preserves_failure_and_releases_worker(monkeypatch, stage):
+    from sonar.v1.executor import uniproc_executor
+
+    worker = MagicMock()
+    getattr(worker, stage).side_effect = RuntimeError("worker startup")
+    worker.shutdown.side_effect = RuntimeError("cleanup")
+    monkeypatch.setattr(uniproc_executor, "WorkerWrapperBase", lambda **_: worker)
+    monkeypatch.setattr(uniproc_executor, "set_worker_net_device", lambda *_: None)
+    monkeypatch.setattr(UniProcExecutor, "_distributed_args", lambda self: ("env://", 0, 0))
+    with pytest.raises(RuntimeError, match="worker startup"):
+        UniProcExecutor(MagicMock())
+    worker.shutdown.assert_called_once_with()
+
+
+def test_core_proc_failure_after_scheduler_releases_workers(monkeypatch):
+    config = MagicMock(kv_transfer_config=None, kv_events_config=None)
+    config.parallel_config.enable_fault_tolerance = False
+    monkeypatch.setattr(EngineCoreProc, "_perform_handshakes", lambda *_: nullcontext(MagicMock()))
+    monkeypatch.setattr(EngineCoreProc, "_init_data_parallel", lambda *_: None)
+    monkeypatch.setattr(core_module.EngineCore, "__init__", lambda *_: None)
+    monkeypatch.setattr(EngineCoreProc, "get_supported_tasks", MagicMock(side_effect=RuntimeError("worker RPC")))
+    shutdown = MagicMock()
+    monkeypatch.setattr(EngineCoreProc, "shutdown", shutdown)
+
+    with pytest.raises(RuntimeError, match="worker RPC"):
+        EngineCoreProc(config, True, "ipc://unused", UniProcExecutor, False)
+    shutdown.assert_called_once_with()
+
+
 def test_dp_coordinator_startup_timeout(monkeypatch: pytest.MonkeyPatch):
     """The configured timeout bounds the wait, and expiry stops the child."""
     context = MagicMock()
