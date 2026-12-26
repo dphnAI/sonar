@@ -541,8 +541,16 @@ def _mlx_random_sample(logits: mx.array, batch: SamplingBatch) -> mx.array:
             sampled_positions = mx.random.categorical(logits, axis=-1)
             return mx.take_along_axis(topk_indices, sampled_positions[:, None], axis=-1)[:, 0]
 
-        topk_values = mx.topk(logits, max_top_k, axis=-1)
-        topk_thresholds = mx.min(topk_values, axis=-1, keepdims=True)
+        # At least one row disables top-k (its k is the vocab size), so the
+        # shared top-max_k gather above cannot be used. Mask each row below its
+        # own k-th largest logit instead; disabled rows keep every token.
+        width = logits.shape[-1]
+        sorted_logits = mx.sort(logits, axis=-1)
+        kth_positions = mx.array(
+            [0 if top_k >= batch.vocab_size else width - top_k for top_k in top_ks],
+            dtype=mx.int32,
+        )[:, None]
+        topk_thresholds = mx.take_along_axis(sorted_logits, kth_positions, axis=-1)
         logits = mx.where(logits < topk_thresholds, -float("inf"), logits)
 
     if not batch.no_top_p:
