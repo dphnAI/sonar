@@ -110,7 +110,7 @@ Sonar treats an entire Ray cluster as one trust domain. A principal that can
 submit actors or tasks can execute arbitrary code on any cluster node and is
 therefore as trusted as the driver and API server. Environment variables do not
 form a security boundary inside the cluster. This matches
-[Ray's security model](https://docs.ray.io/en/latest/ray-core/security.html).
+[Ray's security model](https://docs.ray.io/en/latest/ray-security/index.html).
 
 `RayExecutorV2` copies the driver's environment to remote workers so they
 receive required Sonar settings, communication-library tuning, and credentials
