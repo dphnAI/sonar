@@ -39,7 +39,7 @@ How many API server processes to run. Defaults to data_parallel_size if not spec
 
 `--config CONFIG`
 
-Read CLI options from a config file. Must be a YAML with the following options: <https://sonar.dphn.ai/en/latest/configuration/serve_args.html>
+Read CLI options from a config file. Must be a YAML with the following options: <https://sonar.dphn.ai/reference/server-arguments/>
 
 ### `--disable-log-stats`
 
@@ -636,7 +636,7 @@ Warning: this only authenticates endpoints under the `/v1`, `/v2`,
 server, including `/invocations` (which exposes the same inference
 capabilities as `/v1`), remain unauthenticated. Do not rely on `--api-key`
 alone to secure Sonar; see
-<https://sonar.dphn.ai/usage/security.html#api-key-authentication-limitations>
+<https://sonar.dphn.ai/deployment/security/>
 for what it does and does not protect.
 
 ### `--ssl-keyfile`
